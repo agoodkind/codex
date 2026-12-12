@@ -11,18 +11,30 @@ impl ChatWidget {
 
     pub(crate) fn clear_prompt_suggestion(&mut self) {
         self.bottom_pane.clear_prompt_suggestion();
+        self.turn_lifecycle.suggestion_requested = false;
+    }
+
+    pub(crate) fn ready_for_prompt_suggestion(&mut self) -> bool {
+        if self.has_prompt_suggestion() {
+            return false;
+        }
+        if !self.composer_is_empty() || self.is_in_paste_burst() {
+            self.turn_lifecycle.suggestion_requested = false;
+            return false;
+        }
+        self.turn_lifecycle.has_turn_history
+            && !self.turn_lifecycle.suggestion_requested
+            && self.local_settings.tui.prompt_suggestions_enabled()
+            && self.app_event_tx.view_focused()
+            && self.bottom_pane.composer_input_enabled()
+            && !self.is_user_turn_pending_or_running()
+            && !self.is_read_only_view()
+            && !self.blocks_direct_input
+            && !self.has_queued_follow_up_messages()
     }
 
     pub(crate) fn suggest_next_prompt(&mut self, turn_id: String) {
-        if !self.local_settings.tui.prompt_suggestions_enabled()
-            || !self.app_event_tx.view_focused()
-            || self.is_user_turn_pending_or_running()
-            || self.is_read_only_view()
-            || !self.composer_is_empty()
-            || self.blocks_direct_input
-            || self.side_conversation_active()
-            || self.has_queued_follow_up_messages()
-        {
+        if !self.ready_for_prompt_suggestion() {
             return;
         }
         let Some(thread_id) = self.thread_id() else {
@@ -45,6 +57,7 @@ impl ChatWidget {
             cancellation,
             generation_finished: CancellationToken::new(),
         };
+        self.turn_lifecycle.suggestion_requested = true;
         self.bottom_pane.set_prompt_suggestion(request.clone());
         self.app_event_tx
             .send(AppEvent::GeneratePromptSuggestion(request));

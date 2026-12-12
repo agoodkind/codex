@@ -20,6 +20,7 @@ pub(super) struct TurnLifecycleState {
     /// Tracks whether codex-core currently considers an agent turn to be in progress.
     pub(super) agent_turn_running: bool,
     pub(super) received_live_answer: bool,
+    pub(super) suggestion_requested: bool,
     pub(super) suggestion_summary: Option<codex_protocol::config_types::ReasoningSummary>,
     pub(super) running_from_history: bool,
     pub(super) elapsed_at_idle: Option<(String, std::time::Duration)>,
@@ -42,6 +43,7 @@ impl TurnLifecycleState {
             sleep_inhibitor: SleepInhibitor::new(prevent_idle_sleep),
             agent_turn_running: false,
             received_live_answer: false,
+            suggestion_requested: false,
             suggestion_summary: None,
             running_from_history: false,
             elapsed_at_idle: None,
@@ -89,6 +91,7 @@ impl TurnLifecycleState {
         self.finish();
         self.last_turn_id = None;
         self.suggestion_summary = None;
+        self.suggestion_requested = false;
         self.elapsed_at_idle = None;
         self.has_turn_history = false;
         self.admitted_turn_id = None;

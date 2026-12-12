@@ -1,8 +1,9 @@
-//! Predict a follow-up from the completed parent turn in an isolated ephemeral fork.
+//! Generate an editable follow-up for the active conversation in an isolated fork.
 
 use super::app_server_event_targets::ServerNotificationThreadTarget;
 use super::app_server_event_targets::server_notification_thread_target;
 use super::*;
+use crate::app_server_session::SideChatStorage;
 use crate::prompt_suggestions::SuggestionRequest;
 use crate::temporary_structured_request::TemporaryThreadKind;
 use crate::temporary_structured_request::isolated_thread_config;
@@ -21,9 +22,10 @@ use serde_json::json;
 const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl App {
-    pub(super) async fn suggest_after_resume(&mut self, thread_id: ThreadId) {
+    pub(super) async fn suggest_when_idle(&mut self, thread_id: ThreadId) {
         if self.chat_widget.thread_id() != Some(thread_id)
-            || self.chat_widget.has_prompt_suggestion()
+            || self.has_queued_thread_events()
+            || !self.chat_widget.ready_for_prompt_suggestion()
         {
             return;
         }
@@ -31,19 +33,12 @@ impl App {
             return;
         };
         let store = channel.store.lock().await;
-        let Some(turn) = store.turns.last() else {
-            return;
-        };
-        if store.active_turn_id().is_some()
-            || store.latest_turn_id.as_ref() != Some(&turn.id)
-            || turn.status != TurnStatus::Completed
-            // A resumed session can lack the original voice delegation state. Exclude private replies.
-            || crate::chatwidget::final_agent_message(turn, /*realtime_delegated*/ true)
-                .is_none_or(|(_, text)| text.trim().is_empty())
-        {
+        if store.active_turn_id().is_some() {
             return;
         }
-        let turn_id = turn.id.clone();
+        let Some(turn_id) = store.latest_turn_id.clone() else {
+            return;
+        };
         drop(store);
         self.chat_widget.suggest_next_prompt(turn_id);
     }
@@ -98,6 +93,13 @@ impl App {
             return;
         }
 
+        // Temporary side chats do not save the history that thread/fork requires.
+        let side = self
+            .threads
+            .side_threads
+            .get(&request.thread_id)
+            .filter(|side| side.storage == SideChatStorage::Temporary);
+        let side_history = side.map(|_| super::recap::recap_history(&self.transcript_cells));
         let config = self.chat_widget.config_ref();
         let cwd = if app_server.uses_remote_workspace() {
             app_server
@@ -108,8 +110,10 @@ impl App {
             config.cwd.display().to_string()
         };
         let mut params = ThreadForkParams {
-            thread_id: request.thread_id.to_string(),
-            last_turn_id: Some(request.turn_id.clone()),
+            thread_id: side
+                .map_or(request.thread_id, |side| side.parent_thread_id)
+                .to_string(),
+            last_turn_id: side.is_none().then(|| request.turn_id.clone()),
             model: Some(self.chat_widget.current_model().to_string()),
             model_provider: Some(config.model_provider_id.clone()),
             service_tier: Some(self.chat_widget.current_service_tier().map(str::to_owned)),
@@ -197,9 +201,14 @@ impl App {
                 unsubscribe_temporary_thread(&handle, thread).await;
                 None
             } else {
+                let mut prompt = crate::prompt_suggestions::PROMPT.to_owned();
+                if let Some(history) = side_history {
+                    prompt.push_str("\nUse the main chat as background. Suggest the next message in this side chat.\n");
+                    prompt.push_str(&history);
+                }
                 let mut turn = TemporaryThreadKind::PromptSuggestion.turn_params(
                     thread,
-                    crate::prompt_suggestions::PROMPT.to_string(),
+                    prompt,
                     json!({
                         "type": "object",
                         "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},
