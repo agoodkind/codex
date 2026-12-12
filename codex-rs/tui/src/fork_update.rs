@@ -173,8 +173,11 @@ fn check(
         .open(root.join("update.lock"))?;
     lock.try_lock()
         .context("Another fork update may be running")?;
+    if mode == Mode::Startup && startup_mode(root, &std::env::current_exe()?)? != Mode::Startup {
+        anyhow::bail!("The selected fork changed before the update check");
+    }
     if mode == Mode::Startup
-        && let Err(error) = prune::obsolete(root, running, prune::mapped_files)
+        && let Err(error) = prune::obsolete(root, running, prune::in_use)
     {
         tracing::warn!("Cannot clean up older fork packages. Will retry at startup. {error:#}");
     }

@@ -115,7 +115,7 @@ fn ag_installs_a_numeric_revision_once_and_preserves_previous_packages() -> Resu
                 }
                 install::Check::Version(_, expected) => {
                     assert_eq!(verified.get(), 6);
-                    assert_eq!(expected, "codex-cli 0.177.3+ag.10");
+                    assert_eq!(expected, "0.177.3+ag.10");
                 }
             }
             assert_eq!(fs::read_to_string(root.join("current/bin/codex"))?, "old");
@@ -302,14 +302,15 @@ fn ag_prunes_only_idle_older_fork_packages_after_selection() -> Result<()> {
     let running = ("0.177.3", 10);
     assert!(startup_mode(&root, &active.join("bin/codex"))? == Mode::Inspect);
     assert!(startup_mode(&root, &selected.join("bin/codex"))? == Mode::Startup);
-    assert!(prune::obsolete(&root, running, |_| Ok(Vec::new())).is_err());
+    assert!(prune::obsolete(&root, running, |_| Ok(false)).is_err());
     assert!(idle.exists());
-    prune::obsolete(&root, running, |cli| {
-        Ok(vec![cli.to_owned(), active.join("bin/codex")])
+    let current = selected.join("bin/codex");
+    prune::obsolete(&root, running, |file| {
+        Ok(file == current || file == active.join("codex-path/rg"))
     })?;
     assert!(!idle.exists());
     assert!(active.exists());
-    prune::obsolete(&root, running, |cli| Ok(vec![cli.to_owned()]))?;
+    prune::obsolete(&root, running, |file| Ok(file == current))?;
     assert!(!active.exists());
     assert!(mismatched.exists());
     assert_eq!(root.join("current").canonicalize()?, selected);
@@ -340,7 +341,10 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     assert!(before[1].line.to_string().ends_with(" · Building · Run"));
     assert_eq!(before[1].hyperlinks[0].destination, health.status.url);
     health.status.url = "https://github.com/agoodkind/codex/pull/3".into();
-    assert_eq!(health.banner(now(), running, Mode::Startup).label, "Checking");
+    assert_eq!(
+        health.banner(now(), running, Mode::Startup).label,
+        "Checking"
+    );
     health.status.url = "https://github.com/agoodkind/codex/actions/runs/10".into();
     health.status.state = State::Published;
     health.status.pr = Some(3);

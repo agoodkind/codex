@@ -16,7 +16,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
 use std::path::Component;
 use std::path::Path;
-use std::process::Command;
+use std::time::Duration;
 use tar::Archive;
 
 pub const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
@@ -39,49 +39,60 @@ pub fn stable(value: &str) -> Result<Version> {
     Ok(version)
 }
 
-fn request(url: &str) -> Command {
-    let mut curl = Command::new("/usr/bin/curl");
-    curl.args([
-        "-q",
-        "--silent",
-        "--fail",
-        "--proto",
-        "=https",
-        "--connect-timeout",
-        "5",
-        "--url",
-        url,
-    ]);
-    curl
+fn request(url: &str, seconds: u64) -> Result<ureq::http::Response<ureq::Body>> {
+    use ureq::tls::RootCerts;
+    use ureq::tls::TlsConfig;
+    use ureq::tls::TlsProvider;
+
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    let agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .https_only(true)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_global(Some(Duration::from_secs(seconds)))
+        .max_redirects(if url == UPSTREAM { 0 } else { 10 })
+        .build()
+        .new_agent();
+    agent
+        .get(url)
+        .call()
+        .with_context(|| format!("Cannot fetch {url}"))
 }
 
 pub fn metadata(url: &str) -> Result<Vec<u8>> {
-    let mut curl = request(url);
+    let mut response = request(url, 15)?;
     if url == UPSTREAM {
-        curl.args(["--output", "/dev/null", "--write-out", "%{redirect_url}"]);
-    } else {
-        curl.arg("--location");
+        ensure!(
+            response.status().is_redirection(),
+            "Expected a stable release redirect"
+        );
+        let location = response
+            .headers()
+            .get(ureq::http::header::LOCATION)
+            .context("Missing stable release URL")?;
+        return Ok(location.as_bytes().to_vec());
     }
-    let output = curl
-        .args(["--max-time", "15", "--max-filesize", "65536"])
-        .output()?;
-    ensure!(output.status.success(), "Cannot fetch {url}");
-    Ok(output.stdout)
+    ensure!(response.status().is_success(), "Cannot fetch {url}");
+    Ok(response
+        .body_mut()
+        .with_config()
+        .limit(65_536)
+        .read_to_vec()?)
 }
 
 pub fn download(url: &str) -> Result<File> {
-    let archive = tempfile::tempfile()?;
-    let output = request(url)
-        .args([
-            "--location",
-            "--max-time",
-            "300",
-            "--max-filesize",
-            "536870912",
-        ])
-        .stdout(archive.try_clone()?)
-        .output()?;
-    ensure!(output.status.success(), "Cannot download {url}");
+    let mut response = request(url, 300)?;
+    ensure!(response.status().is_success(), "Cannot download {url}");
+    let mut archive = tempfile::tempfile()?;
+    let mut reader = response
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024 * 1024)
+        .reader();
+    io::copy(&mut reader, &mut archive)?;
     Ok(archive)
 }
 
@@ -144,7 +155,7 @@ impl Signer {
             Self::OpenAi(identifier) => ("2DC432GLL2", identifier.as_str()),
         };
         Ok(format!(
-            r#"=anchor apple generic and identifier "{identifier}" and certificate leaf[subject.OU] = "{team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized"#
+            r#"anchor apple generic and identifier "{identifier}" and certificate leaf[subject.OU] = "{team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized"#
         ))
     }
 }
@@ -154,36 +165,69 @@ pub enum Check<'a> {
     Version(&'a Path, &'a str),
 }
 
-pub fn verify(check: Check<'_>) -> Result<()> {
-    let (path, signer) = match check {
-        Check::Signature(path, signer) => (path, signer),
-        Check::Version(cli, expected) => {
-            let output = Command::new(cli).arg("--version").output()?;
-            ensure!(
-                output.status.success() && String::from_utf8(output.stdout)?.trim() == expected,
-                "The CLI did not report {expected}"
-            );
-            return Ok(());
-        }
-    };
-    let requirement = signer.requirement(option_env!("CODEX_FORK_TEAM_ID"))?;
+#[cfg(target_os = "macos")]
+pub fn executable_version(path: &Path) -> Result<String> {
+    use object::Object;
+    use object::ObjectSection;
+    use object::read::ReadCache;
+    use object::read::macho::MachOFile64;
+
+    let data = ReadCache::new(File::open(path)?);
+    let binary = MachOFile64::<object::Endianness, _>::parse(&data)?;
     ensure!(
-        Command::new("/usr/bin/codesign")
-            .args([
-                "--verify",
-                "--strict",
-                "--check-notarization",
-                "-R",
-                &requirement
-            ])
-            .arg(path)
-            .output()?
-            .status
-            .success(),
-        "Developer ID, Team ID, identifier or notarization check failed for {}",
-        path.display()
+        binary.architecture() == object::Architecture::Aarch64,
+        "Expected an Apple Silicon CLI"
     );
+    let section = binary
+        .section_by_name("__codex_version")
+        .context("Missing fork version in the CLI")?;
+    ensure!(section.size() <= 128, "Invalid CLI version length");
+    let version = std::str::from_utf8(section.data()?)?;
+    ensure!(
+        crate::managed_install::fork_version(version).is_some(),
+        "Invalid CLI fork version"
+    );
+    Ok(version.to_owned())
+}
+
+#[cfg(target_os = "macos")]
+pub fn verify(check: Check<'_>) -> Result<()> {
+    use core_foundation::url::CFURL;
+    use security_framework::os::macos::code_signing::Flags;
+    use security_framework::os::macos::code_signing::SecRequirement;
+    use security_framework::os::macos::code_signing::SecStaticCode;
+
+    match check {
+        Check::Version(cli, expected) => {
+            ensure!(
+                executable_version(cli)? == expected,
+                "Expected CLI version {expected}"
+            );
+        }
+        Check::Signature(path, signer) => {
+            let url = CFURL::from_path(path, false).context("Invalid code path")?;
+            let code = SecStaticCode::from_path(&url, Flags::NONE)?;
+            let requirement = signer
+                .requirement(option_env!("CODEX_FORK_TEAM_ID"))?
+                .parse::<SecRequirement>()?;
+            code.check_validity(
+                Flags::STRICT_VALIDATE | Flags::CHECK_ALL_ARCHITECTURES,
+                &requirement,
+            )
+            .with_context(|| {
+                format!(
+                    "Signature or notarization check failed for {}",
+                    path.display()
+                )
+            })?;
+        }
+    }
     Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn verify(_: Check<'_>) -> Result<()> {
+    anyhow::bail!("Fork verification requires macOS")
 }
 
 fn is_library(path: &Path) -> bool {
@@ -270,7 +314,7 @@ pub(crate) fn unpack(
         payload.join("codex-package.json").is_file(),
         "Missing codex-package.json"
     );
-    let expected = format!("codex-cli {}+ag.{}", manifest.upstream, manifest.revision);
+    let expected = format!("{}+ag.{}", manifest.upstream, manifest.revision);
     verify_file(Check::Version(&payload.join("bin/codex"), &expected))?;
     Ok(())
 }

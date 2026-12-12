@@ -308,8 +308,15 @@ async fn prepare_from_package(
         digest
     };
     validate_package(stage.path(), entrypoint)?;
-    let binary_version =
-        managed_install::managed_codex_version(&stage.path().join(entrypoint)).await?;
+    let staged_cli = stage.path().join(entrypoint);
+    #[cfg(target_os = "macos")]
+    let binary_version = if fork {
+        crate::fork_release::executable_version(&staged_cli)?
+    } else {
+        managed_install::managed_codex_version(&staged_cli).await?
+    };
+    #[cfg(not(target_os = "macos"))]
+    let binary_version = managed_install::managed_codex_version(&staged_cli).await?;
     anyhow::ensure!(
         !(stable || fork) || version == binary_version,
         "the CLI package version does not match its executable"

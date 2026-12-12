@@ -3,44 +3,48 @@ use super::stable;
 use anyhow::Result;
 use anyhow::ensure;
 use semver::Version;
-use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 
-// Older releases do not take a package lock. macOS reports mapped binaries and libraries as txt.
-pub(super) fn mapped_files(selected: &Path) -> Result<Vec<PathBuf>> {
-    ensure!(
-        std::env::current_exe()?.canonicalize()? == selected,
-        "Fork selection changed"
-    );
-    let output = Command::new("/usr/sbin/lsof")
-        .args(["-nP", "-d", "txt", "-Fn0"])
-        .output()?;
-    ensure!(
-        output.status.success() && output.stderr.is_empty(),
-        "Cannot inspect mapped files with lsof"
-    );
-    let mut mapped = Vec::new();
-    let mut fields = output.stdout.split(|byte| *byte == 0);
-    while let Some(field) = fields.next() {
-        if field == b"\nftxt" {
-            let Some(name) = fields.next().and_then(|field| field.strip_prefix(b"n")) else {
-                anyhow::bail!("Missing mapped file name");
-            };
-            let path = PathBuf::from(OsStr::from_bytes(name));
-            ensure!(path.is_absolute(), "Cannot resolve a mapped file");
-            mapped.push(path);
-        } else {
-            ensure!(
-                field == b"\n" || field.trim_ascii_start().starts_with(b"p"),
-                "Unexpected lsof record"
-            );
-        }
+#[cfg(target_os = "macos")]
+pub(super) fn in_use(path: &Path) -> Result<bool> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    unsafe extern "C" {
+        fn proc_listpidspath(
+            kind: u32,
+            info: u32,
+            path: *const libc::c_char,
+            flags: u32,
+            buffer: *mut libc::c_void,
+            size: libc::c_int,
+        ) -> libc::c_int;
     }
-    Ok(mapped)
+    const PROC_ALL_PIDS: u32 = 1;
+    let name = CString::new(path.as_os_str().as_bytes())?;
+    let mut pid: libc::pid_t = 0;
+    // libproc writes at most one PID. Any match prevents removal.
+    let bytes = unsafe {
+        proc_listpidspath(
+            PROC_ALL_PIDS,
+            0,
+            name.as_ptr(),
+            0,
+            std::ptr::from_mut(&mut pid).cast(),
+            size_of::<libc::pid_t>() as libc::c_int,
+        )
+    };
+    if bytes < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(bytes != 0)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn in_use(_: &Path) -> Result<bool> {
+    anyhow::bail!("Checking active fork packages requires macOS")
 }
 
 fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> {
@@ -96,7 +100,7 @@ fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> 
 pub(super) fn obsolete(
     root: &Path,
     running: (&str, u64),
-    inspect: impl FnOnce(&Path) -> Result<Vec<PathBuf>>,
+    in_use: impl Fn(&Path) -> Result<bool>,
 ) -> Result<()> {
     let root = root.canonicalize()?;
     let selected = root.join("current").canonicalize()?;
@@ -119,16 +123,21 @@ pub(super) fn obsolete(
         return Ok(());
     }
     let cli = selected.join("bin/codex");
-    let mapped = inspect(&cli)?;
     ensure!(
-        mapped.contains(&cli),
+        in_use(&cli)?,
         "Cannot confirm the running fork in the process list"
     );
-    for (directory, package) in candidates {
-        if !mapped.iter().any(|path| path.starts_with(&directory)) {
-            fs::remove_dir_all(package)?;
-            fs::remove_dir(directory)?;
+    'packages: for (directory, package) in candidates {
+        for entry in walkdir::WalkDir::new(&package) {
+            let entry = entry?;
+            if entry.file_type().is_symlink()
+                || entry.file_type().is_file() && in_use(entry.path())?
+            {
+                continue 'packages;
+            }
         }
+        fs::remove_dir_all(package)?;
+        fs::remove_dir(directory)?;
     }
     Ok(())
 }

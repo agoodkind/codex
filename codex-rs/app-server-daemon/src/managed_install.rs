@@ -125,6 +125,12 @@ pub(crate) async fn supports_daemon_update_loop(codex_bin: &Path) -> bool {
 
 /// Probe an internal daemon command without running a long-lived process.
 pub(crate) async fn supports_daemon_command(codex_bin: &Path, args: &[&str]) -> bool {
+    #[cfg(target_os = "macos")]
+    if matches!(args, ["pid-update-loop" | "update", "--help"])
+        && crate::fork_release::executable_version(codex_bin).is_ok()
+    {
+        return true;
+    }
     let mut command = Command::new(codex_bin);
     #[cfg(windows)]
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
@@ -153,6 +159,11 @@ pub(crate) async fn resolved_managed_codex_bin(codex_bin: &Path) -> Result<PathB
 }
 
 pub(crate) async fn managed_codex_version(codex_bin: &Path) -> Result<String> {
+    #[cfg(target_os = "macos")]
+    if let Ok(version) = crate::fork_release::executable_version(codex_bin) {
+        return Ok(version);
+    }
+    // Older and upstream binaries report their version through the CLI.
     let mut command = Command::new(codex_bin);
     #[cfg(windows)]
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
