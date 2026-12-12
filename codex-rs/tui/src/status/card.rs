@@ -2,9 +2,10 @@ use crate::legacy_core::config::Config;
 use crate::line_truncation::line_width;
 use crate::session_state::ConfirmedPermissions;
 use crate::style::accent_color;
+use crate::terminal_hyperlinks::visible_lines;
 use crate::token_usage::TokenUsage;
 use crate::token_usage::TokenUsageInfo;
-use crate::version::CODEX_CLI_VERSION;
+use crate::version::cli_version;
 use chrono::DateTime;
 use chrono::Local;
 use codex_app_server_protocol::AskForApproval;
@@ -561,6 +562,7 @@ impl StatusReport {
                 id,
                 label: row.label.clone(),
                 value,
+                url: None,
             });
             formatted.push(ReportRow { field, lines });
         }
@@ -713,10 +715,37 @@ fn decorate_workspace_sandbox_label(sandbox: &str, workspace_root_suffix: Option
 }
 
 impl StatusReport {
-    pub(crate) const TAB_TITLES: [&str; 3] = ["Overview", "Configuration", "Session"];
+    const SHOW_UPDATES: bool = cfg!(any(target_os = "macos", all(test, target_os = "linux")))
+        && option_env!("CODEX_FORK_REVISION").is_some();
+    pub(crate) const TAB_TITLES: &[&str] = if Self::SHOW_UPDATES {
+        &["Overview", "Configuration", "Session", "Updates"]
+    } else {
+        &["Overview", "Configuration", "Session"]
+    };
 
-    pub(crate) fn tabs(&self, width: u16) -> [StatusTab; Self::TAB_TITLES.len()] {
-        self.render_sections(width, StatusLayout::Tabs)
+    pub(crate) fn tabs(&self, width: u16) -> Vec<StatusTab> {
+        let mut tabs = Vec::from(self.render_sections(width, StatusLayout::Tabs));
+        tabs.extend(self.updates(width));
+        tabs
+    }
+
+    fn updates(&self, width: u16) -> Option<StatusTab> {
+        if width == 0 {
+            return Self::SHOW_UPDATES.then(StatusTab::default);
+        }
+        #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+        if Self::SHOW_UPDATES {
+            let status = crate::fork_update::banner();
+            let status = status
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            return Some(super::updates::tab(
+                width,
+                &status,
+                self.remote_connection.as_ref(),
+            ));
+        }
+        None
     }
 
     pub(crate) fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -724,14 +753,16 @@ impl StatusReport {
             self.render_sections(width, StatusLayout::FullReport);
         configuration.lines.extend(session.lines);
         configuration.lines.extend(overview.lines);
-        configuration.lines
+        if let Some(updates) = self.updates(width)
+            && !updates.lines.is_empty()
+        {
+            configuration.lines.push(Default::default());
+            configuration.lines.extend(updates.lines);
+        }
+        visible_lines(configuration.lines)
     }
 
-    fn render_sections(
-        &self,
-        width: u16,
-        layout: StatusLayout,
-    ) -> [StatusTab; Self::TAB_TITLES.len()] {
+    fn render_sections(&self, width: u16, layout: StatusLayout) -> [StatusTab; 3] {
         let available_width = usize::from(width);
         if available_width == 0 {
             return Default::default();
@@ -916,7 +947,7 @@ impl StatusReport {
         let mut rendered = Vec::new();
         if !tabbed {
             let mut title = vec![indent.into()];
-            title.extend(crate::history_cell::codex_title(CODEX_CLI_VERSION));
+            title.extend(crate::history_cell::codex_title(cli_version()));
             rendered = word_wrap_lines(
                 [Line::from(title)],
                 RtOptions::new(available_width).subsequent_indent(indent.into()),
