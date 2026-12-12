@@ -1,8 +1,8 @@
 name: Cache Rust dependencies
-description: Restore Cargo downloads and build outputs for one compilation profile.
+description: Share Cargo downloads across jobs and cache compiled files by profile.
 inputs:
   profile:
-    description: Separate Linux tests, Apple Silicon PR builds, and signed release builds.
+    description: Cache compiled files separately for Linux tests and Apple Silicon releases.
     required: true
 runs:
   using: composite
@@ -12,6 +12,11 @@ runs:
         path: |
           ~/.cargo/registry/cache
           ~/.cargo/git/db
+        key: cargo-downloads-${{ hashFiles('codex-rs/Cargo.lock') }}
+        restore-keys: cargo-downloads-
+    - uses: actions/cache@v6
+      with:
+        path: |
           codex-rs/target
           !codex-rs/target/**/incremental
           !codex-rs/target/**/codex
