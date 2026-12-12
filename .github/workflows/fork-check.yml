@@ -1,4 +1,4 @@
-name: Check the Codex fork
+name: Test prompt suggestions and CLI updates
 on:
   pull_request:
     branches: [main]
@@ -40,7 +40,7 @@ jobs:
         run: cargo test --config "$V8_PATCH" --locked --profile dev-small ${{ matrix.targets }} -- ::ag_
 
   verify:
-    name: Verify fork
+    name: Verify Rust tests
     needs: rust
     if: always()
     runs-on: ubuntu-24.04

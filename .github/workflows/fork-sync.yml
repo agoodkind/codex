@@ -1,4 +1,4 @@
-name: Import stable Codex releases
+name: Import upstream Codex releases
 on:
   schedule:
     - cron: "17 * * * *"
@@ -30,7 +30,7 @@ jobs:
         with:
           app-id: ${{ vars.SYNC_APP_ID }}
           private-key: ${{ secrets.SYNC_PRIVATE_KEY }}
-      - name: Integrate the next stable release
+      - name: Import next stable release
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           CHECKS_TOKEN: ${{ github.token }}
