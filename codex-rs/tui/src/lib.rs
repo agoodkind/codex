@@ -180,7 +180,7 @@ mod terminal_program_status;
 use app::terminal_resume;
 pub use insert_history::insert_history_lines;
 mod footer_hint;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 pub mod fork_update;
 mod key_hint;
 mod keymap;

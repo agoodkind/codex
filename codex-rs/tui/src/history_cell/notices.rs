@@ -334,7 +334,7 @@ impl HistoryCell for DeprecationNoticeCell {
         lines
     }
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 pub(crate) fn new_fork_status(message: String) -> WebHyperlinkHistoryCell {
     WebHyperlinkHistoryCell::new(vec![message.into()])
 }

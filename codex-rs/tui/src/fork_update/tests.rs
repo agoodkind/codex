@@ -38,13 +38,13 @@ fn metadata_for(url: &str, state: &str, payload: &[u8]) -> Result<Vec<u8>> {
 fn package(malicious: Option<tar::EntryType>) -> Vec<u8> {
     let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
     for path in [
-        "bin/codex",
+        "./bin/codex",
         "bin/codex-exec-server",
         "bin/codex-code-mode-host",
         "codex-path/rg",
         "codex-package.json",
         "codex-resources/voice/bin/codex-voice-host",
-        "codex-resources/voice/lib.dylib",
+        "codex-resources/voice/lib/libffi.8.dylib",
     ] {
         let mut header = tar::Header::new_gnu();
         header.set_mode(if path.ends_with("json") || path.ends_with("dylib") {
@@ -103,7 +103,16 @@ fn installs_a_numeric_revision_once_and_preserves_previous_packages() -> Result<
         |url| download_bytes(url, &payload),
         |check| {
             match check {
-                install::Check::Signature(_) => verified.set(verified.get() + 1),
+                install::Check::Signature(path, signer) => {
+                    let requirement = signer.requirement(Some("TESTTEAM01"))?;
+                    if path.ends_with("bin/codex") {
+                        assert!(requirement.contains(r#"identifier "com.agoodkind.codex.codex""#));
+                        assert!(requirement.contains(r#"subject.OU] = "TESTTEAM01""#));
+                    } else {
+                        assert!(requirement.contains(r#"subject.OU] = "2DC432GLL2""#));
+                    }
+                    verified.set(verified.get() + 1);
+                }
                 install::Check::Version(_, expected) => {
                     assert_eq!(verified.get(), 6);
                     assert_eq!(expected, "codex-cli 0.177.3+ag.10");
@@ -171,7 +180,7 @@ fn rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> Res
             },
             |check| {
                 match check {
-                    install::Check::Signature(path) => ensure!(
+                    install::Check::Signature(path, _) => ensure!(
                         failure != "signature" || !path.ends_with("rg"),
                         "invalid signature"
                     ),
@@ -341,4 +350,51 @@ fn reinstalls_after_rollback_without_reusing_the_retained_copy() -> Result<()> {
     assert!(root.join(retained).join("bin/codex").is_file());
     assert_eq!(fs::read_to_string(root.join("current/bin/codex"))?, "new");
     Ok(())
+}
+
+#[test]
+fn binds_helpers_to_the_official_signing_identifiers() -> Result<()> {
+    for (path, identifier) in [
+        ("bin/codex-exec-server", "codex-exec-server"),
+        ("bin/codex-code-mode-host", "codex-code-mode-host"),
+        ("codex-path/rg", "com.openai.codex.rg"),
+        (
+            "codex-resources/voice/bin/codex-voice-host",
+            "com.openai.codex.voice-host",
+        ),
+        (
+            "codex-resources/voice/lib/libffi.8.dylib",
+            "com.openai.codex.voice.libffi.8.dylib",
+        ),
+        (
+            "codex-resources/voice/plugins/libgstapp.dylib",
+            "com.openai.codex.voice.libgstapp.dylib",
+        ),
+    ] {
+        let signer = install::Signer::for_path(Path::new(path))?;
+        let requirement = signer.requirement(None)?;
+        assert!(requirement.contains(&format!(r#"identifier "{identifier}""#)));
+        assert!(requirement.contains(r#"subject.OU] = "2DC432GLL2""#));
+        assert!(requirement.ends_with("and notarized"));
+    }
+    let fork = install::Signer::for_path(Path::new("bin/codex"))?;
+    assert!(fork.requirement(None).is_err());
+    assert!(fork.requirement(Some("BAD")).is_err());
+    for invalid in [
+        "other/bin/codex",
+        "bin/other",
+        "lib/other.dylib",
+        "codex-resources/voice/plugins/nested/lib.dylib",
+        "codex-resources/voice/lib/\".dylib",
+    ] {
+        assert!(install::Signer::for_path(Path::new(invalid)).is_err());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_rejects_real_updates_before_network_or_installation() {
+    assert!(update().unwrap_err().to_string().contains("require macOS"));
+    assert!(startup(|_| panic!("unexpected startup")).is_err());
 }

@@ -245,8 +245,8 @@ fn check(
 
 fn location() -> Result<PathBuf> {
     ensure!(
-        cfg!(target_arch = "aarch64"),
-        "Fork releases require Apple Silicon"
+        cfg!(all(target_os = "macos", target_arch = "aarch64")),
+        "Fork releases require macOS on Apple Silicon"
     );
     Ok(dirs::home_dir()
         .context("Cannot locate the home directory")?

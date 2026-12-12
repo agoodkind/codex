@@ -24,14 +24,70 @@ const REQUIRED: [&str; 5] = [
     "codex-resources/voice/bin/codex-voice-host",
 ];
 
+pub(super) enum Signer {
+    Fork,
+    OpenAi(String),
+}
+
+impl Signer {
+    pub(super) fn for_path(path: &Path) -> Result<Self> {
+        let path = path
+            .to_str()
+            .context("Invalid executable path")?
+            .trim_start_matches("./");
+        let identifier = match path {
+            "bin/codex" => return Ok(Self::Fork),
+            "bin/codex-exec-server" => "codex-exec-server",
+            "bin/codex-code-mode-host" => "codex-code-mode-host",
+            "codex-path/rg" => "com.openai.codex.rg",
+            "codex-resources/voice/bin/codex-voice-host" => "com.openai.codex.voice-host",
+            _ => {
+                let name = path
+                    .strip_prefix("codex-resources/voice/lib/")
+                    .or_else(|| path.strip_prefix("codex-resources/voice/plugins/"))
+                    .with_context(|| format!("Unexpected executable {path}"))?;
+                ensure!(
+                    name.ends_with(".dylib")
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+                    "Invalid voice library name"
+                );
+                return Ok(Self::OpenAi(format!("com.openai.codex.voice.{name}")));
+            }
+        };
+        Ok(Self::OpenAi(identifier.to_owned()))
+    }
+
+    pub(super) fn requirement(&self, fork_team: Option<&str>) -> Result<String> {
+        let (team, identifier) = match self {
+            Self::Fork => {
+                let team = fork_team.context("Build with CODEX_FORK_TEAM_ID")?;
+                ensure!(
+                    team.len() == 10
+                        && team
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
+                    "Invalid CODEX_FORK_TEAM_ID"
+                );
+                (team, "com.agoodkind.codex.codex")
+            }
+            Self::OpenAi(identifier) => ("2DC432GLL2", identifier.as_str()),
+        };
+        Ok(format!(
+            r#"=anchor apple generic and identifier "{identifier}" and certificate leaf[subject.OU] = "{team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized"#
+        ))
+    }
+}
+
 pub(super) enum Check<'a> {
-    Signature(&'a Path),
+    Signature(&'a Path, Signer),
     Version(&'a Path, &'a str),
 }
 
 pub(super) fn verify(check: Check<'_>) -> Result<()> {
-    let path = match check {
-        Check::Signature(path) => path,
+    let (path, signer) = match check {
+        Check::Signature(path, signer) => (path, signer),
         Check::Version(cli, expected) => {
             let output = Command::new(cli).arg("--version").output()?;
             ensure!(
@@ -41,14 +97,7 @@ pub(super) fn verify(check: Check<'_>) -> Result<()> {
             return Ok(());
         }
     };
-    let team = option_env!("CODEX_FORK_TEAM_ID").context("Build with CODEX_FORK_TEAM_ID")?;
-    ensure!(
-        team.len() == 10 && team.bytes().all(|b| b.is_ascii_alphanumeric()),
-        "Invalid CODEX_FORK_TEAM_ID"
-    );
-    let requirement = format!(
-        r#"=anchor apple generic and certificate leaf[subject.OU] = "{team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized"#
-    );
+    let requirement = signer.requirement(option_env!("CODEX_FORK_TEAM_ID"))?;
     ensure!(
         Command::new("/usr/bin/codesign")
             .args([
@@ -62,14 +111,15 @@ pub(super) fn verify(check: Check<'_>) -> Result<()> {
             .output()?
             .status
             .success(),
-        "Developer ID, Team ID or notarization check failed for {}",
+        "Developer ID, Team ID, identifier or notarization check failed for {}",
         path.display()
     );
     Ok(())
 }
 
 fn is_library(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == "dylib")
+    path.extension()
+        .is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"dylib"))
 }
 
 pub(super) fn install(
@@ -117,7 +167,7 @@ pub(super) fn install(
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         drop(file);
         if executable || is_library(&destination) {
-            verify_file(Check::Signature(&destination))?;
+            verify_file(Check::Signature(&destination, Signer::for_path(&path)?))?;
         }
     }
     for required in REQUIRED {
