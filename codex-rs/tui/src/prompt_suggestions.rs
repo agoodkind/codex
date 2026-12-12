@@ -4,11 +4,11 @@
 use codex_config::types::TuiPromptSuggestionKey;
 use codex_protocol::ThreadId;
 use crossterm::event::KeyCode;
+use serde::Deserialize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -32,8 +32,14 @@ pub(crate) struct SuggestionKeys {
 }
 
 impl SuggestionKeys {
-    pub(crate) fn resolve(configured: TuiPromptSuggestionKey, cancellation: CancellationToken) -> Self {
-        let keys = Self { configured, ..Self::default() };
+    pub(crate) fn resolve(
+        configured: TuiPromptSuggestionKey,
+        cancellation: CancellationToken,
+    ) -> Self {
+        let keys = Self {
+            configured,
+            ..Self::default()
+        };
         if configured == TuiPromptSuggestionKey::Auto
             && let Ok(block) = std::env::var("REX_BLOCK")
             && block.starts_with("block:")
@@ -64,8 +70,10 @@ impl SuggestionKeys {
 
     pub(crate) fn accepts(&self, code: KeyCode) -> bool {
         match self.configured {
-            TuiPromptSuggestionKey::Auto => code == KeyCode::Tab
-                || (code == KeyCode::Char(' ') && self.mobile.load(Ordering::Relaxed)),
+            TuiPromptSuggestionKey::Auto => {
+                code == KeyCode::Tab
+                    || (code == KeyCode::Char(' ') && self.mobile.load(Ordering::Relaxed))
+            }
             TuiPromptSuggestionKey::Tab => code == KeyCode::Tab,
             TuiPromptSuggestionKey::Space => code == KeyCode::Char(' '),
             TuiPromptSuggestionKey::Right => code == KeyCode::Right,
@@ -74,7 +82,10 @@ impl SuggestionKeys {
 }
 
 fn mobile_block_owner(session: &serde_json::Value, block: &str) -> bool {
-    let owner = session["windows"].as_array().into_iter().flatten()
+    let owner = session["windows"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .flat_map(|window| window["layers"].as_array().into_iter().flatten())
         .flat_map(|layer| layer["blocks"].as_array().into_iter().flatten())
         .find(|pane| pane["block_id"] == block)
@@ -82,12 +93,46 @@ fn mobile_block_owner(session: &serde_json::Value, block: &str) -> bool {
     let Some(owner) = owner.filter(|id| !id.is_empty()) else {
         return false;
     };
-    session["clients"].as_array().into_iter().flatten().any(|client| {
-        client["client_id"] == owner
-            && client["connection_state"] == "connected"
-            && client["info"]["kind"] == "app"
-            && matches!(client["info"]["platform"].as_str(), Some("ios" | "android"))
-    })
+    session["clients"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|client| {
+            client["client_id"] == owner
+                && client["connection_state"] == "connected"
+                && client["info"]["kind"] == "app"
+                && matches!(client["info"]["platform"].as_str(), Some("ios" | "android"))
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn ag_auto_accepts_space_only_for_the_connected_mobile_owner() {
+    let keys = SuggestionKeys::default();
+    for (platform, state, expected) in [
+        ("ios", "connected", true),
+        ("android", "connected", true),
+        ("macos", "connected", false),
+        ("ios", "disconnected", false),
+    ] {
+        let session = serde_json::json!({
+            "clients": [
+                {"client_id": "other", "connection_state": "connected", "info": {"kind": "app", "platform": "ios"}},
+                {"client_id": "owner", "connection_state": state, "info": {"kind": "app", "platform": platform}}
+            ],
+            "windows": [{"layers": [{"blocks": [
+                {"block_id": "block:other", "owner": "other"},
+                {"block_id": "block:current", "owner": "owner"}
+            ]}]}]
+        });
+        keys.mobile.store(
+            mobile_block_owner(&session, "block:current"),
+            Ordering::Relaxed,
+        );
+        assert!(keys.accepts(KeyCode::Tab));
+        assert_eq!(keys.accepts(KeyCode::Char(' ')), expected);
+        assert!(!mobile_block_owner(&session, "block:missing"));
+    }
 }
 
 pub(crate) struct PromptSuggestion {

@@ -832,6 +832,16 @@ pub enum TuiPetAnchor {
     ScreenBottom,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TuiPromptSuggestionKey {
+    #[default]
+    Auto,
+    Tab,
+    Space,
+    Right,
+}
+
 /// Right-click text paste when the fullscreen TUI has no selection.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Default)]
 #[serde(rename_all = "lowercase")]
@@ -996,6 +1006,10 @@ pub struct Tui {
     /// Defaults to `true`. Disabling this leaves `/recap` available on demand.
     #[serde(default = "default_true")]
     pub auto_recap: bool,
+
+    /// Choose the key that accepts a suggestion for editing. Auto uses Tab and also accepts Space when a Rex mobile app owns the pane.
+    #[serde(default)]
+    pub prompt_suggestion_key: TuiPromptSuggestionKey,
 
     /// Suggest a next message after successful turns. Defaults to `true`.
     #[schemars(default = "default_true")]

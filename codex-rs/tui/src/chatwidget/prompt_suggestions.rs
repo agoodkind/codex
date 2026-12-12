@@ -32,12 +32,17 @@ impl ChatWidget {
             .turn_lifecycle
             .suggestion_summary
             .or(self.config.model_reasoning_summary);
+        let cancellation = CancellationToken::new();
         let request = SuggestionRequest {
+            keys: crate::prompt_suggestions::SuggestionKeys::resolve(
+                self.local_settings.tui.prompt_suggestion_key,
+                cancellation.clone(),
+            ),
             thread_id,
             turn_id,
             summary,
             id: uuid::Uuid::new_v4(),
-            cancellation: CancellationToken::new(),
+            cancellation,
             generation_finished: CancellationToken::new(),
         };
         self.bottom_pane.set_prompt_suggestion(request.clone());

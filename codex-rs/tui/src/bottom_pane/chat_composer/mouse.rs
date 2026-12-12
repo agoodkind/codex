@@ -142,6 +142,16 @@ impl ChatComposer {
 
     /// Dispatch after preparation and rendering have refreshed the viewport.
     pub(crate) fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        let tapped_suggestion = event.kind == MouseEventKind::Down(MouseButton::Left)
+            && event.modifiers.is_empty()
+            && self
+                .suggestion_rows
+                .borrow()
+                .iter()
+                .any(|row| row.contains((event.column, event.row).into()));
+        if tapped_suggestion && self.accept_visible_prompt_suggestion() {
+            return true;
+        }
         if self
             .draft
             .textarea

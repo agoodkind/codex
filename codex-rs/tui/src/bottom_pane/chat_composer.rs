@@ -119,8 +119,8 @@
 //!
 //! Plain-text history recall strips images and their placeholders.
 //!
-//! Follow-up suggestions live outside the draft. Empty, focused, editable composers show
-//! them dimly; Tab copies one into the draft and a separate Enter submits. Escape cancels
+//! An empty composer shows the suggestion in dim text. Typing hides it until the draft
+//! is empty again. Accepting copies the text into the draft. Escape cancels
 //! even a pending suggestion. Popups, Vim Escape, attachments, and paste bursts take precedence.
 //! Interactive transcript footers hide the suggestion and its reserved height until editing resumes.
 //! When recalling a persistent entry, encoded task links restore atomic elements and bindings.
@@ -702,8 +702,9 @@ pub(crate) struct ChatComposer {
     attachments: AttachmentState,
     placeholder_text: String,
     prompt_suggestion: Option<crate::prompt_suggestions::PromptSuggestion>,
-    suggestion_tab_reserved: KeymapContextSet,
-    suggestion_tab_accepted: bool,
+    suggestion_rows: std::cell::RefCell<Vec<Rect>>,
+    suggestion_reserved: HashMap<KeyCode, KeymapContextSet>,
+    suggestion_accepted: Option<KeyCode>,
     blocks_direct_input: bool,
     is_task_running: bool,
     queue_submissions: bool,
@@ -889,8 +890,9 @@ impl ChatComposer {
             attachments: AttachmentState::default(),
             placeholder_text,
             prompt_suggestion: None,
-            suggestion_tab_reserved: KeymapContextSet::default(),
-            suggestion_tab_accepted: false,
+            suggestion_rows: Default::default(),
+            suggestion_reserved: HashMap::new(),
+            suggestion_accepted: None,
             blocks_direct_input: false,
             is_task_running: false,
             queue_submissions: false,
@@ -1160,22 +1162,7 @@ impl ChatComposer {
     /// the same snapshot's editor bindings so a live remap cannot leave submit
     /// keys updated while cursor/editing keys still use old defaults.
     pub(crate) fn set_keymap_bindings(&mut self, keymap: &RuntimeKeymap) {
-        self.suggestion_tab_reserved = crate::keymap::keymap_action_ids()
-            .filter(|action| {
-                matches!(
-                    action.context,
-                    KeymapContext::Editor | KeymapContext::VimNormal | KeymapContext::Composer
-                ) && !(action.context == KeymapContext::Composer && action.action == "queue")
-                    && crate::keymap::bindings_for_action(
-                        keymap,
-                        action.context.config_name(),
-                        action.action,
-                    )
-                    .is_some_and(|bindings| bindings.is_pressed(KeyCode::Tab.into()))
-            })
-            .fold(KeymapContextSet::default(), |contexts, action| {
-                contexts.with(action.context)
-            });
+        self.update_suggestion_bindings(keymap);
         self.submit_keys = keymap.composer.submit.clone();
         self.queue_keys = keymap.composer.queue.clone();
         self.toggle_shortcuts_keys = keymap.composer.toggle_shortcuts.clone();
@@ -2124,14 +2111,19 @@ impl ChatComposer {
         }
 
         if matches!(key_event.kind, KeyEventKind::Release) {
+            if self.suggestion_accepted == Some(key_event.code) {
+                self.suggestion_accepted = None;
+            }
             return (InputResult::None, false);
         }
 
-        self.suggestion_tab_accepted &=
-            key_event.code == KeyCode::Tab && key_event.modifiers.is_empty();
-        if self.suggestion_tab_accepted {
+        if self.suggestion_accepted == Some(key_event.code)
+            && key_event.modifiers.is_empty()
+            && (key_event.kind == KeyEventKind::Repeat || key_event.code == KeyCode::Tab)
+        {
             return (InputResult::None, false);
         }
+        self.suggestion_accepted = None;
         let is_char = matches!(key_event.code, KeyCode::Char(_));
         if !is_char {
             if self.draft.skill_completion_space.is_some() && self.draft.paste_burst.is_active() {
@@ -2165,7 +2157,13 @@ impl ChatComposer {
         if is_char && !self.draft.paste_burst.is_active() {
             self.draft.skill_completion_space = None;
         }
-        if !self.is_empty() || self.is_in_paste_burst() || self.draft.is_bash_mode {
+        if !matches!(result.0, InputResult::None)
+            || ((!self.is_empty() || self.is_in_paste_burst())
+                && self
+                    .prompt_suggestion
+                    .as_ref()
+                    .is_some_and(|suggestion| suggestion.text.is_none()))
+        {
             self.clear_prompt_suggestion();
         }
         self.after_sparkle_key(before, &result.0);
@@ -5109,7 +5107,19 @@ impl ChatComposer {
                 textarea_is_empty = false;
             }
         }
+        self.suggestion_rows.borrow_mut().clear();
         if let Some(lines) = self.prompt_suggestion_lines(textarea_rect.width, options) {
+            self.suggestion_rows
+                .borrow_mut()
+                .extend(
+                    lines
+                        .iter()
+                        .zip(textarea_rect.rows())
+                        .map(|(line, mut row)| {
+                            row.width = row.width.min(line.width() as u16);
+                            row
+                        }),
+                );
             Paragraph::new(lines).render(textarea_rect, buf);
         } else if !options.unfocused && (!self.draft.input_enabled || textarea_is_empty) {
             let text = if self.draft.input_enabled {
