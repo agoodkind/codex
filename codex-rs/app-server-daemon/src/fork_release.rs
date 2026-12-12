@@ -21,6 +21,7 @@ use tar::Archive;
 
 pub const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
 pub const UPSTREAM: &str = "https://github.com/openai/codex/releases/latest";
+pub const TAG_PREFIX: &str = "https://github.com/openai/codex/releases/tag/rust-v";
 
 #[derive(Deserialize)]
 pub struct Manifest {
@@ -76,10 +77,15 @@ pub fn metadata(url: &str) -> Result<Vec<u8>> {
         return Ok(location.as_bytes().to_vec());
     }
     ensure!(response.status().is_success(), "Cannot fetch {url}");
+    let limit = if url.starts_with(TAG_PREFIX) {
+        2 * 1024 * 1024
+    } else {
+        65_536
+    };
     Ok(response
         .body_mut()
         .with_config()
-        .limit(65_536)
+        .limit(limit)
         .read_to_vec()?)
 }
 

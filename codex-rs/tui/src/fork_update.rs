@@ -8,6 +8,7 @@ use chrono::Utc;
 use codex_app_server_daemon::fork_release as install;
 use install::Manifest;
 use install::RELEASES;
+use install::TAG_PREFIX;
 use install::UPSTREAM;
 use install::download;
 use install::metadata;
@@ -23,28 +24,40 @@ use std::sync::LazyLock;
 use std::sync::RwLock;
 
 mod prune;
+mod publication;
 #[cfg(test)]
 mod tests;
 
 const STATUS: &str = "https://raw.githubusercontent.com/agoodkind/codex/status/status.json";
+const RUN_PREFIX: &str = "https://github.com/agoodkind/codex/actions/runs/";
 const CACHE: &str = "health.json";
 const MAX_AGE: Duration = Duration::hours(6);
 
 #[derive(Debug, thiserror::Error)]
-#[error("Fork installation failed. {0}")]
+#[error("Fork installation failed. https://github.com/agoodkind/codex/releases/tag/{0}")]
 struct InstallFailed(String);
 
-fn failure_banner(error: &anyhow::Error) -> ForkStatus {
-    match error.downcast_ref::<InstallFailed>() {
-        Some(InstallFailed(url)) => ForkStatus {
-            label: "Install failed",
-            link: Some(("Release".to_owned(), url.clone())),
-        },
-        None => ForkStatus {
-            label: "Unknown",
-            link: None,
-        },
+fn failure_banner(error: &anyhow::Error, previous: &ForkStatus) -> ForkStatus {
+    let mut status = ForkStatus {
+        label: "Unknown",
+        latest: previous.latest.clone(),
+        upstream: previous.upstream.clone(),
+        published: previous.published.clone(),
+        checked: previous.checked.clone(),
+        ..Default::default()
+    };
+    if let Some(InstallFailed(tag)) = error.downcast_ref::<InstallFailed>() {
+        status.label = "Install failed";
+        status.latest = Some(tag.clone());
+        status.upstream = tag
+            .strip_prefix('v')
+            .and_then(|tag| tag.split_once("+ag."))
+            .map(|(base, _)| base.to_owned());
+        if status.upstream != previous.upstream {
+            status.published = None;
+        }
     }
+    status
 }
 
 #[derive(Deserialize, Serialize)]
@@ -62,7 +75,8 @@ struct Status {
     updated_at: DateTime<Utc>,
     detail: String,
     url: String,
-    pr: Option<u64>,
+    integration_pr: Option<u64>,
+    run: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -70,6 +84,8 @@ struct Health {
     checked: DateTime<Utc>,
     status: Status,
     latest: Option<String>,
+    waiting_for: Option<String>,
+    published_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -80,9 +96,28 @@ enum Mode {
 }
 
 impl Health {
+    fn read(root: &Path) -> Result<Self> {
+        Ok(serde_json::from_slice(&fs::read(root.join(CACHE))?)?)
+    }
+
+    fn upstream(&self) -> &str {
+        self.waiting_for.as_deref().unwrap_or(&self.status.upstream)
+    }
+
     fn banner(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> ForkStatus {
         let status = &self.status;
-        let label = match status.state {
+        let mut banner = ForkStatus {
+            label: ForkStatus::WAITING,
+            upstream: Some(self.upstream().to_owned()),
+            latest: self.latest.clone(),
+            published: self.published_at.map(publication::local_time),
+            checked: Some(publication::local_time(self.checked)),
+            ..Default::default()
+        };
+        if self.waiting_for.is_some() {
+            return banner;
+        }
+        banner.label = match status.state {
             State::Blocked if status.detail.to_ascii_lowercase().contains("conflict") => "Conflict",
             State::Blocked => "Blocked",
             State::Integrating if now - status.updated_at > MAX_AGE => "Stale",
@@ -95,35 +130,29 @@ impl Health {
                 None => "Unknown",
             },
         };
-        let pull = status.pr.or_else(|| {
-            status
-                .url
-                .strip_prefix("https://github.com/agoodkind/codex/pull/")?
-                .parse()
-                .ok()
-        });
-        let link = if let Some(number) = pull.filter(|number| *number > 0) {
-            Some((
+        if !matches!(status.state, State::Published)
+            && let Some(number) = status.integration_pr.filter(|number| *number > 0)
+        {
+            banner.link = Some((
                 format!("PR #{number}"),
                 format!("https://github.com/agoodkind/codex/pull/{number}"),
-            ))
-        } else if let Some(run) = status
-            .url
-            .strip_prefix("https://github.com/agoodkind/codex/actions/runs/")
-            && let Ok(number) = run.split('/').next().unwrap_or_default().parse::<u64>()
-        {
-            Some((
-                "Run".to_owned(),
-                format!("https://github.com/agoodkind/codex/actions/runs/{number}"),
-            ))
-        } else {
-            None
-        };
-        ForkStatus { label, link }
+            ));
+        }
+        banner.workflow = status
+            .run
+            .as_deref()
+            .or_else(|| status.url.strip_prefix(RUN_PREFIX))
+            .and_then(|run| run.parse::<u64>().ok())
+            .filter(|run| *run > 0)
+            .map(|run| format!("{RUN_PREFIX}{run}"));
+        banner
     }
 
     fn display(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> String {
         let status = &self.status;
+        if let Some(version) = &self.waiting_for {
+            return format!("OpenAI v{version} · {}", ForkStatus::WAITING);
+        }
         let version = &status.upstream;
         let link = &status.url;
         match status.state {
@@ -184,7 +213,7 @@ fn check(
     let redirect = String::from_utf8(fetch(UPSTREAM)?)?;
     let latest = stable(
         redirect
-            .strip_prefix("https://github.com/openai/codex/releases/tag/rust-v")
+            .strip_prefix(TAG_PREFIX)
             .context("Invalid OpenAI release redirect")?,
     )?;
     let status: Status = serde_json::from_slice(&fetch(STATUS)?).context("Invalid fork status")?;
@@ -197,26 +226,39 @@ fn check(
             && !status.detail.contains(char::is_control),
         "Invalid fork status details"
     );
+    let integrating = stable(&status.upstream)?;
     ensure!(
-        stable(&status.upstream)? == latest,
-        "Fork status does not cover OpenAI {latest}. https://github.com/agoodkind/codex/actions"
+        integrating <= latest,
+        "Fork status is ahead of OpenAI {latest}"
     );
+    let waiting_for = (integrating < latest).then(|| latest.to_string());
+    let published = waiting_for.is_none() && matches!(status.state, State::Published);
     let mut health = Health {
         checked: now,
         status,
         latest: None,
+        waiting_for,
+        published_at: None,
     };
-    if matches!(health.status.state, State::Published) {
+    let manifest = || -> Result<Manifest> {
         let manifest: Manifest = serde_json::from_slice(&fetch(&format!(
             "{RELEASES}/latest/download/manifest.json"
         ))?)
         .context("Invalid fork release manifest")?;
-        let target = (stable(&manifest.upstream)?, manifest.revision);
-        let tag = format!("v{}+ag.{}", target.0, target.1);
+        let version = stable(&manifest.upstream)?;
         ensure!(
-            manifest.tag == tag && target.1 > 0 && target.0 == latest,
+            manifest.tag == format!("v{version}+ag.{}", manifest.revision)
+                && manifest.revision > 0
+                && version <= latest,
             "Inconsistent fork release manifest"
         );
+        Ok(manifest)
+    };
+    if published {
+        let manifest = manifest()?;
+        let target = (stable(&manifest.upstream)?, manifest.revision);
+        ensure!(target.0 == latest, "Inconsistent fork release manifest");
+        let tag = manifest.tag.clone();
         let current = (stable(running.0)?, running.1);
         ensure!(
             target >= current,
@@ -246,10 +288,26 @@ fn check(
                 let url = format!("{RELEASES}/download/{tag}/codex-aarch64-apple-darwin.tar.gz");
                 archive(&url)
                     .and_then(|file| install::install(root, &manifest, file, verify))
-                    .with_context(|| InstallFailed(format!("{RELEASES}/tag/{tag}")))?;
+                    .with_context(|| InstallFailed(tag.clone()))?;
             }
         }
         health.latest = Some(tag);
+    } else {
+        match manifest() {
+            Ok(manifest) => health.latest = Some(manifest.tag),
+            Err(error) => tracing::warn!("Cannot read the latest fork version. {error:#}"),
+        }
+    }
+    if let Ok(cached) = Health::read(root)
+        && cached.upstream() == health.upstream()
+    {
+        health.published_at = cached.published_at;
+    }
+    if health.published_at.is_none() {
+        match fetch(&redirect).and_then(|html| publication::published_at(&html)) {
+            Ok(timestamp) => health.published_at = Some(timestamp),
+            Err(error) => tracing::warn!("Cannot read the OpenAI publication time. {error:#}"),
+        }
     }
     let cache = tempfile::NamedTempFile::new_in(root)?;
     serde_json::to_writer(cache.as_file(), &health)?;
@@ -309,10 +367,7 @@ fn startup_mode(root: &Path, executable: &Path) -> Result<Mode> {
 }
 
 static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
-    let cached = location().and_then(|root| {
-        let bytes = fs::read(root.join(CACHE))?;
-        Ok(serde_json::from_slice::<Health>(&bytes)?)
-    });
+    let cached = location().and_then(|root| Health::read(&root));
     let status = match cached {
         Ok(health) => health.banner(
             Utc::now(),
@@ -323,7 +378,7 @@ static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
             tracing::debug!("Cannot read cached fork status. {error:#}");
             ForkStatus {
                 label: "Checking",
-                link: None,
+                ..Default::default()
             }
         }
     };
@@ -347,7 +402,10 @@ pub(crate) fn startup(redraw: impl FnOnce() + Send + 'static) -> Result<()> {
                 }
                 Err(error) => {
                     tracing::warn!("Cannot refresh fork status. {error:#}");
-                    failure_banner(&error)
+                    let previous = banner
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    failure_banner(&error, &previous)
                 }
             };
             let mut current = banner
