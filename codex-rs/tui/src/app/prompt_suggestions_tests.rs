@@ -5,10 +5,8 @@ use crate::app::session_lifecycle::ThreadAttachPresentation;
 use crate::app::test_support::make_test_app;
 use crate::app_event_sender::AppEventSender;
 use crate::test_support::PathBufExt;
-use codex_app_server_client::AppServerEvent;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::UserInput;
@@ -31,7 +29,7 @@ async fn ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden() -
 }
 
 #[tokio::test]
-async fn ag_prompt_suggestion_timeout_interrupts_and_cleans_up() -> color_eyre::Result<()> {
+async fn ag_prompt_suggestion_timeout_detaches_the_pending_fork() -> color_eyre::Result<()> {
     check_suggestion(Scenario::Timeout).await
 }
 
@@ -119,49 +117,41 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         })
         .await?;
     let mut fork_response = None;
-    let mut hidden_id = None;
-    let mut interrupted = false;
-    tokio::time::timeout(Duration::from_secs(/*secs*/ 45), async {
-        loop {
-            tokio::select! {
-                Some(event) = event_rx.recv() => {
-                    if matches!(&event, AppEvent::GeneratePromptSuggestion(_)) {
-                        let mut response = responses::sse_response(responses::sse(vec![
+    let hidden_id = loop {
+        tokio::select! {
+            Some(event) = event_rx.recv() => {
+                match &event {
+                    AppEvent::GeneratePromptSuggestion(_) => {
+                        let response = responses::sse(vec![
                             responses::ev_response_created("prediction"),
                             responses::ev_assistant_message("suggestion", r#"{"suggestion":"Add a regression test"}"#),
                             responses::ev_completed("prediction"),
-                        ]));
-                        if scenario == Scenario::Timeout { response = response.set_delay(Duration::from_secs(/*secs*/ 60)); }
-                        fork_response = Some(responses::mount_response_once(&server, response).await);
+                        ]);
+                        fork_response = Some(responses::mount_sse_once(&server, response).await);
                     }
-                    if let AppEvent::PromptSuggestionFinished { temporary_thread_id, .. } = &event {
-                        hidden_id = Some(*temporary_thread_id);
+                    AppEvent::PromptSuggestionStarted { request, .. } if scenario == Scenario::Timeout => {
+                        // Withhold registration until the simulated deadline cancels the request.
+                        tokio::time::pause();
+                        tokio::time::advance(SUGGESTION_TIMEOUT + Duration::from_millis(1)).await;
+                        tokio::task::yield_now().await;
+                        tokio::time::resume();
+                        assert!(request.cancellation.is_cancelled());
                     }
-                    app.handle_event(&mut tui, &mut app_server, event).await?;
-
+                    AppEvent::PromptSuggestionFinished { temporary_thread_id, .. } => {
+                        let id = *temporary_thread_id;
+                        app.handle_event(&mut tui, &mut app_server, event).await?;
+                        break id;
+                    }
+                    _ => {}
                 }
-                Some(event) = app_server.next_event() => {
-                    if let AppServerEvent::ServerNotification(notification) = &event.event {
-                        if let ServerNotification::TurnCompleted(completed) = notification.as_ref()
-                            && completed.thread_id != thread_id.to_string()
-                        { interrupted = completed.turn.status == codex_app_server_protocol::TurnStatus::Interrupted; }
-                        if let ServerNotification::TurnStarted(started) = notification.as_ref()
-                            && started.thread_id != thread_id.to_string() && scenario == Scenario::Timeout
-                        {
-                            tokio::time::pause();
-                            tokio::time::advance(Duration::from_secs(/*secs*/ 31)).await;
-                            tokio::time::resume();
-                        }
-                    }
-                    app.handle_backend_event(&app_server, event).await;
-                    app.drain_active_thread_events(&mut tui).await?;
-                }
+                app.handle_event(&mut tui, &mut app_server, event).await?;
             }
-            if hidden_id.is_some() && (scenario != Scenario::Timeout || interrupted) { break; }
+            Some(event) = app_server.next_event() => {
+                app.handle_backend_event(&app_server, event).await;
+                app.drain_active_thread_events(&mut tui).await?;
+            }
         }
-        color_eyre::eyre::Ok(())
-    }).await??;
-    let hidden_id = hidden_id.expect("hidden fork");
+    };
     assert!(!app.threads.thread_event_channels.contains_key(&hidden_id));
     assert!(app.threads.prompt_requests.is_empty());
     assert_eq!(app.backend_registry.owner(hidden_id), None);
@@ -180,6 +170,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             | codex_app_server_protocol::ThreadUnsubscribeStatus::NotLoaded
     ));
     if scenario == Scenario::Timeout {
+        assert!(fork_response.expect("pending request").requests().is_empty());
         assert!(!app.chat_widget.has_prompt_suggestion());
         return Ok(());
     }
