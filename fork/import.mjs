@@ -35,5 +35,15 @@ export function prepareCandidate(snapshot, main) {
   git("read-tree", snapshot);
   git("restore", "--source=" + main, "--staged", "--", ".github/workflows");
   const tree = git("write-tree");
-  return git("commit-tree", tree, "-p", snapshot, "-m", "Retain fork workflows for Codex " + versionOf(snapshot));
+  const candidate = git("commit-tree", tree, "-p", snapshot, "-m", "Retain fork workflows for Codex " + versionOf(snapshot));
+  let merged;
+  try {
+    merged = git("merge-tree", "--write-tree", main, candidate);
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    // Leave the conflict visible on the PR for manual resolution.
+    console.error(error.stdout);
+    return candidate;
+  }
+  return git("commit-tree", merged, "-p", main, "-p", candidate, "-m", "Merge Codex " + versionOf(snapshot));
 }

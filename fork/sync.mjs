@@ -38,8 +38,13 @@ function openRequest(version, snapshot) {
 }
 
 function monitor(version, url) {
-  const pr = JSON.parse(gh("pr", "view", url, "--json", "mergeable,headRefOid,autoMergeRequest,state"));
+  const pr = JSON.parse(gh("pr", "view", url, "--json", "mergeable,mergeStateStatus,headRefOid,autoMergeRequest,state"));
   if (pr.state === "MERGED") return;
+  if (pr.mergeStateStatus === "BEHIND" && pr.mergeable === "MERGEABLE") {
+    gh("pr", "update-branch", url);
+    updateStatus(version, "integrating", "Checking the updated branch", url);
+    return;
+  }
   const checks = JSON.parse(execFileSync("gh", ["pr", "view", url, "--json", "statusCheckRollup"],
     { encoding: "utf8", env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN } }));
   const failed = checks.statusCheckRollup.some(item =>

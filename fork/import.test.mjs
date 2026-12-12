@@ -49,6 +49,8 @@ test("import exact snapshots and preserve fork code without concealing conflicts
   assert.equal(git("rev-parse", vendor + "^{tree}"), git("rev-parse", tag + "^{tree}"));
   assert.throws(() => importRelease(vendor, "1.0.1", tag), /advance/);
   const candidate = prepareCandidate(vendor, main);
+  assert.equal(git("merge-base", main, candidate), main);
+  assert.equal(git("merge-base", vendor, candidate), vendor);
   const merged = git("merge-tree", "--write-tree", main, candidate);
   assert.equal(git("show", merged + ":composer"), "suggestions");
   assert.equal(git("show", merged + ":version"), "2");
