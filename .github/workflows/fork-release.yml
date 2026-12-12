@@ -170,17 +170,17 @@ jobs:
           CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
 
-  blocked:
+  status:
     if: >-
       always() && github.repository == 'agoodkind/codex' && github.ref == 'refs/heads/main'
-      && needs.publish.result != 'success'
     needs: [prepare, cli, test, voice, sign, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - *checkout
-      - run: ruby fork/release/release.rb blocked
+      - run: ruby fork/release/release.rb report
         env:
           GH_TOKEN: ${{ github.token }}
+          CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
           JOBS: ${{ toJSON(needs) }}

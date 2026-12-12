@@ -72,10 +72,39 @@ class ReleaseTest < Minitest::Test
     ENV["JOBS"] = JSON.generate(jobs)
     commands = []
     Release.stub(:capture, ENV.fetch("GITHUB_SHA")) do
-      Release.stub(:system, ->(*args) { commands << args }) { Release.blocked }
+      Release.stub(:system, ->(*args) { commands << args }) { Release.report }
     end
     assert_equal ["fork/status.sh", Release.upstream, "blocked",
                   "Release failed during notarization", ENV.fetch("RUN_URL")], commands.first.take(5)
+  end
+
+  def test_retry_after_status_write_failure_only_writes_status
+    ENV["JOBS"] = JSON.generate(publish: { result: "success" })
+    tag = "v#{Release.upstream}+ag.11"
+    commands = []
+    responses = [ENV.fetch("GITHUB_SHA"), tag, ENV.fetch("GITHUB_SHA"), tag]
+    writer = lambda do |*args|
+      commands << args.take(5)
+      raise "Status write failed" if commands.length == 1
+    end
+    Release.stub(:capture, ->(*_args) { responses.shift }) do
+      Release.stub(:system, writer) do
+        assert_raises(RuntimeError) { Release.report }
+        Release.report
+      end
+    end
+    expected = ["fork/status.sh", Release.upstream, "published", "Published #{tag}", ENV.fetch("RUN_URL")]
+    assert_equal [expected, expected], commands
+  end
+
+  def test_retry_cannot_replace_a_newer_revision_status
+    ENV["JOBS"] = JSON.generate(publish: { result: "success" })
+    responses = [ENV.fetch("GITHUB_SHA"), "v#{Release.upstream}+ag.12"]
+    Release.stub(:capture, ->(*_args) { responses.shift }) do
+      Release.stub(:system, ->(*_args) { flunk }) do
+        assert_raises(RuntimeError) { Release.report }
+      end
+    end
   end
 
   def test_publication_requires_verified_archive_and_current_main
@@ -98,7 +127,7 @@ class ReleaseTest < Minitest::Test
         tag = "v#{Release.upstream}+ag.11"
         assert_equal ["gh", "release", "create", tag, Release::ARCHIVE,
                       "manifest.json", "SHA256SUMS"], commands.first.take(7)
-        assert_equal "published", commands.last[2]
+        assert_equal 1, commands.length
         assert_equal({ "upstream" => Release.upstream, "tag" => tag, "revision" => 11,
                        "sha256" => ENV.fetch("VERIFIED_SHA") }, JSON.parse(File.read("manifest.json")))
         assert_equal "#{ENV.fetch('VERIFIED_SHA')}  #{Release::ARCHIVE}\n", File.read("SHA256SUMS")

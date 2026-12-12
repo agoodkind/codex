@@ -78,12 +78,19 @@ module Release
     system("gh", "release", "create", tag, ARCHIVE, "manifest.json", "SHA256SUMS",
            "--target", ENV.fetch("GITHUB_SHA"), "--latest", "--title", tag,
            "--notes", "Codex for Apple Silicon. #{ENV.fetch('RUN_URL')}", exception: true)
-    status("published", "Published #{tag}")
   end
 
-  def blocked
+  def report
     check_main
     jobs = JSON.parse(ENV.fetch("JOBS"))
+    if jobs.fetch("publish").fetch("result") == "success"
+      tag = "v#{upstream}+ag.#{ENV.fetch('CODEX_FORK_REVISION')}"
+      latest = capture("gh", "api", "repos/agoodkind/codex/releases/latest", "--jq", ".tag_name")
+      raise "The latest release is #{latest}, expected #{tag}" unless latest == tag
+
+      return status("published", "Published #{tag}")
+    end
+
     stages = jobs.select { |_, job| %w[failure cancelled].include?(job.fetch("result")) }
     raise "Missing failed release stage" if stages.empty?
 
@@ -101,7 +108,7 @@ if $PROGRAM_NAME == __FILE__
   case ARGV.fetch(0)
   when "prepare" then Release.prepare
   when "publish" then Release.publish
-  when "blocked" then Release.blocked
-  else abort "Use prepare, publish or blocked"
+  when "report" then Release.report
+  else abort "Use prepare, publish or report"
   end
 end
