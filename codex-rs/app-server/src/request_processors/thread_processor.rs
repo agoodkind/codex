@@ -5597,23 +5597,48 @@ impl ThreadRequestProcessor {
                 "`experimentalPredictionMode` requires a thread id without a path or turn cutoff",
             ));
         }
-        let source_thread = self
-            .read_stored_thread_for_resume(
-                &thread_id,
-                path.as_ref(),
-                /*include_history*/ false,
-            )
-            .await?;
-        let loaded_parent = self
-            .thread_manager
-            .get_thread(source_thread.thread_id)
-            .await
-            .ok();
+        // A temporary side chat keeps its model context only in the running session.
+        let (source_thread_id, source_thread, loaded_parent, live_history) = if ephemeral
+            && exclude_turns
+            && path.is_none()
+            && last_turn_id.is_none()
+            && before_turn_id.is_none()
+            && matches!(&thread_source, Some(codex_app_server_protocol::ThreadSource::Feature(name)) if name == "prompt_suggestion")
+            && let Ok(id) = ThreadId::from_string(&thread_id)
+            && let Ok(parent) = self.thread_manager.get_thread(id).await
+            && parent.config_snapshot().await.ephemeral
+        {
+            if !self
+                .thread_state_manager
+                .subscribed_connection_ids(id)
+                .await
+                .contains(&request_id.connection_id)
+            {
+                return Err(invalid_request(
+                    "Subscribe to the side chat before requesting a suggestion",
+                ));
+            }
+            if parent.has_active_turn().await {
+                return Err(invalid_request("Wait for the side chat to finish its turn"));
+            }
+            let history = parent.live_fork_history().await;
+            (id, None, Some(parent), Some(history))
+        } else {
+            let source = self
+                .read_stored_thread_for_resume(
+                    &thread_id,
+                    path.as_ref(),
+                    /*include_history*/ false,
+                )
+                .await?;
+            let parent = self.thread_manager.get_thread(source.thread_id).await.ok();
+            (source.thread_id, Some(source), parent, None)
+        };
         let inherited_fork = if experimental_prediction_mode {
             // Keep inherited state and its preparation off the fork handler's stack.
             let (mut options, settings) = Box::pin(async {
                 self.thread_manager
-                    .fork_options_from_parent(source_thread.thread_id)
+                    .fork_options_from_parent(source_thread_id)
                     .await
                     .map(|(options, settings)| (Box::new(options), Box::new(settings)))
             })
@@ -5668,7 +5693,9 @@ impl ThreadRequestProcessor {
         } else {
             None
         };
-        let paginated_source = matches!(source_thread.history_mode, ThreadHistoryMode::Paginated);
+        let paginated_source = source_thread
+            .as_ref()
+            .is_some_and(|source| source.history_mode == ThreadHistoryMode::Paginated);
         if attach_to_source && !paginated_source {
             return Err(invalid_request(
                 "attachToSource requires a paginated parent",
@@ -5696,10 +5723,12 @@ impl ThreadRequestProcessor {
             )
             .await;
         }
-        let source_thread_id = source_thread.thread_id;
+        let source_path = source_thread
+            .as_ref()
+            .and_then(|source| source.rollout_path.clone());
         let source_thread_name = source_thread
-            .name
-            .as_deref()
+            .as_ref()
+            .and_then(|source| source.name.as_deref())
             .and_then(codex_core::util::normalize_thread_name);
         let mut prepared_fork = if paginated_source {
             let boundary = match (last_turn_id.as_deref(), before_turn_id.as_deref()) {
@@ -5733,7 +5762,9 @@ impl ThreadRequestProcessor {
         } else {
             None
         };
-        let source_history_items = if let Some(prepared_fork) = prepared_fork.as_ref() {
+        let source_history_items = if let Some(history) = live_history {
+            Arc::new(history)
+        } else if let Some(prepared_fork) = prepared_fork.as_ref() {
             Arc::clone(&prepared_fork.model_context)
         } else {
             let mut source_thread = self
@@ -5755,7 +5786,7 @@ impl ThreadRequestProcessor {
                     })?,
             )
         };
-        let history_cwd = Some(source_thread.cwd.clone());
+        let history_cwd = source_thread.as_ref().map(|source| source.cwd.clone());
 
         // Persist Windows sandbox mode.
         let mut cli_overrides = cli_overrides.unwrap_or_default();
@@ -5840,7 +5871,7 @@ impl ThreadRequestProcessor {
             history_revision: None,
             conversation_id: source_thread_id,
             history: Arc::clone(latest_context.as_ref().unwrap_or(&source_history_items)),
-            rollout_path: source_thread.rollout_path.clone(),
+            rollout_path: source_path.clone(),
         })
         .get_multi_agent_version()
         .or_else(|| {
@@ -5925,9 +5956,10 @@ impl ThreadRequestProcessor {
         let inherited_preview = if paginated_source
             && last_turn_id.is_none()
             && before_turn_id.is_none()
-            && !source_thread.preview.is_empty()
+            && let Some(source) = &source_thread
+            && !source.preview.is_empty()
         {
-            source_thread.preview.clone()
+            source.preview.clone()
         } else if let Some(preview) = prepared_fork
             .as_mut()
             .and_then(|fork| fork.preview_before_compaction.take())
@@ -5946,7 +5978,9 @@ impl ThreadRequestProcessor {
         let ephemeral_token_usage_turn_id = (ephemeral && include_turns)
             .then(|| restored_token_usage_turn_id(&history_items, ephemeral_turns.as_slice()));
         let token_usage_history_items = paginated_source.then(|| Arc::clone(&history_items));
-        let inherited_project_id = source_thread.project_id.clone();
+        let inherited_project_id = source_thread
+            .as_ref()
+            .and_then(|source| source.project_id.clone());
         let reserved_thread_id = if options.config.ephemeral {
             None
         } else {
@@ -5956,7 +5990,9 @@ impl ThreadRequestProcessor {
                 StoreThreadMetadataPatch {
                     preview: (!inherited_preview.is_empty()).then(|| inherited_preview.clone()),
                     project_id: inherited_project_id.clone().map(Some),
-                    daybreak_enabled: source_thread.daybreak_enabled,
+                    daybreak_enabled: source_thread
+                        .as_ref()
+                        .and_then(|source| source.daybreak_enabled),
                     ..Default::default()
                 },
                 "thread/fork",
@@ -5988,7 +6024,7 @@ impl ThreadRequestProcessor {
                         history_revision: None,
                         conversation_id: source_thread_id,
                         history: history_items,
-                        rollout_path: source_thread.rollout_path.clone(),
+                        rollout_path: source_path,
                     }),
                 )
                 .await

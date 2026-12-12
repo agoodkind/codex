@@ -93,13 +93,12 @@ impl App {
             return;
         }
 
-        // Temporary side chats do not save the history that thread/fork requires.
-        let side = self
+        // Temporary chats can fork only their current model context.
+        let temporary_side = self
             .threads
             .side_threads
             .get(&request.thread_id)
-            .filter(|side| side.storage == SideChatStorage::Temporary);
-        let side_history = side.map(|_| super::recap::recap_history(&self.transcript_cells));
+            .is_some_and(|side| side.storage == SideChatStorage::Temporary);
         let config = self.chat_widget.config_ref();
         let cwd = if app_server.uses_remote_workspace() {
             app_server
@@ -110,10 +109,8 @@ impl App {
             config.cwd.display().to_string()
         };
         let mut params = ThreadForkParams {
-            thread_id: side
-                .map_or(request.thread_id, |side| side.parent_thread_id)
-                .to_string(),
-            last_turn_id: side.is_none().then(|| request.turn_id.clone()),
+            thread_id: request.thread_id.to_string(),
+            last_turn_id: (!temporary_side).then(|| request.turn_id.clone()),
             model: Some(self.chat_widget.current_model().to_string()),
             model_provider: Some(config.model_provider_id.clone()),
             service_tier: Some(self.chat_widget.current_service_tier().map(str::to_owned)),
@@ -201,14 +198,9 @@ impl App {
                 unsubscribe_temporary_thread(&handle, thread).await;
                 None
             } else {
-                let mut prompt = crate::prompt_suggestions::PROMPT.to_owned();
-                if let Some(history) = side_history {
-                    prompt.push_str("\nUse the main chat as background. Suggest the next message in this side chat.\n");
-                    prompt.push_str(&history);
-                }
                 let mut turn = TemporaryThreadKind::PromptSuggestion.turn_params(
                     thread,
-                    prompt,
+                    crate::prompt_suggestions::PROMPT.to_owned(),
                     json!({
                         "type": "object",
                         "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},
