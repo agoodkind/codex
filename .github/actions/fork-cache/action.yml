@@ -2,7 +2,7 @@ name: Cache Rust dependencies
 description: Share Cargo downloads across jobs and cache compiled files by profile.
 inputs:
   profile:
-    description: Separate Linux tests, Apple Silicon PR builds, and signed release builds.
+    description: Cache compiled files separately for Linux tests and Apple Silicon releases.
     required: true
 runs:
   using: composite
