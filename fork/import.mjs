@@ -14,8 +14,8 @@ export function versionOf(ref) {
 
 export function nextRelease(releases, current) {
   const versions = releases
-    .filter(item => !item.draft && !item.prerelease && /^rust-v\d+\.\d+\.\d+$/.test(item.tag_name))
-    .map(item => item.tag_name.slice(6))
+    .filter(item => /^rust-v\d+\.\d+\.\d+$/.test(item.tagName))
+    .map(item => item.tagName.slice(6))
     .filter(version => compareVersions(version, current) > 0);
   return versions.sort(compareVersions)[0];
 }

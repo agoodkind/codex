@@ -8,15 +8,12 @@ const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" }).trim();
 const api = path => JSON.parse(gh("api", path));
 
 function upcoming(current) {
-  const releases = [];
-  for (let page = 1; ; page++) {
-    const batch = JSON.parse(gh("api", "repos/openai/codex/releases?per_page=100&page=" + page,
-      "--jq", "[.[] | {tag_name, draft, prerelease}]"));
-    releases.push(...batch);
-    if (batch.some(item => item.tag_name === "rust-v" + current)) break;
-    if (batch.length < 100) throw new Error("Cannot locate the last imported release");
+  for (let limit = 30; ; limit *= 2) {
+    const releases = JSON.parse(gh("release", "list", "--repo", "openai/codex",
+      "--exclude-drafts", "--exclude-pre-releases", "--limit", String(limit), "--json", "tagName"));
+    if (releases.some(item => item.tagName === "rust-v" + current)) return nextRelease(releases, current);
+    if (releases.length < limit) throw new Error("Cannot locate the last imported release");
   }
-  return nextRelease(releases, current);
 }
 
 function openRequest(version, snapshot) {
