@@ -28,42 +28,90 @@ class ReleaseTest < Minitest::Test
     ENV["APPLE_API_KEY_BASE64"] = Base64.strict_encode64("test")
     ENV["APPLE_KEY_ID"] = "test"
     ENV["APPLE_ISSUER_ID"] = "test"
-    Release.stub(:capture, JSON.generate(status: "Invalid", id: "42")) do
-      error = assert_raises(RuntimeError) { Package.notarize }
-      assert_includes error.message, "submission 42"
+    commands = []
+    runner = lambda do |*args|
+      commands << args
+      raise "Apple rejected the upload" if args.include?("notary-submit")
     end
+    Package.stub(:run, runner) { assert_raises(RuntimeError) { Package.notarize } }
+    assert_includes commands.last, "--wait"
+    refute Dir.exist?(File.dirname(commands.first.last))
   end
 
-  def test_voice_metadata_cannot_execute
+  def test_extract_rejects_links_and_traversal
     Dir.mktmpdir do |dir|
-      Dir.chdir(dir) do
-        FileUtils.mkdir_p(Package::VOICE)
-        metadata = "#{Package::VOICE}/runtime.json"
-        library = "#{Package::VOICE}/libopus.dylib"
-        File.write(metadata, "{}")
-        File.write(library, "library")
-        File.chmod(0o755, metadata, library)
-        Package.prepare_permissions
-        refute File.executable?(metadata)
-        assert File.executable?(library)
-        File.symlink(metadata, "alias")
-        assert_raises(RuntimeError) { Package.prepare_permissions }
+      archive = "#{dir}/input.tar.gz"
+      Zlib::GzipWriter.open(archive) do |gzip|
+        Gem::Package::TarWriter.new(gzip) do |tar|
+          tar.add_symlink("bin/codex", "../outside", 0o777)
+        end
       end
+      assert_raises(RuntimeError) { Package.extract(archive, "#{dir}/links") }
+      Zlib::GzipWriter.open(archive) do |gzip|
+        Gem::Package::TarWriter.new(gzip) do |tar|
+          tar.add_file_simple("../outside", 0o755, 1) { |file| file.write("x") }
+        end
+      end
+      assert_raises(RuntimeError) { Package.extract(archive, "#{dir}/traversal") }
+      refute File.exist?("#{dir}/outside")
     end
   end
 
   def test_cleanup_after_signing_failure
-    ENV["CODEX_FORK_TEAM_ID"] = "ABCDEFGHIJ"
     ENV["APPLE_P12_BASE64"] = Base64.strict_encode64("test")
     ENV["APPLE_P12_PASSWORD"] = "test"
     commands = []
-    Package.stub(:run, ->(*args) { commands << args }) do
-      Release.stub(:capture, "") do
-        assert_raises(RuntimeError) { Package.with_identity { flunk } }
+    runner = lambda do |*args|
+      commands << args
+      raise "Signing failed"
+    end
+    Package.stub(:check_arm64, nil) do
+      Package.stub(:run, runner) { assert_raises(RuntimeError) { Package.sign } }
+    end
+    args = commands.fetch(0)
+    refute_includes args, "test"
+    refute Dir.exist?(File.dirname(args.fetch(args.index("--p12-file") + 1)))
+  end
+
+  def test_voice_manifest_validates_entrypoint_and_helper
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        helper = "#{Package::VOICE}/bin/codex-voice-host"
+        FileUtils.mkdir_p(File.dirname(helper))
+        FileUtils.mkdir_p("bin")
+        File.write(helper, "helper")
+        File.write(Package::CLI, "original")
+        hashes = [Package::CLI, helper].to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
+        File.write(Package::MANIFEST, JSON.generate(sha256: hashes))
+        assert_equal hashes, Package.verify_manifest.fetch("sha256")
+        File.write(helper, "changed")
+        assert_raises(RuntimeError) { Package.verify_manifest }
       end
     end
-    assert_equal ["security", "delete-keychain", commands.first.last], commands.last
-    refute Dir.exist?(File.dirname(commands.first.last))
+  end
+
+  def test_assembly_updates_only_the_entrypoint_digest
+    ENV["CODEX_FORK_TEAM_ID"] = "ABCDEFGHIJ"
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        helper = "#{Package::VOICE}/bin/codex-voice-host"
+        FileUtils.mkdir_p("package/#{File.dirname(helper)}")
+        FileUtils.mkdir_p("package/bin")
+        File.write("package/#{helper}", "helper")
+        File.write("package/#{Package::CLI}", "original")
+        File.write("signed-codex", "signed fork")
+        hashes = [Package::CLI, helper].to_h { |path| [path, Digest::SHA256.file("package/#{path}").hexdigest] }
+        File.write("package/#{Package::MANIFEST}", JSON.generate(sha256: hashes, buildCommit: "upstream"))
+        Package.stub(:verify_signature, nil) do
+          Package.stub(:run, nil) { Package.assemble }
+        end
+        Dir.chdir("package") do
+          hashes[Package::CLI] = Digest::SHA256.hexdigest("signed fork")
+          assert_equal({ "sha256" => hashes, "buildCommit" => "upstream" }, Package.verify_manifest)
+          assert File.executable?(Package::CLI)
+        end
+      end
+    end
   end
 
   def test_blocked_stage
