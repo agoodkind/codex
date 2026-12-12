@@ -62,11 +62,10 @@ fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> 
         return Ok(None);
     }
     let tag = child.file_name();
-    let Some((base, revision)) = tag
-        .to_str()
-        .and_then(|tag| tag.strip_prefix('v'))
-        .and_then(|tag| tag.split_once("+ag."))
-    else {
+    let Some(full_version) = tag.to_str().and_then(|tag| tag.strip_prefix('v')) else {
+        return Ok(None);
+    };
+    let Some((base, revision)) = full_version.split_once("+ag.") else {
         return Ok(None);
     };
     let (Ok(version), Ok(number)) = (stable(base), revision.parse::<u64>()) else {
@@ -84,7 +83,8 @@ fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> 
         }
     }
     let package: serde_json::Value = serde_json::from_slice(&fs::read(metadata)?)?;
-    if package["version"] != base
+    // Early fork releases recorded only the upstream version.
+    if (package["version"] != full_version && package["version"] != base)
         || package["target"] != "aarch64-apple-darwin"
         || package["entrypoint"] != "bin/codex"
     {

@@ -169,6 +169,9 @@ module Package
       manifest = verify_manifest
       FileUtils.copy_file("../signed-codex", CLI)
       File.chmod(0o755, CLI)
+      metadata = JSON.parse(File.read("codex-package.json"))
+      metadata["version"] = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
+      File.write("codex-package.json", JSON.pretty_generate(metadata) + "\n")
       manifest.fetch("sha256")[CLI] = Digest::SHA256.file(CLI).hexdigest
       File.write(MANIFEST, JSON.pretty_generate(manifest) + "\n")
       run("zip", "-q", "../notary.zip", CLI)
@@ -194,6 +197,9 @@ module Package
       extract(Release::ARCHIVE, "#{dir}/check")
       run("diff", "-qr", "package", "#{dir}/check")
       Dir.chdir("#{dir}/check") do
+        expected = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
+        raise "Wrong fork package version" unless JSON.parse(File.read("codex-package.json")).fetch("version") == expected
+
         verify_manifest
         verify_signature(CLI, team, IDENTIFIER)
         [CLI, *HELPERS.keys].each do |path|
