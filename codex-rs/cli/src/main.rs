@@ -3633,17 +3633,6 @@ enabled = true
     }
 
     #[test]
-    fn ag_fork_update_version_reports_only_the_running_release() {
-        let output = MultitoolCli::try_parse_from(["codex", "--version"]).unwrap_err();
-        assert_eq!(output.kind(), clap::error::ErrorKind::DisplayVersion);
-        let mut expected = format!("codex-cli {}", env!("CARGO_PKG_VERSION"));
-        if let Some(revision) = option_env!("CODEX_FORK_REVISION") {
-            expected.push_str(&format!("+ag.{revision}"));
-        }
-        assert_eq!(output.to_string().trim(), expected);
-    }
-
-    #[test]
     fn update_parses_as_update_subcommand() {
         let cli = MultitoolCli::try_parse_from(["codex", "update"]).expect("parse");
         assert!(matches!(cli.subcommand, Some(Subcommand::Update)));

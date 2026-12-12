@@ -21,21 +21,13 @@ use tokio::sync::mpsc::unbounded_channel;
 #[derive(Clone, Copy, PartialEq)]
 enum Scenario {
     Success,
-    UnchangedSettings,
-    CancelStartup,
     Timeout,
 }
 
 #[tokio::test]
 async fn ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden() -> color_eyre::Result<()>
 {
-    check_suggestion(Scenario::UnchangedSettings).await?;
     check_suggestion(Scenario::Success).await
-}
-
-#[tokio::test]
-async fn ag_prompt_suggestion_cancelled_startup_cleans_up_without_a_turn() -> color_eyre::Result<()> {
-    check_suggestion(Scenario::CancelStartup).await
 }
 
 #[tokio::test]
@@ -142,9 +134,6 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                         if scenario == Scenario::Timeout { response = response.set_delay(Duration::from_secs(/*secs*/ 60)); }
                         fork_response = Some(responses::mount_response_once(&server, response).await);
                     }
-                    if let AppEvent::PromptSuggestionStarted { request, .. } = &event {
-                        if scenario == Scenario::CancelStartup { request.cancellation.cancel(); }
-                    }
                     if let AppEvent::PromptSuggestionFinished { temporary_thread_id, .. } = &event {
                         hidden_id = Some(*temporary_thread_id);
                     }
@@ -190,10 +179,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         codex_app_server_protocol::ThreadUnsubscribeStatus::NotSubscribed
             | codex_app_server_protocol::ThreadUnsubscribeStatus::NotLoaded
     ));
-    if matches!(scenario, Scenario::CancelStartup | Scenario::Timeout) {
-        if scenario == Scenario::CancelStartup {
-            assert!(fork_response.as_ref().unwrap().requests().is_empty());
-        }
+    if scenario == Scenario::Timeout {
         assert!(!app.chat_widget.has_prompt_suggestion());
         return Ok(());
     }

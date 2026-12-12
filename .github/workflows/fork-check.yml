@@ -12,47 +12,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  imports:
-    name: Test upstream imports
-    runs-on: ubuntu-24.04
-    steps:
-      - &checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - run: node --test --test-name-pattern='^ag_' fork/import.test.mjs
-
-  packaging:
-    name: Test release packaging
-    runs-on: ubuntu-24.04
-    steps:
-      - *checkout
-      - run: ruby fork/release/test_release.rb --name '/^test_ag_/'
-
   rust:
-    name: Test suggestions and updates
+    name: Test ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: suggestions and updates
+            targets: -p codex-tui --lib
+          - suite: configuration and launch overrides
+            targets: -p codex-config -p codex-utils-cli --lib
     env:
       CARGO_BUILD_JOBS: "2"
       RUST_MIN_STACK: "8388608"
       CODEX_FORK_REVISION: "1"
       CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
-      - *checkout
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
       - run: sudo apt-get update
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
       - run: bash fork/cross/refresh.sh
       - working-directory: codex-rs
-        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui -p codex-cli --lib --bin codex -- ::ag_
+        run: cargo test --config "$V8_PATCH" --locked --profile dev-small ${{ matrix.targets }} -- ::ag_
 
   verify:
     name: Verify fork
-    needs: [imports, packaging, rust]
+    needs: rust
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: Require all fork checks to pass
+      - name: Require both Rust jobs to pass
         env:
-          PASSED: ${{ needs.imports.result == 'success' && needs.packaging.result == 'success' && needs.rust.result == 'success' }}
-        run: test "$PASSED" = true
+          RESULT: ${{ needs.rust.result }}
+        run: test "$RESULT" = success

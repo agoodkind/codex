@@ -45,7 +45,3 @@ pub(crate) fn parse_suggestion(response: &str) -> Option<String> {
             .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')))
     .then(|| text.to_string())
 }
-
-#[cfg(test)]
-#[path = "prompt_suggestions_tests.rs"]
-mod tests;

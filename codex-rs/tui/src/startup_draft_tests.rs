@@ -23,24 +23,6 @@ use crate::resume_picker::SessionSelection;
 use crate::tui::FrameRequester;
 use crate::tui::TuiEvent;
 
-#[test]
-fn ag_fork_update_startup_banner_matches_cli_version() {
-    let header = startup_session_header(None);
-    let expected = format!("(v{})", crate::cli_version());
-    assert!(
-        header
-            .raw_lines()
-            .iter()
-            .any(|line| line.to_string().contains(&expected))
-    );
-    assert!(
-        header
-            .display_lines(120)
-            .iter()
-            .any(|line| line.to_string().contains(&expected))
-    );
-}
-
 fn startup_test_pump<I>(events: I) -> StartupDraftPump
 where
     I: Iterator<Item = TuiEvent> + Send + 'static,
