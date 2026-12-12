@@ -36,15 +36,21 @@ impl SuggestionKeys {
         configured: TuiPromptSuggestionKey,
         cancellation: CancellationToken,
     ) -> Self {
-        let keys = Self {
+        let mut keys = Self {
             configured,
             ..Self::default()
         };
-        if configured == TuiPromptSuggestionKey::Auto
+        keys.refresh_owner(cancellation);
+        keys
+    }
+
+    pub(crate) fn refresh_owner(&mut self, cancellation: CancellationToken) {
+        if self.configured == TuiPromptSuggestionKey::Auto
             && let Ok(block) = std::env::var("REX_BLOCK")
             && block.starts_with("block:")
         {
-            let mobile = Arc::clone(&keys.mobile);
+            self.mobile = Arc::new(AtomicBool::new(false));
+            let mobile = Arc::clone(&self.mobile);
             tokio::spawn(async move {
                 let output = tokio::process::Command::new("rex")
                     .args(["session", "inspect", &block, "--json", "--autostart=false"])
@@ -65,7 +71,6 @@ impl SuggestionKeys {
                 }
             });
         }
-        keys
     }
 
     pub(crate) fn accepts(&self, code: KeyCode) -> bool {

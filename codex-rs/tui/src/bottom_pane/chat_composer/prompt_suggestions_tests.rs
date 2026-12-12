@@ -61,6 +61,10 @@ fn ag_backspace_restores_the_same_suggestion_for_keys_and_taps() {
         composer.handle_key_event(KeyCode::Backspace.into());
         assert_eq!(composer.visible_prompt_suggestion(), Some("Run tests"));
         assert!(!pending.cancellation.is_cancelled());
+        composer.handle_paste("x".into());
+        assert_eq!(composer.visible_prompt_suggestion(), None);
+        composer.handle_key_event(KeyCode::Backspace.into());
+        assert_eq!(composer.visible_prompt_suggestion(), Some("Run tests"));
 
         if let Some(code) = key {
             let (result, _) = composer.handle_key_event(code.into());
