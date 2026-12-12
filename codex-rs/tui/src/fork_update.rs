@@ -5,26 +5,28 @@ use anyhow::ensure;
 use chrono::DateTime;
 use chrono::Duration;
 use chrono::Utc;
-use semver::Version;
+use codex_app_server_daemon::fork_release as install;
+use install::Manifest;
+use install::RELEASES;
+use install::UPSTREAM;
+use install::download;
+use install::metadata;
+use install::stable;
 use serde::Deserialize;
 use serde::Serialize;
 use std::fs;
 use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::RwLock;
 
-mod install;
 mod prune;
 #[cfg(test)]
 mod tests;
 
 const STATUS: &str = "https://raw.githubusercontent.com/agoodkind/codex/status/status.json";
-const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
-const UPSTREAM: &str = "https://github.com/openai/codex/releases/latest";
 const CACHE: &str = "health.json";
 const MAX_AGE: Duration = Duration::hours(6);
 
@@ -61,14 +63,6 @@ struct Status {
     detail: String,
     url: String,
     pr: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct Manifest {
-    upstream: String,
-    revision: u64,
-    sha256: String,
-    tag: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -161,61 +155,6 @@ impl Health {
             },
         }
     }
-}
-
-fn stable(value: &str) -> Result<Version> {
-    let version = Version::parse(value)?;
-    ensure!(
-        version.pre.is_empty() && version.build.is_empty(),
-        "Expected a stable upstream release"
-    );
-    Ok(version)
-}
-
-fn request(url: &str) -> Command {
-    let mut curl = Command::new("/usr/bin/curl");
-    curl.args([
-        "-q",
-        "--silent",
-        "--fail",
-        "--proto",
-        "=https",
-        "--connect-timeout",
-        "5",
-        "--url",
-        url,
-    ]);
-    curl
-}
-
-fn metadata(url: &str) -> Result<Vec<u8>> {
-    let mut curl = request(url);
-    if url == UPSTREAM {
-        curl.args(["--output", "/dev/null", "--write-out", "%{redirect_url}"]);
-    } else {
-        curl.arg("--location");
-    }
-    let output = curl
-        .args(["--max-time", "15", "--max-filesize", "65536"])
-        .output()?;
-    ensure!(output.status.success(), "Cannot fetch {url}");
-    Ok(output.stdout)
-}
-
-fn download(url: &str) -> Result<File> {
-    let archive = tempfile::tempfile()?;
-    let output = request(url)
-        .args([
-            "--location",
-            "--max-time",
-            "300",
-            "--max-filesize",
-            "536870912",
-        ])
-        .stdout(archive.try_clone()?)
-        .output()?;
-    ensure!(output.status.success(), "Cannot download {url}");
-    Ok(archive)
 }
 
 fn check(

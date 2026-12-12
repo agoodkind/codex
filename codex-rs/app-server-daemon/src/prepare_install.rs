@@ -1,5 +1,5 @@
-//! Installs complete CLI packages after confirmation. Initial starts preserve
-//! existing selections; explicit replacements migrate to dedicated packages and stay pinned.
+//! Initial startup preserves the installed daemon. An explicit fork installation
+//! selects the fork release channel for scheduled updates.
 //! WinGet sources are verified in their original layout before staging a canonical daemon package.
 
 use std::collections::BTreeMap;
@@ -42,7 +42,7 @@ pub(super) async fn prepare(daemon: &Daemon, settings: &DaemonSettings) -> Resul
     .map(|_| ())
 }
 
-/// Select this CLI's complete package and pin it, restarting only a running daemon.
+/// Select this CLI's complete package and restart only a running daemon.
 /// Returns None when the user cancels without changing the installation.
 pub async fn update_from_cli(
     confirm: impl FnOnce(&InstallRequest) -> Result<bool>,
@@ -67,15 +67,21 @@ pub async fn update_from_cli(
         return Ok(None);
     }
     let managed_codex_path = daemon.current_managed_codex_bin()?;
+    let installed = managed_install::managed_codex_version(&managed_codex_path).await?;
+    let message = if managed_install::is_fork_package(&installed) {
+        "The managed daemon uses fork releases."
+    } else {
+        "The CLI package is selected and pinned. Run `codex app-server daemon update` to return to production updates."
+    };
     Ok(Some(crate::UpdateOutput {
         status: crate::UpdateStatus::Updated,
-        installed_version: Some(managed_install::managed_codex_version(&managed_codex_path).await?),
+        installed_version: Some(installed),
         running_version: crate::client::probe(&daemon.socket_path)
             .await
             .ok()
             .map(|info| info.app_server_version),
         managed_codex_path,
-        message: "The CLI package is selected and pinned. Run `codex app-server daemon update` to return to production updates.".to_string(),
+        message: message.to_string(),
     }))
 }
 
@@ -237,6 +243,7 @@ async fn prepare_from_package(
         "daemon running state changed while awaiting confirmation; retry the command"
     );
     let backend = current_backend;
+    let fork = managed_install::is_fork_package(&version);
     let stable = stable_version(&version).is_some();
     let releases = root.join("releases");
     std::fs::create_dir_all(&releases)?;
@@ -304,10 +311,10 @@ async fn prepare_from_package(
     let binary_version =
         managed_install::managed_codex_version(&stage.path().join(entrypoint)).await?;
     anyhow::ensure!(
-        !stable || version == binary_version,
+        !(stable || fork) || version == binary_version,
         "the CLI package version does not match its executable"
     );
-    let mut name = if stable && mode == InstallMode::Missing {
+    let mut name = if fork || stable && mode == InstallMode::Missing {
         format!("{version}-{target}")
     } else {
         format!("local-{digest}-{target}")
@@ -387,14 +394,15 @@ async fn prepare_from_package(
     let release = release.canonicalize()?;
     let standalone = home.join("packages/standalone");
     let canonical_source = source.canonicalize()?;
-    let follows_latest = mode == InstallMode::Missing
-        && stable
-        && (standalone.join("current").canonicalize().ok().as_deref()
-            != Some(canonical_source.as_path())
-            || std::fs::read_to_string(standalone.join("auto-update-version"))
-                .ok()
-                .as_deref()
-                == canonical_source.file_name().and_then(|name| name.to_str()));
+    let follows_latest = fork
+        || mode == InstallMode::Missing
+            && stable
+            && (standalone.join("current").canonicalize().ok().as_deref()
+                != Some(canonical_source.as_path())
+                || std::fs::read_to_string(standalone.join("auto-update-version"))
+                    .ok()
+                    .as_deref()
+                    == canonical_source.file_name().and_then(|name| name.to_str()));
     anyhow::ensure!(
         managed_install::package_root(home) == previous_root
             && (backend.is_some() || crate::client::probe(&daemon.socket_path).await.is_err()),
@@ -480,6 +488,9 @@ async fn prepare_from_package(
             "daemon package selected but could not start; retry with `codex app-server daemon start`",
         )?;
         selected.wait_until_ready().await?;
+        if fork {
+            selected.ensure_managed_updater(settings).await?;
+        }
     }
     if let Err(error) = crate::release_pruning::prune(daemon, &root, settings).await {
         tracing::debug!(%error, "skipped daemon release pruning");

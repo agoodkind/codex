@@ -41,6 +41,8 @@ use crate::managed_install::resolved_managed_codex_bin;
 use crate::settings::DaemonSettings;
 use crate::settings::UpdaterSettings;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod fork;
 #[path = "manual_update.rs"]
 mod manual_update;
 #[path = "migration.rs"]
@@ -361,6 +363,24 @@ async fn update_once(
         return Ok((UpdateLoopControl::Continue, None));
     }
     let (package_root, _, previous_release) = selected_release(daemon)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Some(version) = previous_release.strip_suffix("-aarch64-apple-darwin")
+        && crate::is_fork_package(version)
+    {
+        tokio::select! {
+            result = fork::install(daemon, &package_root, version, trigger) => result?,
+            _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+        }
+        return restart_selected(
+            daemon,
+            &package_root,
+            running_updater_identity,
+            terminate,
+            trigger,
+            true,
+        )
+        .await;
+    }
     let codex_home = package_root
         .parent()
         .and_then(Path::parent)
@@ -440,6 +460,25 @@ async fn update_once(
         return Ok((UpdateLoopControl::Continue, None));
     }
 
+    restart_selected(
+        daemon,
+        &package_root,
+        running_updater_identity,
+        terminate,
+        trigger,
+        false,
+    )
+    .await
+}
+
+async fn restart_selected(
+    daemon: &Daemon,
+    package_root: &Path,
+    running_updater_identity: &ExecutableIdentity,
+    terminate: &mut Signal,
+    trigger: UpdateTrigger<'_>,
+    fork: bool,
+) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
     let managed_codex_bin =
         resolved_managed_codex_bin(&daemon.current_managed_codex_bin()?).await?;
     crate::diagnostics::event(
@@ -449,7 +488,12 @@ async fn update_once(
             "trigger": if trigger == UpdateTrigger::Scheduled { "scheduled" } else { "manual" },
         }),
     );
+    let target;
     let restart_mode = match trigger {
+        UpdateTrigger::Scheduled if fork => {
+            target = executable_identity(&managed_codex_bin).await?;
+            RestartMode::WhenIdle(&target)
+        }
         UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => {
             RestartMode::IfBinaryOrVersionChanged
         }
@@ -467,12 +511,26 @@ async fn update_once(
             return Ok((UpdateLoopControl::Stop, None));
         }
         match daemon
-            .try_restart_if_running(restart_mode, &managed_codex_bin, &package_root)
+            .try_restart_if_running(restart_mode, &managed_codex_bin, package_root)
             .await?
         {
             RestartIfRunningOutcome::Busy => {
-                if sleep_or_terminate(RESTART_RETRY_INTERVAL, terminate).await {
+                let delay = if fork && trigger == UpdateTrigger::Scheduled {
+                    Duration::from_secs(5)
+                } else {
+                    RESTART_RETRY_INTERVAL
+                };
+                if sleep_or_terminate(delay, terminate).await {
                     return Ok((UpdateLoopControl::Stop, None));
+                }
+                if fork && trigger == UpdateTrigger::Scheduled {
+                    crate::update_policy::ensure_allowed(daemon).await?;
+                    if !UpdaterSettings::load(&daemon.settings_file)
+                        .await?
+                        .auto_update_enabled
+                    {
+                        return Ok((UpdateLoopControl::Stop, None));
+                    }
                 }
             }
             RestartIfRunningOutcome::Restarted => {
@@ -488,7 +546,7 @@ async fn update_once(
                 ));
             }
             RestartIfRunningOutcome::AlreadyCurrent
-                if restart_mode == RestartMode::IfBinaryOrVersionChanged =>
+                if fork || restart_mode == RestartMode::IfBinaryOrVersionChanged =>
             {
                 anyhow::ensure!(
                     daemon.is_stable_standalone_release()?

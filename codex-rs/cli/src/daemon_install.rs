@@ -23,12 +23,19 @@ pub(crate) fn confirm_install(request: &InstallRequest, yes: bool) -> Result<boo
 
 fn describe_install(request: &InstallRequest) -> String {
     let mut message = format!(
-        "Replace installed daemon version {} with CLI version {} from {}.\nThe daemon package will be installed in {}.\nThe selected package will be pinned. Run `codex app-server daemon update` to return to production updates.",
+        "Replace installed daemon version {} with CLI version {} from {}.\nThe daemon package will be installed in {}.",
         request.installed_version.as_deref().unwrap_or("unknown"),
         request.version,
         request.source.display(),
         request.destination.display()
     );
+    if codex_app_server_daemon::is_fork_package(&request.version) {
+        message.push_str(
+            "\nThe daemon will check for fork releases when automatic updates are enabled.",
+        );
+    } else {
+        message.push_str("\nThe selected package will be pinned. Run `codex app-server daemon update` to return to production updates.");
+    }
     if request.restart_required {
         message.push_str(
             "\nThe running daemon will restart; active or queued work may be interrupted.",

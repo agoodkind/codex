@@ -849,6 +849,11 @@ impl MessageProcessor {
         Arc::downgrade(&self.thread_processor.thread_manager)
     }
 
+    pub(crate) async fn idle_for_update(&self) -> bool {
+        !self.thread_queue_processor.has_pending_work().await
+            && !self.outgoing.has_pending_requests().await
+    }
+
     pub(crate) async fn daemon_recovery_snapshot(
         &self,
     ) -> codex_app_server_transport::daemon_recovery::RecoverySnapshot {
@@ -1087,6 +1092,7 @@ impl MessageProcessor {
             | ClientRequest::ReviewStart { .. }
             | ClientRequest::ThreadCompactStart { .. }
             | ClientRequest::ThreadShellCommand { .. }
+            | ClientRequest::ThreadQueueAdd { .. }
             | ClientRequest::ThreadQueueStart { .. }
             | ClientRequest::ThreadRealtimeStart { .. } => {
                 (Some(self.turn_admission.admit()?), true)

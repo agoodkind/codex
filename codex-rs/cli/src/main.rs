@@ -671,7 +671,7 @@ enum AppServerDaemonSubcommand {
 
     /// Update the daemon package (may interrupt running work).
     Update {
-        /// Copy and pin this CLI package.
+        /// Copy this CLI package. Fork releases retain automatic updates.
         #[arg(long)]
         from_cli: bool,
         /// Confirm replacing the daemon package without an interactive prompt.

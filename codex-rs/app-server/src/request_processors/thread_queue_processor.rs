@@ -77,6 +77,28 @@ impl ThreadQueueRequestProcessor {
         }
     }
 
+    pub(crate) async fn has_pending_work(&self) -> bool {
+        for id in self.thread_manager.list_thread_ids().await {
+            let Ok(thread) = self.thread_manager.get_thread(id).await else {
+                return true;
+            };
+            if thread.has_active_turn().await {
+                return true;
+            }
+            if let Some(queue) = &self.service {
+                match queue.list_page(id, 0, 1).await {
+                    Ok(items) if items.is_empty() => {}
+                    Ok(_) => return true,
+                    Err(error) => {
+                        tracing::warn!(%error, "Cannot check queued prompts before a daemon update");
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub(crate) async fn add(
         &self,
         params: ThreadQueueAddParams,

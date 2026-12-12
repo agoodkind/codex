@@ -74,6 +74,29 @@ async fn connect_at(socket_path: &Path, url: &str) -> Result<WebSocketStream<Uni
     Ok(websocket)
 }
 
+pub(crate) async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Result<bool> {
+    timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
+        let mut websocket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
+        websocket
+            .send(Message::Text(format!("idle:{pid}").into()))
+            .await?;
+        match websocket
+            .next()
+            .await
+            .context("The daemon closed the idle restart request")??
+        {
+            Message::Text(text) if text == "busy" => Ok(false),
+            Message::Text(text) if text.as_str() == pid.to_string() => {
+                websocket.send(Message::Text("restart".into())).await?;
+                Ok(true)
+            }
+            _ => anyhow::bail!("Unexpected response to the idle restart request for daemon {pid}"),
+        }
+    })
+    .await
+    .context("The daemon did not answer the idle restart request")?
+}
+
 #[cfg(windows)]
 pub(crate) async fn request_shutdown(socket_path: &Path, pid: u32) -> Result<()> {
     timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
@@ -188,6 +211,42 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::parse_version_from_user_agent;
+
+    #[tokio::test]
+    async fn ag_idle_restart_requires_server_and_updater_agreement() {
+        use codex_app_server_transport as transport;
+        let home = tempfile::tempdir().unwrap();
+        let socket = transport::app_server_control_socket_path(home.path()).unwrap();
+        let (tx, mut events) = tokio::sync::mpsc::channel(1);
+        let acceptor = transport::start_control_socket_acceptor(
+            socket.clone(),
+            tx,
+            Default::default(),
+            transport::DaemonShutdownAccess::IdleOnly,
+            transport::WebSocketCompression::Plain,
+        )
+        .await
+        .unwrap();
+        for idle in [false, true] {
+            let answer = async {
+                let Some(transport::TransportEvent::DaemonShutdownIfIdle {
+                    reply,
+                    acknowledged,
+                }) = events.recv().await
+                else {
+                    panic!("expected an idle shutdown request");
+                };
+                reply.send(idle).unwrap();
+                acknowledged.await.is_ok()
+            };
+            let (result, confirmed) = tokio::join!(
+                super::request_idle_shutdown(socket.as_path(), std::process::id()),
+                answer
+            );
+            assert_eq!((result.unwrap(), confirmed), (idle, idle));
+        }
+        acceptor.abort();
+    }
 
     #[test]
     fn parses_version_from_codex_user_agent() {

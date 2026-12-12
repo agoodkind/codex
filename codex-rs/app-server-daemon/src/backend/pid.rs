@@ -169,6 +169,37 @@ impl PidBackend {
         self.stop_with_grace(DEFAULT_SHUTDOWN_GRACE_SECONDS).await
     }
 
+    pub(crate) async fn stop_when_idle(&self, socket_path: &Path) -> Result<bool> {
+        let Some(record) = self.wait_for_pid_start().await? else {
+            return Ok(true);
+        };
+        if !self.record_is_active(&record).await? {
+            return Ok(true);
+        }
+        if !crate::client::request_idle_shutdown(socket_path, record.pid).await? {
+            return Ok(false);
+        }
+        // An automatic update must never escalate a slow shutdown to a forced exit.
+        let deadline = tokio::time::Instant::now()
+            + Duration::from_secs(u64::from(DEFAULT_SHUTDOWN_GRACE_SECONDS));
+        while self.record_is_active(&record).await? {
+            if tokio::time::Instant::now() >= deadline {
+                bail!(
+                    "Daemon {} did not exit after accepting an idle restart",
+                    record.pid
+                );
+            }
+            #[cfg(unix)]
+            if let Ok(pid) = libc::pid_t::try_from(record.pid)
+                && pid > 0
+            {
+                unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+            }
+            sleep(STOP_POLL_INTERVAL).await;
+        }
+        Ok(true)
+    }
+
     pub(crate) async fn stop_with_grace(&self, grace_seconds: u32) -> Result<()> {
         loop {
             let Some(record) = self.wait_for_pid_start().await? else {

@@ -55,7 +55,24 @@ pub(crate) fn managed_codex_bin(codex_home: &Path) -> PathBuf {
     }
 }
 
-/// Only latest-channel stable releases may run the public latest-version updater.
+pub(crate) fn fork_version(value: &str) -> Option<(semver::Version, u64)> {
+    let (base, revision) = value.split_once("+ag.")?;
+    let version = semver::Version::parse(base).ok()?;
+    let number = revision.parse::<u64>().ok()?;
+    (version.pre.is_empty()
+        && version.build.is_empty()
+        && number > 0
+        && number.to_string() == revision)
+        .then_some((version, number))
+}
+
+pub fn is_fork_package(version: &str) -> bool {
+    cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        && option_env!("CODEX_FORK_REVISION").is_some()
+        && fork_version(version).is_some()
+}
+
+/// Only a release with a matching automatic update marker can start its updater.
 pub(crate) fn is_stable_standalone_release(codex_home: &Path, codex_bin: &Path) -> bool {
     let standalone = package_root(codex_home);
     let Ok(releases) = std::fs::canonicalize(standalone.join("releases")) else {
@@ -91,10 +108,11 @@ pub(crate) fn is_stable_standalone_release(codex_home: &Path, codex_bin: &Path) 
         return false;
     };
     let components: Vec<_> = version.split('.').collect();
-    components.len() == 3
-        && components.iter().all(|component| {
-            !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    (release_name.ends_with("-aarch64-apple-darwin") && is_fork_package(version)
+        || components.len() == 3
+            && components.iter().all(|component| {
+                !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_digit())
+            }))
         && std::fs::read_to_string(standalone.join("auto-update-version"))
             .is_ok_and(|selected| selected == release_name)
         && std::fs::canonicalize(codex_bin).is_ok_and(|bin| bin.starts_with(&release))

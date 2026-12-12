@@ -866,6 +866,11 @@ pub async fn run_main_with_transport_options(
                         .is_some()
                 {
                     DaemonShutdownAccess::Managed
+                } else if managed_daemon
+                    && cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                    && option_env!("CODEX_FORK_REVISION").is_some()
+                {
+                    DaemonShutdownAccess::IdleOnly
                 } else {
                     DaemonShutdownAccess::Disabled
                 },
@@ -1181,6 +1186,20 @@ pub async fn run_main_with_transport_options(
                             continue;
                         }
                         match event {
+                            TransportEvent::DaemonShutdownIfIdle { reply, acknowledged } => {
+                                let check = processor.turn_admission.pause_if_idle(
+                                    &running_turn_count_rx, processor.idle_for_update(),
+                                );
+                                let Ok(Some(_pause)) = tokio::time::timeout(std::time::Duration::from_secs(1), check).await else {
+                                    let _ = reply.send(false);
+                                    continue;
+                                };
+                                if reply.send(true).is_ok() && matches!(
+                                    tokio::time::timeout(std::time::Duration::from_secs(2), acknowledged).await, Ok(Ok(()))
+                                ) {
+                                    shutdown_state.on_signal(ShutdownSignal::GracefulOnly, connections.len(), 0, &processor.turn_admission);
+                                }
+                            }
                             TransportEvent::DaemonShutdown => {
                                 shutdown_state.on_signal(ShutdownSignal::Forceable, connections.len(), *running_turn_count_rx.borrow(), &processor.turn_admission);
                             }

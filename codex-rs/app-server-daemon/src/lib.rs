@@ -10,12 +10,15 @@ pub use backend::windows::is_elevated;
 use backend::windows::try_lock_file;
 mod client;
 mod diagnostics;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod fork_release;
 mod install_lock;
 mod launch;
 pub use launch::restart_with_features;
 pub use launch::start_with_features;
 pub use launch::start_with_features_classified;
 mod managed_install;
+pub use managed_install::is_fork_package;
 mod prepare_install;
 mod release_pruning;
 pub use prepare_install::InstallRequest;
@@ -227,7 +230,8 @@ pub(crate) enum RestartIfRunningOutcome {
 
 #[cfg(any(unix, windows))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RestartMode {
+pub(crate) enum RestartMode<'a> {
+    WhenIdle(&'a managed_install::ExecutableIdentity),
     IfVersionChanged,
     IfBinaryOrVersionChanged,
     Always,
@@ -582,7 +586,7 @@ impl Daemon {
     #[cfg(any(unix, windows))]
     pub(crate) async fn try_restart_if_running(
         &self,
-        mode: RestartMode,
+        mode: RestartMode<'_>,
         managed_codex_bin: &Path,
         package_root: &Path,
     ) -> Result<RestartIfRunningOutcome> {
@@ -592,7 +596,15 @@ impl Daemon {
         }
         let settings = self.load_settings().await?;
         let outcome = if let Some(backend) = self.running_backend_instance(&settings).await? {
-            let info = client::probe(&self.socket_path).await.ok();
+            let idle_target = match mode {
+                RestartMode::WhenIdle(target) => Some(target),
+                _ => None,
+            };
+            let info = if idle_target.is_none() {
+                client::probe(&self.socket_path).await.ok()
+            } else {
+                None
+            };
             let managed_version = if info.is_some() {
                 Some(managed_codex_version(managed_codex_bin).await?)
             } else {
@@ -610,11 +622,19 @@ impl Daemon {
             {
                 return Ok(RestartIfRunningOutcome::AlreadyCurrent);
             }
-            let mode = if mode == RestartMode::IfBinaryOrVersionChanged {
+            let mode = if let Some(target) = idle_target {
+                if backend.running_executable_identity().await?.as_ref() == Some(target) {
+                    return Ok(RestartIfRunningOutcome::AlreadyCurrent);
+                }
+                RestartMode::Always
+            } else if mode == RestartMode::IfBinaryOrVersionChanged {
                 let managed_identity =
                     managed_install::executable_identity(managed_codex_bin).await?;
                 if backend.running_executable_identity().await?.as_ref() == Some(&managed_identity)
                 {
+                    if managed_version.as_deref().is_some_and(is_fork_package) {
+                        return Ok(RestartIfRunningOutcome::AlreadyCurrent);
+                    }
                     RestartMode::IfVersionChanged
                 } else {
                     RestartMode::Always
@@ -631,25 +651,31 @@ impl Daemon {
                 RestartDecision::Restart => {
                     #[cfg(windows)]
                     backend::windows::ensure_detached_launch(managed_codex_bin)?;
-                    if let Err(err) = thread_recovery::discard_pending(self) {
-                        let _ = stderr_writer().write_all(format!(
+                    if idle_target.is_some() {
+                        if !backend.stop_when_idle(&self.socket_path).await? {
+                            return Ok(RestartIfRunningOutcome::Busy);
+                        }
+                    } else {
+                        if let Err(err) = thread_recovery::discard_pending(self) {
+                            let _ = stderr_writer().write_all(format!(
                             "warning: failed to clear stale daemon recovery before update: {err}\n"
                         ).as_bytes());
+                        }
+                        diagnostics::event(
+                            "restart_requested",
+                            serde_json::json!({
+                                    "shutdownGraceSeconds": settings.shutdown_grace_seconds,
+                            }),
+                        );
+                        let started = std::time::Instant::now();
+                        diagnostics::result(
+                            "shutdown",
+                            started,
+                            backend
+                                .stop_with_grace(settings.shutdown_grace_seconds)
+                                .await,
+                        )?;
                     }
-                    diagnostics::event(
-                        "restart_requested",
-                        serde_json::json!({
-                                "shutdownGraceSeconds": settings.shutdown_grace_seconds,
-                        }),
-                    );
-                    let started = std::time::Instant::now();
-                    diagnostics::result(
-                        "shutdown",
-                        started,
-                        backend
-                            .stop_with_grace(settings.shutdown_grace_seconds)
-                            .await,
-                    )?;
                     let started = std::time::Instant::now();
                     diagnostics::result(
                         "replacement_launch",
@@ -1274,12 +1300,12 @@ fn already_remote_control_status(mode: RemoteControlMode) -> RemoteControlStatus
 
 #[cfg(any(unix, windows))]
 fn restart_decision(
-    mode: RestartMode,
+    mode: RestartMode<'_>,
     info: Option<&client::ProbeInfo>,
     managed_version: Option<&str>,
 ) -> RestartDecision {
     match (mode, info, managed_version) {
-        (RestartMode::IfBinaryOrVersionChanged, _, _) => {
+        (RestartMode::IfBinaryOrVersionChanged | RestartMode::WhenIdle(_), _, _) => {
             unreachable!("binary comparison is resolved before restart decision")
         }
         (RestartMode::IfVersionChanged, None, _) => RestartDecision::NotReady,

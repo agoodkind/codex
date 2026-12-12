@@ -1,8 +1,11 @@
-use super::Manifest;
+//! Verify fork packages before the CLI or the managed daemon selects a release.
+
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 use flate2::read::GzDecoder;
+use semver::Version;
+use serde::Deserialize;
 use sha2::Digest;
 use sha2::Sha256;
 use std::fs;
@@ -16,7 +19,73 @@ use std::path::Path;
 use std::process::Command;
 use tar::Archive;
 
-pub(super) const REQUIRED: [&str; 5] = [
+pub const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
+pub const UPSTREAM: &str = "https://github.com/openai/codex/releases/latest";
+
+#[derive(Deserialize)]
+pub struct Manifest {
+    pub upstream: String,
+    pub revision: u64,
+    pub sha256: String,
+    pub tag: String,
+}
+
+pub fn stable(value: &str) -> Result<Version> {
+    let version = Version::parse(value)?;
+    ensure!(
+        version.pre.is_empty() && version.build.is_empty(),
+        "Expected a stable upstream release"
+    );
+    Ok(version)
+}
+
+fn request(url: &str) -> Command {
+    let mut curl = Command::new("/usr/bin/curl");
+    curl.args([
+        "-q",
+        "--silent",
+        "--fail",
+        "--proto",
+        "=https",
+        "--connect-timeout",
+        "5",
+        "--url",
+        url,
+    ]);
+    curl
+}
+
+pub fn metadata(url: &str) -> Result<Vec<u8>> {
+    let mut curl = request(url);
+    if url == UPSTREAM {
+        curl.args(["--output", "/dev/null", "--write-out", "%{redirect_url}"]);
+    } else {
+        curl.arg("--location");
+    }
+    let output = curl
+        .args(["--max-time", "15", "--max-filesize", "65536"])
+        .output()?;
+    ensure!(output.status.success(), "Cannot fetch {url}");
+    Ok(output.stdout)
+}
+
+pub fn download(url: &str) -> Result<File> {
+    let archive = tempfile::tempfile()?;
+    let output = request(url)
+        .args([
+            "--location",
+            "--max-time",
+            "300",
+            "--max-filesize",
+            "536870912",
+        ])
+        .stdout(archive.try_clone()?)
+        .output()?;
+    ensure!(output.status.success(), "Cannot download {url}");
+    Ok(archive)
+}
+
+pub const REQUIRED: [&str; 5] = [
     "bin/codex",
     "bin/codex-exec-server",
     "bin/codex-code-mode-host",
@@ -24,13 +93,13 @@ pub(super) const REQUIRED: [&str; 5] = [
     "codex-resources/voice/bin/codex-voice-host",
 ];
 
-pub(super) enum Signer {
+pub enum Signer {
     Fork,
     OpenAi(String),
 }
 
 impl Signer {
-    pub(super) fn for_path(path: &Path) -> Result<Self> {
+    pub fn for_path(path: &Path) -> Result<Self> {
         let path = path
             .to_str()
             .context("Invalid executable path")?
@@ -59,7 +128,7 @@ impl Signer {
         Ok(Self::OpenAi(identifier.to_owned()))
     }
 
-    pub(super) fn requirement(&self, fork_team: Option<&str>) -> Result<String> {
+    pub fn requirement(&self, fork_team: Option<&str>) -> Result<String> {
         let (team, identifier) = match self {
             Self::Fork => {
                 let team = fork_team.context("Build with CODEX_FORK_TEAM_ID")?;
@@ -80,12 +149,12 @@ impl Signer {
     }
 }
 
-pub(super) enum Check<'a> {
+pub enum Check<'a> {
     Signature(&'a Path, Signer),
     Version(&'a Path, &'a str),
 }
 
-pub(super) fn verify(check: Check<'_>) -> Result<()> {
+pub fn verify(check: Check<'_>) -> Result<()> {
     let (path, signer) = match check {
         Check::Signature(path, signer) => (path, signer),
         Check::Version(cli, expected) => {
@@ -122,8 +191,29 @@ fn is_library(path: &Path) -> bool {
         .is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"dylib"))
 }
 
-pub(super) fn install(
+pub fn install(
     root: &Path,
+    manifest: &Manifest,
+    archive: File,
+    verify_file: impl Fn(Check<'_>) -> Result<()>,
+) -> Result<()> {
+    let stage = tempfile::tempdir_in(root)?;
+    let payload = stage.path().join("payload");
+    unpack(&payload, manifest, archive, verify_file)?;
+    let container = tempfile::Builder::new()
+        .prefix("package-")
+        .tempdir_in(root)?;
+    let package = container.path().join(&manifest.tag);
+    let selection = stage.path().join("current");
+    symlink(package.strip_prefix(root)?, &selection)?;
+    fs::rename(&payload, &package).context("Cannot install release directory")?;
+    fs::rename(selection, root.join("current")).context("Cannot select the new package")?;
+    let _ = container.keep();
+    Ok(())
+}
+
+pub(crate) fn unpack(
+    payload: &Path,
     manifest: &Manifest,
     mut archive: File,
     verify_file: impl Fn(Check<'_>) -> Result<()>,
@@ -136,9 +226,7 @@ pub(super) fn install(
         "Archive SHA-256 mismatch"
     );
     archive.rewind()?;
-    let stage = tempfile::tempdir_in(root)?;
-    let payload = stage.path().join("payload");
-    fs::create_dir(&payload)?;
+    fs::create_dir(payload)?;
     let mut tar = Archive::new(GzDecoder::new(archive));
     let mut remaining = 1024 * 1024 * 1024_u64;
     for entry in tar.entries()? {
@@ -184,14 +272,5 @@ pub(super) fn install(
     );
     let expected = format!("codex-cli {}+ag.{}", manifest.upstream, manifest.revision);
     verify_file(Check::Version(&payload.join("bin/codex"), &expected))?;
-    let container = tempfile::Builder::new()
-        .prefix("package-")
-        .tempdir_in(root)?;
-    let package = container.path().join(&manifest.tag);
-    let selection = stage.path().join("current");
-    symlink(package.strip_prefix(root)?, &selection)?;
-    fs::rename(&payload, &package).context("Cannot install release directory")?;
-    fs::rename(selection, root.join("current")).context("Cannot select the new package")?;
-    let _ = container.keep();
     Ok(())
 }
