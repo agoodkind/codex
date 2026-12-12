@@ -328,21 +328,43 @@ impl HistoryCell for ClearScreenHeader {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct ForkStatus {
+    pub(crate) upstream: Option<String>,
+    pub(crate) latest: Option<String>,
+    pub(crate) published: Option<String>,
+    pub(crate) checked: Option<String>,
+    pub(crate) workflow: Option<String>,
     pub(crate) label: &'static str,
     pub(crate) link: Option<(String, String)>,
 }
 
 impl ForkStatus {
-    fn append(&self, title: &mut HyperlinkLine) {
+    pub(crate) const WAITING: &'static str = "New release waiting to start integration";
+
+    fn append(&self, title: &mut HyperlinkLine, version: &str) {
         let tone = match self.label {
             "Current" | "Update ready" => StatusTone::Success,
             "Blocked" | "Conflict" | "Install failed" => StatusTone::Failure,
             _ => StatusTone::Attention,
         };
         title.push_span(" · ".dim(), None);
+        let base = version.split_once("+ag.").map_or(version, |(base, _)| base);
+        let newer = self
+            .upstream
+            .as_deref()
+            .filter(|upstream| *upstream != base);
+        if let Some(upstream) = newer
+            && self.label == Self::WAITING
+        {
+            title.push_span(format!("v{upstream} · ").dim(), None);
+        }
         title.push_span(Span::styled(self.label, status_style(tone)), None);
+        if let Some(upstream) = newer
+            && self.label != Self::WAITING
+        {
+            title.push_span(format!(" v{upstream}").dim(), None);
+        }
         if let Some((label, url)) = &self.link {
             title.push_span(" · ".dim(), None);
             title.push_span(label.clone().fg(accent_color()).underlined(), Some(url));
@@ -444,10 +466,18 @@ impl HistoryCell for SessionHeaderHistoryCell {
             status
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .append(&mut title);
+                .append(&mut title, self.version);
         }
-        title.line = truncate_line_with_ellipsis_if_overflow(title.line, width);
-        title.clip_hyperlinks_to_width(width);
+        let titles = if self.fork_status.is_some() && width > 5 && title.width() > width {
+            crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
+                &[title],
+                crate::wrapping::RtOptions::new(width).subsequent_indent("     ".into()),
+            )
+        } else {
+            title.line = truncate_line_with_ellipsis_if_overflow(title.line, width);
+            title.clip_hyperlinks_to_width(width);
+            vec![title]
+        };
         let mut lines = vec![Line::from(vec![
             "     ".into(),
             self.format_directory(Some(width.saturating_sub(/*rhs*/ 5)))
@@ -459,8 +489,8 @@ impl HistoryCell for SessionHeaderHistoryCell {
                 "YOLO mode".magenta().bold(),
             ]));
         }
-        [HyperlinkLine::from(""), title]
-            .into_iter()
+        std::iter::once(HyperlinkLine::from(""))
+            .chain(titles)
             .chain(lines.into_iter().map(|line| {
                 HyperlinkLine::new(truncate_line_with_ellipsis_if_overflow(line, width))
             }))
@@ -473,7 +503,7 @@ impl HistoryCell for SessionHeaderHistoryCell {
             status
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .append(&mut title);
+                .append(&mut title, self.version);
         }
         let mut lines = vec![
             Line::from(title.line.to_string()),

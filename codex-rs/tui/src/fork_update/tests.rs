@@ -17,10 +17,14 @@ fn metadata_for(url: &str, state: &str, payload: &[u8]) -> Result<Vec<u8>> {
     if url == UPSTREAM {
         return Ok(b"https://github.com/openai/codex/releases/tag/rust-v0.177.3".to_vec());
     }
+    if url.starts_with(TAG_PREFIX) {
+        return Ok(br#"released this <relative-time datetime="2026-12-11T11:00:00Z">"#.to_vec());
+    }
     if url == STATUS {
         return Ok(serde_json::to_vec(&json!({
             "upstream":"0.177.3",
             "state": state,
+            "pr": 4,
             "updated_at":now(),
             "detail":"Signing failed.",
             "url":"https://github.com/agoodkind/codex/actions/runs/10"
@@ -190,15 +194,9 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
             },
         );
         let error = result.err().context("accepted invalid archive")?;
-        let banner = failure_banner(&error);
+        let banner = failure_banner(&error, &ForkStatus::default());
         assert_eq!(banner.label, "Install failed");
-        assert_eq!(
-            banner.link,
-            Some((
-                "Release".to_owned(),
-                format!("{RELEASES}/tag/v0.177.3+ag.10")
-            ))
-        );
+        assert_eq!(banner.latest.as_deref(), Some("v0.177.3+ag.10"));
         assert!(format!("{error:#}").contains(failure), "{error:#}");
         assert_eq!(
             fs::read_link(root.join("current"))?,
@@ -217,10 +215,7 @@ fn ag_reports_integration_and_blocked_stages_without_downloading() -> Result<()>
             Mode::Install,
             ("0.177.2", 1),
             now(),
-            |url| {
-                assert!(url == UPSTREAM || url == STATUS);
-                metadata_for(url, state, &[])
-            },
+            |url| metadata_for(url, state, &[]),
             |_| panic!("unexpected download"),
             |_| unreachable!(),
         )?;
@@ -241,7 +236,7 @@ fn ag_reports_integration_and_blocked_stages_without_downloading() -> Result<()>
 }
 
 #[test]
-fn ag_excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<()> {
+fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let lock = File::create(temp.path().join("update.lock"))?;
     lock.try_lock()?;
@@ -265,9 +260,35 @@ fn ag_excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<(
     };
     let busy = run().err().unwrap();
     assert!(busy.to_string().contains("Another fork update"));
-    assert_eq!(failure_banner(&busy).label, "Unknown");
     drop(lock);
-    assert!(run().err().unwrap().to_string().contains("0.177.4"));
+    let health = run()?;
+    let status = health.banner(now(), "v0.177.3+ag.1", Mode::Startup);
+    assert_eq!(status.label, "New release waiting to start integration");
+    assert_eq!(status.upstream.as_deref(), Some("0.177.4"));
+    assert_eq!(status.latest.as_deref(), Some("v0.177.3+ag.10"));
+    assert_eq!(
+        status.published,
+        Some(publication::local_time(now() - Duration::hours(1)))
+    );
+    assert_eq!(status.checked, Some(publication::local_time(now())));
+    assert_eq!(status.link, None);
+    assert_eq!(status.workflow, None);
+    let offline = failure_banner(&busy, &status);
+    assert_eq!(offline.label, "Unknown");
+    assert_eq!(offline.checked, status.checked);
+    assert_eq!(offline.latest, status.latest);
+    let mut title = crate::history_cell::SessionHeaderHistoryCell::new(
+        String::new(),
+        None,
+        PathBuf::new(),
+        "0.177.3+ag.1",
+    );
+    title.fork_status = Some(Arc::new(RwLock::new(status)));
+    use crate::history_cell::HistoryCell;
+    assert_eq!(
+        title.display_lines(110)[1].to_string(),
+        "  >_ OpenAI Codex (v0.177.3+ag.1) · v0.177.4 · New release waiting to start integration"
+    );
     Ok(())
 }
 
@@ -330,6 +351,8 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         checked: now(),
         status: serde_json::from_slice(&metadata_for(STATUS, "integrating", &[])?)?,
         latest: None,
+        waiting_for: None,
+        published_at: None,
     };
     let running = "v0.177.3+ag.1";
     let banner = Arc::new(RwLock::new(health.banner(now(), running, Mode::Startup)));
@@ -337,14 +360,10 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         SessionHeaderHistoryCell::new("model".to_owned(), None, PathBuf::new(), "0.177.3+ag.1");
     header.fork_status = Some(Arc::clone(&banner));
     let before = header.display_hyperlink_lines(100);
-    assert!(before[1].line.to_string().ends_with(" · Building · Run"));
-    assert_eq!(before[1].hyperlinks[0].destination, health.status.url);
-    health.status.url = "https://github.com/agoodkind/codex/pull/3".into();
-    assert_eq!(health.banner(now(), running, Mode::Startup).label, "Checking");
-    health.status.url = "https://github.com/agoodkind/codex/actions/runs/10".into();
-    health.status.state = State::Published;
-    health.status.pr = Some(3);
-    health.latest = Some(running.to_owned());
+    assert!(before[1].line.to_string().ends_with(" · Building"));
+    assert!(before[1].hyperlinks.is_empty());
+    health.status.upstream = "0.178.0".into();
+    health.status.integration_pr = Some(12);
     *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
     for lines in [
         header.display_hyperlink_lines(100),
@@ -353,14 +372,31 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         let title = &lines[1];
         assert_eq!(
             title.line.to_string(),
-            "  >_ OpenAI Codex (v0.177.3+ag.1) · Current · PR #3"
+            "  >_ OpenAI Codex (v0.177.3+ag.1) · Building v0.178.0 · PR #12"
         );
         let link = &title.hyperlinks[0];
         assert_eq!(
             link.destination,
-            "https://github.com/agoodkind/codex/pull/3"
+            "https://github.com/agoodkind/codex/pull/12"
         );
-        assert_eq!(link.columns, title.width() - 5..title.width());
+        assert_eq!(link.columns, title.width() - 6..title.width());
     }
+    assert!(
+        header
+            .display_hyperlink_lines(42)
+            .iter()
+            .any(|line| !line.hyperlinks.is_empty())
+    );
+    health.status.state = State::Published;
+    health.latest = Some("v0.178.0+ag.1".into());
+    *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
+    let ready = header.display_hyperlink_lines(100);
+    assert!(
+        ready[1]
+            .line
+            .to_string()
+            .ends_with(" · Update ready v0.178.0")
+    );
+    assert!(ready[1].hyperlinks.is_empty());
     Ok(())
 }
