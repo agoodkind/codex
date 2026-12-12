@@ -51,6 +51,8 @@ jobs:
         working-directory: codex-rs
         run: cargo update --workspace
       - name: Build the CLI, code mode host, executor and pinned ripgrep package
+        env:
+          CODEX_REPO_ROOT: ${{ github.workspace }}
         run: python3 scripts/build_codex_package.py --target "$TARGET" --cargo-profile release --package-dir cli
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
