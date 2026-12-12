@@ -3632,18 +3632,16 @@ impl App {
                 registered,
                 request,
             } => {
-                if !request.cancellation.is_cancelled() && self.backend_registry.observe(backend_id, temporary_thread_id) {
-                    self.threads.temporary_structured_requests.insert(
-                        temporary_thread_id,
-                        (crate::temporary_structured_request::TemporaryThreadKind::PromptSuggestion, sender),
-                    );
+                let key = backend_id.thread(temporary_thread_id);
+                if !request.cancellation.is_cancelled() && self.backend_registry.owner(temporary_thread_id).is_none() {
+                    self.threads.prompt_requests.insert(key, sender);
                     if registered.send(()).is_err() {
-                        self.threads.temporary_structured_requests.remove(&temporary_thread_id);
+                        self.threads.prompt_requests.remove(&key);
                     }
                 }
             }
-            AppEvent::PromptSuggestionFinished { request, temporary_thread_id, text, .. } => {
-                self.threads.temporary_structured_requests.remove(&temporary_thread_id);
+            AppEvent::PromptSuggestionFinished { backend_id, request, temporary_thread_id, text } => {
+                self.threads.prompt_requests.remove(&backend_id.thread(temporary_thread_id));
                 self.chat_widget.apply_prompt_suggestion(&request, text);
             }
             AppEvent::ThreadTitleStarted {

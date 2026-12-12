@@ -23,7 +23,7 @@ async fn prompt_suggestion_only_follows_enabled_successful_live_turns() {
             super::super::tests::helpers::make_chatwidget_manual_with_sender().await;
         let thread_id = ThreadId::new();
         chat.thread_id = Some(thread_id);
-        chat.local_settings.tui.prompt_suggestions = enabled;
+        chat.local_settings.tui.prompt_suggestions = Some(enabled);
         let turn = Turn {
             id: "turn".into(),
             client_turn_id: None,

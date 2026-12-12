@@ -625,6 +625,9 @@ impl App {
         self.pending_plugin_enabled_writes.clear();
         self.pending_hook_enabled_writes.clear();
         self.threads
+            .prompt_requests
+            .retain(|key, _| key.backend_id != reconnecting);
+        self.threads
             .temporary_structured_requests
             .retain(|thread, _| {
                 registry

@@ -176,6 +176,11 @@ impl App {
         app_server_client: &AppServerSession,
         event: AppServerEvent,
     ) {
+        if let AppServerEvent::ServerNotification(notification) = &event
+            && self.route_prompt_notification(app_server_client.backend_id(), notification)
+        {
+            return;
+        }
         self.observe_parked_root_event(app_server_client.backend_id(), &event)
             .await;
         match event {
@@ -394,26 +399,6 @@ impl App {
         app_server_client: &AppServerSession,
         mut notification: ServerNotification,
     ) {
-        if let ServerNotification::ThreadStarted(started) = &notification
-            && started.thread.ephemeral
-            && matches!(started.thread.thread_source.as_ref(),
-                Some(ThreadSource::Feature(feature)) if feature == "prompt_suggestion")
-            && let Ok(id) = ThreadId::from_string(&started.thread.id)
-        {
-            self.threads.hidden_prompt_threads.push_back(id);
-            if self.threads.hidden_prompt_threads.len() > 32 {
-                self.threads.hidden_prompt_threads.pop_front();
-            }
-            return;
-        }
-        if let ServerNotificationThreadTarget::Thread(id) =
-            server_notification_thread_target(&notification)
-            && self.threads.hidden_prompt_threads.contains(&id)
-            && !self.threads.temporary_structured_requests.contains_key(&id)
-        {
-            return;
-        }
-
         if let ServerNotification::FsChanged(change) = &notification
             && let Ok(request) = uuid::Uuid::parse_str(&change.watch_id)
         {
@@ -930,14 +915,9 @@ impl App {
             return;
         }
         if thread_id.is_some_and(|id| {
-            self.threads.hidden_prompt_threads.contains(&id)
-                || matches!(
-                    self.threads.temporary_structured_requests.get(&id),
-                    Some((
-                        crate::temporary_structured_request::TemporaryThreadKind::PromptSuggestion,
-                        _
-                    ))
-                )
+            let key = backend_id.thread(id);
+            self.threads.hidden_prompt_threads.contains(&key)
+                || self.threads.prompt_requests.contains_key(&key)
         }) {
             if buffered_request
                 .reply

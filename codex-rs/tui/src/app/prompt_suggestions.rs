@@ -1,5 +1,7 @@
 //! Predict a follow-up from the completed parent turn in an isolated ephemeral fork.
 
+use super::app_server_event_targets::ServerNotificationThreadTarget;
+use super::app_server_event_targets::server_notification_thread_target;
 use super::*;
 use crate::prompt_suggestions::SuggestionRequest;
 use crate::temporary_structured_request::TemporaryThreadKind;
@@ -19,12 +21,48 @@ use serde_json::json;
 const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl App {
+    /// Keep ephemeral notifications out of the persistent conversation registry.
+    pub(super) fn route_prompt_notification(
+        &mut self,
+        backend: crate::backend_id::BackendId,
+        notification: &ServerNotification,
+    ) -> bool {
+        let ServerNotificationThreadTarget::Thread(id) =
+            server_notification_thread_target(notification)
+        else {
+            return false;
+        };
+        let key = backend.thread(id);
+        if let ServerNotification::ThreadStarted(started) = notification
+            && started.thread.ephemeral
+            && matches!(started.thread.thread_source.as_ref(),
+                Some(ThreadSource::Feature(feature)) if feature == "prompt_suggestion")
+        {
+            self.threads.hidden_prompt_threads.push_back(key);
+            if self.threads.hidden_prompt_threads.len() > 32 {
+                self.threads.hidden_prompt_threads.pop_front();
+            }
+            return true;
+        }
+        if let Some(sender) = self.threads.prompt_requests.get(&key) {
+            if matches!(
+                notification,
+                ServerNotification::ItemCompleted(_) | ServerNotification::TurnCompleted(_)
+            ) && sender.send(notification.clone()).is_err()
+            {
+                self.threads.prompt_requests.remove(&key);
+            }
+            return true;
+        }
+        self.threads.hidden_prompt_threads.contains(&key)
+    }
+
     pub(super) fn generate_prompt_suggestion(
         &mut self,
         app_server: &AppServerSession,
         request: SuggestionRequest,
     ) {
-        if !self.local_settings.tui.prompt_suggestions
+        if !self.local_settings.tui.prompt_suggestions_enabled()
             || request.cancellation.is_cancelled()
             || self.chat_widget.thread_id() != Some(request.thread_id)
             || !self.chat_widget.composer_is_empty()
@@ -76,11 +114,13 @@ impl App {
                 _ = request.cancellation.cancelled() => return,
                 config = isolated_thread_config(&handle, cwd) => config,
             };
-            let Ok(config) = config else {
+            let Ok(mut config) = config else {
                 tracing::debug!("could not read prompt suggestion isolation settings");
                 request.cancellation.cancel();
                 return;
             };
+            // Fork history can select a multi-agent version independently of feature flags.
+            config.insert("agents.enabled".to_string(), false.into());
             params.config = Some(config);
             // Wait for the fork ID even after cancellation to detach late responses.
             let fork = handle

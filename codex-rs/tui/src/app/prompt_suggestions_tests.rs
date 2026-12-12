@@ -61,6 +61,8 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         format!(
             "model = \"gpt-5.2\"\n\
              model_provider = \"{provider_id}\"\n\n\
+             [agents]\nenabled = true\n\
+             [features]\nmulti_agent = true\n\
              [model_providers.{provider_id}]\n\
              name = \"Suggestion test\"\n\
              base_url = \"{}/v1\"\n\
@@ -74,7 +76,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     let mut app = make_test_app().await;
     let (event_tx, mut event_rx) = unbounded_channel();
     app.local_settings.tui.animations = false;
-    app.local_settings.tui.prompt_suggestions = true;
+    app.local_settings.tui.prompt_suggestions = Some(true);
     app.app_event_tx = AppEventSender::new(event_tx);
     app.config.codex_home = codex_home.path().to_path_buf().abs();
     app.config.sqlite =
@@ -172,7 +174,8 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     }).await??;
     let hidden_id = hidden_id.expect("hidden fork");
     assert!(!app.threads.thread_event_channels.contains_key(&hidden_id));
-    assert!(app.threads.temporary_structured_requests.is_empty());
+    assert!(app.threads.prompt_requests.is_empty());
+    assert_eq!(app.backend_registry.owner(hidden_id), None);
     let detached: codex_app_server_protocol::ThreadUnsubscribeResponse = app_server
         .request_handle()
         .request_typed(ClientRequest::ThreadUnsubscribe {
@@ -205,6 +208,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     assert_eq!(fork["model"], parent["model"]);
     assert_eq!(fork["service_tier"], parent["service_tier"]);
     assert_eq!(fork["reasoning"]["effort"], parent["reasoning"]["effort"]);
+    assert!(parent["tools"].to_string().contains("spawn_agent"));
     assert!(fork["tools"].as_array().is_none_or(Vec::is_empty));
     let input = fork["input"].to_string();
     assert!(input.contains("Fix the timeout"));

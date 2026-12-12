@@ -83,6 +83,11 @@ impl App {
             && let AppServerEvent::ServerNotification(notification) = &event.event
         {
             let notification = notification.as_ref();
+            if displayed_owner != event.backend_id
+                && self.route_prompt_notification(event.backend_id, notification)
+            {
+                return;
+            }
             if let ServerNotification::ExternalAgentConfigImportCompleted(_) = notification {
                 self.refresh_parked_plugin_inventory(event.backend_id);
             } else if let ServerNotification::SkillsChanged(_) = notification {

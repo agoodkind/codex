@@ -194,6 +194,19 @@ fn empty_tui_table_uses_config_defaults() {
     );
 }
 
+#[test]
+fn prompt_suggestions_default_to_enabled_and_respect_explicit_settings() {
+    assert!(Tui::default().prompt_suggestions_enabled());
+    for (config, expected) in [
+        ("[tui]", true),
+        ("[tui]\nprompt_suggestions = true", true),
+        ("[tui]\nprompt_suggestions = false", false),
+    ] {
+        let parsed: ConfigToml = toml::from_str(config).expect("valid config");
+        assert_eq!(parsed.tui.unwrap().prompt_suggestions_enabled(), expected);
+    }
+}
+
 fn notification_settings(toml: &str) -> TuiNotificationSettings {
     toml::from_str::<ConfigToml>(toml)
         .expect("valid config")

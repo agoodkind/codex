@@ -14,7 +14,7 @@ impl ChatWidget {
     }
 
     pub(super) fn suggest_next_prompt(&mut self, turn_id: String) {
-        if !self.local_settings.tui.prompt_suggestions
+        if !self.local_settings.tui.prompt_suggestions_enabled()
             || !self.app_event_tx.view_focused()
             || self.is_user_turn_pending_or_running()
             || self.is_read_only_view()
@@ -50,7 +50,8 @@ impl ChatWidget {
         request: &SuggestionRequest,
         text: Option<String>,
     ) {
-        if self.thread_id() == Some(request.thread_id) && self.local_settings.tui.prompt_suggestions
+        if self.thread_id() == Some(request.thread_id)
+            && self.local_settings.tui.prompt_suggestions_enabled()
         {
             self.bottom_pane.apply_prompt_suggestion(request, text);
         }

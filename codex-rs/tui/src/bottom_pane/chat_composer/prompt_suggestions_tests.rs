@@ -146,7 +146,8 @@ fn prompt_suggestion_tab_only_yields_to_active_vim_bindings() {
     composer.set_prompt_suggestion(request.clone());
     composer.apply_prompt_suggestion(&request, Some("Continue".into()));
     let mut keymap = crate::keymap::RuntimeKeymap::defaults();
-    keymap.vim_normal.undo = vec![crate::key_hint::plain(KeyCode::Tab)];
+    std::sync::Arc::make_mut(&mut keymap.vim_normal).undo =
+        vec![crate::key_hint::plain(KeyCode::Tab)];
     composer.set_keymap_bindings(&keymap);
     composer.handle_key_event(KeyCode::Tab.into());
     assert!(composer.is_empty());
