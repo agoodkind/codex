@@ -55,21 +55,22 @@ pub(crate) fn managed_codex_bin(codex_home: &Path) -> PathBuf {
     }
 }
 
-pub(crate) fn fork_version(value: &str) -> Option<(semver::Version, u64)> {
-    let (base, revision) = value.split_once("+ag.")?;
-    let version = semver::Version::parse(base).ok()?;
+/// A stable upstream release precedes the first fork revision with the same base.
+pub(crate) fn release_version(value: &str) -> Option<(semver::Version, u64)> {
+    let mut version = semver::Version::parse(value).ok()?;
+    if !version.pre.is_empty() {
+        return None;
+    }
+    if version.build.is_empty() {
+        return Some((version, 0));
+    }
+    let revision = version.build.as_str().strip_prefix("ag.")?;
     let number = revision.parse::<u64>().ok()?;
-    (version.pre.is_empty()
-        && version.build.is_empty()
-        && number > 0
-        && number.to_string() == revision)
-        .then_some((version, number))
-}
-
-pub fn is_fork_package(version: &str) -> bool {
-    cfg!(all(target_os = "macos", target_arch = "aarch64"))
-        && option_env!("CODEX_FORK_REVISION").is_some()
-        && fork_version(version).is_some()
+    if number == 0 || revision != number.to_string() {
+        return None;
+    }
+    version.build = semver::BuildMetadata::EMPTY;
+    Some((version, number))
 }
 
 /// Only a release with a matching automatic update marker can start its updater.
@@ -107,12 +108,10 @@ pub(crate) fn is_stable_standalone_release(codex_home: &Path, codex_bin: &Path) 
     else {
         return false;
     };
-    let components: Vec<_> = version.split('.').collect();
-    (release_name.ends_with("-aarch64-apple-darwin") && is_fork_package(version)
-        || components.len() == 3
-            && components.iter().all(|component| {
-                !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_digit())
-            }))
+    let Some((_, revision)) = release_version(version) else {
+        return false;
+    };
+    (revision == 0 || crate::APPLE_SILICON && release_name.ends_with("-aarch64-apple-darwin"))
         && std::fs::read_to_string(standalone.join("auto-update-version"))
             .is_ok_and(|selected| selected == release_name)
         && std::fs::canonicalize(codex_bin).is_ok_and(|bin| bin.starts_with(&release))

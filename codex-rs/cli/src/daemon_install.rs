@@ -29,7 +29,7 @@ fn describe_install(request: &InstallRequest) -> String {
         request.source.display(),
         request.destination.display()
     );
-    if codex_app_server_daemon::is_fork_package(&request.version) {
+    if request.automatic_updates {
         message.push_str(
             "\nThe daemon will check for fork releases when automatic updates are enabled.",
         );

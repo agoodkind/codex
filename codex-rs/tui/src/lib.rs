@@ -1281,7 +1281,7 @@ async fn run_ratatui_app(
     let (mut tui, mut terminal_restore_guard, mut startup_draft) = startup_draft.into_parts();
 
     #[cfg(not(debug_assertions))]
-    if option_env!("CODEX_FORK_REVISION").is_none() {
+    if !codex_app_server_daemon::APPLE_SILICON {
         use crate::update_prompt::UpdatePromptOutcome;
 
         let skip_update_prompt = cli.prompt.as_ref().is_some_and(|prompt| !prompt.is_empty());

@@ -866,10 +866,7 @@ pub async fn run_main_with_transport_options(
                         .is_some()
                 {
                     DaemonShutdownAccess::Managed
-                } else if managed_daemon
-                    && cfg!(all(target_os = "macos", target_arch = "aarch64"))
-                    && option_env!("CODEX_FORK_REVISION").is_some()
-                {
+                } else if managed_daemon && codex_app_server_daemon::APPLE_SILICON {
                     DaemonShutdownAccess::IdleOnly
                 } else {
                     DaemonShutdownAccess::Disabled

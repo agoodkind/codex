@@ -3,10 +3,10 @@
 use super::UpdateTrigger;
 use super::selected_release;
 use crate::Daemon;
+use crate::fork_release;
 use crate::fork_release::Manifest;
 use crate::fork_release::RELEASES;
-use crate::fork_release::{self};
-use crate::managed_install::fork_version;
+use crate::managed_install::release_version;
 use crate::settings::UpdaterSettings;
 use anyhow::Context;
 use anyhow::Result;
@@ -18,9 +18,9 @@ use std::path::Path;
 const TARGET: &str = "aarch64-apple-darwin";
 
 fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>> {
-    let current = fork_version(installed).context("Invalid installed fork version")?;
+    let current = release_version(installed).context("Invalid installed daemon version")?;
     let version = format!("{}+ag.{}", manifest.upstream, manifest.revision);
-    let target = fork_version(&version).context("Invalid fork release version")?;
+    let target = release_version(&version).context("Invalid fork release version")?;
     ensure!(
         manifest.tag == format!("v{version}"),
         "Fork release tag does not match its manifest"
@@ -120,6 +120,11 @@ mod tests {
             tag: "v0.177.3+ag.10".into(),
             sha256: String::new(),
         };
+        assert_eq!(
+            newer_release("0.177.3", &release).unwrap().as_deref(),
+            Some("0.177.3+ag.10")
+        );
+        assert!(newer_release("0.178.0", &release).unwrap().is_none());
         assert_eq!(
             newer_release("0.177.3+ag.9", &release).unwrap().as_deref(),
             Some("0.177.3+ag.10")

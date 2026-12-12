@@ -18,7 +18,7 @@ pub use launch::restart_with_features;
 pub use launch::start_with_features;
 pub use launch::start_with_features_classified;
 mod managed_install;
-pub use managed_install::is_fork_package;
+pub const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 mod prepare_install;
 mod release_pruning;
 pub use prepare_install::InstallRequest;
@@ -632,7 +632,8 @@ impl Daemon {
                     managed_install::executable_identity(managed_codex_bin).await?;
                 if backend.running_executable_identity().await?.as_ref() == Some(&managed_identity)
                 {
-                    if managed_version.as_deref().is_some_and(is_fork_package) {
+                    // The wire version omits the revision. Matching executable identities suffice.
+                    if APPLE_SILICON {
                         return Ok(RestartIfRunningOutcome::AlreadyCurrent);
                     }
                     RestartMode::IfVersionChanged

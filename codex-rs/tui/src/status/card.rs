@@ -715,8 +715,8 @@ fn decorate_workspace_sandbox_label(sandbox: &str, workspace_root_suffix: Option
 }
 
 impl StatusReport {
-    const SHOW_UPDATES: bool = cfg!(any(target_os = "macos", all(test, target_os = "linux")))
-        && option_env!("CODEX_FORK_REVISION").is_some();
+    const SHOW_UPDATES: bool =
+        codex_app_server_daemon::APPLE_SILICON || cfg!(all(test, target_os = "linux"));
     pub(crate) const TAB_TITLES: &[&str] = if Self::SHOW_UPDATES {
         &["Overview", "Configuration", "Session", "Updates"]
     } else {

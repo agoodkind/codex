@@ -190,7 +190,7 @@ pub fn executable_version(path: &Path) -> Result<String> {
     ensure!(section.size() <= 128, "Invalid CLI version length");
     let version = std::str::from_utf8(section.data()?)?;
     ensure!(
-        crate::managed_install::fork_version(version).is_some(),
+        crate::managed_install::release_version(version).is_some(),
         "Invalid CLI fork version"
     );
     Ok(version.to_owned())

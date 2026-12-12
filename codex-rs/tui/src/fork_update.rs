@@ -326,12 +326,11 @@ fn location() -> Result<PathBuf> {
 }
 
 fn running() -> Result<(&'static str, u64)> {
-    Ok((
-        env!("CARGO_PKG_VERSION"),
-        option_env!("CODEX_FORK_REVISION")
-            .context("Build with CODEX_FORK_REVISION")?
-            .parse()?,
-    ))
+    let revision = match crate::version::REVISION {
+        "" => 0,
+        revision => revision.parse()?,
+    };
+    Ok((crate::version::CODEX_CLI_VERSION, revision))
 }
 
 fn refresh(root: &Path, mode: Mode) -> Result<Health> {

@@ -1,7 +1,7 @@
 /// The current Codex CLI version as embedded at compile time.
 pub const CODEX_CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const REVISION: &str = match option_env!("CODEX_FORK_REVISION") {
+pub(crate) const REVISION: &str = match option_env!("CODEX_FORK_REVISION") {
     Some(value) => value,
     None => "",
 };
@@ -28,9 +28,7 @@ pub fn cli_version() -> &'static str {
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn ag_updater_reads_the_cli_version_from_the_executable() {
-    if option_env!("CODEX_FORK_REVISION").is_some() {
-        let binary = std::env::current_exe().unwrap();
-        let version = codex_app_server_daemon::fork_release::executable_version(&binary).unwrap();
-        assert_eq!(version, cli_version());
-    }
+    let binary = std::env::current_exe().unwrap();
+    let version = codex_app_server_daemon::fork_release::executable_version(&binary).unwrap();
+    assert_eq!(version, cli_version());
 }
