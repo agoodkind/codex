@@ -89,7 +89,19 @@ module Package
         "--helper", "voice/#{HELPER}", "--runtime", "voice/runtime", "--voice-target", Release::TARGET,
         "--build-commit", ENV.fetch("GITHUB_SHA"), "--release-version", Release.upstream,
         "--output", "package")
+    Dir.chdir("package") { prepare_permissions }
     run("ditto", "-c", "-k", "--keepParent", "package", "package.zip")
+  end
+
+  def prepare_permissions
+    binaries = PROGRAMS + ["#{VOICE}/bin/#{HELPER}"] + libraries(VOICE)
+    Dir.glob("**/*", File::FNM_DOTMATCH).each do |path|
+      raise "Unexpected symbolic link in package: #{path}" if File.symlink?(path)
+      next if File.directory?(path)
+      next if binaries.include?(path)
+
+      File.chmod(0o644, path)
+    end
   end
 
   def notarize
@@ -131,7 +143,7 @@ module Package
   end
 
   def archive
-    run("tar", "-czf", Release::ARCHIVE, "-C", "package",
+    run("tar", "--no-mac-metadata", "-czf", Release::ARCHIVE, "-C", "package",
         "bin", "codex-package.json", "codex-resources", "codex-path")
     Dir.mktmpdir do |dir|
       run("tar", "-xzf", Release::ARCHIVE, "-C", dir)

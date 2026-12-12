@@ -34,6 +34,24 @@ class ReleaseTest < Minitest::Test
     end
   end
 
+  def test_voice_metadata_cannot_execute
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        FileUtils.mkdir_p(Package::VOICE)
+        metadata = "#{Package::VOICE}/runtime.json"
+        library = "#{Package::VOICE}/libopus.dylib"
+        File.write(metadata, "{}")
+        File.write(library, "library")
+        File.chmod(0o755, metadata, library)
+        Package.prepare_permissions
+        refute File.executable?(metadata)
+        assert File.executable?(library)
+        File.symlink(metadata, "alias")
+        assert_raises(RuntimeError) { Package.prepare_permissions }
+      end
+    end
+  end
+
   def test_cleanup_after_signing_failure
     ENV["CODEX_FORK_TEAM_ID"] = "ABCDEFGHIJ"
     ENV["APPLE_P12_BASE64"] = Base64.strict_encode64("test")
