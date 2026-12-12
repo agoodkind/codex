@@ -13,6 +13,8 @@ mod helpers;
 mod rate_limits;
 pub(crate) mod remote_connection;
 mod thread_usage;
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+mod updates;
 
 pub(crate) use account::StatusAccountDisplay;
 pub(crate) use card::StatusReport;

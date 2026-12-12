@@ -27,7 +27,7 @@ use crate::style::accent_color;
 use crate::style::selection_style;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::mark_buffer_hyperlinks;
-use crate::version::CODEX_CLI_VERSION;
+use crate::version::cli_version;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
@@ -86,7 +86,7 @@ impl StatusView {
         }
     }
 
-    fn tab_reports(&self, width: u16) -> [StatusTab; StatusReport::TAB_TITLES.len()] {
+    fn tab_reports(&self, width: u16) -> Vec<StatusTab> {
         let inner = popup_content_width(width);
         let width = if inner == 0 { width } else { inner };
         self.report.tabs(width)
@@ -209,7 +209,7 @@ impl StatusView {
         let title = Line::from(vec![">_ ".fg(accent_color()), "Session status".bold()]);
         let row = Rect { height: 1, ..area };
         let has_message = message.is_some();
-        let info = message.unwrap_or_else(|| Line::from(format!("v{CODEX_CLI_VERSION}").dim()));
+        let info = message.unwrap_or_else(|| Line::from(format!("v{}", cli_version()).dim()));
         if title.width() + 2 + info.width() <= usize::from(area.width) {
             title.render(row, buf);
             info.right_aligned().render(row, buf);
@@ -220,7 +220,7 @@ impl StatusView {
         }
         if area.height > 1 {
             render_filled_tab_bar(
-                &StatusReport::TAB_TITLES,
+                StatusReport::TAB_TITLES,
                 self.tab,
                 Rect {
                     y: row.y + area.height.min(HEADING_ROWS) - 1,
@@ -354,11 +354,17 @@ impl Renderable for StatusView {
         let offset = viewport.offset;
         for (y, line) in (body_y..body_y + height).zip(tab.lines.iter().skip(offset)) {
             let row = Rect::new(inner.x, y, inner.width, 1);
-            Widget::render(line, row, buf);
+            Widget::render(&line.line, row, buf);
             if selected.is_some_and(|range| range.contains(&(offset + usize::from(y - body_y)))) {
                 buf.set_style(row, selection_style());
             }
         }
+        mark_buffer_hyperlinks(
+            buf,
+            Rect::new(inner.x, body_y, inner.width, height),
+            &tab.lines,
+            offset,
+        );
         // Selection and overflow can share a screen line, so use opposite gutters.
         let gutter_width = area.right() - inner.right();
         let gutter = if height >= 3 {
