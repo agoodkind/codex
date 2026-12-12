@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: fork-release
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
 
 permissions:
   contents: read
@@ -126,7 +126,7 @@ jobs:
 
   status:
     if: >-
-      always() && github.ref == 'refs/heads/main'
+      !cancelled() && github.ref == 'refs/heads/main'
     needs: [prepare, cli, sign, publish]
     runs-on: ubuntu-latest
     permissions:
