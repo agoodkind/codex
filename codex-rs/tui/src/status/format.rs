@@ -3,6 +3,8 @@ use ratatui::style::Stylize;
 use std::collections::BTreeSet;
 
 use crate::line_truncation::line_width;
+use crate::terminal_hyperlinks::HyperlinkLine;
+use crate::terminal_hyperlinks::remap_wrapped_line;
 use crate::width::display_width;
 use crate::wrapping::RtOptions;
 use crate::wrapping::word_wrap_lines;
@@ -22,6 +24,7 @@ pub(crate) struct StatusField {
     pub(crate) id: StatusFieldId,
     pub(crate) label: String,
     pub(crate) value: String,
+    pub(super) url: Option<String>,
 }
 
 /// One report row before the final line wrap. Spacers and group headings have no field.
@@ -43,7 +46,7 @@ impl ReportRow {
 /// Each copyable field owns a contiguous range of screen lines in this layout.
 #[derive(Default)]
 pub(crate) struct StatusTab {
-    pub(crate) lines: Vec<Line<'static>>,
+    pub(crate) lines: Vec<HyperlinkLine>,
     pub(crate) fields: Vec<(Range<usize>, StatusField)>,
 }
 
@@ -97,6 +100,7 @@ impl FieldFormatter {
                 id: StatusFieldId::Named(label),
                 label: label.trim_start().into(),
                 value,
+                url: None,
             }),
             lines: vec![Line::from(self.full_spans(label, spans))],
         }
@@ -174,7 +178,17 @@ impl FieldFormatter {
         let mut tab = StatusTab::default();
         for row in rows {
             let start = tab.lines.len();
-            tab.lines.extend(row.lines.into_iter().flat_map(&wrap));
+            let wrapped = row.lines.into_iter().flat_map(&wrap);
+            if let Some(field) = &row.field
+                && let Some(url) = &field.url
+            {
+                let mut source = HyperlinkLine::new(self.label_span(&field.label).into());
+                source.push_span(field.value.clone().into(), Some(url));
+                tab.lines
+                    .extend(remap_wrapped_line(&source, wrapped.collect()));
+            } else {
+                tab.lines.extend(wrapped.map(HyperlinkLine::new));
+            }
             if let Some(field) = row.field {
                 tab.fields.push((start..tab.lines.len(), field));
             }
