@@ -5,28 +5,30 @@ use anyhow::ensure;
 use chrono::DateTime;
 use chrono::Duration;
 use chrono::Utc;
-use semver::Version;
+use codex_app_server_daemon::fork_release as install;
+use install::Manifest;
+use install::RELEASES;
+use install::TAG_PREFIX;
+use install::UPSTREAM;
+use install::download;
+use install::metadata;
+use install::stable;
 use serde::Deserialize;
 use serde::Serialize;
 use std::fs;
 use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::RwLock;
 
-mod install;
 mod prune;
 mod publication;
 #[cfg(test)]
 mod tests;
 
 const STATUS: &str = "https://raw.githubusercontent.com/agoodkind/codex/status/status.json";
-const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
-const UPSTREAM: &str = "https://github.com/openai/codex/releases/latest";
-const TAG_PREFIX: &str = "https://github.com/openai/codex/releases/tag/rust-v";
 const RUN_PREFIX: &str = "https://github.com/agoodkind/codex/actions/runs/";
 const CACHE: &str = "health.json";
 const MAX_AGE: Duration = Duration::hours(6);
@@ -75,14 +77,6 @@ struct Status {
     url: String,
     integration_pr: Option<u64>,
     run: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Manifest {
-    upstream: String,
-    revision: u64,
-    sha256: String,
-    tag: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -192,66 +186,6 @@ impl Health {
     }
 }
 
-fn stable(value: &str) -> Result<Version> {
-    let version = Version::parse(value)?;
-    ensure!(
-        version.pre.is_empty() && version.build.is_empty(),
-        "Expected a stable upstream release"
-    );
-    Ok(version)
-}
-
-fn request(url: &str) -> Command {
-    let mut curl = Command::new("/usr/bin/curl");
-    curl.args([
-        "-q",
-        "--silent",
-        "--fail",
-        "--proto",
-        "=https",
-        "--connect-timeout",
-        "5",
-        "--url",
-        url,
-    ]);
-    curl
-}
-
-fn metadata(url: &str) -> Result<Vec<u8>> {
-    let mut curl = request(url);
-    if url == UPSTREAM {
-        curl.args(["--output", "/dev/null", "--write-out", "%{redirect_url}"]);
-    } else {
-        curl.arg("--location");
-    }
-    let limit = if url.starts_with(TAG_PREFIX) {
-        "2097152"
-    } else {
-        "65536"
-    };
-    let output = curl
-        .args(["--max-time", "15", "--max-filesize", limit])
-        .output()?;
-    ensure!(output.status.success(), "Cannot fetch {url}");
-    Ok(output.stdout)
-}
-
-fn download(url: &str) -> Result<File> {
-    let archive = tempfile::tempfile()?;
-    let output = request(url)
-        .args([
-            "--location",
-            "--max-time",
-            "300",
-            "--max-filesize",
-            "536870912",
-        ])
-        .stdout(archive.try_clone()?)
-        .output()?;
-    ensure!(output.status.success(), "Cannot download {url}");
-    Ok(archive)
-}
-
 fn check(
     root: &Path,
     mode: Mode,
@@ -268,8 +202,11 @@ fn check(
         .open(root.join("update.lock"))?;
     lock.try_lock()
         .context("Another fork update may be running")?;
+    if mode == Mode::Startup && startup_mode(root, &std::env::current_exe()?)? != Mode::Startup {
+        anyhow::bail!("The selected fork changed before the update check");
+    }
     if mode == Mode::Startup
-        && let Err(error) = prune::obsolete(root, running, prune::mapped_files)
+        && let Err(error) = prune::obsolete(root, running, prune::in_use)
     {
         tracing::warn!("Cannot clean up older fork packages. Will retry at startup. {error:#}");
     }
@@ -389,12 +326,11 @@ fn location() -> Result<PathBuf> {
 }
 
 fn running() -> Result<(&'static str, u64)> {
-    Ok((
-        env!("CARGO_PKG_VERSION"),
-        option_env!("CODEX_FORK_REVISION")
-            .context("Build with CODEX_FORK_REVISION")?
-            .parse()?,
-    ))
+    let revision = match crate::version::REVISION {
+        "" => 0,
+        revision => revision.parse()?,
+    };
+    Ok((crate::version::CODEX_CLI_VERSION, revision))
 }
 
 fn refresh(root: &Path, mode: Mode) -> Result<Health> {

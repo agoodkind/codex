@@ -41,4 +41,4 @@ jobs:
       - working-directory: .
         run: bash fork/cross/refresh.sh
       - name: Run fork tests
-        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib -- ::ag_
+        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui -p codex-app-server -p codex-app-server-daemon --lib -- ::ag_

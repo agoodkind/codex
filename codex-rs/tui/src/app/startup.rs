@@ -1128,12 +1128,13 @@ See the Codex keymap documentation for supported actions and examples."
         });
         let runtime_keymap = startup_try!(runtime_keymap);
         #[cfg(not(debug_assertions))]
-        let upgrade_version = option_env!("CODEX_FORK_REVISION")
-            .is_none()
-            .then(|| crate::updates::get_upgrade_version(&config))
-            .flatten();
-        #[cfg(target_os = "macos")]
-        if option_env!("CODEX_FORK_REVISION").is_some() {
+        let upgrade_version = if codex_app_server_daemon::APPLE_SILICON {
+            None
+        } else {
+            crate::updates::get_upgrade_version(&config)
+        };
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if config.check_for_update_on_startup {
             let sender = app_event_tx.clone();
             if let Err(error) = crate::fork_update::startup(move || {
                 sender.send(AppEvent::ForkStatusChanged);

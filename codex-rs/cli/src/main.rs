@@ -671,7 +671,7 @@ enum AppServerDaemonSubcommand {
 
     /// Update the daemon package (may interrupt running work).
     Update {
-        /// Copy and pin this CLI package.
+        /// Copy this CLI package. Fork releases retain automatic updates.
         #[arg(long)]
         from_cli: bool,
         /// Confirm replacing the daemon package without an interactive prompt.
@@ -873,17 +873,14 @@ fn resolve_windows_update_command_from_path(
         .ok_or_else(|| anyhow::anyhow!("could not find update command `{command}` on PATH"))
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn run_update_command() -> anyhow::Result<()> {
-    if option_env!("CODEX_FORK_REVISION").is_some() {
-        #[cfg(target_os = "macos")]
-        {
-            println!("{}", codex_tui::fork_update::update()?);
-            return Ok(());
-        }
-        #[cfg(not(target_os = "macos"))]
-        anyhow::bail!("Fork releases require Apple Silicon");
-    }
+    println!("{}", codex_tui::fork_update::update()?);
+    Ok(())
+}
 
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+fn run_update_command() -> anyhow::Result<()> {
     #[cfg(debug_assertions)]
     {
         anyhow::bail!(

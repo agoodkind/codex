@@ -837,6 +837,10 @@ impl OutgoingMessageSender {
         callbacks.remove_entry(id)
     }
 
+    pub(crate) async fn has_pending_requests(&self) -> bool {
+        !self.request_id_to_callback.lock().await.is_empty()
+    }
+
     pub(crate) async fn pending_requests_for_thread(
         &self,
         thread_id: ThreadId,
