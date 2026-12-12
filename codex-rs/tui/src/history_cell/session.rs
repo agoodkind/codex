@@ -391,11 +391,9 @@ impl SessionHeaderHistoryCell {
         version: &'static str,
     ) -> Self {
         Self {
-            #[cfg(target_os = "macos")]
-            fork_status: (option_env!("CODEX_FORK_REVISION").is_some()
-                && version == crate::cli_version())
-            .then(crate::fork_update::banner),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            fork_status: (version == crate::cli_version()).then(crate::fork_update::banner),
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             fork_status: None,
             version,
             model,

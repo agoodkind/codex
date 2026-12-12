@@ -3,6 +3,42 @@ use crate::error_code::INVALID_REQUEST_ERROR_CODE;
 use codex_extension_api::TurnStartAdmission;
 use pretty_assertions::assert_eq;
 
+#[tokio::test]
+async fn ag_update_reserves_idle_server_until_restart_or_cancellation() {
+    let admission = TurnAdmission::default();
+    let (turns, running) = tokio::sync::watch::channel(1);
+    assert!(
+        admission
+            .pause_if_idle(&running, async { true })
+            .await
+            .is_none()
+    );
+    turns.send_replace(0);
+    assert!(
+        admission
+            .pause_if_idle(&running, async { false })
+            .await
+            .is_none()
+    );
+    let concurrent_request = async {
+        drop(admission.admit().unwrap());
+        true
+    };
+    assert!(
+        admission
+            .pause_if_idle(&running, concurrent_request)
+            .await
+            .is_none()
+    );
+    let reservation = admission
+        .pause_if_idle(&running, async { true })
+        .await
+        .unwrap();
+    assert!(admission.admit().is_err());
+    drop(reservation);
+    assert!(admission.admit().is_ok());
+}
+
 #[test]
 fn drain_rejects_new_work_without_waiting_for_admitted_work() {
     let admission = TurnAdmission::default();

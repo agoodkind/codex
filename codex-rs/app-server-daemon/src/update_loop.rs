@@ -41,6 +41,8 @@ use crate::managed_install::resolved_managed_codex_bin;
 use crate::settings::DaemonSettings;
 use crate::settings::UpdaterSettings;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod fork;
 #[path = "manual_update.rs"]
 mod manual_update;
 #[path = "migration.rs"]
@@ -56,6 +58,10 @@ pub(crate) async fn request_manual_update(
         .is_some_and(|name| name == crate::LEGACY_PID_FILE_NAME)
         && manual_update::supported(daemon)?
     {
+        anyhow::ensure!(
+            !crate::APPLE_SILICON,
+            "Run `codex app-server daemon update --from-cli` to migrate the legacy daemon"
+        );
         let http = RouteAwareClientPool::new_without_request_logging(
             http_client_factory,
             ClientRouteClass::Other,
@@ -361,6 +367,24 @@ async fn update_once(
         return Ok((UpdateLoopControl::Continue, None));
     }
     let (package_root, _, previous_release) = selected_release(daemon)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if crate::APPLE_SILICON {
+        let version = previous_release
+            .strip_suffix("-aarch64-apple-darwin")
+            .context("Expected an Apple Silicon daemon package")?;
+        tokio::select! {
+            result = fork::install(daemon, &package_root, version, trigger) => result?,
+            _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+        }
+        return restart_selected(
+            daemon,
+            &package_root,
+            running_updater_identity,
+            terminate,
+            trigger,
+        )
+        .await;
+    }
     let codex_home = package_root
         .parent()
         .and_then(Path::parent)
@@ -440,6 +464,23 @@ async fn update_once(
         return Ok((UpdateLoopControl::Continue, None));
     }
 
+    restart_selected(
+        daemon,
+        &package_root,
+        running_updater_identity,
+        terminate,
+        trigger,
+    )
+    .await
+}
+
+async fn restart_selected(
+    daemon: &Daemon,
+    package_root: &Path,
+    running_updater_identity: &ExecutableIdentity,
+    terminate: &mut Signal,
+    trigger: UpdateTrigger<'_>,
+) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
     let managed_codex_bin =
         resolved_managed_codex_bin(&daemon.current_managed_codex_bin()?).await?;
     crate::diagnostics::event(
@@ -449,7 +490,12 @@ async fn update_once(
             "trigger": if trigger == UpdateTrigger::Scheduled { "scheduled" } else { "manual" },
         }),
     );
+    let target;
     let restart_mode = match trigger {
+        UpdateTrigger::Scheduled if crate::APPLE_SILICON => {
+            target = executable_identity(&managed_codex_bin).await?;
+            RestartMode::WhenIdle(&target)
+        }
         UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => {
             RestartMode::IfBinaryOrVersionChanged
         }
@@ -467,12 +513,27 @@ async fn update_once(
             return Ok((UpdateLoopControl::Stop, None));
         }
         match daemon
-            .try_restart_if_running(restart_mode, &managed_codex_bin, &package_root)
+            .try_restart_if_running(restart_mode, &managed_codex_bin, package_root)
             .await?
         {
             RestartIfRunningOutcome::Busy => {
-                if sleep_or_terminate(RESTART_RETRY_INTERVAL, terminate).await {
+                let wait_for_idle = matches!(restart_mode, RestartMode::WhenIdle(_));
+                let delay = if wait_for_idle {
+                    Duration::from_secs(5)
+                } else {
+                    RESTART_RETRY_INTERVAL
+                };
+                if sleep_or_terminate(delay, terminate).await {
                     return Ok((UpdateLoopControl::Stop, None));
+                }
+                if wait_for_idle {
+                    crate::update_policy::ensure_allowed(daemon).await?;
+                    if !UpdaterSettings::load(&daemon.settings_file)
+                        .await?
+                        .auto_update_enabled
+                    {
+                        return Ok((UpdateLoopControl::Stop, None));
+                    }
                 }
             }
             RestartIfRunningOutcome::Restarted => {
@@ -488,7 +549,7 @@ async fn update_once(
                 ));
             }
             RestartIfRunningOutcome::AlreadyCurrent
-                if restart_mode == RestartMode::IfBinaryOrVersionChanged =>
+                if restart_mode != RestartMode::IfVersionChanged =>
             {
                 anyhow::ensure!(
                     daemon.is_stable_standalone_release()?

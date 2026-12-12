@@ -61,6 +61,32 @@ impl TurnAdmission {
         Ok(pause)
     }
 
+    pub(crate) async fn pause_if_idle(
+        &self,
+        running: &watch::Receiver<usize>,
+        check_idle: impl std::future::Future<Output = bool>,
+    ) -> Option<TurnAdmissionPause> {
+        let admissions = self.subscribe_active();
+        if *admissions.borrow() != 0 || *running.borrow() != 0 || !check_idle.await {
+            return None;
+        }
+        // A request can start and finish during the queue check. Retry even when
+        // the admission count has already returned to zero.
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.closed
+            || state.paused
+            || !matches!(admissions.has_changed(), Ok(false))
+            || *running.borrow() != 0
+        {
+            return None;
+        }
+        state.paused = true;
+        Some(TurnAdmissionPause(self.clone()))
+    }
+
     pub(crate) fn begin_drain(&self) {
         self.state
             .lock()

@@ -41,9 +41,9 @@ jobs:
         working-directory: .
         run: bash fork/cross/refresh.sh
       - name: Compile fork tests
-        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib --no-run
+        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui -p codex-app-server -p codex-app-server-daemon --lib --no-run
       - name: Run fork tests
-        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib -- ::ag_
+        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui -p codex-app-server -p codex-app-server-daemon --lib -- ::ag_
 
   build:
     name: Build Apple Silicon CLI
