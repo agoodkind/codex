@@ -13,6 +13,7 @@ permissions:
   contents: read
 
 env:
+  RELEASE_COMMIT: ${{ github.sha }}
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
   TARGET: aarch64-apple-darwin
@@ -23,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     outputs:
       revision: ${{ steps.prepare.outputs.revision }}
     steps:
@@ -129,6 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - *checkout
       - run: ruby fork/release/release.rb report

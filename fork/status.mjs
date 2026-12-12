@@ -21,6 +21,15 @@ export function readStatus() {
   return { sha: file.sha, value: JSON.parse(Buffer.from(file.content, "base64").toString()) };
 }
 
+export function pullRequest(url, commit) {
+  const match = url.match(/^https:\/\/github\.com\/agoodkind\/codex\/pull\/(\d+)$/);
+  if (match) return Number(match[1]);
+  if (!commit) return undefined;
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("Expected a release commit");
+  const pulls = request("repos/agoodkind/codex/commits/" + commit + "/pulls");
+  return pulls.find(pr => pr.merged_at && pr.base.ref === "main" && pr.merge_commit_sha === commit)?.number;
+}
+
 export function updateStatus(upstream, state, detail, url) {
   if (!["integrating", "blocked", "published"].includes(state) || !detail ||
       !url?.startsWith("https://github.com/agoodkind/codex/")) {
@@ -28,7 +37,8 @@ export function updateStatus(upstream, state, detail, url) {
   }
   const { sha, value } = readStatus();
   if (compareVersions(upstream, value.upstream) < 0) return;
-  const next = { upstream, state, detail, url, updated_at: new Date().toISOString() };
+  const pr = pullRequest(url, process.env.RELEASE_COMMIT);
+  const next = { upstream, state, detail, url, pr, updated_at: new Date().toISOString() };
   const content = Buffer.from(JSON.stringify(next) + "\n").toString("base64");
   request(endpoint, "-X", "PUT", "-f", "branch=status", "-f", "sha=" + sha,
     "-f", "message=Record " + state + " status for Codex " + upstream, "-f", "content=" + content);
