@@ -1,0 +1,32 @@
+name: Check the Codex fork
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify fork
+    if: github.repository == 'agoodkind/codex'
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      CODEX_FORK_REVISION: "1"
+      CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - run: node --test fork/import.test.mjs
+      - run: ruby fork/release/test_release.rb
+      - uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: aarch64-apple-darwin
+      - working-directory: codex-rs
+        run: cargo update --workspace
+      - working-directory: codex-rs
+        run: cargo test --locked --profile dev-small -p codex-tui -p codex-cli -- prompt_suggestion fork_update
+
