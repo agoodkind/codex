@@ -291,6 +291,7 @@ mod input_receipts;
 mod input_restore;
 mod input_submission;
 mod interrupts;
+mod prompt_suggestions;
 mod questions;
 mod startup_submission;
 use self::interrupts::InterruptManager;

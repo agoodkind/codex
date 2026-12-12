@@ -85,6 +85,7 @@ impl ChatWidget {
     }
 
     pub(super) fn submit_user_message(&mut self, user_message: UserMessage) {
+        self.clear_prompt_suggestion();
         let _accepted = self.submit_prompt(user_message, UserMessageSource::Prompt);
     }
 

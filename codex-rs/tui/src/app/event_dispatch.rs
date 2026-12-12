@@ -197,6 +197,8 @@ impl App {
                     | AppEvent::DynamicToolCallCompleted { .. }
                     | AppEvent::DynamicToolThreadStarted { .. }
                     | AppEvent::TaskToolsAvailable { .. }
+                    | AppEvent::PromptSuggestionStarted { .. }
+                    | AppEvent::PromptSuggestionFinished { .. }
                     | AppEvent::ThreadTitleStarted { .. }
                     | AppEvent::GeneratedThreadTitle { .. }
                     | AppEvent::RecapStarted { .. }
@@ -3619,6 +3621,30 @@ impl App {
             } => {
                 self.suggest_thread_name(app_server, thread_id, request_id)
                     .await;
+            }
+            AppEvent::GeneratePromptSuggestion(request) => {
+                self.generate_prompt_suggestion(app_server, request);
+            }
+            AppEvent::PromptSuggestionStarted {
+                backend_id,
+                temporary_thread_id,
+                sender,
+                registered,
+                request,
+            } => {
+                if !request.cancellation.is_cancelled() && self.backend_registry.observe(backend_id, temporary_thread_id) {
+                    self.threads.temporary_structured_requests.insert(
+                        temporary_thread_id,
+                        (crate::temporary_structured_request::TemporaryThreadKind::PromptSuggestion, sender),
+                    );
+                    if registered.send(()).is_err() {
+                        self.threads.temporary_structured_requests.remove(&temporary_thread_id);
+                    }
+                }
+            }
+            AppEvent::PromptSuggestionFinished { request, temporary_thread_id, text, .. } => {
+                self.threads.temporary_structured_requests.remove(&temporary_thread_id);
+                self.chat_widget.apply_prompt_suggestion(&request, text);
             }
             AppEvent::ThreadTitleStarted {
                 backend_id: _,

@@ -345,6 +345,7 @@ impl App {
     /// Transfer the state shared by all editors in this terminal, including
     /// the yank register, key guard, account notices and last-written OSC title.
     fn select_widget(&mut self, next: WidgetSelection, thread_provider: Option<&str>) {
+        self.chat_widget.clear_prompt_suggestion();
         self.conversation_frame = Default::default();
         self.statusline_picker = None;
         self.pending_right_click_paste = None;

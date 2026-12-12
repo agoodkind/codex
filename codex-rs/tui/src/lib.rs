@@ -207,6 +207,7 @@ pub(crate) mod onboarding;
 mod open_in_codex;
 mod oss_selection;
 mod pager_overlay;
+mod prompt_suggestions;
 mod projectless;
 mod render;
 mod resume_permissions;

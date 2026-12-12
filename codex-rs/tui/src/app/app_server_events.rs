@@ -282,6 +282,13 @@ impl App {
                 self.repaint_agents_overview();
             }
             AppServerEvent::ThreadStreamReconnected(thread_id) => {
+                if self
+                    .chat_widget
+                    .thread_id()
+                    .is_some_and(|id| id.to_string() == thread_id)
+                {
+                    self.chat_widget.clear_prompt_suggestion();
+                }
                 if let Ok(id) = ThreadId::from_string(&thread_id)
                     && self.current_displayed_thread_id() == Some(id)
                     && self.chat_widget.thread_id() == Some(id)
@@ -387,6 +394,26 @@ impl App {
         app_server_client: &AppServerSession,
         mut notification: ServerNotification,
     ) {
+        if let ServerNotification::ThreadStarted(started) = &notification
+            && started.thread.ephemeral
+            && matches!(started.thread.thread_source.as_ref(),
+                Some(ThreadSource::Feature(feature)) if feature == "prompt_suggestion")
+            && let Ok(id) = ThreadId::from_string(&started.thread.id)
+        {
+            self.threads.hidden_prompt_threads.push_back(id);
+            if self.threads.hidden_prompt_threads.len() > 32 {
+                self.threads.hidden_prompt_threads.pop_front();
+            }
+            return;
+        }
+        if let ServerNotificationThreadTarget::Thread(id) =
+            server_notification_thread_target(&notification)
+            && self.threads.hidden_prompt_threads.contains(&id)
+            && !self.threads.temporary_structured_requests.contains_key(&id)
+        {
+            return;
+        }
+
         if let ServerNotification::FsChanged(change) = &notification
             && let Ok(request) = uuid::Uuid::parse_str(&change.watch_id)
         {
@@ -900,6 +927,32 @@ impl App {
             .is_some_and(|owner| owner != backend_id)
         {
             // A shared server may deliver a request owned by another client.
+            return;
+        }
+        if thread_id.is_some_and(|id| {
+            self.threads.hidden_prompt_threads.contains(&id)
+                || matches!(
+                    self.threads.temporary_structured_requests.get(&id),
+                    Some((
+                        crate::temporary_structured_request::TemporaryThreadKind::PromptSuggestion,
+                        _
+                    ))
+                )
+        }) {
+            if buffered_request
+                .reply
+                .clone()
+                .reject(JSONRPCErrorError {
+                    code: -32000,
+                    message: "Prompt suggestions cannot request tools or user interaction"
+                        .to_string(),
+                    data: None,
+                })
+                .await
+                .is_err()
+            {
+                tracing::debug!("failed to reject a prompt suggestion request");
+            }
             return;
         }
         if let Some((kind, _)) =

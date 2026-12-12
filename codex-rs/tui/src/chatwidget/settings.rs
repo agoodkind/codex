@@ -639,6 +639,7 @@ impl ChatWidget {
         );
         self.current_cwd = cwd;
         self.set_model_provider(&settings.model_provider);
+        self.turn_lifecycle.suggestion_summary = settings.summary;
         self.set_daybreak_enabled(self.daybreak_enabled);
         if let Err(err) = self
             .config

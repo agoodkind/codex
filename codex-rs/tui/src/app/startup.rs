@@ -1818,6 +1818,8 @@ See the Codex keymap documentation for supported actions and examples."
                             | AppEvent::TaskToolsAvailable { backend_id, .. }
                             | AppEvent::OlderThreadHistoryLoaded { key: crate::backend_id::ThreadKey { backend_id, .. }, .. }
                             | AppEvent::UserVerificationFinished { backend_id, .. }
+                            | AppEvent::PromptSuggestionStarted { backend_id, .. }
+                            | AppEvent::PromptSuggestionFinished { backend_id, .. }
                             | AppEvent::ThreadTitleStarted { backend_id, .. }
                             | AppEvent::GeneratedThreadTitle { backend_id, .. }
                             | AppEvent::RecapStarted { backend_id, .. }

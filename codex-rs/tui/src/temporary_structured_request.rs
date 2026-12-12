@@ -34,6 +34,7 @@ const STRUCTURED_RESPONSE_MAX_BYTES: usize = 8 * 1024;
 pub(crate) enum TemporaryThreadKind {
     Title,
     Recap,
+    PromptSuggestion,
 }
 
 /// Settings for an isolated structured request using the visible thread's provider.
@@ -62,6 +63,9 @@ pub(crate) async fn start_temporary_thread(
         active_permission_profile,
     } = options;
     let (source, permissions, approval_policy) = match kind {
+        TemporaryThreadKind::PromptSuggestion => {
+            return Err(eyre!("prompt suggestions require a completed parent turn"));
+        }
         TemporaryThreadKind::Title => (
             "thread_title",
             Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
@@ -73,57 +77,15 @@ pub(crate) async fn start_temporary_thread(
             None,
         ),
     };
-    let mut config = std::collections::HashMap::from([
-        ("features.apps".to_string(), false.into()),
-        ("features.code_mode".to_string(), false.into()),
-        ("features.code_mode_only".to_string(), false.into()),
-        ("features.context_management".to_string(), false.into()),
-        ("features.current_time_reminder".to_string(), false.into()),
-        ("features.deferred_executor".to_string(), false.into()),
-        ("features.enable_fanout".to_string(), false.into()),
-        ("features.goals".to_string(), false.into()),
-        ("features.hooks".to_string(), false.into()),
-        ("features.image_generation".to_string(), false.into()),
-        ("features.memories".to_string(), false.into()),
-        ("features.multi_agent".to_string(), false.into()),
-        ("features.multi_agent_v2".to_string(), false.into()),
-        ("features.plugins".to_string(), false.into()),
-        (
-            "features.request_permissions_tool".to_string(),
-            false.into(),
-        ),
-        ("features.shell_snapshot".to_string(), false.into()),
-        ("features.shell_tool".to_string(), false.into()),
-        ("features.standalone_web_search".to_string(), false.into()),
-        ("features.token_budget".to_string(), false.into()),
-        ("features.tool_suggest".to_string(), false.into()),
-        ("features.unified_exec".to_string(), false.into()),
-        ("features.view_image".to_string(), false.into()),
-        ("cloud.skills.enabled".to_string(), false.into()),
-        ("skills.include_instructions".to_string(), false.into()),
-        (
-            "tools.experimental_request_user_input.enabled".to_string(),
-            false.into(),
-        ),
-        ("tools.update_plan.enabled".to_string(), false.into()),
-        ("web_search".to_string(), "disabled".into()),
-    ]);
-    if permissions.is_none() {
-        // Managed profiles take precedence over the legacy sandbox override below.
-        config.insert(
-            "default_permissions".to_string(),
-            BUILT_IN_PERMISSION_PROFILE_READ_ONLY.into(),
-        );
-    }
     let response: ThreadStartResponse = tokio::time::timeout(STRUCTURED_TURN_TIMEOUT, async {
-        // Fail closed if the remote-effective MCP configuration cannot be read.
-        let mut servers =
-            crate::config_update::read_mcp_servers(request_handle, cwd.clone()).await?;
-        for server in servers.values_mut() {
-            *server = serde_json::json!({ "enabled": false });
+        let mut config = isolated_thread_config(request_handle, cwd.clone()).await?;
+        if permissions.is_none() {
+            // Managed profiles take precedence over the legacy sandbox override below.
+            config.insert(
+                "default_permissions".to_string(),
+                BUILT_IN_PERMISSION_PROFILE_READ_ONLY.into(),
+            );
         }
-        config.insert("mcp_servers".to_string(), Value::Object(servers));
-
         request_handle
             .request_typed(ClientRequest::ThreadStart {
                 request_id: RequestId::String(format!("temporary-structured-{}", Uuid::new_v4())),
@@ -172,6 +134,55 @@ pub(crate) async fn start_temporary_thread(
     Ok(response)
 }
 
+pub(crate) async fn isolated_thread_config(
+    request_handle: &AppServerRequestHandle,
+    cwd: String,
+) -> color_eyre::Result<std::collections::HashMap<String, Value>> {
+    let mut config = std::collections::HashMap::from([
+        ("features.apps".to_string(), false.into()),
+        ("features.code_mode".to_string(), false.into()),
+        ("features.code_mode_only".to_string(), false.into()),
+        ("features.context_management".to_string(), false.into()),
+        ("features.current_time_reminder".to_string(), false.into()),
+        ("features.deferred_executor".to_string(), false.into()),
+        ("features.enable_fanout".to_string(), false.into()),
+        ("features.goals".to_string(), false.into()),
+        ("features.hooks".to_string(), false.into()),
+        ("features.image_generation".to_string(), false.into()),
+        ("features.memories".to_string(), false.into()),
+        ("features.multi_agent".to_string(), false.into()),
+        ("features.multi_agent_v2".to_string(), false.into()),
+        ("features.plugins".to_string(), false.into()),
+        (
+            "features.request_permissions_tool".to_string(),
+            false.into(),
+        ),
+        ("features.shell_snapshot".to_string(), false.into()),
+        ("features.shell_tool".to_string(), false.into()),
+        ("features.standalone_web_search".to_string(), false.into()),
+        ("features.token_budget".to_string(), false.into()),
+        ("features.tool_suggest".to_string(), false.into()),
+        ("features.unified_exec".to_string(), false.into()),
+        ("features.view_image".to_string(), false.into()),
+        ("cloud.skills.enabled".to_string(), false.into()),
+        ("skills.include_instructions".to_string(), false.into()),
+        (
+            "tools.experimental_request_user_input.enabled".to_string(),
+            false.into(),
+        ),
+        ("tools.update_plan.enabled".to_string(), false.into()),
+        ("web_search".to_string(), "disabled".into()),
+    ]);
+    // Fail closed if the remote-effective MCP configuration cannot be read.
+    let mut servers = crate::config_update::read_mcp_servers(request_handle, cwd).await?;
+    for server in servers.values_mut() {
+        *server = serde_json::json!({ "enabled": false });
+    }
+    config.insert("mcp_servers".to_string(), Value::Object(servers));
+
+    Ok(config)
+}
+
 impl TemporaryThreadKind {
     pub(crate) fn turn_params(
         self,
@@ -180,15 +191,15 @@ impl TemporaryThreadKind {
         output_schema: Value,
         effort: Option<ReasoningEffort>,
     ) -> TurnStartParams {
-        let is_title = self == Self::Title;
+        let read_only = self != Self::Recap;
         TurnStartParams {
             thread_id,
             input: vec![UserInput::Text {
                 text: prompt,
                 text_elements: Vec::new(),
             }],
-            permissions: is_title.then(|| BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
-            runtime_workspace_roots: is_title.then(Vec::new),
+            permissions: read_only.then(|| BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
+            runtime_workspace_roots: read_only.then(Vec::new),
             output_schema: Some(output_schema),
             effort,
             ..Default::default()
