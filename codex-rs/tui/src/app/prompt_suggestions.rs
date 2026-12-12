@@ -21,6 +21,33 @@ use serde_json::json;
 const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl App {
+    pub(super) async fn suggest_after_resume(&mut self, thread_id: ThreadId) {
+        if self.chat_widget.thread_id() != Some(thread_id)
+            || self.chat_widget.has_prompt_suggestion()
+        {
+            return;
+        }
+        let Some(channel) = self.threads.thread_event_channels.get(&thread_id) else {
+            return;
+        };
+        let store = channel.store.lock().await;
+        let Some(turn) = store.turns.last() else {
+            return;
+        };
+        if store.active_turn_id().is_some()
+            || store.latest_turn_id.as_ref() != Some(&turn.id)
+            || turn.status != TurnStatus::Completed
+            // A resumed session can lack the original voice delegation state. Exclude private replies.
+            || crate::chatwidget::final_agent_message(turn, /*realtime_delegated*/ true)
+                .is_none_or(|(_, text)| text.trim().is_empty())
+        {
+            return;
+        }
+        let turn_id = turn.id.clone();
+        drop(store);
+        self.chat_widget.suggest_next_prompt(turn_id);
+    }
+
     /// Keep ephemeral notifications out of the persistent conversation registry.
     pub(super) fn route_prompt_notification(
         &mut self,

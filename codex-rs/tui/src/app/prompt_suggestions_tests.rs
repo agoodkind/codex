@@ -16,6 +16,61 @@ use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 use tokio::sync::mpsc::unbounded_channel;
 
+#[tokio::test]
+async fn ag_resume_suggests_once_for_the_latest_answer() -> color_eyre::Result<()> {
+    use crate::app::tests::make_test_app_with_channels;
+    use crate::app::tests::test_thread_session;
+    use crate::app::tests::test_turn;
+
+    for (status, draft, expected) in [
+        (TurnStatus::Completed, "", vec!["latest"]),
+        (TurnStatus::Interrupted, "", vec![]),
+        (TurnStatus::Completed, "draft", vec![]),
+    ] {
+        let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+        app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+        let id = ThreadId::new();
+        let answer = |turn_id: &str, status| {
+            test_turn(
+                turn_id,
+                status,
+                vec![ThreadItemPayload::AgentMessage {
+                    id: format!("answer-{turn_id}"),
+                    text: "Done".into(),
+                    phase: None,
+                    moderation: None,
+                    delivery: None,
+                    questions: None,
+                    memory_citation: None,
+                }],
+            )
+        };
+        let session = test_thread_session(id, app.config.cwd.to_path_buf());
+        app.enqueue_primary_thread_session(
+            session,
+            vec![
+                answer("older", TurnStatus::Completed),
+                answer("latest", status),
+            ],
+        )
+        .await?;
+        if !draft.is_empty() {
+            app.chat_widget.insert_str(draft);
+        }
+        app.suggest_after_resume(id).await;
+        app.suggest_after_resume(id).await;
+        let mut requests = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let AppEvent::GeneratePromptSuggestion(request) = event {
+                requests.push(request.turn_id);
+            }
+        }
+        assert_eq!(requests, expected);
+        assert_eq!(app.chat_widget.composer_draft_snapshot().text, draft);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Scenario {
     Success,

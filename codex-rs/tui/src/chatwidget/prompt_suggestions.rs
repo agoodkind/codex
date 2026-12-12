@@ -13,7 +13,7 @@ impl ChatWidget {
         self.bottom_pane.clear_prompt_suggestion();
     }
 
-    pub(super) fn suggest_next_prompt(&mut self, turn_id: String) {
+    pub(crate) fn suggest_next_prompt(&mut self, turn_id: String) {
         if !self.local_settings.tui.prompt_suggestions_enabled()
             || !self.app_event_tx.view_focused()
             || self.is_user_turn_pending_or_running()

@@ -1481,12 +1481,22 @@ See the Codex keymap documentation for supported actions and examples."
 
         let mut parked_side_completions = HashMap::<_, Vec<AppEvent>>::new();
         let mut previous_view = app.chat_widget.view_id().clone();
+        let mut pending_resume_suggestion = if resuming_thread && view.is_interactive() {
+            app.chat_widget.thread_id()
+        } else {
+            None
+        };
         let exit_reason_result = if let Some(exit_reason) = pre_loop_exit_reason {
             Ok(exit_reason)
         } else {
             loop {
                 if managed_worktree.is_none() {
                     app.release_abandoned_startup(&mut backends).await;
+                }
+                if pending_startup_draft.is_none()
+                    && let Some(thread_id) = pending_resume_suggestion.take()
+                {
+                    app.suggest_after_resume(thread_id).await;
                 }
                 let displayed_session = backends.displayed;
                 let displayed_owner = backends.displayed_owner();

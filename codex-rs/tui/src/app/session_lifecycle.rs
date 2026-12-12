@@ -2385,6 +2385,9 @@ impl App {
                         .is_none()
                     {
                         self.chat_widget.maybe_send_next_queued_input();
+                        if origin == ResumeOrigin::Manual && !same_thread {
+                            self.suggest_after_resume(resumed_thread_id).await;
+                        }
                     }
                 }
             }
