@@ -296,6 +296,17 @@ mod tests {
     }
 
     #[test]
+    fn prompt_suggestions_accepts_a_launch_override() {
+        let overrides = CliConfigOverrides {
+            raw_overrides: vec!["tui.prompt_suggestions=false".into()],
+        };
+        pretty_assertions::assert_eq!(
+            overrides.legacy_keys().expect("prompt suggestion setting"),
+            BTreeSet::from(["tui.prompt_suggestions".to_string()])
+        );
+    }
+
+    #[test]
     fn malformed_overrides_do_not_hide_unknown_fields() {
         let overrides = CliConfigOverrides {
             raw_overrides: vec!["missing-equals".into(), "future_setting=true".into()],
