@@ -1,0 +1,20 @@
+name: Cache Rust dependencies
+description: Restore Cargo downloads and build outputs for one compilation profile.
+inputs:
+  profile:
+    description: Separate Linux tests, Apple Silicon PR builds, and signed release builds.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          codex-rs/target
+          !codex-rs/target/**/incremental
+          !codex-rs/target/**/codex
+        key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ hashFiles('codex-rs/rust-toolchain.toml', 'fork/cross/*.sh') }}-${{ hashFiles('codex-rs/Cargo.lock') }}
+        restore-keys: |
+          cargo-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ hashFiles('codex-rs/rust-toolchain.toml', 'fork/cross/*.sh') }}-

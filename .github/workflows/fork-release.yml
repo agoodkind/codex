@@ -43,6 +43,9 @@ jobs:
       CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
     steps:
       - *checkout
+      - uses: ./.github/actions/fork-cache
+        with:
+          profile: release
       - run: bash fork/cross/refresh.sh
       - name: Cross-compile the Apple Silicon CLI
         run: bash fork/cross/build.sh

@@ -1,4 +1,4 @@
-name: Test prompt suggestions and CLI updates
+name: Build and test Codex CLI
 on:
   pull_request:
     branches: [main]
@@ -11,41 +11,53 @@ concurrency:
   group: fork-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CODEX_FORK_REVISION: "1"
+  CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+
 jobs:
-  rust:
-    name: Test ${{ matrix.suite }}
+  tests:
+    name: Fork tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: suggestions and updates
-            targets: -p codex-tui --lib
-          - suite: configuration and launch overrides
-            targets: -p codex-config -p codex-utils-cli --lib
     env:
-      CARGO_BUILD_JOBS: "2"
       RUST_MIN_STACK: "8388608"
-      CODEX_FORK_REVISION: "1"
-      CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    defaults:
+      run:
+        working-directory: codex-rs
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/fork-cache
+        with:
+          profile: tests
       - run: sudo apt-get update
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
-      - run: bash fork/cross/refresh.sh
-      - working-directory: codex-rs
-        run: cargo test --config "$V8_PATCH" --locked --profile dev-small ${{ matrix.targets }} -- ::ag_
+      - &refresh
+        working-directory: .
+        run: bash fork/cross/refresh.sh
+      - name: Compile fork tests
+        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib --no-run
+      - name: Run fork tests
+        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib -- ::ag_
 
-  verify:
-    name: Verify Rust tests
-    needs: rust
-    if: always()
-    runs-on: ubuntu-24.04
+  build:
+    name: Build Apple Silicon CLI
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
-      - name: Require both Rust jobs to pass
-        env:
-          RESULT: ${{ needs.rust.result }}
-        run: test "$RESULT" = success
+      - *checkout
+      - uses: ./.github/actions/fork-cache
+        with:
+          profile: build
+      - *refresh
+      - run: bash fork/cross/build.sh
