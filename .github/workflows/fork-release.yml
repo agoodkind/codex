@@ -19,7 +19,7 @@ env:
 
 jobs:
   prepare:
-    if: github.repository == 'agoodkind/codex' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -174,7 +174,7 @@ jobs:
 
   status:
     if: >-
-      always() && github.repository == 'agoodkind/codex' && github.ref == 'refs/heads/main'
+      always() && github.ref == 'refs/heads/main'
     needs: [prepare, cli, test, voice, sign, publish]
     runs-on: ubuntu-latest
     permissions:

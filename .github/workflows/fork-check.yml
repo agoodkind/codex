@@ -10,7 +10,6 @@ permissions:
 jobs:
   verify:
     name: Verify fork
-    if: github.repository == 'agoodkind/codex'
     runs-on: macos-15
     timeout-minutes: 120
     env:

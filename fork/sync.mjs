@@ -10,7 +10,8 @@ const api = path => JSON.parse(gh("api", path));
 function upcoming(current) {
   const releases = [];
   for (let page = 1; ; page++) {
-    const batch = api("repos/openai/codex/releases?per_page=100&page=" + page);
+    const batch = JSON.parse(gh("api", "repos/openai/codex/releases?per_page=100&page=" + page,
+      "--jq", "[.[] | {tag_name, draft, prerelease}]"));
     releases.push(...batch);
     if (batch.some(item => item.tag_name === "rust-v" + current)) break;
     if (batch.length < 100) throw new Error("Cannot locate the last imported release");
@@ -58,7 +59,7 @@ function monitor(version, url) {
   }
 }
 
-if (process.env.GITHUB_REPOSITORY !== repo || process.env.GITHUB_REF !== "refs/heads/main") {
+if (process.env.GITHUB_REF !== "refs/heads/main") {
   throw new Error("Run synchronization on the fork default branch");
 }
 const previous = git("rev-parse", "origin/upstream");
