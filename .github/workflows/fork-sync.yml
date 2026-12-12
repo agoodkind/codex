@@ -39,4 +39,3 @@ jobs:
           git config user.name "Codex release automation"
           git config user.email "actions@users.noreply.github.com"
           node fork/sync.mjs
-

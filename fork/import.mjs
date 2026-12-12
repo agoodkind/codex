@@ -37,4 +37,3 @@ export function prepareCandidate(snapshot, main) {
   const tree = git("write-tree");
   return git("commit-tree", tree, "-p", snapshot, "-m", "Retain fork workflows for Codex " + versionOf(snapshot));
 }
-

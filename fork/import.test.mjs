@@ -60,4 +60,3 @@ test("import exact snapshots and preserve fork code without concealing conflicts
   assert.throws(() => git("merge-tree", "--write-tree", main, conflicting),
     error => error.status === 1 && error.stdout.includes("CONFLICT"));
 });
-

@@ -35,4 +35,3 @@ export function updateStatus(upstream, state, detail, url) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) updateStatus(...process.argv.slice(2));
-

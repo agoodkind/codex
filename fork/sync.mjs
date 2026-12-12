@@ -68,13 +68,20 @@ try {
   let snapshot = previous;
   if (integrated) {
     const status = readStatus().value;
-    if (status.upstream === version && status.state !== "published" && status.url !== runUrl &&
+    if (status.upstream === version && status.state !== "published" &&
         !status.detail.startsWith("Import failed")) {
       console.log("Waiting for publication of " + version);
       process.exit(0);
     }
     const next = upcoming(version);
-    if (!next) process.exit(0);
+    if (!next) {
+      if (status.detail.startsWith("Import failed")) {
+        const release = api("repos/agoodkind/codex/releases/latest");
+        if (!release.tag_name.startsWith("v" + version + "+ag.")) throw new Error("Check the current fork release");
+        updateStatus(version, "published", "Published " + release.tag_name, release.html_url);
+      }
+      process.exit(0);
+    }
     version = next;
     git("fetch", "--no-tags", "--depth=1", "https://github.com/openai/codex.git", "refs/tags/rust-v" + version);
     snapshot = importRelease(previous, version, "FETCH_HEAD");
@@ -84,4 +91,3 @@ try {
   updateStatus(version, "blocked", "Import failed. Check the synchronization run", runUrl);
   throw error;
 }
-

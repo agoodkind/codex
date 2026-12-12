@@ -28,5 +28,4 @@ jobs:
       - working-directory: codex-rs
         run: cargo update --workspace
       - working-directory: codex-rs
-        run: cargo test --locked --profile dev-small -p codex-tui -p codex-cli -- prompt_suggestion fork_update
-
+        run: cargo test --locked --profile dev-small -p codex-config -p codex-tui -p codex-cli --lib --bin codex -- prompt_suggestion fork_update empty_tui_table_uses_config_defaults
