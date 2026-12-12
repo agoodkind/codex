@@ -1451,6 +1451,7 @@ pub(crate) enum AppEvent {
     /// Background output and later refreshes must preserve the user's reading position.
     FollowTranscript,
 
+    ForkStatusChanged,
     InsertHistoryCell(Box<dyn HistoryCell>),
     InsertRecoveredHistoryCell {
         cell: Box<dyn HistoryCell>,

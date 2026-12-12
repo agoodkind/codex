@@ -3,8 +3,12 @@
 use super::*;
 use crate::line_truncation::line_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+use crate::style::StatusTone;
 use crate::style::accent_color;
+use crate::style::status_style;
 use crate::width::display_width;
+use std::sync::Arc;
+use std::sync::RwLock;
 
 /// Render `lines` inside a border whose inner width is at least `inner_width`.
 ///
@@ -150,6 +154,13 @@ pub(crate) fn fullscreen_session_lines(
 }
 
 impl HistoryCell for SessionInfoCell {
+    fn has_stable_transcript_height(&self) -> bool {
+        self.0
+            .parts
+            .iter()
+            .all(|part| part.has_stable_transcript_height())
+    }
+
     fn compact_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
         self.0.compact_hyperlink_lines(width)
     }
@@ -296,6 +307,10 @@ pub(crate) fn has_yolo_permissions(
 pub(crate) struct ClearScreenHeader(pub(crate) SessionHeaderHistoryCell);
 
 impl HistoryCell for ClearScreenHeader {
+    fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
+        self.0.display_hyperlink_lines(width)
+    }
+
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
         self.0.display_lines(width)
     }
@@ -313,9 +328,32 @@ impl HistoryCell for ClearScreenHeader {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) struct ForkStatus {
+    pub(crate) label: &'static str,
+    pub(crate) link: Option<(String, String)>,
+}
+
+impl ForkStatus {
+    fn append(&self, title: &mut HyperlinkLine) {
+        let tone = match self.label {
+            "Current" | "Update ready" => StatusTone::Success,
+            "Blocked" | "Conflict" | "Install failed" => StatusTone::Failure,
+            _ => StatusTone::Attention,
+        };
+        title.push_span(" · ".dim(), None);
+        title.push_span(Span::styled(self.label, status_style(tone)), None);
+        if let Some((label, url)) = &self.link {
+            title.push_span(" · ".dim(), None);
+            title.push_span(label.clone().fg(accent_color()).underlined(), Some(url));
+        }
+    }
+}
+
 /// Session banner with a model label already resolved for presentation by its caller.
 #[derive(Debug)]
 pub(crate) struct SessionHeaderHistoryCell {
+    pub(crate) fork_status: Option<Arc<RwLock<ForkStatus>>>,
     version: &'static str,
     model: String,
     reasoning_effort: Option<ReasoningEffortConfig>,
@@ -331,6 +369,12 @@ impl SessionHeaderHistoryCell {
         version: &'static str,
     ) -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            fork_status: (option_env!("CODEX_FORK_REVISION").is_some()
+                && version == crate::cli_version())
+            .then(crate::fork_update::banner),
+            #[cfg(not(target_os = "macos"))]
+            fork_status: None,
             version,
             model,
             reasoning_effort,
@@ -379,34 +423,60 @@ impl SessionHeaderHistoryCell {
 }
 
 impl HistoryCell for SessionHeaderHistoryCell {
+    fn has_stable_transcript_height(&self) -> bool {
+        self.fork_status.is_none()
+    }
+
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
+        visible_lines(self.display_hyperlink_lines(width))
+    }
+
+    fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
+        self.display_hyperlink_lines(width)
+    }
+
+    fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
         let width = usize::from(width);
         let mut title = vec!["  ".into()];
         title.extend(codex_title(self.version));
-        let mut lines = vec![
-            Line::default(),
-            Line::from(title),
-            Line::from(vec![
-                "     ".into(),
-                self.format_directory(Some(width.saturating_sub(/*rhs*/ 5)))
-                    .dim(),
-            ]),
-        ];
+        let mut title = HyperlinkLine::new(Line::from(title));
+        if let Some(status) = &self.fork_status {
+            status
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .append(&mut title);
+        }
+        title.line = truncate_line_with_ellipsis_if_overflow(title.line, width);
+        title.clip_hyperlinks_to_width(width);
+        let mut lines = vec![Line::from(vec![
+            "     ".into(),
+            self.format_directory(Some(width.saturating_sub(/*rhs*/ 5)))
+                .dim(),
+        ])];
         if self.yolo_mode {
             lines.push(Line::from(vec![
                 "  permissions: ".dim(),
                 "YOLO mode".magenta().bold(),
             ]));
         }
-        lines
+        [HyperlinkLine::from(""), title]
             .into_iter()
-            .map(|line| truncate_line_with_ellipsis_if_overflow(line, width))
+            .chain(lines.into_iter().map(|line| {
+                HyperlinkLine::new(truncate_line_with_ellipsis_if_overflow(line, width))
+            }))
             .collect()
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
+        let mut title = HyperlinkLine::new(Line::from(format!("OpenAI Codex (v{})", self.version)));
+        if let Some(status) = &self.fork_status {
+            status
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .append(&mut title);
+        }
         let mut lines = vec![
-            Line::from(format!("OpenAI Codex (v{})", self.version)),
+            Line::from(title.line.to_string()),
             Line::from(format!(
                 "model: {}{}",
                 self.model,

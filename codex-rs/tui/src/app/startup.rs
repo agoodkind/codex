@@ -1135,16 +1135,10 @@ See the Codex keymap documentation for supported actions and examples."
         #[cfg(target_os = "macos")]
         if option_env!("CODEX_FORK_REVISION").is_some() {
             let sender = app_event_tx.clone();
-            if let Err(error) = crate::fork_update::startup(move |message| {
-                sender.send(AppEvent::InsertHistoryCell(Box::new(
-                    history_cell::new_fork_status(message),
-                )));
+            if let Err(error) = crate::fork_update::startup(move || {
+                sender.send(AppEvent::ForkStatusChanged);
             }) {
-                app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
-                    history_cell::new_visible_warning_event(format!(
-                        "Fork status is unknown. {error:#}"
-                    )),
-                )));
+                tracing::warn!("Cannot start fork update check. {error:#}");
             }
         }
 

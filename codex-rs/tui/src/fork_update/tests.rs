@@ -190,6 +190,15 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
             },
         );
         let error = result.err().context("accepted invalid archive")?;
+        let banner = failure_banner(&error);
+        assert_eq!(banner.label, "Install failed");
+        assert_eq!(
+            banner.link,
+            Some((
+                "Release".to_owned(),
+                format!("{RELEASES}/tag/v0.177.3+ag.10")
+            ))
+        );
         assert!(format!("{error:#}").contains(failure), "{error:#}");
         assert_eq!(
             fs::read_link(root.join("current"))?,
@@ -254,13 +263,9 @@ fn ag_excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<(
             |_| unreachable!(),
         )
     };
-    assert!(
-        run()
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("Another fork update")
-    );
+    let busy = run().err().unwrap();
+    assert!(busy.to_string().contains("Another fork update"));
+    assert_eq!(failure_banner(&busy).label, "Unknown");
     drop(lock);
     assert!(run().err().unwrap().to_string().contains("0.177.4"));
     Ok(())
@@ -309,5 +314,48 @@ fn ag_prunes_only_idle_older_fork_packages_after_selection() -> Result<()> {
     assert!(newer.exists());
     assert!(unrelated.exists());
     assert!(incomplete.exists());
+    Ok(())
+}
+
+#[test]
+fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result<()> {
+    use crate::history_cell::HistoryCell;
+    use crate::history_cell::SessionHeaderHistoryCell;
+    use std::sync::Arc;
+    use std::sync::RwLock;
+
+    let mut health = Health {
+        checked: now(),
+        status: serde_json::from_slice(&metadata_for(STATUS, "integrating", &[])?)?,
+        latest: None,
+    };
+    let running = "v0.177.3+ag.1";
+    let banner = Arc::new(RwLock::new(health.banner(now(), running, Mode::Startup)));
+    let mut header =
+        SessionHeaderHistoryCell::new("model".to_owned(), None, PathBuf::new(), "0.177.3+ag.1");
+    header.fork_status = Some(Arc::clone(&banner));
+    let before = header.display_hyperlink_lines(100);
+    assert!(before[1].line.to_string().ends_with(" · Building · Run"));
+    assert_eq!(before[1].hyperlinks[0].destination, health.status.url);
+    health.status.state = State::Published;
+    health.status.pr = Some(3);
+    health.latest = Some(running.to_owned());
+    *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
+    for lines in [
+        header.display_hyperlink_lines(100),
+        header.transcript_hyperlink_lines(100),
+    ] {
+        let title = &lines[1];
+        assert_eq!(
+            title.line.to_string(),
+            "  >_ OpenAI Codex (v0.177.3+ag.1) · Current · PR #3"
+        );
+        let link = &title.hyperlinks[0];
+        assert_eq!(
+            link.destination,
+            "https://github.com/agoodkind/codex/pull/3"
+        );
+        assert_eq!(link.columns, title.width() - 5..title.width());
+    }
     Ok(())
 }
