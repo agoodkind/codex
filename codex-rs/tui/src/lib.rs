@@ -180,6 +180,8 @@ mod terminal_program_status;
 use app::terminal_resume;
 pub use insert_history::insert_history_lines;
 mod footer_hint;
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+pub mod fork_update;
 mod key_hint;
 mod keymap;
 mod keymap_setup;
@@ -207,6 +209,7 @@ pub(crate) mod onboarding;
 mod open_in_codex;
 mod oss_selection;
 mod pager_overlay;
+mod prompt_suggestions;
 mod projectless;
 mod render;
 mod resume_permissions;
@@ -285,6 +288,7 @@ mod updates;
 mod updates_cache;
 mod user_prompt;
 mod version;
+pub use version::cli_version;
 mod vim_search;
 mod width;
 mod windows_sandbox;
@@ -1277,7 +1281,7 @@ async fn run_ratatui_app(
     let (mut tui, mut terminal_restore_guard, mut startup_draft) = startup_draft.into_parts();
 
     #[cfg(not(debug_assertions))]
-    {
+    if option_env!("CODEX_FORK_REVISION").is_none() {
         use crate::update_prompt::UpdatePromptOutcome;
 
         let skip_update_prompt = cli.prompt.as_ref().is_some_and(|prompt| !prompt.is_empty());

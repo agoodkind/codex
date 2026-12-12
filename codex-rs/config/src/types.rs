@@ -997,6 +997,10 @@ pub struct Tui {
     #[serde(default = "default_true")]
     pub auto_recap: bool,
 
+    /// Suggest a next message after successful turns. Defaults to `true`.
+    #[schemars(default = "default_true")]
+    pub prompt_suggestions: Option<bool>,
+
     /// When true, disables burst-paste detection for typed input entirely.
     /// All characters are inserted as they are received, and no buffering
     /// or placeholder replacement will occur for fast keypress bursts.
@@ -1147,6 +1151,12 @@ pub struct Tui {
     #[serde(default)]
     #[schemars(range(min = 0))]
     pub terminal_resize_reflow_max_rows: Option<usize>,
+}
+
+impl Tui {
+    pub fn prompt_suggestions_enabled(&self) -> bool {
+        self.prompt_suggestions.unwrap_or(true)
+    }
 }
 
 const fn default_true() -> bool {

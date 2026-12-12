@@ -168,6 +168,7 @@ impl ChatComposer {
 
     /// Classify an explicit paste before integrating text shared with the buffered key path.
     pub fn handle_paste(&mut self, pasted: String) -> bool {
+        self.clear_prompt_suggestion();
         self.flush_pending_paste_burst();
         if self.draft.textarea.keymap_context() == crate::keymap::KeymapContext::VimNormal {
             self.cancel_vim_count();

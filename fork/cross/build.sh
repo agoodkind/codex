@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${CODEX_FORK_TEAM_ID:?Set CODEX_FORK_TEAM_ID to the Apple signing team ID}"
+: "${CODEX_FORK_REVISION:?Set CODEX_FORK_REVISION to the release revision}"
+: "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory}"
+: "${V8_PATCH:?Run fork/cross/refresh.sh in an earlier workflow step}"
+
+readonly OSXCROSS_REVISION=b33c43447090a204d16faa54b0cbeccd063b8c5c
+readonly OSXCROSS="$RUNNER_TEMP/osxcross"
+readonly SDK=MacOSX15.5.sdk
+readonly TARGET=aarch64-apple-darwin
+
+download() {
+    local url=$1 destination=$2 checksum=$3
+    curl --fail --location --retry 3 --output "$destination" "$url"
+    sha256sum --check - <<< "$checksum  $destination"
+}
+
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends clang-18 llvm-18 lld-18 cpio
+export PATH="/usr/lib/llvm-18/bin:$PATH"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+
+mkdir "$OSXCROSS"
+(
+    cd "$OSXCROSS"
+    download "https://codeload.github.com/tpoechtrager/osxcross/tar.gz/$OSXCROSS_REVISION" \
+        osxcross.tar.gz 7407e98f45cd71bff6cb079a9a8d5fab31b9f9fbd483ea4d5a54f6aba9660196
+    tar -xzf osxcross.tar.gz --strip-components=1
+    download "https://github.com/joseluisq/macosx-sdks/releases/download/15.5/$SDK.tar.xz" \
+        "tarballs/$SDK.tar.xz" c15cf0f3f17d714d1aa5a642da8e118db53d79429eb015771ba816aa7c6c1cbd
+    UNATTENDED=1 BUILD_FLAVOR=llvm ENABLE_REPLACEMENT_LIPO=0 ENABLE_ARCHS=arm64 \
+        DEFAULT_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" ./build.sh
+)
+
+export PATH="$OSXCROSS/target/bin:$PATH"
+export SDKROOT="$OSXCROSS/target/SDK/$SDK"
+export CC_aarch64_apple_darwin=arm64-apple-darwin24.5-clang
+export CXX_aarch64_apple_darwin=arm64-apple-darwin24.5-clang++
+export AR_aarch64_apple_darwin=llvm-ar
+export RANLIB_aarch64_apple_darwin=llvm-ranlib
+export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$CC_aarch64_apple_darwin"
+
+cd codex-rs
+rustup target add "$TARGET"
+# Four concurrent Rust compilers exhausted 16 GB while compiling the CLI.
+cargo build --jobs 2 --config "$V8_PATCH" --locked --release \
+    --target "$TARGET" --package codex-cli --bin codex
+llvm-lipo "target/$TARGET/release/codex" -verify_arch arm64
+install -Dm755 "target/$TARGET/release/codex" ../cli/bin/codex

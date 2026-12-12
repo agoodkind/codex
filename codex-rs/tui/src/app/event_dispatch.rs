@@ -197,6 +197,8 @@ impl App {
                     | AppEvent::DynamicToolCallCompleted { .. }
                     | AppEvent::DynamicToolThreadStarted { .. }
                     | AppEvent::TaskToolsAvailable { .. }
+                    | AppEvent::PromptSuggestionStarted { .. }
+                    | AppEvent::PromptSuggestionFinished { .. }
                     | AppEvent::ThreadTitleStarted { .. }
                     | AppEvent::GeneratedThreadTitle { .. }
                     | AppEvent::RecapStarted { .. }
@@ -3619,6 +3621,28 @@ impl App {
             } => {
                 self.suggest_thread_name(app_server, thread_id, request_id)
                     .await;
+            }
+            AppEvent::GeneratePromptSuggestion(request) => {
+                self.generate_prompt_suggestion(app_server, request);
+            }
+            AppEvent::PromptSuggestionStarted {
+                backend_id,
+                temporary_thread_id,
+                sender,
+                registered,
+                request,
+            } => {
+                let key = backend_id.thread(temporary_thread_id);
+                if !request.cancellation.is_cancelled() && self.backend_registry.owner(temporary_thread_id).is_none() {
+                    self.threads.prompt_requests.insert(key, sender);
+                    if registered.send(()).is_err() {
+                        self.threads.prompt_requests.remove(&key);
+                    }
+                }
+            }
+            AppEvent::PromptSuggestionFinished { backend_id, request, temporary_thread_id, text } => {
+                self.threads.prompt_requests.remove(&backend_id.thread(temporary_thread_id));
+                self.chat_widget.apply_prompt_suggestion(&request, text);
             }
             AppEvent::ThreadTitleStarted {
                 backend_id: _,

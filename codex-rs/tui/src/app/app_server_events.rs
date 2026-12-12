@@ -176,6 +176,11 @@ impl App {
         app_server_client: &AppServerSession,
         event: AppServerEvent,
     ) {
+        if let AppServerEvent::ServerNotification(notification) = &event
+            && self.route_prompt_notification(app_server_client.backend_id(), notification)
+        {
+            return;
+        }
         self.observe_parked_root_event(app_server_client.backend_id(), &event)
             .await;
         match event {
@@ -282,6 +287,13 @@ impl App {
                 self.repaint_agents_overview();
             }
             AppServerEvent::ThreadStreamReconnected(thread_id) => {
+                if self
+                    .chat_widget
+                    .thread_id()
+                    .is_some_and(|id| id.to_string() == thread_id)
+                {
+                    self.chat_widget.clear_prompt_suggestion();
+                }
                 if let Ok(id) = ThreadId::from_string(&thread_id)
                     && self.current_displayed_thread_id() == Some(id)
                     && self.chat_widget.thread_id() == Some(id)
@@ -900,6 +912,27 @@ impl App {
             .is_some_and(|owner| owner != backend_id)
         {
             // A shared server may deliver a request owned by another client.
+            return;
+        }
+        if thread_id.is_some_and(|id| {
+            let key = backend_id.thread(id);
+            self.threads.hidden_prompt_threads.contains(&key)
+                || self.threads.prompt_requests.contains_key(&key)
+        }) {
+            if buffered_request
+                .reply
+                .clone()
+                .reject(JSONRPCErrorError {
+                    code: -32000,
+                    message: "Prompt suggestions cannot request tools or user interaction"
+                        .to_string(),
+                    data: None,
+                })
+                .await
+                .is_err()
+            {
+                tracing::debug!("failed to reject a prompt suggestion request");
+            }
             return;
         }
         if let Some((kind, _)) =

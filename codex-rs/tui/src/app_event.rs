@@ -434,6 +434,20 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         request_id: Uuid,
     },
+    GeneratePromptSuggestion(crate::prompt_suggestions::SuggestionRequest),
+    PromptSuggestionStarted {
+        request: crate::prompt_suggestions::SuggestionRequest,
+        backend_id: BackendId,
+        temporary_thread_id: ThreadId,
+        sender: tokio::sync::mpsc::UnboundedSender<codex_app_server_protocol::ServerNotification>,
+        registered: tokio::sync::oneshot::Sender<()>,
+    },
+    PromptSuggestionFinished {
+        backend_id: BackendId,
+        request: crate::prompt_suggestions::SuggestionRequest,
+        temporary_thread_id: ThreadId,
+        text: Option<String>,
+    },
     /// Register a hidden title-generation thread started in the background.
     ThreadTitleStarted {
         backend_id: BackendId,

@@ -113,7 +113,7 @@ use codex_protocol::user_input::UserInput;
 #[derive(Debug, Parser)]
 #[clap(
     author,
-    version,
+    version = codex_tui::cli_version(),
     // If a sub‑command is given, ignore requirements of the default args.
     subcommand_negates_reqs = true,
     // The executable is sometimes invoked via a platform‑specific name like
@@ -874,6 +874,16 @@ fn resolve_windows_update_command_from_path(
 }
 
 fn run_update_command() -> anyhow::Result<()> {
+    if option_env!("CODEX_FORK_REVISION").is_some() {
+        #[cfg(target_os = "macos")]
+        {
+            println!("{}", codex_tui::fork_update::update()?);
+            return Ok(());
+        }
+        #[cfg(not(target_os = "macos"))]
+        anyhow::bail!("Fork releases require Apple Silicon");
+    }
+
     #[cfg(debug_assertions)]
     {
         anyhow::bail!(

@@ -32,6 +32,9 @@ impl ChatWidget {
         input_result: InputResult,
         had_modal_or_popup: bool,
     ) {
+        if !matches!(input_result, InputResult::None) {
+            self.clear_prompt_suggestion();
+        }
         if let Some(room) = &self.dot_room {
             let (text, text_elements) = match input_result {
                 InputResult::Submitted {

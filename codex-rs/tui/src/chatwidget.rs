@@ -291,6 +291,7 @@ mod input_receipts;
 mod input_restore;
 mod input_submission;
 mod interrupts;
+mod prompt_suggestions;
 mod questions;
 mod startup_submission;
 use self::interrupts::InterruptManager;
@@ -1640,7 +1641,7 @@ impl ChatWidget {
                 DEFAULT_MODEL_DISPLAY_NAME.to_string(),
                 /*reasoning_effort*/ None,
                 config.cwd.to_path_buf(),
-                CODEX_CLI_VERSION,
+                crate::version::cli_version(),
             )
             .with_yolo_mode(history_cell::is_yolo_mode(config)),
         )
