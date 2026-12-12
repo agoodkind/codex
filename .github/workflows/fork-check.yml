@@ -2,6 +2,14 @@ name: Build and test Codex CLI
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/fork-check.yml
+      - .github/actions/fork-cache/action.yml
+      - codex-rs/Cargo.lock
+      - codex-rs/rust-toolchain.toml
+      - fork/cross/*.sh
   workflow_dispatch:
 
 permissions:
@@ -43,6 +51,7 @@ jobs:
       - name: Compile fork tests
         run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib --no-run
       - name: Run fork tests
+        if: github.ref != 'refs/heads/main'
         run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib -- ::ag_
 
   build:
