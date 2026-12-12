@@ -4,6 +4,7 @@ set -euo pipefail
 : "${CODEX_FORK_TEAM_ID:?Set CODEX_FORK_TEAM_ID to the Apple signing team ID}"
 : "${CODEX_FORK_REVISION:?Set CODEX_FORK_REVISION to the release revision}"
 : "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory}"
+: "${V8_PATCH:?Run fork/cross/refresh.sh in an earlier workflow step}"
 
 readonly OSXCROSS_REVISION=b33c43447090a204d16faa54b0cbeccd063b8c5c
 readonly OSXCROSS="$RUNNER_TEMP/osxcross"
@@ -43,6 +44,6 @@ export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$CC_aarch64_apple_darwin"
 
 cd codex-rs
 rustup target add "$TARGET"
-cargo build --locked --release --target "$TARGET" --package codex-cli --bin codex
+cargo build --config "$V8_PATCH" --locked --release --target "$TARGET" --package codex-cli --bin codex
 llvm-lipo "target/$TARGET/release/codex" -verify_arch arm64
 install -Dm755 "target/$TARGET/release/codex" ../cli/bin/codex
