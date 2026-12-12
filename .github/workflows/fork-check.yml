@@ -51,7 +51,6 @@ jobs:
       - name: Compile fork tests
         run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib --no-run
       - name: Run fork tests
-        if: github.ref != 'refs/heads/main'
         run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui --lib -- ::ag_
 
   build:
