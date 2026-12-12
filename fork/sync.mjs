@@ -47,8 +47,12 @@ function monitor(version, url) {
   }
   const checks = JSON.parse(execFileSync("gh", ["pr", "view", url, "--json", "statusCheckRollup"],
     { encoding: "utf8", env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN } }));
+  const rules = api("repos/" + repo + "/rules/branches/main");
+  const required = new Set(rules.filter(rule => rule.type === "required_status_checks")
+    .flatMap(rule => rule.parameters.required_status_checks.map(check => check.context)));
   const failed = checks.statusCheckRollup.some(item =>
-    ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(item.conclusion));
+    required.has(item.name ?? item.context) &&
+    ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(item.conclusion ?? item.state));
   let state = "integrating";
   let detail = "Checking the update";
   if (pr.mergeable === "CONFLICTING" || failed) {
