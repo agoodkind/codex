@@ -3,11 +3,10 @@ name: Release Codex for Apple Silicon
 on:
   push:
     branches: [main]
-  workflow_dispatch:
 
 concurrency:
   group: fork-release
-  cancel-in-progress: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 permissions:
   contents: read
@@ -20,7 +19,6 @@ env:
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -125,8 +123,7 @@ jobs:
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
 
   status:
-    if: >-
-      !cancelled() && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() }}
     needs: [prepare, cli, sign, publish]
     runs-on: ubuntu-latest
     permissions:
