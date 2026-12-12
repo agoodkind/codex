@@ -337,6 +337,9 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     let before = header.display_hyperlink_lines(100);
     assert!(before[1].line.to_string().ends_with(" · Building · Run"));
     assert_eq!(before[1].hyperlinks[0].destination, health.status.url);
+    health.status.url = "https://github.com/agoodkind/codex/pull/3".into();
+    assert_eq!(health.banner(now(), running, Mode::Startup).label, "Checking");
+    health.status.url = "https://github.com/agoodkind/codex/actions/runs/10".into();
     health.status.state = State::Published;
     health.status.pr = Some(3);
     health.latest = Some(running.to_owned());

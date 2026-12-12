@@ -92,6 +92,7 @@ impl Health {
             State::Blocked if status.detail.to_ascii_lowercase().contains("conflict") => "Conflict",
             State::Blocked => "Blocked",
             State::Integrating if now - status.updated_at > MAX_AGE => "Stale",
+            State::Integrating if status.url.contains("/pull/") => "Checking",
             State::Integrating => "Building",
             State::Published => match self.latest.as_deref() {
                 Some(tag) if tag == running => "Current",
