@@ -239,7 +239,6 @@ impl PublishedMcpRuntime {
 }
 
 struct CachedMcpBinding {
-    model: Option<String>,
     catalog_revisions: HashMap<McpServerKey, BindingCatalogRevision>,
     // Reuse a frozen binding while a model step or caller still needs it.
     binding: Weak<McpBinding>,
@@ -574,7 +573,7 @@ impl McpRuntime {
 
     /// Captures the latest published configuration and live client handles.
     pub async fn current_binding(&self) -> Option<Arc<McpBinding>> {
-        self.current_binding_with_requirements(/*model*/ None, &[], &[], &HashSet::new())
+        self.current_binding_with_requirements(&[], &[], &HashSet::new())
             .await
     }
 
@@ -584,7 +583,6 @@ impl McpRuntime {
     /// Plugin IDs are resolved by the captured connection set, even if a refresh publishes later.
     pub async fn current_binding_with_requirements(
         &self,
-        model: Option<&str>,
         required_server_names: &[String],
         required_server_keys: &[McpServerKey],
         required_plugins: &HashSet<String>,
@@ -601,14 +599,12 @@ impl McpRuntime {
             &required_servers,
             required_plugins,
         );
-        Self::binding_from_published_runtime(current, model, &required_servers, required_plugins)
-            .await
+        Self::binding_from_published_runtime(current, &required_servers, required_plugins).await
     }
 
     #[tracing::instrument(name = "mcp.binding.capture", skip_all, fields(cache_hit))]
     async fn binding_from_published_runtime(
         current: Arc<PublishedMcpRuntime>,
-        model: Option<&str>,
         required_servers: &[McpServerKey],
         required_plugins: &HashSet<String>,
     ) -> Option<Arc<McpBinding>> {
@@ -626,7 +622,6 @@ impl McpRuntime {
             });
             if let Some(cached) = cached.as_ref()
                 && &cached.catalog_revisions == catalog_revisions
-                && cached.model.as_deref() == model
                 && let Some(binding) = cached.binding.upgrade()
             {
                 tracing::Span::current().record("cache_hit", true);
@@ -638,18 +633,15 @@ impl McpRuntime {
         tracing::Span::current().record("cache_hit", false);
         // Keep the instrumented catalog fan-out out of its callers' future layouts.
         // The cache-hit path above does not need this allocation.
-        let (binding, cacheable) = Box::pin(current.connections.capture_binding_for_model(
-            model,
-            config,
-            current.plugins_available,
-            required_servers,
-            required_plugins,
-        ))
-        .await;
-        let binding = Arc::new(binding);
-        if !cacheable {
-            return Some(binding);
-        }
+        let binding = Arc::new(
+            Box::pin(current.connections.capture_binding_with_metadata(
+                config,
+                current.plugins_available,
+                required_servers,
+                required_plugins,
+            ))
+            .await,
+        );
         if let Some(catalog_revisions) = stable_catalog_revisions
             && current
                 .connections
@@ -664,13 +656,11 @@ impl McpRuntime {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(cached) = cached.as_ref()
                 && cached.catalog_revisions == catalog_revisions
-                && cached.model.as_deref() == model
                 && let Some(binding) = cached.binding.upgrade()
             {
                 return Some(binding);
             }
             *cached = Some(CachedMcpBinding {
-                model: model.map(str::to_owned),
                 catalog_revisions,
                 binding: Arc::downgrade(&binding),
             });
@@ -779,7 +769,6 @@ impl McpRuntime {
         }
         Self::binding_from_published_runtime(
             current,
-            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1029,7 +1018,6 @@ impl McpRuntime {
         {
             Self::binding_from_published_runtime(
                 Arc::clone(&current),
-                /*model*/ None,
                 /*required_servers*/ &[],
                 /*required_plugins*/ &HashSet::new(),
             )
@@ -1221,8 +1209,6 @@ impl McpRuntime {
 /// environment registry, captured thread selections, and the host-local cwd used by MCP processes.
 #[derive(Clone)]
 pub struct McpRuntimeContext {
-    /// Hint for the initial hosted Apps listing. The sampling step can override it.
-    pub apps_discovery_model: Option<String>,
     pub(crate) connection_pool: Option<McpConnectionPool>,
     environment_manager: Arc<EnvironmentManager>,
     environment_selections: Arc<[TurnEnvironmentSelection]>,
@@ -1281,7 +1267,6 @@ impl McpRuntimeContext {
                 .with_tls_backend_fallback(),
         );
         Self {
-            apps_discovery_model: None,
             connection_pool: None,
             environment_manager,
             environment_selections: Arc::default(),
@@ -1530,7 +1515,6 @@ mod tests {
         assert!(published.cached_binding.lock().unwrap().is_none());
         let before = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
-            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1538,7 +1522,6 @@ mod tests {
         .expect("initial binding");
         let repeated = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
-            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1550,7 +1533,6 @@ mod tests {
 
         let refreshed = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
-            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1576,7 +1558,6 @@ mod tests {
         );
         let repeated = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
-            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1613,7 +1594,6 @@ mod tests {
         });
         let first = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
-            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1621,7 +1601,6 @@ mod tests {
         .expect("first binding");
         let repeated = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
-            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -1636,7 +1615,6 @@ mod tests {
         });
         let refreshed = McpRuntime::binding_from_published_runtime(
             republished,
-            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )

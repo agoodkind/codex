@@ -30,8 +30,7 @@ fn installation(
                         path: PathUri::parse(
                             "file:///plugins/local-name/1/.codex-plugin/plugin.json",
                         )?,
-                        contents: r#"{"name":"local-name","description":"Deploy work."}"#
-                            .to_string(),
+                        contents: r#"{"name":"local-name"}"#.to_string(),
                     },
                     mcp_config: None,
                     apps_config: None,
@@ -94,7 +93,6 @@ async fn v2_steps_refresh_metadata_and_preserve_separate_environments() -> TestR
         turn_id: Some("turn-1".to_string()),
         executor_roots: Vec::new(),
         host_snapshot: None,
-        include_plugin_descriptions: false,
         include_host_skills: false,
         include_bundled_skills: false,
         include_cloud_skills: false,
@@ -102,13 +100,6 @@ async fn v2_steps_refresh_metadata_and_preserve_separate_environments() -> TestR
         executor_capability_discovery: None,
         executor_capability_discovery_v2: Some(snapshots.clone()),
     };
-    let mut grouped = query.clone();
-    grouped.include_plugin_descriptions = true;
-    let projected = provider.list(grouped).await?;
-    assert_eq!(
-        projected.entries[0].plugin_description.as_deref(),
-        Some("Deploy work.")
-    );
     // Standalone skills without discovery-root metadata use the skills namespace.
     let mut fallback_query = query.clone();
     for snapshot in fallback_query
@@ -120,7 +111,6 @@ async fn v2_steps_refresh_metadata_and_preserve_separate_environments() -> TestR
     }
     let fallback = provider.list(fallback_query).await?;
     assert_eq!(fallback.entries.len(), 4);
-    assert_eq!(fallback.entries[0].plugin_description, None);
     assert_eq!(
         fallback.entries[1].id.0,
         "skill://skills/executor/skills/dashboard"
@@ -314,7 +304,6 @@ async fn v2_empty_failed_and_partial_results_never_load_legacy_roots() -> TestRe
             fs: &access,
         }],
         host_snapshot: None,
-        include_plugin_descriptions: false,
         include_host_skills: false,
         include_bundled_skills: false,
         include_cloud_skills: false,

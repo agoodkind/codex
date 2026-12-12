@@ -32,22 +32,17 @@ pub fn normalize_for_path_comparison(path: impl AsRef<Path>) -> std::io::Result<
     Ok(normalize_for_wsl(canonical))
 }
 
-/// Compare paths, skipping filesystem normalization for identical spellings.
+/// Compare paths after applying Codex's filesystem normalization.
 ///
 /// If either path cannot be normalized, this falls back to direct path equality.
 pub fn paths_match_after_normalization(left: impl AsRef<Path>, right: impl AsRef<Path>) -> bool {
-    let left = left.as_ref();
-    let right = right.as_ref();
-    if left.as_os_str() == right.as_os_str() {
-        return true;
-    }
     if let (Ok(left), Ok(right)) = (
-        normalize_for_path_comparison(left),
-        normalize_for_path_comparison(right),
+        normalize_for_path_comparison(left.as_ref()),
+        normalize_for_path_comparison(right.as_ref()),
     ) {
         return left == right;
     }
-    left == right
+    left.as_ref() == right.as_ref()
 }
 
 /// Replace paths equal to `old_path` and remove duplicates, preserving their order.

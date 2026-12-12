@@ -1622,17 +1622,13 @@ async fn reply_404_closes_two_calls_with_a_full_inbound_queue() -> anyhow::Resul
     .await
     .context("reply 404 did not mark session closed")?;
     // The service no longer receives; 64 events fill the SDK's 16-message inbound queue while the stalled reply drains.
-    // rmcp now releases callers at the start of response draining. Give the
-    // stalled reply and session cleanup the same overall deadline as the calls.
-    let budget = Duration::from_secs(9);
-    let deadline = tokio::time::Instant::now() + budget;
     fixture.http.release.cancel();
-    fixture.assert_parent_closed(budget).await?;
+    fixture.assert_parent_closed(Duration::from_secs(9)).await?;
     let error = timeout(Duration::from_secs(1), flood)
         .await??
         .expect_err("concurrent old-session call must fail");
     assert_eq!(crate::request_error_code(&error), Some("transport_closed"));
-    tokio::time::timeout_at(deadline, fixture.old_deleted.notified())
+    timeout(Duration::from_secs(2), fixture.old_deleted.notified())
         .await
         .expect("cancelled worker must release the old session");
     fixture.client.shutdown().await;

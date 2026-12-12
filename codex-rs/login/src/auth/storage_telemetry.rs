@@ -1,6 +1,5 @@
 //! Observes logical Codex credential operations without inspecting authentication material.
 
-use super::AuthDocument;
 use super::AuthDotJson;
 use super::AuthStorageBackend;
 use codex_config::types::AuthCredentialsStoreMode;
@@ -77,12 +76,8 @@ impl AuthStorageBackend for ObservedStorage {
     }
 
     fn load(&self) -> std::io::Result<Option<AuthDotJson>> {
-        self.load_active(/*enabled*/ false)
-    }
-
-    fn load_active(&self, enabled: bool) -> std::io::Result<Option<AuthDotJson>> {
         let mut telemetry = telemetry(self.mode, self.kind, Operation::Load);
-        let result = self.inner.load_active(enabled);
+        let result = self.inner.load();
         telemetry.record_load_attempt(self.store(), &result);
         if self.mode == AuthCredentialsStoreMode::Keyring
             && let Err(error) = &result
@@ -91,6 +86,7 @@ impl AuthStorageBackend for ObservedStorage {
         }
         result
     }
+
     fn save(&self, auth: &AuthDotJson) -> std::io::Result<()> {
         let mut telemetry = telemetry(self.mode, self.kind, Operation::Save);
         let result = self.inner.save(auth);
@@ -102,36 +98,14 @@ impl AuthStorageBackend for ObservedStorage {
         }
         result
     }
-    fn load_document(&self) -> std::io::Result<Option<AuthDocument>> {
-        self.inner.load_document()
-    }
 
-    fn save_linked(&self, auth: &AuthDocument) -> std::io::Result<()> {
-        let mut telemetry = telemetry(self.mode, self.kind, Operation::Save);
-        let result = self.inner.save_linked(auth);
-        telemetry.record_save_attempt(self.store(), &result);
-        if self.mode == AuthCredentialsStoreMode::Keyring
-            && let Err(error) = &result
-        {
-            telemetry.record_secure_error(error);
-        }
-        result
-    }
-
-    fn edit_document(&self, edit: &mut super::DocumentEdit<'_>) -> std::io::Result<()> {
-        let mut telemetry = telemetry(self.mode, self.kind, Operation::Save);
-        let result = self.inner.edit_document(edit);
-        telemetry.record_save_attempt(self.store(), &result);
-        result
-    }
-
-    fn delete_for_logout(&self, grants: Option<&mut Vec<AuthDotJson>>) -> std::io::Result<bool> {
+    fn delete(&self) -> std::io::Result<bool> {
         let store = match self.mode {
             AuthCredentialsStoreMode::File | AuthCredentialsStoreMode::Ephemeral => self.store(),
             AuthCredentialsStoreMode::Auto | AuthCredentialsStoreMode::Keyring => Store::Multiple,
         };
         let mut telemetry = telemetry(self.mode, self.kind, Operation::Delete);
-        let result = self.inner.delete_for_logout(grants);
+        let result = self.inner.delete();
         telemetry.record_delete_attempt(store, &result);
         result
     }

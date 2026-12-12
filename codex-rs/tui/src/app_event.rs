@@ -215,24 +215,6 @@ pub(crate) struct PluginRemoteSectionError {
     pub(crate) message: String,
 }
 
-/// Identifies whose limits were requested. Account limits are shared across chats,
-/// while a provider can have a different configuration in each thread.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RateLimitSource {
-    Account,
-    Provider {
-        thread_id: ThreadId,
-        provider_id: String,
-    },
-}
-
-#[derive(Debug)]
-pub(crate) enum RateLimitReadError {
-    /// The server confirmed that this thread's provider has no usage endpoint.
-    UsageUnavailable,
-    Failed(String),
-}
-
 /// Distinguishes why a rate-limit refresh was requested so the completion
 /// handler can route the result correctly.
 ///
@@ -246,7 +228,7 @@ pub(crate) enum RateLimitReadError {
 /// rows before showing redemption choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RateLimitRefreshOrigin {
-    /// Fetch ChatGPT quota and reset availability after bootstrap.
+    /// Eagerly fetched after bootstrap for `/status` data and reset availability.
     StartupPrefetch { reset_hint_request_id: u64 },
     /// User-initiated via `/status`; the `request_id` correlates with the
     /// status card that should be updated when the fetch completes.
@@ -259,7 +241,7 @@ pub(crate) enum RateLimitRefreshOrigin {
     ResetConsume { request_id: u64 },
     /// Refresh backend recovery after an inference limit error.
     Recovery,
-    /// Poll the active source, starting on attachment for providers with a usage endpoint.
+    /// Background account usage read, scheduled more frequently near exhaustion.
     Periodic,
 }
 
@@ -434,10 +416,6 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         name: String,
     },
-    ThreadNameSaved {
-        key: crate::backend_id::ThreadKey,
-        saved: crate::reactive::edits::Saved,
-    },
     /// Move a task into or out of the shared pinned section.
     ToggleAgentsOverviewPin {
         thread_id: ThreadId,
@@ -499,11 +477,10 @@ pub(crate) enum AppEvent {
     /// Open the agent picker for switching active threads.
     OpenAgentPicker,
     /// Discover saved subagents on the owning backend after attaching a primary thread.
-    DiscoverSidebarAgents(crate::backend_id::ThreadKey),
-    ReplayAgentApprovals(crate::backend_id::ThreadKey),
+    DiscoverSidebarAgents(ThreadId),
     /// Merge a completed root-scoped agent-picker refresh without blocking terminal input.
     AgentPickerThreadsLoaded {
-        root: crate::backend_id::ThreadKey,
+        primary_thread_id: ThreadId,
         request_id: Uuid,
         result: Result<AgentPickerThreadRefresh, String>,
     },
@@ -836,12 +813,6 @@ pub(crate) enum AppEvent {
     /// Release input and drawing after the destination snapshot's queued history edits.
     ThreadReplayFinished(ThreadId),
 
-    /// A restored passive agent needs its transcript before focus returns to the parent.
-    FocusParentAfterAgentReplay {
-        parent: ThreadId,
-        agent: ThreadId,
-    },
-
     /// Deliver the original pointer press after the target conversation's replay finishes.
     SidePanePressAfterReplay {
         peer: ThreadId,
@@ -911,12 +882,6 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         nth_user_message: usize,
     },
-
-    /// Start another bounded attempt to reconnect to the current app server.
-    RetryReconnect,
-
-    /// Ask for confirmation before exiting from the timeout picker.
-    ExitFromReconnect,
 
     /// Request to exit the application.
     ///
@@ -1017,8 +982,7 @@ pub(crate) enum AppEvent {
         request_id: u64,
         origin: RateLimitRefreshOrigin,
         hard_stop_generation: u64,
-        source: RateLimitSource,
-        result: Result<GetAccountRateLimitsResponse, RateLimitReadError>,
+        result: Result<GetAccountRateLimitsResponse, String>,
     },
 
     /// Open the authenticated account analytics dashboard.
@@ -1209,16 +1173,6 @@ pub(crate) enum AppEvent {
         generation: ConnectorScopeGeneration,
     },
 
-    /// Check the current chat's plugin setting before exposing cached actions.
-    CheckPlugins {
-        thread_id: ThreadId,
-        request_id: uuid::Uuid,
-    },
-    PluginsChecked {
-        request_id: uuid::Uuid,
-        enabled: Result<bool, String>,
-    },
-
     /// Fetch plugin marketplace state for the provided working directory.
     FetchPluginsList {
         cwd: PathBuf,
@@ -1403,7 +1357,6 @@ pub(crate) enum AppEvent {
     /// Refresh plugin mention bindings from the current config.
     RefreshPluginMentions,
     RefreshCloudPluginPicker,
-    RefreshCloudSkillPicker,
 
     /// Result of refreshing plugin mention bindings.
     PluginMentionsLoaded {
@@ -1463,13 +1416,6 @@ pub(crate) enum AppEvent {
     SkillsListLoaded {
         cwd: PathUri,
         result: Result<SkillsListResponse, String>,
-    },
-
-    /// Skill inventory for the native Cloud account.
-    CloudAccountSkillsLoaded {
-        backend: crate::backend_id::BackendId,
-        request_id: Uuid,
-        result: Result<Option<Vec<codex_core_plugins::remote::AccountSkill>>, String>,
     },
 
     /// Result of the skills refresh issued while replaying a docked conversation.

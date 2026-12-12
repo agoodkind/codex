@@ -298,12 +298,7 @@ async fn editor_handoff_preserves_partial_paste_and_discards_queued_enter() {
         .await
         .unwrap();
         assert!(
-            matches!(
-                frame,
-                Some(crate::tui::TerminalInput::Event(
-                    TuiEvent::Draw | TuiEvent::Resize(_)
-                ))
-            ),
+            matches!(frame, Some(TuiEvent::Draw | TuiEvent::Resize(_))),
             "queued key reached the draft before launch: {frame:?}"
         );
     }

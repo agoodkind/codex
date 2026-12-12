@@ -407,7 +407,6 @@ fn render_fixtures() {
                     &variant,
                     &expected,
                     &expected,
-                    &BTreeMap::new(),
                 );
                 continue;
             }
@@ -644,8 +643,7 @@ fn check(
     let tree = parsed.clone().prepare();
     let area = Rect::new(0, 0, width, height);
     let mut actual = Buffer::empty(area);
-    let (layout, slots) = tree.traced_layout(area.as_size(), input);
-    layout.paint(area, &theme, &mut actual, /*plain_style*/ None);
+    tree.render(area, &theme, &mut actual, /*plain_style*/ None);
 
     let snapshot = snapshot(&actual);
     if let Some(directory) = output {
@@ -656,7 +654,7 @@ fn check(
         } else {
             expected_buffer(id, area, variant)
         };
-        write_capture(directory, id, input, variant, &expected, &actual, &slots);
+        write_capture(directory, id, input, variant, &expected, &actual);
     }
 
     assert_render_reuse(&parsed, &actual, &theme, id);
@@ -747,7 +745,6 @@ fn write_capture(
     variant: &Variant,
     expected: &Buffer,
     actual: &Buffer,
-    slots: &BTreeMap<String, [usize; 2]>,
 ) {
     let (width, height) = variant.viewport;
     let difference = expected
@@ -756,7 +753,6 @@ fn write_capture(
         .zip(&actual.content)
         .position(|(want, got)| want != got);
     let capture = json!({
-        "slots": slots,
         "id": id, "digest": variant.blake3, "input": input, "width": width, "height": height,
         "expected": review_cells(expected), "actual": review_cells(actual), "difference": difference,
     });
@@ -998,11 +994,9 @@ fn nested_clamps_repaint_after_a_resize_and_theme_change() {
                         before, fresh,
                         "depth {depth}, {area:?}: theme changes paint"
                     );
-                    let (repaint, visits) =
-                        super::counted_layout(|| render(&reused, area, &second_theme));
-                    assert_eq!(visits, 0, "theme change repeated layout");
                     assert_eq!(
-                        repaint, fresh,
+                        render(&reused, area, &second_theme),
+                        fresh,
                         "depth {depth}, {area:?}: repaint after theme change"
                     );
                     let alternate = Rect::new(0, 0, width + 2, height + 1);
@@ -1088,41 +1082,13 @@ fn assert_render_reuse(tree: &UiTree, fresh: &Buffer, theme: &Theme, case: &str)
     let area = fresh.area;
     let alternate = Rect::new(0, 0, area.width + 2, area.height + 1);
 
-    for measure_area in [
-        area,
-        Rect::new(0, 0, area.width, alternate.height),
-        alternate,
-    ] {
+    for measure_area in [area, alternate] {
         let measured = tree.clone().prepare();
-        let size = measured.measure(measure_area.as_size());
+        measured.measure(measure_area.as_size());
         assert_eq!(
             &render(&measured, area),
             fresh,
             "{case}, measure at {measure_area:?}, render at {area:?}"
-        );
-        let (_, visits) = super::counted_layout(|| {
-            assert_eq!(measured.measure(measure_area.as_size()), size);
-            assert_eq!(&render(&measured, area), fresh);
-        });
-        assert_eq!(visits, 0, "{case}: identical frame repeated layout");
-    }
-    if fresh
-        .content
-        .iter()
-        .any(|cell| osc8_hyperlink_parts(cell.symbol()).is_some())
-    {
-        let reused = tree.clone().prepare();
-        let mut plain = render(&reused, area);
-        let (_, visits) = super::counted_layout(|| {
-            reused.render(area, theme, &mut plain, Some(Style::reset()));
-        });
-        assert_eq!(visits, 0, "{case}: plain paint repeated layout");
-        assert!(
-            plain
-                .content
-                .iter()
-                .all(|cell| osc8_hyperlink_parts(cell.symbol()).is_none()),
-            "{case}: plain repaint retained a hyperlink"
         );
     }
     let resized = tree.clone().prepare();

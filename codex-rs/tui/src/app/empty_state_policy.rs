@@ -18,12 +18,6 @@ impl App {
                 .borrow_mut()
                 .dismiss();
         }
-        let composer = self.ordinary_composer()?;
-        let animation = self.chat_widget.empty_state_animation.borrow();
-        animation.is_eligible().then_some(composer)
-    }
-
-    pub(super) fn ordinary_composer(&self) -> Option<ComposerState> {
         // Evaluate live content even while a different view temporarily owns the screen.
         let composer = self.chat_widget.empty_state_composer();
         let view = &self.transcript_view;
@@ -38,7 +32,13 @@ impl App {
             ) {
                 // A refocus click without selected text remains an ordinary conversation.
                 (None, false, false, false, false)
-                    if view.is_following() || view.has_pending_latest_selection() =>
+                    if (view.is_following() || view.has_pending_latest_selection())
+                        && self.local_settings.tui.effects.welcome
+                        && self
+                            .chat_widget
+                            .empty_state_animation
+                            .borrow()
+                            .is_eligible() =>
                 {
                     composer
                 }

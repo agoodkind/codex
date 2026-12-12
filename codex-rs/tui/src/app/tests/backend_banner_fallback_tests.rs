@@ -87,7 +87,6 @@ async fn backend_banner_fallback_updates_task_settings_and_keeps_notice() -> Res
                     request_id: uuid::Uuid::new_v4(),
                 },
                 hard_stop_generation: generation,
-                source: RateLimitSource::Account,
                 result: Ok(response.clone()),
             },
         )
@@ -208,7 +207,6 @@ async fn backend_banner_fallback_uses_current_task_and_accepted_generation() -> 
                     request_id: uuid::Uuid::new_v4(),
                 },
                 hard_stop_generation: generation,
-                source: RateLimitSource::Account,
                 result: Ok(fallback_response()),
             },
         )
@@ -244,7 +242,7 @@ async fn returning_to_a_parked_task_releases_its_first_prompt_on_the_recovered_m
 
         let second = app.thread_view_key(ThreadId::new());
         let widget = super::view_routing_tests::widget(&app, &mut tui);
-        app.insert_attached_widget(second, widget, app.task_root);
+        app.insert_attached_widget(second, widget);
         app.select_loaded_view(second);
         configure_fallback_model(&mut app);
         if fallback {
@@ -325,10 +323,9 @@ async fn backend_banner_fallback_handles_settings_failure_and_queued_manual_sele
         app.bind_thread_view(Some(id));
         app.configure_test_thread(id);
         if use_reserve {
-            let session = test_thread_session(id, app.config.cwd.to_path_buf());
-            app.enqueue_primary_thread_session(session, Vec::new())
-                .await?;
-            super::luna_reserve_recovery_tests::configure_reserve_catalog(&mut app).await;
+            app.primary_session_configured =
+                Some(test_thread_session(id, app.config.cwd.to_path_buf()));
+            super::luna_reserve_recovery_tests::configure_reserve_catalog(&mut app);
         } else {
             configure_fallback_model(&mut app);
         }
@@ -516,8 +513,10 @@ async fn backend_banner_fallback_preserves_permissions_for_first_eligible_cyber_
     );
     init.model_catalog = app.model_catalog.clone();
     app.replace_chat_widget(ChatWidget::new_with_app_event(init));
-    let session = app.root_session().await.unwrap();
-    app.chat_widget.handle_thread_session(session);
+    app.thread_views
+        .current_mut()
+        .chat_widget
+        .handle_thread_session(app.primary_session_configured.clone().unwrap());
     app.chat_widget.set_model("gpt-5.5");
     app.chat_widget
         .set_reasoning_effort(Some(ReasoningEffortConfig::Medium));

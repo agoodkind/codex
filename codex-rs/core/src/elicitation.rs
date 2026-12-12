@@ -1,7 +1,5 @@
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::OnceLock;
-use std::sync::Weak;
 
 use tokio::sync::watch;
 
@@ -12,32 +10,11 @@ use tokio::sync::watch;
 pub(crate) struct ElicitationService {
     pub(crate) tool_results: Pause,
     pub(crate) command_timeouts: Pause,
-    // Concurrent retained prompts share one delivery hold until the next user steer.
-    // Only their waiters own it, so resolution or abandonment also clears the hold.
-    retained: Arc<Mutex<RetainedPrompts>>,
 }
-
-#[derive(Default)]
-struct RetainedPrompts {
-    blocking: Weak<RetainedHold>,
-    queued: Weak<QueuedSteer>,
-}
-
-/// Owned by the pending input batch until it is drained or discarded.
-pub(crate) struct QueuedSteer {
-    completion: Arc<OnceLock<Pause>>,
-}
-
-type RetainedHold = Mutex<PauseGuard>;
 
 pub(crate) struct ElicitationRegistration {
     _command_timeouts: PauseGuard,
-    _delivery: DeliveryHold,
-}
-
-enum DeliveryHold {
-    Direct { _guard: PauseGuard },
-    Retained { _guard: Arc<RetainedHold> },
+    _tool_results: PauseGuard,
 }
 
 impl ElicitationService {
@@ -45,59 +22,14 @@ impl ElicitationService {
         Self {
             tool_results: Pause::new(),
             command_timeouts: Pause::new(),
-            retained: Arc::default(),
         }
     }
 
     pub(crate) fn register(&self) -> ElicitationRegistration {
         ElicitationRegistration {
-            _delivery: DeliveryHold::Direct {
-                _guard: self.tool_results.register(),
-            },
+            _tool_results: self.tool_results.register(),
             _command_timeouts: self.command_timeouts.register(),
         }
-    }
-
-    pub(crate) fn register_retained(&self) -> ElicitationRegistration {
-        let mut retained = self
-            .retained
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let delivery = if let Some(steer) = retained.queued.upgrade() {
-            DeliveryHold::Direct {
-                _guard: steer.completion.get_or_init(Pause::new).register(),
-            }
-        } else {
-            let hold = retained.blocking.upgrade().unwrap_or_else(|| {
-                let hold = Arc::new(Mutex::new(self.tool_results.register()));
-                retained.blocking = Arc::downgrade(&hold);
-                hold
-            });
-            DeliveryHold::Retained { _guard: hold }
-        };
-        ElicitationRegistration {
-            _delivery: delivery,
-            _command_timeouts: self.command_timeouts.register(),
-        }
-    }
-
-    /// Transfer existing prompts and cover new registrations until the queue drains.
-    pub(crate) fn on_user_steer(&self, completion: &Arc<OnceLock<Pause>>) -> Arc<QueuedSteer> {
-        let mut retained = self
-            .retained
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let queued = Arc::new(QueuedSteer {
-            completion: Arc::clone(completion),
-        });
-        retained.queued = Arc::downgrade(&queued);
-        if let Some(hold) = std::mem::take(&mut retained.blocking).upgrade() {
-            *hold
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                completion.get_or_init(Pause::new).register();
-        }
-        queued
     }
 
     pub(crate) async fn wait_until_clear(&self) {
@@ -107,18 +39,17 @@ impl ElicitationService {
 }
 
 /// Notifies subscribers only when the first registration arrives or the last one drops.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Pause {
     inner: Arc<Inner>,
 }
 
-#[derive(Debug)]
 struct Inner {
     state: Mutex<State>,
     paused: watch::Sender<bool>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default)]
 struct State {
     outstanding: i64,
 }

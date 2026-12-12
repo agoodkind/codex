@@ -158,8 +158,6 @@ pub(super) async fn compatibility_warning(
         .flatten()
         .filter_map(|(name, value)| {
             let name = match codex_features::feature_for_key(name) {
-                // The CLI sends this preference per thread, independently of daemon startup.
-                Some(Feature::PreferSearchMcp) => return None,
                 Some(feature) if feature.stage() == codex_features::Stage::Removed => return None,
                 Some(feature) => feature.key(),
                 None => name,
@@ -188,7 +186,10 @@ pub(super) async fn compatibility_warning(
         .unwrap_or_default();
         for layer in layers.iter().filter(|layer| {
             layer["disabledReason"].is_null()
-                && crate::config_update::is_legacy_managed_layer(layer)
+                && matches!(
+                    layer["name"]["type"].as_str(),
+                    Some("legacyManagedConfigTomlFromFile" | "legacyManagedConfigTomlFromMdm")
+                )
         }) {
             requested.retain(|name, _| layer["config"]["features"].get(name).is_none());
         }

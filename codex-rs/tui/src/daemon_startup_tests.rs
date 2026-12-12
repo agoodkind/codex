@@ -116,7 +116,6 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
     for allow_embedded_fallback in [false, true] {
         for scenario in [
             "matching",
-            "search preference",
             "unreachable daemon",
             "conflicting client",
             "explicit enable",
@@ -129,7 +128,6 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
         ] {
             let cli_overrides = codex_utils_cli::CliConfigOverrides {
                 raw_overrides: match scenario {
-                    "search preference" => vec!["features.prefer_search_mcp=true"],
                     "matching" => vec![
                         "features.instant_interrupt=true",
                         "features.remote_compaction_v2=true",
@@ -231,10 +229,7 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
             let result =
                 daemon_startup::compatibility_warning(&target, &config, &cli_overrides).await;
             server.await?;
-            if matches!(
-                scenario,
-                "matching" | "search preference" | "managed" | "legacy managed"
-            ) {
+            if matches!(scenario, "matching" | "managed" | "legacy managed") {
                 assert_eq!(result?, None);
                 continue;
             }

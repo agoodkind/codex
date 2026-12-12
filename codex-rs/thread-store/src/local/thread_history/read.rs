@@ -9,7 +9,6 @@ use super::super::rollout_lineage::LineageWalk;
 use super::TurnReadOptions;
 use super::segment_paging::page_item_rows;
 use super::segment_paging::page_turn_rows;
-use super::segment_paging::read_history_head_from_segments;
 use super::segment_paging::validate_page_size;
 use super::sqlite_integer;
 use super::turn_lookup::find_turn;
@@ -21,7 +20,6 @@ use crate::StoredTurn;
 use crate::StoredTurnError;
 use crate::StoredTurnItemsView;
 use crate::StoredTurnStatus;
-use crate::ThreadHistoryHead;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 use crate::TurnPage;
@@ -104,23 +102,6 @@ pub(super) struct StoredThreadItemRow {
     pub item: StoredThreadItem,
 }
 
-pub(in crate::local) async fn read_history_head(
-    store: &LocalThreadStore,
-    thread_id: ThreadId,
-) -> ThreadStoreResult<ThreadHistoryHead> {
-    prepare_paginated_read(
-        store,
-        thread_id,
-        /*include_archived*/ true,
-        "read_history_head",
-        /*project_unindexed*/ true,
-    )
-    .await?;
-    let pool = store.thread_history_db().await?;
-    let mut lineage = LineageWalk::for_history_page(store, thread_id);
-    read_history_head_from_segments(pool, &mut lineage, thread_id).await
-}
-
 pub(in crate::local) async fn list_turns(
     store: &LocalThreadStore,
     params: ListTurnsParams,
@@ -143,7 +124,7 @@ pub(in crate::local) async fn list_turns(
             && lineage.is_standalone().await?,
         ..options
     };
-    let (page, items_revision) = page_turn_rows(pool, &mut lineage, &params, page_options).await?;
+    let page = page_turn_rows(pool, &mut lineage, &params, page_options).await?;
     if let Some(turn_id) = options.turn_id
         && page.rows.is_empty()
     {
@@ -197,7 +178,6 @@ pub(in crate::local) async fn list_turns(
 
     Ok(TurnPage {
         turns,
-        items_revision,
         next_cursor: page.next_cursor,
         backwards_cursor: page.backwards_cursor,
     })

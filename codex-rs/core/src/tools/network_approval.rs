@@ -330,8 +330,8 @@ pub(crate) struct NetworkApprovalService {
     calls: Arc<SyncMutex<NetworkApprovalCallState>>,
     // Owner cleanup runs from Drop, so this lock cannot require an async task.
     pending_host_approvals: SyncMutex<PendingNetworkApprovals>,
-    // Keep policy writes and host cache updates in order. Readers take the same permit.
-    session_policy_commit: Semaphore,
+    // Keep persisted session policy and the in-memory approval caches in the same order.
+    session_policy_commit_lock: Mutex<()>,
     session_approved_hosts: Mutex<HashSet<HostApprovalKey>>,
     session_denied_hosts: Mutex<HashSet<HostApprovalKey>>,
 }
@@ -511,7 +511,7 @@ impl Default for NetworkApprovalService {
             shared_ingress_registered: Arc::default(),
             calls: Arc::default(),
             pending_host_approvals: SyncMutex::default(),
-            session_policy_commit: Semaphore::new(/*permits*/ 1),
+            session_policy_commit_lock: Mutex::new(()),
             session_approved_hosts: Mutex::new(HashSet::new()),
             session_denied_hosts: Mutex::new(HashSet::new()),
         }
@@ -521,11 +521,12 @@ impl Default for NetworkApprovalService {
 impl NetworkApprovalService {
     /// Replace the target session's approval cache with the source session's
     /// currently approved hosts.
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the approval snapshot must not interleave with a session policy commit"
+    )]
     pub(crate) async fn sync_session_approved_hosts_to(&self, other: &Self) {
-        let Ok(_commit_permit) = self.session_policy_commit.acquire().await else {
-            other.session_approved_hosts.lock().await.clear();
-            return;
-        };
+        let _commit_guard = self.session_policy_commit_lock.lock().await;
         let approved_hosts = self.session_approved_hosts.lock().await.clone();
         let mut other_approved_hosts = other.session_approved_hosts.lock().await;
         other_approved_hosts.clear();
@@ -658,24 +659,12 @@ impl NetworkApprovalService {
         (created, true)
     }
 
-    /// Idle eviction must preserve host decisions, including a policy being committed.
-    pub(crate) fn can_discard_session_policy(&self) -> bool {
-        let Ok(_commit_permit) = self.session_policy_commit.try_acquire() else {
-            return false;
-        };
-        self.session_approved_hosts
-            .try_lock()
-            .is_ok_and(|hosts| hosts.is_empty())
-            && self
-                .session_denied_hosts
-                .try_lock()
-                .is_ok_and(|hosts| hosts.is_empty())
-    }
-
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "read both host caches under the session policy commit lock"
+    )]
     async fn session_host_decision(&self, key: &HostApprovalKey) -> Option<NetworkDecision> {
-        let Ok(_commit_permit) = self.session_policy_commit.acquire().await else {
-            return Some(NetworkDecision::deny(REASON_NOT_ALLOWED));
-        };
+        let _commit_guard = self.session_policy_commit_lock.lock().await;
         if self.session_denied_hosts.lock().await.contains(key) {
             return Some(NetworkDecision::deny(REASON_NOT_ALLOWED));
         }
@@ -1025,117 +1014,146 @@ impl NetworkApprovalService {
                 .store_call_outcome(&owner_call.registration_id, "rejected by user".to_string());
         }
 
-        let _commit_permit = if matches!(
+        let _session_policy_commit_guard = if matches!(
             &approval_decision,
             ReviewDecision::Approved
                 | ReviewDecision::ApprovedExecpolicyAmendment { .. }
                 | ReviewDecision::ApprovedForSession
                 | ReviewDecision::NetworkPolicyAmendment { .. }
         ) {
-            let Ok(permit) = self.session_policy_commit.acquire().await else {
-                pending_owner.complete(PendingApprovalDecision::Deny);
-                return NetworkDecision::deny(REASON_NOT_ALLOWED);
-            };
-            Some(permit)
+            Some(self.session_policy_commit_lock.lock().await)
         } else {
             None
         };
-        let (resolved, telemetry_decision) = match approval_decision {
-            ReviewDecision::Approved
-            | ReviewDecision::ApprovedExecpolicyAmendment { .. }
-            | ReviewDecision::ApprovedForSession => {
+        let mut telemetry_decision = approval_decision.clone();
+        let mut network_policy_amendment_applied = false;
+        let resolved = match approval_decision {
+            ReviewDecision::Approved | ReviewDecision::ApprovedExecpolicyAmendment { .. } => {
                 if self.session_denied_hosts.lock().await.contains(&key) {
                     if let Some(owner_call) = owner_call.as_ref() {
                         self.record_call_outcome(
                             &owner_call.registration_id,
-                            policy_denial_message,
+                            policy_denial_message.clone(),
                         );
                     }
-                    (
-                        PendingApprovalDecision::Deny,
-                        ReviewDecision::denied("network approval was not applied"),
-                    )
-                } else if approval_decision == ReviewDecision::ApprovedForSession {
-                    self.session_approved_hosts.lock().await.insert(key);
-                    (PendingApprovalDecision::AllowForSession, approval_decision)
+                    PendingApprovalDecision::Deny
                 } else {
-                    (PendingApprovalDecision::AllowOnce, approval_decision)
+                    PendingApprovalDecision::AllowOnce
+                }
+            }
+            ReviewDecision::ApprovedForSession => {
+                if self.session_denied_hosts.lock().await.contains(&key) {
+                    if let Some(owner_call) = owner_call.as_ref() {
+                        self.record_call_outcome(
+                            &owner_call.registration_id,
+                            policy_denial_message.clone(),
+                        );
+                    }
+                    PendingApprovalDecision::Deny
+                } else {
+                    self.session_approved_hosts.lock().await.insert(key.clone());
+                    PendingApprovalDecision::AllowForSession
                 }
             }
             ReviewDecision::NetworkPolicyAmendment {
                 network_policy_amendment,
-            } => {
-                let action = network_policy_amendment.action;
-                let applied_decision = match action {
-                    NetworkPolicyRuleAction::Allow => PendingApprovalDecision::AllowForSession,
-                    NetworkPolicyRuleAction::Deny => PendingApprovalDecision::Deny,
-                };
-                // The proxy can apply a rule before the disk write fails. The callback
-                // determines the live decision, while the save determines what we report.
-                let saved = session
-                    .persist_network_policy_amendment(
-                        &network_policy_amendment,
-                        &network_approval_context,
-                        || pending_owner.set_decision_on_drop(applied_decision),
-                    )
-                    .await;
-                let resolved = pending_owner.decision_on_drop;
-                let telemetry_decision = match saved {
-                    Ok(()) => {
-                        session
-                            .record_network_policy_amendment_message(
-                                &turn_context.sub_id,
-                                &network_policy_amendment,
-                            )
-                            .await;
-                        ReviewDecision::NetworkPolicyAmendment {
-                            network_policy_amendment,
-                        }
-                    }
-                    Err(err) => {
-                        let message = format!("Failed to apply network policy amendment: {err}");
-                        warn!("{message}");
-                        session
-                            .send_event_raw(Event {
-                                id: turn_context.sub_id.clone(),
-                                msg: EventMsg::Warning(WarningEvent { message }),
-                            })
-                            .await;
-                        if resolved == PendingApprovalDecision::AllowForSession {
-                            ReviewDecision::ApprovedForSession
-                        } else {
-                            ReviewDecision::denied("network approval was not applied")
-                        }
-                    }
-                };
-                match action {
-                    NetworkPolicyRuleAction::Allow
-                        if resolved == PendingApprovalDecision::AllowForSession =>
+            } => match network_policy_amendment.action {
+                NetworkPolicyRuleAction::Allow => {
+                    match session
+                        .persist_network_policy_amendment(
+                            &network_policy_amendment,
+                            &network_approval_context,
+                            || {
+                                pending_owner
+                                    .set_decision_on_drop(PendingApprovalDecision::AllowForSession);
+                            },
+                        )
+                        .await
                     {
-                        self.session_denied_hosts.lock().await.remove(&key);
-                        self.session_approved_hosts.lock().await.insert(key);
+                        Ok(()) => {
+                            network_policy_amendment_applied = true;
+                            session
+                                .record_network_policy_amendment_message(
+                                    &turn_context.sub_id,
+                                    &network_policy_amendment,
+                                )
+                                .await;
+                        }
+                        Err(err) => {
+                            let message =
+                                format!("Failed to apply network policy amendment: {err}");
+                            warn!("{message}");
+                            session
+                                .send_event_raw(Event {
+                                    id: turn_context.sub_id.clone(),
+                                    msg: EventMsg::Warning(WarningEvent { message }),
+                                })
+                                .await;
+                        }
                     }
-                    NetworkPolicyRuleAction::Allow => {
+                    if pending_owner.decision_on_drop == PendingApprovalDecision::AllowForSession {
+                        {
+                            let mut denied_hosts = self.session_denied_hosts.lock().await;
+                            denied_hosts.remove(&key);
+                        }
+                        self.session_approved_hosts.lock().await.insert(key.clone());
+                        PendingApprovalDecision::AllowForSession
+                    } else {
                         if let Some(owner_call) = owner_call.as_ref() {
                             self.record_call_outcome(
                                 &owner_call.registration_id,
-                                policy_denial_message,
+                                policy_denial_message.clone(),
                             );
                         }
-                    }
-                    NetworkPolicyRuleAction::Deny => {
-                        if let Some(owner_call) = owner_call.as_ref() {
-                            self.record_call_outcome(
-                                &owner_call.registration_id,
-                                "rejected by user".to_string(),
-                            );
-                        }
-                        self.session_approved_hosts.lock().await.remove(&key);
-                        self.session_denied_hosts.lock().await.insert(key);
+                        PendingApprovalDecision::Deny
                     }
                 }
-                (resolved, telemetry_decision)
-            }
+                NetworkPolicyRuleAction::Deny => {
+                    match session
+                        .persist_network_policy_amendment(
+                            &network_policy_amendment,
+                            &network_approval_context,
+                            || {
+                                pending_owner.set_decision_on_drop(PendingApprovalDecision::Deny);
+                            },
+                        )
+                        .await
+                    {
+                        Ok(()) => {
+                            network_policy_amendment_applied = true;
+                            session
+                                .record_network_policy_amendment_message(
+                                    &turn_context.sub_id,
+                                    &network_policy_amendment,
+                                )
+                                .await;
+                        }
+                        Err(err) => {
+                            let message =
+                                format!("Failed to apply network policy amendment: {err}");
+                            warn!("{message}");
+                            session
+                                .send_event_raw(Event {
+                                    id: turn_context.sub_id.clone(),
+                                    msg: EventMsg::Warning(WarningEvent { message }),
+                                })
+                                .await;
+                        }
+                    }
+                    if let Some(owner_call) = owner_call.as_ref() {
+                        self.record_call_outcome(
+                            &owner_call.registration_id,
+                            "rejected by user".to_string(),
+                        );
+                    }
+                    {
+                        let mut approved_hosts = self.session_approved_hosts.lock().await;
+                        approved_hosts.remove(&key);
+                    }
+                    self.session_denied_hosts.lock().await.insert(key.clone());
+                    PendingApprovalDecision::Deny
+                }
+            },
             ReviewDecision::ApprovedMcpPolicyAmendment
             | ReviewDecision::Denied { .. }
             | ReviewDecision::TimedOut
@@ -1147,13 +1165,28 @@ impl NetworkApprovalService {
                         "Error while requesting approval".to_string(),
                     );
                 }
-                (
-                    PendingApprovalDecision::Deny,
-                    ReviewDecision::denied("network approval was not applied"),
-                )
+                PendingApprovalDecision::Deny
             }
         };
         pending_owner.set_decision_on_drop(resolved);
+
+        let decision_was_network_policy_amendment = matches!(
+            &telemetry_decision,
+            ReviewDecision::NetworkPolicyAmendment { .. }
+        );
+        if decision_was_network_policy_amendment && !network_policy_amendment_applied {
+            telemetry_decision = match resolved {
+                PendingApprovalDecision::AllowOnce => ReviewDecision::Approved,
+                PendingApprovalDecision::AllowForSession => ReviewDecision::ApprovedForSession,
+                PendingApprovalDecision::Deny => {
+                    ReviewDecision::denied("network approval was not applied")
+                }
+            };
+        } else if matches!(resolved, PendingApprovalDecision::Deny)
+            && !decision_was_network_policy_amendment
+        {
+            telemetry_decision = ReviewDecision::denied("network approval was not applied");
+        }
         turn_context.session_telemetry.tool_decision(
             &telemetry_tool_name,
             &telemetry_call_id,

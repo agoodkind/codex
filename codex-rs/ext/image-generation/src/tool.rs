@@ -51,7 +51,6 @@ use codex_tools::default_namespace_description;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_image::PromptImageMode;
 use codex_utils_image::load_for_prompt_bytes;
-use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 use schemars::JsonSchema;
 use schemars::r#gen::SchemaSettings;
@@ -109,7 +108,7 @@ impl ImageGenerationTool {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ImagegenArgs<P = LegacyAppPathString> {
+struct ImagegenArgs<P = AbsolutePathBuf> {
     prompt: String,
     /// Set this to create a simple looping GIF with 2–16 frames. Use {} for defaults.
     gif: Option<GifOptions>,
@@ -145,7 +144,7 @@ struct QualifiedImagePath {
     /// ID from <environment_context>. Required when more than one environment is attached.
     environment_id: Option<String>,
     /// Absolute path to the image on that environment.
-    path: LegacyAppPathString,
+    path: AbsolutePathBuf,
 }
 
 fn legacy_end_event(item: &ImageGenerationItem) -> EventMsg {
@@ -329,7 +328,8 @@ impl ImageGenerationTool {
             }
         };
         let result = data.b64_json;
-        // TODO(anp): Support workspace saves when the environment uses foreign paths.
+        // TODO(anp): Migrate image tool path arguments and saved-path events to PathUri so image
+        // operations can use the selected environment even when its paths are foreign to the host.
         let saved_path = save_image_generation_result(
             self.save_root.as_ref(),
             call.environments.first().filter(|env| env.is_default),
@@ -611,10 +611,10 @@ async fn request_for_call_args(
                     [only] => Some(only),
                     targets => targets.get(index),
                 };
-                let Some(environment) = environment else {
+                let Some(environment) = environment.filter(|env| env.cwd.to_abs_path().is_ok())
+                else {
                     return Err(FunctionCallError::RespondToModel(
-                        "referenced image paths are unavailable. Select a ready environment."
-                            .into(),
+                        "referenced image paths are unavailable. Select a ready environment with compatible paths.".into(),
                     ));
                 };
                 let input = load_input_image(path, environment).await?;
@@ -731,25 +731,26 @@ fn output_images(output: &FunctionCallOutputPayload) -> impl Iterator<Item = &Im
 }
 
 async fn load_input_image(
-    path: &LegacyAppPathString,
+    path: &AbsolutePathBuf,
     environment: &ToolEnvironment<'_>,
 ) -> Result<LoadedInputImage, FunctionCallError> {
-    let path_uri = environment.resolve_absolute_path(path)?;
+    let path_uri = PathUri::from_abs_path(path);
     let bytes = environment
         .fs()
         .read_file(&path_uri, Default::default())
         .await
-        .map_err(|_| {
+        .map_err(|error| {
             FunctionCallError::RespondToModel(format!(
-                "unable to read referenced image at `{path}`: check that the file exists and the selected environment has read access"
+                "unable to read referenced image at `{}`: {error}",
+                path.display()
             ))
         })?;
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
-    // The decoder uses this name for errors; the bytes came from the selected computer.
     let image = load_for_prompt_bytes(path.as_path(), bytes, PromptImageMode::Original).map_err(
         |error| {
             FunctionCallError::RespondToModel(format!(
-                "unable to process referenced image at `{path}`: {error}"
+                "unable to process referenced image at `{}`: {error}",
+                path.display()
             ))
         },
     )?;
@@ -758,7 +759,7 @@ async fn load_input_image(
             image_url: image.into_data_url(),
         },
         identity: ImageGenerationInputImage {
-            path: path_uri.into(),
+            path: path.clone().into(),
             sha256,
         },
     })
@@ -772,7 +773,6 @@ fn imagegen_tool_spec(gif_enabled: bool, per_environment_context: bool) -> ToolS
     let mut schema_value = serde_json::to_value(if per_environment_context {
         generator.into_root_schema_for::<ImagegenArgs<QualifiedImagePath>>()
     } else {
-        // Preserve the original model-facing path schema, not host-native parsing.
         generator.into_root_schema_for::<ImagegenArgs<AbsolutePathBuf>>()
     })
     .unwrap_or_else(|err| panic!("imagegen schema should serialize: {err}"));

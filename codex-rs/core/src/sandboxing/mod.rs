@@ -69,7 +69,6 @@ pub struct DirectSandboxCommand<'a> {
     pub cwd: &'a PathUri,
     pub env: &'a HashMap<String, String>,
     pub arg0: &'a Option<String>,
-    pub attachments: &'a [i32],
 }
 
 /// A local launch whose command has already been prepared for its selected sandbox.
@@ -108,7 +107,6 @@ impl PreparedLocalExecRequest {
             program,
             args,
             arg0: &launch.arg0,
-            attachments: launch.attached_fds.as_slice(),
             cwd: &launch.cwd,
             env: &launch.env,
         })
@@ -149,7 +147,6 @@ impl ExecRequest {
         Self {
             launch: SandboxExecRequest {
                 native_program: None,
-                attached_fds: Vec::new(),
                 command,
                 cwd,
                 env,
@@ -189,10 +186,6 @@ impl ExecRequest {
 
     pub(crate) fn env(&self) -> &HashMap<String, String> {
         &self.launch.env
-    }
-
-    pub(crate) fn attachments(&self) -> &[i32] {
-        self.launch.attached_fds.as_slice()
     }
 
     pub(crate) fn arg0(&self) -> &Option<String> {

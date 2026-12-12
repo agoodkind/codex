@@ -11,7 +11,6 @@ use codex_app_server_protocol::FuzzyFileSearchSessionCompletedNotification;
 use codex_app_server_protocol::FuzzyFileSearchSessionUpdatedNotification;
 use codex_app_server_protocol::ServerNotification;
 use codex_file_search as file_search;
-use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::outgoing_message::OutgoingMessageSender;
@@ -23,7 +22,6 @@ pub(crate) async fn run_fuzzy_file_search(
     query: String,
     roots: Vec<String>,
     cancellation_flag: Arc<AtomicBool>,
-    disconnect: &CancellationToken,
 ) -> Vec<FuzzyFileSearchResult> {
     if roots.is_empty() {
         return Vec::new();
@@ -40,7 +38,7 @@ pub(crate) async fn run_fuzzy_file_search(
     let threads = NonZero::new(threads.max(1)).expect("threads should be non-zero");
     let search_dirs: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
 
-    let result = run_search_worker(disconnect, cancellation_flag, move |flag| {
+    let mut files = match tokio::task::spawn_blocking(move || {
         file_search::run(
             query.as_str(),
             search_dirs,
@@ -50,13 +48,13 @@ pub(crate) async fn run_fuzzy_file_search(
                 index_unit: Some(file_search::IndexUnit::Grapheme),
                 ..Default::default()
             },
-            Some(flag),
+            Some(cancellation_flag),
         )
-        .map(|result| result.matches)
     })
-    .await;
-    let mut files = match result {
-        Ok(matches) => matches
+    .await
+    {
+        Ok(Ok(res)) => res
+            .matches
             .into_iter()
             .map(|m| {
                 let file_name = m.path.file_name().unwrap_or_default();
@@ -73,8 +71,12 @@ pub(crate) async fn run_fuzzy_file_search(
                 }
             })
             .collect::<Vec<_>>(),
-        Err(err) => {
+        Ok(Err(err)) => {
             warn!("fuzzy-file-search failed: {err}");
+            Vec::new()
+        }
+        Err(err) => {
+            warn!("fuzzy-file-search join failed: {err}");
             Vec::new()
         }
     };
@@ -86,34 +88,6 @@ pub(crate) async fn run_fuzzy_file_search(
     >(|f| f.score, |f| f.path.as_str()));
 
     files
-}
-
-async fn run_search_worker(
-    disconnect: &CancellationToken,
-    cancel: Arc<AtomicBool>,
-    search: impl FnOnce(Arc<AtomicBool>) -> anyhow::Result<Vec<file_search::FileMatch>> + Send + 'static,
-) -> anyhow::Result<Vec<file_search::FileMatch>> {
-    let worker = async {
-        let cancel = cancel.clone();
-        let disconnect = disconnect.clone();
-        tokio::task::spawn_blocking(move || {
-            // This task can leave the queue before the disconnect branch sets the flag.
-            if cancel.load(Ordering::Relaxed) || disconnect.is_cancelled() {
-                return Ok(Vec::new());
-            }
-            search(cancel)
-        })
-        .await?
-    };
-    tokio::select! {
-        biased;
-        () = disconnect.cancelled() => {
-            // Dropping the join handle alone leaves the blocking walk running.
-            cancel.store(true, Ordering::Relaxed);
-            Ok(Vec::new())
-        }
-        result = worker => result,
-    }
 }
 
 pub(crate) struct FuzzyFileSearchSession {
@@ -280,7 +254,3 @@ fn collect_files(snapshot: &file_search::FileSearchSnapshot) -> Vec<FuzzyFileSea
     >(|f| f.score, |f| f.path.as_str()));
     files
 }
-
-#[cfg(test)]
-#[path = "fuzzy_file_search_tests.rs"]
-mod tests;

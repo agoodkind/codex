@@ -99,11 +99,6 @@ impl AbsolutePathBuf {
         Self::resolve_path_against_base(path, &self.0)
     }
 
-    /// Reattach a filesystem suffix without interpreting a literal `~` as a home directory.
-    pub fn join_literal(&self, suffix: &Path) -> Self {
-        Self(absolutize::absolutize_from(suffix, &self.0))
-    }
-
     pub fn canonicalize(&self) -> std::io::Result<Self> {
         dunce::canonicalize(&self.0).map(Self)
     }

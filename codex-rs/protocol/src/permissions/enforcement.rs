@@ -34,32 +34,17 @@ impl FileSystemPolicyProjection {
     }
 }
 
-/// Compatibility queries keep configured roots. Enforcement also considers the
-/// process scratch grants supplied by Seatbelt.
+/// Compatibility queries keep configured roots separate from launch restrictions.
 #[derive(Clone, Copy)]
-pub(super) enum RootResolution<'a> {
+pub(super) enum RootResolution {
     Compatibility(FileSystemPolicyProjection),
-    Policy {
-        projection: FileSystemPolicyProjection,
-        scratch: &'a [AbsolutePathBuf],
-    },
-    PrepareLinuxMounts {
-        implicit_tmpdir_root: Option<&'a Path>,
-    },
+    Policy(FileSystemPolicyProjection),
 }
 
-impl<'a> RootResolution<'a> {
+impl RootResolution {
     pub(super) fn projection(self) -> FileSystemPolicyProjection {
         match self {
-            Self::Compatibility(p) | Self::Policy { projection: p, .. } => p,
-            Self::PrepareLinuxMounts { .. } => FileSystemPolicyProjection::LinuxMounts,
-        }
-    }
-
-    pub(super) fn scratch(self) -> &'a [AbsolutePathBuf] {
-        match self {
-            Self::Policy { scratch, .. } => scratch,
-            Self::Compatibility(_) | Self::PrepareLinuxMounts { .. } => &[],
+            Self::Compatibility(p) | Self::Policy(p) => p,
         }
     }
 }
@@ -82,7 +67,6 @@ pub struct ResolvedFileSystemPermissions {
 
 impl FileSystemSandboxPolicy {
     /// Resolve the roots for one enforcement operation after binding executor-owned paths.
-    /// Returns an error if a protected metadata target cannot be resolved safely.
     pub fn resolve_for_enforcement(
         &self,
         cwd: &Path,
@@ -97,67 +81,20 @@ impl FileSystemSandboxPolicy {
         if projection == FileSystemPolicyProjection::PreSandboxExecutable
             && self.entries.iter().any(optional_read)
         {
-            // Resume may have replaced a whole writable grant with an optional Read.
-            // Treat it as writable only for host helper selection, never for launch.
-            for entry in &mut policy.to_mut().entries {
-                if optional_read(entry) {
-                    entry.access = FileSystemAccessMode::Write;
-                }
-            }
+            policy
+                .to_mut()
+                .entries
+                .retain(|entry| !optional_read(entry));
         }
-        policy.resolve_roots(
-            cwd,
-            RootResolution::Policy {
-                projection,
-                scratch: &[],
-            },
-        )
-    }
-
-    /// Resolve Linux mounts with the literal path that was granted only by the launch's `:tmpdir` rules.
-    pub fn resolve_for_linux_mounts(
-        &self,
-        cwd: &Path,
-        implicit_tmpdir_root: Option<&Path>,
-    ) -> io::Result<ResolvedFileSystemPermissions> {
-        self.resolve_roots(
-            cwd,
-            RootResolution::PrepareLinuxMounts {
-                implicit_tmpdir_root,
-            },
-        )
-    }
-
-    /// Include process scratch defaults in the same projection as project grants.
-    #[cfg(target_os = "macos")]
-    pub fn resolve_for_seatbelt(
-        &self,
-        cwd: &Path,
-        scratch: &[AbsolutePathBuf],
-    ) -> io::Result<ResolvedFileSystemPermissions> {
-        self.resolve_roots(
-            cwd,
-            RootResolution::Policy {
-                projection: FileSystemPolicyProjection::PreserveMutableRoots,
-                scratch,
-            },
-        )
+        policy.resolve_roots(cwd, RootResolution::Policy(projection))
     }
 
     fn resolve_roots(
         &self,
         cwd: &Path,
-        resolution: RootResolution<'_>,
+        resolution: RootResolution,
     ) -> io::Result<ResolvedFileSystemPermissions> {
         let projection = resolution.projection();
-        let implicit_tmpdir_root = if let RootResolution::PrepareLinuxMounts {
-            implicit_tmpdir_root,
-        } = resolution
-        {
-            implicit_tmpdir_root
-        } else {
-            None
-        };
         let mut resolved = ResolvedFileSystemPermissions {
             has_full_disk_read_access: self.has_full_disk_read_access(),
             has_full_disk_write_access: self.has_full_disk_write_access(),
@@ -171,8 +108,8 @@ impl FileSystemSandboxPolicy {
         if resolved.has_full_disk_read_access && resolved.has_full_disk_write_access {
             return Ok(resolved);
         }
-        let entries = self.resolved_entries_with_bound_tmpdir(cwd, implicit_tmpdir_root);
-        if entries.is_empty() && resolution.scratch().is_empty() {
+        let entries = self.resolved_entries_with_cwd(cwd);
+        if entries.is_empty() {
             return Ok(resolved);
         }
 
@@ -185,8 +122,7 @@ impl FileSystemSandboxPolicy {
                 resolved.readable_roots = Self::readable_roots(&entries, matching);
             }
             if !resolved.has_full_disk_write_access
-                && (!resolution.scratch().is_empty()
-                    || entries.iter().any(|entry| entry.access.can_write()))
+                && entries.iter().any(|entry| entry.access.can_write())
             {
                 resolved.writable_roots =
                     self.writable_roots(cwd, &entries, matching, resolution)?;

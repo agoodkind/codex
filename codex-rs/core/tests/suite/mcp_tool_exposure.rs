@@ -1723,18 +1723,15 @@ async fn code_mode_refreshes_direct_tool_routing_between_turns(
                 "calendar declaration on turn {index}",
             );
             if index > 0 && !expect_direct {
-                let deferred = format!(
-                    "- {SEARCH_CALENDAR_NAMESPACE}.{SEARCH_CALENDAR_CREATE_TOOL} → mcp__codex_apps__calendar_create_event"
-                );
+                let removed = format!("- {SEARCH_CALENDAR_NAMESPACE}");
                 assert!(
                     appended.iter().any(|item| {
                         item["role"] == "developer"
-                            && item["content"][0]["text"].as_str().is_some_and(|text| {
-                                text.contains("now deferred")
-                                    && text.lines().any(|line| line == deferred)
-                            })
+                            && item["content"][0]["text"]
+                                .as_str()
+                                .is_some_and(|text| text.lines().any(|line| line == removed))
                     }),
-                    "missing calendar deferral on turn {index}"
+                    "missing calendar removal on turn {index}"
                 );
             }
             previous_input.clone_from(input);

@@ -1,4 +1,4 @@
-//! Builds native requests for recorded and live review. Only live review gates dispatch.
+//! Reviews opted-in function calls synchronously before dispatch, preserving their native wire data.
 
 use crate::function_tool::FunctionCallError;
 use crate::guardian::GuardianApprovalRequest;
@@ -14,9 +14,7 @@ use codex_analytics::GuardianApprovalRequestSource;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::ReviewDecision;
 
-pub(crate) fn prepare_native_review_request(
-    invocation: &ToolInvocation,
-) -> Result<GuardianApprovalRequest, FunctionCallError> {
+pub(crate) async fn review(invocation: &ToolInvocation) -> Result<(), FunctionCallError> {
     let ToolPayload::Function { arguments } = &invocation.payload else {
         return Err(FunctionCallError::RespondToModel(
             "Native review requires a function call".to_owned(),
@@ -52,14 +50,6 @@ pub(crate) fn prepare_native_review_request(
         reviewed_arguments.clone_from(arguments);
         *encrypted_content = None;
     }
-    Ok(GuardianApprovalRequest::NativeToolCall {
-        id: invocation.call_id.to_string(),
-        call: Box::new(item),
-    })
-}
-
-pub(crate) async fn review(invocation: &ToolInvocation) -> Result<(), FunctionCallError> {
-    let request = prepare_native_review_request(invocation)?;
     let context = GuardianReviewContext::from(&invocation.step_context);
     // Native tool review has no user-approval fallback. An unsuccessful required review must stop dispatch.
     let require_guardian = codex_guardian_reviewer::routes_approval_policy_to_guardian(
@@ -70,7 +60,10 @@ pub(crate) async fn review(invocation: &ToolInvocation) -> Result<(), FunctionCa
         invocation.session.clone(),
         context,
         new_guardian_review_id(),
-        request,
+        GuardianApprovalRequest::NativeToolCall {
+            id: invocation.call_id.to_string(),
+            call: Box::new(item),
+        },
         ApprovalRequestReasons::default(),
         GuardianReviewOptions {
             require_guardian,

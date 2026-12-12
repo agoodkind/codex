@@ -198,8 +198,7 @@ mod tests {
             "background": "opaque",
             "data": [{"b64_json": "REDACT"}],
             "output_format": "png",
-            // The server can report quality levels the client cannot request.
-            "quality": "future-quality",
+            "quality": "medium",
             "size": "1024x1536",
             "usage": {
                 "input_tokens": 1474,
@@ -227,6 +226,7 @@ mod tests {
                 generation_id: None,
                 image_metadata: Default::default(),
             }],
+            quality: Some(ImageQuality::Medium),
             size: Some("1024x1536".to_string()),
         }
     }

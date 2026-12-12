@@ -1,7 +1,5 @@
-use codex_utils_plugins::PluginIndex;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
@@ -103,7 +101,6 @@ pub fn prompt_safe_plugin_description(description: Option<&str>) -> Option<Strin
 pub struct PluginLoadOutcome<M> {
     plugins: Vec<LoadedPlugin<M>>,
     capability_summaries: Vec<PluginCapabilitySummary>,
-    pub skill_catalog: Arc<PluginIndex>,
 }
 
 impl<M: Clone> Default for PluginLoadOutcome<M> {
@@ -121,7 +118,6 @@ impl<M: Clone> PluginLoadOutcome<M> {
         Self {
             plugins,
             capability_summaries,
-            skill_catalog: Arc::default(),
         }
     }
 
@@ -135,20 +131,7 @@ impl<M: Clone> PluginLoadOutcome<M> {
                 plugin.enabled = false;
             }
         }
-        let mut outcome = Self::from_plugins(self.plugins);
-        outcome.skill_catalog = self.skill_catalog;
-        if !outcome.skill_catalog.plugins.is_empty() {
-            Arc::make_mut(&mut outcome.skill_catalog)
-                .plugins
-                .retain(|id, plugin| {
-                    !disabled_plugin_ids.contains(id)
-                        && !plugin
-                            .remote_id
-                            .as_ref()
-                            .is_some_and(|remote| disabled_plugin_ids.contains(remote))
-                });
-        }
-        outcome
+        Self::from_plugins(self.plugins)
     }
 
     pub fn effective_plugin_skill_roots(&self) -> Vec<PluginSkillRoot> {

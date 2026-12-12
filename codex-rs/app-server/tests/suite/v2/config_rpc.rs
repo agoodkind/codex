@@ -289,7 +289,6 @@ matcher = "config-read-fixture"
 [[hooks.PreToolUse.hooks]]
 type = "command"
 command = "echo managed"
-includeWorkspaceRoots = true
 additionalContextLimit = 4096
 onFailure = "block"
 
@@ -300,7 +299,6 @@ tool = "scan"
 input = { path = "${tool_input.file_path}", metadata = { enabled = true, retries = 2 } }
 timeout = 30
 statusMessage = "Scanning file"
-includeWorkspaceRoots = true
 additionalContextLimit = 8000
 onFailure = "continue"
 "#,
@@ -335,7 +333,6 @@ onFailure = "continue"
                 r#async: false,
                 status_message: None,
                 on_failure: Some(codex_app_server_protocol::ConfiguredHookFailurePolicy::Block),
-                include_workspace_roots: true,
                 additional_context_limit: Some(4_096),
             },
             ConfiguredHookHandler::McpTool {
@@ -348,7 +345,6 @@ onFailure = "continue"
                 timeout_sec: Some(30),
                 status_message: Some("Scanning file".to_string()),
                 on_failure: Some(codex_app_server_protocol::ConfiguredHookFailurePolicy::Continue),
-                include_workspace_roots: true,
                 additional_context_limit: Some(8_000),
             },
         ]

@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 
+use codex_protocol::protocol::SkillScope;
+
 use super::AvailableSkillsRender;
 use super::CatalogLines;
 use super::SkillCatalogRenderPolicy;
@@ -45,13 +47,9 @@ impl<'a> PreparedSkillCatalog<'a> {
             .filter(|entry| entry.is_model_visible())
             .collect::<Vec<_>>();
         policy.order_entries(&mut entries);
-        let alias_plan = if policy.pathless_host_skills {
-            None
-        } else {
-            alias_plan
-                .map(Cow::Borrowed)
-                .or_else(|| build_alias_plan(&entries).map(Cow::Owned))
-        };
+        let alias_plan = alias_plan
+            .map(Cow::Borrowed)
+            .or_else(|| build_alias_plan(&entries).map(Cow::Owned));
         Self {
             entries,
             alias_plan,
@@ -73,21 +71,6 @@ impl<'a> PreparedSkillCatalog<'a> {
 
         self.entries
             .retain(|entry| !cloud_names.contains(entry.name.as_str()));
-    }
-
-    // The budget decides whether the original prompt used full paths, aliases, or
-    // compact aliases. Keep that wording while budgeting the name-only rows separately.
-    pub(super) fn with_host_paths(&self) -> Option<Self> {
-        if !self.policy.pathless_host_skills {
-            return None;
-        }
-        Some(Self {
-            alias_plan: Some(Cow::Owned(build_alias_plan(&self.entries)?)),
-            entries: self.entries.clone(),
-            policy: self
-                .policy
-                .with_pathless_host_skills(/*pathless_host_skills*/ false),
-        })
     }
 
     pub(super) fn unaliased(&self) -> CatalogLines<'a> {
@@ -141,7 +124,15 @@ impl<'a> PreparedSkillCatalog<'a> {
                     .and_then(|plan| plan.root_for_locator(locator))
                     .cloned();
                 let shown = shown.as_ref().is_none_or(|ids| ids.contains(&id));
-                let environment = entry.filesystem_environment(repository_environment);
+                let environment = match &entry.authority.kind {
+                    SkillSourceKind::Executor => entry.main_prompt.environment_id(),
+                    SkillSourceKind::Host if entry.prompt_scope() == Some(SkillScope::Repo) => {
+                        repository_environment
+                    }
+                    SkillSourceKind::Host | SkillSourceKind::Cloud | SkillSourceKind::Custom(_) => {
+                        None
+                    }
+                };
                 let granted = environment.is_some_and(|id| {
                     grants.is_some_and(|grants| grants.environment_ids.contains(id))
                 });
@@ -154,10 +145,6 @@ impl<'a> PreparedSkillCatalog<'a> {
                             grant: granted.then_some(GrantStatus::Active),
                         },
                         line: line.render_full(),
-                        host_path_line: (shown
-                            && entry.authority.kind == SkillSourceKind::Host
-                            && !self.policy.pathless_host_skills)
-                            .then(|| line.render_minimum()),
                         root,
                     },
                 )
@@ -180,7 +167,7 @@ impl<'a> PreparedSkillCatalog<'a> {
             self.policy.prompt(SkillPromptKind::Unaliased),
             self.policy,
         );
-        let mut selected = if let Some(aliased) = build_aliased_catalog(
+        let selected = if let Some(aliased) = build_aliased_catalog(
             self.aliased(),
             self.policy,
             budget,
@@ -195,12 +182,6 @@ impl<'a> PreparedSkillCatalog<'a> {
         } else {
             absolute
         };
-
-        if let Some(paths) = self.with_host_paths()
-            && let Some(baseline) = paths.render(budget, include_skills_usage_instructions)
-        {
-            selected.prompt.kind = baseline.prompt.kind;
-        }
 
         Some(AvailableSkillsRender {
             prompt: selected.prompt,

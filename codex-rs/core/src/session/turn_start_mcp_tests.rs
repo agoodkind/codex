@@ -66,7 +66,6 @@ async fn step_discovery_reconciles_mcp_skips_prewarm_and_releases_lock_on_cancel
     session
         .mcp_runtime_for_step(
             &prewarm,
-            &prewarm.model_info().slug,
             &[],
             /*captured_executor_discovery_v2*/ None,
             &[],
@@ -108,7 +107,6 @@ async fn step_discovery_reconciles_mcp_skips_prewarm_and_releases_lock_on_cancel
     session
         .mcp_runtime_for_step(
             &prewarm,
-            &prewarm.model_info().slug,
             &[],
             /*captured_executor_discovery_v2*/ None,
             &[],

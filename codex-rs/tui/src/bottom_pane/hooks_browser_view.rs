@@ -74,7 +74,7 @@ impl HooksBrowserView {
                 errors,
             },
             app_event_tx,
-            crate::keymap::RuntimeKeymap::default_list(),
+            crate::keymap::RuntimeKeymap::defaults().list,
         )
     }
 

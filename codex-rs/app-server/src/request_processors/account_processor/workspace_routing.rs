@@ -7,7 +7,6 @@ use super::*;
 use codex_app_server_protocol::AccountRoutingOverride;
 use codex_app_server_protocol::AccountUpdateReason;
 use codex_backend_client::AccountEntry;
-use codex_cloud_config::configured_discovery_url;
 use codex_config::ConfigLoadError;
 use codex_http_client::NetworkPolicyDenied;
 use codex_login::RefreshTokenError;
@@ -29,7 +28,6 @@ use url::Url;
 pub(super) struct WorkspaceRoutingKey {
     auth_generation: u64,
     chatgpt_account_id: String,
-    discovery_override: Option<String>,
     effective_chatgpt_base_url: String,
     required_chatgpt_base_url: Option<String>,
 }
@@ -390,8 +388,6 @@ impl AccountRequestProcessor {
                 let key = WorkspaceRoutingKey {
                     auth_generation: auth_state.generation,
                     chatgpt_account_id: account_id.clone(),
-                    discovery_override: configured_discovery_url(&config.config_layer_stack)
-                        .map(str::to_owned),
                     effective_chatgpt_base_url: config.chatgpt_base_url.clone(),
                     required_chatgpt_base_url: required_chatgpt_base_url.clone(),
                 };
@@ -437,10 +433,7 @@ impl AccountRequestProcessor {
                     let mut discovery_generation = auth_state.generation;
                     let response = loop {
                         let client = BackendClient::from_auth_with_runtime(
-                            codex_cloud_config::account_check_base_url(
-                                &config.config_layer_stack,
-                                discovery_auth.is_fedramp_account(),
-                            ),
+                            &config.chatgpt_base_url,
                             &discovery_auth,
                             config.http_client_factory(),
                             runtime.as_ref(),
@@ -509,8 +502,6 @@ impl AccountRequestProcessor {
                         ))
                     })?;
                     if latest_config.chatgpt_base_url != config.chatgpt_base_url
-                        || configured_discovery_url(&latest_config.config_layer_stack)
-                            != key.discovery_override.as_deref()
                         || latest_config.model_provider != config.model_provider
                         || latest_config
                             .config_layer_stack

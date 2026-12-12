@@ -18,7 +18,7 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
     let (server, _, proxy) =
         session_lifecycle_requests::start_recording_remote_app_server(&app.config).await?;
     let owner = server.backend_id();
-    let displayed = app.selected_backend_id();
+    let displayed = BackendId::new();
     let collision = ThreadId::new();
     assert!(app.backend_registry.observe(displayed, collision));
     let collision_row = overview_thread(
@@ -56,6 +56,8 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
             };
             app.handle_polled_backend_event(
                 &server,
+                displayed,
+                &mut HashMap::new(),
                 AppServerSessionEvent {
                     backend_id: owner,
                     event: AppServerEvent::ServerNotification(Box::new(notification)),
@@ -91,6 +93,8 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
             )?);
             app.handle_polled_backend_event(
                 &server,
+                displayed,
+                &mut HashMap::new(),
                 AppServerSessionEvent {
                     backend_id: owner,
                     event: AppServerEvent::ServerNotification(Box::new(notification)),
@@ -121,6 +125,8 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
         app.threads.thread_event_channels.insert(target, channel);
         app.handle_polled_backend_event(
             &server,
+            displayed,
+            &mut HashMap::new(),
             AppServerSessionEvent {
                 backend_id: owner,
                 event: AppServerEvent::ServerNotification(Box::new(
@@ -175,7 +181,7 @@ async fn foreign_backend_events_leave_thread_cache_and_connection_untouched() ->
     let (mut server, requests, proxy) =
         session_lifecycle_requests::start_recording_remote_app_server(&app.config).await?;
     let id = ThreadId::new();
-    app.bind_task_root(id);
+    app.primary_thread_id = Some(id);
     set_test_initial_prompt(&mut app, String::new());
     app.configure_test_thread(id);
     app.chat_widget
@@ -212,7 +218,6 @@ async fn foreign_backend_events_leave_thread_cache_and_connection_untouched() ->
         .await;
     }
     let owner = server.backend_id();
-    app.bind_test_backend(foreign);
     for event in [
         AppServerEvent::Lagged { skipped: 1 },
         AppServerEvent::Disconnected {
@@ -247,6 +252,8 @@ async fn foreign_backend_events_leave_thread_cache_and_connection_untouched() ->
         }
         app.handle_polled_backend_event(
             &server,
+            foreign,
+            &mut HashMap::new(),
             AppServerSessionEvent {
                 backend_id: server.backend_id(),
                 event,

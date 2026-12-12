@@ -94,7 +94,6 @@ fn state() -> SkillsThreadState {
     SkillsThreadState::new(
         SkillsExtensionConfig {
             include_instructions: true,
-            catalog_layout: Default::default(),
             catalog_deltas_enabled: false,
             omit_descriptions: false,
             max_context_tokens: None,
@@ -117,7 +116,6 @@ fn query(client: Option<Arc<McpResourceClient>>) -> SkillListQuery<'static> {
         turn_id: Some("turn".into()),
         executor_roots: Vec::new(),
         host_snapshot: None,
-        include_plugin_descriptions: false,
         include_host_skills: false,
         include_bundled_skills: false,
         include_cloud_skills: true,

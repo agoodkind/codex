@@ -22,12 +22,6 @@ use std::time::Duration;
 
 use tokio::process::Child;
 
-#[cfg(target_os = "linux")]
-#[path = "linux_process_group.rs"]
-mod linux;
-#[cfg(target_os = "linux")]
-pub use linux::try_terminate_process_group_via_pidfd;
-
 pub const CANCELLATION_TERMINATION_GRACE_PERIOD: Duration = Duration::from_millis(50);
 
 #[cfg(target_os = "linux")]
@@ -301,8 +295,9 @@ pub fn kill_process_group(_process_group_id: u32) -> io::Result<()> {
 /// After that, allow the caller to proceed. An unreaped zombie or a recycled group ID
 /// can remain visible after the original processes have released their resources.
 #[cfg(unix)]
-pub fn wait_for_process_group_exit(process_group_id: u32, grace: Duration) {
-    wait_for_exit(grace, || {
+pub fn wait_for_process_group_exit(process_group_id: u32, grace: std::time::Duration) {
+    let deadline = std::time::Instant::now() + grace;
+    loop {
         #[cfg(target_os = "macos")]
         let exists = signal_process_group_with_member_fallback(
             process_group_id,
@@ -312,21 +307,15 @@ pub fn wait_for_process_group_exit(process_group_id: u32, grace: Duration) {
         );
         #[cfg(not(target_os = "macos"))]
         let exists = signal_process_group_id(process_group_id as libc::pid_t, /*signal*/ 0);
-        matches!(exists, Ok(false))
-    });
-}
-
-#[cfg(unix)]
-fn wait_for_exit(grace: Duration, mut exited: impl FnMut() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + grace;
-    while !exited() {
+        if matches!(exists, Ok(false)) {
+            break;
+        }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
-            return false;
+            break;
         }
-        std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        std::thread::sleep(remaining.min(std::time::Duration::from_millis(10)));
     }
-    true
 }
 
 #[cfg(unix)]

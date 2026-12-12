@@ -1,5 +1,4 @@
 use super::ThreadEvictionOutcome;
-use super::ThreadEvictionPolicy;
 use super::V2ResidencySlot;
 use crate::StartThreadOptions;
 use crate::ThreadManager;
@@ -107,11 +106,7 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
             .expect("dispatch the accepted prefix");
         assert_eq!(
             state
-                .try_evict_v2_thread(
-                    Arc::clone(&first.thread),
-                    &membership,
-                    ThreadEvictionPolicy::Standard
-                )
+                .try_evict_v2_thread(Arc::clone(&first.thread), &membership)
                 .await
                 .unwrap(),
             ThreadEvictionOutcome::Busy,
@@ -122,24 +117,6 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
         .update_thread_settings(ThreadSettingsOverrides::default())
         .await
         .expect("dispatch queued notice before eviction");
-
-    // Passive progress observers must not cause the session to discard a running
-    // hook. Explicit capacity pressure below still uses the standard eviction policy.
-    first
-        .thread
-        .session
-        .hooks()
-        .schedule_async_task(std::future::pending());
-    assert_eq!(
-        manager
-            .try_evict_v2_thread_with_policy(
-                Arc::clone(&first.thread),
-                ThreadEvictionPolicy::PreserveSessionState,
-            )
-            .await
-            .unwrap(),
-        ThreadEvictionOutcome::Busy,
-    );
 
     let second_slot = control
         .reserve_v2_residency_slot(&state, &config, &membership, ThreadId::new())

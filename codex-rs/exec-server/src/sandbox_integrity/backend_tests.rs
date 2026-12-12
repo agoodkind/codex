@@ -56,7 +56,6 @@ pub(super) fn sandbox_request(
 ) -> SandboxExecRequest {
     SandboxExecRequest {
         native_program: None,
-        attached_fds: Vec::new(),
         sandbox_override: SandboxOverride::NoOverride,
         command: vec![cwd.join("not-executed").to_string_lossy().into_owned()],
         cwd: PathUri::from_abs_path(cwd),

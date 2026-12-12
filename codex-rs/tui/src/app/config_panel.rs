@@ -1,62 +1,15 @@
 //! Persists config-panel preferences, applies live-safe values, and handles notification previews.
 
 use super::*;
-use crate::app_server_session::launch_value;
 use crate::config_panel::ConfigPreference;
 use crate::config_panel::ConfigToggle;
 use crate::config_update::format_config_error;
-use crate::legacy_core::config::ConfigTomlLoadResult;
 use crate::legacy_core::config::load_config_toml_with_layer_stack;
 use crate::local_settings::LocalSettings;
 use codex_app_server_protocol::RequestId;
-use codex_config::ConfigLayerStack;
 use serde::de::IgnoredAny;
 
 impl App {
-    pub(super) async fn load_local_config(
-        &self,
-        cwd: Option<&AbsolutePathBuf>,
-    ) -> std::io::Result<ConfigTomlLoadResult> {
-        crate::boxed_future!(load_config_toml_with_layer_stack(
-            &self.local_settings.codex_home,
-            cwd,
-            self.cli_kv_overrides.clone(),
-            codex_config::ConfigLoadOptions {
-                loader_overrides: self.loader_overrides.clone(),
-                cloud_config_bundle: self.cloud_config_bundle.clone(),
-                ..Default::default()
-            },
-        ))
-        .await
-    }
-
-    pub(super) async fn load_local_settings(&self) -> Result<(LocalSettings, bool)> {
-        // TUI preferences are local, so remote sessions reload them from the launch directory.
-        let active_cwd = &self.chat_widget.config_ref().cwd;
-        let cwd = if crate::uses_remote_workspace_or_environment(
-            &self.app_server_target,
-            &self.environment_manager,
-        ) {
-            &AbsolutePathBuf::relative_to_current_dir(&self.launch_cwd)?
-        } else {
-            active_cwd
-        };
-        let bootstrap = self
-            .load_local_config(Some(cwd))
-            .await
-            .wrap_err_with(|| format!("Failed to rebuild config for cwd {}", cwd.display()))?;
-        let settings =
-            LocalSettings::from_bootstrap(&bootstrap, self.local_settings.codex_home.clone())?;
-        // A different launch directory must not lift the active chat's opt-out.
-        let show_raw_agent_reasoning = bootstrap
-            .config_toml
-            .show_raw_agent_reasoning
-            .or(self.harness_overrides.show_raw_agent_reasoning)
-            .unwrap_or(false)
-            && (cwd == active_cwd || self.config.show_raw_agent_reasoning);
-        Ok((settings, show_raw_agent_reasoning))
-    }
-
     pub(super) async fn update_reasoning_summary(
         &mut self,
         server: &AppServerSession,
@@ -98,42 +51,37 @@ impl App {
                         "Update the connected app server to change reasoning summaries"
                     )
                 })?;
-            let server_summary = effective.config.model_reasoning_summary;
-            let (summary, fallback) = if matches!(
+            let mut summary = effective.config.model_reasoning_summary;
+            if matches!(
                 &self.app_server_target,
                 crate::AppServerTarget::Remote { .. } | crate::AppServerTarget::LocalDaemon { .. }
             ) {
-                // /new falls back to cached launch layers if execution settings fail to load.
-                let projected = |layers: &ConfigLayerStack| {
-                    launch_value(layers, "model_reasoning_summary")
-                        .and_then(|value| value.clone().try_into().ok())
-                        .or(server_summary)
-                };
-                let fallback = projected(&self.config.config_layer_stack);
-                let summary = self
-                    .load_local_config(Some(&self.chat_widget.config_ref().cwd))
+                let config = self
+                    .rebuild_config_for_cwd(self.chat_widget.config_ref().cwd.to_path_buf())
                     .await
-                    .map_or(fallback, |local| projected(&local.config_layer_stack));
-                (summary, fallback)
-            } else {
-                (server_summary, server_summary)
-            };
-            Ok::<_, color_eyre::Report>((summary, fallback))
+                    .unwrap_or_else(|_| self.config.clone());
+                if super::new_session::has_launch_setting(
+                    &config,
+                    &self.cli_kv_overrides,
+                    "model_reasoning_summary",
+                ) {
+                    summary = config.model_reasoning_summary;
+                }
+            }
+            Ok::<_, color_eyre::Report>(summary)
         })
         .await
         .map_err(|_| color_eyre::eyre::eyre!("server timed out"))
         .and_then(std::convert::identity);
         match result {
-            Ok((effective, fallback)) => {
+            Ok(effective) => {
                 self.chat_widget.config_panel_reasoning_summary =
                     Some((server.backend_id(), effective));
                 let notice = requested.map(|summary| {
-                    if effective != Some(summary) {
-                        "Saved · overridden by config or launch setting".into()
-                    } else if effective != fallback {
-                        "Saved · new chats may use cached settings if reload fails".into()
-                    } else {
+                    if effective == Some(summary) {
                         "Saved · applies to new chats".into()
+                    } else {
+                        "Saved · overridden by config or launch setting".into()
                     }
                 });
                 self.chat_widget.refresh_config_panel(notice);
@@ -173,8 +121,35 @@ impl App {
             return;
         }
 
-        let resolved = match self.load_local_settings().await {
-            Ok((settings, _)) => settings,
+        // TUI preferences are local, so remote sessions reload them from the launch directory.
+        let config_cwd = if crate::uses_remote_workspace_or_environment(
+            &self.app_server_target,
+            &self.environment_manager,
+        ) {
+            self.launch_cwd.clone()
+        } else {
+            self.chat_widget.config_ref().cwd.to_path_buf()
+        };
+        let resolved = match async {
+            let cwd = AbsolutePathBuf::relative_to_current_dir(&config_cwd)?;
+            let bootstrap = load_config_toml_with_layer_stack(
+                self.local_settings.codex_home.as_path(),
+                Some(&cwd),
+                self.cli_kv_overrides.clone(),
+                codex_config::ConfigLoadOptions {
+                    loader_overrides: self.loader_overrides.clone(),
+                    cloud_config_bundle: self.cloud_config_bundle.clone(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            LocalSettings::from_bootstrap(&bootstrap, self.local_settings.codex_home.clone())
+                .map_err(std::io::Error::other)
+        }
+        .await
+        .wrap_err_with(|| format!("Failed to rebuild config for cwd {}", config_cwd.display()))
+        {
+            Ok(settings) => settings,
             Err(error) => {
                 self.chat_widget
                     .refresh_config_panel(

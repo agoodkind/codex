@@ -11,15 +11,11 @@ use super::*;
 const DESKTOP_THREAD_OPENED_MESSAGE: &str = "Opened this session in the Desktop app.";
 
 impl App {
-    pub(super) fn link_viewed_image(
-        &self,
-        cell: &mut dyn HistoryCell,
-        origin: crate::app_server_session::ThreadParamsMode,
-    ) {
+    pub(super) fn link_viewed_image(&self, cell: &mut dyn HistoryCell, target: &AppServerTarget) {
         if let Some(image) = cell
             .as_any_mut()
             .downcast_mut::<history_cell::ViewImageHistoryCell>()
-            && origin == crate::app_server_session::ThreadParamsMode::Embedded
+            && !target.uses_remote_workspace()
             && crate::projectless::has_only_local_environments(&self.environment_manager)
             && !crate::terminal_capabilities::is_ssh_session()
         {
@@ -32,7 +28,7 @@ impl App {
         tui: &mut tui::Tui,
         mut cell: Box<dyn HistoryCell>,
     ) {
-        self.link_viewed_image(cell.as_mut(), self.app_server_target.thread_params_mode());
+        self.link_viewed_image(cell.as_mut(), &self.app_server_target);
         self.update_history(tui, |view, output| view.insert_history_cell(output, cell));
     }
 }
@@ -57,7 +53,12 @@ impl ThreadView {
         {
             return;
         }
-        self.chat_widget.on_history_cell_inserted(cell.as_ref());
+        if !crate::empty_state_animation::is_startup_cell(cell.as_ref()) {
+            self.chat_widget
+                .empty_state_animation
+                .borrow_mut()
+                .dismiss();
+        }
         if let Some(warnings) = cell
             .as_any()
             .downcast_ref::<history_cell::StartupWarningsCell>()

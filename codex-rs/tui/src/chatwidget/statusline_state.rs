@@ -10,7 +10,6 @@ use super::status_surfaces::permissions_display;
 use crate::app_server_session::AppServerSession;
 use crate::bottom_pane::StatusLineItem;
 use crate::session_state::ConfirmedPermissions;
-use crate::ui_tree::UI_EXTENSIONS_VERSION;
 use crate::version::CODEX_CLI_VERSION;
 use codex_protocol::config_types::ApprovalsReviewer as ConfigReviewer;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
@@ -40,9 +39,6 @@ pub(crate) struct StatuslineState {
 )]
 struct StatuslineStateApp {
     cli_version: &'static str,
-    /// UI extensions protocol version supported by the rendering TUI. Defaults to 1 if omitted.
-    #[cfg_attr(test, ts(as = "Option<u32>", optional))]
-    ui_extensions_version: u32,
     display_mode: crate::history_cell::HistoryRenderMode,
 }
 
@@ -312,7 +308,6 @@ impl ChatWidget {
                 || tier_display_name.is_some());
         let app = StatuslineStateApp {
             cli_version: CODEX_CLI_VERSION,
-            ui_extensions_version: UI_EXTENSIONS_VERSION,
             display_mode: self.history_render_mode(),
         };
         let config = StatuslineStateConfig {

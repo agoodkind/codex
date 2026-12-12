@@ -14,14 +14,6 @@ use crate::config::CurrentTimeReminderConfig;
 
 pub type SleepFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
-/// Identifies the tool invocation waiting on the provider's clock.
-pub struct SleepRequest {
-    pub thread_id: ThreadId,
-    pub turn_id: String,
-    pub call_id: String,
-    pub duration: Duration,
-}
-
 /// Host integration boundary for reading and waiting on the current time.
 pub trait TimeProvider: Send + Sync {
     /// Reads the clock without yielding or calling back into the session.
@@ -30,7 +22,7 @@ pub trait TimeProvider: Send + Sync {
     /// Waits for the given duration on this provider's clock.
     ///
     /// Dropping the returned future cancels the wait.
-    fn sleep(&self, request: SleepRequest) -> SleepFuture<'_>;
+    fn sleep(&self, thread_id: ThreadId, duration: Duration) -> SleepFuture<'_>;
 }
 
 pub(crate) struct SystemTimeProvider;
@@ -40,9 +32,9 @@ impl TimeProvider for SystemTimeProvider {
         Ok(Utc::now())
     }
 
-    fn sleep(&self, request: SleepRequest) -> SleepFuture<'_> {
+    fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
         Box::pin(async move {
-            tokio::time::sleep(request.duration).await;
+            tokio::time::sleep(duration).await;
             Ok(())
         })
     }

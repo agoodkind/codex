@@ -57,6 +57,7 @@ async fn handshake_models_etag_is_delivered_once_per_connection(warmup: bool) {
                 harness.summary,
                 /*service_tier*/ None,
                 &metadata,
+                /*reuse_response*/ true,
             )
             .await
             .expect("warmup succeeds");

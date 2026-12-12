@@ -48,7 +48,6 @@ fn hooks_file_deserializes_existing_json_shape() {
                         r#async: false,
                         status_message: Some("checking".to_string()),
                         on_failure: None,
-                        include_workspace_roots: false,
                         additional_context_limit: Some(4096),
                     }],
                 }],
@@ -98,7 +97,6 @@ fn hooks_file_deserializes_mcp_tool_handler_with_json_inputs() {
             timeout_sec: Some(30),
             status_message: Some("Scanning file".to_string()),
             on_failure: None,
-            include_workspace_roots: false,
             additional_context_limit: None,
         }]
     );
@@ -187,7 +185,6 @@ additionalContextLimit = 4096
                     r#async: false,
                     status_message: Some("checking".to_string()),
                     on_failure: None,
-                    include_workspace_roots: false,
                     additional_context_limit: Some(4096),
                 }],
             }],
@@ -227,7 +224,6 @@ command = "python3 /tmp/pre.py"
                         r#async: false,
                         status_message: None,
                         on_failure: None,
-                        include_workspace_roots: false,
                         additional_context_limit: None,
                     }],
                 }],
@@ -277,7 +273,6 @@ onFailure = "block"
                         r#async: false,
                         status_message: None,
                         on_failure: Some(super::HookFailurePolicy::Block),
-                        include_workspace_roots: false,
                         additional_context_limit: None,
                     }],
                 }],
@@ -316,7 +311,6 @@ command_windows = "powershell -File C:\\enterprise\\hooks\\pre.ps1"
                     r#async: false,
                     status_message: None,
                     on_failure: None,
-                    include_workspace_roots: false,
                     additional_context_limit: None,
                 }],
             }],
@@ -354,7 +348,6 @@ commandWindows = "powershell -File C:\\enterprise\\hooks\\pre.ps1"
                     r#async: false,
                     status_message: None,
                     on_failure: None,
-                    include_workspace_roots: false,
                     additional_context_limit: None,
                 }],
             }],
@@ -372,7 +365,6 @@ fn hook_handler_omits_unset_optional_policies() {
         r#async: false,
         status_message: None,
         on_failure: None,
-        include_workspace_roots: false,
         additional_context_limit: None,
     };
 

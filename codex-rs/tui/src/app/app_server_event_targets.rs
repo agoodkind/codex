@@ -237,7 +237,7 @@ pub(super) fn server_notification_thread_target(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::ServerNotificationThreadTarget;
     use super::server_notification_thread_target;
     use crate::test_support::PathBufExt;
@@ -258,7 +258,7 @@ pub(super) mod tests {
     use codex_protocol::openai_models::ReasoningEffort;
     use pretty_assertions::assert_eq;
 
-    pub(in crate::app) fn test_thread_settings() -> ThreadSettings {
+    fn test_thread_settings() -> ThreadSettings {
         ThreadSettings {
             disabled_plugin_ids: Vec::new(),
             environments: None,

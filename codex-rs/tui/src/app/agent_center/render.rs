@@ -155,7 +155,7 @@ impl Renderable for AgentsOverviewView {
             let mut state = self.state();
             state.list_area = layout.list;
             state.help_area = layout.body;
-            state.help_top.filter(|_| self.starting_task.is_none())
+            state.help_top
         };
         let help = help_top.is_some();
         if let Some(top) = help_top {
@@ -164,7 +164,6 @@ impl Renderable for AgentsOverviewView {
         }
         let mut state = self.state();
         state.row_hits.clear();
-        state.rendered_threads.clear();
         let header_active = self.hint_focus.is_active() && !help;
         let filter_keys = if header_active && !state.editing_metadata() {
             self.center_filter_hint()
@@ -325,26 +324,16 @@ impl Renderable for AgentsOverviewView {
         } else {
             None
         };
-        // New tasks start idle. When the filter excludes them, keep the current
-        // selection and let the footer show progress until the live view takes over.
-        let starting_row = self
-            .starting_task
-            .as_ref()
-            .filter(|_| state.includes_status(AgentsOverviewGroup::Ready));
         drop(state);
-        let status_visible = !help
+        let opening_visible = !help
             && self.render_center_rows(
                 layout.list,
                 buf,
-                starting_row,
                 /*progress_in_footer*/ discovery.is_some(),
             );
-        let progress = self
-            .starting_task
-            .as_ref()
-            .map(|task| ("Starting task…", task.started_at))
-            .or_else(|| opening.map(|task| ("Opening task…", task.started_at)))
-            .filter(|_| can_show_progress && !status_visible)
+        let progress = opening
+            .filter(|_| can_show_progress && !opening_visible)
+            .map(|task| ("Opening task…", task.started_at))
             .or(discovery);
         if let Some((label, started_at)) = progress {
             let glyph = self.dock_loading_glyph(started_at);
@@ -378,7 +367,7 @@ impl Renderable for AgentsOverviewView {
                     .set_style(Style::default().dim());
             }
         }
-        if !layout.details.is_empty() && starting_row.is_none() {
+        if !layout.details.is_empty() {
             self.render_details(layout.details, buf);
         }
     }

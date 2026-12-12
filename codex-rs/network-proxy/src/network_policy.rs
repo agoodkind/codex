@@ -840,9 +840,7 @@ mod tests {
             network.set_allowed_domains(vec!["example.com".to_string()]);
             network
         });
-        state
-            .register_execution("token-baseline-allow", "local", "execution-baseline-allow")
-            .expect("unique token");
+        state.register_execution("token-baseline-allow", "local", "execution-baseline-allow");
         let state = state
             .for_execution_token("token-baseline-allow")
             .expect("expected registered execution");
@@ -883,9 +881,7 @@ mod tests {
             network.set_denied_domains(vec!["blocked.com".to_string()]);
             network
         });
-        state
-            .register_execution("token-baseline-deny", "local", "execution-baseline-deny")
-            .expect("unique token");
+        state.register_execution("token-baseline-deny", "local", "execution-baseline-deny");
         let state = state
             .for_execution_token("token-baseline-deny")
             .expect("expected registered execution");

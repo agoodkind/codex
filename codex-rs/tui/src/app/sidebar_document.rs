@@ -796,14 +796,11 @@ impl App {
             location,
             DocumentOrigin::User { focus },
         ) {
-            if !focus {
-                tui.frame_requester().schedule_frame();
-            } else if self.chooser_focus() == Some(PaneFocus::Sidebar) {
+            if focus {
                 self.activate_sidebar_tab(tui, server, SidebarTab::Document(id))
                     .await?;
             } else {
-                self.follow_sidebar_link(tui, server, sidebar_visibility::Link::Document(id))
-                    .await?;
+                tui.frame_requester().schedule_frame();
             }
         }
         Ok(())

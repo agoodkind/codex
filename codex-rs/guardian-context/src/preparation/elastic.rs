@@ -35,8 +35,7 @@ impl ComposedContext {
             }
             match &mut section.delivery {
                 // Sync native deliveries carry opaque payloads and stay whole.
-                // Developer entries already passed their caps during async preparation.
-                SectionDelivery::Message(_) | SectionDelivery::DeveloperEntries(_) => {}
+                SectionDelivery::Message(_) => {}
                 SectionDelivery::UserContent(items) => {
                     if section.id == "sender_user_messages" {
                         // Stored snapshots are opaque rendered text. Keep independent

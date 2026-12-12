@@ -407,12 +407,7 @@ impl App {
                 }
                 // Credentials may change between the worker's check and this queued event.
                 let result = match result {
-                    Ok(Some(mut room)) => self
-                        .threads
-                        .dots
-                        .check_queued_login(&mut room.client)
-                        .await
-                        .map(|()| Some(room)),
+                    Ok(Some(room)) => room.client.check_login().await.map(|()| Some(room)),
                     other => other,
                 };
                 if !matches!(&result, Ok(Some(_))) {
@@ -493,8 +488,8 @@ impl App {
                                     room.paging = None;
                                     room.sync.restart();
                                     room.links.cancel_refresh();
-                                    room.client = client;
                                 }
+                                room.client = client;
                                 room.profile = profile;
                                 room
                             }
@@ -992,5 +987,3 @@ mod reply_tests;
 #[cfg(test)]
 #[path = "reader_tests.rs"]
 mod tests;
-#[cfg(test)]
-pub(crate) use tests::connect_with_stable_fixture_login;

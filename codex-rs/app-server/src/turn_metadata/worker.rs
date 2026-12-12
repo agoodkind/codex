@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use codex_app_server_protocol::FilePatch;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::extract_turn_metadata;
@@ -15,7 +14,6 @@ use codex_state::SqliteConfig;
 use codex_thread_store::LocalThreadStore;
 use codex_thread_store::ThreadStore;
 use codex_thread_store::TurnChange;
-use codex_utils_path_uri::LegacyAppPathString;
 use tokio::sync::mpsc;
 
 use super::Contribution;
@@ -29,10 +27,6 @@ pub(super) struct ActiveTurn {
     next_byte: i64,
     pub(super) count: i64,
     saw_prompt: bool,
-    // Only the snapshot after the final patch can supply counts at completion.
-    cwd: Option<LegacyAppPathString>,
-    pub(super) patches: Vec<FilePatch>,
-    pub(super) counts_ready: bool,
 }
 
 impl TurnCache {
@@ -49,10 +43,7 @@ impl TurnCache {
             }
             let (sender, mut receiver) = mpsc::channel(32);
             if !local.subscribe_turn_changes(move |change| {
-                // Reserve the last slot for history rather than optional counts.
-                if !matches!(change, TurnChange::FileEdits { .. }) || sender.capacity() > 1 {
-                    let _ = sender.try_send(change);
-                }
+                let _ = sender.try_send(change);
             }) {
                 return;
             }
@@ -84,16 +75,6 @@ impl TurnCache {
                 range,
                 changes,
             } => (rollout, range, changes),
-            TurnChange::FileEdits {
-                rollout,
-                turn_id,
-                edits,
-            } => {
-                if let Some(turn) = active.get_mut(&rollout).filter(|turn| turn.id == turn_id) {
-                    turn.counts_ready = FilePatch::finish(&mut turn.patches, edits).is_some();
-                }
-                return;
-            }
         };
         // A full queue or another writer can skip a replacement without
         // changing the stored item count. Never continue across a byte gap.
@@ -131,19 +112,7 @@ impl TurnCache {
                     continue;
                 };
                 turn.count += 1;
-                if matches!(item.item.payload, ThreadItemPayload::FileChange { .. }) {
-                    let Some(patch) = FilePatch::new(item.item, ordinal, turn.cwd.clone()) else {
-                        current = None;
-                        continue;
-                    };
-                    turn.patches.push(patch);
-                    turn.counts_ready = false;
-                    continue;
-                }
                 let payload = item.item.payload;
-                if let ThreadItemPayload::CommandExecution { cwd, .. } = &payload {
-                    turn.cwd = Some(cwd.clone());
-                }
                 let prompt = matches!(payload, ThreadItemPayload::UserMessage { .. });
                 let in_summary = prompt && !turn.saw_prompt;
                 turn.saw_prompt |= prompt;

@@ -22,47 +22,18 @@ impl PidBackend {
     pub(super) async fn start_inner(&self, replacement: Option<PidRecord>) -> Result<Option<u32>> {
         #[cfg(windows)]
         crate::backend::windows::ensure_not_elevated()?;
-        let parent = self
-            .pid_file
-            .parent()
-            .context("daemon pid path has no parent")?;
-        codex_uds::prepare_private_socket_directory(parent)
-            .await
-            .with_context(|| format!("failed to create pid directory {}", parent.display()))?;
-        #[cfg(unix)]
-        let backend = self;
-        #[cfg(windows)]
-        let (backend, _directory_guard) = {
-            // Pin the validated directory through publication. The returned path
-            // also has the extended-length prefix tempfile needs for Win32.
-            let pid_file = self.pid_file.clone();
-            let (pid_file, guard) = tokio::task::spawn_blocking(move || {
-                codex_uds::validate_private_socket_path(&pid_file)
-            })
-            .await??;
-            let backend = Self {
-                lock_file: pid_file.with_extension("pid.lock"),
-                pid_file,
-                ..self.clone()
-            };
-            (backend, guard)
-        };
-        backend
-            .start_in_pid_directory(&self.pid_file, replacement)
-            .await
-    }
-
-    async fn start_in_pid_directory(
-        &self,
-        original_pid_file: &std::path::Path,
-        replacement: Option<PidRecord>,
-    ) -> Result<Option<u32>> {
-        let parent = original_pid_file
-            .parent()
-            .context("daemon pid path has no parent")?;
+        if let Some(parent) = self.pid_file.parent() {
+            codex_uds::prepare_private_socket_directory(parent)
+                .await
+                .with_context(|| format!("failed to create pid directory {}", parent.display()))?;
+        }
         #[cfg(windows)]
         let workdir = {
-            let workdir = parent.join("workdir");
+            let workdir = self
+                .pid_file
+                .parent()
+                .context("daemon pid path has no parent")?
+                .join("workdir");
             fs::create_dir_all(&workdir).await.with_context(|| {
                 format!(
                     "failed to create daemon working directory {}",
@@ -72,51 +43,49 @@ impl PidBackend {
             workdir
         };
         let reservation_lock = self.acquire_reservation_lock().await?;
-        // On Windows the lock alone reserves a fresh launch. An empty PID file
-        // would force a replacing rename, which some private directories deny.
-        let reserved_empty_file = loop {
-            #[cfg(windows)]
-            if !fs::try_exists(&self.pid_file).await? {
-                break false;
-            }
-            #[cfg(unix)]
+        loop {
             match fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .open(&self.pid_file)
                 .await
             {
-                Ok(_) => break true,
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Ok(pid_file) => {
+                    drop(pid_file);
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    match self.read_pid_file_state_with_lock_held().await? {
+                        PidFileState::Missing => continue,
+                        PidFileState::Running(record) => {
+                            if replacement.as_ref() == Some(&record) {
+                                break;
+                            }
+                            if replacement.is_some() {
+                                if self.record_is_active(&record).await? {
+                                    bail!("updater ownership changed before handoff");
+                                }
+                                // A failed rollback may leave the dead successor's record.
+                                break;
+                            }
+                            if self.record_is_active(&record).await? {
+                                return Ok(None);
+                            }
+                            let _ = fs::remove_file(&self.pid_file).await;
+                            continue;
+                        }
+                        PidFileState::Starting => {
+                            unreachable!("lock holder cannot observe starting")
+                        }
+                    }
+                }
                 Err(err) => {
                     return Err(err).with_context(|| {
                         format!("failed to reserve pid file {}", self.pid_file.display())
                     });
                 }
             }
-            match self.read_pid_file_state_with_lock_held().await? {
-                // A stale empty file may still be pending deletion on Windows.
-                // Verify that the path is free before spawning the child.
-                PidFileState::Missing => continue,
-                PidFileState::Running(record) => {
-                    if replacement.as_ref() == Some(&record) {
-                        break false;
-                    }
-                    if replacement.is_some() {
-                        if self.record_is_active(&record).await? {
-                            bail!("updater ownership changed before handoff");
-                        }
-                        // A failed rollback may leave the dead successor's record.
-                        break false;
-                    }
-                    if self.record_is_active(&record).await? {
-                        return Ok(None);
-                    }
-                    let _ = fs::remove_file(&self.pid_file).await;
-                }
-                PidFileState::Starting => unreachable!("lock holder cannot observe starting"),
-            }
-        };
+        }
         // Pin the selected release across installer symlink/junction retargeting.
         let codex_bin = fs::canonicalize(&self.codex_bin)
             .await
@@ -131,7 +100,7 @@ impl PidBackend {
         let stderr_log = match self.open_stderr_log().await {
             Ok(stderr_log) => stderr_log,
             Err(err) => {
-                if reserved_empty_file {
+                if replacement.is_none() {
                     let _ = fs::remove_file(&self.pid_file).await;
                 }
                 return Err(err);
@@ -164,8 +133,10 @@ impl PidBackend {
         {
             command.arg("--managed-daemon");
         } else if managed_app_server {
-            let codex_home = parent
+            let codex_home = self
+                .pid_file
                 .parent()
+                .and_then(std::path::Path::parent)
                 .context("daemon pid path has no Codex home")?;
             let recovery_file = codex_app_server_transport::daemon_recovery_file_path(codex_home);
             match fs::remove_file(&recovery_file).await {
@@ -180,7 +151,12 @@ impl PidBackend {
             command.env(key, value);
         }
 
-        crate::background_command::set_working_directory(command.as_std_mut(), parent)?;
+        crate::background_command::set_working_directory(
+            command.as_std_mut(),
+            self.pid_file
+                .parent()
+                .context("daemon pid path has no parent")?,
+        )?;
 
         #[cfg(unix)]
         {
@@ -218,17 +194,17 @@ impl PidBackend {
                     command.env(codex_app_server_transport::DAEMON_SHUTDOWN_SOCKET_ENV, "1");
                 }
                 PidCommandKind::UpdateLoop { .. } => {
-                    match fs::remove_file(self.pid_file.with_extension("shutdown")).await {
+                    let shutdown_file = self.pid_file.with_extension("shutdown");
+                    match fs::remove_file(&shutdown_file).await {
                         Ok(()) => {}
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                         Err(err) => {
                             return Err(err).context("failed to clear updater shutdown request");
                         }
                     }
-                    // After launch the updater must watch the same path stop_with_grace writes.
                     command.env(
                         codex_app_server_transport::DAEMON_SHUTDOWN_FILE_ENV,
-                        original_pid_file.with_extension("shutdown"),
+                        shutdown_file,
                     );
                 }
             }
@@ -243,7 +219,7 @@ impl PidBackend {
         let mut child = match child {
             Ok(child) => child,
             Err(err) => {
-                if reserved_empty_file {
+                if replacement.is_none() {
                     let _ = fs::remove_file(&self.pid_file).await;
                 }
                 return Err(err).with_context(|| {
@@ -296,14 +272,12 @@ impl PidBackend {
                 }
                 let mut context =
                     format!("failed to record pid-managed app-server process {pid} startup");
-                let failure =
-                    super::super::append_stderr_log_tail_context(&self.pid_file, &mut context)
-                        .await;
-                if reserved_empty_file {
+                super::super::append_stderr_log_tail_context(&self.pid_file, &mut context).await;
+                if replacement.is_none() {
                     let _ = fs::remove_file(&self.pid_file).await;
                 }
                 return if exited {
-                    Err(err).context(StartFailure::EarlyChildExit(stage, failure, context))
+                    Err(err).context(StartFailure::EarlyChildExit(stage, context))
                 } else {
                     Err(err).context(StartFailure::Backend(stage, context))
                 };
@@ -321,7 +295,7 @@ impl PidBackend {
                 .map_err(anyhow::Error::from),
         ) {
             let _ = self.terminate_process(pid);
-            if reserved_empty_file {
+            if replacement.is_none() {
                 let _ = fs::remove_file(&self.pid_file).await;
             }
             return Err(err).with_context(|| {
@@ -333,26 +307,16 @@ impl PidBackend {
         }
         let started = std::time::Instant::now();
         let stage = "pid_publish";
-        let publish = if cfg!(windows) && replacement.is_none() {
-            // persist_noclobber uses MoveFileExW without MOVEFILE_REPLACE_EXISTING.
-            let temp_pid_file = temp_pid_file.clone();
-            let pid_file = self.pid_file.clone();
-            tokio::task::spawn_blocking(move || {
-                tempfile::TempPath::try_from_path(temp_pid_file)?
-                    .persist_noclobber(pid_file)
-                    .map_err(std::io::Error::from)
-            })
-            .await
-            .unwrap_or_else(|err| Err(std::io::Error::other(err)))
-        } else {
-            fs::rename(&temp_pid_file, &self.pid_file).await
-        };
-        if let Err(err) =
-            crate::diagnostics::result(stage, started, publish.map_err(anyhow::Error::from))
-        {
+        if let Err(err) = crate::diagnostics::result(
+            stage,
+            started,
+            fs::rename(&temp_pid_file, &self.pid_file)
+                .await
+                .map_err(anyhow::Error::from),
+        ) {
             let _ = self.terminate_process(pid);
             let _ = fs::remove_file(&temp_pid_file).await;
-            if reserved_empty_file {
+            if replacement.is_none() {
                 let _ = fs::remove_file(&self.pid_file).await;
             }
             return Err(err).with_context(|| {

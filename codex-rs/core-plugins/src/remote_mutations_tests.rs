@@ -259,7 +259,7 @@ impl PluginTransferTest {
             api_origin: api.uri(),
             storage_origin: storage.uri(),
         });
-        let mut config = PluginsConfigInput::new(
+        let config = PluginsConfigInput::new(
             Default::default(),
             Default::default(),
             "openai".into(),
@@ -270,10 +270,7 @@ impl PluginTransferTest {
             /*product_sku*/ None,
         )
         .with_runtime_auth_mode(Some(mode));
-        config.remote_http_clients = Arc::new(remote::RemotePluginClientCache::for_test(
-            config.http_client_factory.clone(),
-            clients,
-        ));
+        config.runtime_http_clients.set(clients).unwrap();
         let manager = Arc::new(crate::PluginsManager::new_with_options(
             home.to_path_buf(),
             /*restriction_product*/ None,

@@ -15,7 +15,6 @@ use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::fs::MetadataExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
@@ -466,7 +465,7 @@ async fn file_system_no_follow_operations_support_search_only_ancestors(
 #[test_case(FileSystemImplementation::Local ; "local")]
 #[test_case(FileSystemImplementation::Remote ; "remote")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn file_system_writes_reject_fifo_without_blocking(
+async fn file_system_no_follow_write_rejects_fifo_without_blocking(
     implementation: FileSystemImplementation,
 ) -> Result<()> {
     let context = create_file_system_context(implementation).await?;
@@ -477,54 +476,20 @@ async fn file_system_writes_reject_fifo_without_blocking(
         return Err(std::io::Error::last_os_error().into());
     }
 
-    let source = tmp.path().join("source");
-    std::fs::write(&source, "must not be copied")?;
-    let source = PathUri::from_host_native_path(source)?;
-    let destination = PathUri::from_host_native_path(&fifo)?;
-    let open_reader = || {
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&fifo)
-    };
-    let fs = context.file_system;
-    let write = |options| {
-        fs.write_file(
-            &destination,
+    let result = timeout(
+        Duration::from_secs(1),
+        context.file_system.write_file(
+            &PathUri::from_host_native_path(&fifo)?,
             b"must not be written".to_vec(),
-            options,
-            /*sandbox*/ None,
-        )
-    };
-    let copy = fs.copy(
-        &source,
-        &destination,
-        CopyOptions { recursive: false },
-        /*sandbox*/ None,
-    );
-    for (name, mut operation) in [
-        (
-            "no-follow write",
-            write(WriteFileOptions {
+            WriteFileOptions {
                 follow_symlinks: false,
-            }),
+            },
+            /*sandbox*/ None,
         ),
-        ("write", write(WriteFileOptions::default())),
-        ("copy", copy),
-    ] {
-        let Ok(result) = timeout(Duration::from_secs(1), &mut operation).await else {
-            // Release a blocked open so runtime shutdown can finish on regression.
-            let _reader = open_reader()?;
-            let _ = operation.await;
-            anyhow::bail!("{name} waited for a FIFO reader");
-        };
-        assert!(result.is_err(), "{name} should reject a FIFO");
-    }
-    let _reader = open_reader()?;
-    let error = write(WriteFileOptions::default())
-        .await
-        .expect_err("write should reject a FIFO with a reader");
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    )
+    .await
+    .context("strict FIFO write must not block")?;
+    assert!(result.is_err());
     assert!(fifo.symlink_metadata()?.file_type().is_fifo());
     Ok(())
 }
@@ -696,7 +661,7 @@ async fn sandboxed_file_system_helper_finds_bwrap_on_preserved_path() -> Result<
     let workspace = tmp.path().join("workspace");
     std::fs::create_dir_all(&workspace)?;
     let file_path = workspace.join("created.txt");
-    let sandbox = workspace_write_sandbox(workspace.clone());
+    let sandbox = workspace_write_sandbox(workspace);
 
     file_system
         .write_file(
@@ -717,19 +682,6 @@ async fn sandboxed_file_system_helper_finds_bwrap_on_preserved_path() -> Result<
         "expected fs helper sandbox path to invoke PATH bwrap with --argv0, got: {log}"
     );
 
-    // Fake Bubblewrap installs no mounts. Only the first read should try verification.
-    let sandbox = read_only_sandbox(workspace);
-    let path = PathUri::from_host_native_path(&file_path)?;
-    for _ in 0..2 {
-        assert_eq!(
-            file_system
-                .read_file(&path, Default::default(), Some(&sandbox))
-                .await?,
-            b"written through fs helper"
-        );
-    }
-    let launches = std::fs::read_to_string(bwrap_log)?;
-    assert_eq!(launches.lines().count() - log.lines().count(), 3);
     Ok(())
 }
 

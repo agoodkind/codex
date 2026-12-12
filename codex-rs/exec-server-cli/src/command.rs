@@ -8,7 +8,6 @@ use clap::Parser;
 use codex_arg0::Arg0DispatchPaths;
 use codex_core::config::Config;
 use codex_exec_server::ExecServerRuntimeOptions;
-use codex_exec_server::RequestDispatchMode;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_utils_cli::CliConfigOverrides;
@@ -60,13 +59,13 @@ pub struct ExecServerCommand {
     )]
     proxy_private_ips_via_upstream: bool,
 
-    /// Concurrent requests per connection. Use 1 for sequential processing.
+    /// Maximum number of requests to process concurrently on each connection.
     #[arg(
         long = "concurrent-requests",
         value_name = "COUNT",
-        default_value = RequestDispatchMode::DEFAULT_CONCURRENT_REQUESTS
+        default_value = "1"
     )]
-    request_dispatch_mode: RequestDispatchMode,
+    request_dispatch_mode: codex_exec_server::RequestDispatchMode,
 
     /// Transport endpoint URL. Supported values: `ws://IP:PORT` (default), `stdio`, `stdio://`, `stdio-mux`.
     #[arg(long = "listen", value_name = "URL")]

@@ -1,6 +1,5 @@
 //! Cover observed terminal signatures, fragmented replies, and pasted lookalikes.
 
-use super::inline_screen_for;
 use super::requires_inline_screen;
 use pretty_assertions::assert_eq;
 
@@ -8,9 +7,6 @@ use pretty_assertions::assert_eq;
 fn distinguishes_the_native_terminal_replies() {
     for (primary, secondary, expected) in [
         ("1;2", "1;95;0", true),
-        ("61;1;21;22", "61;7600;1", true),
-        ("61;1;21;22", "61;7800;1", false),
-        ("1;2", "61;7600;1", false),
         ("62;22;52", "1;10;0", false),
         ("64;1;2;4;6;17;18;21;22;52", "64;2500;0", false),
         ("62;52;", "1;4000;46", false),
@@ -28,36 +24,12 @@ fn distinguishes_the_native_terminal_replies() {
             format!("{secondary}{primary}"),
         ] {
             assert_eq!(
-                inline_screen_for(input.as_bytes(), /*display*/ None),
+                requires_inline_screen(input.as_bytes()),
                 Some(expected),
                 "{input:?}"
             );
         }
     }
-}
-
-#[test]
-fn vte_keeps_fullscreen_with_forwarded_x11() {
-    let vte = b"\x1b[?61;1;21;22c\x1b[>61;7600;1c";
-    for display in ["localhost:10.0", "127.0.0.1:11", "[::1]:12.0"] {
-        assert_eq!(
-            inline_screen_for(vte, Some(display)),
-            Some(false),
-            "{display}"
-        );
-    }
-    for display in ["", ":0", "unix:0", "localhost:"] {
-        assert_eq!(
-            inline_screen_for(vte, Some(display)),
-            Some(true),
-            "{display}"
-        );
-    }
-    let terminal_app = b"\x1b[?1;2c\x1b[>1;95;0c";
-    assert_eq!(
-        inline_screen_for(terminal_app, Some("localhost:10.0")),
-        Some(true)
-    );
 }
 
 #[test]

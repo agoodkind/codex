@@ -164,7 +164,6 @@ pub struct ResponsesStreamEvent {
     pub(crate) kind: String,
     pub(crate) headers: Option<Value>,
     metadata: Option<Value>,
-    timing_metrics: Option<Value>,
     response: Option<Value>,
     response_id: Option<Value>,
     error: Option<Value>,
@@ -247,13 +246,6 @@ impl ResponsesStreamEvent {
         .into_iter()
         .flatten()
         .collect()
-    }
-
-    pub(crate) fn engine_timing(&self) -> Option<crate::ResponseEngineTiming> {
-        if self.kind() != "responsesapi.websocket_timing" {
-            return None;
-        }
-        crate::engine_timing::parse(self.timing_metrics.as_ref()?)
     }
 
     pub(crate) fn model_verifications(&self) -> Option<Vec<ModelVerification>> {
@@ -541,7 +533,6 @@ pub fn process_responses_event(
                         }
                         return Ok(Some(ResponseEvent::Completed {
                             response_id: resp.id,
-                            engine_timing: None,
                             token_usage: resp.usage.map(Into::into),
                             usage_metadata: resp.usage_metadata,
                             reasoning_removals,
@@ -902,14 +893,12 @@ mod tests {
         match &events[2] {
             Ok(ResponseEvent::Completed {
                 response_id,
-                engine_timing,
                 token_usage,
                 usage_metadata,
                 reasoning_removals: _,
                 end_turn,
             }) => {
                 assert_eq!(response_id, "resp1");
-                assert!(engine_timing.is_none());
                 assert!(token_usage.is_none());
                 assert!(usage_metadata.is_none());
                 assert!(end_turn.is_none());
@@ -1103,14 +1092,12 @@ mod tests {
         match &events[0] {
             Ok(ResponseEvent::Completed {
                 response_id,
-                engine_timing,
                 token_usage,
                 usage_metadata,
                 reasoning_removals: _,
                 end_turn,
             }) => {
                 assert_eq!(response_id, "resp1");
-                assert!(engine_timing.is_none());
                 assert!(token_usage.is_none());
                 assert!(usage_metadata.is_none());
                 assert!(end_turn.is_none());
@@ -1756,7 +1743,6 @@ mod tests {
             &events[1],
             ResponseEvent::Completed {
                 response_id,
-                engine_timing: None,
                 token_usage: None,
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1799,7 +1785,6 @@ mod tests {
             &events[2],
             ResponseEvent::Completed {
                 response_id,
-                engine_timing: None,
                 token_usage: None,
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1837,7 +1822,6 @@ mod tests {
             &events[1],
             ResponseEvent::Completed {
                 response_id,
-                engine_timing: None,
                 token_usage: None,
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1875,7 +1859,6 @@ mod tests {
             &events[1],
             ResponseEvent::Completed {
                 response_id,
-                engine_timing: None,
                 token_usage: None,
                 usage_metadata: None,
                 reasoning_removals: None,

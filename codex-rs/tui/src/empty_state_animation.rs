@@ -20,7 +20,6 @@ use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::layout::Size;
 use ratatui::style::Color;
-use ratatui::style::Style;
 
 use crate::motion::MotionMode;
 use crate::terminal_palette;
@@ -51,27 +50,14 @@ pub(crate) struct EmptyStateAnimation {
     opacity: f32,
     fade_from: f32,
     renderer: Option<Renderer>,
-    painted: Vec<(u16, u8, Style)>,
     measured_screen: Size,
     stage: Option<Rect>,
-    drafting: bool,
     replaying: bool,
 }
 
 impl EmptyStateAnimation {
     pub(crate) fn is_eligible(&self) -> bool {
         self.eligible
-    }
-
-    pub(crate) fn visible_stage(&self) -> Option<Rect> {
-        self.stage
-    }
-
-    /// Retain only blossom ink for the handoff, including its observed color and opacity.
-    pub(crate) fn paint_dots(&self, area: Rect, mut paint: impl FnMut(u16, u16, u8, Style)) {
-        for &(i, dots, ink) in &self.painted {
-            paint(area.x + i % area.width, area.y + i / area.width, dots, ink);
-        }
     }
 
     pub(crate) fn start_fresh(&mut self) {
@@ -95,7 +81,6 @@ impl EmptyStateAnimation {
     }
 
     pub(crate) fn dismiss(&mut self) {
-        self.painted = Vec::new();
         self.eligible = false;
         self.cancel_replay();
     }
@@ -113,7 +98,6 @@ impl EmptyStateAnimation {
         let inside = self
             .stage
             .is_some_and(|stage| stage.contains(Position::new(mouse.column, mouse.row)))
-            && !self.drafting
             && mouse.modifiers.is_empty();
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) if inside => {
@@ -214,7 +198,8 @@ impl EmptyStateAnimation {
             .then_some(FRAME_INTERVAL)
     }
 
-    /// Drafting disables new replays but lets a running blossom finish.
+    /// Draw only in space the caller has cleared and owns. The centered blossom returns
+    /// on clear, without restarting or scheduling animation.
     pub(crate) fn render_first_screen(
         &mut self,
         screen: Rect,
@@ -228,29 +213,24 @@ impl EmptyStateAnimation {
         let width = screen.width.saturating_sub(/*rhs*/ 4).min(MAX_COLUMNS);
         let height = width * STAGE_ROWS / MAX_COLUMNS;
         if motion == MotionMode::Reduced
-            || composer.is_none()
+            || composer != Some(ComposerState::Empty)
             || height < MIN_STAGE_ROWS
             || height > screen.height
         {
             self.cancel_replay();
             return None;
         }
-        let mut stage = Rect::new(
+        let stage = Rect::new(
             screen.x + (screen.width - width) / 2,
             screen.y + (screen.height - height) / 2,
             width,
             height,
         );
-        // The live footer can take one more row than the provisional composer.
-        if stage.bottom().saturating_sub(available.bottom()) == 1 && stage.y > available.y {
-            stage.y -= 1;
-        }
         if stage.intersection(available) != stage {
             self.cancel_replay();
             return None;
         }
         self.stage = Some(stage);
-        self.drafting = composer == Some(ComposerState::Draft);
         if self.replaying {
             if let Some(delay) = self.render_in(stage, buffer, Presentation::Animated) {
                 return Some(delay);
@@ -279,7 +259,6 @@ impl EmptyStateAnimation {
             renderer.window_size = crossterm::terminal::window_size().ok();
             self.measured_screen = buffer.area.as_size();
         }
-        self.painted.clear();
         let cells = renderer.frame(area.width, area.height, phase, &light);
         for (i, cell) in cells.iter().enumerate().filter(|(_, cell)| cell.dots != 0) {
             let [_, r, g, b] = cell.rgb.to_be_bytes();
@@ -313,9 +292,6 @@ impl EmptyStateAnimation {
                 )
             {
                 target.set_style(target.style().dim());
-            }
-            if self.stage.is_some() {
-                self.painted.push((i as u16, cell.dots, target.style()));
             }
         }
     }

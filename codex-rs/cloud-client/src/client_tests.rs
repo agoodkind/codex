@@ -330,15 +330,13 @@ async fn prewarm_defers_readiness_for_explicit_environments() {
                 /*model*/ None,
                 /*model_provider*/ None,
                 /*environment*/ None,
-                Some("codex_cloud".into()),
-                Some("high".into()),
+                Some("codex_cloud".into())
             )
             .await,
         Err(Error::InvalidResponse)
     ));
     let expected = [
-        b"\x2a\x06\x52\x04high".as_slice(),
-        b"\x52\x04\x0a\x02\x0a\x00",
+        b"\x52\x04\x0a\x02\x0a\x00".as_slice(),
         PREWARM_CLOUD_SERVICE_NAME,
         PREWARM_CODEX_PLUGINS,
     ]
@@ -360,7 +358,6 @@ async fn prewarm_defers_readiness_for_explicit_environments() {
                     ],
                 })),
                 Some("codex_cloud".into()),
-                /*effort*/ None,
             )
             .await,
         Err(Error::InvalidResponse)
@@ -389,7 +386,6 @@ async fn prewarm_defers_readiness_for_explicit_environments() {
                 /*model_provider*/ None,
                 Some(EnvironmentSelection::Saved("ws~asenvcfg_saved".to_owned())),
                 Some("codex_cloud".into()),
-                /*effort*/ None,
             )
             .await,
         Err(Error::InvalidResponse)

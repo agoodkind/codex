@@ -1,4 +1,4 @@
-//! Emit one record per search action with its queries and text result links in provider order.
+//! Emits each query and link separately in provider order.
 
 use super::Records;
 use crate::ThreadTurnMetadataRecord;
@@ -8,34 +8,37 @@ use crate::WebSearchAction;
 use crate::WebSearchItem;
 
 pub(super) fn collect(search: WebSearchItem, records: &mut Records) {
-    let (query, queries, viewed_url) = match search.action {
+    let mut emit = |query, queries, viewed_url, links| {
+        records.push(ThreadTurnMetadataRecord::WebSearch(
+            ThreadTurnMetadataWebSearch {
+                query,
+                queries,
+                viewed_url,
+                links,
+            },
+        ));
+    };
+    match search.action {
         Some(WebSearchAction::Search { query, queries }) => {
-            (query, queries.unwrap_or_default(), None)
+            let mut queries = queries.unwrap_or_default().into_iter();
+            emit(query, queries.next().into_iter().collect(), None, vec![]);
+            for entry in queries {
+                emit(None, vec![entry], None, vec![]);
+            }
         }
         Some(WebSearchAction::OpenPage { url } | WebSearchAction::FindInPage { url, .. }) => {
-            (None, vec![], url)
+            emit(None, vec![], url, vec![]);
         }
-        Some(WebSearchAction::Other) | None => (None, vec![search.query], None),
-    };
-    let links = search
-        .results
-        .into_iter()
-        .flatten()
-        .filter(|result| result["type"] == "text_result")
-        .filter_map(|result| {
-            let text = |key: &str| result[key].as_str().map(str::to_owned);
-            Some(ThreadTurnSearchLink {
-                url: text("url")?,
+        Some(WebSearchAction::Other) | None => emit(None, vec![search.query], None, vec![]),
+    }
+    for result in search.results.into_iter().flatten() {
+        let text = |key: &str| result[key].as_str().map(str::to_owned);
+        if let Some(url) = text("url") {
+            let link = ThreadTurnSearchLink {
+                url,
                 title: text("title"),
-            })
-        })
-        .collect();
-    records.push(ThreadTurnMetadataRecord::WebSearch(
-        ThreadTurnMetadataWebSearch {
-            query,
-            queries,
-            viewed_url,
-            links,
-        },
-    ));
+            };
+            emit(None, vec![], None, vec![link]);
+        }
+    }
 }

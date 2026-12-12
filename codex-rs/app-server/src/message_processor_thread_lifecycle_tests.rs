@@ -226,16 +226,11 @@ MCP_TEST_PID_FILE = {}
     Ok(())
 }
 
-#[test_case(0, false, None; "v2_zero_delay")]
-#[test_case(1, false, None; "v2_one_second_delay")]
-#[test_case(1, false, Some(ConnectionId(2)); "grandchild_attaches_before_parent_and_unloads_after_root_disconnects")]
-#[test_case(1, true, None; "ephemeral_v2_followup_after_idle_deadline")]
+#[test_case(0, false; "v2_zero_delay")]
+#[test_case(1, false; "v2_one_second_delay")]
+#[test_case(1, true; "ephemeral_v2_followup_after_idle_deadline")]
 #[tokio::test]
-async fn disconnected_v2_child_lifecycle(
-    unload_delay_secs: u64,
-    ephemeral: bool,
-    observer: Option<ConnectionId>,
-) -> Result<()> {
+async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool) -> Result<()> {
     let (release_spawn, spawn_gate) = oneshot::channel();
     let (release_spawn_completion, spawn_completion_gate) = oneshot::channel();
     let (release_first_completion, first_completion_gate) = oneshot::channel();
@@ -245,7 +240,7 @@ async fn disconnected_v2_child_lifecycle(
         responses::ev_assistant_message("done", "Done"),
         responses::ev_completed("done"),
     ]);
-    let replies = vec![
+    let (server, _completions) = start_streaming_sse_server(vec![
         vec![
             StreamingSseChunk {
                 gate: Some(spawn_gate),
@@ -266,22 +261,11 @@ async fn disconnected_v2_child_lifecycle(
             },
         ],
         vec![StreamingSseChunk {
-            gate: observer.is_none().then_some(first_completion_gate),
-            body: if observer.is_some() {
-                responses::sse(vec![
-                    responses::ev_response_created("nested"),
-                    responses::ev_function_call_with_namespace(
-                        "nested", "collaboration", "spawn_agent",
-                        r#"{"task_name":"nested","message":"Reply done","fork_turns":"none"}"#,
-                    ),
-                    responses::ev_completed("nested"),
-                ])
-            } else {
-                done.clone()
-            },
+            gate: Some(first_completion_gate),
+            body: done.clone(),
         }],
         vec![StreamingSseChunk {
-            gate: observer.is_none().then_some(second_completion_gate),
+            gate: Some(second_completion_gate),
             body: if ephemeral {
                 responses::sse(vec![
                     responses::ev_response_created("followup"),
@@ -309,17 +293,15 @@ async fn disconnected_v2_child_lifecycle(
         }],
         vec![StreamingSseChunk {
             gate: None,
-            body: done.clone(),
+            body: done,
         }],
-    ];
-    let (server, _completions) = start_streaming_sse_server(replies).await;
+    ])
+    .await;
     let home = TempDir::new()?;
     let config = MockResponsesConfig::new(server.uri())
         .with_root_config(&format!(
             "thread_unload_delay_secs = {unload_delay_secs}\napprovals_reviewer = \"user\""
         ))
-        .with_model("gpt-5.6-sol")
-        .with_extra_config("[agents]\nmax_depth = 3")
         .enable_feature(Feature::Collab)
         .enable_feature(Feature::MultiAgentV2);
     config.write(home.path())?;
@@ -379,13 +361,9 @@ async fn disconnected_v2_child_lifecycle(
         )
         .await?;
 
-        if let Some(observer) = observer {
-            processor
-                .connection_initialized(observer, /*request_attestation*/ false)
-                .await;
-        } else {
-            processor.connection_closed(owner_id, &owner).await;
-        }
+        // Finish connection cleanup before the model can create a child. Dispatch the
+        // core creation event exactly as the app-server does with no initialized clients.
+        processor.connection_closed(owner_id, &owner).await;
         release_spawn.send(()).expect("parent response is waiting");
         let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv()).await??;
         let child_runtime = Arc::downgrade(
@@ -395,34 +373,7 @@ async fn disconnected_v2_child_lifecycle(
                 .get_thread(child_id)
                 .await?,
         );
-        if let Some(observer) = observer {
-            let nested_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv())
-                .await
-                .context("waiting for grandchild creation")??;
-            processor
-                .try_attach_thread_listener(nested_id, vec![owner_id, observer])
-                .await;
-            timeout(Duration::from_secs(/*secs*/ 10), async {
-                loop {
-                    if let OutgoingEnvelope::ToConnection {
-                        connection_id,
-                        message: OutgoingMessage::AppServerNotification(notification),
-                        ..
-                    } = outgoing.recv().await.context("outgoing channel closed")?
-                        && connection_id == observer
-                        && let ServerNotification::TurnCompleted(completed) =
-                            notification.notification
-                        && completed.thread_id == nested_id.to_string()
-                    {
-                        return anyhow::Ok(());
-                    }
-                }
-            })
-            .await
-            .context("observer did not receive grandchild completion")??;
-        }
-        let connections = observer.map(|id| vec![owner_id, id]).unwrap_or_default();
-        let attach = processor.try_attach_thread_listener(child_id, connections);
+        let attach = processor.try_attach_thread_listener(child_id, Vec::new());
         tokio::pin!(attach);
         // The old runtime has left core, but its app-server cleanup still owns the ID.
         let pending = &processor.thread_processor.pending_thread_unloads;
@@ -452,7 +403,7 @@ async fn disconnected_v2_child_lifecycle(
         )
         .await?;
 
-        // The child must stay loaded until its turn completes.
+        // Installing an unsubscribed listener must not unload a still-running child.
         let premature_close = timeout(Duration::from_millis(/*millis*/ 1200), async {
             loop {
                 if let OutgoingEnvelope::Broadcast {
@@ -468,13 +419,7 @@ async fn disconnected_v2_child_lifecycle(
             }
         })
         .await;
-        assert!(
-            premature_close.is_err(),
-            "running and owned threads must stay loaded"
-        );
-        if observer.is_some() {
-            processor.connection_closed(owner_id, &owner).await;
-        }
+        assert!(premature_close.is_err(), "running threads must stay loaded");
         if ephemeral {
             // Complete the child while the parent's follow-up response remains gated.
             let child = processor
@@ -534,14 +479,12 @@ async fn disconnected_v2_child_lifecycle(
             );
             return Ok(());
         }
-        if observer.is_none() {
-            release_first_completion
-                .send(())
-                .expect("first completion is waiting");
-            release_second_completion
-                .send(())
-                .expect("second completion is waiting");
-        }
+        release_first_completion
+            .send(())
+            .expect("first completion is waiting");
+        release_second_completion
+            .send(())
+            .expect("second completion is waiting");
 
         // Check both registry cleanup and runtime release, regardless of the order
         // in which the parent and child finish unloading.
@@ -768,10 +711,6 @@ decision = "prompt-user"
             );
         }
 
-        // The observing client still needs the resolution after the owner disconnects.
-        processor
-            .connection_closed(incompatible_id, &incompatible)
-            .await;
         // Routing ends at the human decision. Command execution and replay have
         // their own coverage; declining here needs no Linux sandbox executable.
         processor
@@ -790,24 +729,6 @@ decision = "prompt-user"
                 .await
                 .is_empty()
         );
-        timeout(Duration::from_secs(/*secs*/ 10), async {
-            loop {
-                if let OutgoingEnvelope::ToConnection {
-                    connection_id,
-                    message: OutgoingMessage::AppServerNotification(notification),
-                    ..
-                } = outgoing.recv().await.context("outgoing channel closed")?
-                    && connection_id == capable_id
-                    && let ServerNotification::ServerRequestResolved(resolved) =
-                        notification.notification
-                    && resolved.request_id == *request_id
-                {
-                    return anyhow::Ok(());
-                }
-            }
-        })
-        .await
-        .context("observer did not receive the approval resolution")??;
         Ok(())
     }
     .await;

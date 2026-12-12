@@ -120,7 +120,6 @@ use crate::StoredThreadSection;
 use crate::StoredThreadSectionsPage;
 use crate::ThreadAttachmentOwnerPage;
 use crate::ThreadAttachmentPage;
-use crate::ThreadHistoryHead;
 use crate::ThreadMetadataPatch;
 use crate::ThreadOccurrenceSearchPage;
 use crate::ThreadPage;
@@ -168,8 +167,7 @@ pub struct LocalThreadStore {
     /// Queue local history writers before they take a pool connection so readers
     /// can use the other connections while SQLite's single writer is busy.
     thread_history_writer: Arc<Semaphore>,
-    pub(crate) turn_changes:
-        Arc<std::sync::OnceLock<Box<thread_history::turn_sources::Subscriber>>>,
+    turn_changes: Arc<std::sync::OnceLock<Box<thread_history::turn_sources::Subscriber>>>,
     thread_data_cleanup: Option<Arc<ThreadDataCleanup>>,
     realtime_frames_local_enabled: Arc<AtomicBool>,
     #[cfg(test)]
@@ -907,10 +905,6 @@ impl ThreadStore for LocalThreadStore {
 
     fn supports_paginated_history_lists(&self) -> bool {
         self.state_db.is_some()
-    }
-
-    fn read_history_head(&self, thread_id: ThreadId) -> ThreadStoreFuture<'_, ThreadHistoryHead> {
-        Box::pin(thread_history::read_history_head(self, thread_id))
     }
 
     fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreFuture<'_, TurnPage> {

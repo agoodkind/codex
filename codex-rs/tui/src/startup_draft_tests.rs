@@ -23,7 +23,7 @@ use crate::resume_picker::SessionSelection;
 use crate::tui::FrameRequester;
 use crate::tui::TuiEvent;
 
-pub(crate) fn startup_test_pump<I>(events: I) -> StartupDraftPump
+fn startup_test_pump<I>(events: I) -> StartupDraftPump
 where
     I: Iterator<Item = TuiEvent> + Send + 'static,
 {
@@ -32,7 +32,6 @@ where
     blossom.start_fresh();
     let header = startup_session_header(/*cwd*/ None);
     StartupDraftPump {
-        command_center: None,
         header,
         blossom: std::cell::RefCell::new(blossom),
         motion: crate::motion::MotionMode::Animated,
@@ -51,7 +50,7 @@ where
         pending_paste_newline: None,
         submission_pending: false,
         key_chord_matcher: Default::default(),
-        key_chords: crate::keymap::RuntimeKeymap::defaults().chords.clone(),
+        key_chords: crate::keymap::RuntimeKeymap::defaults().chords,
     }
 }
 
@@ -264,7 +263,7 @@ fn startup_draft_renders_full_empty_and_multiline_composer_frames() {
 }
 
 #[test]
-fn ssh_fallback_renders_inline_startup() {
+fn terminal_app_ssh_fallback_renders_inline_startup() {
     let pump = startup_test_pump(std::iter::empty());
     let owned_layout = super::layout::OwnedStartupLayout::new(&pump);
     let mut frames = Vec::new();
@@ -309,11 +308,11 @@ fn ssh_fallback_renders_inline_startup() {
             .collect::<Vec<_>>()
             .join("\n");
         frames.push(format!(
-            "prefer_inline_screen={prefer_inline_screen}, owned={owned}\n{frame}"
+            "terminal_app_over_ssh={prefer_inline_screen}, owned={owned}\n{frame}"
         ));
     }
     insta::assert_snapshot!(
-        "ssh_startup",
+        "terminal_app_ssh_startup",
         frames
             .join("\n---\n")
             .replace(crate::version::CODEX_CLI_VERSION, "<VERSION>")

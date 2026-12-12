@@ -168,28 +168,29 @@ pub(crate) async fn apply_bespoke_event_handling(
             thread_watch_manager
                 .note_turn_started(&conversation_id.to_string())
                 .await;
-            let turn = Turn {
-                id: payload.turn_id.clone(),
-                client_turn_id: payload.client_turn_id,
-                root_turn_id: payload.root_turn_id.clone(),
-                items: Vec::new(),
-                items_view: TurnItemsView::NotLoaded,
-                error: None,
-                status: TurnStatus::InProgress,
-                started_at: payload.started_at,
-                completed_at: None,
-                duration_ms: None,
+            let turn = {
+                let state = thread_state.lock().await;
+                let turn = state.active_turn_metadata_snapshot().map(Turn::from);
+                turn.unwrap_or_else(|| Turn {
+                    id: payload.turn_id.clone(),
+                    client_turn_id: payload.client_turn_id,
+                    root_turn_id: payload.root_turn_id.clone(),
+                    items: Vec::new(),
+                    items_view: TurnItemsView::NotLoaded,
+                    error: None,
+                    status: TurnStatus::InProgress,
+                    started_at: payload.started_at,
+                    completed_at: None,
+                    duration_ms: None,
+                })
             };
             let notification = TurnStartedNotification {
                 thread_id: conversation_id.to_string(),
                 turn,
             };
-            track_and_send_thread_notification(
-                &thread_state,
-                &outgoing,
-                ServerNotification::TurnStarted(notification),
-            )
-            .await;
+            outgoing
+                .send_server_notification(ServerNotification::TurnStarted(notification))
+                .await;
         }
         EventMsg::TurnComplete(turn_complete_event) => {
             respond_to_pending_interrupts(&event_turn_id, &thread_state, &outgoing).await;
@@ -671,8 +672,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             let (pending_request_id, rx) = outgoing
                 .send_request(ServerRequestPayload::FileChangeRequestApproval(params))
                 .await;
-            let responses = thread_state.lock().await.response_tasks.clone();
-            responses.spawn(async move {
+            tokio::spawn(async move {
                 on_file_change_request_approval_response(
                     item_id,
                     event.turn_id,
@@ -794,8 +794,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             } else {
                 Some(permission_guard)
             };
-            let responses = thread_state.lock().await.response_tasks.clone();
-            responses.spawn(async move {
+            tokio::spawn(async move {
                 on_command_execution_request_approval_response(
                     event_turn_id,
                     approval_id.unwrap_or(call_id),
@@ -857,8 +856,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             let (pending_request_id, rx) = outgoing
                 .send_request(ServerRequestPayload::ToolRequestUserInput(params))
                 .await;
-            let responses = thread_state.lock().await.response_tasks.clone();
-            responses.spawn(async move {
+            tokio::spawn(async move {
                 on_request_user_input_response(
                     outgoing,
                     reply,
@@ -925,8 +923,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             let (pending_request_id, rx) = outgoing
                 .send_request(ServerRequestPayload::McpServerElicitationRequest(params))
                 .await;
-            let responses = thread_state.lock().await.response_tasks.clone();
-            responses.spawn(async move {
+            tokio::spawn(async move {
                 on_mcp_server_elicitation_response(
                     request.server_name,
                     request.id,
@@ -976,8 +973,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                 receiver: rx,
                 request_permissions_guard: permission_guard,
             };
-            let responses = thread_state.lock().await.response_tasks.clone();
-            responses.spawn(async move {
+            tokio::spawn(async move {
                 on_request_permissions_response(pending_response, thread_state).await;
             });
         }
@@ -1018,7 +1014,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                 &conversation_id.to_string(),
                 &event_turn_id,
             );
-            track_and_send_thread_notification(&thread_state, &outgoing, notification).await;
+            outgoing.send_server_notification(notification).await;
         }
         EventMsg::ContextCompacted(..) => {
             // Core still fans out this deprecated event for raw-event and rollout compatibility
@@ -1096,11 +1092,10 @@ pub(crate) async fn apply_bespoke_event_handling(
             let should_emit = match &event.item {
                 // Guardian can emit the command start notification before core
                 // emits the canonical item. Keep the first observed start and suppress that duplicate.
-                CoreTurnItem::CommandExecution(item) => !thread_state
+                CoreTurnItem::CommandExecution(item) => thread_state
                     .lock()
                     .await
-                    .live_thread_projection()
-                    .has_in_progress_item(&event_turn_id, &item.id),
+                    .record_command_start(&event_turn_id, item.id.clone(), event.started_at_ms),
                 _ => true,
             };
             let dynamic_tool_call_params = match &event.item {
@@ -1118,18 +1113,15 @@ pub(crate) async fn apply_bespoke_event_handling(
                 _ => None,
             };
             if should_emit {
-                let notification = item_event_to_server_notification(
+                let mut notification = item_event_to_server_notification(
                     EventMsg::ItemStarted(event),
                     &conversation_id.to_string(),
                     &event_turn_id,
                 );
-                track_and_send_notification(
-                    &thread_state,
-                    &outgoing,
-                    notification,
-                    conversation.enabled(Feature::OmitAppServerNotificationMedia),
-                )
-                .await;
+                if conversation.enabled(Feature::OmitAppServerNotificationMedia) {
+                    notification = without_notification_media(notification);
+                }
+                outgoing.send_server_notification(notification).await;
             }
             if let Some(params) = dynamic_tool_call_params {
                 let call_id = params.call_id.clone();
@@ -1150,18 +1142,15 @@ pub(crate) async fn apply_bespoke_event_handling(
                 &mut event,
             )
             .await;
-            let notification = item_event_to_server_notification(
+            let mut notification = item_event_to_server_notification(
                 EventMsg::ItemCompleted(event),
                 &conversation_id.to_string(),
                 &event_turn_id,
             );
-            track_and_send_notification(
-                &thread_state,
-                &outgoing,
-                notification,
-                conversation.enabled(Feature::OmitAppServerNotificationMedia),
-            )
-            .await;
+            if conversation.enabled(Feature::OmitAppServerNotificationMedia) {
+                notification = without_notification_media(notification);
+            }
+            outgoing.send_server_notification(notification).await;
         }
         msg @ (EventMsg::PatchApplyUpdated(_) | EventMsg::TerminalInteraction(_)) => {
             let notification = item_event_to_server_notification(
@@ -1169,7 +1158,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                 &conversation_id.to_string(),
                 &event_turn_id,
             );
-            track_and_send_thread_notification(&thread_state, &outgoing, notification).await;
+            outgoing.send_server_notification(notification).await;
         }
         EventMsg::HookStarted(event) => {
             let notification = HookStartedNotification {
@@ -1208,22 +1197,22 @@ pub(crate) async fn apply_bespoke_event_handling(
             }
             PrivateSessionEventPayload::TurnAborted(aborted) => {
                 // Notify observers without completing or clearing the parent's turn.
-                outgoing
-                    .send_server_notification(turn_completed_notification(
-                        private.thread_id,
-                        event_turn_id,
-                        TurnCompletionMetadata {
-                            status: TurnStatus::Interrupted,
-                            client_turn_id: aborted.client_turn_id,
-                            root_turn_id: aborted.root_turn_id,
-                            error: aborted.error.map(TurnError::from),
-                            last_agent_message: None,
-                            started_at: aborted.started_at,
-                            completed_at: aborted.completed_at,
-                            duration_ms: aborted.duration_ms,
-                        },
-                    ))
-                    .await;
+                emit_turn_completed_with_status(
+                    private.thread_id,
+                    event_turn_id,
+                    TurnCompletionMetadata {
+                        status: TurnStatus::Interrupted,
+                        client_turn_id: aborted.client_turn_id,
+                        root_turn_id: aborted.root_turn_id,
+                        error: aborted.error.map(TurnError::from),
+                        last_agent_message: None,
+                        started_at: aborted.started_at,
+                        completed_at: aborted.completed_at,
+                        duration_ms: aborted.duration_ms,
+                    },
+                    &outgoing,
+                )
+                .await;
             }
         },
         EventMsg::RawResponseItem(mut raw_response_item_event) => {
@@ -1264,7 +1253,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                 &conversation_id.to_string(),
                 &event_turn_id,
             );
-            track_and_send_thread_notification(&thread_state, &outgoing, notification).await;
+            outgoing.send_server_notification(notification).await;
         }
         // If this is a TurnAborted, reply to any pending interrupt requests.
         EventMsg::TurnAborted(turn_aborted_event) => {
@@ -1343,39 +1332,6 @@ pub(crate) async fn apply_bespoke_event_handling(
     }
 }
 
-async fn track_and_send_thread_notification(
-    thread_state: &Arc<Mutex<ThreadState>>,
-    outgoing: &ThreadScopedOutgoingMessageSender,
-    notification: ServerNotification,
-) {
-    track_and_send_notification(
-        thread_state,
-        outgoing,
-        notification,
-        /*omit_media*/ false,
-    )
-    .await;
-}
-
-async fn track_and_send_notification(
-    thread_state: &Arc<Mutex<ThreadState>>,
-    outgoing: &ThreadScopedOutgoingMessageSender,
-    notification: ServerNotification,
-    omit_media: bool,
-) {
-    // Media omission applies to notifications only. Full history needs the original item.
-    thread_state
-        .lock()
-        .await
-        .observe_server_notification(&notification);
-    let notification = if omit_media {
-        without_notification_media(notification)
-    } else {
-        notification
-    };
-    outgoing.send_server_notification(notification).await;
-}
-
 async fn handle_turn_diff(
     conversation_id: ThreadId,
     event_turn_id: &str,
@@ -1425,16 +1381,17 @@ struct TurnCompletionMetadata {
     duration_ms: Option<i64>,
 }
 
-fn turn_completed_notification(
+async fn emit_turn_completed_with_status(
     conversation_id: ThreadId,
     event_turn_id: String,
     turn_completion_metadata: TurnCompletionMetadata,
-) -> ServerNotification {
+    outgoing: &ThreadScopedOutgoingMessageSender,
+) {
     let (items, items_view) = match turn_completion_metadata.last_agent_message {
         Some(item) => (vec![item], TurnItemsView::Summary),
         None => (Vec::new(), TurnItemsView::NotLoaded),
     };
-    ServerNotification::TurnCompleted(TurnCompletedNotification {
+    let notification = TurnCompletedNotification {
         thread_id: conversation_id.to_string(),
         turn: Turn {
             id: event_turn_id,
@@ -1448,7 +1405,10 @@ fn turn_completed_notification(
             completed_at: turn_completion_metadata.completed_at,
             duration_ms: turn_completion_metadata.duration_ms,
         },
-    })
+    };
+    outgoing
+        .send_server_notification(ServerNotification::TurnCompleted(notification))
+        .await;
 }
 
 async fn apply_canonical_item_completed_side_effects(
@@ -1463,8 +1423,7 @@ async fn apply_canonical_item_completed_side_effects(
             let observed_start = thread_state
                 .lock()
                 .await
-                .live_thread_projection()
-                .in_progress_started_at_ms(event_turn_id, &item.id);
+                .take_command_start(event_turn_id, &item.id);
             // A client can already be displaying the command's approval-time start.
             event.started_at_ms = observed_start.or(event.started_at_ms);
         }
@@ -1508,11 +1467,11 @@ async fn start_command_execution_item(
     outgoing: &ThreadScopedOutgoingMessageSender,
     thread_state: &Arc<Mutex<ThreadState>>,
 ) -> bool {
-    let first_start = !thread_state
-        .lock()
-        .await
-        .live_thread_projection()
-        .has_in_progress_item(&turn_id, &item_id);
+    let first_start =
+        thread_state
+            .lock()
+            .await
+            .record_command_start(&turn_id, item_id.clone(), started_at_ms);
     if first_start {
         let notification = ItemStartedNotification::new(
             conversation_id.to_string(),
@@ -1535,12 +1494,9 @@ async fn start_command_execution_item(
             },
             started_at_ms,
         );
-        track_and_send_thread_notification(
-            thread_state,
-            outgoing,
-            ServerNotification::ItemStarted(notification),
-        )
-        .await;
+        outgoing
+            .send_server_notification(ServerNotification::ItemStarted(notification))
+            .await;
     }
     first_start
 }
@@ -1559,8 +1515,7 @@ async fn complete_command_execution_item(
     let Some(started_at_ms) = thread_state
         .lock()
         .await
-        .live_thread_projection()
-        .in_progress_started_at_ms(&turn_id, &item_id)
+        .take_command_start(&turn_id, &item_id)
     else {
         return;
     };
@@ -1589,12 +1544,9 @@ async fn complete_command_execution_item(
         // Guardian supplies the decision time used on resume.
         completed_at_ms.unwrap_or_else(now_unix_timestamp_ms),
     );
-    track_and_send_thread_notification(
-        thread_state,
-        outgoing,
-        ServerNotification::ItemCompleted(notification),
-    )
-    .await;
+    outgoing
+        .send_server_notification(ServerNotification::ItemCompleted(notification))
+        .await;
 }
 
 async fn handle_turn_complete(
@@ -1611,7 +1563,7 @@ async fn handle_turn_complete(
         None => (TurnStatus::Completed, None, turn_summary.last_agent_message),
     };
 
-    let notification = turn_completed_notification(
+    emit_turn_completed_with_status(
         conversation_id,
         event_turn_id,
         TurnCompletionMetadata {
@@ -1624,8 +1576,9 @@ async fn handle_turn_complete(
             completed_at: turn_complete_event.completed_at,
             duration_ms: turn_complete_event.duration_ms,
         },
-    );
-    track_and_send_thread_notification(thread_state, outgoing, notification).await;
+        outgoing,
+    )
+    .await;
 }
 
 async fn handle_turn_interrupted(
@@ -1637,7 +1590,7 @@ async fn handle_turn_interrupted(
 ) {
     let turn_summary = thread_state.lock().await.take_turn_summary(&event_turn_id);
 
-    let notification = turn_completed_notification(
+    emit_turn_completed_with_status(
         conversation_id,
         event_turn_id,
         TurnCompletionMetadata {
@@ -1650,8 +1603,9 @@ async fn handle_turn_interrupted(
             completed_at: turn_aborted_event.completed_at,
             duration_ms: turn_aborted_event.duration_ms,
         },
-    );
-    track_and_send_thread_notification(thread_state, outgoing, notification).await;
+        outgoing,
+    )
+    .await;
 }
 
 async fn respond_to_pending_interrupts(
@@ -1717,17 +1671,14 @@ async fn handle_error_notification(
     thread_state: &Arc<Mutex<ThreadState>>,
 ) {
     handle_error(event_turn_id, error.clone(), thread_state).await;
-    track_and_send_thread_notification(
-        thread_state,
-        outgoing,
-        ServerNotification::Error(ErrorNotification {
+    outgoing
+        .send_server_notification(ServerNotification::Error(ErrorNotification {
             error,
             will_retry: false,
             thread_id: conversation_id.to_string(),
             turn_id: event_turn_id.to_string(),
-        }),
-    )
-    .await;
+        }))
+        .await;
 }
 
 async fn on_request_user_input_response(
@@ -2136,7 +2087,6 @@ mod tests {
     use codex_app_server_protocol::AutoReviewDecisionSource;
     use codex_app_server_protocol::GuardianApprovalReviewStatus;
     use codex_app_server_protocol::JSONRPCErrorError;
-    use codex_app_server_protocol::ReasoningSummaryTextDeltaNotification;
     use codex_app_server_protocol::ServerRequest;
     use codex_app_server_protocol::ThreadStatus;
     use codex_app_server_protocol::TurnPlanStepStatus;
@@ -2175,62 +2125,6 @@ mod tests {
 
     fn new_thread_state() -> Arc<Mutex<ThreadState>> {
         Arc::new(Mutex::new(ThreadState::default()))
-    }
-
-    fn turn_started(thread_id: &str, turn_id: &str) -> ServerNotification {
-        ServerNotification::TurnStarted(TurnStartedNotification {
-            thread_id: thread_id.to_string(),
-            turn: Turn {
-                id: turn_id.to_string(),
-                client_turn_id: None,
-                root_turn_id: None,
-                items: Vec::new(),
-                items_view: TurnItemsView::NotLoaded,
-                status: TurnStatus::InProgress,
-                error: None,
-                started_at: None,
-                completed_at: None,
-                duration_ms: None,
-            },
-        })
-    }
-
-    /// Inline review snapshots belong to the delegate, but replay must match the parent's live deltas.
-    #[test]
-    fn inline_review_replays_forwarded_reasoning() -> Result<()> {
-        let mut state = ThreadState::default();
-        let start = serde_json::from_value(json!({"type": "turn_started", "turn_id": "delegate"}))?;
-        state.track_current_turn_event("review", &start);
-        state.observe_server_notification(&turn_started("thread", "delegate"));
-        let item = |summary| {
-            ItemStartedNotification::new(
-                "thread".into(),
-                "review".into(),
-                ThreadItemPayload::Reasoning {
-                    id: "reasoning".into(),
-                    summary,
-                    content: Vec::new(),
-                },
-                /*started_at_ms*/ 100,
-            )
-        };
-        state.observe_server_notification(&ServerNotification::ItemStarted(item(Vec::new())));
-        state.observe_server_notification(&ServerNotification::ReasoningSummaryTextDelta(
-            ReasoningSummaryTextDeltaNotification {
-                thread_id: "thread".into(),
-                turn_id: "review".into(),
-                item_id: "reasoning".into(),
-                summary_index: 0,
-                delta: "Checking the diff".into(),
-            },
-        ));
-
-        let item = item(vec!["Checking the diff".into()]);
-        let snapshot = state.active_turn_snapshot().expect("active review");
-        assert_eq!(snapshot.id, "delegate");
-        assert_eq!(snapshot.items.as_slice(), std::slice::from_ref(&item.item));
-        assert_eq!(state.live_thread_projection().in_progress_items(), [item]);
-        Ok(())
     }
 
     const TEST_TURN_COMPLETED_AT: i64 = 1_716_000_456;
@@ -2540,10 +2434,6 @@ mod tests {
     async fn command_execution_started_helper_emits_once() -> Result<()> {
         let conversation_id = ThreadId::new();
         let thread_state = new_thread_state();
-        thread_state
-            .lock()
-            .await
-            .observe_server_notification(&turn_started(&conversation_id.to_string(), "turn-1"));
         let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
         let outgoing = Arc::new(OutgoingMessageSender::new(
             tx,
@@ -2617,10 +2507,6 @@ mod tests {
     {
         let conversation_id = ThreadId::new();
         let thread_state = new_thread_state();
-        thread_state
-            .lock()
-            .await
-            .observe_server_notification(&turn_started(&conversation_id.to_string(), "turn-1"));
         let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
         let outgoing = Arc::new(OutgoingMessageSender::new(
             tx,
@@ -2736,13 +2622,6 @@ mod tests {
             thread_watch_manager: thread_watch_manager.clone(),
         };
 
-        thread_state
-            .lock()
-            .await
-            .observe_server_notification(&turn_started(
-                &conversation_id.to_string(),
-                "turn-guardian-approved",
-            ));
         guardian_context
             .apply_guardian_assessment_event(guardian_command_assessment(
                 "cmd-guardian-approved",
@@ -2815,13 +2694,6 @@ mod tests {
             "approved review should not complete the command item"
         );
 
-        thread_state
-            .lock()
-            .await
-            .observe_server_notification(&turn_started(
-                &conversation_id.to_string(),
-                "turn-guardian-denied",
-            ));
         guardian_context
             .apply_guardian_assessment_event(guardian_command_assessment(
                 "cmd-guardian-denied",
@@ -3128,59 +3000,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_handle_error_records_failed_turn() -> Result<()> {
+    async fn test_handle_error_records_message() -> Result<()> {
         let event_turn_id = "turn-1";
-        let conversation_id = ThreadId::new();
         let thread_state = new_thread_state();
-        let error = TurnError {
-            misalignment: None,
-            message: "boom".to_string(),
-            codex_error_info: Some(V2CodexErrorInfo::InternalServerError),
-            additional_details: None,
-        };
-        {
-            let mut state = thread_state.lock().await;
-            state.note_turn_started(event_turn_id, /*started_at*/ None);
-            state.observe_server_notification(&turn_started("thread-1", event_turn_id));
-        }
-        let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            tx,
-            codex_analytics::AnalyticsEventsClient::disabled(),
-        ));
-        let outgoing = ThreadScopedOutgoingMessageSender::new(
-            outgoing,
-            vec![ConnectionId(1)],
-            conversation_id,
-        );
-        handle_error_notification(
-            conversation_id,
+
+        thread_state
+            .lock()
+            .await
+            .note_turn_started(event_turn_id, /*started_at*/ None);
+        handle_error(
             event_turn_id,
-            error.clone(),
-            &outgoing,
+            TurnError {
+                misalignment: None,
+                message: "boom".to_string(),
+                codex_error_info: Some(V2CodexErrorInfo::InternalServerError),
+                additional_details: None,
+            },
             &thread_state,
         )
         .await;
 
-        {
-            let mut state = thread_state.lock().await;
-            assert_eq!(
-                state.take_turn_summary(event_turn_id).last_error,
-                Some(error.clone())
-            );
-            let turn = state.active_turn_snapshot().expect("active turn");
-            assert_eq!(turn.status, TurnStatus::Failed);
-            assert_eq!(turn.error, Some(error));
-        }
-        assert!(matches!(
-            recv_broadcast_notification(&mut rx).await?,
-            ServerNotification::Error(_)
-        ));
+        let turn_summary = thread_state.lock().await.take_turn_summary(event_turn_id);
+        assert_eq!(
+            turn_summary.last_error,
+            Some(TurnError {
+                misalignment: None,
+                message: "boom".to_string(),
+                codex_error_info: Some(V2CodexErrorInfo::InternalServerError),
+                additional_details: None,
+            })
+        );
         Ok(())
     }
 
     #[tokio::test]
-    async fn turn_started_uses_event_metadata_and_omits_active_snapshot_items() -> Result<()> {
+    async fn turn_started_omits_active_snapshot_items() -> Result<()> {
         let client_turn_id = "caller:thread/turn-1";
         let codex_home = TempDir::new()?;
         let config = load_default_config_for_test(&codex_home).await;
@@ -3200,21 +3054,32 @@ mod tests {
             .start_thread(codex_core::StartThreadOptions::new(config.clone()))
             .await?;
         let thread_state = new_thread_state();
-        let started = EventMsg::TurnStarted(codex_protocol::protocol::TurnStartedEvent {
-            turn_attribution: None,
-            turn_id: "turn-1".to_string(),
-            client_turn_id: Some(client_turn_id.to_string()),
-            root_turn_id: None,
-            trace_id: None,
-            started_at: Some(42),
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        });
         {
             let mut state = thread_state.lock().await;
-            state
-                .observe_server_notification(&turn_started(&conversation_id.to_string(), "turn-0"));
-            state.track_current_turn_event("turn-1", &started);
+            state.track_current_turn_event(
+                "turn-1",
+                &EventMsg::TurnStarted(codex_protocol::protocol::TurnStartedEvent {
+                    turn_attribution: None,
+                    turn_id: "turn-1".to_string(),
+                    client_turn_id: Some(client_turn_id.to_string()),
+                    root_turn_id: None,
+                    trace_id: None,
+                    started_at: Some(42),
+                    model_context_window: None,
+                    collaboration_mode_kind: Default::default(),
+                }),
+            );
+            state.track_current_turn_event(
+                "turn-1",
+                &EventMsg::UserMessage(codex_protocol::protocol::UserMessageEvent {
+                    client_id: None,
+                    message: "already tracked".to_string(),
+                    images: None,
+                    local_images: Vec::new(),
+                    text_elements: Vec::new(),
+                    ..Default::default()
+                }),
+            );
         }
         let thread_watch_manager = ThreadWatchManager::new();
         let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
@@ -3231,7 +3096,16 @@ mod tests {
         apply_bespoke_event_handling(
             Event {
                 id: "turn-1".to_string(),
-                msg: started,
+                msg: EventMsg::TurnStarted(codex_protocol::protocol::TurnStartedEvent {
+                    turn_attribution: None,
+                    turn_id: "turn-1".to_string(),
+                    client_turn_id: Some(client_turn_id.to_string()),
+                    root_turn_id: None,
+                    trace_id: None,
+                    started_at: Some(42),
+                    model_context_window: None,
+                    collaboration_mode_kind: Default::default(),
+                }),
             },
             conversation_id,
             Arc::clone(&conversation),

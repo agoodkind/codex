@@ -4,7 +4,7 @@
 
 use crate::app_server_session::ATTACHED_SIDE_CHAT_SOURCE;
 use crate::legacy_core::config::Config;
-use crate::worktree_startup::WorktreeSourceConfig;
+use crate::legacy_core::config::ConfigBuilder;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::DynamicToolCallOutputContentItem;
@@ -17,7 +17,6 @@ use codex_app_server_protocol::ThreadAttachmentListResponse;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadSource;
-use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_worktree::CreateWorktree;
 use codex_worktree::WorktreeManager;
 use codex_worktree::WorktreeSettings;
@@ -35,8 +34,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub(crate) struct ManagedWorktreeTools {
     manager: WorktreeManager,
-    codex_home: AbsolutePathBuf,
-    source_config: WorktreeSourceConfig,
+    source_config_builder: ConfigBuilder,
     operations: Arc<Mutex<HashMap<String, Operation>>>,
 }
 
@@ -68,10 +66,7 @@ struct ListArguments {
 }
 
 impl ManagedWorktreeTools {
-    pub(crate) async fn new(
-        config: &Config,
-        source_config: WorktreeSourceConfig,
-    ) -> anyhow::Result<Self> {
+    pub(crate) async fn new(config: &Config) -> anyhow::Result<Self> {
         anyhow::ensure!(
             !config.active_project.is_untrusted(),
             "Worktree tools require a trusted source project"
@@ -88,10 +83,15 @@ impl ManagedWorktreeTools {
                 &config.codex_home,
                 host.config_toml.desktop.as_ref(),
             )?),
-            codex_home: config.codex_home.clone(),
-            source_config,
+            source_config_builder: ConfigBuilder::default()
+                .codex_home(config.codex_home.to_path_buf()),
             operations: Arc::default(),
         })
+    }
+
+    pub(crate) fn with_source_config_builder(mut self, builder: ConfigBuilder) -> Self {
+        self.source_config_builder = builder;
+        self
     }
 
     pub(crate) async fn execute(
@@ -212,13 +212,14 @@ impl ManagedWorktreeTools {
                     );
                 }
                 let source_cwd = PathBuf::from(environments[0].cwd.as_str());
-                if self
-                    .source_config
+                let source = self
+                    .source_config_builder
                     .clone()
-                    .source_is_untrusted(&self.codex_home, &source_cwd)
+                    .fallback_cwd(Some(source_cwd.clone()))
+                    .build()
                     .await
-                    .map_err(|error| error.to_string())?
-                {
+                    .map_err(|error| error.to_string())?;
+                if source.active_project.is_untrusted() {
                     return Err("Source project is explicitly untrusted".to_owned());
                 }
                 let mut operations = self.operations.lock().await;

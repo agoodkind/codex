@@ -7,14 +7,12 @@ use codex_app_server_protocol::PatchApplyStatus;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadTokenUsage;
-use codex_app_server_protocol::TurnError;
 use codex_app_server_protocol::TurnStatus;
 use codex_core::config::Config;
 use codex_exec_server::BoundOutput;
 use codex_model_provider_info::WireApi;
 use codex_protocol::num_format::format_with_separators;
 use codex_protocol::protocol::SessionConfiguredEvent;
-use codex_utils_cli::sanitize_terminal_text;
 use codex_utils_path_uri::PathUri;
 use codex_utils_sandbox_summary::summarize_permission_profile;
 use owo_colors::OwoColorize;
@@ -71,14 +69,6 @@ impl EventProcessorWithHumanOutput {
         }
     }
 
-    fn render_turn_error(&mut self, error: &TurnError) {
-        self.output.stderr(format_args!(
-            "{} {}",
-            "ERROR:".style(self.red).style(self.bold),
-            sanitize_terminal_text(error.message.as_str().into())
-        ));
-    }
-
     fn render_item_started(&mut self, item: &ThreadItemPayload) {
         match item {
             ThreadItemPayload::CommandExecution { command, cwd, .. } => {
@@ -115,18 +105,14 @@ impl EventProcessorWithHumanOutput {
         }
     }
 
-    fn render_agent_message(&mut self, text: &str) {
-        self.output.stderr(format_args!(
-            "{}\n{}",
-            "codex".style(self.italic).style(self.magenta),
-            text
-        ));
-    }
-
     fn render_item_completed(&mut self, item: ThreadItemPayload) {
         match item {
             ThreadItemPayload::AgentMessage { text, .. } => {
-                self.render_agent_message(&text);
+                self.output.stderr(format_args!(
+                    "{}\n{}",
+                    "codex".style(self.italic).style(self.magenta),
+                    text
+                ));
                 self.final_message = Some(text);
                 self.final_message_rendered = true;
             }
@@ -303,7 +289,11 @@ impl EventProcessor for EventProcessorWithHumanOutput {
                 CodexStatus::Running
             }
             ServerNotification::Error(notification) => {
-                self.render_turn_error(&notification.error);
+                self.output.stderr(format_args!(
+                    "{} {}",
+                    "ERROR:".style(self.red).style(self.bold),
+                    notification.error
+                ));
                 CodexStatus::Running
             }
             ServerNotification::DeprecationNotice(notification) => {
@@ -378,7 +368,11 @@ impl EventProcessor for EventProcessorWithHumanOutput {
                     self.final_message_rendered = false;
                     self.emit_final_message_on_shutdown = false;
                     if let Some(error) = notification.turn.error {
-                        self.render_turn_error(&error);
+                        self.output.stderr(format_args!(
+                            "{} {}",
+                            "ERROR:".style(self.red).style(self.bold),
+                            error
+                        ));
                     }
                     CodexStatus::InitiateShutdown
                 }
@@ -434,13 +428,6 @@ impl EventProcessor for EventProcessorWithHumanOutput {
                 CodexStatus::Running
             }
             ServerNotification::TurnStarted(_) => {
-                // A continuation skips shutdown, where recovered messages normally print.
-                if let Some(message) = self.final_message.take()
-                    && !self.final_message_rendered
-                {
-                    self.render_agent_message(&message);
-                }
-                self.final_message_rendered = false;
                 self.last_turn_diff.clear();
                 CodexStatus::Running
             }
@@ -534,8 +521,8 @@ fn config_summary_entries(
     if config.model_provider.wire_api == WireApi::Responses {
         entries.push((
             "reasoning effort",
-            session_configured_event
-                .reasoning_effort
+            config
+                .model_reasoning_effort
                 .as_ref()
                 .map(std::string::ToString::to_string)
                 .unwrap_or_else(|| "none".to_string()),

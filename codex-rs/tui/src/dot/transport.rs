@@ -29,19 +29,15 @@ use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::GetAuthStatusParams;
 use codex_app_server_protocol::GetAuthStatusResponse;
 use codex_app_server_protocol::RequestId;
-use codex_backend_client::AccountsCheckResponse;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::RequestBuilder;
 use codex_http_client::RouteAwareClientPool;
 use codex_login::CodexAuth;
 use codex_login::TokenData;
-use codex_login::token_data::parse_chatgpt_account_user_id;
 use codex_login::token_data::parse_chatgpt_jwt_claims;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use std::sync::Arc;
-use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -93,7 +89,6 @@ struct RoomReceipt {
 struct Room {
     id: String,
     aeon_id: String,
-    membership_status: Option<String>,
     members: Vec<Member>,
     #[serde(default)]
     read_receipts: Vec<RoomReceipt>,
@@ -277,12 +272,6 @@ pub(crate) struct Snapshot {
     pub page: Page,
 }
 
-#[derive(PartialEq, Eq)]
-enum Viewer {
-    Personal(String),
-    Workspace(String),
-}
-
 #[derive(Clone)]
 pub(crate) struct Client {
     pub(super) connector: codex_websocket_client::WebSocketConnector,
@@ -291,15 +280,13 @@ pub(crate) struct Client {
     base: String,
     auth_config: codex_login::AuthConfig,
     auth: CodexAuth,
-    viewer: Arc<OnceCell<Viewer>>,
 }
 
 /// Both parts are needed to identify a user across independently refreshed tokens.
 fn identity(login: &TokenData) -> Option<(&str, &str)> {
     let account = login.account_id.as_deref()?;
     let user = login.id_token.chatgpt_user_id.as_deref()?;
-    (!account.is_empty() && account.trim() == account && !user.is_empty() && user.trim() == user)
-        .then_some((account, user))
+    (!account.trim().is_empty() && !user.trim().is_empty()).then_some((account, user))
 }
 
 /// A local app-server can retain an earlier access token after the CLI refreshes.
@@ -317,10 +304,6 @@ fn matches_local_login(local: &TokenData, status: &GetAuthStatusResponse) -> boo
     if token == local.access_token {
         return true;
     }
-    token_matches_identity(local, token)
-}
-
-fn token_matches_identity(local: &TokenData, token: &str) -> bool {
     let Some((account, user)) = identity(local) else {
         return false;
     };
@@ -341,36 +324,6 @@ impl Client {
         if !matches!(auth, CodexAuth::Chatgpt(_)) || auth.is_fedramp_account() {
             bail!("Dot conversation requires a local ChatGPT login");
         }
-        let client = Self {
-            connector:codex_websocket_client::WebSocketConnector::new(&config.http_client_factory())?,
-            http: RouteAwareClientPool::with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging(
-                config.http_client_factory(), ClientRouteClass::Api),
-            downloads: RouteAwareClientPool::new_without_redirects_or_request_logging(
-                config.http_client_factory(), ClientRouteClass::Other),
-            base: config.chatgpt_base_url.trim_end_matches('/').to_string(),
-            auth_config: config.auth_config(),
-            auth,
-            viewer: Arc::default(),
-        };
-        client.check_server_login(server).await?;
-        Ok(client)
-    }
-
-    /// Reuse the room's verified viewer so a token refresh does not require
-    /// another account lookup. Both the server and current local login must
-    /// still match the account that opened the room.
-    pub(crate) async fn recheck_login(
-        &self,
-        config: &Config,
-        server: &AppServerRequestHandle,
-    ) -> Result<()> {
-        self.check_server_login(server).await?;
-        let mut client = self.clone();
-        client.auth_config = config.auth_config();
-        client.current_auth().await.map(drop)
-    }
-
-    async fn check_server_login(&self, server: &AppServerRequestHandle) -> Result<()> {
         let status: GetAuthStatusResponse = server
             .request_typed(ClientRequest::GetAuthStatus {
                 request_id: RequestId::String(Uuid::new_v4().to_string()),
@@ -384,45 +337,23 @@ impl Client {
         if status.requires_openai_auth == Some(false) {
             bail!("The active model provider does not expose the app-server's ChatGPT login");
         }
-        self.verify_server_membership(&status).await
-    }
-
-    async fn verify_server_membership(&self, status: &GetAuthStatusResponse) -> Result<()> {
-        let local = self.auth.get_token_data()?;
-        if !matches_local_login(&local, status) {
+        if !matches_local_login(&auth.get_token_data()?, &status) {
             bail!("Dot conversation requires a matching local ChatGPT login");
         }
-        let token = status.auth_token.as_deref().ok_or(LoginChanged)?;
-        if token != local.access_token {
-            let account = local.account_id.as_deref().ok_or(LoginChanged)?;
-            let membership = parse_chatgpt_account_user_id(token, account).ok().flatten();
-            if membership != self.auth.get_chatgpt_account_user_id()
-                && !matches!(self.viewer().await?, Viewer::Personal(_))
-            {
-                return Err(LoginChanged.into());
-            }
-        }
-        Ok(())
-    }
-
-    /// A queued worker can finish without taking a snapshot. Only a verified
-    /// room for this login can tell it whether a rotated membership matters.
-    pub(crate) fn reuse_viewer(&mut self, room: &Self) {
-        if self.viewer.get().is_none()
-            && room.viewer.get().is_some()
-            && self.base == room.base
-            && self.same_login(room)
-        {
-            self.viewer = Arc::clone(&room.viewer);
-        }
+        Ok(Self {
+            connector:codex_websocket_client::WebSocketConnector::new(&config.http_client_factory())?,
+            http: RouteAwareClientPool::with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging(
+                config.http_client_factory(), ClientRouteClass::Api),
+            downloads: RouteAwareClientPool::new_without_redirects_or_request_logging(
+                config.http_client_factory(), ClientRouteClass::Other),
+            base: config.chatgpt_base_url.trim_end_matches('/').to_string(),
+            auth_config: config.auth_config(),
+            auth,
+        })
     }
 
     pub fn same_login(&self, other: &Self) -> bool {
-        match (self.viewer.get(), other.viewer.get()) {
-            (Some(left), Some(right)) if left != right => false,
-            (None, Some(_)) => other.matches_identity(&self.auth),
-            _ => self.matches_identity(&other.auth),
-        }
+        self.matches_identity(&other.auth)
     }
 
     fn matches_identity(&self, auth: &CodexAuth) -> bool {
@@ -432,16 +363,8 @@ impl Client {
         if opened.account_id != current.account_id {
             return false;
         }
-        let previous = identity(&opened);
-        let next = identity(&current);
-        if previous.is_some() || next.is_some() {
-            return previous == next
-                && (opened.access_token == current.access_token
-                    || (token_matches_identity(&opened, &opened.access_token)
-                        && token_matches_identity(&current, &current.access_token)
-                        && (matches!(self.viewer.get(), Some(Viewer::Personal(_)))
-                            || self.auth.get_chatgpt_account_user_id()
-                                == auth.get_chatgpt_account_user_id())));
+        if let (Some(previous), Some(next)) = (identity(&opened), identity(&current)) {
+            return previous == next;
         }
         // Owner IDs and legacy tokens must never override a conflicting user claim.
         if opened
@@ -740,54 +663,6 @@ impl Client {
         Ok(())
     }
 
-    /// Messaging uses the global user in personal accounts and the membership in
-    /// workspaces, even when the selected Dot itself is personal.
-    async fn viewer(&self) -> Result<&Viewer> {
-        self.viewer
-            .get_or_try_init(|| async {
-                let unknown = || RoomUnavailable("Could not verify the signed-in Dot viewer");
-                let login = self.auth.get_token_data()?;
-                let (account, user) = identity(&login).ok_or_else(unknown)?;
-                if !token_matches_identity(&login, &login.access_token) {
-                    return Err(unknown().into());
-                }
-                let inventory: AccountsCheckResponse = self
-                    .json(self.http.get(format!("{}/wham/accounts/check", self.base)))
-                    .await
-                    .map_err(|error| {
-                        if error.is::<RoomUnavailable>() {
-                            // An unavailable account inventory does not revoke a room.
-                            anyhow::anyhow!("Could not verify the selected Dot account")
-                        } else {
-                            error
-                        }
-                    })?;
-                let mut matches = inventory
-                    .accounts
-                    .iter()
-                    .filter(|entry| entry.id == account);
-                let selected = matches.next().ok_or_else(unknown)?;
-                if !inventory.inventory_complete
-                    || matches.next().is_some()
-                    || selected.is_deactivated
-                    || selected.is_government_workspace()
-                    || selected.can_access_with_session == Some(false)
-                {
-                    return Err(unknown().into());
-                }
-                match selected.structure.as_str() {
-                    "personal" => Ok(Viewer::Personal(user.to_owned())),
-                    "workspace" => self
-                        .auth
-                        .get_chatgpt_account_user_id()
-                        .map(Viewer::Workspace)
-                        .ok_or_else(|| unknown().into()),
-                    _ => Err(unknown().into()),
-                }
-            })
-            .await
-    }
-
     pub async fn snapshot(
         &self,
         profile: &Profile,
@@ -795,25 +670,25 @@ impl Client {
     ) -> Result<Snapshot> {
         let id = &profile.messaging_room_id;
         Uuid::parse_str(id).context("Invalid Dot room identifier")?;
-        let (room, mut page, expected): (Room, Page, _) = tokio::try_join!(
+        let (room, mut page): (Room, Page) = tokio::try_join!(
             self.json(self.http.get(format!("{}/messaging/rooms/{id}", self.base))),
-            self.page(id, /*before*/ None),
-            self.viewer()
+            self.page(id, /*before*/ None)
         )?;
         if &room.id != id || room.aeon_id != profile.id {
             return Err(RoomUnavailable("The selected Dot room changed").into());
         }
-        if room.membership_status.as_deref() != Some("active") {
-            return Err(RoomUnavailable("This Dot is unavailable.").into());
-        }
-        let mut humans = room.members.iter().filter(|m| m.aeon_id.is_none());
-        let viewer = humans
-            .next()
+        let viewer = room
+            .members
+            .iter()
+            .find(|m| m.aeon_id.is_none())
             .ok_or(RoomUnavailable("The viewer is missing from the room"))?
             .account_user_id
             .clone();
-        let (Viewer::Personal(expected) | Viewer::Workspace(expected)) = expected;
-        if &viewer != expected || humans.next().is_some() {
+        if self
+            .auth
+            .get_chatgpt_account_user_id()
+            .is_some_and(|id| id != viewer)
+        {
             return Err(RoomUnavailable("The room belongs to another viewer").into());
         }
         let dot_member = room
@@ -854,7 +729,6 @@ impl Client {
             }
             page.prev_cursor = before;
         }
-        self.check_login().await?;
         Ok(Snapshot {
             viewer,
             dot_member,

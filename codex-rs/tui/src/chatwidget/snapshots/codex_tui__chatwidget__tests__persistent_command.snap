@@ -1,9 +1,0 @@
----
-source: tui/src/chatwidget/tests/slash_commands.rs
-expression: menu
----
-› /persistent  enable persistent mode
-
-› /persistent
-
-  GPT-5.5 default · /tmp/project

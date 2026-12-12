@@ -32,6 +32,10 @@ use crate::key_hint::is_altgr;
 use crate::keymap::EditorKeymap;
 use crate::keymap::KeymapContext;
 use crate::keymap::RuntimeKeymap;
+use crate::keymap::VimNormalKeymap;
+use crate::keymap::VimOperatorKeymap;
+use crate::keymap::VimSearchKeymap;
+use crate::keymap::VimTextObjectKeymap;
 use crate::width::display_width;
 use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::TextElement as UserTextElement;
@@ -173,7 +177,11 @@ pub(crate) struct TextArea {
     vim_commands: VimCommandState,
     vim_search: vim_search::VimSearch,
     vim_search_enabled: bool,
-    pub(super) keymap: RuntimeKeymap,
+    editor_keymap: Arc<EditorKeymap>,
+    vim_normal_keymap: Arc<VimNormalKeymap>,
+    vim_operator_keymap: VimOperatorKeymap,
+    vim_search_keymap: VimSearchKeymap,
+    vim_text_object_keymap: VimTextObjectKeymap,
 }
 
 #[derive(Debug, Clone)]
@@ -221,10 +229,7 @@ impl Default for TextArea {
 
 impl TextArea {
     pub fn new() -> Self {
-        Self::with_keymap(RuntimeKeymap::defaults())
-    }
-
-    pub(super) fn with_keymap(keymap: RuntimeKeymap) -> Self {
+        let defaults = RuntimeKeymap::defaults();
         Self {
             paste_anchor: None,
             text: String::new(),
@@ -250,18 +255,26 @@ impl TextArea {
             vim_commands: VimCommandState::default(),
             vim_search: vim_search::VimSearch::default(),
             vim_search_enabled: false,
-            keymap,
+            editor_keymap: defaults.editor,
+            vim_normal_keymap: defaults.vim_normal,
+            vim_operator_keymap: defaults.vim_operator,
+            vim_search_keymap: defaults.vim_search,
+            vim_text_object_keymap: defaults.vim_text_object,
         }
     }
 
     /// Replace the editor and Vim keymaps used by subsequent text-editing input.
     ///
-    /// This method intentionally swaps only the shared keymap snapshot. It does not
+    /// This method intentionally swaps only the keymap caches. It does not
     /// reinterpret pending input, change Vim mode, move the cursor, or mutate
     /// the kill buffer, so callers can safely apply a live config update while
     /// preserving the current draft exactly as typed.
     pub fn set_keymap_bindings(&mut self, keymap: &RuntimeKeymap) {
-        self.keymap = keymap.clone();
+        self.editor_keymap = Arc::clone(&keymap.editor);
+        self.vim_normal_keymap = keymap.vim_normal.clone();
+        self.vim_operator_keymap = keymap.vim_operator.clone();
+        self.vim_search_keymap = keymap.vim_search.clone();
+        self.vim_text_object_keymap = keymap.vim_text_object.clone();
     }
 
     /// Replace the visible textarea text and clear any existing text elements.
@@ -739,7 +752,7 @@ impl TextArea {
             }
             self.handle_vim_input(event);
         } else {
-            let keymap = self.keymap.editor.clone();
+            let keymap = self.editor_keymap.clone();
             self.input_with_keymap(event, &keymap);
         }
     }
@@ -910,12 +923,12 @@ impl TextArea {
         {
             return;
         }
-        let keymap = self.keymap.editor.clone();
+        let keymap = self.editor_keymap.clone();
         self.input_with_keymap(event, &keymap);
     }
 
     pub(in crate::bottom_pane) fn is_delete_backward_key(&self, event: KeyEvent) -> bool {
-        self.keymap.editor.delete_backward.is_pressed(event)
+        self.editor_keymap.delete_backward.is_pressed(event)
     }
 
     fn leave_vim_insert_mode(&mut self) {
@@ -945,29 +958,29 @@ impl TextArea {
             }
         }
 
-        if self.keymap.vim_normal.enter_insert.is_pressed(event) {
+        if self.vim_normal_keymap.enter_insert.is_pressed(event) {
             self.start_vim_edit(VimAction::Insert(VimInsertPosition::Cursor));
             return;
         }
-        if self.keymap.vim_normal.append_after_cursor.is_pressed(event) {
+        if self.vim_normal_keymap.append_after_cursor.is_pressed(event) {
             self.start_vim_edit(VimAction::Insert(VimInsertPosition::AfterCursor));
             return;
         }
-        if self.keymap.vim_normal.append_line_end.is_pressed(event) {
+        if self.vim_normal_keymap.append_line_end.is_pressed(event) {
             self.start_vim_edit(VimAction::Insert(VimInsertPosition::LineEnd));
             return;
         }
-        if self.keymap.vim_normal.insert_line_start.is_pressed(event) {
+        if self.vim_normal_keymap.insert_line_start.is_pressed(event) {
             self.start_vim_edit(VimAction::Insert(VimInsertPosition::LineStart));
             return;
         }
-        if self.keymap.vim_normal.open_line_below.is_pressed(event) {
+        if self.vim_normal_keymap.open_line_below.is_pressed(event) {
             if !self.single_line {
                 self.start_vim_edit(VimAction::Insert(VimInsertPosition::OpenBelow));
             }
             return;
         }
-        if self.keymap.vim_normal.open_line_above.is_pressed(event) {
+        if self.vim_normal_keymap.open_line_above.is_pressed(event) {
             if !self.single_line {
                 self.start_vim_edit(VimAction::Insert(VimInsertPosition::OpenAbove));
             }
@@ -977,70 +990,67 @@ impl TextArea {
             self.move_vim_counted(motion, self.vim_commands.counts.value());
             return;
         }
-        if self.keymap.vim_normal.delete_char.is_pressed(event) {
+        if self.vim_normal_keymap.delete_char.is_pressed(event) {
             self.start_vim_edit(VimAction::Delete(VimEditTarget::Character));
             return;
         }
-        if self.keymap.vim_normal.substitute_char.is_pressed(event) {
+        if self.vim_normal_keymap.substitute_char.is_pressed(event) {
             self.start_vim_edit(VimAction::Change(VimEditTarget::Character));
             return;
         }
-        if self.keymap.vim_normal.delete_to_line_end.is_pressed(event) {
+        if self.vim_normal_keymap.delete_to_line_end.is_pressed(event) {
             self.start_vim_edit(VimAction::Delete(VimEditTarget::LineEnd));
             return;
         }
-        if self.keymap.vim_normal.change_to_line_end.is_pressed(event) {
+        if self.vim_normal_keymap.change_to_line_end.is_pressed(event) {
             self.start_vim_edit(VimAction::Change(VimEditTarget::LineEnd));
             return;
         }
-        if self.keymap.vim_normal.yank_line.is_pressed(event) {
+        if self.vim_normal_keymap.yank_line.is_pressed(event) {
             self.yank_vim_lines(self.vim_commands.counts.value());
             return;
         }
         if self
-            .keymap
-            .vim_normal
+            .vim_normal_keymap
             .delete_char_backward
             .is_pressed(event)
         {
             self.start_vim_edit(VimAction::Delete(VimEditTarget::Motion(VimMotion::Left)));
             return;
         }
-        if self.keymap.vim_normal.substitute_line.is_pressed(event) {
+        if self.vim_normal_keymap.substitute_line.is_pressed(event) {
             self.start_vim_edit(VimAction::Change(VimEditTarget::Line));
             return;
         }
-        if self.keymap.vim_normal.paste_before.is_pressed(event) {
+        if self.vim_normal_keymap.paste_before.is_pressed(event) {
             self.start_vim_edit(VimAction::PasteBefore);
             return;
         }
-        if self.keymap.vim_normal.paste_after.is_pressed(event) {
+        if self.vim_normal_keymap.paste_after.is_pressed(event) {
             self.start_vim_edit(VimAction::PasteAfter);
             return;
         }
         if self
-            .keymap
-            .vim_normal
+            .vim_normal_keymap
             .start_delete_operator
             .is_pressed(event)
         {
             self.vim_pending = VimPending::Operator(VimOperator::Delete);
             return;
         }
-        if self.keymap.vim_normal.start_yank_operator.is_pressed(event) {
+        if self.vim_normal_keymap.start_yank_operator.is_pressed(event) {
             self.vim_pending = VimPending::Operator(VimOperator::Yank);
             return;
         }
         if self
-            .keymap
-            .vim_normal
+            .vim_normal_keymap
             .start_change_operator
             .is_pressed(event)
         {
             self.vim_pending = VimPending::Operator(VimOperator::Change);
             return;
         }
-        if self.keymap.vim_normal.cancel_operator.is_pressed(event) {
+        if self.vim_normal_keymap.cancel_operator.is_pressed(event) {
             self.vim_pending = VimPending::None;
             self.cancel_vim_search();
             return;
@@ -1049,15 +1059,15 @@ impl TextArea {
     }
 
     fn handle_vim_operator(&mut self, op: VimOperator, event: KeyEvent) -> bool {
-        if op == VimOperator::Delete && self.keymap.vim_operator.delete_line.is_pressed(event) {
+        if op == VimOperator::Delete && self.vim_operator_keymap.delete_line.is_pressed(event) {
             self.start_vim_edit(VimAction::Delete(VimEditTarget::Line));
             return true;
         }
-        if op == VimOperator::Yank && self.keymap.vim_operator.yank_line.is_pressed(event) {
+        if op == VimOperator::Yank && self.vim_operator_keymap.yank_line.is_pressed(event) {
             self.yank_vim_lines(self.vim_commands.counts.value());
             return true;
         }
-        if self.keymap.vim_operator.cancel.is_pressed(event) {
+        if self.vim_operator_keymap.cancel.is_pressed(event) {
             return true;
         }
         if let Some(scope) = self.vim_text_object_scope_for_event(event) {
@@ -1088,8 +1098,7 @@ impl TextArea {
         }
         if op == VimOperator::Change
             && self
-                .keymap
-                .vim_normal
+                .vim_normal_keymap
                 .start_change_operator
                 .is_pressed(event)
         {
@@ -1105,7 +1114,7 @@ impl TextArea {
         scope: VimTextObjectScope,
         event: KeyEvent,
     ) -> bool {
-        if self.keymap.vim_text_object.cancel.is_pressed(event) {
+        if self.vim_text_object_keymap.cancel.is_pressed(event) {
             return true;
         }
         let Some(object) = self.vim_text_object_for_event(event) else {
@@ -1134,41 +1143,39 @@ impl TextArea {
     }
 
     fn vim_motion_for_event(&self, event: KeyEvent) -> Option<VimMotion> {
-        if self.keymap.vim_operator.motion_left.is_pressed(event) {
+        if self.vim_operator_keymap.motion_left.is_pressed(event) {
             return Some(VimMotion::Left);
         }
-        if self.keymap.vim_operator.motion_right.is_pressed(event) {
+        if self.vim_operator_keymap.motion_right.is_pressed(event) {
             return Some(VimMotion::Right);
         }
-        if self.keymap.vim_operator.motion_down.is_pressed(event) {
+        if self.vim_operator_keymap.motion_down.is_pressed(event) {
             return Some(VimMotion::Down);
         }
-        if self.keymap.vim_operator.motion_up.is_pressed(event) {
+        if self.vim_operator_keymap.motion_up.is_pressed(event) {
             return Some(VimMotion::Up);
         }
         if self
-            .keymap
-            .vim_operator
+            .vim_operator_keymap
             .motion_word_forward
             .is_pressed(event)
         {
             return Some(VimMotion::WordForward);
         }
         if self
-            .keymap
-            .vim_operator
+            .vim_operator_keymap
             .motion_word_backward
             .is_pressed(event)
         {
             return Some(VimMotion::WordBackward);
         }
-        if self.keymap.vim_operator.motion_word_end.is_pressed(event) {
+        if self.vim_operator_keymap.motion_word_end.is_pressed(event) {
             return Some(VimMotion::WordEnd);
         }
-        if self.keymap.vim_operator.motion_line_start.is_pressed(event) {
+        if self.vim_operator_keymap.motion_line_start.is_pressed(event) {
             return Some(VimMotion::LineStart);
         }
-        if self.keymap.vim_operator.motion_line_end.is_pressed(event) {
+        if self.vim_operator_keymap.motion_line_end.is_pressed(event) {
             return Some(VimMotion::LineEnd);
         }
         None
@@ -2931,7 +2938,7 @@ mod tests {
     #[test]
     fn vim_shift_i_enters_insert_at_first_non_blank_with_shift_only_binding() {
         let mut t = ta_with("hello\n  world");
-        Arc::make_mut(&mut t.keymap.vim_normal).insert_line_start =
+        Arc::make_mut(&mut t.vim_normal_keymap).insert_line_start =
             vec![key_hint::shift(KeyCode::Char('i'))];
         t.set_cursor(/*pos*/ "hello\n  wor".len());
         t.set_vim_enabled(/*enabled*/ true);
@@ -2945,7 +2952,7 @@ mod tests {
     #[test]
     fn vim_shift_a_enters_insert_at_line_end_with_shift_only_binding() {
         let mut t = ta_with("hello\nworld");
-        Arc::make_mut(&mut t.keymap.vim_normal).append_line_end =
+        Arc::make_mut(&mut t.vim_normal_keymap).append_line_end =
             vec![key_hint::shift(KeyCode::Char('a'))];
         t.set_cursor(/*pos*/ 8);
         t.set_vim_enabled(/*enabled*/ true);
@@ -3045,7 +3052,7 @@ mod tests {
     #[test]
     fn vim_shift_o_opens_line_above_with_shift_only_binding() {
         let mut t = ta_with("hello\nworld");
-        Arc::make_mut(&mut t.keymap.vim_normal).open_line_above =
+        Arc::make_mut(&mut t.vim_normal_keymap).open_line_above =
             vec![key_hint::shift(KeyCode::Char('o'))];
         t.set_cursor(/*pos*/ 8);
         t.set_vim_enabled(/*enabled*/ true);
@@ -3480,7 +3487,7 @@ mod tests {
     fn kill_whole_line_keymap_dispatch_uses_linewise_kill() {
         let mut t = ta_with("abc\ndef\nghi");
         t.set_cursor(/*pos*/ 5);
-        let mut keymap = RuntimeKeymap::defaults().editor.clone();
+        let mut keymap = RuntimeKeymap::defaults().editor;
         Arc::make_mut(&mut keymap).kill_line_start.clear();
         Arc::make_mut(&mut keymap).kill_whole_line = vec![key_hint::ctrl(KeyCode::Char('u'))];
 
@@ -3731,7 +3738,7 @@ mod tests {
     fn c0_control_chars_respect_unbound_editor_movement() {
         let mut t = ta_with("a\nb");
         t.set_cursor(/*pos*/ 2);
-        let mut keymap = RuntimeKeymap::defaults().editor.clone();
+        let mut keymap = RuntimeKeymap::defaults().editor;
         Arc::make_mut(&mut keymap).move_up.clear();
 
         t.input_with_keymap(
@@ -3746,7 +3753,7 @@ mod tests {
     fn c0_control_chars_respect_remapped_editor_movement() {
         let mut t = ta_with("a\nb");
         t.set_cursor(/*pos*/ 0);
-        let mut keymap = RuntimeKeymap::defaults().editor.clone();
+        let mut keymap = RuntimeKeymap::defaults().editor;
         Arc::make_mut(&mut keymap).move_up.clear();
         Arc::make_mut(&mut keymap).move_down = vec![crate::key_hint::ctrl(KeyCode::Char('p'))];
 

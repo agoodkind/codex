@@ -159,7 +159,7 @@ async fn start_login(
 
 async fn handle_request(
     line: &str,
-    manager: &Result<ConfigManager, JSONRPCErrorError>,
+    manager: &ConfigManager,
     resolution: &mut Option<ConfigServerResolution>,
     active: &mut Option<Attempt>,
     output: &mut (impl AsyncWrite + Unpin),
@@ -176,10 +176,6 @@ async fn handle_request(
         )
         .await;
     }
-    let manager = match manager {
-        Ok(manager) => manager,
-        Err(error) => return write(output, reply(id, Err(error.clone()))).await,
-    };
     let result = match ClientRequest::try_from(raw) {
         Ok(ClientRequest::ConfigRequirementsRead { .. }) if active.is_some() => {
             Err(invalid_request("Sign-in already in progress"))
@@ -233,7 +229,7 @@ async fn handle_request(
 }
 
 pub(super) async fn serve(
-    manager: Result<ConfigManager, JSONRPCErrorError>,
+    manager: ConfigManager,
     input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
 ) -> io::Result<()> {

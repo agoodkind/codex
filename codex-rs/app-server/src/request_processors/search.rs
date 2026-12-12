@@ -19,7 +19,6 @@ use codex_app_server_protocol::FuzzyFileSearchSessionUpdateParams;
 use codex_app_server_protocol::FuzzyFileSearchSessionUpdateResponse;
 use codex_app_server_protocol::JSONRPCErrorError;
 use tokio::sync::Mutex;
-use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 pub(crate) struct SearchRequestProcessor {
@@ -40,7 +39,6 @@ impl SearchRequestProcessor {
     pub(crate) async fn fuzzy_file_search(
         &self,
         params: FuzzyFileSearchParams,
-        disconnect: &CancellationToken,
     ) -> Result<FuzzyFileSearchResponse, JSONRPCErrorError> {
         let FuzzyFileSearchParams {
             query,
@@ -65,7 +63,7 @@ impl SearchRequestProcessor {
 
         let results = match query.as_str() {
             "" => vec![],
-            _ => run_fuzzy_file_search(query, roots, cancel_flag.clone(), disconnect).await,
+            _ => run_fuzzy_file_search(query, roots, cancel_flag.clone()).await,
         };
 
         if let Some(token) = cancellation_token {

@@ -547,12 +547,6 @@ pub struct ThreadResumeResponse {
     /// `sortDirection: "desc"`. The first page includes the item identified by the cursor.
     #[serde(default)]
     pub items_backwards_cursor: Option<String>,
-    /// Opaque revision of the thread's persisted items.
-    ///
-    /// See `thread/turns/list` for when you can reuse item pages across resume.
-    #[serde(default)]
-    #[ts(type = "string | null", optional)]
-    pub items_revision: Option<String>,
 }
 
 impl ThreadResumeResponse {
@@ -2010,15 +2004,11 @@ pub struct ThreadPrepareApprovedPlanResponse {
     pub prompt: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadTurnsListParams {
     pub thread_id: String,
-    /// Replace inline images in paginated turn summaries with references. Defaults to false.
-    #[experimental("thread/turns/list.deferImages")]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub defer_images: bool,
     /// Opaque cursor to pass to the next call to continue after the last turn.
     #[ts(optional = nullable)]
     pub cursor: Option<String>,
@@ -2056,29 +2046,11 @@ impl From<Turn> for ThreadTurnsListTurn {
     }
 }
 
-pub type ThreadTurnsListResponse = ThreadTurnsListPage<Vec<ThreadTurnsListTurn>>;
-
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "ThreadTurnsListResponse")]
-#[ts(rename = "ThreadTurnsListResponse", export_to = "v2/", concrete(Rows = Rows))]
-pub struct ThreadTurnsListPage<Rows> {
-    pub data: Rows,
-    /// Opaque revision of the thread's persisted items. Available on
-    /// `notLoaded` pages and eligible local experimental `summary` pages.
-    ///
-    /// To reuse item pages across `thread/resume`, read this revision before
-    /// fetching the items and again after both the item reads and resume finish.
-    /// All three revisions, including the one returned by `thread/resume`,
-    /// must be non-null and equal.
-    ///
-    /// The same check permits reusing completed turns' summary items and
-    /// saved records. Finish metadata continuations before the last read.
-    /// Use fresh turn headers and cursors, and reuse records only for turns
-    /// that remain completed. Require the same ordered turn IDs and output options.
-    #[serde(default)]
-    #[ts(type = "string | null", optional)]
-    pub items_revision: Option<String>,
+#[ts(export_to = "v2/")]
+pub struct ThreadTurnsListResponse {
+    pub data: Vec<ThreadTurnsListTurn>,
     /// Opaque cursor to pass to the next call to continue after the last turn.
     /// if None, there are no more turns to return.
     pub next_cursor: Option<String>,
@@ -2094,10 +2066,6 @@ pub struct ThreadTurnsListPage<Rows> {
 #[ts(export_to = "v2/")]
 pub struct ThreadItemsListParams {
     pub thread_id: String,
-    /// Replace eligible inline images on this page with references. Defaults to false.
-    #[experimental("thread/items/list.deferImages")]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub defer_images: bool,
     /// Optional turn id to filter by. When omitted, returns items across the thread.
     #[ts(optional = nullable)]
     pub turn_id: Option<String>,
@@ -2156,12 +2124,11 @@ pub enum ThreadItemsListAnchor {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "ThreadItemEntry")]
-#[ts(export_to = "v2/", concrete(Item = ThreadItem))]
-pub struct ThreadItemEntry<Item = ThreadItem> {
+#[ts(export_to = "v2/")]
+pub struct ThreadItemEntry {
     /// Turn containing this item.
     pub turn_id: String,
-    pub item: Item,
+    pub item: ThreadItem,
     /// The saved output was omitted. Fetch the complete item with `thread/items/read`.
     #[experimental("thread/items/list.outputDeferred")]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2201,14 +2168,11 @@ impl TryFrom<ThreadItemEntry> for ThreadItem {
     }
 }
 
-pub type ThreadItemsListResponse = ThreadItemsListPage<Vec<ThreadItemEntry>>;
-
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "ThreadItemsListResponse")]
-#[ts(rename = "ThreadItemsListResponse", export_to = "v2/", concrete(Rows = Rows))]
-pub struct ThreadItemsListPage<Rows> {
-    pub data: Rows,
+#[ts(export_to = "v2/")]
+pub struct ThreadItemsListResponse {
+    pub data: Vec<ThreadItemEntry>,
     /// Opaque cursor to pass to the next call to continue after the last item.
     /// if None, there are no more items to return.
     pub next_cursor: Option<String>,
@@ -2226,47 +2190,14 @@ pub struct ThreadItemsReadParams {
     pub turn_id: String,
     /// Item IDs to retrieve. Supply 1 to 100 IDs.
     pub item_ids: Vec<String>,
-    /// Replace eligible inline images with references. Defaults to false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub defer_images: bool,
-    /// Choose which saved outputs to omit. Leave unset to retrieve the full saved output.
-    #[ts(optional = nullable)]
-    pub defer_output: Option<ThreadItemOutputDeferral>,
 }
 
 /// EXPERIMENTAL - persisted items returned in canonical stored order.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "ThreadItemsReadResponse")]
-#[ts(export_to = "v2/", concrete(Rows = Rows))]
-pub struct ThreadItemsReadResponse<Rows = Vec<ThreadItemEntry>> {
-    pub data: Rows,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct ThreadImageReadParams {
-    pub thread_id: String,
-    pub turn_id: String,
-    pub item_id: String,
-    /// Image position within user content. Generated images use zero.
-    pub index: u32,
-    /// Identifies the expected image in this saved item.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub source_key: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(untagged)]
-#[ts(untagged)]
-#[ts(export_to = "v2/")]
-pub enum ThreadImageReadResponse {
-    /// The inline data URL from a user image.
-    Input { url: String },
-    /// The inline result from an image generation.
-    Generated { result: String },
+pub struct ThreadItemsReadResponse {
+    pub data: Vec<ThreadItemEntry>,
 }
 
 /// EXPERIMENTAL - list ordinary and realtime thread history in rollout order.

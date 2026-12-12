@@ -735,7 +735,6 @@ fn namespace_removals_emit_one_notice() {
                 "functions.removed".to_string(),
                 "web_search".to_string(),
             ],
-            ..Default::default()
         })]
     );
 }

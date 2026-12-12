@@ -337,8 +337,6 @@ async fn run_turn(
         client,
         ids,
         ExecTurn {
-            // Another client can start a turn on a shared thread.
-            follow_goals: false,
             thread_id: thread.id,
             turn_id: response.turn.id,
             pending_review: None,

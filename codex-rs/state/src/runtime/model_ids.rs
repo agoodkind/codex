@@ -236,11 +236,13 @@ impl SessionModelIdStore for MemoryModelIdStore {
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let maps = sessions
+            let Some(map) = sessions
                 .get(&session)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            Ok(key.lookup(maps)?)
+                .and_then(|maps| maps.iter().find(|map| map.initial.salt() == key.kind))
+            else {
+                return Ok(None);
+            };
+            Ok(map.lookup(&key.key)?)
         })
     }
 
@@ -255,7 +257,16 @@ impl SessionModelIdStore for MemoryModelIdStore {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let maps = sessions.entry(session).or_default();
-            Ok(key.get_or_assign(maps, rand::random)?)
+            let map = match maps.iter().position(|map| map.initial.salt() == key.kind) {
+                Some(index) => &mut maps[index],
+                None => maps.push_mut(ModelIdMap::new(rand::random(), key.kind)),
+            };
+            if let Some(id) = map.lookup(&key.key)? {
+                return Ok(id);
+            }
+            let id = map.initial.id_at(map.keys.len() as u64)?;
+            map.keys.push(key.key);
+            Ok(id)
         })
     }
 

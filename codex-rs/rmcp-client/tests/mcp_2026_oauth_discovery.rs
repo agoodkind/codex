@@ -15,6 +15,7 @@ use codex_rmcp_client::StreamableHttpRedirectMode;
 use codex_rmcp_client::discover_streamable_http_oauth;
 use codex_rmcp_client::perform_oauth_login_return_url;
 use pretty_assertions::assert_eq;
+use rmcp::transport::auth::AuthError;
 use serde_json::json;
 use tokio::time::timeout;
 use wiremock::Mock;
@@ -109,11 +110,15 @@ fn assert_cross_origin_redirect_rejected(
     let error = discovery
         .err()
         .context("cross-origin OAuth metadata redirects must be rejected")?;
-    assert_eq!(
-        format!("{error:#}"),
-        "OAuth metadata discovery failed: cross-origin redirect rejected"
+    assert!(
+        matches!(
+            error.downcast_ref::<AuthError>(),
+            Some(AuthError::MetadataError(reason))
+                if reason.contains("OAuth discovery redirect to non-same-origin URL rejected")
+                    && reason.contains(redirect_target)
+        ),
+        "expected the cross-origin redirect rejection for `{redirect_target}`: {error:#}",
     );
-    assert!(!format!("{error:?}").contains(redirect_target));
     Ok(())
 }
 
@@ -234,9 +239,13 @@ async fn assert_legacy_oauth_without_starting_an_mcp_session(
                 let error = discovery
                     .err()
                     .context("a mismatched issuer must not be accepted")?;
-                assert_eq!(
-                    format!("{error:#}"),
-                    "OAuth metadata discovery failed: OAuth authorization server issuer does not match authorization metadata origin"
+                assert!(
+                    matches!(
+                        error.downcast_ref::<AuthError>(),
+                        Some(AuthError::MetadataError(reason))
+                            if reason.contains("issuer does not match authorization metadata origin")
+                    ),
+                    "expected the original authorization-server issuer to remain bound: {error:#}",
                 );
             }
         }
@@ -393,9 +402,13 @@ async fn legacy_oauth_discovery_rejects_authorization_metadata_redirect_cycles()
     let error = discovery
         .err()
         .context("OAuth metadata redirect cycles must be rejected")?;
-    assert_eq!(
-        format!("{error:#}"),
-        "OAuth metadata discovery failed: redirect limit exceeded"
+    assert!(
+        matches!(
+            error.downcast_ref::<AuthError>(),
+            Some(AuthError::MetadataError(reason))
+                if reason.contains("OAuth discovery exceeded ") && reason.contains(" redirects")
+        ),
+        "expected the SDK to report its bounded OAuth discovery redirect limit: {error:#}",
     );
     authorization_server.verify().await;
     resource_server.verify().await;

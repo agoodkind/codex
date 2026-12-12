@@ -1,10 +1,7 @@
 load("//:defs.bzl", "codex_rust_crate")
 
 SCHEMA_FIXTURES = glob(
-    [
-        "schema/generated/*.json",
-        "schema/legacy/*.json",
-    ],
+    ["schema/generated/*.json"],
     allow_empty = False,
 )
 

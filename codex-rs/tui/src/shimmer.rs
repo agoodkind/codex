@@ -15,7 +15,7 @@ use crate::terminal_palette::stdout_color_level;
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 
-pub(crate) fn elapsed_since_start() -> Duration {
+fn elapsed_since_start() -> Duration {
     let start = PROCESS_START.get_or_init(Instant::now);
     start.elapsed()
 }

@@ -6,6 +6,7 @@ use codex_exec_server::WalkEntryKind;
 use codex_exec_server::WalkOptions;
 use codex_utils_path_uri::PathUri;
 use codex_utils_plugins::DISCOVERABLE_PLUGIN_MANIFEST_PATHS;
+use codex_utils_plugins::SkillDiscoveryMode;
 
 use super::MAX_SCAN_DEPTH;
 use super::MAX_SKILLS_DIRS_PER_ROOT;
@@ -16,12 +17,20 @@ use super::SKILLS_METADATA_FILENAME;
 const MAX_SKILLS_ENTRIES_PER_ROOT: usize = 20_000;
 pub(crate) const MAX_CONCURRENT_SKILL_LOADS: usize = 64;
 
-#[derive(PartialEq, Eq)]
-pub(super) enum SkillDiscoveryLayout {
-    Host,
-    AgentPlugin,
-    System,
-    Environment,
+pub(super) enum DirectorySymlinkPolicy {
+    Follow,
+    Ignore,
+}
+
+pub(super) enum HiddenDirectoryPolicy {
+    Include,
+    Skip,
+}
+
+pub(super) struct SkillDiscoveryOptions {
+    pub directory_symlinks: DirectorySymlinkPolicy,
+    pub hidden_directories: HiddenDirectoryPolicy,
+    pub mode: SkillDiscoveryMode,
 }
 
 pub(super) struct SkillDiscovery {
@@ -46,7 +55,7 @@ pub(super) enum SkillMetadataDiscovery {
 pub(super) async fn discover_skills(
     file_system: &dyn EnvironmentAccess,
     root: &PathUri,
-    layout: SkillDiscoveryLayout,
+    options: SkillDiscoveryOptions,
 ) -> SkillDiscovery {
     let empty_discovery = || SkillDiscovery {
         skills: Vec::new(),
@@ -55,23 +64,24 @@ pub(super) async fn discover_skills(
         warnings: Vec::new(),
         error: None,
     };
-    let skip_hidden = layout != SkillDiscoveryLayout::Environment;
     let walk = match file_system
         .walk(
             root,
             WalkOptions {
-                max_depth: match layout {
-                    SkillDiscoveryLayout::Host | SkillDiscoveryLayout::Environment => {
-                        MAX_SCAN_DEPTH
-                    }
-                    SkillDiscoveryLayout::AgentPlugin => 2,
-                    // Bundled skills have a fixed layout. Probe agents/openai.yaml directly.
-                    SkillDiscoveryLayout::System => 1,
+                max_depth: match options.mode {
+                    SkillDiscoveryMode::Recursive => MAX_SCAN_DEPTH,
+                    SkillDiscoveryMode::DirectChildren => 2,
                 },
                 max_directories: MAX_SKILLS_DIRS_PER_ROOT,
                 max_entries: MAX_SKILLS_ENTRIES_PER_ROOT,
-                follow_directory_symlinks: layout != SkillDiscoveryLayout::System,
-                prune_hidden_directories: skip_hidden,
+                follow_directory_symlinks: matches!(
+                    options.directory_symlinks,
+                    DirectorySymlinkPolicy::Follow
+                ),
+                prune_hidden_directories: matches!(
+                    options.hidden_directories,
+                    HiddenDirectoryPolicy::Skip
+                ),
             },
         )
         .await
@@ -107,10 +117,7 @@ pub(super) async fn discover_skills(
         ));
     }
 
-    let direct_children = matches!(
-        layout,
-        SkillDiscoveryLayout::AgentPlugin | SkillDiscoveryLayout::System
-    );
+    let skip_hidden = matches!(options.hidden_directories, HiddenDirectoryPolicy::Skip);
     let mut skill_files = Vec::new();
     let mut file_paths = HashSet::new();
     let mut metadata_directory_parents = HashSet::new();
@@ -140,7 +147,7 @@ pub(super) async fn discover_skills(
             WalkEntryKind::File => {
                 file_paths.insert(entry.path.clone());
                 if entry.path.basename().as_deref() == Some(SKILLS_FILENAME)
-                    && (!direct_children
+                    && (options.mode == SkillDiscoveryMode::Recursive
                         || entry
                             .path
                             .parent()

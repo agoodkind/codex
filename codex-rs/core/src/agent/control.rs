@@ -81,7 +81,6 @@ mod legacy;
 mod mailbox;
 mod residency;
 pub use residency::ThreadEvictionOutcome;
-pub use residency::ThreadEvictionPolicy;
 mod resume;
 mod root_handoff;
 pub(crate) use root_handoff::guardian_mcp_handoff;

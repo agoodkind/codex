@@ -22,10 +22,12 @@ use tracing::error;
 use super::MAX_QUALIFIED_NAME_LEN;
 use super::SKILLS_METADATA_DIR;
 use super::SKILLS_METADATA_FILENAME;
+use super::discovery::DirectorySymlinkPolicy;
 use super::discovery::DiscoveredSkill;
+use super::discovery::HiddenDirectoryPolicy;
 use super::discovery::MAX_CONCURRENT_SKILL_LOADS;
 use super::discovery::SkillDiscovery;
-use super::discovery::SkillDiscoveryLayout;
+use super::discovery::SkillDiscoveryOptions;
 use super::discovery::SkillMetadataDiscovery;
 use super::discovery::discover_skills;
 use super::metadata::LoadedSkillMetadata;
@@ -156,10 +158,9 @@ async fn load_skills_under_root(
         None => None,
     };
     let discovery_mode = skill_root.discovery_mode();
-    let layout = match (skill_root.scope, discovery_mode) {
-        (SkillScope::System, _) => SkillDiscoveryLayout::System,
-        (_, SkillDiscoveryMode::DirectChildren) => SkillDiscoveryLayout::AgentPlugin,
-        (_, SkillDiscoveryMode::Recursive) => SkillDiscoveryLayout::Host,
+    let directory_symlinks = match skill_root.scope {
+        SkillScope::User | SkillScope::Repo | SkillScope::Admin => DirectorySymlinkPolicy::Follow,
+        SkillScope::System => DirectorySymlinkPolicy::Ignore,
     };
     let SkillDiscovery {
         skills,
@@ -167,7 +168,16 @@ async fn load_skills_under_root(
         mut namespace_roots,
         warnings,
         error,
-    } = discover_skills(file_system, &PathUri::from_abs_path(root), layout).await;
+    } = discover_skills(
+        file_system,
+        &PathUri::from_abs_path(root),
+        SkillDiscoveryOptions {
+            directory_symlinks,
+            hidden_directories: HiddenDirectoryPolicy::Skip,
+            mode: discovery_mode,
+        },
+    )
+    .await;
     for warning in warnings {
         error!("{warning}");
     }

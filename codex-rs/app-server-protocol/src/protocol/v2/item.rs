@@ -257,11 +257,10 @@ impl CommandAction {
 /// A thread item and its recorded lifecycle times. The payload stays flat on the wire.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "ThreadItem")]
-#[ts(export_to = "v2/", concrete(Payload = ThreadItemPayload))]
-pub struct ThreadItem<Payload = ThreadItemPayload> {
+#[ts(export_to = "v2/")]
+pub struct ThreadItem {
     #[serde(flatten)]
-    pub payload: Payload,
+    pub payload: ThreadItemPayload,
     /// Unix timestamp in milliseconds when the item started, if recorded.
     #[serde(default)]
     #[ts(type = "number | null", optional)]

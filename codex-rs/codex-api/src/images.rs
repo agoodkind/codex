@@ -89,6 +89,8 @@ pub struct ImageResponse {
     #[serde(default)]
     pub background: Option<ImageBackground>,
     #[serde(default)]
+    pub quality: Option<ImageQuality>,
+    #[serde(default)]
     pub size: Option<String>,
 }
 

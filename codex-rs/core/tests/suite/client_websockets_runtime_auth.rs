@@ -135,7 +135,6 @@ fn gateway_config(server: &MockServer, delivery: GatewayOAuthDelivery) -> Gatewa
         scopes: vec![],
         redirect_port: None,
         credentials_store: Default::default(),
-        openai_delivery: None,
         delivery,
     })
 }
@@ -438,7 +437,7 @@ async fn websocket_reuses_connection_until_credentials_or_account_change(
     assert_eq!(server.handshakes().len(), 1);
 
     *credentials.0.write().unwrap() = CodexAuth::from_api_key("key-b");
-    let connected = session
+    session
         .preconnect_websocket(
             &harness.model_info,
             /*service_tier*/ None,
@@ -447,7 +446,6 @@ async fn websocket_reuses_connection_until_credentials_or_account_change(
         )
         .await
         .unwrap();
-    assert!(!connected, "runtime auth defers the handshake");
     assert_eq!(
         server.handshakes().len(),
         1,

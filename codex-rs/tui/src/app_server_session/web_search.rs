@@ -13,17 +13,12 @@ pub(super) fn apply_launch_override(
     origins: &HashMap<String, ConfigLayerMetadata>,
     overrides: &mut HashMap<String, serde_json::Value>,
 ) {
-    // Keep the MCP preference client-side and only forward winning legacy search choices.
+    // Losing legacy flags must not independently change the server's search mode.
     if let Some(features) = overrides
         .get_mut("features")
         .and_then(serde_json::Value::as_object_mut)
     {
-        for key in [
-            "prefer_search_mcp",
-            "web_search",
-            "web_search_cached",
-            "web_search_request",
-        ] {
+        for key in ["web_search", "web_search_cached", "web_search_request"] {
             features.remove(key);
         }
         if features.is_empty() {

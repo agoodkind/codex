@@ -123,17 +123,19 @@ impl CodeModeWaitHandler {
                 let started_at = std::time::Instant::now();
                 telemetry.cell_id = Some(args.cell_id.clone());
                 let cell_id = codex_code_mode::CellId::new(args.cell_id);
-                let code_mode = &exec.session.services.code_mode_service;
-                let yielded = code_mode.dispatch_broker.yielded_cell(&cell_id);
                 let wait_response = if args.terminate {
-                    code_mode
+                    exec.session
+                        .services
+                        .code_mode_service
                         .terminate(codex_code_mode::TerminateRequest {
                             cell_id: cell_id.clone(),
                             max_output_tokens: args.max_tokens,
                         })
                         .await
                 } else {
-                    code_mode
+                    exec.session
+                        .services
+                        .code_mode_service
                         .wait(
                             codex_code_mode::WaitRequest {
                                 cell_id: cell_id.clone(),
@@ -182,7 +184,10 @@ impl CodeModeWaitHandler {
                             },
                         );
                         cell_trace.record_ended(response);
-                        code_mode.finish_cell_dispatch(runtime_cell_id);
+                        exec.session
+                            .services
+                            .code_mode_service
+                            .finish_cell_dispatch(runtime_cell_id);
                         exec.session
                             .services
                             .analytics_events_client
@@ -197,15 +202,6 @@ impl CodeModeWaitHandler {
                 } else {
                     telemetry.record_cell_timing(&cell_id, CodeModeCellTiming::CellUnavailable);
                 }
-                if let Some(cell) = yielded
-                    && !matches!(
-                        &wait_response,
-                        codex_code_mode::WaitOutcome::LiveCell(RuntimeResponse::Yielded { .. })
-                    )
-                {
-                    cell.collected
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                }
                 if let Some(code_mode_host_duration) = wait_response.code_mode_host_duration() {
                     telemetry.record_code_mode_host_duration(code_mode_host_duration);
                 }
@@ -217,7 +213,7 @@ impl CodeModeWaitHandler {
                     &step_context.settings.model_info,
                     wait_response.into(),
                     args.max_tokens,
-                    code_mode.output_truncation(),
+                    exec.session.services.code_mode_service.output_truncation(),
                     wall_time,
                     exec.turn.config.code_mode.experimental_show_cell_overhead,
                 )))

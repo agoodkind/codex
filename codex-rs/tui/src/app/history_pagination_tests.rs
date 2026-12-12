@@ -158,7 +158,6 @@ async fn resume_places_interruption_before_searches_split_across_pages() {
         &cwd,
         RawReasoningVisibility::Hidden,
         /*relocate_split_images*/ false,
-        /*preloaded*/ false,
     );
     cells.splice(0..0, older);
     let rows = cells
@@ -202,7 +201,6 @@ async fn generated_image_from_an_older_page_follows_its_answer() {
             &cwd,
             RawReasoningVisibility::Hidden,
             /*relocate_split_images*/ false,
-            /*preloaded*/ false,
         );
 
         let path = app.config.cwd.as_path().join("drawing.png");
@@ -229,7 +227,6 @@ async fn generated_image_from_an_older_page_follows_its_answer() {
             &cwd,
             RawReasoningVisibility::Hidden,
             /*relocate_split_images*/ true,
-            /*preloaded*/ false,
         );
         assert_eq!(
             older
@@ -322,7 +319,6 @@ async fn hidden_last_item_keeps_turn_groups_and_completion_boundaries() {
             &cwd,
             RawReasoningVisibility::Hidden,
             /*relocate_split_images*/ false,
-            /*preloaded*/ false,
         );
         let groups = cells
             .iter()
@@ -354,7 +350,6 @@ async fn hidden_last_item_keeps_turn_groups_and_completion_boundaries() {
             &cwd,
             RawReasoningVisibility::Hidden,
             /*relocate_split_images*/ false,
-            /*preloaded*/ false,
         );
         assert_eq!(
             repeated

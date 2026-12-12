@@ -80,7 +80,6 @@ async fn gateway_credentials_accompany_primary_auth_in_models_and_responses() {
             redirect_port: None,
             // Avoid spending the model discovery deadline on keyring-backed decryption.
             credentials_store: OAuthCredentialsStore::File,
-            openai_delivery: None,
             delivery: delivery.clone(),
         };
         let info = ModelProviderInfo {
@@ -228,7 +227,6 @@ async fn gateway_preserves_runtime_auth_and_rejects_header_collisions() {
                 scopes: vec![],
                 redirect_port: None,
                 credentials_store: Default::default(),
-                openai_delivery: None,
                 delivery: GatewayOAuthDelivery::Header {
                     name: "x-gateway-auth".into(),
                     scheme: "Bearer".into(),
@@ -332,7 +330,6 @@ async fn gateway_refresh_preserves_primary_auth_and_hides_issuer_errors() {
                 scopes: vec![],
                 redirect_port: None,
                 credentials_store: Default::default(),
-                openai_delivery: None,
                 delivery: GatewayOAuthDelivery::Header {
                     name: "x-gateway-auth".into(),
                     scheme: "Bearer".into(),
@@ -430,7 +427,6 @@ async fn models_cache_is_reused_only_for_matching_gateway_configuration() {
             redirect_port: None,
             // Keyring latency is outside the cache behavior under test.
             credentials_store: OAuthCredentialsStore::File,
-            openai_delivery: None,
             delivery: GatewayOAuthDelivery::Header {
                 name: "x-gateway-auth".into(),
                 scheme: "Bearer".into(),
@@ -515,7 +511,6 @@ async fn models_observe_gateway_rotation(instance: ProviderInstance) {
             scopes: vec![],
             redirect_port: None,
             credentials_store: Default::default(),
-            openai_delivery: None,
             delivery: GatewayOAuthDelivery::Header {
                 name: "x-gateway-auth".into(),
                 scheme: "Bearer".into(),
@@ -632,7 +627,6 @@ async fn gateway_setup_errors_are_reported_when_authentication_is_requested() {
             scopes: vec![],
             redirect_port: None,
             credentials_store: Default::default(),
-            openai_delivery: None,
             delivery: GatewayOAuthDelivery::Header {
                 name: "x-gateway-auth".into(),
                 scheme: "Bearer".into(),
@@ -707,7 +701,6 @@ async fn gateway_login_required_invalidates_the_last_successful_catalog() {
             scopes: vec![],
             redirect_port: None,
             credentials_store: OAuthCredentialsStore::File,
-            openai_delivery: None,
             delivery: GatewayOAuthDelivery::default(),
         })),
         ..Default::default()
@@ -793,7 +786,6 @@ async fn gateway_login_states_stop_request_retries() {
             scopes: vec![],
             redirect_port: None,
             credentials_store: Default::default(),
-            openai_delivery: None,
             delivery: GatewayOAuthDelivery::Header {
                 name: "x-gateway-auth".into(),
                 scheme: "Bearer".into(),

@@ -5,8 +5,10 @@ use core_test_support::test_codex_exec::test_codex_exec;
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_hook_trust_bypass_runs_session_start_and_end_hooks() -> anyhow::Result<()> {
+async fn exec_hook_trust_bypass_runs_session_start_hook() -> anyhow::Result<()> {
     let test = test_codex_exec();
+    let marker_path = test.home_path().join("session-start-ran");
+    let command = format!("touch {}", marker_path.display());
     std::fs::write(
         test.home_path().join("hooks.json"),
         serde_json::to_vec_pretty(&json!({
@@ -14,13 +16,7 @@ async fn exec_hook_trust_bypass_runs_session_start_and_end_hooks() -> anyhow::Re
                 "SessionStart": [{
                     "hooks": [{
                         "type": "command",
-                        "command": "printf start > session-start-ran",
-                    }],
-                }],
-                "SessionEnd": [{
-                    "hooks": [{
-                        "type": "command",
-                        "command": "printf end > session-end-ran",
+                        "command": command,
                     }],
                 }],
             },
@@ -38,17 +34,10 @@ async fn exec_hook_trust_bypass_runs_session_start_and_end_hooks() -> anyhow::Re
     test.cmd_with_server(&server)
         .arg("--skip-git-repo-check")
         .arg("--dangerously-bypass-hook-trust")
-        .arg("run the session hooks")
+        .arg("run the session start hook")
         .assert()
         .success();
 
-    assert!(
-        test.cwd_path().join("session-start-ran").exists(),
-        "session start hook did not run"
-    );
-    assert!(
-        test.cwd_path().join("session-end-ran").exists(),
-        "session end hook did not run"
-    );
+    assert!(marker_path.exists(), "session start hook did not run");
     Ok(())
 }

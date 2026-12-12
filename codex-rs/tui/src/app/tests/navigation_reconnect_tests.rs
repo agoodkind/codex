@@ -3,6 +3,7 @@
 use super::active_reconnect::drain_history;
 use super::disconnect::serve_reconnect_requests;
 use super::*;
+use crate::app::reconnect::reconnect;
 use crate::app_event::AgentsOverviewThreadRefresh;
 use crate::app_event::WindowsSandboxEnableMode;
 use crate::app_server_session::ThreadParamsMode;
@@ -36,7 +37,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         };
         app.config.model = Some("gpt-test".into());
         app.bind_thread_view(previous_thread);
-        app.task_root = previous_thread.map(|id| app.selected_backend_id().thread(id));
+        app.primary_thread_id = previous_thread;
         if let Some(id) = previous_thread {
             app.config
                 .permissions
@@ -49,6 +50,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             let mut session = test_thread_session(id, app.config.cwd.to_path_buf());
             session.approval_policy = AskForApproval::OnRequest;
             session.permission_profile = PermissionProfile::read_only();
+            app.primary_session_configured = Some(session.clone());
             app.chat_widget.handle_thread_session(session.clone());
             app.ensure_thread_channel(id)
                 .store
@@ -134,10 +136,6 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             .insert(selected, "Pre-disconnect answer".into());
         // This task was unarchived elsewhere while disconnected.
         app.threads.overview.removed_threads.insert(added);
-        if previous_thread.is_none() && !overview_initialized {
-            let config = toml::from_str("[list]\naccept = ['enter', 'ctrl-r n']")?;
-            app.keymap = RuntimeKeymap::from_config(&config).expect("valid list keymap");
-        }
         let mut view = app.agents_overview_view(
             stale.clone(),
             Some(if previous_thread.is_some() {
@@ -164,7 +162,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 .to_string()
         };
         let stale_request = Uuid::new_v4();
-        let refresh_owner = app.selected_backend_id();
+        let refresh_owner = app.thread_views.selected_backend_id();
         app.agents_overview.active_refresh = Some((stale_request, refresh_owner));
         let (refresh_guard, refresh_dropped) = tokio::sync::oneshot::channel::<()>();
         app.agents_overview.refresh_task = Some(tokio::spawn(async move {
@@ -268,7 +266,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             crate::connect_remote_app_server(endpoint).await?,
             ThreadParamsMode::Embedded,
         );
-        app.bind_test_backend(session.backend_id());
+        app.app_server_backend_id = Some(session.backend_id());
         app.backend_registry.connect(&session);
         let parked =
             crate::boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
@@ -337,32 +335,28 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 "daemon_command_center_reconnecting",
                 render_bottom_popup(&app.chat_widget, /*width*/ 100)
             );
-            app.reconnect_failed();
-            for key in [KeyCode::Down, KeyCode::Enter] {
-                app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key.into()))
-                    .await?;
-            }
-            drain_app_events(&mut app, &mut tui, &mut session, &mut events).await?;
-            assert!(
-                render_bottom_popup(&app.chat_widget, /*width*/ 100).contains("Discard and exit")
-            );
-            app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Esc.into()))
-                .await?;
+            app.agents_overview
+                .view_state
+                .lock()
+                .unwrap()
+                .connection_notice =
+                Some("Reconnect failed — agent list is stale; relaunch to retry");
             assert_snapshot!(
                 "daemon_command_center_failed",
                 render_bottom_popup(&app.chat_widget, /*width*/ 100)
             );
-            app.handle_tui_event(
-                &mut tui,
-                &mut session,
-                TuiEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
-            )
-            .await?;
-            drain_app_events(&mut app, &mut tui, &mut session, &mut events).await?;
-            assert!(!app.reconnect.failed);
-            assert_eq!(draft(&app), "Keep this task draft!");
         }
-        let connected = app.prepare_reconnect(&session).await?;
+        let connected = reconnect(
+            session.backend_id(),
+            app.app_server_target.clone(),
+            app.config.clone(),
+            app.local_settings.clone(),
+            previous_thread,
+            /*remote_cwd*/ None,
+            session.thread_tool_transport(),
+            app.reconnect.presentation,
+        )
+        .await?;
         let old_event_tx = app.app_event_tx.channel();
         app.agents_overview.active_refresh = Some((Uuid::new_v4(), parked_owner));
         crate::boxed_future!(app.finish_reconnect(
@@ -373,7 +367,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             CODEX_CLI_VERSION,
         ))
         .await?;
-        assert_eq!(app.selected_backend_id(), session.backend_id());
+        assert_eq!(app.app_server_backend_id, Some(session.backend_id()));
         assert!(old_event_tx.is_closed());
         assert_eq!(app.agents_overview.pending_usage, None);
         if interrupted_setup {
@@ -573,7 +567,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             app.select_agent_thread(&mut tui, &mut session, child)
                 .await?;
             assert_eq!(app.recap.progress(), child_recap);
-            assert_eq!(app.root_thread_id(), Some(id));
+            assert_eq!(app.primary_thread_id, Some(id));
             assert_eq!(
                 app.chat_widget
                     .config_ref()
@@ -607,10 +601,17 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             ))
             .await?;
             assert!(!app.thread_unavailable(id));
-            assert_eq!(app.root_session().await.unwrap().thread_id, id);
-            assert!(!app.agents().get(&id).unwrap().is_closed);
-            app.agents_mut().mark_running(id);
-            assert!(app.agents().get(&id).unwrap().is_running);
+            assert_eq!(
+                app.primary_session_configured,
+                app.threads.thread_event_channels[&id]
+                    .store
+                    .lock()
+                    .await
+                    .session
+            );
+            assert!(!app.threads.agent_navigation.get(&id).unwrap().is_closed);
+            app.threads.agent_navigation.mark_running(id);
+            assert!(app.threads.agent_navigation.get(&id).unwrap().is_running);
             assert_eq!(
                 app.chat_widget.composer_text_with_pending(),
                 "latest draft!"

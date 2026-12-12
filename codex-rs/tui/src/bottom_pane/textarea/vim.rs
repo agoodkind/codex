@@ -82,16 +82,14 @@ impl TextArea {
         event: KeyEvent,
     ) -> Option<VimTextObjectScope> {
         if self
-            .keymap
-            .vim_operator
+            .vim_operator_keymap
             .select_inner_text_object
             .is_pressed(event)
         {
             return Some(VimTextObjectScope::Inner);
         }
         if self
-            .keymap
-            .vim_operator
+            .vim_operator_keymap
             .select_around_text_object
             .is_pressed(event)
         {
@@ -101,28 +99,28 @@ impl TextArea {
     }
 
     pub(super) fn vim_text_object_for_event(&self, event: KeyEvent) -> Option<VimTextObject> {
-        if self.keymap.vim_text_object.word.is_pressed(event) {
+        if self.vim_text_object_keymap.word.is_pressed(event) {
             return Some(VimTextObject::Word);
         }
-        if self.keymap.vim_text_object.big_word.is_pressed(event) {
+        if self.vim_text_object_keymap.big_word.is_pressed(event) {
             return Some(VimTextObject::BigWord);
         }
-        if self.keymap.vim_text_object.parentheses.is_pressed(event) {
+        if self.vim_text_object_keymap.parentheses.is_pressed(event) {
             return Some(VimTextObject::Parentheses);
         }
-        if self.keymap.vim_text_object.brackets.is_pressed(event) {
+        if self.vim_text_object_keymap.brackets.is_pressed(event) {
             return Some(VimTextObject::Brackets);
         }
-        if self.keymap.vim_text_object.braces.is_pressed(event) {
+        if self.vim_text_object_keymap.braces.is_pressed(event) {
             return Some(VimTextObject::Braces);
         }
-        if self.keymap.vim_text_object.double_quote.is_pressed(event) {
+        if self.vim_text_object_keymap.double_quote.is_pressed(event) {
             return Some(VimTextObject::DoubleQuote);
         }
-        if self.keymap.vim_text_object.single_quote.is_pressed(event) {
+        if self.vim_text_object_keymap.single_quote.is_pressed(event) {
             return Some(VimTextObject::SingleQuote);
         }
-        if self.keymap.vim_text_object.backtick.is_pressed(event) {
+        if self.vim_text_object_keymap.backtick.is_pressed(event) {
             return Some(VimTextObject::Backtick);
         }
         None

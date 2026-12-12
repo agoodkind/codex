@@ -1,20 +1,52 @@
-//! Reads bounded blocks from a remote file and closes the handle at EOF.
-
 use bytes::Bytes;
+use codex_utils_path_uri::PathUri;
 use tokio::io;
+use uuid::Uuid;
 
-use super::FileRegistration;
 use super::map_remote_error;
+use crate::ExecServerClient;
 use crate::FILE_READ_CHUNK_SIZE;
 use crate::FileSystemReadStream;
+use crate::FileSystemResult;
+use crate::FileSystemSandboxContext;
 use crate::protocol::FS_READ_BLOCK_METHOD;
+use crate::protocol::FsCloseParams;
+use crate::protocol::FsOpenMode;
+use crate::protocol::FsOpenParams;
 use crate::protocol::FsReadBlockParams;
 
-pub(super) fn read(registration: FileRegistration) -> FileSystemReadStream {
-    FileSystemReadStream::new(futures::stream::try_unfold(
+struct FileReadRegistration {
+    client: ExecServerClient,
+    handle_id: String,
+    runtime: Option<tokio::runtime::Handle>,
+    active: bool,
+}
+
+pub(super) async fn open(
+    client: ExecServerClient,
+    path: PathUri,
+    sandbox: Option<&FileSystemSandboxContext>,
+) -> FileSystemResult<FileSystemReadStream> {
+    let registration = FileReadRegistration {
+        client,
+        handle_id: Uuid::new_v4().simple().to_string(),
+        runtime: tokio::runtime::Handle::try_current().ok(),
+        active: true,
+    };
+    registration
+        .client
+        .fs_open(FsOpenParams {
+            handle_id: registration.handle_id.clone(),
+            path,
+            mode: FsOpenMode::Read,
+            sandbox: sandbox.cloned(),
+        })
+        .await
+        .map_err(map_remote_error)?;
+    Ok(FileSystemReadStream::new(futures::stream::try_unfold(
         Some((registration, 0_u64)),
         |state| async move {
-            let Some((registration, offset)) = state else {
+            let Some((mut registration, offset)) = state else {
                 return Ok(None);
             };
             let response = registration
@@ -38,7 +70,16 @@ pub(super) fn read(registration: FileRegistration) -> FileSystemReadStream {
                 ));
             }
             if response.eof {
-                let _ = registration.close().await;
+                if registration
+                    .client
+                    .fs_close(FsCloseParams {
+                        handle_id: registration.handle_id.clone(),
+                    })
+                    .await
+                    .is_ok()
+                {
+                    registration.active = false;
+                }
                 return if chunk.is_empty() {
                     Ok(None)
                 } else {
@@ -59,5 +100,24 @@ pub(super) fn read(registration: FileRegistration) -> FileSystemReadStream {
             })?;
             Ok(Some((chunk, Some((registration, next_offset)))))
         },
-    ))
+    )))
+}
+
+impl Drop for FileReadRegistration {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let client = self.client.clone();
+        let handle_id = self.handle_id.clone();
+        let runtime = self
+            .runtime
+            .clone()
+            .or_else(|| tokio::runtime::Handle::try_current().ok());
+        if let Some(runtime) = runtime {
+            runtime.spawn(async move {
+                let _ = client.fs_close(FsCloseParams { handle_id }).await;
+            });
+        }
+    }
 }

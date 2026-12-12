@@ -24,11 +24,7 @@ pub(crate) async fn sidecar_for_command(
         .thread_extension_data
         .get::<PluginMetricsRegistry>()
     {
-        Some(registry) => {
-            registry
-                .resolve(command, cwd, environment.get_filesystem().as_ref())
-                .await?
-        }
+        Some(registry) => registry.resolve(command, cwd)?,
         None => {
             ctx.step_context
                 .turn

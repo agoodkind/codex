@@ -21,7 +21,6 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::sync::OnceCell;
-use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
@@ -44,7 +43,6 @@ use crate::client_api::StdioExecServerConnectArgs;
 use crate::client_transport::ExecServerReconnectStrategy;
 use crate::connection::JsonRpcConnection;
 use crate::environment::EnvironmentConnectionState;
-use crate::file_handle::MAX_OPEN_FILES;
 use crate::process::ExecProcessEvent;
 use crate::process::ExecProcessEventLog;
 use crate::process::ExecProcessEventReceiver;
@@ -302,8 +300,6 @@ struct Inner {
     http_body_streams_write_lock: Mutex<()>,
     http_body_stream_byte_budget: Arc<Semaphore>,
     http_body_stream_next_id: AtomicU64,
-    // Stalled opens can outlive their callers. Leave RPC slots for other work.
-    file_open_slots: Arc<Semaphore>,
     // Keep admission shared while recovered transports finish older requests.
     rpc_inbound_request_slots: Arc<Semaphore>,
     session_id: OnceLock<String>,
@@ -1063,15 +1059,6 @@ impl ExecServerClient {
             .file_write_streaming)
     }
 
-    pub(crate) async fn acquire_file_open_slot(
-        &self,
-    ) -> Result<OwnedSemaphorePermit, ExecServerError> {
-        Arc::clone(&self.inner.file_open_slots)
-            .acquire_owned()
-            .await
-            .map_err(|_| ExecServerError::Closed)
-    }
-
     /// Returns an owned future so callers can finish an open after they stop waiting for it.
     pub fn fs_open(
         &self,
@@ -1461,7 +1448,6 @@ impl ExecServerClient {
             http_body_streams_write_lock: Mutex::new(()),
             http_body_stream_byte_budget: Arc::new(Semaphore::new(MAX_QUEUED_HTTP_BODY_BYTES)),
             http_body_stream_next_id: AtomicU64::new(1),
-            file_open_slots: Arc::new(Semaphore::new(MAX_OPEN_FILES)),
             rpc_inbound_request_slots: Arc::new(Semaphore::new(MAX_IN_FLIGHT_SERVER_CALLS)),
             session_id,
             retired: CancellationToken::new(),
@@ -2162,7 +2148,6 @@ mod tests {
     use codex_http_client::OutboundProxyPolicy;
     use codex_protocol::models::PermissionProfile;
     use codex_utils_path_uri::PathUri;
-    use futures::FutureExt;
     use futures::SinkExt;
     use futures::StreamExt;
     use http::HeaderMap;
@@ -2200,6 +2185,7 @@ mod tests {
     use super::ExecServerClientConnectOptions;
     use super::ExecServerError;
     use super::LazyRemoteExecServerClient;
+    use crate::Environment;
     use crate::EnvironmentObservedStatus;
     use crate::ExecutorFileSystem;
     use crate::FileSystemSandboxContext;
@@ -3167,32 +3153,14 @@ mod tests {
     }
 
     /// An open that completes after cancellation must close that exact handle.
-    #[test_case::test_case(FsOpenMode::Read; "read")]
-    #[test_case::test_case(FsOpenMode::Replace; "replace")]
     #[tokio::test]
-    async fn cancelled_file_stream_closes_pending_open(mode: FsOpenMode) -> anyhow::Result<()> {
+    async fn cancelled_streaming_replacement_closes_pending_open() -> anyhow::Result<()> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let websocket_url = format!("ws://{}", listener.local_addr()?);
-        let remote = LazyRemoteExecServerClient::new(
-            ExecServerTransportParams::websocket_url(
-                websocket_url,
-                DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT,
-            ),
-            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        );
-        let fs = RemoteFileSystem::new(remote.clone());
+        let fs = Environment::create_for_tests(Some(websocket_url))?.get_filesystem();
         let path = PathUri::parse("file:///tmp/cancelled.bin")?;
         let contents = futures::stream::poll_fn(|_| panic!("cancelled write polled its source"));
-        let mut operation = match mode {
-            FsOpenMode::Read => fs
-                .read_file_stream(&path, /*sandbox*/ None)
-                .map(|result| result.map(|_| ()))
-                .boxed(),
-            FsOpenMode::Replace => fs
-                .write_file_stream(&path, contents.boxed(), /*sandbox*/ None)
-                .map(|result| result.map(|_| ()))
-                .boxed(),
-        };
+        let mut write = fs.write_file_stream(&path, contents.boxed(), /*sandbox*/ None);
 
         let receive_open = async {
             let mut ws = accept_websocket(&listener).await;
@@ -3211,12 +3179,9 @@ mod tests {
         };
         let (mut ws, open) = tokio::select! {
             open = receive_open => open,
-            result = &mut operation => panic!("stream must wait for open: {result:?}"),
+            result = &mut write => panic!("write must wait for open: {result:?}"),
         };
-        let rpc = remote.get().await?.rpc_client().await?;
-        drop(operation);
-        // Cancellation must leave the open alive until its response can register cleanup.
-        assert_eq!(rpc.pending_request_count().await, 1);
+        drop(write);
 
         let params = open.params.expect("fs/open params");
         let handle = params["handleId"].as_str().expect("handleId");
@@ -4023,6 +3988,5 @@ mod tests {
     }
 
     mod config_timeout_tests;
-    mod file_open_tests;
     mod network_policy_tests;
 }

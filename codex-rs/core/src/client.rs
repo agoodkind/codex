@@ -30,6 +30,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 mod response_delivery;
 #[path = "client_tool_metadata.rs"]
@@ -118,7 +120,6 @@ use std::time::Instant;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
-use tokio::time::Instant as TokioInstant;
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 use tracing::trace;
@@ -136,7 +137,6 @@ use crate::context::BaseInstructionsFragment;
 use crate::context::ContextualUserFragment;
 use crate::cyber_access_program;
 use crate::feedback_tags;
-use crate::responses_metadata::CLIENT_SESSION_VIRTUAL_HEADER;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::responses_metadata::subagent_header_value;
@@ -189,7 +189,6 @@ const X_OPENAI_INTERNAL_CODEX_RESPONSES_LITE_HEADER: &str =
     "x-openai-internal-codex-responses-lite";
 const REALTIME_CALLS_ENDPOINT: &str = "/realtime/calls";
 const MEMORIES_SUMMARIZE_ENDPOINT: &str = "/memories/trace_summarize";
-const WEBSOCKET_FALLBACK_COOLDOWN: Duration = Duration::from_mins(5);
 #[cfg(test)]
 pub(crate) const WEBSOCKET_CONNECT_TIMEOUT: Duration =
     Duration::from_millis(DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS);
@@ -229,8 +228,9 @@ struct ModelClientState {
     output_token_replay_enabled: bool,
     include_attestation: bool,
     attestation_provider: Option<Arc<dyn AttestationProvider>>,
+    disable_websockets: AtomicBool,
     agent_identity_session_fallback: AgentIdentitySessionFallback,
-    websocket: StdMutex<WebsocketState>,
+    cached_websocket_session: StdMutex<WebsocketSession>,
     /// Last full tool list used for sampling, retained across turns and connection resets.
     last_inference_tools: StdMutex<Option<Arc<[ToolSpec]>>>,
 }
@@ -269,11 +269,12 @@ impl std::fmt::Debug for ModelClientState {
             )
             .field("include_attestation", &self.include_attestation)
             .field("attestation_provider", &self.attestation_provider)
+            .field("disable_websockets", &self.disable_websockets)
             .field(
                 "agent_identity_session_fallback",
                 &self.agent_identity_session_fallback,
             )
-            .field("websocket", &self.websocket)
+            .field("cached_websocket_session", &self.cached_websocket_session)
             .field("last_inference_tools", &self.last_inference_tools)
             .finish()
     }
@@ -333,16 +334,6 @@ fn sampling_result_destination(
     .then_some(ResultBodyDestination { owner })
 }
 
-fn allows_tls_websocket_session_attribution(base_url: &str) -> bool {
-    let Ok(mut url) = url::Url::parse(base_url) else {
-        return false;
-    };
-    if url.scheme() == "wss" && url.set_scheme("https").is_err() {
-        return false;
-    }
-    codex_http_client::is_openai_api_url(url.as_str())
-}
-
 #[derive(Clone, Copy)]
 struct RequestRouteTelemetry {
     endpoint: &'static str,
@@ -362,9 +353,8 @@ pub(crate) struct QuoteGuardianReplies;
 /// This holds configuration and state that should be shared across turns within a Codex session
 /// (auth, provider selection, thread id, and transport fallback state).
 ///
-/// After a temporary HTTP fallback, the next foreground request past the cooldown starts
-/// with a fresh WebSocket. An upgrade rejected with HTTP 426 disables WebSockets for the
-/// rest of the session.
+/// WebSocket fallback is session-scoped: once a turn activates the HTTP fallback, subsequent turns
+/// will also use HTTP for the remainder of the session.
 ///
 /// Turn-scoped settings (model selection, reasoning controls, telemetry context, and turn
 /// metadata) are passed explicitly to the relevant methods to keep turn lifetime visible at the
@@ -407,8 +397,6 @@ pub struct ModelClient {
 pub struct ModelClientSession {
     client: ModelClient,
     websocket_session: WebsocketSession,
-    /// Startup keeps the generation it checked out. Only a real request can adopt a newer one.
-    websocket_generation: u64,
     /// Turn state for sticky routing.
     ///
     /// This is an `OnceLock` that stores the turn state value received from the server
@@ -441,28 +429,8 @@ struct WebsocketContinuation {
 }
 
 #[derive(Debug, Default)]
-struct WebsocketState {
-    cached: WebsocketSession,
-    fallback: Option<HttpFallback>,
-    generation: u64,
-}
-
-impl WebsocketState {
-    fn is_current(&self, generation: u64) -> bool {
-        self.fallback.is_none() && self.generation == generation
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-enum HttpFallback {
-    Until(TokioInstant),
-    Session,
-}
-
-#[derive(Debug, Default)]
 struct WebsocketSession {
     connection: Option<ApiWebSocketConnection>,
-    session_attribution_route_allowed: bool,
     // Outer None means no successful handshake yet. The inner revision is optional for
     // providers without managed auth. Keep it across resets so retries compare to the last socket.
     last_connected_auth_revision: Option<Option<u64>>,
@@ -742,8 +710,9 @@ impl ModelClient {
                 output_token_replay_enabled,
                 include_attestation,
                 attestation_provider,
+                disable_websockets: AtomicBool::new(false),
                 agent_identity_session_fallback: AgentIdentitySessionFallback::default(),
-                websocket: StdMutex::default(),
+                cached_websocket_session: StdMutex::new(WebsocketSession::default()),
                 last_inference_tools: StdMutex::new(None),
             }),
             agent_identity_policy,
@@ -802,9 +771,6 @@ impl ModelClient {
         self.prompt_cache_key_policy = prompt_cache_key;
         self.session_id_override = session_id_override;
         self.event_sender = Some(event_sender);
-        if let Some(fallback) = thread_extension_data.remove::<HttpFallback>() {
-            self.websocket_state().fallback = Some(*fallback);
-        }
         self.codex_responses_headers = thread_extension_data.get::<CodexResponsesHeaders>();
         self.usage_attribution_policy = thread_extension_data
             .get::<UsageAttributionPolicy>()
@@ -878,10 +844,7 @@ impl ModelClient {
     /// when the first stream request is issued.
     pub fn new_session(&self) -> ModelClientSession {
         let auth_owner = self.auth_owner();
-        let (mut websocket_session, websocket_generation) = {
-            let mut state = self.websocket_state();
-            (std::mem::take(&mut state.cached), state.generation)
-        };
+        let mut websocket_session = self.take_cached_websocket_session();
         if websocket_session.auth_owner != auth_owner {
             // Drop the old owner's cache before this turn can establish fresh routing state.
             websocket_session.reset(Some("other"));
@@ -890,7 +853,6 @@ impl ModelClient {
         ModelClientSession {
             client: self.clone(),
             websocket_session,
-            websocket_generation,
             turn_state: Arc::new(OnceLock::new()),
         }
     }
@@ -903,38 +865,45 @@ impl ModelClient {
         codex_model_provider::request_auth_owner(self.state.provider.as_ref())
     }
 
-    fn websocket_state(&self) -> std::sync::MutexGuard<'_, WebsocketState> {
-        self.state
-            .websocket
+    fn take_cached_websocket_session(&self) -> WebsocketSession {
+        let mut cached_websocket_session = self
+            .state
+            .cached_websocket_session
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *cached_websocket_session)
     }
 
-    /// Copy the provider capability and fallback separately so a child can recover at
-    /// the original deadline without changing the parent's transport.
-    pub(crate) fn inherit_websocket_settings(
-        &self,
-        provider: &mut ModelProviderInfo,
-        init: &mut codex_extension_api::ExtensionDataInit,
-    ) {
-        provider.supports_websockets &= self.state.provider.info().supports_websockets;
-        if let Some(fallback) = self.websocket_state().fallback {
-            init.insert(fallback);
-        }
+    fn store_cached_websocket_session(&self, websocket_session: WebsocketSession) {
+        *self
+            .state
+            .cached_websocket_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = websocket_session;
     }
 
-    /// Only reconsider the transport between foreground requests. A long HTTP request or a
-    /// Retry-After wait must not restart the WebSocket retry loop for that same request.
-    pub(crate) fn retry_websocket_at_request_start(&self) {
-        let mut state = self.websocket_state();
-        if let Some(HttpFallback::Until(deadline)) = state.fallback
-            && TokioInstant::now() >= deadline
-        {
-            // Startup prewarm can hold a socket outside the cache throughout fallback.
-            // Only handshakes started after recovery may supply the next connection.
-            state.generation += 1;
-            state.fallback = None;
+    fn force_http_fallback(&self, session_telemetry: &SessionTelemetry, err: &CodexErr) -> bool {
+        let websocket_enabled = self.responses_websocket_enabled();
+        let activated =
+            websocket_enabled && !self.state.disable_websockets.swap(true, Ordering::Relaxed);
+        if activated {
+            let reason: &'static str = CodexErrKind::from(err).into();
+            let http_status_code = err.http_status_code_value();
+            warn!(reason, http_status_code, "falling back to HTTP");
+            let status = http_status_code.map(|code| code.to_string());
+            session_telemetry.counter(
+                "codex.transport.fallback_to_http",
+                /*inc*/ 1,
+                &[
+                    ("from_wire_api", "responses_websocket"),
+                    ("reason", reason),
+                    ("http_status_code", status.as_deref().unwrap_or("none")),
+                ],
+            );
         }
+
+        self.store_cached_websocket_session(WebsocketSession::default());
+        activated
     }
 
     async fn realtime_client_setup(
@@ -974,30 +943,8 @@ impl ModelClient {
                 url.set_scheme("https")
                     .map_err(|_| CodexErr::InvalidRequest("invalid realtime URL".into()))?;
             }
-            // The voice WebSocket defaults to OpenAI. Clearing usage_url below also enables
-            // voice for existing gateways, so check their destination before sending credentials.
-            if let Some(gateway) = &info.gateway_oauth
-                && (gateway.openai_delivery().is_some() || info.usage_url.is_some())
-                && info
-                    .base_url
-                    .as_deref()
-                    .and_then(|base_url| url::Url::parse(base_url).ok())
-                    .is_none_or(|gateway_url| gateway_url.origin() != url.origin())
-            {
-                return Err(CodexErr::InvalidRequest(
-                    "To use Realtime voice, point its WebSocket at your gateway. Replace https:// with \
-                     wss:// in your model provider's base_url. For example, if base_url = \
-                     \"https://gateway.example/v1\", set experimental_realtime_ws_base_url = \
-                     \"wss://gateway.example/v1\". Use the same WSS host and port for per-call \
-                     WebSocket overrides. If you set experimental_realtime_webrtc_call_base_url, \
-                     use the gateway's HTTPS URL there."
-                        .into(),
-                ));
-            }
             info.base_url = Some(url.to_string());
         }
-        // The temporary OpenAI provider used for voice cannot have a custom usage endpoint.
-        info.usage_url = None;
         if info
             .base_url
             .as_deref()
@@ -1247,17 +1194,8 @@ impl ModelClient {
         responses_metadata: &CodexResponsesMetadata,
         include_internal: bool,
         use_responses_lite: bool,
-        session_attribution_route_allowed: bool,
     ) -> HashMap<String, String> {
         let mut client_metadata = responses_metadata.client_metadata(include_internal);
-        if matches!(
-            responses_metadata.request_kind,
-            Some(CodexResponsesRequestKind::Turn)
-        ) && session_attribution_route_allowed
-            && let Some(session) = &responses_metadata.client_session
-        {
-            client_metadata.insert(CLIENT_SESSION_VIRTUAL_HEADER.to_string(), session.clone());
-        }
         if use_responses_lite {
             client_metadata.insert(
                 WS_REQUEST_HEADER_RESPONSES_LITE_CLIENT_METADATA_KEY.to_string(),
@@ -1517,15 +1455,13 @@ impl ModelClient {
     ///
     /// WebSocket use is controlled by provider capability and session-scoped fallback state.
     pub fn responses_websocket_enabled(&self) -> bool {
-        self.active_websocket_generation().is_some()
-    }
-
-    fn active_websocket_generation(&self) -> Option<u64> {
-        if !self.state.provider.info().supports_websockets {
-            return None;
+        if !self.state.provider.info().supports_websockets
+            || self.state.disable_websockets.load(Ordering::Relaxed)
+        {
+            return false;
         }
-        let state = self.websocket_state();
-        state.fallback.is_none().then_some(state.generation)
+
+        true
     }
 
     /// Returns auth + provider configuration resolved from the current session auth state.
@@ -1568,7 +1504,7 @@ impl ModelClient {
         if attempt.is_enabled()
             && let Some(recorder) = &self.executed_tool_calls
         {
-            recorder.scope_request_metadata(|| &mut Arc::make_mut(&mut prepared).input);
+            recorder.scope_request_metadata_with(|| &mut Arc::make_mut(&mut prepared).input);
         }
         prepared
     }
@@ -1700,10 +1636,12 @@ impl ModelClient {
         responses_metadata: &CodexResponsesMetadata,
         auth_context: AuthRequestTelemetryContext,
         request_route_telemetry: RequestRouteTelemetry,
-        mut headers: ApiHeaderMap,
+        responses_headers: &ApiHeaderMap,
         parent_routing_affinity: Option<&codex_http_client::ChatGptRoutingAffinity>,
         reauth: bool,
     ) -> std::result::Result<ApiWebSocketConnection, ApiError> {
+        let mut headers = self.build_websocket_headers(responses_metadata).await;
+        headers.extend(responses_headers.clone());
         if auth_context.auth_header_attached {
             add_responses_installation_id(&mut headers, &api_provider, responses_metadata);
         }
@@ -1843,18 +1781,13 @@ impl ModelClient {
 
 impl Drop for ModelClientSession {
     fn drop(&mut self) {
-        let mut state = self.client.websocket_state();
-        if state.is_current(self.websocket_generation) {
-            state.cached = std::mem::take(&mut self.websocket_session);
-        }
+        let websocket_session = std::mem::take(&mut self.websocket_session);
+        self.client
+            .store_cached_websocket_session(websocket_session);
     }
 }
 
 impl ModelClientSession {
-    pub(crate) fn is_websocket_generation_active(&self) -> bool {
-        self.client.active_websocket_generation() == Some(self.websocket_generation)
-    }
-
     /// Keep the connection and routing state while forcing the next request to send full input.
     pub(crate) fn discard_websocket_continuation(&mut self, reason: &'static str) {
         self.websocket_session.last_response_rx = None;
@@ -1998,19 +1931,19 @@ impl ModelClientSession {
 
     /// Opportunistically preconnects a websocket for this turn-scoped client session.
     ///
-    /// Returns whether a socket is ready for use. Runtime authentication can defer
-    /// the handshake until the first request, and fallback can invalidate a socket
-    /// while the handshake is in flight. This never sends prompt payloads.
+    /// This performs only connection setup; it never sends prompt payloads.
     pub async fn preconnect_websocket(
         &mut self,
         model_info: &ModelInfo,
         service_tier: Option<String>,
         session_telemetry: &SessionTelemetry,
         responses_metadata: &CodexResponsesMetadata,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         // Runtime admission belongs to the request that will use the connection.
-        if self.client.state.provider.runtime_auth().is_some() {
-            return Ok(false);
+        if !self.client.responses_websocket_enabled()
+            || self.client.state.provider.runtime_auth().is_some()
+        {
+            return Ok(());
         }
         let provider = Arc::clone(&self.client.state.provider);
         let auth_manager = provider.auth_manager();
@@ -2019,7 +1952,7 @@ impl ModelClientSession {
             .map(AuthManager::unauthorized_recovery);
         let mut provider_auth_recovery_attempted = false;
         let mut pending_retry = PendingUnauthorizedRetry::default();
-        while self.is_websocket_generation_active() {
+        loop {
             let client_setup = self
                 .client
                 .current_client_setup(ClientRouting::Workspace)
@@ -2059,15 +1992,19 @@ impl ModelClientSession {
                 })
                 .await
             {
-                Ok(connection) => {
-                    return Ok(connection.is_some() && self.is_websocket_generation_active());
+                Ok(_) => return Ok(()),
+                Err(err @ ApiError::Transport(TransportError::Http { status, .. }))
+                    if status == StatusCode::UPGRADE_REQUIRED =>
+                {
+                    self.try_switch_fallback_transport(
+                        session_telemetry,
+                        &provider.map_api_error(err),
+                    );
+                    return Ok(());
                 }
                 Err(ApiError::Transport(unauthorized_transport))
                     if provider.is_recoverable_auth_error(&unauthorized_transport) =>
                 {
-                    if !self.is_websocket_generation_active() {
-                        return Ok(false);
-                    }
                     pending_retry = PendingUnauthorizedRetry::from_recovery(
                         handle_unauthorized(
                             unauthorized_transport,
@@ -2084,10 +2021,9 @@ impl ModelClientSession {
                 Err(err) => return Err(provider.map_api_error(err)),
             }
         }
-        Ok(false)
     }
 
-    /// Returns no connection if fallback invalidated this session or the upgrade was rejected with 426.
+    /// Returns a websocket connection for this turn.
     #[instrument(
         name = "model_client.websocket_connection",
         level = "info",
@@ -2103,7 +2039,7 @@ impl ModelClientSession {
     async fn websocket_connection(
         &mut self,
         params: WebsocketConnectParams<'_>,
-    ) -> std::result::Result<Option<&ApiWebSocketConnection>, ApiError> {
+    ) -> std::result::Result<&ApiWebSocketConnection, ApiError> {
         let WebsocketConnectParams {
             session_telemetry,
             api_provider,
@@ -2154,18 +2090,7 @@ impl ModelClientSession {
                 .websocket_session
                 .last_connected_auth_revision
                 .is_some_and(|previous| previous != auth_revision);
-            let mut headers = self
-                .client
-                .build_websocket_headers(responses_metadata)
-                .await;
-            // Provider setup and attestation can outlast a cooldown. Only start an
-            // upgrade for the active generation. An in-flight 426 still applies.
-            if !self.is_websocket_generation_active() {
-                return Ok(None);
-            }
-            headers.extend(responses_headers.clone());
-            let provider_base_url = api_provider.base_url.clone();
-            let result = self
+            let new_conn = self
                 .client
                 .connect_websocket(
                     session_telemetry,
@@ -2175,27 +2100,11 @@ impl ModelClientSession {
                     responses_metadata,
                     auth_context,
                     request_route_telemetry,
-                    headers,
+                    responses_headers,
                     parent_routing_affinity.as_ref(),
                     reauth,
                 )
-                .await;
-            let new_conn = match result {
-                Ok(connection) => connection,
-                Err(err) => {
-                    if api_error_http_status(&err) != Some(StatusCode::UPGRADE_REQUIRED.as_u16()) {
-                        return Err(err);
-                    }
-                    self.force_http_fallback(
-                        HttpFallback::Session,
-                        session_telemetry,
-                        &self.client.state.provider.map_api_error(err),
-                    );
-                    return Ok(None);
-                }
-            };
-            self.websocket_session.session_attribution_route_allowed = new_conn.uses_url_host()
-                && allows_tls_websocket_session_attribution(&provider_base_url);
+                .await?;
             self.websocket_session.connection = Some(new_conn);
             self.websocket_session.last_connected_auth_revision = Some(auth_revision);
             self.websocket_session.parent_routing_affinity = parent_routing_affinity;
@@ -2210,7 +2119,12 @@ impl ModelClientSession {
                 .set_connection_reused(/*connection_reused*/ true);
         }
 
-        Ok(self.websocket_session.connection.as_ref())
+        self.websocket_session
+            .connection
+            .as_ref()
+            .ok_or(ApiError::Stream(
+                "websocket connection is unavailable".to_string(),
+            ))
     }
 }
 
@@ -2352,7 +2266,7 @@ impl ResponsesHttpExecutor<'_> {
             self.client
                 .prepare_response_items_for_request(&mut request.input);
             if let Some(recorder) = &self.client.executed_tool_calls {
-                recorder.scope_request_metadata(|| &mut request.input);
+                let _ = recorder.scope_request_metadata(&mut request.input);
             }
             let request_session_telemetry =
                 session_telemetry_for_request(session_telemetry, &request);
@@ -2605,14 +2519,19 @@ impl ModelClientSession {
                 })
                 .await
             {
-                Ok(Some(_)) => {}
-                Ok(None) => return Ok(WebsocketStreamOutcome::FallbackToHttp),
+                Ok(_) => {}
+                Err(err @ ApiError::Transport(TransportError::Http { status, .. }))
+                    if status == StatusCode::UPGRADE_REQUIRED =>
+                {
+                    self.try_switch_fallback_transport(
+                        session_telemetry,
+                        &provider.map_api_error(err),
+                    );
+                    return Ok(WebsocketStreamOutcome::FallbackToHttp);
+                }
                 Err(ApiError::Transport(unauthorized_transport))
                     if provider.is_recoverable_auth_error(&unauthorized_transport) =>
                 {
-                    if warmup && !self.is_websocket_generation_active() {
-                        return Ok(WebsocketStreamOutcome::FallbackToHttp);
-                    }
                     pending_retry = PendingUnauthorizedRetry::from_recovery(
                         handle_unauthorized(
                             unauthorized_transport,
@@ -2659,20 +2578,12 @@ impl ModelClientSession {
                     .await?;
             }
 
-            // An upgrade or a reused connection can finish setup after startup was invalidated.
-            if warmup && !self.is_websocket_generation_active() {
-                return Ok(WebsocketStreamOutcome::FallbackToHttp);
-            }
-
             // Pick up Git results published during connection setup without waiting.
             websocket_metadata.refresh_websocket_workspaces();
-            let session_attribution_route_allowed =
-                !warmup && self.websocket_session.session_attribution_route_allowed;
             let mut client_metadata = self.client.build_ws_client_metadata(
                 &websocket_metadata,
                 include_internal,
                 model_info.use_responses_lite,
-                session_attribution_route_allowed,
             );
             if let Some(turn_state) = self.turn_state.get() {
                 client_metadata.insert(X_CODEX_TURN_STATE_HEADER.to_string(), turn_state.clone());
@@ -2749,12 +2660,11 @@ impl ModelClientSession {
             let mut original_metadata = Vec::new();
             if let Some(recorder) = &self.client.executed_tool_calls {
                 if let Some(items) = &mut incremental_items {
-                    recorder.scope_request_metadata(|| items);
+                    let _ = recorder.scope_request_metadata(items);
                 }
                 // A continuation from a warmup also records the full context for rollout replay.
                 if incremental_items.is_none() || previous_response_id_from_untraced_warmup {
-                    original_metadata =
-                        recorder.scope_request_metadata_for_reuse(&mut request.input);
+                    original_metadata = recorder.scope_request_metadata(&mut request.input);
                 }
             }
             let mut request = Arc::new(request);
@@ -2941,7 +2851,6 @@ impl ModelClientSession {
     pub(crate) async fn is_websocket_prewarmed(&self) -> bool {
         if self.websocket_session.last_request.is_some()
             && let Some(connection) = self.websocket_session.connection.as_ref()
-            && self.is_websocket_generation_active()
         {
             !connection.is_closed().await
         } else {
@@ -2959,9 +2868,12 @@ impl ModelClientSession {
         summary: ReasoningSummaryConfig,
         service_tier: Option<String>,
         responses_metadata: &CodexResponsesMetadata,
+        reuse_response: bool,
     ) -> Result<()> {
-        // Tool discovery can outlast fallback even when the eager handshake succeeded.
-        if self.is_websocket_prewarmed().await || !self.is_websocket_generation_active() {
+        if !self.client.responses_websocket_enabled() {
+            return Ok(());
+        }
+        if self.is_websocket_prewarmed().await {
             return Ok(());
         }
 
@@ -2984,6 +2896,11 @@ impl ModelClientSession {
             .await
         {
             Ok(WebsocketStreamOutcome::Stream(opened)) => {
+                if !reuse_response {
+                    // Keep the socket and its normalized images. Drop the continuation
+                    // before waiting so cancellation cannot expose the warm-up ID.
+                    self.discard_websocket_continuation("restored_history_warmup");
+                }
                 let mut stream = (*opened).into_raw_stream()?;
                 // Wait for the v2 warmup request to complete before sending the first turn request.
                 while let Some(event) = stream.next().await {
@@ -3052,11 +2969,7 @@ impl ModelClientSession {
         let wire_api = self.client.state.provider.info().wire_api;
         match wire_api {
             WireApi::Responses => {
-                if let Some(generation) = self.client.active_websocket_generation() {
-                    if self.websocket_generation != generation {
-                        self.websocket_session.reset(Some("other"));
-                        self.websocket_generation = generation;
-                    }
+                if self.client.responses_websocket_enabled() {
                     let request_trace = current_span_w3c_trace_context();
                     match self
                         .stream_responses_websocket(
@@ -3093,59 +3006,17 @@ impl ModelClientSession {
         }
     }
 
-    fn force_http_fallback(
-        &self,
-        fallback: HttpFallback,
-        session_telemetry: &SessionTelemetry,
-        err: &CodexErr,
-    ) -> bool {
-        if !self.client.state.provider.info().supports_websockets {
-            return false;
-        }
-        let activated = {
-            let mut state = self.client.websocket_state();
-            // A late upgrade rejection always wins. Old prewarm failures and HTTP
-            // retries cannot start a new cooldown or extend an existing one.
-            if matches!(fallback, HttpFallback::Until(_))
-                && !state.is_current(self.websocket_generation)
-            {
-                return false;
-            }
-            state.cached = WebsocketSession::default();
-            state.fallback.replace(fallback).is_none()
-        };
-        if activated {
-            let reason: &'static str = CodexErrKind::from(err).into();
-            let http_status_code = err.http_status_code_value();
-            warn!(reason, http_status_code, "falling back to HTTP");
-            let status = http_status_code.map(|code| code.to_string());
-            session_telemetry.counter(
-                "codex.transport.fallback_to_http",
-                /*inc*/ 1,
-                &[
-                    ("from_wire_api", "responses_websocket"),
-                    ("reason", reason),
-                    ("http_status_code", status.as_deref().unwrap_or("none")),
-                ],
-            );
-        }
-        activated
-    }
-
-    /// Temporarily switches to HTTP after a stream failure or an oversized request.
+    /// Permanently disables WebSockets for this Codex session and resets WebSocket state.
     ///
-    /// Returns `true` only when this attempt activated fallback.
+    /// Returns `true` if this call activated fallback, or `false` if fallback was already active.
     pub(crate) fn try_switch_fallback_transport(
         &mut self,
         session_telemetry: &SessionTelemetry,
         err: &CodexErr,
     ) -> bool {
-        let cooldown = TokioInstant::now() + WEBSOCKET_FALLBACK_COOLDOWN;
-        let deadline = err
-            .retry_after()
-            .map_or(cooldown, |advice| cooldown.max(advice.deadline()));
-        self.websocket_session.reset(Some("other"));
-        self.force_http_fallback(HttpFallback::Until(deadline), session_telemetry, err)
+        let activated = self.client.force_http_fallback(session_telemetry, err);
+        self.websocket_session = WebsocketSession::default();
+        activated
     }
 }
 
@@ -3414,7 +3285,6 @@ where
                     usage_metadata,
                     reasoning_removals,
                     end_turn,
-                    engine_timing,
                 }) => {
                     feedback_tags!(last_model_response_id = &response_id);
                     if let Some(usage) = &token_usage {
@@ -3439,7 +3309,6 @@ where
                         usage_metadata,
                         reasoning_removals,
                         end_turn,
-                        engine_timing,
                     })
                 }
                 Ok(mut event) => {

@@ -1,11 +1,9 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::collections::hash_map::Entry;
 use std::time::Duration;
 
 use sha1::digest::Output;
 
-use codex_app_server_protocol::ThreadTurnMetadataFileEdit;
 use codex_apply_patch::AppliedPatchChange;
 use codex_apply_patch::AppliedPatchDelta;
 use codex_apply_patch::AppliedPatchFileChange;
@@ -46,11 +44,6 @@ struct DiffCacheKey {
     right_revision: Option<u64>,
 }
 
-struct RenderedDiff {
-    text: String,
-    counts: Option<(u32, u32)>,
-}
-
 /// Tracks the net text diff for the current turn from committed apply_patch
 /// mutations, without rereading the workspace filesystem.
 pub struct TurnDiffTracker {
@@ -60,9 +53,7 @@ pub struct TurnDiffTracker {
     current_by_path: HashMap<TrackedPath, TrackedContent>,
     origin_by_current_path: HashMap<TrackedPath, TrackedPath>,
     next_revision: u64,
-    rendered_diffs: HashMap<DiffCacheKey, Option<RenderedDiff>>,
-    count_edits: bool,
-    edit_environment: Option<String>,
+    rendered_diffs: HashMap<DiffCacheKey, Option<String>>,
     unified_diff: Option<String>,
     #[cfg(test)]
     rendered_diff_count: std::cell::Cell<usize>,
@@ -78,8 +69,6 @@ impl Default for TurnDiffTracker {
             origin_by_current_path: HashMap::new(),
             next_revision: 0,
             rendered_diffs: HashMap::new(),
-            count_edits: false,
-            edit_environment: None,
             unified_diff: None,
             #[cfg(test)]
             rendered_diff_count: std::cell::Cell::new(0),
@@ -121,14 +110,6 @@ impl TurnDiffTracker {
             return;
         }
 
-        // A canceled edit can disappear from the diff but still share a patch path.
-        if self.count_edits {
-            self.count_edits = self
-                .edit_environment
-                .get_or_insert_with(|| environment_id.to_owned())
-                .as_str()
-                == environment_id;
-        }
         for change in delta.changes() {
             self.apply_change(environment_id, change);
         }
@@ -149,61 +130,38 @@ impl TurnDiffTracker {
         self.unified_diff.is_some()
     }
 
-    pub(crate) fn with_file_edits() -> Self {
-        Self {
-            count_edits: true,
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn file_edits(&self) -> Option<Vec<ThreadTurnMetadataFileEdit>> {
-        if !self.count_edits || self.rendered_diffs.is_empty() {
-            return None;
-        }
-        let mut edits = Vec::with_capacity(self.rendered_diffs.len());
-        for (key, rendered) in &self.rendered_diffs {
-            let (left, right) = (&key.left_path, &key.right_path);
-            let renamed_to = (left != right).then(|| right.path.clone().into());
-            let counts = match rendered {
-                Some(diff) => Some(diff.counts?),
-                None => renamed_to.as_ref().map(|_| (0, 0)),
-            };
-            edits.push(ThreadTurnMetadataFileEdit {
-                path: left.path.clone().into(),
-                renamed_to,
-                added: counts.map(|c| c.0),
-                removed: counts.map(|c| c.1),
-            });
-        }
-        Some(edits)
-    }
-
     fn refresh_unified_diff(&mut self) {
         let rename_pairs = self.rename_pairs();
-        let paired_destinations = rename_pairs.values().collect::<HashSet<_>>();
-        // A rename renders at its source. Keep distinct Windows spellings until the
-        // display sort so the first spelling still wins when we fill the cache.
-        let additional_paths = self.current_by_path.keys().filter(|path| {
-            !paired_destinations.contains(path)
-                && self
-                    .baseline_by_path
-                    .get_key_value(*path)
-                    .is_none_or(|(baseline, _)| {
-                        baseline.path.encoded_path() != path.path.encoded_path()
-                    })
-        });
+        let paired_destinations = rename_pairs.values().cloned().collect::<HashSet<_>>();
+        let mut handled = HashSet::new();
         let mut paths = self
             .baseline_by_path
             .keys()
-            .chain(additional_paths)
+            .chain(self.current_by_path.keys())
+            .cloned()
             .collect::<Vec<_>>();
-        paths.sort_by_cached_key(|path| self.display_path(path));
+        paths.sort_by_key(|path| self.display_path(path));
+        paths.dedup();
 
         let mut previous_diffs = std::mem::take(&mut self.rendered_diffs);
-        let mut rendered_diffs = HashMap::with_capacity(paths.len());
+        let mut rendered_diffs = HashMap::new();
         let mut aggregated = String::new();
-        for left_path in paths {
-            let right_path = rename_pairs.get(left_path).unwrap_or(left_path);
+        for path in paths {
+            if !handled.insert(path.clone()) {
+                continue;
+            }
+
+            if paired_destinations.contains(&path) {
+                continue;
+            }
+
+            let (left_path, right_path) = if let Some(dest) = rename_pairs.get(&path) {
+                handled.insert(dest.clone());
+                (&path, dest)
+            } else {
+                (&path, &path)
+            };
+
             let left_content = self.baseline_by_path.get(left_path);
             let right_content = self.current_by_path.get(right_path);
             let key = DiffCacheKey {
@@ -212,10 +170,7 @@ impl TurnDiffTracker {
                 right_path: right_path.clone(),
                 right_revision: right_content.map(|content| content.revision),
             };
-            let Entry::Vacant(entry) = rendered_diffs.entry(key) else {
-                continue;
-            };
-            let rendered = previous_diffs.remove(entry.key()).unwrap_or_else(|| {
+            let rendered = previous_diffs.remove(&key).unwrap_or_else(|| {
                 self.render_diff(
                     left_path,
                     left_content.map(|content| content.content.as_str()),
@@ -224,13 +179,13 @@ impl TurnDiffTracker {
                 )
             });
 
-            if let Some(diff) = &rendered {
-                aggregated.push_str(&diff.text);
+            if let Some(diff) = rendered.as_deref() {
+                aggregated.push_str(diff);
                 if !aggregated.ends_with('\n') {
                     aggregated.push('\n');
                 }
             }
-            entry.insert(rendered);
+            rendered_diffs.insert(key, rendered);
         }
 
         self.rendered_diffs = rendered_diffs;
@@ -367,7 +322,7 @@ impl TurnDiffTracker {
         left_content: Option<&str>,
         right_path: &TrackedPath,
         right_content: Option<&str>,
-    ) -> Option<RenderedDiff> {
+    ) -> Option<String> {
         if left_content == right_content {
             return None;
         }
@@ -411,27 +366,14 @@ impl TurnDiffTracker {
 
         let mut config = similar::TextDiff::configure();
         config.timeout(DIFF_TIMEOUT);
-        let changes = config.diff_lines(left_content.unwrap_or(""), right_content.unwrap_or(""));
-        let counts = if self.count_edits {
-            let mut added = 0;
-            let mut removed = 0;
-            for op in changes.ops() {
-                if op.tag() != similar::DiffTag::Equal {
-                    added += op.new_range().len();
-                    removed += op.old_range().len();
-                }
-            }
-            u32::try_from(added).ok().zip(u32::try_from(removed).ok())
-        } else {
-            None
-        };
-        let unified = changes
+        let unified = config
+            .diff_lines(left_content.unwrap_or(""), right_content.unwrap_or(""))
             .unified_diff()
             .context_radius(3)
             .header(&old_header, &new_header)
             .to_string();
         diff.push_str(&unified);
-        Some(RenderedDiff { text: diff, counts })
+        Some(diff)
     }
 
     #[cfg(test)]

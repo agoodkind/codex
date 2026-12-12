@@ -2,54 +2,13 @@
 //! Source distrust is never upgraded; ownership is bound before exposing the new thread.
 //! Failed startup retains the checkout and reports manual recovery until ownership is bound.
 use super::*;
-use codex_config::ConfigLoadOptions;
-use codex_exec_server::LOCAL_FS;
-use codex_git_utils::resolve_root_git_project_for_trust;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
-
-/// Source checks use the effective project map without resolving execution permissions.
-#[derive(Clone, Default)]
-pub(crate) struct WorktreeSourceConfig {
-    pub(crate) cli_overrides: Vec<(String, toml::Value)>,
-    pub(crate) options: ConfigLoadOptions,
-}
-
-impl WorktreeSourceConfig {
-    pub(crate) async fn source_is_untrusted(
-        self,
-        codex_home: &AbsolutePathBuf,
-        cwd: &Path,
-    ) -> std::io::Result<bool> {
-        let cwd = AbsolutePathBuf::relative_to_current_dir(cwd)?;
-        let bootstrap = load_config_toml_with_layer_stack(
-            codex_home,
-            Some(&cwd),
-            self.cli_overrides,
-            self.options,
-        )
-        .await?;
-        Ok(project_is_untrusted(&bootstrap, &cwd).await)
-    }
-}
-
-async fn project_is_untrusted(bootstrap: &ConfigTomlLoadResult, cwd: &AbsolutePathBuf) -> bool {
-    let root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), cwd).await;
-    bootstrap
-        .config_toml
-        .get_active_project(
-            &codex_utils_path::normalize_for_native_workdir(cwd),
-            root.as_deref(),
-        )
-        .is_some_and(|project| project.is_untrusted())
-}
 
 #[derive(Clone)]
 pub(crate) struct ManagedTuiWorktree {
     manager: codex_worktree::WorktreeManager,
     checkout: codex_worktree::ManagedWorktree,
-    // Git canonicalizes the checkout metadata. Trust also uses the original spelling.
-    source_cwd: AbsolutePathBuf,
     recovery: Arc<StartupRecovery>,
 }
 
@@ -66,31 +25,26 @@ impl ManagedTuiWorktree {
     pub(crate) async fn check_source_policy(
         &self,
         cli_overrides: &[(String, toml::Value)],
-        codex_home: &AbsolutePathBuf,
+        overrides: &ConfigOverrides,
         loader_overrides: &LoaderOverrides,
         bundle: &CloudConfigBundleLoader,
         strict_config: bool,
     ) -> std::io::Result<()> {
-        let canonical = AbsolutePathBuf::from_absolute_path(&self.checkout.source_cwd)?;
-        let bootstrap = load_config_toml_with_layer_stack(
-            codex_home,
-            Some(&canonical),
-            cli_overrides.to_vec(),
-            ConfigLoadOptions {
-                loader_overrides: LoaderOverrides {
-                    ignore_project_config: true,
-                    ..loader_overrides.clone()
-                },
-                cloud_config_bundle: bundle.clone(),
-                strict_config,
-            },
-        )
-        .await?;
-        // A symlink into a subdirectory can have a different repository ancestor.
-        if project_is_untrusted(&bootstrap, &canonical).await
-            || (canonical != self.source_cwd
-                && project_is_untrusted(&bootstrap, &self.source_cwd).await)
-        {
+        let mut source_overrides = overrides.clone();
+        source_overrides.cwd = Some(self.checkout.source_cwd.clone());
+        let source = ConfigBuilder::default()
+            .cli_overrides(cli_overrides.to_vec())
+            .harness_overrides(source_overrides)
+            .loader_overrides(LoaderOverrides {
+                ignore_project_config: true,
+                ..loader_overrides.clone()
+            })
+            .cloud_config_bundle(bundle.clone())
+            .strict_config(strict_config)
+            .build()
+            .await
+            .map_err(std::io::Error::other)?;
+        if source.active_project.is_untrusted() {
             return Err(std::io::Error::other(
                 "`--worktree` cannot create a checkout from an explicitly untrusted source",
             ));
@@ -165,7 +119,7 @@ async fn latest_thread_cwd(path: Option<PathBuf>, fallback: PathBuf) -> PathBuf 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare(
     cli: &mut Cli,
-    source: Config,
+    mut source: Config,
     overrides: &mut ConfigOverrides,
     cli_overrides: Vec<(String, toml::Value)>,
     loader_overrides: LoaderOverrides,
@@ -175,8 +129,6 @@ pub(super) async fn prepare(
     mut source_bundle: CloudConfigBundleLoader,
     embedded_network_policy: &codex_app_server_client::EmbeddedNetworkPolicy,
 ) -> color_eyre::Result<(Config, CloudConfigBundleLoader, ManagedTuiWorktree)> {
-    let mut source_cwd = source.cwd.clone();
-    let mut untrusted = source.active_project.is_untrusted();
     if let Some(id_or_name) = cli.fork_session_id.as_deref() {
         let prepared = if should_load_configured_environments(&loader_overrides, target) {
             EnvironmentManager::prepare_from_codex_home(&source.codex_home).await
@@ -255,20 +207,18 @@ pub(super) async fn prepare(
                 source_bundle.config_server_resolution(),
             )
             .await?;
-            let effective = load_bootstrap_config_or_exit(
-                &source.codex_home,
-                Some(&cwd),
+            overrides.cwd = Some(cwd.into_path_buf());
+            source = load_config_or_exit(
                 cli_overrides.clone(),
+                overrides.clone(),
                 loader_overrides.clone(),
-                strict_config,
                 source_bundle.clone(),
+                strict_config,
             )
             .await;
-            untrusted = project_is_untrusted(&effective, &cwd).await;
-            source_cwd = cwd;
         }
     }
-    if untrusted {
+    if source.active_project.is_untrusted() {
         color_eyre::eyre::bail!(
             "`--worktree` cannot create a checkout from an explicitly untrusted source"
         );
@@ -297,7 +247,7 @@ pub(super) async fn prepare(
     );
     let checkout = manager
         .create(&codex_worktree::CreateWorktree {
-            source_cwd: source_cwd.to_path_buf(),
+            source_cwd: source.cwd.to_path_buf(),
             base: None,
         })
         .map_err(std::io::Error::other)?;
@@ -308,7 +258,6 @@ pub(super) async fn prepare(
     let managed = ManagedTuiWorktree {
         manager,
         checkout,
-        source_cwd,
         recovery,
     };
     let destination = AbsolutePathBuf::from_absolute_path(managed.checkout.cwd.clone())?;
@@ -334,7 +283,7 @@ pub(super) async fn prepare(
     managed
         .check_source_policy(
             &cli_overrides,
-            &source.codex_home,
+            overrides,
             &loader_overrides,
             &bundle,
             strict_config,

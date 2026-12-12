@@ -250,14 +250,10 @@ async fn fail_and_terminate_preserves_failure_message() {
     );
 }
 
-#[test_case::test_case(WriteStatus::UnknownProcess, 7; "unknown_process")]
-#[test_case::test_case(WriteStatus::StdinClosed, 7; "closed_stdin")]
-#[test_case::test_case(WriteStatus::StdinClosed, 0; "explicit_denial_with_zero_exit_code")]
+#[test_case::test_case(WriteStatus::UnknownProcess; "unknown_process")]
+#[test_case::test_case(WriteStatus::StdinClosed; "closed_stdin")]
 #[tokio::test(start_paused = true)]
-async fn remote_lifecycle_updates_preserve_recovered_exit_state(
-    write_status: WriteStatus,
-    exit_code: i32,
-) {
+async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: WriteStatus) {
     let (wake_tx, _wake_rx) = watch::channel(0);
     let process = UnifiedExecProcess::from_exec_server_started(
         StartedExecProcess {
@@ -270,7 +266,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(
                     chunks: Vec::new(),
                     next_seq: 1,
                     exited: true,
-                    exit_code: Some(exit_code),
+                    exit_code: Some(7),
                     closed: true,
                     failure: None,
                     sandbox_denied: true,
@@ -311,7 +307,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(
             process.exit_code(),
             process.failure_message()
         ),
-        (true, Some(exit_code), Some("network denied".to_string()))
+        (true, Some(7), Some("network denied".to_string()))
     );
     assert!(matches!(
         process

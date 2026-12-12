@@ -301,7 +301,6 @@ impl ChatComposer {
         if mode == FooterMode::ComposerHasDraft
             && can_type
             && self.is_task_running
-            && !self.persistent_turn
             && let Some(key) = self.footer.queue_key
         {
             hints.add(

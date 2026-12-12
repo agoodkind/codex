@@ -493,8 +493,6 @@ pub struct McpToolCallItem {
     #[ts(optional)]
     pub environment_id: Option<String>,
     pub tool: String,
-    /// When restoring model context, this may be null or contain only the
-    /// requested `link_id` used to check the widget account.
     pub arguments: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

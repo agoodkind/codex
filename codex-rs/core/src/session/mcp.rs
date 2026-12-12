@@ -474,10 +474,6 @@ impl Session {
     }
 
     pub(super) fn mark_mcp_runtime_dirty(&self, reason: McpRefreshReason) {
-        // Invalidate before a refresh worker can consume the reload.
-        if reason == McpRefreshReason::McpConfigReloaded {
-            self.services.turn_environments.invalidate_mcp_inputs();
-        }
         self.mcp_refresh.invalidate(reason);
         self.services.mcp_runtime.invalidate_apps_tool_refresh();
     }
@@ -499,7 +495,6 @@ impl Session {
     pub(super) async fn mcp_runtime_for_step(
         self: &Arc<Self>,
         turn_context: &TurnContext,
-        model: &str,
         selected_capability_roots: &[ResolvedSelectedCapabilityRoot],
         captured_executor_discovery_v2: Option<&[ExecutorCapabilityDiscoveryV2Snapshot]>,
         required_servers: &[String],
@@ -582,14 +577,9 @@ impl Session {
             .map_err(|_| CodexErr::TurnAborted)?;
         self.reconcile_mcp_runtime(captured_executor_discovery_v2)
             .await;
-        let search_model = (turn_context.config.use_search_mcp == Some(true)
-            && turn_context.apps_enabled()
-            && crate::search_mcp::check_web_run_policy(&turn_context.config).is_ok())
-        .then_some(model);
         self.services
             .mcp_runtime
             .current_binding_with_requirements(
-                search_model,
                 required_servers,
                 &recovered_oauth_servers,
                 required_plugins,
@@ -790,12 +780,7 @@ impl Session {
         self.mcp_elicitation_lifecycle_handle
             .get_or_init(|| {
                 let elicitations = self.services.elicitations.clone();
-                codex_mcp::ElicitationLifecycle::with_policy(move |policy| match policy {
-                    codex_mcp::ElicitationPolicy::BlockToolResults => elicitations.register(),
-                    codex_mcp::ElicitationPolicy::KeepTurnOpenOnSteer => {
-                        elicitations.register_retained()
-                    }
-                })
+                codex_mcp::ElicitationLifecycle::new(move || elicitations.register())
             })
             .clone()
     }

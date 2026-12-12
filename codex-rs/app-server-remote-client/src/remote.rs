@@ -166,7 +166,6 @@ struct RemoteServerMetadata {
 }
 
 pub struct RemoteAppServerClient {
-    prefer_search_mcp: bool,
     command_tx: mpsc::Sender<RemoteClientCommand>,
     event_rx: mpsc::UnboundedReceiver<AppServerEvent>,
     pending_events: VecDeque<AppServerEvent>,
@@ -176,7 +175,6 @@ pub struct RemoteAppServerClient {
 
 #[derive(Clone)]
 pub struct RemoteAppServerRequestHandle {
-    prefer_search_mcp: bool,
     command_tx: mpsc::Sender<RemoteClientCommand>,
     /// Operating system reported by the app-server that serves these requests.
     pub platform_os: Option<String>,
@@ -533,20 +531,14 @@ impl RemoteAppServerClient {
         Ok(Self {
             command_tx,
             event_rx,
-            prefer_search_mcp: false,
             pending_events: pending_events.into(),
             metadata,
             worker_handle: AbortOnDropHandle::new(worker_handle),
         })
     }
 
-    pub fn prefer_search_mcp(&mut self) {
-        self.prefer_search_mcp = true;
-    }
-
     pub fn request_handle(&self) -> RemoteAppServerRequestHandle {
         RemoteAppServerRequestHandle {
-            prefer_search_mcp: self.prefer_search_mcp,
             command_tx: self.command_tx.clone(),
             platform_os: self.metadata.platform_os.clone(),
         }
@@ -620,7 +612,6 @@ impl RemoteAppServerClient {
             event_rx,
             pending_events: _pending_events,
             metadata: _,
-            prefer_search_mcp: _,
             worker_handle,
         } = self;
         let mut worker_handle = worker_handle;
@@ -710,10 +701,6 @@ impl RemoteAppServerRequestHandle {
                 "remote app-server reject channel is closed",
             )
         })?
-    }
-
-    pub fn prefers_search_mcp(&self) -> bool {
-        self.prefer_search_mcp
     }
 
     pub async fn request(&self, request: ClientRequest) -> IoResult<RequestResult> {
@@ -1129,7 +1116,6 @@ mod tests {
             });
             let worker_abort_handle = worker_handle.abort_handle();
             let client = RemoteAppServerClient {
-                prefer_search_mcp: false,
                 command_tx,
                 event_rx,
                 pending_events: VecDeque::new(),
@@ -1179,7 +1165,6 @@ mod tests {
             let _ = delivered_tx.send(result);
         });
         let client = RemoteAppServerClient {
-            prefer_search_mcp: false,
             command_tx,
             event_rx,
             pending_events: VecDeque::new(),
