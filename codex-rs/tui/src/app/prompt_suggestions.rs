@@ -175,7 +175,7 @@ impl App {
                     crate::prompt_suggestions::PROMPT.to_string(),
                     json!({
                         "type": "object",
-                        "properties": {"suggestion": {"type": ["string", "null"]}},
+                        "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},
                         "required": ["suggestion"],
                         "additionalProperties": false,
                     }),

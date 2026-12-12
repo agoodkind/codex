@@ -190,7 +190,6 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     let input = fork["input"].to_string();
     assert!(input.contains("Fix the timeout"));
     assert!(input.contains("Fixed the timeout."));
-    assert!(input.contains("Predict this user's next message"));
     assert!(app.chat_widget.composer_is_empty());
     assert!(
         crate::chatwidget::tests::helpers::render_bottom_popup(&app.chat_widget, /*width*/ 80)

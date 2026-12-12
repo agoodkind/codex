@@ -1,12 +1,17 @@
 //! A suggestion belongs to one live completed turn and never becomes draft text implicitly.
 //! The composer owns cancellation; dropping it also cancels requests during thread switches.
 
+use codex_config::types::TuiPromptSuggestionKey;
 use codex_protocol::ThreadId;
+use crossterm::event::KeyCode;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-// Desktop FALLBACK_PROMPT, fallback-1. Keep the source text unchanged.
 pub(crate) const PROMPT: &str = include_str!("../assets/prompt_suggestion.txt");
 
 #[derive(Clone, Debug)]
@@ -17,6 +22,72 @@ pub(crate) struct SuggestionRequest {
     pub(crate) id: Uuid,
     pub(crate) cancellation: CancellationToken,
     pub(crate) generation_finished: CancellationToken,
+    pub(crate) keys: SuggestionKeys,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SuggestionKeys {
+    configured: TuiPromptSuggestionKey,
+    mobile: Arc<AtomicBool>,
+}
+
+impl SuggestionKeys {
+    pub(crate) fn resolve(configured: TuiPromptSuggestionKey, cancellation: CancellationToken) -> Self {
+        let keys = Self { configured, ..Self::default() };
+        if configured == TuiPromptSuggestionKey::Auto
+            && let Ok(block) = std::env::var("REX_BLOCK")
+            && block.starts_with("block:")
+        {
+            let mobile = Arc::clone(&keys.mobile);
+            tokio::spawn(async move {
+                let output = tokio::process::Command::new("rex")
+                    .args(["session", "inspect", &block, "--json", "--autostart=false"])
+                    .kill_on_drop(true)
+                    .output();
+                tokio::select! {
+                    _ = cancellation.cancelled() => {}
+                    result = tokio::time::timeout(Duration::from_secs(1), output) => {
+                        if let Ok(Ok(output)) = result
+                            && output.status.success()
+                            && let Ok(session) = serde_json::from_slice(&output.stdout)
+                        {
+                            mobile.store(mobile_block_owner(&session, &block), Ordering::Relaxed);
+                        } else {
+                            tracing::debug!("Rex could not confirm the pane owner. Only Tab accepts suggestions.");
+                        }
+                    }
+                }
+            });
+        }
+        keys
+    }
+
+    pub(crate) fn accepts(&self, code: KeyCode) -> bool {
+        match self.configured {
+            TuiPromptSuggestionKey::Auto => code == KeyCode::Tab
+                || (code == KeyCode::Char(' ') && self.mobile.load(Ordering::Relaxed)),
+            TuiPromptSuggestionKey::Tab => code == KeyCode::Tab,
+            TuiPromptSuggestionKey::Space => code == KeyCode::Char(' '),
+            TuiPromptSuggestionKey::Right => code == KeyCode::Right,
+        }
+    }
+}
+
+fn mobile_block_owner(session: &serde_json::Value, block: &str) -> bool {
+    let owner = session["windows"].as_array().into_iter().flatten()
+        .flat_map(|window| window["layers"].as_array().into_iter().flatten())
+        .flat_map(|layer| layer["blocks"].as_array().into_iter().flatten())
+        .find(|pane| pane["block_id"] == block)
+        .and_then(|pane| pane["owner"].as_str());
+    let Some(owner) = owner.filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    session["clients"].as_array().into_iter().flatten().any(|client| {
+        client["client_id"] == owner
+            && client["connection_state"] == "connected"
+            && client["info"]["kind"] == "app"
+            && matches!(client["info"]["platform"].as_str(), Some("ios" | "android"))
+    })
 }
 
 pub(crate) struct PromptSuggestion {
@@ -34,10 +105,10 @@ pub(crate) fn parse_suggestion(response: &str) -> Option<String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Response {
-        suggestion: serde_json::Value,
+        suggestion: String,
     }
     let response = serde_json::from_str::<Response>(response).ok()?;
-    let text = response.suggestion.as_str()?.trim();
+    let text = response.suggestion.trim();
     (!text.is_empty()
         && text.chars().count() <= 240
         && !text
