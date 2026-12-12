@@ -1137,7 +1137,7 @@ See the Codex keymap documentation for supported actions and examples."
             let sender = app_event_tx.clone();
             if let Err(error) = crate::fork_update::startup(move |message| {
                 sender.send(AppEvent::InsertHistoryCell(Box::new(
-                    history_cell::new_info_event(message, None),
+                    history_cell::new_fork_status(message),
                 )));
             }) {
                 app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(

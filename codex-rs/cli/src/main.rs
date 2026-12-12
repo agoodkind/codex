@@ -107,24 +107,13 @@ use codex_protocol::auth::AuthMode;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::user_input::UserInput;
 
-fn cli_version() -> &'static str {
-    static VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        let upstream = env!("CARGO_PKG_VERSION");
-        match option_env!("CODEX_FORK_REVISION") {
-            Some(revision) => format!("{upstream}+ag.{revision}"),
-            None => upstream.to_owned(),
-        }
-    });
-    VERSION.as_str()
-}
-
 /// Codex CLI
 ///
 /// If no subcommand is specified, options will be forwarded to the interactive CLI.
 #[derive(Debug, Parser)]
 #[clap(
     author,
-    version = cli_version(),
+    version = codex_tui::cli_version(),
     // If a sub‑command is given, ignore requirements of the default args.
     subcommand_negates_reqs = true,
     // The executable is sometimes invoked via a platform‑specific name like

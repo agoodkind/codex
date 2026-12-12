@@ -1704,6 +1704,19 @@ fn completed_mcp_tool_call_multiple_outputs_inline_snapshot() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn fork_update_status_links_to_the_failed_run() {
+    let url = "https://github.com/agoodkind/codex/actions/runs/10";
+    let cell = new_fork_status(format!("Signing failed. {url}"));
+    for lines in [
+        cell.display_hyperlink_lines(80),
+        cell.transcript_hyperlink_lines(80),
+    ] {
+        assert_eq!(lines[0].hyperlinks[0].destination, url);
+    }
+}
+
+#[test]
 fn session_header_clamps_to_narrow_width() {
     const WIDTH: u16 = 44;
     let cell = SessionHeaderHistoryCell::new(

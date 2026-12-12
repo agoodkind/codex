@@ -334,6 +334,11 @@ impl HistoryCell for DeprecationNoticeCell {
         lines
     }
 }
+#[cfg(target_os = "macos")]
+pub(crate) fn new_fork_status(message: String) -> WebHyperlinkHistoryCell {
+    WebHyperlinkHistoryCell::new(vec![message.into()])
+}
+
 pub(crate) fn new_info_event(message: String, hint: Option<String>) -> PlainHistoryCell {
     let mut line = vec!["• ".dim(), message.into()];
     if let Some(hint) = hint {

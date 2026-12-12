@@ -96,6 +96,7 @@ fn installs_a_numeric_revision_once_and_preserves_previous_packages() -> Result<
     let verified = Cell::new(0);
     let health = check(
         root,
+        Mode::Install,
         ("0.177.3", 9),
         now(),
         |url| metadata_for(url, "published", &payload),
@@ -115,20 +116,25 @@ fn installs_a_numeric_revision_once_and_preserves_previous_packages() -> Result<
     assert_eq!(verified.get(), 6);
     assert!(
         health
-            .display(now(), old)
+            .display(now(), old, Mode::Install)
             .contains("ready for the next launch")
     );
     assert_eq!(fs::read_to_string(root.join("current/bin/codex"))?, "new");
     assert_eq!(fs::read_to_string(root.join(old).join("bin/codex"))?, "old");
     let cached: Health = serde_json::from_slice(&fs::read(root.join(CACHE))?)?;
-    assert!(cached.display(now(), "v0.177.3+ag.10").contains("current"));
     assert!(
         cached
-            .display(now() + Duration::hours(7), old)
-            .contains("stale")
+            .display(now(), "v0.177.3+ag.10", Mode::Install)
+            .contains("current")
+    );
+    assert!(
+        cached
+            .display(now() + Duration::hours(7), "v0.177.3+ag.10", Mode::Install)
+            .contains("current")
     );
     check(
         root,
+        Mode::Install,
         ("0.177.3", 10),
         now(),
         |url| metadata_for(url, "published", &payload),
@@ -153,6 +159,7 @@ fn rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> Res
         let payload = package(kind);
         let result = check(
             root,
+            Mode::Install,
             ("0.177.3", 9),
             now(),
             |url| metadata_for(url, "published", &payload),
@@ -189,17 +196,27 @@ fn reports_integration_and_blocked_stages_without_downloading() -> Result<()> {
     for state in ["integrating", "blocked"] {
         let health = check(
             temp.path(),
+            Mode::Install,
             ("0.177.2", 1),
             now(),
-            |url| metadata_for(url, state, &[]),
+            |url| {
+                assert!(url == UPSTREAM || url == STATUS);
+                metadata_for(url, state, &[])
+            },
             |_| panic!("unexpected download"),
             |_| unreachable!(),
         )?;
-        let message = health.display(now(), "v0.177.2+ag.1");
+        let message = health.display(now(), "v0.177.2+ag.1", Mode::Install);
+        assert!(message.contains("v0.177.2+ag.1"));
         assert!(message.contains(state));
         assert!(message.contains("/actions/runs/10"));
+        let later = health.display(now() + Duration::hours(7), "v0.177.2+ag.1", Mode::Inspect);
         if state == "blocked" {
             assert!(message.contains("Signing failed."));
+            assert_eq!(message, later);
+        } else {
+            assert!(later.contains("stale"));
+            assert!(later.contains("/actions/runs/10"));
         }
     }
     Ok(())
@@ -213,6 +230,7 @@ fn excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<()> 
     let run = || {
         check(
             temp.path(),
+            Mode::Install,
             ("0.177.3", 1),
             now(),
             |url| {
@@ -248,16 +266,18 @@ fn installs_the_first_matching_release_and_keeps_the_last_check_when_offline() -
     let payload = package(None);
     check(
         root,
+        Mode::Install,
         ("0.177.3", 10),
         now(),
         |url| metadata_for(url, "published", &payload),
         |url| download_bytes(url, &payload),
         |_| Ok(()),
     )?;
-    assert_eq!(fs::read_link(root.join("current"))?, Path::new(tag));
+    assert!(fs::read_link(root.join("current"))?.ends_with(tag));
     let later = now() + Duration::hours(7);
     let offline = check(
         root,
+        Mode::Install,
         ("0.177.3", 10),
         later,
         |_| anyhow::bail!("offline"),
@@ -266,7 +286,59 @@ fn installs_the_first_matching_release_and_keeps_the_last_check_when_offline() -
     );
     assert!(offline.is_err());
     let (message, last) = cached_status(root, tag, later);
-    assert!(message.contains("stale"));
+    assert!(message.contains("current"));
     assert_eq!(last, now().to_string());
+    Ok(())
+}
+
+#[test]
+fn unmanaged_launch_reports_the_available_release_without_installing() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mode = startup_mode(root, &root.join("standalone"))?;
+    let health = check(
+        root,
+        mode,
+        ("0.177.3", 9),
+        now() + Duration::days(1),
+        |url| metadata_for(url, "published", &[]),
+        |_| panic!("unexpected download"),
+        |_| unreachable!(),
+    )?;
+    let message = health.display(now() + Duration::days(1), "v0.177.3+ag.9", mode);
+    assert!(message.contains("v0.177.3+ag.9"));
+    assert!(message.contains("v0.177.3+ag.10 is available"));
+    assert!(!root.join("current").is_symlink());
+    Ok(())
+}
+
+#[test]
+fn reinstalls_after_rollback_without_reusing_the_retained_copy() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let payload = package(None);
+    let run = || {
+        check(
+            root,
+            Mode::Install,
+            ("0.177.3", 9),
+            now(),
+            |url| metadata_for(url, "published", &payload),
+            |url| download_bytes(url, &payload),
+            |_| Ok(()),
+        )
+    };
+    run()?;
+    let retained = fs::read_link(root.join("current"))?;
+    let rollback = "v0.177.3+ag.9";
+    fs::create_dir_all(root.join(rollback).join("bin"))?;
+    fs::write(root.join(rollback).join("bin/codex"), "old")?;
+    symlink(rollback, root.join("rollback"))?;
+    fs::rename(root.join("rollback"), root.join("current"))?;
+    assert!(startup_mode(root, &root.join(rollback).join("bin/codex"))? == Mode::Install);
+    run()?;
+    assert_ne!(fs::read_link(root.join("current"))?, retained);
+    assert!(root.join(retained).join("bin/codex").is_file());
+    assert_eq!(fs::read_to_string(root.join("current/bin/codex"))?, "new");
     Ok(())
 }

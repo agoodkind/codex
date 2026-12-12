@@ -134,13 +134,14 @@ pub(super) fn install(
     );
     let expected = format!("codex-cli {}+ag.{}", manifest.upstream, manifest.revision);
     verify_file(Check::Version(&payload.join("bin/codex"), &expected))?;
-    let package = root.join(&manifest.tag);
+    let container = tempfile::Builder::new()
+        .prefix("package-")
+        .tempdir_in(root)?;
+    let package = container.path().join(&manifest.tag);
     let selection = stage.path().join("current");
-    symlink(&manifest.tag, &selection)?;
+    symlink(package.strip_prefix(root)?, &selection)?;
     fs::rename(&payload, &package).context("Cannot install release directory")?;
-    if let Err(error) = fs::rename(selection, root.join("current")) {
-        fs::rename(package, payload).context("Cannot undo package installation")?;
-        return Err(error.into());
-    }
+    fs::rename(selection, root.join("current")).context("Cannot select the new package")?;
+    let _ = container.keep();
     Ok(())
 }
