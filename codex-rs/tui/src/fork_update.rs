@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 mod install;
+mod prune;
 #[cfg(test)]
 mod tests;
 
@@ -59,6 +60,7 @@ struct Health {
 enum Mode {
     Inspect,
     Install,
+    Startup,
 }
 
 impl Health {
@@ -82,7 +84,7 @@ impl Health {
             ),
             State::Published => match self.latest.as_deref() {
                 Some(latest) if latest == running => format!("Fork {running} is current."),
-                Some(latest) if mode == Mode::Install => format!(
+                Some(latest) if mode != Mode::Inspect => format!(
                     "Fork {running} is running. Fork {latest} is ready for the next launch."
                 ),
                 Some(latest) => format!(
@@ -168,6 +170,11 @@ fn check(
         .open(root.join("update.lock"))?;
     lock.try_lock()
         .context("Another fork update may be running")?;
+    if mode == Mode::Startup
+        && let Err(error) = prune::obsolete(root, running, prune::mapped_files)
+    {
+        tracing::warn!("Cannot clean up older fork packages. Will retry at startup. {error:#}");
+    }
     let redirect = String::from_utf8(fetch(UPSTREAM)?)?;
     let latest = stable(
         redirect
@@ -209,7 +216,7 @@ fn check(
             target >= current,
             "The release is older than the running fork"
         );
-        if mode == Mode::Install {
+        if mode != Mode::Inspect {
             let selected = match fs::read_link(root.join("current")) {
                 Ok(path) => {
                     let selected_tag = path
@@ -285,7 +292,7 @@ pub fn update() -> Result<String> {
 fn startup_mode(root: &Path, executable: &Path) -> Result<Mode> {
     let selected = root.join("current/bin/codex");
     if selected.is_file() && selected.canonicalize()? == executable.canonicalize()? {
-        return Ok(Mode::Install);
+        return Ok(Mode::Startup);
     }
     Ok(Mode::Inspect)
 }

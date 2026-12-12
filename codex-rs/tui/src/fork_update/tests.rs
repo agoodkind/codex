@@ -265,3 +265,49 @@ fn ag_excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<(
     assert!(run().err().unwrap().to_string().contains("0.177.4"));
     Ok(())
 }
+
+#[test]
+fn ag_prunes_only_idle_older_fork_packages_after_selection() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let create = |name: &str, revision: u64| -> Result<PathBuf> {
+        let package = root.join(name).join(format!("v0.177.3+ag.{revision}"));
+        for relative in install::REQUIRED {
+            let path = package.join(relative);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, "binary")?;
+        }
+        fs::write(
+            package.join("codex-package.json"),
+            serde_json::to_vec(&json!({
+                "version": "0.177.3", "target": "aarch64-apple-darwin", "entrypoint": "bin/codex"
+            }))?,
+        )?;
+        Ok(package)
+    };
+    let selected = create("package-AbC123", 10)?;
+    let idle = create("package-XYZ789", 9)?;
+    let active = create("package-mno321", 8)?;
+    let newer = create("package-DEF456", 11)?;
+    let unrelated = create("standalone", 1)?;
+    let incomplete = create("package-BCd456", 3)?;
+    fs::remove_file(incomplete.join("codex-package.json"))?;
+    symlink(&selected, root.join("current"))?;
+    let running = ("0.177.3", 10);
+    assert!(startup_mode(&root, &active.join("bin/codex"))? == Mode::Inspect);
+    assert!(startup_mode(&root, &selected.join("bin/codex"))? == Mode::Startup);
+    assert!(prune::obsolete(&root, running, |_| Ok(Vec::new())).is_err());
+    assert!(idle.exists());
+    prune::obsolete(&root, running, |cli| {
+        Ok(vec![cli.to_owned(), active.join("bin/codex")])
+    })?;
+    assert!(!idle.exists());
+    assert!(active.exists());
+    prune::obsolete(&root, running, |cli| Ok(vec![cli.to_owned()]))?;
+    assert!(!active.exists());
+    assert_eq!(root.join("current").canonicalize()?, selected);
+    assert!(newer.exists());
+    assert!(unrelated.exists());
+    assert!(incomplete.exists());
+    Ok(())
+}
