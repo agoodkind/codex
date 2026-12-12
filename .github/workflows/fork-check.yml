@@ -30,7 +30,7 @@ jobs:
       CODEX_FORK_REVISION: "1"
       CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: sudo apt-get update
