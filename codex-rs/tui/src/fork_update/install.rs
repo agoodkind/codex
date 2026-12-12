@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::Command;
 use tar::Archive;
 
-const REQUIRED: [&str; 5] = [
+pub(super) const REQUIRED: [&str; 5] = [
     "bin/codex",
     "bin/codex-exec-server",
     "bin/codex-code-mode-host",

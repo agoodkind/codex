@@ -1,3 +1,4 @@
+use crate::history_cell::ForkStatus;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
@@ -12,8 +13,12 @@ use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::LazyLock;
+use std::sync::RwLock;
 
 mod install;
+mod prune;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +27,23 @@ const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
 const UPSTREAM: &str = "https://github.com/openai/codex/releases/latest";
 const CACHE: &str = "health.json";
 const MAX_AGE: Duration = Duration::hours(6);
+
+#[derive(Debug, thiserror::Error)]
+#[error("Fork installation failed. {0}")]
+struct InstallFailed(String);
+
+fn failure_banner(error: &anyhow::Error) -> ForkStatus {
+    match error.downcast_ref::<InstallFailed>() {
+        Some(InstallFailed(url)) => ForkStatus {
+            label: "Install failed",
+            link: Some(("Release".to_owned(), url.clone())),
+        },
+        None => ForkStatus {
+            label: "Unknown",
+            link: None,
+        },
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -38,6 +60,7 @@ struct Status {
     updated_at: DateTime<Utc>,
     detail: String,
     url: String,
+    pr: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -59,9 +82,52 @@ struct Health {
 enum Mode {
     Inspect,
     Install,
+    Startup,
 }
 
 impl Health {
+    fn banner(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> ForkStatus {
+        let status = &self.status;
+        let label = match status.state {
+            State::Blocked if status.detail.to_ascii_lowercase().contains("conflict") => "Conflict",
+            State::Blocked => "Blocked",
+            State::Integrating if now - status.updated_at > MAX_AGE => "Stale",
+            State::Integrating if status.url.contains("/pull/") => "Checking",
+            State::Integrating => "Building",
+            State::Published => match self.latest.as_deref() {
+                Some(tag) if tag == running => "Current",
+                Some(_) if mode == Mode::Inspect => "Update available",
+                Some(_) => "Update ready",
+                None => "Unknown",
+            },
+        };
+        let pull = status.pr.or_else(|| {
+            status
+                .url
+                .strip_prefix("https://github.com/agoodkind/codex/pull/")?
+                .parse()
+                .ok()
+        });
+        let link = if let Some(number) = pull.filter(|number| *number > 0) {
+            Some((
+                format!("PR #{number}"),
+                format!("https://github.com/agoodkind/codex/pull/{number}"),
+            ))
+        } else if let Some(run) = status
+            .url
+            .strip_prefix("https://github.com/agoodkind/codex/actions/runs/")
+            && let Ok(number) = run.split('/').next().unwrap_or_default().parse::<u64>()
+        {
+            Some((
+                "Run".to_owned(),
+                format!("https://github.com/agoodkind/codex/actions/runs/{number}"),
+            ))
+        } else {
+            None
+        };
+        ForkStatus { label, link }
+    }
+
     fn display(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> String {
         let status = &self.status;
         let version = &status.upstream;
@@ -82,7 +148,7 @@ impl Health {
             ),
             State::Published => match self.latest.as_deref() {
                 Some(latest) if latest == running => format!("Fork {running} is current."),
-                Some(latest) if mode == Mode::Install => format!(
+                Some(latest) if mode != Mode::Inspect => format!(
                     "Fork {running} is running. Fork {latest} is ready for the next launch."
                 ),
                 Some(latest) => format!(
@@ -168,6 +234,11 @@ fn check(
         .open(root.join("update.lock"))?;
     lock.try_lock()
         .context("Another fork update may be running")?;
+    if mode == Mode::Startup
+        && let Err(error) = prune::obsolete(root, running, prune::mapped_files)
+    {
+        tracing::warn!("Cannot clean up older fork packages. Will retry at startup. {error:#}");
+    }
     let redirect = String::from_utf8(fetch(UPSTREAM)?)?;
     let latest = stable(
         redirect
@@ -209,7 +280,7 @@ fn check(
             target >= current,
             "The release is older than the running fork"
         );
-        if mode == Mode::Install {
+        if mode != Mode::Inspect {
             let selected = match fs::read_link(root.join("current")) {
                 Ok(path) => {
                     let selected_tag = path
@@ -231,8 +302,9 @@ fn check(
             );
             if selected.as_ref() != Some(&target) || !root.join("current/bin/codex").is_file() {
                 let url = format!("{RELEASES}/download/{tag}/codex-aarch64-apple-darwin.tar.gz");
-                install::install(root, &manifest, archive(&url)?, verify)
-                    .with_context(|| format!("Fork installation failed. {RELEASES}/tag/{tag}"))?;
+                archive(&url)
+                    .and_then(|file| install::install(root, &manifest, file, verify))
+                    .with_context(|| InstallFailed(format!("{RELEASES}/tag/{tag}")))?;
             }
         }
         health.latest = Some(tag);
@@ -262,10 +334,10 @@ fn running() -> Result<(&'static str, u64)> {
     ))
 }
 
-fn refresh(root: &Path, mode: Mode) -> Result<String> {
+fn refresh(root: &Path, mode: Mode) -> Result<Health> {
     fs::create_dir_all(root)?;
     let (version, revision) = running()?;
-    let health = check(
+    check(
         root,
         mode,
         (version, revision),
@@ -273,60 +345,77 @@ fn refresh(root: &Path, mode: Mode) -> Result<String> {
         metadata,
         download,
         install::verify,
-    )?;
-    Ok(health.display(Utc::now(), &format!("v{version}+ag.{revision}"), mode))
+    )
 }
 
 pub fn update() -> Result<String> {
     let root = location()?;
-    refresh(&root, Mode::Install)
+    let health = refresh(&root, Mode::Install)?;
+    Ok(health.display(
+        Utc::now(),
+        &format!("v{}", crate::cli_version()),
+        Mode::Install,
+    ))
 }
 
 fn startup_mode(root: &Path, executable: &Path) -> Result<Mode> {
     let selected = root.join("current/bin/codex");
     if selected.is_file() && selected.canonicalize()? == executable.canonicalize()? {
-        return Ok(Mode::Install);
+        return Ok(Mode::Startup);
     }
     Ok(Mode::Inspect)
 }
 
-pub(crate) fn startup(show: impl Fn(String) + Send + 'static) -> Result<()> {
+static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
+    let cached = location().and_then(|root| {
+        let bytes = fs::read(root.join(CACHE))?;
+        Ok(serde_json::from_slice::<Health>(&bytes)?)
+    });
+    let status = match cached {
+        Ok(health) => health.banner(
+            Utc::now(),
+            &format!("v{}", crate::cli_version()),
+            Mode::Inspect,
+        ),
+        Err(error) => {
+            tracing::debug!("Cannot read cached fork status. {error:#}");
+            ForkStatus {
+                label: "Checking",
+                link: None,
+            }
+        }
+    };
+    Arc::new(RwLock::new(status))
+});
+
+pub(crate) fn banner() -> Arc<RwLock<ForkStatus>> {
+    Arc::clone(&BANNER)
+}
+
+pub(crate) fn startup(redraw: impl FnOnce() + Send + 'static) -> Result<()> {
     let root = location()?;
-    let (version, revision) = running()?;
-    let tag = format!("v{version}+ag.{revision}");
     let mode = startup_mode(&root, &std::env::current_exe()?)?;
-    let (previous, last) = cached_status(&root, &tag, Utc::now());
-    show(previous.clone());
+    let banner = banner();
     std::thread::Builder::new()
         .name("fork-update".into())
         .spawn(move || {
-            let message = refresh(&root, mode).unwrap_or_else(|error| {
-                format!("Fork {tag} is running. Update status is unknown. Last successful check {last}. {error:#}")
-            });
-            if message != previous {
-                show(message);
+            let next = match refresh(&root, mode) {
+                Ok(health) => {
+                    health.banner(Utc::now(), &format!("v{}", crate::cli_version()), mode)
+                }
+                Err(error) => {
+                    tracing::warn!("Cannot refresh fork status. {error:#}");
+                    failure_banner(&error)
+                }
+            };
+            let mut current = banner
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *current != next {
+                *current = next;
+                drop(current);
+                redraw();
             }
         })?;
     Ok(())
-}
-
-fn cached_status(root: &Path, tag: &str, now: DateTime<Utc>) -> (String, String) {
-    let cached = fs::read(root.join(CACHE))
-        .and_then(|bytes| serde_json::from_slice::<Health>(&bytes).map_err(std::io::Error::from));
-    match cached {
-        Ok(health) => (
-            health.display(now, tag, Mode::Inspect),
-            health.checked.to_string(),
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
-            format!("Fork {tag} is running. Update status is unknown. The first check is running."),
-            "never".to_owned(),
-        ),
-        Err(error) => (
-            format!(
-                "Fork {tag} is running. Update status is unknown. Cannot read the last check. {error}"
-            ),
-            "unavailable".to_owned(),
-        ),
-    }
 }

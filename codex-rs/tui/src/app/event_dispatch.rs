@@ -161,6 +161,7 @@ impl App {
                     | AppEvent::ThreadInterruptFailed(_)
                     | AppEvent::OlderThreadHistoryLoaded { .. }
                     | AppEvent::InsertHistoryCell(_)
+                    | AppEvent::ForkStatusChanged
                     | AppEvent::InsertRecoveredHistoryCell { .. }
                     | AppEvent::CompleteBackgroundCommand(_)
                     | AppEvent::CommitRealtimeTranscriptHistory
@@ -1261,6 +1262,7 @@ impl App {
                 self.transcript_view.jump_to_latest();
                 tui.frame_requester().schedule_frame();
             }
+            AppEvent::ForkStatusChanged => self.schedule_immediate_resize_reflow(tui),
             AppEvent::InsertHistoryCell(mut cell) => {
                 self.prepare_collab_history(app_server, cell.as_mut());
                 self.insert_history_cell(tui, cell);

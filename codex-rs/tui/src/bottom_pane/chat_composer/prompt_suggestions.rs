@@ -1,6 +1,4 @@
-//! Keep suggestions outside the draft until Tab accepts them. Typing cancels them,
-//! Escape cancels them, and stale or empty results cannot capture input.
-//! Transcript interactions hide suggestion text and its reserved height without cancelling it.
+//! Typing cancels a pending request and hides an existing suggestion until the draft is empty.
 
 use super::*;
 use crate::prompt_suggestions::PromptSuggestion;
@@ -81,25 +79,78 @@ impl ChatComposer {
             self.clear_prompt_suggestion();
             return true;
         }
-        if key.code == KeyCode::Tab
-            && ![
-                KeymapContext::Editor,
-                KeymapContext::VimNormal,
-                KeymapContext::Composer,
-            ]
-            .into_iter()
-            .any(|context| {
-                self.suggestion_tab_reserved.contains(context)
-                    && self.keymap_contexts().contains(context)
-            })
-            && let Some(text) = self.visible_prompt_suggestion().map(str::to_owned)
+        if key.kind == KeyEventKind::Press
+            && self
+                .prompt_suggestion
+                .as_ref()
+                .is_some_and(|suggestion| suggestion.request.keys.accepts(key.code))
+            && !self
+                .suggestion_reserved
+                .get(&key.code)
+                .is_some_and(|reserved| {
+                    [
+                        KeymapContext::Editor,
+                        KeymapContext::VimNormal,
+                        KeymapContext::Composer,
+                    ]
+                    .into_iter()
+                    .any(|context| {
+                        reserved.contains(context) && self.keymap_contexts().contains(context)
+                    })
+                })
+            && self.accept_visible_prompt_suggestion()
         {
-            self.clear_prompt_suggestion();
-            self.insert_str(&text);
-            self.suggestion_tab_accepted = true;
+            self.suggestion_accepted = Some(key.code);
             return true;
         }
         false
+    }
+
+    pub(super) fn accept_visible_prompt_suggestion(&mut self) -> bool {
+        let Some(text) = self.visible_prompt_suggestion().map(str::to_owned) else {
+            return false;
+        };
+        self.clear_prompt_suggestion();
+        self.insert_str(&text);
+        true
+    }
+
+    pub(super) fn update_suggestion_bindings(&mut self, keymap: &RuntimeKeymap) {
+        self.suggestion_reserved.clear();
+        for action in crate::keymap::keymap_action_ids() {
+            if !matches!(
+                action.context,
+                KeymapContext::Editor | KeymapContext::VimNormal | KeymapContext::Composer
+            ) {
+                continue;
+            }
+            let Some(bindings) = crate::keymap::bindings_for_action(
+                keymap,
+                action.context.config_name(),
+                action.action,
+            ) else {
+                continue;
+            };
+            for code in [KeyCode::Tab, KeyCode::Char(' '), KeyCode::Right] {
+                if !bindings.is_pressed(code.into()) {
+                    continue;
+                }
+                // Queue and move-right cannot change an empty draft.
+                if matches!(
+                    (action.context, action.action, code),
+                    (KeymapContext::Composer, "queue", KeyCode::Tab)
+                        | (
+                            KeymapContext::Editor | KeymapContext::VimNormal,
+                            "move_right",
+                            KeyCode::Right
+                        )
+                ) {
+                    continue;
+                }
+                let reserved = self.suggestion_reserved.entry(code).or_default();
+                *reserved = reserved.with(action.context);
+            }
+        }
     }
 }
 

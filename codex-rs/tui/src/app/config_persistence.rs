@@ -561,6 +561,8 @@ impl App {
         self.chat_widget.local_settings.tui.session_picker_view =
             self.local_settings.tui.session_picker_view;
         self.chat_widget.local_settings.tui.resume_cwd = self.local_settings.tui.resume_cwd;
+        self.chat_widget.local_settings.tui.prompt_suggestion_key =
+            self.local_settings.tui.prompt_suggestion_key;
         self.chat_widget.local_settings.tui.prompt_suggestions =
             self.local_settings.tui.prompt_suggestions;
         if !self.local_settings.tui.prompt_suggestions_enabled() {

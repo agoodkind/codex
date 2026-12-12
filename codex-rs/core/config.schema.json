@@ -6024,6 +6024,15 @@
           "description": "Saved inputs keyed by a single digit (`0` through `9`).",
           "type": "object"
         },
+        "prompt_suggestion_key": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TuiPromptSuggestionKey"
+            }
+          ],
+          "default": "auto",
+          "description": "Choose the key that accepts a suggestion for editing. Auto uses Tab and also accepts Space when a Rex mobile app owns the pane."
+        },
         "prompt_suggestions": {
           "default": true,
           "description": "Suggest a next message after successful turns. Defaults to `true`.",
@@ -7483,6 +7492,15 @@
           "type": "string"
         }
       ]
+    },
+    "TuiPromptSuggestionKey": {
+      "enum": [
+        "auto",
+        "tab",
+        "space",
+        "right"
+      ],
+      "type": "string"
     },
     "TuiRendering": {
       "additionalProperties": false,

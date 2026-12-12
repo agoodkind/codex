@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 fn request() -> SuggestionRequest {
     SuggestionRequest {
+        keys: Default::default(),
         thread_id: ThreadId::new(),
         turn_id: "turn".into(),
         summary: None,
@@ -31,6 +32,64 @@ fn ag_tab_accepts_an_editable_draft_and_enter_submits_it() {
     composer.handle_key_event(KeyCode::Backspace.into());
     let (result, _) = composer.handle_key_event(KeyCode::Enter.into());
     assert!(matches!(result, InputResult::Submitted { text, .. } if text == "Run test"));
+}
+
+#[test]
+fn ag_backspace_restores_the_same_suggestion_for_keys_and_taps() {
+    use codex_config::types::TuiPromptSuggestionKey;
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
+
+    for (setting, key) in [
+        (TuiPromptSuggestionKey::Tab, Some(KeyCode::Tab)),
+        (TuiPromptSuggestionKey::Space, Some(KeyCode::Char(' '))),
+        (TuiPromptSuggestionKey::Right, Some(KeyCode::Right)),
+        (TuiPromptSuggestionKey::Tab, None),
+    ] {
+        let (mut composer, _rx) = new_test_composer();
+        composer.set_disable_paste_burst(true);
+        let mut pending = request();
+        pending.keys = crate::prompt_suggestions::SuggestionKeys::resolve(
+            setting,
+            pending.cancellation.clone(),
+        );
+        composer.set_prompt_suggestion(pending.clone());
+        composer.apply_prompt_suggestion(&pending, Some("Run tests".into()));
+        composer.handle_key_event(KeyCode::Char('x').into());
+        assert_eq!(composer.visible_prompt_suggestion(), None);
+        composer.handle_key_event(KeyCode::Backspace.into());
+        assert_eq!(composer.visible_prompt_suggestion(), Some("Run tests"));
+        assert!(!pending.cancellation.is_cancelled());
+        composer.handle_paste("x".into());
+        assert_eq!(composer.visible_prompt_suggestion(), None);
+        composer.handle_key_event(KeyCode::Backspace.into());
+        assert_eq!(composer.visible_prompt_suggestion(), Some("Run tests"));
+
+        if let Some(code) = key {
+            let (result, _) = composer.handle_key_event(code.into());
+            assert!(matches!(result, InputResult::None));
+            composer.handle_key_event(KeyEvent::new_with_kind(
+                code,
+                KeyModifiers::NONE,
+                KeyEventKind::Repeat,
+            ));
+        } else {
+            let area = Rect::new(0, 0, 60, 8);
+            composer.render(area, &mut Buffer::empty(area));
+            let (column, row) = composer.cursor_pos(area).expect("composer cursor");
+            assert!(composer.handle_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }));
+        }
+        assert_eq!(composer.current_text(), "Run tests");
+        assert!(pending.cancellation.is_cancelled());
+        composer.handle_key_event(KeyCode::Char(' ').into());
+        assert_eq!(composer.current_text(), "Run tests ");
+    }
 }
 
 #[test]

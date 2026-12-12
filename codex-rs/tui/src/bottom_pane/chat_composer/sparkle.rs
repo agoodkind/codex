@@ -144,6 +144,12 @@ impl BottomPane {
             return;
         }
         sparkle.terminal_focused = focused;
+        if focused && let Some(suggestion) = &mut self.composer.prompt_suggestion {
+            suggestion
+                .request
+                .keys
+                .refresh_owner(suggestion.request.cancellation.clone());
+        }
         // Focus gain already draws. Focus loss needs a frame when stars may need clearing.
         if !focused && matches!(sparkle.phase.get(), Phase::Visible(_)) {
             self.request_redraw();
