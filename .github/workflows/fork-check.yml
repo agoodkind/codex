@@ -10,20 +10,23 @@ permissions:
 jobs:
   verify:
     name: Verify fork
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
+      RUST_MIN_STACK: "8388608"
       CODEX_FORK_REVISION: "1"
       CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
       - run: node --test fork/import.test.mjs
       - run: ruby fork/release/test_release.rb
       - uses: ./.github/actions/setup-rusty-v8
         with:
-          target: aarch64-apple-darwin
+          target: x86_64-unknown-linux-gnu
       - working-directory: codex-rs
         run: cargo update --workspace
       - working-directory: codex-rs

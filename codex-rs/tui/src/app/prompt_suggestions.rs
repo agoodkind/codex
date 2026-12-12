@@ -121,6 +121,8 @@ impl App {
             };
             // Fork history can select a multi-agent version independently of feature flags.
             config.insert("agents.enabled".to_string(), false.into());
+            config.insert("features.sleep_tool".to_string(), false.into());
+            config.insert("features.send_message_to_user_async".to_string(), false.into());
             params.config = Some(config);
             // Wait for the fork ID even after cancellation to detach late responses.
             let fork = handle
