@@ -44,6 +44,8 @@ export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$CC_aarch64_apple_darwin"
 
 cd codex-rs
 rustup target add "$TARGET"
-cargo build --config "$V8_PATCH" --locked --release --target "$TARGET" --package codex-cli --bin codex
+# Four concurrent Rust compilers exhausted 16 GB while compiling the CLI.
+cargo build --jobs 2 --config "$V8_PATCH" --locked --release \
+    --target "$TARGET" --package codex-cli --bin codex
 llvm-lipo "target/$TARGET/release/codex" -verify_arch arm64
 install -Dm755 "target/$TARGET/release/codex" ../cli/bin/codex
