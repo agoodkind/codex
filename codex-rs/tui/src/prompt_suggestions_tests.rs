@@ -4,7 +4,7 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[test]
-fn prompt_suggestion_requires_bounded_single_line_json() {
+fn ag_prompt_suggestion_requires_bounded_single_line_json() {
     for response in [
         "null",
         "{}",

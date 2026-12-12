@@ -3633,7 +3633,7 @@ enabled = true
     }
 
     #[test]
-    fn fork_update_version_reports_only_the_running_release() {
+    fn ag_fork_update_version_reports_only_the_running_release() {
         let output = MultitoolCli::try_parse_from(["codex", "--version"]).unwrap_err();
         assert_eq!(output.kind(), clap::error::ErrorKind::DisplayVersion);
         let mut expected = format!("codex-cli {}", env!("CARGO_PKG_VERSION"));

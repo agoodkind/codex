@@ -17,14 +17,14 @@ class ReleaseTest < Minitest::Test
     ENV.replace(@environment)
   end
 
-  def test_numeric_revision_per_version
+  def test_ag_numeric_revision_per_version
     tags = %w[v0.177.3+ag.9 v0.177.3+ag.10 v0.177.2+ag.20]
     assert_equal 11, Release.next_revision(VERSION, tags)
     assert_equal 1, Release.next_revision("0.177.4", tags)
     assert_raises(RuntimeError) { Release.next_revision("0.177.2", tags) }
   end
 
-  def test_rejected_notarization
+  def test_ag_rejected_notarization
     ENV["APPLE_API_KEY_BASE64"] = Base64.strict_encode64("test")
     ENV["APPLE_KEY_ID"] = "test"
     ENV["APPLE_ISSUER_ID"] = "test"
@@ -38,7 +38,7 @@ class ReleaseTest < Minitest::Test
     refute Dir.exist?(File.dirname(commands.first.last))
   end
 
-  def test_extract_rejects_links_and_traversal
+  def test_ag_extract_rejects_links_and_traversal
     Dir.mktmpdir do |dir|
       archive = "#{dir}/input.tar.gz"
       Zlib::GzipWriter.open(archive) do |gzip|
@@ -57,7 +57,7 @@ class ReleaseTest < Minitest::Test
     end
   end
 
-  def test_cleanup_after_signing_failure
+  def test_ag_cleanup_after_signing_failure
     ENV["APPLE_P12_BASE64"] = Base64.strict_encode64("test")
     ENV["APPLE_P12_PASSWORD"] = "test"
     commands = []
@@ -73,7 +73,7 @@ class ReleaseTest < Minitest::Test
     refute Dir.exist?(File.dirname(args.fetch(args.index("--p12-file") + 1)))
   end
 
-  def test_voice_manifest_validates_entrypoint_and_helper
+  def test_ag_voice_manifest_validates_entrypoint_and_helper
     Dir.mktmpdir do |dir|
       Dir.chdir(dir) do
         helper = "#{Package::VOICE}/bin/codex-voice-host"
@@ -90,7 +90,7 @@ class ReleaseTest < Minitest::Test
     end
   end
 
-  def test_assembly_updates_only_the_entrypoint_digest
+  def test_ag_assembly_updates_only_the_entrypoint_digest
     ENV["CODEX_FORK_TEAM_ID"] = "ABCDEFGHIJ"
     Dir.mktmpdir do |dir|
       Dir.chdir(dir) do
@@ -114,7 +114,7 @@ class ReleaseTest < Minitest::Test
     end
   end
 
-  def test_blocked_stage
+  def test_ag_blocked_stage
     jobs = { sign: { result: "failure", outputs: { stage: "notarization" } },
              publish: { result: "skipped" } }
     ENV["JOBS"] = JSON.generate(jobs)
@@ -126,7 +126,7 @@ class ReleaseTest < Minitest::Test
                   "Release failed during notarization", ENV.fetch("RUN_URL")], commands.first.take(5)
   end
 
-  def test_retry_after_status_write_failure_only_writes_status
+  def test_ag_retry_after_status_write_failure_only_writes_status
     ENV["JOBS"] = JSON.generate(publish: { result: "success" })
     tag = "v#{Release.upstream}+ag.11"
     commands = []
@@ -145,7 +145,7 @@ class ReleaseTest < Minitest::Test
     assert_equal [expected, expected], commands
   end
 
-  def test_retry_cannot_replace_a_newer_revision_status
+  def test_ag_retry_cannot_replace_a_newer_revision_status
     ENV["JOBS"] = JSON.generate(publish: { result: "success" })
     responses = [ENV.fetch("GITHUB_SHA"), "v#{Release.upstream}+ag.12"]
     Release.stub(:capture, ->(*_args) { responses.shift }) do
@@ -155,7 +155,7 @@ class ReleaseTest < Minitest::Test
     end
   end
 
-  def test_publication_requires_verified_archive_and_current_main
+  def test_ag_publication_requires_verified_archive_and_current_main
     Dir.mktmpdir do |dir|
       Dir.chdir(dir) do
         commands = []

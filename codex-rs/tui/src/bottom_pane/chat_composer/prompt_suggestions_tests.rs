@@ -20,7 +20,7 @@ fn request() -> SuggestionRequest {
 }
 
 #[test]
-fn prompt_suggestion_tab_edits_and_enter_submits() {
+fn ag_prompt_suggestion_tab_edits_and_enter_submits() {
     let (mut composer, _rx) = new_test_composer();
     composer.set_vim_enabled(/*enabled*/ true);
     composer.handle_key_event(KeyCode::Esc.into());
@@ -52,7 +52,7 @@ fn prompt_suggestion_tab_edits_and_enter_submits() {
 }
 
 #[test]
-fn prompt_suggestion_dismissal_and_stale_result() {
+fn ag_prompt_suggestion_dismissal_and_stale_result() {
     let (mut composer, _rx) = new_test_composer();
     let old = request();
     composer.set_prompt_suggestion(old.clone());
@@ -74,7 +74,7 @@ fn prompt_suggestion_dismissal_and_stale_result() {
 }
 
 #[test]
-fn prompt_suggestion_hides_for_typing_and_input_owners() {
+fn ag_prompt_suggestion_hides_for_typing_and_input_owners() {
     let (mut composer, _rx) = new_test_composer();
     let request = request();
     composer.set_prompt_suggestion(request.clone());
@@ -99,7 +99,7 @@ fn prompt_suggestion_hides_for_typing_and_input_owners() {
 }
 
 #[test]
-fn prompt_suggestion_snapshots() {
+fn ag_prompt_suggestion_snapshots() {
     snapshot_composer_state_with_width(
         "prompt_suggestion_24",
         /*width*/ 24,
@@ -116,7 +116,7 @@ fn prompt_suggestion_snapshots() {
 }
 
 #[test]
-fn prompt_suggestion_yields_to_remapped_tab_and_popup() {
+fn ag_prompt_suggestion_yields_to_remapped_tab_and_popup() {
     let (mut composer, _rx) = new_test_composer();
     let request = request();
     composer.set_prompt_suggestion(request.clone());
@@ -138,7 +138,7 @@ fn prompt_suggestion_yields_to_remapped_tab_and_popup() {
 }
 
 #[test]
-fn prompt_suggestion_tab_only_yields_to_active_vim_bindings() {
+fn ag_prompt_suggestion_tab_only_yields_to_active_vim_bindings() {
     let (mut composer, _rx) = new_test_composer();
     composer.set_vim_enabled(/*enabled*/ true);
     composer.handle_key_event(KeyCode::Esc.into());

@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_suggestions_accepts_a_launch_override() {
+    fn ag_prompt_suggestions_accepts_a_launch_override() {
         let overrides = CliConfigOverrides {
             raw_overrides: vec!["tui.prompt_suggestions=false".into()],
         };

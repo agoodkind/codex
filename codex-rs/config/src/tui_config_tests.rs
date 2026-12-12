@@ -195,7 +195,7 @@ fn empty_tui_table_uses_config_defaults() {
 }
 
 #[test]
-fn prompt_suggestions_default_to_enabled_and_respect_explicit_settings() {
+fn ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings() {
     assert!(Tui::default().prompt_suggestions_enabled());
     for (config, expected) in [
         ("[tui]", true),

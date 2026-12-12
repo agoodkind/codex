@@ -107,7 +107,7 @@ fn retained_command_suggestions_yield_paint_and_cursor_to_find() {
 }
 
 #[test]
-fn prompt_suggestion_yields_space_to_transcript_find() {
+fn ag_prompt_suggestion_yields_space_to_transcript_find() {
     let mut composer = composer();
     let footer = TranscriptFooter {
         text: vec![

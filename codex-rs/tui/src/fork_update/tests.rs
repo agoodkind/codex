@@ -85,7 +85,7 @@ fn download_bytes(url: &str, payload: &[u8]) -> Result<File> {
 }
 
 #[test]
-fn installs_a_numeric_revision_once_and_preserves_previous_packages() -> Result<()> {
+fn ag_installs_a_numeric_revision_once_and_preserves_previous_packages() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let old = "v0.177.3+ag.9";
@@ -154,7 +154,7 @@ fn installs_a_numeric_revision_once_and_preserves_previous_packages() -> Result<
 }
 
 #[test]
-fn rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> Result<()> {
+fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     symlink("v0.177.3+ag.9", root.join("current"))?;
@@ -200,7 +200,7 @@ fn rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> Res
 }
 
 #[test]
-fn reports_integration_and_blocked_stages_without_downloading() -> Result<()> {
+fn ag_reports_integration_and_blocked_stages_without_downloading() -> Result<()> {
     let temp = tempfile::tempdir()?;
     for state in ["integrating", "blocked"] {
         let health = check(
@@ -232,7 +232,7 @@ fn reports_integration_and_blocked_stages_without_downloading() -> Result<()> {
 }
 
 #[test]
-fn excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<()> {
+fn ag_excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let lock = File::create(temp.path().join("update.lock"))?;
     lock.try_lock()?;
@@ -267,7 +267,7 @@ fn excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<()> 
 }
 
 #[test]
-fn installs_the_first_matching_release_and_keeps_the_last_check_when_offline() -> Result<()> {
+fn ag_installs_the_first_matching_release_and_keeps_the_last_check_when_offline() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let tag = "v0.177.3+ag.10";
@@ -301,7 +301,7 @@ fn installs_the_first_matching_release_and_keeps_the_last_check_when_offline() -
 }
 
 #[test]
-fn unmanaged_launch_reports_the_available_release_without_installing() -> Result<()> {
+fn ag_unmanaged_launch_reports_the_available_release_without_installing() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let mode = startup_mode(root, &root.join("standalone"))?;
@@ -322,7 +322,7 @@ fn unmanaged_launch_reports_the_available_release_without_installing() -> Result
 }
 
 #[test]
-fn reinstalls_after_rollback_without_reusing_the_retained_copy() -> Result<()> {
+fn ag_reinstalls_after_rollback_without_reusing_the_retained_copy() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let payload = package(None);
@@ -353,7 +353,7 @@ fn reinstalls_after_rollback_without_reusing_the_retained_copy() -> Result<()> {
 }
 
 #[test]
-fn binds_helpers_to_the_official_signing_identifiers() -> Result<()> {
+fn ag_binds_helpers_to_the_official_signing_identifiers() -> Result<()> {
     for (path, identifier) in [
         ("bin/codex-exec-server", "codex-exec-server"),
         ("bin/codex-code-mode-host", "codex-code-mode-host"),
@@ -394,7 +394,7 @@ fn binds_helpers_to_the_official_signing_identifiers() -> Result<()> {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn linux_rejects_real_updates_before_network_or_installation() {
+fn ag_linux_rejects_real_updates_before_network_or_installation() {
     assert!(update().unwrap_err().to_string().contains("require macOS"));
     assert!(startup(|_| panic!("unexpected startup")).is_err());
 }

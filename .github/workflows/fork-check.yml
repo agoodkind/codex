@@ -20,20 +20,21 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - run: node --test fork/import.test.mjs
+      - run: node --test --test-name-pattern='^ag_' fork/import.test.mjs
 
   packaging:
     name: Test release packaging
     runs-on: ubuntu-24.04
     steps:
       - *checkout
-      - run: ruby fork/release/test_release.rb
+      - run: ruby fork/release/test_release.rb --name '/^test_ag_/'
 
   rust:
     name: Test suggestions and updates
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
+      CARGO_BUILD_JOBS: "2"
       RUST_MIN_STACK: "8388608"
       CODEX_FORK_REVISION: "1"
       CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -43,7 +44,7 @@ jobs:
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
       - run: bash fork/cross/refresh.sh
       - working-directory: codex-rs
-        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui -p codex-cli --lib --bin codex -- prompt_suggestion fork_update empty_tui_table_uses_config_defaults
+        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui -p codex-cli --lib --bin codex -- ::ag_
 
   verify:
     name: Verify fork

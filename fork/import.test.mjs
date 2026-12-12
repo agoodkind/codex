@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { git, importRelease, nextRelease, prepareCandidate, versionOf } from "./import.mjs";
 
-test("select the next stable release in numeric order", () => {
+test("ag_select_the_next_stable_release_in_numeric_order", () => {
   const tags = ["rust-v0.10.0", "rust-v0.9.0", "rust-v0.8.9-alpha.2", "other"];
   const releases = tags.map(tag_name => ({ tag_name }));
   releases.push({ tag_name: "rust-v0.8.10", prerelease: true });
@@ -13,7 +13,7 @@ test("select the next stable release in numeric order", () => {
   assert.equal(nextRelease(releases, "0.10.0"), undefined);
 });
 
-test("import exact snapshots and preserve fork code without concealing conflicts", t => {
+test("ag_import_exact_snapshots_and_preserve_fork_code_without_concealing_conflicts", t => {
   const initial = process.cwd();
   const dir = mkdtempSync(join(tmpdir(), "codex-import-"));
   t.after(() => {

@@ -27,19 +27,19 @@ enum Scenario {
 }
 
 #[tokio::test]
-async fn prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden() -> color_eyre::Result<()>
+async fn ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden() -> color_eyre::Result<()>
 {
     check_suggestion(Scenario::UnchangedSettings).await?;
     check_suggestion(Scenario::Success).await
 }
 
 #[tokio::test]
-async fn prompt_suggestion_cancelled_startup_cleans_up_without_a_turn() -> color_eyre::Result<()> {
+async fn ag_prompt_suggestion_cancelled_startup_cleans_up_without_a_turn() -> color_eyre::Result<()> {
     check_suggestion(Scenario::CancelStartup).await
 }
 
 #[tokio::test]
-async fn prompt_suggestion_timeout_interrupts_and_cleans_up() -> color_eyre::Result<()> {
+async fn ag_prompt_suggestion_timeout_interrupts_and_cleans_up() -> color_eyre::Result<()> {
     check_suggestion(Scenario::Timeout).await
 }
 

@@ -24,7 +24,7 @@ use crate::tui::FrameRequester;
 use crate::tui::TuiEvent;
 
 #[test]
-fn fork_update_startup_banner_matches_cli_version() {
+fn ag_fork_update_startup_banner_matches_cli_version() {
     let header = startup_session_header(None);
     let expected = format!("(v{})", crate::cli_version());
     assert!(

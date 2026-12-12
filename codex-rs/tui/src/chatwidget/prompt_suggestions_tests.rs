@@ -6,7 +6,7 @@ use codex_app_server_protocol::TurnStartedNotification;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
-async fn prompt_suggestion_only_follows_enabled_successful_live_turns() {
+async fn ag_prompt_suggestion_only_follows_enabled_successful_live_turns() {
     for (enabled, status, replay, expected) in [
         (false, TurnStatus::Completed, None, 0),
         (true, TurnStatus::Failed, None, 0),
