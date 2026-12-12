@@ -1,0 +1,146 @@
+use super::Manifest;
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::ensure;
+use flate2::read::GzDecoder;
+use sha2::Digest;
+use sha2::Sha256;
+use std::fs;
+use std::fs::File;
+use std::io;
+use std::io::Seek;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
+use std::path::Component;
+use std::path::Path;
+use std::process::Command;
+use tar::Archive;
+
+const REQUIRED: [&str; 5] = [
+    "bin/codex",
+    "bin/codex-exec-server",
+    "bin/codex-code-mode-host",
+    "codex-path/rg",
+    "codex-resources/voice/bin/codex-voice-host",
+];
+
+pub(super) enum Check<'a> {
+    Signature(&'a Path),
+    Version(&'a Path, &'a str),
+}
+
+pub(super) fn verify(check: Check<'_>) -> Result<()> {
+    let path = match check {
+        Check::Signature(path) => path,
+        Check::Version(cli, expected) => {
+            let output = Command::new(cli).arg("--version").output()?;
+            ensure!(
+                output.status.success() && String::from_utf8(output.stdout)?.trim() == expected,
+                "The CLI did not report {expected}"
+            );
+            return Ok(());
+        }
+    };
+    let team = option_env!("CODEX_FORK_TEAM_ID").context("Build with CODEX_FORK_TEAM_ID")?;
+    ensure!(
+        team.len() == 10 && team.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "Invalid CODEX_FORK_TEAM_ID"
+    );
+    let requirement = format!(
+        r#"=anchor apple generic and certificate leaf[subject.OU] = "{team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized"#
+    );
+    ensure!(
+        Command::new("/usr/bin/codesign")
+            .args([
+                "--verify",
+                "--strict",
+                "--check-notarization",
+                "-R",
+                &requirement
+            ])
+            .arg(path)
+            .output()?
+            .status
+            .success(),
+        "Developer ID, Team ID or notarization check failed for {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn is_library(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "dylib")
+}
+
+pub(super) fn install(
+    root: &Path,
+    manifest: &Manifest,
+    mut archive: File,
+    verify_file: impl Fn(Check<'_>) -> Result<()>,
+) -> Result<()> {
+    archive.rewind()?;
+    let mut digest = Sha256::new();
+    io::copy(&mut archive, &mut digest)?;
+    ensure!(
+        format!("{:x}", digest.finalize()) == manifest.sha256,
+        "Archive SHA-256 mismatch"
+    );
+    archive.rewind()?;
+    let stage = tempfile::tempdir_in(root)?;
+    let payload = stage.path().join("payload");
+    fs::create_dir(&payload)?;
+    let mut tar = Archive::new(GzDecoder::new(archive));
+    let mut remaining = 1024 * 1024 * 1024_u64;
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.into_owned();
+        ensure!(
+            path.components()
+                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir)),
+            "Unsafe archive path"
+        );
+        let destination = payload.join(&path);
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            fs::create_dir_all(&destination)?;
+            continue;
+        }
+        ensure!(kind.is_file(), "Archive contains a link or special file");
+        remaining = remaining
+            .checked_sub(entry.size())
+            .context("Archive exceeds 1 GiB")?;
+        fs::create_dir_all(destination.parent().context("Missing parent directory")?)?;
+        let mut file = File::create_new(&destination)?;
+        io::copy(&mut entry, &mut file)?;
+        let executable = entry.header().mode()? & 0o111 != 0;
+        let mode = if executable { 0o755 } else { 0o644 };
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
+        drop(file);
+        if executable || is_library(&destination) {
+            verify_file(Check::Signature(&destination))?;
+        }
+    }
+    for required in REQUIRED {
+        let metadata =
+            fs::metadata(payload.join(required)).with_context(|| format!("Missing {required}"))?;
+        ensure!(
+            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
+            "Invalid executable {required}"
+        );
+    }
+    ensure!(
+        payload.join("codex-package.json").is_file(),
+        "Missing codex-package.json"
+    );
+    let expected = format!("codex-cli {}+ag.{}", manifest.upstream, manifest.revision);
+    verify_file(Check::Version(&payload.join("bin/codex"), &expected))?;
+    let package = root.join(&manifest.tag);
+    let selection = stage.path().join("current");
+    symlink(&manifest.tag, &selection)?;
+    fs::rename(&payload, &package).context("Cannot install release directory")?;
+    if let Err(error) = fs::rename(selection, root.join("current")) {
+        fs::rename(package, payload).context("Cannot undo package installation")?;
+        return Err(error.into());
+    }
+    Ok(())
+}

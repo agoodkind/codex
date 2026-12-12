@@ -107,13 +107,24 @@ use codex_protocol::auth::AuthMode;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::user_input::UserInput;
 
+fn cli_version() -> &'static str {
+    static VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let upstream = env!("CARGO_PKG_VERSION");
+        match option_env!("CODEX_FORK_REVISION") {
+            Some(revision) => format!("{upstream}+ag.{revision}"),
+            None => upstream.to_owned(),
+        }
+    });
+    VERSION.as_str()
+}
+
 /// Codex CLI
 ///
 /// If no subcommand is specified, options will be forwarded to the interactive CLI.
 #[derive(Debug, Parser)]
 #[clap(
     author,
-    version,
+    version = cli_version(),
     // If a sub‑command is given, ignore requirements of the default args.
     subcommand_negates_reqs = true,
     // The executable is sometimes invoked via a platform‑specific name like
@@ -874,6 +885,16 @@ fn resolve_windows_update_command_from_path(
 }
 
 fn run_update_command() -> anyhow::Result<()> {
+    if option_env!("CODEX_FORK_REVISION").is_some() {
+        #[cfg(target_os = "macos")]
+        {
+            println!("{}", codex_tui::fork_update::update()?);
+            return Ok(());
+        }
+        #[cfg(not(target_os = "macos"))]
+        anyhow::bail!("Fork releases require Apple Silicon");
+    }
+
     #[cfg(debug_assertions)]
     {
         anyhow::bail!(
@@ -3620,6 +3641,17 @@ enabled = true
         .expect("parse");
 
         assert!(matches!(cli.subcommand, Some(Subcommand::Plugin(_))));
+    }
+
+    #[test]
+    fn fork_update_version_reports_only_the_running_release() {
+        let output = MultitoolCli::try_parse_from(["codex", "--version"]).unwrap_err();
+        assert_eq!(output.kind(), clap::error::ErrorKind::DisplayVersion);
+        let mut expected = format!("codex-cli {}", env!("CARGO_PKG_VERSION"));
+        if let Some(revision) = option_env!("CODEX_FORK_REVISION") {
+            expected.push_str(&format!("+ag.{revision}"));
+        }
+        assert_eq!(output.to_string().trim(), expected);
     }
 
     #[test]

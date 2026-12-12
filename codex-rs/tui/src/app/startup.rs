@@ -1128,7 +1128,25 @@ See the Codex keymap documentation for supported actions and examples."
         });
         let runtime_keymap = startup_try!(runtime_keymap);
         #[cfg(not(debug_assertions))]
-        let upgrade_version = crate::updates::get_upgrade_version(&config);
+        let upgrade_version = option_env!("CODEX_FORK_REVISION")
+            .is_none()
+            .then(|| crate::updates::get_upgrade_version(&config))
+            .flatten();
+        #[cfg(target_os = "macos")]
+        if option_env!("CODEX_FORK_REVISION").is_some() {
+            let sender = app_event_tx.clone();
+            if let Err(error) = crate::fork_update::startup(move |message| {
+                sender.send(AppEvent::InsertHistoryCell(Box::new(
+                    history_cell::new_info_event(message, None),
+                )));
+            }) {
+                app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
+                    history_cell::new_visible_warning_event(format!(
+                        "Fork status is unknown. {error:#}"
+                    )),
+                )));
+            }
+        }
 
         let agents_overview =
             agents_overview::AgentsOverviewState::new(local_settings.tui.agents_overview_grouping);
