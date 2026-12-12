@@ -3,14 +3,34 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
+concurrency:
+  group: fork-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  verify:
-    name: Verify fork
+  imports:
+    name: Test upstream imports
+    runs-on: ubuntu-24.04
+    steps:
+      - &checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - run: node --test fork/import.test.mjs
+
+  packaging:
+    name: Test release packaging
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - run: ruby fork/release/test_release.rb
+
+  rust:
+    name: Test suggestions and updates
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -18,13 +38,20 @@ jobs:
       CODEX_FORK_REVISION: "1"
       CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
+      - *checkout
       - run: sudo apt-get update
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
-      - run: node --test fork/import.test.mjs
-      - run: ruby fork/release/test_release.rb
       - run: bash fork/cross/refresh.sh
       - working-directory: codex-rs
         run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui -p codex-cli --lib --bin codex -- prompt_suggestion fork_update empty_tui_table_uses_config_defaults
+
+  verify:
+    name: Verify fork
+    needs: [imports, packaging, rust]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all fork checks to pass
+        env:
+          PASSED: ${{ needs.imports.result == 'success' && needs.packaging.result == 'success' && needs.rust.result == 'success' }}
+        run: test "$PASSED" = true

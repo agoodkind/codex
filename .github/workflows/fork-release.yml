@@ -53,12 +53,8 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  test:
-    needs: prepare
-    uses: ./.github/workflows/fork-check.yml
-
   sign:
-    needs: [prepare, cli, test]
+    needs: [prepare, cli]
     runs-on: ubuntu-24.04-arm
     environment: release
     env:
@@ -126,7 +122,7 @@ jobs:
   status:
     if: >-
       always() && github.ref == 'refs/heads/main'
-    needs: [prepare, cli, test, sign, publish]
+    needs: [prepare, cli, sign, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
