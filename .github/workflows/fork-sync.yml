@@ -21,11 +21,11 @@ jobs:
     timeout-minutes: 15
     environment: sync
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+      - uses: actions/create-github-app-token@v2
         id: app
         with:
           app-id: ${{ vars.SYNC_APP_ID }}
