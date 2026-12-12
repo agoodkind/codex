@@ -60,10 +60,14 @@ module Release
     system("fork/status.sh", upstream, state, detail, ENV.fetch("RUN_URL"), exception: true)
   end
 
-  def manifest(version, revision, digest)
+  def fork_version(version, revision)
     raise "Expected a positive revision" unless revision.positive?
 
-    { upstream: version, revision: revision, tag: "v#{version}+ag.#{revision}", sha256: digest }
+    "#{version}+ag.#{revision}"
+  end
+
+  def manifest(version, revision, digest)
+    { upstream: version, revision: revision, tag: "v#{fork_version(version, revision)}", sha256: digest }
   end
 
   def publish

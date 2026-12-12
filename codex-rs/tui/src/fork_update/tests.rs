@@ -275,7 +275,7 @@ fn ag_excludes_parallel_installs_and_rejects_inconsistent_upstream() -> Result<(
 fn ag_prunes_only_idle_older_fork_packages_after_selection() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;
-    let create = |name: &str, revision: u64| -> Result<PathBuf> {
+    let create = |name: &str, revision: u64, version: &str| -> Result<PathBuf> {
         let package = root.join(name).join(format!("v0.177.3+ag.{revision}"));
         for relative in install::REQUIRED {
             let path = package.join(relative);
@@ -285,17 +285,18 @@ fn ag_prunes_only_idle_older_fork_packages_after_selection() -> Result<()> {
         fs::write(
             package.join("codex-package.json"),
             serde_json::to_vec(&json!({
-                "version": "0.177.3", "target": "aarch64-apple-darwin", "entrypoint": "bin/codex"
+                "version": version, "target": "aarch64-apple-darwin", "entrypoint": "bin/codex"
             }))?,
         )?;
         Ok(package)
     };
-    let selected = create("package-AbC123", 10)?;
-    let idle = create("package-XYZ789", 9)?;
-    let active = create("package-mno321", 8)?;
-    let newer = create("package-DEF456", 11)?;
-    let unrelated = create("standalone", 1)?;
-    let incomplete = create("package-BCd456", 3)?;
+    let selected = create("package-AbC123", 10, "0.177.3+ag.10")?;
+    let idle = create("package-XYZ789", 9, "0.177.3+ag.9")?;
+    let active = create("package-mno321", 8, "0.177.3")?;
+    let mismatched = create("package-ABC456", 7, "0.177.3+ag.6")?;
+    let newer = create("package-DEF456", 11, "0.177.3+ag.11")?;
+    let unrelated = create("standalone", 1, "0.177.3")?;
+    let incomplete = create("package-BCd456", 3, "0.177.3")?;
     fs::remove_file(incomplete.join("codex-package.json"))?;
     symlink(&selected, root.join("current"))?;
     let running = ("0.177.3", 10);
@@ -310,6 +311,7 @@ fn ag_prunes_only_idle_older_fork_packages_after_selection() -> Result<()> {
     assert!(active.exists());
     prune::obsolete(&root, running, |cli| Ok(vec![cli.to_owned()]))?;
     assert!(!active.exists());
+    assert!(mismatched.exists());
     assert_eq!(root.join("current").canonicalize()?, selected);
     assert!(newer.exists());
     assert!(unrelated.exists());
