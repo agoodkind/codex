@@ -332,7 +332,69 @@ impl HistoryCell for ClearScreenHeader {
     }
 }
 
-// [ag] Share the update status between startup and /status.
+// [ag] Share the update message and its style between startup and /status.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) enum ForkNotice {
+    #[default]
+    Checking,
+    Current,
+    Waiting(String),
+    Testing(String),
+    Building(String),
+    BuildingRevision,
+    Available(String),
+    Ready(String),
+    Conflict(String),
+    Blocked(String),
+    Stale,
+    InstallFailed(String),
+    Unknown,
+}
+
+impl ForkNotice {
+    pub(crate) fn message(&self) -> Span<'static> {
+        match self {
+            Self::Checking => "Checking for the next update…".dim(),
+            Self::Current => "✓ Running the latest release".green().dim(),
+            Self::Waiting(version) => {
+                format!("The next update (v{version}) is waiting for automatic integration").dim()
+            }
+            Self::Testing(version) => {
+                format!("GitHub is testing the next update (v{version})").dim()
+            }
+            Self::Building(version) => {
+                format!("GitHub is building the next update (v{version})").dim()
+            }
+            Self::BuildingRevision => "GitHub is building the next update".dim(),
+            Self::Available(tag) => format!("↑ Next update available · {tag}").blue(),
+            Self::Ready(tag) => Span::styled(
+                format!("✓ Next update installed ({tag}) · Applies on next launch"),
+                status_style(StatusTone::Success),
+            ),
+            Self::Conflict(version) => Span::styled(
+                format!("⚠ The next update (v{version}) requires manual conflict resolution"),
+                status_style(StatusTone::Failure),
+            ),
+            Self::Blocked(version) => Span::styled(
+                format!("⚠ GitHub failed to prepare the next update (v{version})"),
+                status_style(StatusTone::Failure),
+            ),
+            Self::Stale => Span::styled(
+                "⚠ The next update has not progressed in 6 hours",
+                status_style(StatusTone::Attention),
+            ),
+            Self::InstallFailed(tag) => Span::styled(
+                format!("⚠ Could not install the next update ({tag}) · See /status"),
+                status_style(StatusTone::Failure),
+            ),
+            Self::Unknown => Span::styled(
+                "Could not check for the next update · See /status",
+                status_style(StatusTone::Attention),
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct ForkStatus {
     pub(crate) upstream: Option<String>,
@@ -340,40 +402,39 @@ pub(crate) struct ForkStatus {
     pub(crate) published: Option<String>,
     pub(crate) checked: Option<String>,
     pub(crate) workflow: Option<String>,
-    pub(crate) label: &'static str,
+    pub(crate) notice: ForkNotice,
     pub(crate) link: Option<(String, String)>,
 }
 
 impl ForkStatus {
-    pub(crate) const WAITING: &'static str = "New release waiting to start integration";
-
-    fn append(&self, title: &mut HyperlinkLine, version: &str) {
-        let tone = match self.label {
-            "Current" | "Update ready" => StatusTone::Success,
-            "Blocked" | "Conflict" | "Install failed" => StatusTone::Failure,
-            _ => StatusTone::Attention,
+    // [ag] Link the version in the header. The Updates tab shows the PR number.
+    fn header_line(&self) -> HyperlinkLine {
+        let message = self.notice.message();
+        if matches!(self.notice, ForkNotice::Blocked(_) | ForkNotice::Stale)
+            && let Some(url) = &self.workflow
+        {
+            let mut line = HyperlinkLine::new(message.into());
+            line.push_span(" · ".dim(), None);
+            line.push_span("View run".fg(accent_color()).underlined(), Some(url));
+            return line;
+        }
+        let Some((_, url)) = &self.link else {
+            return HyperlinkLine::new(message.into());
         };
-        title.push_span(" · ".dim(), None);
-        let base = version.split_once("+ag.").map_or(version, |(base, _)| base);
-        let newer = self
+        let anchor = self
             .upstream
-            .as_deref()
-            .filter(|upstream| *upstream != base);
-        if let Some(upstream) = newer
-            && self.label == Self::WAITING
-        {
-            title.push_span(format!("v{upstream} · ").dim(), None);
-        }
-        title.push_span(Span::styled(self.label, status_style(tone)), None);
-        if let Some(upstream) = newer
-            && self.label != Self::WAITING
-        {
-            title.push_span(format!(" v{upstream}").dim(), None);
-        }
-        if let Some((label, url)) = &self.link {
-            title.push_span(" · ".dim(), None);
-            title.push_span(label.clone().fg(accent_color()).underlined(), Some(url));
-        }
+            .as_ref()
+            .map(|base| format!("v{base}"))
+            .filter(|version| message.content.contains(version))
+            .unwrap_or_else(|| "next update".to_owned());
+        let Some((before, after)) = message.content.split_once(&anchor) else {
+            return HyperlinkLine::new(message.into());
+        };
+        let mut line = HyperlinkLine::default();
+        line.push_span(Span::styled(before.to_owned(), message.style), None);
+        line.push_span(anchor.fg(accent_color()).underlined(), Some(url));
+        line.push_span(Span::styled(after.to_owned(), message.style), None);
+        line
     }
 }
 
@@ -408,6 +469,17 @@ impl SessionHeaderHistoryCell {
             directory,
             yolo_mode: false,
         }
+    }
+
+    // [ag] Read a single update message for each header render.
+    fn update_line(&self) -> Option<HyperlinkLine> {
+        let status = self.fork_status.as_ref()?;
+        Some(
+            status
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .header_line(),
+        )
     }
 
     pub(crate) fn with_yolo_mode(mut self, yolo_mode: bool) -> Self {
@@ -467,23 +539,18 @@ impl HistoryCell for SessionHeaderHistoryCell {
         let width = usize::from(width);
         let mut title = vec!["  ".into()];
         title.extend(codex_title(self.version));
-        // [ag] Wrap the update notice without losing the PR link.
-        let mut title = HyperlinkLine::new(Line::from(title));
-        if let Some(status) = &self.fork_status {
-            status
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .append(&mut title, self.version);
-        }
-        let titles = if self.fork_status.is_some() && width > 5 && title.width() > width {
+        // [ag] Wrap the update on its own line and preserve the link on narrow screens.
+        let title = Line::from(title);
+        let titles = if let Some(update) = self.update_line() {
+            let indent = if width > 5 { "     " } else { "" };
             crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
-                &[title],
-                crate::wrapping::RtOptions::new(width).subsequent_indent("     ".into()),
+                &[HyperlinkLine::new(title), update],
+                RtOptions::new(width.max(1)).subsequent_indent(indent.into()),
             )
         } else {
-            title.line = truncate_line_with_ellipsis_if_overflow(title.line, width);
-            title.clip_hyperlinks_to_width(width);
-            vec![title]
+            vec![HyperlinkLine::new(truncate_line_with_ellipsis_if_overflow(
+                title, width,
+            ))]
         };
         let mut lines = vec![Line::from(vec![
             "     ".into(),
@@ -507,15 +574,11 @@ impl HistoryCell for SessionHeaderHistoryCell {
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
         // [ag] Include the update notice in plain text transcripts.
-        let mut title = HyperlinkLine::new(Line::from(format!("OpenAI Codex (v{})", self.version)));
-        if let Some(status) = &self.fork_status {
-            status
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .append(&mut title, self.version);
+        let mut lines = vec![Line::from(format!("OpenAI Codex (v{})", self.version))];
+        if let Some(update) = self.update_line() {
+            lines.push(Line::from(update.line.to_string()));
         }
-        let mut lines = vec![
-            Line::from(title.line.to_string()),
+        lines.extend([
             Line::from(format!(
                 "model: {}{}",
                 self.model,
@@ -527,7 +590,7 @@ impl HistoryCell for SessionHeaderHistoryCell {
                 "directory: {}",
                 self.format_directory(/*max_width*/ None)
             )),
-        ];
+        ]);
         if self.yolo_mode {
             lines.push(Line::from("permissions: YOLO mode"));
         }

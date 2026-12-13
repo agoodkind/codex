@@ -196,7 +196,10 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
         );
         let error = result.err().context("accepted invalid archive")?;
         let banner = failure_banner(&error, &ForkStatus::default());
-        assert_eq!(banner.label, "Install failed");
+        assert_eq!(
+            banner.notice.message().content,
+            "⚠ Could not install the next update (v0.177.3+ag.10) · See /status"
+        );
         assert_eq!(banner.latest.as_deref(), Some("v0.177.3+ag.10"));
         assert!(format!("{error:#}").contains(failure), "{error:#}");
         assert_eq!(
@@ -264,7 +267,6 @@ fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Res
     drop(lock);
     let health = run()?;
     let status = health.banner(now(), "v0.177.3+ag.1", Mode::Startup);
-    assert_eq!(status.label, "New release waiting to start integration");
     assert_eq!(status.upstream.as_deref(), Some("0.177.4"));
     assert_eq!(status.latest.as_deref(), Some("v0.177.3+ag.10"));
     assert_eq!(
@@ -275,7 +277,10 @@ fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Res
     assert_eq!(status.link, None);
     assert_eq!(status.workflow, None);
     let offline = failure_banner(&busy, &status);
-    assert_eq!(offline.label, "Unknown");
+    assert_eq!(
+        offline.notice.message().content,
+        "Could not check for the next update · See /status"
+    );
     assert_eq!(offline.checked, status.checked);
     assert_eq!(offline.latest, status.latest);
     let mut title = crate::history_cell::SessionHeaderHistoryCell::new(
@@ -286,9 +291,11 @@ fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Res
     );
     title.fork_status = Some(Arc::new(RwLock::new(status)));
     use crate::history_cell::HistoryCell;
+    let lines = title.display_lines(110);
+    assert_eq!(lines[1].to_string(), "  >_ OpenAI Codex (v0.177.3+ag.1)");
     assert_eq!(
-        title.display_lines(110)[1].to_string(),
-        "  >_ OpenAI Codex (v0.177.3+ag.1) · v0.177.4 · New release waiting to start integration"
+        lines[2].to_string(),
+        "     The next update (v0.177.4) is waiting for automatic integration"
     );
     Ok(())
 }
@@ -362,26 +369,50 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         SessionHeaderHistoryCell::new("model".to_owned(), None, PathBuf::new(), "0.177.3+ag.1");
     header.fork_status = Some(Arc::clone(&banner));
     let before = header.display_hyperlink_lines(100);
-    assert!(before[1].line.to_string().ends_with(" · Building"));
-    assert!(before[1].hyperlinks.is_empty());
+    assert_eq!(
+        before[2].line.to_string(),
+        "     GitHub is building the next update"
+    );
+    assert!(before[2].hyperlinks.is_empty());
     health.status.upstream = "0.178.0".into();
     health.status.integration_pr = Some(12);
+    let workflow = std::mem::replace(
+        &mut health.status.url,
+        "https://github.com/agoodkind/codex/pull/12".into(),
+    );
+    *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
+    let testing = &header.display_hyperlink_lines(100)[2];
+    assert_eq!(
+        testing.line.to_string(),
+        "     GitHub is testing the next update (v0.178.0)"
+    );
+    assert_eq!(testing.hyperlinks[0].destination, health.status.url);
+    assert_eq!(
+        &testing.line.to_string()[testing.hyperlinks[0].columns.clone()],
+        "v0.178.0"
+    );
+
+    health.status.url = workflow;
     *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
     for lines in [
         header.display_hyperlink_lines(100),
         header.transcript_hyperlink_lines(100),
     ] {
-        let title = &lines[1];
         assert_eq!(
-            title.line.to_string(),
-            "  >_ OpenAI Codex (v0.177.3+ag.1) · Building v0.178.0 · PR #12"
+            lines[1].line.to_string(),
+            "  >_ OpenAI Codex (v0.177.3+ag.1)"
         );
-        let link = &title.hyperlinks[0];
+        let notice = &lines[2];
+        assert_eq!(
+            notice.line.to_string(),
+            "     GitHub is building the next update (v0.178.0)"
+        );
+        let link = &notice.hyperlinks[0];
         assert_eq!(
             link.destination,
             "https://github.com/agoodkind/codex/pull/12"
         );
-        assert_eq!(link.columns, title.width() - 6..title.width());
+        assert_eq!(&notice.line.to_string()[link.columns.clone()], "v0.178.0");
     }
     assert!(
         header
@@ -389,16 +420,24 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
             .iter()
             .any(|line| !line.hyperlinks.is_empty())
     );
+    *banner.write().unwrap() = health.banner(now() + Duration::hours(7), running, Mode::Startup);
+    let stale = header.display_hyperlink_lines(100);
+    assert!(stale[2].line.to_string().ends_with(" · View run"));
+    assert_eq!(stale[2].hyperlinks[0].destination, health.status.url);
+
     health.status.state = State::Published;
     health.latest = Some("v0.178.0+ag.1".into());
     *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
     let ready = header.display_hyperlink_lines(100);
-    assert!(
-        ready[1]
-            .line
-            .to_string()
-            .ends_with(" · Update ready v0.178.0")
+    assert_eq!(
+        ready[2].line.to_string(),
+        "     ✓ Next update installed (v0.178.0+ag.1) · Applies on next launch"
     );
-    assert!(ready[1].hyperlinks.is_empty());
+    assert!(ready[2].hyperlinks.is_empty());
+    let older = health.banner(now(), "v0.178.0+ag.2", Mode::Inspect);
+    assert_eq!(
+        older.notice.message().content,
+        "Checking for the next update…"
+    );
     Ok(())
 }

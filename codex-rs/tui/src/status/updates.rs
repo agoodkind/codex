@@ -81,7 +81,7 @@ pub(super) fn tab(
         },
         ReportRow::spacer(),
         heading("Integration"),
-        text("Status", Some(status.label)),
+        formatter.row("Status", vec![status.notice.message()]),
     ];
     if let Some((label, url)) = &status.link {
         rows.push(linked("Pull request", label, url.clone()));
@@ -109,7 +109,7 @@ mod tests {
         let pr = "https://github.com/agoodkind/codex/pull/12";
         let run = "https://github.com/agoodkind/codex/actions/runs/10";
         let status = ForkStatus {
-            label: "Building",
+            notice: crate::history_cell::ForkNotice::Building("0.178.0".into()),
             upstream: Some("0.178.0".into()),
             latest: Some("v0.177.3+ag.3".into()),
             published: Some("Dec 12, 2026 at 10:04 AM PST".into()),
@@ -121,6 +121,16 @@ mod tests {
         assert_eq!(
             updates.fields[2].1.value,
             format!("{CODEX_CLI_VERSION}+ag.7")
+        );
+        assert_eq!(
+            updates
+                .fields
+                .iter()
+                .find(|(_, field)| field.label == "Status")
+                .unwrap()
+                .1
+                .value,
+            "GitHub is building the next update (v0.178.0)"
         );
         let links = updates
             .lines
