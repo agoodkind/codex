@@ -371,9 +371,14 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     let before = header.display_hyperlink_lines(100);
     assert_eq!(
         before[2].line.to_string(),
-        "     GitHub is building the next update"
+        "     GitHub is building the next update · Run"
     );
-    assert!(before[2].hyperlinks.is_empty());
+    let run = &before[2].hyperlinks[0];
+    assert_eq!(
+        run.interaction_destination().as_deref(),
+        Some(crate::fork_run::ACTION)
+    );
+    assert_eq!(run.terminal_destination(), None);
     health.status.upstream = "0.178.0".into();
     health.status.integration_pr = Some(12);
     let workflow = std::mem::replace(
@@ -405,8 +410,9 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         let notice = &lines[2];
         assert_eq!(
             notice.line.to_string(),
-            "     GitHub is building the next update (v0.178.0)"
+            "     GitHub is building the next update (v0.178.0) · Run"
         );
+        assert_eq!(notice.hyperlinks[1].destination, crate::fork_run::ACTION);
         let link = &notice.hyperlinks[0];
         assert_eq!(
             link.destination,

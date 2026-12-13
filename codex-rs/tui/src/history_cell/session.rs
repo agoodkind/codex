@@ -409,6 +409,23 @@ pub(crate) struct ForkStatus {
 impl ForkStatus {
     // [ag] Link the version in the header. The Updates tab shows the PR number.
     fn header_line(&self) -> HyperlinkLine {
+        let mut line = self.linked_notice();
+        // [ag] The release run can change while this session stays open.
+        if matches!(
+            self.notice,
+            ForkNotice::Building(_) | ForkNotice::BuildingRevision
+        ) {
+            line.push_span(" · ".dim(), None);
+            line.push_linked_span(
+                "Run".fg(accent_color()).underlined(),
+                line.source_width(),
+                crate::fork_run::ACTION.to_owned(),
+            );
+        }
+        line
+    }
+
+    fn linked_notice(&self) -> HyperlinkLine {
         let message = self.notice.message();
         if matches!(self.notice, ForkNotice::Blocked(_) | ForkNotice::Stale)
             && let Some(url) = &self.workflow

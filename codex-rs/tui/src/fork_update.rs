@@ -1,4 +1,5 @@
 // [ag] Check fork releases and refresh the update status at startup.
+use crate::fork_run::RUN_PREFIX;
 use crate::history_cell::ForkNotice;
 use crate::history_cell::ForkStatus;
 use anyhow::Context;
@@ -31,7 +32,6 @@ mod publication;
 mod tests;
 
 const STATUS: &str = "https://raw.githubusercontent.com/agoodkind/codex/status/status.json";
-const RUN_PREFIX: &str = "https://github.com/agoodkind/codex/actions/runs/";
 const CACHE: &str = "health.json";
 const MAX_AGE: Duration = Duration::hours(6);
 
