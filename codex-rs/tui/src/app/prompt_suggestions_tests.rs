@@ -16,9 +16,76 @@ use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 use tokio::sync::mpsc::unbounded_channel;
 
+#[tokio::test]
+async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Result<()> {
+    use crate::app::tests::make_test_app_with_channels;
+    use crate::app::tests::test_thread_session;
+    use crate::app::tests::test_turn;
+
+    let (client, _commands, _events) = codex_app_server_client::CloudClient::channel(8);
+    let mut server = AppServerSession::new(
+        crate::backend_id::BackendId::new(),
+        codex_app_server_client::AppServerClient::Cloud(client),
+        crate::app_server_session::ThreadParamsMode::Cloud,
+    );
+    for (status, draft, expected) in [
+        (TurnStatus::Completed, "", vec!["latest"]),
+        (TurnStatus::Interrupted, "", vec!["latest"]),
+        (TurnStatus::InProgress, "", vec![]),
+        (TurnStatus::Completed, "draft", vec![]),
+    ] {
+        let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+        app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+        let id = ThreadId::new();
+        let answer = |turn_id: &str, status| {
+            test_turn(
+                turn_id,
+                status,
+                vec![ThreadItemPayload::AgentMessage {
+                    id: format!("answer-{turn_id}"),
+                    text: "Done".into(),
+                    phase: None,
+                    moderation: None,
+                    delivery: None,
+                    questions: None,
+                    memory_citation: None,
+                }],
+            )
+        };
+        let mut session = test_thread_session(id, app.config.cwd.to_path_buf());
+        session.forked_from_id = Some(ThreadId::new());
+        app.enqueue_primary_thread_session(
+            session,
+            vec![
+                answer("older", TurnStatus::Completed),
+                answer("latest", status),
+            ],
+        )
+        .await?;
+        if !draft.is_empty() {
+            app.chat_widget.insert_str(draft);
+        }
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        for _ in 0..2 {
+            crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw))
+                .await?;
+        }
+        let mut requests = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let AppEvent::GeneratePromptSuggestion(request) = event {
+                requests.push(request.turn_id);
+            }
+        }
+        assert_eq!(requests, expected);
+        assert_eq!(app.chat_widget.composer_draft_snapshot().text, draft);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Scenario {
     Success,
+    TemporarySide,
     Timeout,
 }
 
@@ -26,6 +93,11 @@ enum Scenario {
 async fn ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden() -> color_eyre::Result<()>
 {
     check_suggestion(Scenario::Success).await
+}
+
+#[tokio::test]
+async fn ag_temporary_side_chat_suggests_from_its_model_context() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::TemporarySide).await
 }
 
 #[tokio::test]
@@ -83,7 +155,46 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
 
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut app_server = crate::start_embedded_app_server_for_picker(&app.config).await?;
-    let started = app_server.start_thread(&app.config).await?;
+    let started = if scenario == Scenario::TemporarySide {
+        let parent = app_test_support::create_fake_rollout(
+            codex_home.path(),
+            "2025-01-05T12-00-00",
+            "2025-01-05T12:00:00Z",
+            "Investigate service latency",
+            Some(provider_id),
+            None,
+        )
+        .expect("create main conversation");
+        let side = app_server
+            .sidebar_fork(
+                app.local_settings.clone(),
+                app.config.clone(),
+                None,
+                ThreadId::from_string(&parent)?,
+                None,
+                SideChatStorage::Temporary,
+            )
+            .await?;
+        side.boundary.expect("inject side chat instructions");
+        let mut history = Vec::new();
+        for i in 1..=9 {
+            history.push(serde_json::from_value(json!({
+                "type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": format!("Side question {i}")}]
+            }))?);
+            history.push(serde_json::from_value(json!({
+                "type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": format!("Side answer {i}")}]
+            }))?);
+        }
+        app_server
+            .thread_inject_items(side.thread.session.thread_id, history)
+            .await?;
+        side.thread
+    } else {
+        app_server.start_thread(&app.config).await?
+    };
+    let parent = started.session.forked_from_id;
     let thread_id = started.session.thread_id;
     app.replace_chat_widget_with_app_server_thread(
         &mut tui,
@@ -93,9 +204,17 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     )
     .await?;
 
-    app_server
-        .thread_set_name(thread_id, "Timeout fix".into())
-        .await?;
+    if scenario == Scenario::TemporarySide {
+        app.threads.side_threads.insert(
+            thread_id,
+            crate::app::side::SideThreadState::new(parent.expect("side chat parent")),
+        );
+        app.chat_widget.set_side_conversation_active(true);
+    } else {
+        app_server
+            .thread_set_name(thread_id, "Timeout fix".into())
+            .await?;
+    }
     app.chat_widget
         .on_thread_name_updated(thread_id, Some("Timeout fix".into()));
     while event_rx.try_recv().is_ok() {}
@@ -117,11 +236,16 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         })
         .await?;
     let mut fork_response = None;
+    let mut cancellation = tokio_util::sync::CancellationToken::new();
     let hidden_id = loop {
         tokio::select! {
+            _ = cancellation.cancelled(), if scenario != Scenario::Timeout => {
+                panic!("Codex canceled the suggestion before returning a result");
+            }
             Some(event) = event_rx.recv() => {
                 match &event {
-                    AppEvent::GeneratePromptSuggestion(_) => {
+                    AppEvent::GeneratePromptSuggestion(request) => {
+                        cancellation = request.cancellation.clone();
                         let response = responses::sse(vec![
                             responses::ev_response_created("prediction"),
                             responses::ev_assistant_message("suggestion", r#"{"suggestion":"Add a regression test"}"#),
@@ -190,6 +314,13 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     let input = fork["input"].to_string();
     assert!(input.contains("Fix the timeout"));
     assert!(input.contains("Fixed the timeout."));
+    if scenario == Scenario::TemporarySide {
+        assert!(input.contains("Investigate service latency"));
+        assert!(input.contains("<side_conversation>"));
+        assert!(input.contains("Side conversation boundary."));
+        assert!(input.contains("Side question 1"));
+        assert!(input.contains("Side answer 9"));
+    }
     assert!(app.chat_widget.composer_is_empty());
     assert!(
         crate::chatwidget::tests::helpers::render_bottom_popup(&app.chat_widget, /*width*/ 80)

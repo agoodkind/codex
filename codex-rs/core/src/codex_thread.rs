@@ -1681,6 +1681,11 @@ impl CodexThread {
         })
     }
 
+    /// Capture the current model context for a fork without reading a saved rollout.
+    pub async fn live_fork_history(&self) -> Vec<RolloutItem> {
+        self.session.guardian_fork_history().await
+    }
+
     /// Shares an immutable view of the live parent model context and retained host facts.
     pub async fn conversation_history_snapshot(&self) -> Arc<dyn ConversationHistorySnapshot> {
         self.session.conversation_history_snapshot().await

@@ -1600,6 +1600,12 @@ impl App {
                     && self.initial_history_replay_buffer.is_none()
                     && (!self.thread_unavailable(id) || frozen)
             });
+            if let Some(id) = visible
+                && !frozen
+                && self.overlay.is_none()
+            {
+                self.suggest_when_idle(id).await;
+            }
             let previous = std::mem::replace(&mut app_server.focused_conversation, visible);
             if previous != visible {
                 app_server.attempted_revision = None;

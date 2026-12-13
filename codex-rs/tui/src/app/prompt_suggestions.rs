@@ -1,8 +1,9 @@
-//! Predict a follow-up from the completed parent turn in an isolated ephemeral fork.
+//! Generate an editable follow-up for the active conversation in an isolated fork.
 
 use super::app_server_event_targets::ServerNotificationThreadTarget;
 use super::app_server_event_targets::server_notification_thread_target;
 use super::*;
+use crate::app_server_session::SideChatStorage;
 use crate::prompt_suggestions::SuggestionRequest;
 use crate::temporary_structured_request::TemporaryThreadKind;
 use crate::temporary_structured_request::isolated_thread_config;
@@ -21,6 +22,27 @@ use serde_json::json;
 const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl App {
+    pub(super) async fn suggest_when_idle(&mut self, thread_id: ThreadId) {
+        if self.chat_widget.thread_id() != Some(thread_id)
+            || self.has_queued_thread_events()
+            || !self.chat_widget.ready_for_prompt_suggestion()
+        {
+            return;
+        }
+        let Some(channel) = self.threads.thread_event_channels.get(&thread_id) else {
+            return;
+        };
+        let store = channel.store.lock().await;
+        if store.active_turn_id().is_some() {
+            return;
+        }
+        let Some(turn_id) = store.latest_turn_id.clone() else {
+            return;
+        };
+        drop(store);
+        self.chat_widget.suggest_next_prompt(turn_id);
+    }
+
     /// Keep ephemeral notifications out of the persistent conversation registry.
     pub(super) fn route_prompt_notification(
         &mut self,
@@ -71,6 +93,12 @@ impl App {
             return;
         }
 
+        // Temporary chats can fork only their current model context.
+        let temporary_side = self
+            .threads
+            .side_threads
+            .get(&request.thread_id)
+            .is_some_and(|side| side.storage == SideChatStorage::Temporary);
         let config = self.chat_widget.config_ref();
         let cwd = if app_server.uses_remote_workspace() {
             app_server
@@ -82,7 +110,7 @@ impl App {
         };
         let mut params = ThreadForkParams {
             thread_id: request.thread_id.to_string(),
-            last_turn_id: Some(request.turn_id.clone()),
+            last_turn_id: (!temporary_side).then(|| request.turn_id.clone()),
             model: Some(self.chat_widget.current_model().to_string()),
             model_provider: Some(config.model_provider_id.clone()),
             service_tier: Some(self.chat_widget.current_service_tier().map(str::to_owned)),
@@ -172,7 +200,7 @@ impl App {
             } else {
                 let mut turn = TemporaryThreadKind::PromptSuggestion.turn_params(
                     thread,
-                    crate::prompt_suggestions::PROMPT.to_string(),
+                    crate::prompt_suggestions::PROMPT.to_owned(),
                     json!({
                         "type": "object",
                         "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},
