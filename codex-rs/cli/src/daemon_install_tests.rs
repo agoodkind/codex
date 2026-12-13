@@ -8,6 +8,7 @@ fn running_daemon_replacement_prompt() {
         destination: "/home/packages/app-server-daemon".into(),
         installed_version: Some("0.152.0".into()),
         restart_required: true,
+        automatic_updates: false,
     };
     insta::assert_snapshot!(describe_install(&request), @r"
     Replace installed daemon version 0.152.0 with CLI version 0.0.0 from /cli/package.

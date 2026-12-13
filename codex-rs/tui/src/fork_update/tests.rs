@@ -119,7 +119,7 @@ fn ag_installs_a_numeric_revision_once_and_preserves_previous_packages() -> Resu
                 }
                 install::Check::Version(_, expected) => {
                     assert_eq!(verified.get(), 6);
-                    assert_eq!(expected, "codex-cli 0.177.3+ag.10");
+                    assert_eq!(expected, "0.177.3+ag.10");
                 }
             }
             assert_eq!(fs::read_to_string(root.join("current/bin/codex"))?, "old");
@@ -323,14 +323,15 @@ fn ag_prunes_only_idle_older_fork_packages_after_selection() -> Result<()> {
     let running = ("0.177.3", 10);
     assert!(startup_mode(&root, &active.join("bin/codex"))? == Mode::Inspect);
     assert!(startup_mode(&root, &selected.join("bin/codex"))? == Mode::Startup);
-    assert!(prune::obsolete(&root, running, |_| Ok(Vec::new())).is_err());
+    assert!(prune::obsolete(&root, running, |_| Ok(false)).is_err());
     assert!(idle.exists());
-    prune::obsolete(&root, running, |cli| {
-        Ok(vec![cli.to_owned(), active.join("bin/codex")])
+    let current = selected.join("bin/codex");
+    prune::obsolete(&root, running, |file| {
+        Ok(file == current || file == active.join("codex-path/rg"))
     })?;
     assert!(!idle.exists());
     assert!(active.exists());
-    prune::obsolete(&root, running, |cli| Ok(vec![cli.to_owned()]))?;
+    prune::obsolete(&root, running, |file| Ok(file == current))?;
     assert!(!active.exists());
     assert!(mismatched.exists());
     assert_eq!(root.join("current").canonicalize()?, selected);

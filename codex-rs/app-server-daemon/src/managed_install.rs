@@ -55,7 +55,25 @@ pub(crate) fn managed_codex_bin(codex_home: &Path) -> PathBuf {
     }
 }
 
-/// Only latest-channel stable releases may run the public latest-version updater.
+/// A stable upstream release precedes the first fork revision with the same base.
+pub(crate) fn release_version(value: &str) -> Option<(semver::Version, u64)> {
+    let mut version = semver::Version::parse(value).ok()?;
+    if !version.pre.is_empty() {
+        return None;
+    }
+    if version.build.is_empty() {
+        return Some((version, 0));
+    }
+    let revision = version.build.as_str().strip_prefix("ag.")?;
+    let number = revision.parse::<u64>().ok()?;
+    if number == 0 || revision != number.to_string() {
+        return None;
+    }
+    version.build = semver::BuildMetadata::EMPTY;
+    Some((version, number))
+}
+
+/// Only a release with a matching automatic update marker can start its updater.
 pub(crate) fn is_stable_standalone_release(codex_home: &Path, codex_bin: &Path) -> bool {
     let standalone = package_root(codex_home);
     let Ok(releases) = std::fs::canonicalize(standalone.join("releases")) else {
@@ -90,11 +108,10 @@ pub(crate) fn is_stable_standalone_release(codex_home: &Path, codex_bin: &Path) 
     else {
         return false;
     };
-    let components: Vec<_> = version.split('.').collect();
-    components.len() == 3
-        && components.iter().all(|component| {
-            !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    let Some((_, revision)) = release_version(version) else {
+        return false;
+    };
+    (revision == 0 || crate::APPLE_SILICON && release_name.ends_with("-aarch64-apple-darwin"))
         && std::fs::read_to_string(standalone.join("auto-update-version"))
             .is_ok_and(|selected| selected == release_name)
         && std::fs::canonicalize(codex_bin).is_ok_and(|bin| bin.starts_with(&release))
@@ -107,6 +124,12 @@ pub(crate) async fn supports_daemon_update_loop(codex_bin: &Path) -> bool {
 
 /// Probe an internal daemon command without running a long-lived process.
 pub(crate) async fn supports_daemon_command(codex_bin: &Path, args: &[&str]) -> bool {
+    #[cfg(target_os = "macos")]
+    if matches!(args, ["pid-update-loop" | "update", "--help"])
+        && crate::fork_release::executable_version(codex_bin).is_ok()
+    {
+        return true;
+    }
     let mut command = Command::new(codex_bin);
     #[cfg(windows)]
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
@@ -135,6 +158,11 @@ pub(crate) async fn resolved_managed_codex_bin(codex_bin: &Path) -> Result<PathB
 }
 
 pub(crate) async fn managed_codex_version(codex_bin: &Path) -> Result<String> {
+    #[cfg(target_os = "macos")]
+    if let Ok(version) = crate::fork_release::executable_version(codex_bin) {
+        return Ok(version);
+    }
+    // Older and upstream binaries report their version through the CLI.
     let mut command = Command::new(codex_bin);
     #[cfg(windows)]
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);

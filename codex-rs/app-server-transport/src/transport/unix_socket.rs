@@ -40,6 +40,7 @@ const MAX_UNFRAGMENTED_MESSAGE_BYTES_HEADER: &str =
 #[derive(Clone, Copy)]
 pub enum DaemonShutdownAccess {
     Disabled,
+    IdleOnly,
     Managed,
 }
 
@@ -195,7 +196,7 @@ async fn run_control_socket_acceptor(
                 |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
                  mut response: HandshakeResponse| {
                     if request.uri().path() == "/daemon/shutdown" {
-                        if !matches!(daemon_shutdown_access, DaemonShutdownAccess::Managed) {
+                        if matches!(daemon_shutdown_access, DaemonShutdownAccess::Disabled) {
                             let mut rejection = Response::new(Some("unmanaged server".to_string()));
                             *rejection.status_mut() = StatusCode::FORBIDDEN;
                             return Err(rejection);
@@ -232,7 +233,8 @@ async fn run_control_socket_acceptor(
                 }
             };
             if shutdown_request {
-                run_daemon_shutdown(websocket_stream, transport_event_tx).await;
+                run_daemon_shutdown(websocket_stream, transport_event_tx, daemon_shutdown_access)
+                    .await;
                 return;
             }
             let (websocket_writer, websocket_reader) = websocket_stream.split();
@@ -251,9 +253,34 @@ async fn run_control_socket_acceptor(
 async fn run_daemon_shutdown(
     mut websocket: tokio_tungstenite::WebSocketStream<UnixStream>,
     transport_event_tx: mpsc::Sender<TransportEvent>,
+    access: DaemonShutdownAccess,
 ) {
     let pid = std::process::id().to_string();
-    if !matches!(websocket.next().await, Some(Ok(Message::Text(request))) if request == pid) {
+    let Some(Ok(Message::Text(request))) = websocket.next().await else {
+        return;
+    };
+    if matches!(access, DaemonShutdownAccess::IdleOnly) && request.as_str() == format!("idle:{pid}")
+    {
+        let (reply, accepted) = tokio::sync::oneshot::channel();
+        let (sent, acknowledged) = tokio::sync::oneshot::channel();
+        let event = TransportEvent::DaemonShutdownIfIdle {
+            reply,
+            acknowledged,
+        };
+        if transport_event_tx.send(event).await.is_ok()
+            && let Ok(idle) = accepted.await
+        {
+            let response = if idle { pid } else { "busy".to_owned() };
+            if websocket.send(Message::Text(response.into())).await.is_ok()
+                && idle
+                && matches!(tokio::time::timeout(Duration::from_secs(2), websocket.next()).await, Ok(Some(Ok(Message::Text(confirm)))) if confirm == "restart")
+            {
+                let _ = sent.send(());
+            }
+        }
+        return;
+    }
+    if !matches!(access, DaemonShutdownAccess::Managed) || request != pid {
         return;
     }
     if websocket.send(Message::Text(pid.into())).await.is_err() {

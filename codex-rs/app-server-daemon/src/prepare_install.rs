@@ -1,5 +1,5 @@
-//! Installs complete CLI packages after confirmation. Initial starts preserve
-//! existing selections; explicit replacements migrate to dedicated packages and stay pinned.
+//! Initial startup preserves the installed daemon. An explicit fork installation
+//! selects the fork release channel for scheduled updates.
 //! WinGet sources are verified in their original layout before staging a canonical daemon package.
 
 use std::collections::BTreeMap;
@@ -24,9 +24,10 @@ pub struct InstallRequest {
     pub destination: PathBuf,
     pub installed_version: Option<String>,
     pub restart_required: bool,
+    pub automatic_updates: bool,
 }
 
-/// Prepare a missing package while the caller holds the daemon operation lock.
+/// Prepare a missing package while the caller owns the daemon operation lock.
 pub(super) async fn prepare(daemon: &Daemon, settings: &DaemonSettings) -> Result<()> {
     let source = InstallContext::current().package_layout.as_ref();
     // Keep package replacement state out of the CLI dispatcher's async stack frame.
@@ -42,7 +43,7 @@ pub(super) async fn prepare(daemon: &Daemon, settings: &DaemonSettings) -> Resul
     .map(|_| ())
 }
 
-/// Select this CLI's complete package and pin it, restarting only a running daemon.
+/// Select this CLI's complete package and restart only a running daemon.
 /// Returns None when the user cancels without changing the installation.
 pub async fn update_from_cli(
     confirm: impl FnOnce(&InstallRequest) -> Result<bool>,
@@ -67,15 +68,21 @@ pub async fn update_from_cli(
         return Ok(None);
     }
     let managed_codex_path = daemon.current_managed_codex_bin()?;
+    let installed = managed_install::managed_codex_version(&managed_codex_path).await?;
+    let message = if daemon.is_stable_standalone_release()? {
+        "The managed daemon uses fork releases."
+    } else {
+        "The CLI package is selected and pinned. Run `codex app-server daemon update` to return to production updates."
+    };
     Ok(Some(crate::UpdateOutput {
         status: crate::UpdateStatus::Updated,
-        installed_version: Some(managed_install::managed_codex_version(&managed_codex_path).await?),
+        installed_version: Some(installed),
         running_version: crate::client::probe(&daemon.socket_path)
             .await
             .ok()
             .map(|info| info.app_server_version),
         managed_codex_path,
-        message: "The CLI package is selected and pinned. Run `codex app-server daemon update` to return to production updates.".to_string(),
+        message: message.to_string(),
     }))
 }
 
@@ -165,6 +172,8 @@ async fn prepare_from_package(
     let manifest_bytes = std::fs::read(source.join("codex-package.json"))?;
     let manifest: CodexPackageManifest = serde_json::from_slice(&manifest_bytes)?;
     let version = manifest.version.to_string();
+    let stable = stable_version(&version).is_some();
+    let automatic = stable && (crate::APPLE_SILICON || mode == InstallMode::Missing);
     let target = platform_target()?;
     let mut metadata: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
     let entrypoint = if cfg!(windows) {
@@ -196,6 +205,7 @@ async fn prepare_from_package(
             .ok()
             .and_then(Result::ok),
             restart_required: backend.is_some(),
+            automatic_updates: automatic,
         })? {
             return Ok(false);
         }
@@ -237,7 +247,6 @@ async fn prepare_from_package(
         "daemon running state changed while awaiting confirmation; retry the command"
     );
     let backend = current_backend;
-    let stable = stable_version(&version).is_some();
     let releases = root.join("releases");
     std::fs::create_dir_all(&releases)?;
     let stage = tempfile::Builder::new()
@@ -307,7 +316,7 @@ async fn prepare_from_package(
         !stable || version == binary_version,
         "the CLI package version does not match its executable"
     );
-    let mut name = if stable && mode == InstallMode::Missing {
+    let mut name = if automatic {
         format!("{version}-{target}")
     } else {
         format!("local-{digest}-{target}")
@@ -387,10 +396,10 @@ async fn prepare_from_package(
     let release = release.canonicalize()?;
     let standalone = home.join("packages/standalone");
     let canonical_source = source.canonicalize()?;
-    let follows_latest = mode == InstallMode::Missing
-        && stable
-        && (standalone.join("current").canonicalize().ok().as_deref()
-            != Some(canonical_source.as_path())
+    let follows_latest = automatic
+        && (mode == InstallMode::Replace
+            || standalone.join("current").canonicalize().ok().as_deref()
+                != Some(canonical_source.as_path())
             || std::fs::read_to_string(standalone.join("auto-update-version"))
                 .ok()
                 .as_deref()
@@ -480,6 +489,9 @@ async fn prepare_from_package(
             "daemon package selected but could not start; retry with `codex app-server daemon start`",
         )?;
         selected.wait_until_ready().await?;
+        if follows_latest {
+            selected.ensure_managed_updater(settings).await?;
+        }
     }
     if let Err(error) = crate::release_pruning::prune(daemon, &root, settings).await {
         tracing::debug!(%error, "skipped daemon release pruning");
@@ -561,9 +573,8 @@ fn package_tree(
 }
 
 fn stable_version(value: &str) -> Option<semver::Version> {
-    let version = semver::Version::parse(value).ok()?;
-    (version.pre.is_empty()
-        && version.build.is_empty()
+    let (version, revision) = managed_install::release_version(value)?;
+    ((crate::APPLE_SILICON || revision == 0)
         && (version.major, version.minor, version.patch) != (0, 0, 0))
         .then_some(version)
 }
