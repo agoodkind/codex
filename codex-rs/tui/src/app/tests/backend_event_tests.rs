@@ -12,6 +12,51 @@ use codex_app_server_protocol::ThreadStatus;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
 
+// [ag] Check both active and parked connections when the updater cancels a restart.
+#[tokio::test]
+async fn ag_update_notice_tracks_daemon_events() {
+    use crate::chatwidget::tests::helpers::render_bottom_popup;
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_protocol::DaemonUpdateStatusChangedNotification;
+
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let owner = BackendId::new();
+    let other = BackendId::new();
+    let (client, _requests, _events) = CloudClient::channel(2);
+    let server = AppServerSession::new(
+        owner,
+        AppServerClient::Cloud(client),
+        crate::ThreadParamsMode::Remote,
+    );
+    let sender = app.app_event_tx.clone();
+    app.app_server_backend_id = Some(owner);
+    app.chat_widget
+        .rebind_parked_view(&sender, owner.thread(ThreadId::new()));
+    app.chat_widget.view_id().set_parked_key(None);
+    app.chat_widget.handle_paste("unsent work".into());
+    for displayed in [owner, other] {
+        for updating in [true, false] {
+            let notification = ServerNotification::DaemonUpdateStatusChanged(
+                DaemonUpdateStatusChangedNotification { updating },
+            );
+            app.handle_polled_backend_event(
+                &server,
+                displayed,
+                &mut HashMap::new(),
+                AppServerSessionEvent {
+                    backend_id: owner,
+                    event: AppServerEvent::ServerNotification(Box::new(notification)),
+                },
+            )
+            .await;
+            let frame = render_bottom_popup(&app.chat_widget, 80);
+            assert_eq!(frame.contains("Update in progress please wait"), updating);
+            assert_eq!(frame.contains("unsent work"), !updating);
+        }
+    }
+}
+
 #[tokio::test]
 async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
     let (mut app, _events, _) = make_test_app_with_channels().await;

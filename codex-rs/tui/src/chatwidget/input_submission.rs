@@ -168,7 +168,10 @@ impl ChatWidget {
             return (false, None);
         }
         self.empty_state_animation.borrow_mut().dismiss();
-        if !self.app_event_tx.view_focused()
+        // [ag] Retain pending submissions, including images prepared during an update.
+        let answering = source == UserMessageSource::QuestionAnswer && self.is_agent_turn_running();
+        if (self.daemon_updating() && !answering)
+            || !self.app_event_tx.view_focused()
             || self.input_queue.rate_limit_recovery_pending
             || self.pending_image_submission.is_some()
             || self.safety_recourse.is_some()

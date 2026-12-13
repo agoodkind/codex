@@ -176,6 +176,13 @@ impl App {
         app_server_client: &AppServerSession,
         event: AppServerEvent,
     ) {
+        // [ag] Update state belongs to a server and never appears in thread history.
+        if let AppServerEvent::ServerNotification(notification) = &event
+            && let ServerNotification::DaemonUpdateStatusChanged(status) = notification.as_ref()
+        {
+            self.set_daemon_updating(app_server_client.backend_id(), status.updating);
+            return;
+        }
         // [ag] Handle suggestion events outside the conversation history.
         if let AppServerEvent::ServerNotification(notification) = &event
             && self.route_prompt_notification(app_server_client.backend_id(), notification)

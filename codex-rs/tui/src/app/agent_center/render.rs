@@ -282,6 +282,12 @@ impl Renderable for AgentsOverviewView {
         let history = state.history.as_ref();
         let notice = state
             .connection_notice
+            // [ag] Allow navigation to threads that need an approval during the update.
+            .or_else(|| {
+                self.app_event_tx
+                    .any_daemon_updating()
+                    .then_some(crate::chatwidget::ChatWidget::DAEMON_UPDATE_NOTICE)
+            })
             .map(str::to_owned)
             .or_else(|| {
                 state

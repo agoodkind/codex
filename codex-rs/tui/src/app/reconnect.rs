@@ -238,6 +238,8 @@ impl App {
     pub(super) fn offline_overview_notice(&self) -> &'static str {
         if self.can_retry_reconnect() {
             "Reconnect failed — return to the conversation and press Ctrl+R to retry"
+        } else if self.chat_widget.daemon_updating() && !self.reconnect.failed {
+            ChatWidget::DAEMON_UPDATE_NOTICE
         } else if self.reconnect.failed {
             "Reconnect failed — agent list is stale; relaunch to retry"
         } else {
@@ -818,6 +820,9 @@ impl App {
         if let ThreadToolTransport::Mcp(server) = app_server.thread_tool_transport() {
             server.reconnect(app_server.request_handle(), sender);
         }
+        // [ag] The replacement connection can now accept queued prompts.
+        self.app_event_tx
+            .set_daemon_updating(app_server.backend_id(), false);
         self.reconnect.offline = false;
         if self.chat_widget.refresh_config_panel(/*notice*/ None) {
             self.app_event_tx

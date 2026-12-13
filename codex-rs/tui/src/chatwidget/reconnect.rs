@@ -274,7 +274,7 @@ impl ChatWidget {
         key: KeyEvent,
         mode: RestrictedInputMode,
     ) -> KeyEventAction {
-        if self.is_read_only_view() {
+        if self.is_read_only_view() || self.update_blocks_composer() {
             return KeyEventAction::None;
         }
         if mode == RestrictedInputMode::DraftHandoff {
@@ -348,6 +348,10 @@ impl ChatWidget {
     }
 
     pub(crate) fn reconnect_failed(&mut self, can_retry: bool) {
+        // [ag] Restore the draft and ordinary retry controls on a failed restart.
+        if let Some(owner) = self.view_id().backend_id {
+            self.app_event_tx.set_daemon_updating(owner, false);
+        }
         self.bottom_pane
             .set_status_timer_origin(/*started_at*/ None);
         self.bottom_pane.hide_status_indicator();

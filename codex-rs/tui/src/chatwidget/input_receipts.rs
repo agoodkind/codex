@@ -164,6 +164,12 @@ impl ChatWidget {
     }
 
     pub(crate) fn restore_rejected_user_message(&mut self, client_id: &str, message: String) {
+        self.restore_rejected_draft(client_id);
+        self.add_error_message(message);
+    }
+
+    // [ag] An update notice already explains why the server refused a turn.
+    pub(crate) fn restore_rejected_draft(&mut self, client_id: &str) {
         if let Some((draft, history, _)) = self.take_submitted_message(client_id) {
             // A rejected model turn (e.g. a /side question) is not a shell command on retry.
             let mut composer =
@@ -171,7 +177,6 @@ impl ChatWidget {
             composer.command_prefix = CommandPrefixHandling::NO_SHELL;
             self.restore_composer_state(composer);
         }
-        self.add_error_message(message);
         self.refresh_pending_input_preview();
         self.update_task_running_state();
     }
