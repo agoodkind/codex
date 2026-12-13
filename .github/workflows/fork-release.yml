@@ -44,12 +44,27 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
       RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
     steps:
       - *checkout
       - uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: v0.21.0
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
+          restore-keys: cargo-home-
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            sccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+            sccache-${{ runner.arch }}-${{ github.job }}-
       - run: bash fork/cross/refresh.sh
       - name: Cross-compile the Apple Silicon CLI
         env:

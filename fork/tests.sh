@@ -29,6 +29,8 @@ run_tests() {
     local package
     local cargo_args=(
         --config "$V8_PATCH"
+        # Cargo reads CARGO_LOG before it starts sccache, which hashes the variable.
+        --config 'env.CARGO_LOG.value=""' --config env.CARGO_LOG.force=true
         --locked
         --profile dev-small
     )
