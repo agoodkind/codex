@@ -320,7 +320,7 @@ impl StdioServerCommand {
 #[derive(Clone)]
 pub struct LocalStdioServerLauncher {
     fallback_cwd: PathBuf,
-    // [ag] Keep delayed launches and retries on the same environment.
+    // [ag] Use one environment for delayed launches and retries.
     launch_environment: EnvironmentSnapshot,
 }
 

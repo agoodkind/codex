@@ -281,7 +281,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 .cwd
                 .to_abs_path()
                 .map_err(|err| ToolError::Rejected(err.to_string()))?;
-            // [ag] Bind legacy shell capture to the same exports as the command.
+            // [ag] Use identical exports for shell capture and command execution.
             crate::shell_snapshot::CAPTURE_ENV
                 .scope(
                     ctx.step_context.turn.launch_environment.clone(),

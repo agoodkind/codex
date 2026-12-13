@@ -20,7 +20,7 @@ use tokio::sync::Notify;
 use tokio::time::Duration;
 use tokio::time::Instant;
 
-// [ag] The local executor must not reintroduce removed daemon variables.
+// [ag] Local executors must not restore variables a terminal removed.
 #[test]
 fn ag_local_executor_uses_complete_turn_exports() {
     let env = HashMap::from([("PATH".to_string(), "/tools".to_string())]);

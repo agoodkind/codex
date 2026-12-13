@@ -33,7 +33,7 @@ struct HttpHeadersProvider {
     server_origin: Origin,
     helper: McpHttpHeadersHelper,
     cwd: PathBuf,
-    // [ag] Credential refresh must use the original binding's helper environment.
+    // [ag] Refresh credentials with each binding's original helper environment.
     launch_environment: EnvironmentSnapshot,
     cache: Mutex<HeadersCache>,
 }

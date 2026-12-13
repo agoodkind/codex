@@ -516,7 +516,7 @@ fn same_resolved_environment(
     }
 }
 
-// [ag] Compare the variables each local MCP subprocess or HTTP client actually reads.
+// [ag] Compare only variables that each local MCP process or HTTP client reads.
 pub(crate) fn launch_inputs(
     config: &McpServerConfig,
     snapshot: &EnvironmentSnapshot,

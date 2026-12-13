@@ -1447,7 +1447,7 @@ impl Session {
         build_mode: TurnContextBuildMode,
         git_enrichment_policy: GitEnrichmentPolicy,
     ) -> Arc<TurnContext> {
-        // [ag] Pin the revision before asynchronous startup work.
+        // [ag] Select one environment revision before asynchronous startup work.
         let launch_environment = codex_protocol::launch_environment::EnvironmentSnapshot::current();
         let default_turn_environment = turn_environments.resolve_env(/*target*/ None).ok();
         let mut per_turn_config = Self::build_per_turn_config(

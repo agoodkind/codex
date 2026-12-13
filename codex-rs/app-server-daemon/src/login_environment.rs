@@ -1,4 +1,4 @@
-//! [ag] Initialize managed sessions from the account's login shell.
+//! [ag] Initialize managed sessions from each account's login shell.
 
 use nix::unistd::User;
 use nix::unistd::geteuid;
@@ -13,9 +13,9 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn login_environment() -> io::Result<HashMap<String, String>> {
     let user = User::from_uid(geteuid())?
-        .ok_or_else(|| io::Error::other("Cannot find the Codex daemon's user account"))?;
+        .ok_or_else(|| io::Error::other("Codex could not identify its user account."))?;
     let mut shell = Command::new(&user.shell);
-    // An updater can still have the environment from a previous login.
+    // An updater can inherit variables from a previous login.
     shell
         .env_clear()
         .env("HOME", &user.dir)
@@ -36,10 +36,10 @@ pub async fn login_environment() -> io::Result<HashMap<String, String>> {
     let output = tokio::time::timeout(LOGIN_TIMEOUT, shell.output())
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Codex login shell timed out"))?
-        .map_err(|err| io::Error::other(format!("Cannot start the Codex login shell: {err}")))?;
+        .map_err(|err| io::Error::other(format!("Codex could not start a login shell. {err}")))?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
-            "Codex login shell failed with {}. Check the shell startup files.",
+            "Login shell exited with {}. Check shell startup files.",
             output.status
         )));
     }
@@ -47,7 +47,7 @@ pub async fn login_environment() -> io::Result<HashMap<String, String>> {
 }
 
 fn parse_exports(stdout: &[u8]) -> io::Result<HashMap<String, String>> {
-    let invalid = || io::Error::other("The login shell did not return a complete environment");
+    let invalid = || io::Error::other("Codex did not receive a complete login environment.");
     let offset = stdout
         .windows(MARKER.len())
         .position(|window| window == MARKER)

@@ -599,7 +599,7 @@ pub async fn run_main_with_transport_options(
     };
     config.validate_windows_mxc_requirement()?;
     config.auth_config().validate()?;
-    // [ag] Seed the shared environment before recovery or any remote turn.
+    // [ag] Load login shell exports before recovery or Remote Control starts.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if managed_daemon {
         let launch = codex_protocol::launch_environment::take_launch();

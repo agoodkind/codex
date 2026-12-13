@@ -103,7 +103,7 @@ impl Hooks {
         )
     }
 
-    // [ag] The old runtime stays alive for hooks already in progress.
+    // [ag] Active hooks finish with their original runtime.
     pub fn with_launch_environment(
         self: &Arc<Self>,
         launch: &codex_protocol::launch_environment::EnvironmentSnapshot,

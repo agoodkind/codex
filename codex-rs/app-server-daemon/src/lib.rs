@@ -18,7 +18,7 @@ mod launch;
 pub use launch::restart_with_features;
 pub use launch::start_with_features;
 pub use launch::start_with_features_classified;
-// [ag] Read a fresh login environment each time the managed server starts.
+// [ag] Read login shell exports on every managed server start.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod login_environment;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

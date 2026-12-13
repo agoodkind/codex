@@ -197,7 +197,7 @@ fn exec_server_env_for_request(
     HashMap<String, String>,
 ) {
     if let Some(exec_server_env_config) = &request.exec_server_env_config {
-        // [ag] Never refill intentionally removed variables from the executor process.
+        // [ag] Prevent executor inheritance from restoring variables a terminal removed.
         let Some(local_policy_env) = &exec_server_env_config.local_policy_env else {
             let mut policy = exec_server_env_config.policy.clone();
             policy.inherit = codex_protocol::config_types::ShellEnvironmentPolicyInherit::None;
@@ -1622,7 +1622,7 @@ impl UnifiedExecProcessManager {
         let prepared = &request.prepared;
         let shell_environment_policy = prepared.turn_environment.shell_environment_policy();
         // [ag] Remote executors retain their own inheritance policy. Local executors
-        // receive the complete environment, including intentional removals.
+        // receive complete exports so missing variables stay unset.
         let launch = &context.step_context.turn.launch_environment;
         let managed_local =
             launch.is_managed() && !prepared.turn_environment.environment().is_remote();

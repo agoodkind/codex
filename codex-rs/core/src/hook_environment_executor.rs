@@ -136,7 +136,7 @@ impl EnvironmentCommandExecutor {
             sandbox.permissions = PermissionProfile::Disabled;
             sandbox
         });
-        // [ag] Local hooks get the turn exports after the owner's policy.
+        // [ag] Apply each hook owner's policy to local turn exports.
         let (env_policy, env) = if self.turn.launch_environment.is_managed()
             && !environment.environment().is_remote()
         {

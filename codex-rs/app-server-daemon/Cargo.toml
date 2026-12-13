@@ -55,7 +55,7 @@ security-framework = "3"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 flate2 = { workspace = true }
-# [ag] Read the login shell and user account without trusting inherited variables.
+# [ag] Look up account details and login shells by user ID.
 nix = { version = "0.28", features = ["user"] }
 sha2 = { workspace = true }
 tar = { workspace = true }

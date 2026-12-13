@@ -420,7 +420,7 @@ impl ToolCatalogTransportIdentity {
                 ))
                 .ok()?,
             );
-            // [ag] Partition cached catalogs by the same inputs as live connections.
+            // [ag] Use matching environment inputs for cached catalogs and live connections.
             if connection_identity.credential_policy == McpCredentialPolicy::HostFallbackAllowed {
                 hash_launch_inputs(&mut hasher, config, runtime_context);
             }

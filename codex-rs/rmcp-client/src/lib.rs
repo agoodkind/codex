@@ -79,7 +79,7 @@ pub use enterprise_oauth_login::perform_enterprise_oauth_login_return_url;
 pub use event_notification_transport::EventNotificationReceiver;
 pub use http_client_adapter::StreamableHttpRedirectMode;
 pub use http_headers::with_http_headers_helper;
-// [ag] Bind MCP subprocesses and HTTP clients to the turn environment.
+// [ag] Bind MCP subprocesses and HTTP clients to each turn's environment.
 pub use http_headers::with_http_headers_helper_from;
 pub use http_request_auth::AuthProviderResolver;
 pub use in_process_transport::InProcessTransportFactory;

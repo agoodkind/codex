@@ -95,7 +95,7 @@ impl ProcessExecRequestProcessor {
         if size.is_some() && !tty {
             return Err(invalid_params("process/spawn size requires tty: true"));
         }
-        // [ag] A direct process request starts with the latest local launch.
+        // [ag] Direct process requests use exports from new local launches.
         let mut env = codex_protocol::launch_environment::EnvironmentSnapshot::current()
             .vars()
             .clone();

@@ -31,7 +31,7 @@ fn servers_without_environment_credentials_do_not_require_host_fallback() {
     }
 }
 
-// [ag] Removing a credential must not restore the original daemon value.
+// [ag] Removing a credential must not restore its value from daemon startup.
 #[test]
 fn ag_local_mcp_uses_the_turn_bearer_token() -> anyhow::Result<()> {
     use codex_protocol::launch_environment::EnvironmentSnapshot;

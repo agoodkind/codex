@@ -19,7 +19,7 @@ codex-async-utils = { workspace = true }
 codex-exec-server = { workspace = true }
 codex-install-context = { workspace = true }
 codex-linux-sandbox = { workspace = true }
-# [ag] Capture the terminal environment before Codex changes it.
+# [ag] Capture terminal exports before Codex changes them.
 codex-protocol = { workspace = true }
 codex-sandboxing = { workspace = true }
 codex-utils-absolute-path = { workspace = true }

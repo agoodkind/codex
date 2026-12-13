@@ -156,7 +156,7 @@ pub(crate) async fn execute_user_shell_command(
         .await;
         return;
     };
-    // [ag] Bind legacy shell capture to the same exports as the command.
+    // [ag] Use identical exports for shell capture and command execution.
     let shell_snapshot = crate::shell_snapshot::CAPTURE_ENV
         .scope(
             turn_context.launch_environment.clone(),

@@ -235,7 +235,7 @@ enum TransportRecipe {
         bearer_token: Option<StreamableHttpBearerToken>,
         http_headers: Option<HashMap<String, String>>,
         env_http_headers: Option<HashMap<String, String>>,
-        // [ag] Preserve the original credential lookup on HTTP retries.
+        // [ag] Retry HTTP requests with their original credentials.
         launch_environment: Option<EnvironmentSnapshot>,
         oauth_config: Option<Arc<McpServerOAuthConfig>>,
         store_mode: OAuthCredentialsStoreMode,

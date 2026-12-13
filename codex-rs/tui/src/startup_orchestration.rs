@@ -781,7 +781,7 @@ pub(super) async fn run_main_inner(
             .await??
     {
         Some(
-            "The background server cannot synchronize terminal variables. Run `codex app-server daemon update` after active turns finish."
+            "Codex cannot synchronize terminal variables with this background server. Run `codex app-server daemon update` after active turns finish."
                 .to_string(),
         )
     } else {

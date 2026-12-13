@@ -116,7 +116,7 @@ struct FailOpenAlias {
     authorized: bool,
 }
 
-// [ag] Scope legacy capture and validation to the requesting turn. The local
+// [ag] Bind legacy capture and validation to one turn. Each local
 // shell supplies its functions and aliases, but only memory stores its exports.
 tokio::task_local! {
     pub(crate) static CAPTURE_ENV: codex_protocol::launch_environment::EnvironmentSnapshot;

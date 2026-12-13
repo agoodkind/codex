@@ -259,7 +259,7 @@ fn required_hooks_stack(
     .expect("config layer stack")
 }
 
-// [ag] A pending hook uses the exports from its own turn.
+// [ag] Pending hooks use exports from their original turns.
 #[cfg(unix)]
 #[tokio::test]
 async fn ag_hook_uses_its_turn_environment() -> anyhow::Result<()> {

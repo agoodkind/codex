@@ -64,7 +64,7 @@ impl Session {
             return None;
         }
 
-        // [ag] Prewarm only for the revision that will execute the command.
+        // [ag] Prepare shell state for this turn's environment revision.
         let launch = step_context.turn.launch_environment.clone();
         let environments = step_context.environments.clone();
         let session = Arc::clone(self);

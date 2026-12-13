@@ -184,7 +184,7 @@ async fn run_control_socket_acceptor(
 
         let transport_event_tx = transport_event_tx.clone();
         tokio::spawn(async move {
-            // [ag] Handle launch data before the WebSocket implementation can log frames.
+            // [ag] Process exports separately from WebSocket frames to avoid logging values.
             #[cfg(unix)]
             let mut stream = tokio::io::BufReader::new(stream);
             #[cfg(unix)]

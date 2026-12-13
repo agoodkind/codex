@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [ag] Write the marker before exporting any variables.
+# [ag] Separate shell startup messages from exported variables.
 set -eu
 
 /usr/bin/printf '\000codex-login-environment\000'

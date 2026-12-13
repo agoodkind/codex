@@ -14,7 +14,7 @@ use std::ffi::OsString;
 
 pub(crate) const MCP_USER_AGENT: &str = concat!("codex-mcp-client/", env!("CARGO_PKG_VERSION"));
 
-// [ag] A managed launch replaces the process environment, including missing values.
+// [ag] Read managed exports directly so removed variables stay unset.
 pub fn mcp_env_var(snapshot: Option<&EnvironmentSnapshot>, name: &str) -> Option<OsString> {
     if let Some(snapshot) = snapshot.filter(|snapshot| snapshot.is_managed()) {
         snapshot.vars().get(name).map(OsString::from)
@@ -31,7 +31,7 @@ pub(crate) fn create_env_for_mcp_server(
     local_mcp_environment(&EnvironmentSnapshot::current(), extra_env, env_vars)
 }
 
-// [ag] Use the same filtered inputs for connection reuse and process startup.
+// [ag] Apply identical filters during process startup and connection reuse.
 pub fn local_mcp_env_names() -> impl Iterator<Item = &'static str> {
     DEFAULT_ENV_VARS.iter().copied().chain(CUSTOM_CA_ENV_KEYS)
 }
@@ -137,7 +137,7 @@ pub(crate) fn build_default_headers(
     )
 }
 
-// [ag] A reconnect uses the credentials from the original MCP binding.
+// [ag] Reconnect with credentials from each original MCP binding.
 pub(crate) fn build_default_headers_from(
     snapshot: Option<&EnvironmentSnapshot>,
     http_headers: Option<HashMap<String, String>>,
@@ -227,7 +227,7 @@ mod tests {
     use serial_test::serial;
     use std::ffi::OsStr;
 
-    // [ag] Local MCP startup applies its allowlist and literal overrides to the turn snapshot.
+    // [ag] Apply MCP allowlists and explicit overrides to each turn's exports.
     #[test]
     fn ag_local_mcp_uses_snapshot_for_stdio_and_headers() -> Result<()> {
         let snapshot = EnvironmentSnapshot::from_vars(HashMap::from([

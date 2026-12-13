@@ -1,4 +1,4 @@
-//! [ag] Replace the managed daemon's child environment without mutating the process.
+//! [ag] Replace child environments without changing daemon process variables.
 use crate::config_types::ShellEnvironmentPolicy;
 use crate::shell_environment;
 use std::collections::HashMap;

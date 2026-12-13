@@ -96,7 +96,7 @@ fn explicit_authorization_server() -> EffectiveMcpServer {
     )
 }
 
-// [ag] Reuse a connection only if the launch leaves its effective inputs intact.
+// [ag] Reuse connections across launches when their inputs match.
 #[test]
 fn ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports() -> anyhow::Result<()> {
     use codex_protocol::launch_environment::EnvironmentSnapshot;

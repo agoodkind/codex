@@ -138,7 +138,7 @@ pub struct McpRuntimeInput {
 /// their exact connections and configuration for as long as they are needed.
 pub struct McpRuntime {
     current: ArcSwap<PublishedMcpRuntime>,
-    // [ag] A publication and its lazy clients must see the same launch.
+    // [ag] Clients that start later must use their original environment.
     launch_environment: ArcSwap<EnvironmentSnapshot>,
     // This mutex is held only through synchronous publication, never network I/O or call drain.
     catalog_publication: Mutex<u64>,
@@ -341,7 +341,7 @@ impl McpRuntime {
         }
     }
 
-    // [ag] Reconcile at the turn boundary only when an MCP input changed.
+    // [ag] Refresh MCP clients at turn start only when their inputs change.
     pub fn set_launch_environment(&self, snapshot: &EnvironmentSnapshot) -> bool {
         if !snapshot.is_managed() {
             return false;
@@ -1501,7 +1501,7 @@ mod tests {
         }
     }
 
-    // [ag] Only a change to the environment of a registered server requires a refresh.
+    // [ag] Ignore exports that a registered server does not use.
     #[test]
     fn ag_refresh_mcp_only_for_effective_launch_changes() -> anyhow::Result<()> {
         let mut runtime = McpRuntime::empty(true);

@@ -16,14 +16,14 @@ use tokio::io::BufReader;
 use tokio::time::timeout;
 
 // A WebSocket upgrade starts with GET. Older servers reject this preamble
-// before the client sends any values.
+// before Codex sends any values.
 const REQUEST: &[u8] = b"\0codex/daemon/environment/v1\r\n\r\n";
 const READY: &[u8] = b"environment/v1";
 const APPLIED: u8 = 1;
 const DEADLINE: Duration = Duration::from_secs(2);
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-/// Returns false if the selected server does not support private environment updates.
+/// Return false when a server lacks support for private environment updates.
 pub async fn sync_launch_environment(
     codex_home: &Path,
     endpoint: &Path,
@@ -57,16 +57,14 @@ pub async fn sync_launch_environment(
         }
 
         let payload = serde_json::to_vec(vars)
-            .map_err(|_| io::Error::other("Could not encode the terminal environment."))?;
+            .map_err(|_| io::Error::other("Codex could not encode terminal exports."))?;
         if payload.len() > MAX_BYTES {
-            return Err(io::Error::other("The terminal environment exceeds 16 MiB."));
+            return Err(io::Error::other("Terminal exports exceed 16 MiB."));
         }
         stream.write_u32(payload.len() as u32).await?;
         stream.write_all(&payload).await?;
         if stream.read_u8().await? != APPLIED {
-            return Err(io::Error::other(
-                "The daemon rejected the terminal environment.",
-            ));
+            return Err(io::Error::other("Codex rejected these terminal exports."));
         }
         Ok(true)
     })
@@ -74,12 +72,12 @@ pub async fn sync_launch_environment(
     .map_err(|_| {
         io::Error::new(
             ErrorKind::TimedOut,
-            "The daemon did not confirm the terminal environment in time.",
+            "Codex timed out waiting for confirmation from its background server.",
         )
     })?
 }
 
-// Leave the buffered HTTP request intact for the normal WebSocket handler.
+// Leave HTTP request bytes available for WebSocket upgrades.
 pub(crate) async fn handle_request(
     stream: &mut BufReader<UnixStream>,
     access: DaemonShutdownAccess,
@@ -97,9 +95,9 @@ pub(crate) async fn handle_request(
         match timeout(DEADLINE, receive(stream, publish)).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                tracing::warn!(kind = ?error.kind(), "Could not synchronize the terminal environment")
+                tracing::warn!(kind = ?error.kind(), "Codex could not synchronize terminal exports")
             }
-            Err(_) => tracing::warn!("Timed out receiving the terminal environment"),
+            Err(_) => tracing::warn!("Codex timed out waiting for terminal exports"),
         }
     }
     true

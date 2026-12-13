@@ -30,13 +30,13 @@ Prompt suggestion settings:
 
 ## Shared environment
 
-On macOS and Linux, the managed background server reads the account’s login shell exports each time it starts. If policy disables login shells, it uses its launch environment. On macOS, run [install-login-agent.sh](install-login-agent.sh) to register the installed fork for automatic startup at login. The login job respects the existing Remote Control setting.
+On macOS and Linux, Codex starts each managed background server with exports from its user’s login shell. If policy disables login shells, Codex uses its startup environment. On macOS, [install-login-agent.sh](install-login-agent.sh) registers a login job that starts Codex with its saved Remote Control setting.
 
-Each new local interactive Codex launch replaces the shared exports for the same user and Codex home. The CLI captures the terminal environment before Codex loads its private environment file or changes `PATH`. Removing an export removes it from the next turn in every conversation, including Remote Control. A running turn keeps its original values. Each conversation keeps its own working directory.
+Each new interactive launch captures terminal exports before Codex reads its private environment file or modifies `PATH`. Codex replaces shared variables in memory only after verifying a local socket connection under one user account. Older servers trigger an update warning. Reconnecting a client does not restore earlier values.
 
-The server keeps the shared exports in memory. It accepts updates only through the verified local control socket. Reconnecting an existing session does not publish its old values. If a server lacks support, the CLI displays an update warning.
+Every conversation on that server uses updated variables on its next turn, including conversations in Remote Control. For example, if a terminal removes an export before launching Codex, new turns omit that variable. Active turns finish with their original values. Each conversation retains its own working directory.
 
-Shell commands still follow `shell_environment_policy`. Values in `shell_environment_policy.set` override terminal exports. Hooks and Model Context Protocol (MCP) servers use the same revision with their own rules for accessing variables. Codex refreshes MCP connections when their environment inputs change.
+Explicit `shell_environment_policy.set` values override terminal exports for shell commands. Hooks and Model Context Protocol (MCP) servers apply their own access rules. Codex refreshes local MCP connections when variables they use change.
 
 ## Updates
 

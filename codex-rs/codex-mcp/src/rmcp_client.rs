@@ -1196,7 +1196,7 @@ fn resolve_bearer_token(
     resolve_launch_bearer_token(server_name, bearer_token_env_var, credential_policy, None)
 }
 
-// [ag] Bind local credentials to the turn without overriding executor authorization.
+// [ag] Use each turn's credentials only when executor policy permits local access.
 fn resolve_launch_bearer_token(
     server_name: &str,
     bearer_token_env_var: Option<&str>,
