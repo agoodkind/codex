@@ -5986,6 +5986,26 @@
           "properties": {
             "method": {
               "enum": [
+                "daemon/update/status/changed"
+              ],
+              "title": "Daemon/update/status/changedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/DaemonUpdateStatusChangedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Daemon/update/status/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "remoteControl/status/changed"
               ],
               "title": "RemoteControl/status/changedNotificationMethod",
@@ -11762,6 +11782,19 @@
           "daybreakRed"
         ],
         "type": "string"
+      },
+      "DaemonUpdateStatusChangedNotification": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "updating": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "updating"
+        ],
+        "title": "DaemonUpdateStatusChangedNotification",
+        "type": "object"
       },
       "DaybreakAvailability": {
         "description": "Server-resolved Daybreak availability for this caller and model.",

@@ -1387,6 +1387,17 @@
       ],
       "type": "object"
     },
+    "DaemonUpdateStatusChangedNotification": {
+      "properties": {
+        "updating": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "updating"
+      ],
+      "type": "object"
+    },
     "DeprecationNoticeNotification": {
       "properties": {
         "details": {
@@ -8903,6 +8914,26 @@
         "params"
       ],
       "title": "App/list/updatedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "daemon/update/status/changed"
+          ],
+          "title": "Daemon/update/status/changedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/DaemonUpdateStatusChangedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Daemon/update/status/changedNotification",
       "type": "object"
     },
     {

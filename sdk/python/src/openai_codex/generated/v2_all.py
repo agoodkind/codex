@@ -1247,6 +1247,13 @@ class CyberAccessProgram(Enum):
     daybreak_red = "daybreakRed"
 
 
+class DaemonUpdateStatusChangedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    updating: bool
+
+
 class DaybreakAvailability(str, Enum):
     available = "available"
     enrollment_required = "enrollmentRequired"
@@ -5047,6 +5054,24 @@ class McpServerEventStreamNotificationServerNotification(BaseModel):
         Field(title="McpServer/event/stream/notificationNotificationMethod"),
     ]
     params: McpServerEventStreamNotification
+
+
+class DaemonUpdateStatusChangedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["daemon/update/status/changed"],
+        Field(title="Daemon/update/status/changedNotificationMethod"),
+    ]
+    params: DaemonUpdateStatusChangedNotification
 
 
 class RemoteControlStatusChangedServerNotification(BaseModel):
@@ -15012,6 +15037,7 @@ class ServerNotification(
         | AccountGatewayOAuthChangedServerNotification
         | AccountRateLimitsUpdatedServerNotification
         | AppListUpdatedServerNotification
+        | DaemonUpdateStatusChangedServerNotification
         | RemoteControlStatusChangedServerNotification
         | ExternalAgentConfigImportProgressServerNotification
         | ExternalAgentConfigImportCompletedServerNotification
@@ -15103,6 +15129,7 @@ class ServerNotification(
         | AccountGatewayOAuthChangedServerNotification
         | AccountRateLimitsUpdatedServerNotification
         | AppListUpdatedServerNotification
+        | DaemonUpdateStatusChangedServerNotification
         | RemoteControlStatusChangedServerNotification
         | ExternalAgentConfigImportProgressServerNotification
         | ExternalAgentConfigImportCompletedServerNotification
