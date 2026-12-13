@@ -42,6 +42,8 @@ pub struct CodexAppsToolSnapshot {
 }
 
 pub(crate) struct ClientToolCatalog {
+    // [ag] Each chat gets its own catalog even when several chats share a connection.
+    pub(crate) skill_files: crate::resource_client::commands::SkillFiles,
     current: RwLock<CatalogState>,
     /// Explicit refreshes still wait for call preparation and execution.
     calls: RwLock<()>,
@@ -101,6 +103,7 @@ impl ClientToolCatalog {
             },
         };
         Self {
+            skill_files: Default::default(),
             current: RwLock::new(CatalogState {
                 revision: 0,
                 last_refresh_revision: 0,

@@ -7,6 +7,9 @@ readonly BASE_LOG="$RUNNER_TEMP/base-tests.log"
 readonly COMPARE_BIN="$RUNNER_TEMP/compare-tests"
 
 readonly PACKAGES=(
+    codex-mcp
+    codex-rmcp-client
+    codex-app-server-protocol
     codex-utils-cli
     codex-config
     codex-tui

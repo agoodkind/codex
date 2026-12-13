@@ -2731,6 +2731,39 @@ class McpAuthStatus(Enum):
     o_auth = "oAuth"
 
 
+class McpCommandArgument(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    name: str
+    required: bool
+
+
+class McpCommandListParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class McpCommandResolveParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    arguments: dict[str, str]
+    name: str
+    server: str
+    skill_uri: Annotated[str | None, Field(alias="skillUri")] = None
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class McpCommandResolveResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    text: str
+
+
 class McpResourceReadTarget(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -8395,6 +8428,28 @@ class ConfigMcpServerReloadRequest(BaseModel):
     params: Annotated[None, Field(None)] = None
 
 
+class McpServerCommandListRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["mcpServer/command/list"], Field(title="McpServer/command/listRequestMethod")
+    ]
+    params: McpCommandListParams
+
+
+class McpServerCommandResolveRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["mcpServer/command/resolve"], Field(title="McpServer/command/resolveRequestMethod")
+    ]
+    params: McpCommandResolveParams
+
+
 class McpServerToolCallRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9635,6 +9690,30 @@ class LoginAccountParams(
         | AmazonBedrockAccessKeysLoginAccountParams,
         Field(title="LoginAccountParams"),
     ]
+
+
+class McpCommand(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    arguments: list[McpCommandArgument]
+    description: str | None = None
+    name: str
+    server: str
+    skill_uri: Annotated[
+        str | None,
+        Field(
+            alias="skillUri",
+            description="Skills use the original resource URI. Prompts use their server and name.",
+        ),
+    ] = None
+
+
+class McpCommandListResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    commands: list[McpCommand]
 
 
 class McpResourceReadParams(BaseModel):
@@ -14532,6 +14611,8 @@ class ClientRequest(
         | McpServerOauthLoginRequest
         | ConfigMcpServerReloadRequest
         | McpServerStatusListRequest
+        | McpServerCommandListRequest
+        | McpServerCommandResolveRequest
         | McpServerResourceReadRequest
         | McpServerToolCallRequest
         | WindowsSandboxSetupStartRequest
@@ -14645,6 +14726,8 @@ class ClientRequest(
         | McpServerOauthLoginRequest
         | ConfigMcpServerReloadRequest
         | McpServerStatusListRequest
+        | McpServerCommandListRequest
+        | McpServerCommandResolveRequest
         | McpServerResourceReadRequest
         | McpServerToolCallRequest
         | WindowsSandboxSetupStartRequest

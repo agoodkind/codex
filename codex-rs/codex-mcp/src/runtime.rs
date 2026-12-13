@@ -1401,6 +1401,18 @@ pub(crate) fn emit_duration(metric: &str, duration: Duration, tags: &[(&str, &st
     }
 }
 
+// [ag] Attach an in-memory connection without starting an external MCP server.
+#[cfg(test)]
+impl McpRuntime {
+    pub(crate) fn with_test_connections(connections: McpConnectionSet) -> Self {
+        let mut runtime = Self::empty(true);
+        let mut state = Arc::into_inner(runtime.current.into_inner()).unwrap();
+        state.connections = Arc::new(connections);
+        runtime.current = ArcSwap::from_pointee(state);
+        runtime
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use codex_utils_path_uri::PathUri;

@@ -1,3 +1,6 @@
+// [ag] Discover and invoke MCP prompts and skills for the active thread.
+pub(crate) mod commands;
+
 use std::sync::Arc;
 use std::sync::Weak;
 use std::time::Duration;

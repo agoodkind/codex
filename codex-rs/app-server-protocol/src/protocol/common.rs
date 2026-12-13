@@ -1391,6 +1391,19 @@ client_request_definitions! {
         response: v2::ListMcpServerStatusResponse,
     },
 
+    // [ag] Use the current thread's MCP connections for both operations.
+    McpCommandList => "mcpServer/command/list" {
+        params: v2::McpCommandListParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::McpCommandListResponse,
+    },
+
+    McpCommandResolve => "mcpServer/command/resolve" {
+        params: v2::McpCommandResolveParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::McpCommandResolveResponse,
+    },
+
     McpResourceRead => "mcpServer/resource/read" {
         params: v2::McpResourceReadParams,
         serialization: optional_thread_id(params.thread_id),
@@ -2467,6 +2480,38 @@ mod tests {
             })
             .is_err()
         );
+        Ok(())
+    }
+
+    // [ag] The same skill URI can identify different instructions on different servers.
+    #[test]
+    fn ag_mcp_command_requests_keep_thread_and_skill_identity() -> Result<()> {
+        let list = json!({
+            "id": 1,
+            "method": "mcpServer/command/list",
+            "params": { "threadId": "thread-1" }
+        });
+        let resolve = json!({
+            "id": 2,
+            "method": "mcpServer/command/resolve",
+            "params": {
+                "threadId": "thread-1",
+                "server": "docs",
+                "name": "pdf",
+                "skillUri": "skill://pdf/SKILL.md",
+                "arguments": {}
+            }
+        });
+        for wire in [list, resolve] {
+            let request: ClientRequest = serde_json::from_value(wire.clone())?;
+            assert_eq!(
+                request.serialization_scope(),
+                Some(ClientRequestSerializationScope::Thread {
+                    thread_id: "thread-1".to_string()
+                })
+            );
+            assert_eq!(serde_json::to_value(request)?, wire);
+        }
         Ok(())
     }
 

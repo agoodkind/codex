@@ -2166,6 +2166,54 @@
             },
             "method": {
               "enum": [
+                "mcpServer/command/list"
+              ],
+              "title": "McpServer/command/listRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/McpCommandListParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "McpServer/command/listRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
+                "mcpServer/command/resolve"
+              ],
+              "title": "McpServer/command/resolveRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/McpCommandResolveParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "McpServer/command/resolveRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
                 "mcpServer/resource/read"
               ],
               "title": "McpServer/resource/readRequestMethod",
@@ -16078,6 +16126,132 @@
           "oAuth"
         ],
         "type": "string"
+      },
+      "McpCommand": {
+        "properties": {
+          "arguments": {
+            "items": {
+              "$ref": "#/definitions/v2/McpCommandArgument"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "skillUri": {
+            "description": "Skills use the original resource URI. Prompts use their server and name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "arguments",
+          "name",
+          "server"
+        ],
+        "type": "object"
+      },
+      "McpCommandArgument": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "required"
+        ],
+        "type": "object"
+      },
+      "McpCommandListParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "title": "McpCommandListParams",
+        "type": "object"
+      },
+      "McpCommandListResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "commands": {
+            "items": {
+              "$ref": "#/definitions/v2/McpCommand"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "commands"
+        ],
+        "title": "McpCommandListResponse",
+        "type": "object"
+      },
+      "McpCommandResolveParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "arguments": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "skillUri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "arguments",
+          "name",
+          "server",
+          "threadId"
+        ],
+        "title": "McpCommandResolveParams",
+        "type": "object"
+      },
+      "McpCommandResolveResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "McpCommandResolveResponse",
+        "type": "object"
       },
       "McpResourceReadParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",
