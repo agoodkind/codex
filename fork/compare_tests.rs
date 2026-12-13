@@ -3,21 +3,8 @@ use std::collections::BTreeSet;
 use std::env;
 use std::error::Error;
 use std::fs;
-use std::process::Command;
-use std::process::Stdio;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-
-fn gh(args: &[&str]) -> Result<String> {
-    let output = Command::new("gh")
-        .args(args)
-        .stderr(Stdio::inherit())
-        .output()?;
-    if !output.status.success() {
-        return Err("Cannot read the main branch test results from GitHub Actions".into());
-    }
-    Ok(String::from_utf8(output.stdout)?)
-}
 
 fn passed(log: &str, source: &str) -> Result<BTreeSet<String>> {
     let mut tests = BTreeSet::new();
@@ -58,36 +45,9 @@ fn passed(log: &str, source: &str) -> Result<BTreeSet<String>> {
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
-    let base = args.next().ok_or("Specify the PR base commit")?;
+    let base = args.next().ok_or("Specify the main branch test log")?;
     let path = args.next().ok_or("Specify the integration test log")?;
-    let run = gh(&[
-        "run",
-        "list",
-        "--workflow",
-        "fork-check.yml",
-        "--branch",
-        "main",
-        "--event",
-        "push",
-        "--commit",
-        &base,
-        "--status",
-        "success",
-        "--limit",
-        "1",
-        "--json",
-        "databaseId",
-        "--jq",
-        ".[0].databaseId",
-    ])?;
-    let id = run.trim();
-    if id.parse::<u64>().is_err() {
-        return Err(format!(
-            "Wait for Fork tests to pass on main at {base}, then rerun this check."
-        )
-        .into());
-    }
-    let expected = passed(&gh(&["run", "view", id, "--log"])?, "main")?;
+    let expected = passed(&fs::read_to_string(base)?, "main")?;
     if expected.is_empty() {
         return Err("Cannot find passing ag_ tests in the main branch log.".into());
     }
@@ -98,9 +58,6 @@ fn main() -> Result<()> {
         }
         return Err("Restore the missing fork tests before merging the upstream release.".into());
     }
-    println!(
-        "All {} fork tests from main at {base} passed.",
-        expected.len()
-    );
+    println!("All {} fork tests from main passed.", expected.len());
     Ok(())
 }

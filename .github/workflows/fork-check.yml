@@ -43,17 +43,11 @@ jobs:
       - working-directory: .
         run: bash fork/cross/refresh.sh
       - name: Run fork tests
-        shell: bash
-        run: |
-          cargo test --config "$V8_PATCH" --locked --profile dev-small \
-            -p codex-utils-cli -p codex-config -p codex-tui -p codex-app-server -p codex-app-server-daemon \
-            --lib -- ::ag_ --color never 2>&1 | tee "$RUNNER_TEMP/fork-tests.log"
+        run: bash ../fork/tests.sh run
       - name: Check for missing fork tests
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'integrate/')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          rustc --edition=2024 ../fork/compare_tests.rs -o "$RUNNER_TEMP/compare-tests"
-          "$RUNNER_TEMP/compare-tests" "$BASE_SHA" "$RUNNER_TEMP/fork-tests.log"
+        run: bash ../fork/tests.sh compare
