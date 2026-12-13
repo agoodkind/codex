@@ -58,7 +58,7 @@ const MAX_CONCURRENT_ASYNC_HOOKS: usize = 8;
 pub(crate) struct CommandHookRuntime {
     pub(crate) environment_executor: Option<Arc<dyn crate::HookEnvironmentExecutor>>,
     shell: CommandShell,
-    environment: Arc<Vec<(OsString, OsString)>>,
+    pub(crate) environment: Arc<Vec<(OsString, OsString)>>,
     result_sender: Sender<HookCompletedEvent>,
     state: Arc<Mutex<CommandHookRuntimeState>>,
     output_spiller: HookOutputSpiller,

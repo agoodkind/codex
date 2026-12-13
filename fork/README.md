@@ -28,6 +28,16 @@ Prompt suggestion settings:
 | `tui.prompt_suggestions` | `true` | Enables or disables prompt suggestions. |
 | `tui.prompt_suggestion_key` | `auto` | Sets the acceptance key to `auto`, `tab`, `space`, or `right`. |
 
+## Shared environment
+
+On macOS and Linux, Codex starts each managed background server with exports from its user’s login shell. If policy disables login shells, Codex uses its startup environment. On macOS, [install-login-agent.sh](install-login-agent.sh) registers a login job that starts Codex with its saved Remote Control setting.
+
+Each new interactive launch captures terminal exports before Codex reads its private environment file or modifies `PATH`. Codex replaces shared variables in memory only after verifying a local socket connection under one user account. Older servers trigger an update warning. Reconnecting a client does not restore earlier values.
+
+Every conversation on that server uses updated variables on its next turn, including conversations in Remote Control. For example, if a terminal removes an export before launching Codex, new turns omit that variable. Active turns finish with their original values. Each conversation retains its own working directory.
+
+Explicit `shell_environment_policy.set` values override terminal exports for shell commands. Hooks and Model Context Protocol (MCP) servers apply their own access rules. Codex refreshes local MCP connections when variables they use change.
+
 ## Updates
 
 At startup, Codex displays the running CLI version and update progress in the header. During a build, **Run** opens the list of release runs for pushes to `main`. Select the first run to view the latest build.
@@ -59,6 +69,15 @@ Fork Rust tests:
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override` |
 | [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields` |
+| [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
+| [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request` |
+| [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
+| [Local commands](../codex-rs/core/src/unified_exec/process_manager_tests.rs) | `ag_local_executor_uses_complete_turn_exports` |
+| [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
+| [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
+| [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
+| [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
+| [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
 | [Background server release selection](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag` |
 | [Idle restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |

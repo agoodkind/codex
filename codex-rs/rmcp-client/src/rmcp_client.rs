@@ -24,6 +24,7 @@ use codex_config::types::McpServerEnvVar;
 use codex_exec_server::HttpClient;
 use codex_keyring_store::DefaultKeyringStore;
 use codex_otel::auth_storage::AuthStorageOriginator;
+use codex_protocol::launch_environment::EnvironmentSnapshot;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use http::HeaderMap;
@@ -113,7 +114,7 @@ use crate::stdio_server_launcher::StdioServerLauncher;
 use crate::stdio_server_launcher::StdioServerTransport;
 use crate::stdio_server_launcher::StdioTermination;
 use crate::tool_list_changes::track_tool_list_changes;
-use crate::utils::build_default_headers;
+use crate::utils::build_default_headers_from;
 use codex_config::types::OAuthCredentialsStoreMode;
 
 #[path = "session_expiry_transport.rs"]
@@ -234,6 +235,8 @@ enum TransportRecipe {
         bearer_token: Option<StreamableHttpBearerToken>,
         http_headers: Option<HashMap<String, String>>,
         env_http_headers: Option<HashMap<String, String>>,
+        // [ag] Retry HTTP requests with their original credentials.
+        launch_environment: Option<EnvironmentSnapshot>,
         oauth_config: Option<Arc<McpServerOAuthConfig>>,
         store_mode: OAuthCredentialsStoreMode,
         keyring_backend_kind: AuthKeyringBackendKind,
@@ -770,7 +773,46 @@ impl RmcpClient {
         oauth_refresh_mode: McpOAuthRefreshMode,
         request_hook: Option<crate::McpRequestHookProvider>,
     ) -> Result<Self> {
+        Self::new_streamable_http_client_with_environment(
+            server_name,
+            url,
+            bearer_token,
+            http_headers,
+            env_http_headers,
+            oauth_config,
+            store_mode,
+            keyring_backend_kind,
+            http_client,
+            auth_provider,
+            protocol_mode,
+            redirect_mode,
+            oauth_refresh_mode,
+            request_hook,
+            Some(EnvironmentSnapshot::current()),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn new_streamable_http_client_with_environment(
+        server_name: &str,
+        url: &str,
+        bearer_token: Option<StreamableHttpBearerToken>,
+        http_headers: Option<HashMap<String, String>>,
+        env_http_headers: Option<HashMap<String, String>>,
+        oauth_config: Option<McpServerOAuthConfig>,
+        store_mode: OAuthCredentialsStoreMode,
+        keyring_backend_kind: AuthKeyringBackendKind,
+        http_client: Arc<dyn HttpClient>,
+        auth_provider: Option<Arc<dyn AuthProviderResolver>>,
+        protocol_mode: McpProtocolMode,
+        redirect_mode: StreamableHttpRedirectMode,
+        oauth_refresh_mode: McpOAuthRefreshMode,
+        request_hook: Option<crate::McpRequestHookProvider>,
+        launch_environment: Option<EnvironmentSnapshot>,
+    ) -> Result<Self> {
         let transport_recipe = TransportRecipe::StreamableHttp {
+            launch_environment,
             server_name: server_name.to_string(),
             url: url.to_string(),
             bearer_token,
@@ -1631,6 +1673,7 @@ impl RmcpClient {
                 })
             }
             TransportRecipe::StreamableHttp {
+                launch_environment,
                 server_name,
                 url,
                 bearer_token,
@@ -1657,8 +1700,11 @@ impl RmcpClient {
                     || env_http_headers
                         .as_ref()
                         .is_some_and(|headers| !headers.is_empty());
-                let default_headers =
-                    build_default_headers(http_headers.clone(), env_http_headers.clone())?;
+                let default_headers = build_default_headers_from(
+                    launch_environment.as_ref(),
+                    http_headers.clone(),
+                    env_http_headers.clone(),
+                )?;
                 let auth_provider =
                     if bearer_token.is_some() || default_headers.contains_key(AUTHORIZATION) {
                         None

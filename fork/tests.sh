@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# [ag] Run ag_ Rust tests or compare passing test names against the integration pull request base commit.
+# [ag] Run fork tests or compare passing tests across two commits.
 set -euo pipefail
+
+: "${RUNNER_TEMP:?Set RUNNER_TEMP to a writable runner directory.}"
 
 readonly RESULTS_LOG="$RUNNER_TEMP/fork-tests.log"
 readonly BASE_LOG="$RUNNER_TEMP/base-tests.log"
@@ -12,46 +14,65 @@ readonly PACKAGES=(
     codex-tui
     codex-app-server
     codex-app-server-daemon
+    codex-app-server-transport
+    codex-protocol
+    codex-core
+    codex-hooks
+    codex-mcp
+    codex-rmcp-client
 )
 
 run_tests() {
+    : "${V8_PATCH:?Run fork/cross/refresh.sh to set V8_PATCH.}"
+
+    local package
     local cargo_args=(
         --config "$V8_PATCH"
         --locked
         --profile dev-small
     )
 
-    local package
     for package in "${PACKAGES[@]}"; do
         cargo_args+=(-p "$package")
     done
 
-    cargo test "${cargo_args[@]}" --lib -- ::ag_ --color never 2>&1 | tee "$RESULTS_LOG"
+    # Show Cargo output during CI and save a copy for comparison.
+    cargo test "${cargo_args[@]}" --lib -- ::ag_ --color never 2>&1 |
+        tee "$RESULTS_LOG"
 }
 
 compare_tests() {
-    local run_id
-    run_id="$(
-        gh run list \
-            --workflow fork-check.yml \
-            --branch main \
-            --event push \
-            --commit "$BASE_SHA" \
-            --status success \
-            --limit 1 \
-            --json databaseId \
-            --jq '.[0].databaseId // empty'
-    )"
+    : "${BASE_SHA:?Set BASE_SHA to a pull request base commit.}"
 
-    if [[ -z "$run_id" ]]; then
+    local run_file="$RUNNER_TEMP/base-run"
+    local run_id
+
+    gh run list \
+        --workflow fork-check.yml \
+        --branch main \
+        --event push \
+        --commit "$BASE_SHA" \
+        --status success \
+        --limit 1 \
+        --json databaseId \
+        --jq '.[].databaseId' > "$run_file"
+
+    if [[ ! -s "$run_file" ]]; then
         echo "Wait for Fork tests to pass on main at $BASE_SHA, then rerun this check." >&2
         exit 1
     fi
 
+    read -r run_id < "$run_file"
     gh run view "$run_id" --log > "$BASE_LOG"
+
     rustc --edition=2024 ../fork/compare_tests.rs -o "$COMPARE_BIN"
     "$COMPARE_BIN" "$BASE_LOG" "$RESULTS_LOG"
 }
+
+if [[ $# -ne 1 ]]; then
+    echo "Usage: $0 run | compare" >&2
+    exit 1
+fi
 
 if [[ "$1" == "run" ]]; then
     run_tests

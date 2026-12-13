@@ -765,6 +765,28 @@ pub(super) async fn run_main_inner(
         app_server_target = AppServerTarget::Embedded;
         daemon_exclusion = Some("daemon feature settings");
     }
+    // [ag] Publish only at launch. Probes and reconnects must never restore older exports.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let compatibility_warning = if let AppServerTarget::LocalDaemon {
+        endpoint: RemoteAppServerEndpoint::UnixSocket { socket_path },
+        ..
+    } = &app_server_target
+        && let Some(vars) = codex_protocol::launch_environment::take_launch()?
+        && !startup_draft
+            .run_until(codex_app_server_transport::sync_launch_environment(
+                &codex_home,
+                socket_path.as_path(),
+                &vars,
+            ))
+            .await??
+    {
+        Some(
+            "Codex cannot synchronize terminal variables with this background server. Run `codex app-server daemon update` after active turns finish."
+                .to_string(),
+        )
+    } else {
+        compatibility_warning
+    };
     if app_server_target.uses_embedded_network_policy() {
         embedded_network_policy.activate(&mut config);
     }

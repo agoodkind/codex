@@ -281,19 +281,22 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 .cwd
                 .to_abs_path()
                 .map_err(|err| ToolError::Rejected(err.to_string()))?;
-            prepared
-                .turn_environment
-                .shell_snapshot(
-                    &native_cwd,
-                    base_command,
-                    shell,
-                    &ctx.step_context.turn.config,
-                    Some(ShellSnapshotSandbox::new(
-                        attempt,
-                        managed_network,
-                        &prepared.turn_environment.selection.environment_id,
-                        prepared.permissions.additional_permissions.as_ref(),
-                    )),
+            // [ag] Use identical exports for shell capture and command execution.
+            crate::shell_snapshot::CAPTURE_ENV
+                .scope(
+                    ctx.step_context.turn.launch_environment.clone(),
+                    prepared.turn_environment.shell_snapshot(
+                        &native_cwd,
+                        base_command,
+                        shell,
+                        &ctx.step_context.turn.config,
+                        Some(ShellSnapshotSandbox::new(
+                            attempt,
+                            managed_network,
+                            &prepared.turn_environment.selection.environment_id,
+                            prepared.permissions.additional_permissions.as_ref(),
+                        )),
+                    ),
                 )
                 .await
         };

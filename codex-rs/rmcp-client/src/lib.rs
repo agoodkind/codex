@@ -79,6 +79,8 @@ pub use enterprise_oauth_login::perform_enterprise_oauth_login_return_url;
 pub use event_notification_transport::EventNotificationReceiver;
 pub use http_client_adapter::StreamableHttpRedirectMode;
 pub use http_headers::with_http_headers_helper;
+// [ag] Bind MCP subprocesses and HTTP clients to each turn's environment.
+pub use http_headers::with_http_headers_helper_from;
 pub use http_request_auth::AuthProviderResolver;
 pub use in_process_transport::InProcessTransportFactory;
 pub use oauth::EmaCredentialLease;
@@ -125,6 +127,8 @@ pub use stdio_server_launcher::StdioServerLauncher;
 pub use tool_list_changes::ToolListRevision;
 pub use trace_context::McpRequestTrace;
 pub use user_verification::UserVerificationReason;
+pub use utils::local_mcp_env_names;
+pub use utils::mcp_env_var;
 
 mod request_hook;
 pub use request_hook::McpRequestEdits;

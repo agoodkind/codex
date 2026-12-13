@@ -59,6 +59,19 @@ pub struct UnixStream {
 }
 
 impl UnixStream {
+    // [ag] Verify peer ownership before exchanging private launch data.
+    #[cfg(unix)]
+    pub fn ensure_same_user(&self) -> IoResult<()> {
+        // SAFETY: geteuid takes no arguments and returns this process's effective user ID.
+        if self.inner.peer_cred()?.uid() != unsafe { libc::geteuid() } {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Another user owns this socket connection.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Requires the Windows peer to belong to the current user, with neither
     /// process elevated. Call before sending any application data.
     #[cfg(windows)]

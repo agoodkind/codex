@@ -38,6 +38,8 @@ pub mod error;
 pub mod exec_output;
 pub mod hooks;
 pub mod items;
+// [ag] Share one immutable set of exports across all steps in a turn.
+pub mod launch_environment;
 mod legacy_events;
 pub mod mcp;
 pub mod mcp_approval_meta;

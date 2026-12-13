@@ -15,6 +15,7 @@ use codex_exec_server::HttpRedirectPolicy;
 use codex_exec_server::HttpRequestParams;
 use codex_exec_server::HttpRequestResponse;
 use codex_exec_server::HttpResponseBodyStream;
+use codex_protocol::launch_environment::EnvironmentSnapshot;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use futures::future::Shared;
@@ -23,7 +24,7 @@ use tokio::time::Instant;
 use url::Origin;
 use url::Url;
 
-use crate::utils::create_env_for_mcp_server;
+use crate::utils::local_mcp_environment;
 use crate::www_authenticate::insufficient_scope_challenge;
 
 type CachedHeaders = Shared<BoxFuture<'static, std::result::Result<Arc<HeaderMap>, Arc<str>>>>;
@@ -32,6 +33,8 @@ struct HttpHeadersProvider {
     server_origin: Origin,
     helper: McpHttpHeadersHelper,
     cwd: PathBuf,
+    // [ag] Refresh credentials with each binding's original helper environment.
+    launch_environment: EnvironmentSnapshot,
     cache: Mutex<HeadersCache>,
 }
 
@@ -54,7 +57,17 @@ struct HttpHeadersClient {
 }
 
 impl HttpHeadersProvider {
+    #[cfg(test)]
     fn new(server_url: &str, helper: &McpHttpHeadersHelper, cwd: PathBuf) -> Result<Self> {
+        Self::from_environment(server_url, helper, cwd, EnvironmentSnapshot::current())
+    }
+
+    fn from_environment(
+        server_url: &str,
+        helper: &McpHttpHeadersHelper,
+        cwd: PathBuf,
+        launch_environment: EnvironmentSnapshot,
+    ) -> Result<Self> {
         if helper.env_vars.is_some() {
             anyhow::ensure!(
                 is_absolute_helper_executable(&helper.command),
@@ -66,8 +79,9 @@ impl HttpHeadersProvider {
                 }
             );
         }
-        let cached = Self::helper_attempt(helper.clone(), cwd.clone());
+        let cached = Self::helper_attempt(helper.clone(), cwd.clone(), launch_environment.clone());
         Ok(Self {
+            launch_environment,
             server_origin: Url::parse(server_url)?.origin(),
             helper: helper.clone(),
             cwd,
@@ -79,12 +93,16 @@ impl HttpHeadersProvider {
         })
     }
 
-    fn helper_attempt(helper: McpHttpHeadersHelper, cwd: PathBuf) -> CachedHeaders {
+    fn helper_attempt(
+        helper: McpHttpHeadersHelper,
+        cwd: PathBuf,
+        launch_environment: EnvironmentSnapshot,
+    ) -> CachedHeaders {
         async move {
             // Keep helper cleanup running after caller cancellation; dropping the set aborts it.
             let mut tasks = tokio::task::JoinSet::new();
             tasks.spawn(async move {
-                run_helper(&helper, &cwd)
+                run_helper_from(&helper, &cwd, &launch_environment)
                     .await
                     .map(Arc::new)
                     .map_err(|error| Arc::<str>::from(error.to_string()))
@@ -122,7 +140,11 @@ impl HttpHeadersProvider {
                 cache
                     .refresh
                     .get_or_insert_with(|| {
-                        Self::helper_attempt(self.helper.clone(), self.cwd.clone())
+                        Self::helper_attempt(
+                            self.helper.clone(),
+                            self.cwd.clone(),
+                            self.launch_environment.clone(),
+                        )
                     })
                     .clone()
             }
@@ -155,7 +177,24 @@ pub fn with_http_headers_helper(
     helper: &McpHttpHeadersHelper,
     cwd: PathBuf,
 ) -> Result<Arc<dyn HttpClient>> {
-    let provider = HttpHeadersProvider::new(server_url, helper, cwd)?;
+    with_http_headers_helper_from(
+        inner,
+        server_url,
+        helper,
+        cwd,
+        EnvironmentSnapshot::current(),
+    )
+}
+
+pub fn with_http_headers_helper_from(
+    inner: Arc<dyn HttpClient>,
+    server_url: &str,
+    helper: &McpHttpHeadersHelper,
+    cwd: PathBuf,
+    launch_environment: EnvironmentSnapshot,
+) -> Result<Arc<dyn HttpClient>> {
+    let provider =
+        HttpHeadersProvider::from_environment(server_url, helper, cwd, launch_environment)?;
     Ok(Arc::new(HttpHeadersClient { inner, provider }))
 }
 
@@ -369,7 +408,16 @@ fn is_absolute_helper_executable(command: &str) -> bool {
                 .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe")))
 }
 
+#[cfg(test)]
 async fn run_helper(helper: &McpHttpHeadersHelper, cwd: &Path) -> Result<HeaderMap> {
+    run_helper_from(helper, cwd, &EnvironmentSnapshot::current()).await
+}
+
+async fn run_helper_from(
+    helper: &McpHttpHeadersHelper,
+    cwd: &Path,
+    launch_environment: &EnvironmentSnapshot,
+) -> Result<HeaderMap> {
     let command = helper.command.as_str();
     let mut process = if helper.env_vars.is_some() {
         codex_http_headers_helper::executable_command(command)
@@ -379,7 +427,8 @@ async fn run_helper(helper: &McpHttpHeadersHelper, cwd: &Path) -> Result<HeaderM
     process
         .current_dir(cwd)
         .env_clear()
-        .envs(create_env_for_mcp_server(
+        .envs(local_mcp_environment(
+            launch_environment,
             /*extra_env*/ None,
             helper.env_vars.as_deref().unwrap_or_default(),
         )?);

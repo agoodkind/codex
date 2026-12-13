@@ -116,6 +116,19 @@ struct FailOpenAlias {
     authorized: bool,
 }
 
+// [ag] Bind legacy capture and validation to one turn. Each local
+// shell supplies its functions and aliases, but only memory stores its exports.
+tokio::task_local! {
+    pub(crate) static CAPTURE_ENV: codex_protocol::launch_environment::EnvironmentSnapshot;
+}
+
+fn capture_environment() -> Option<codex_protocol::launch_environment::EnvironmentSnapshot> {
+    CAPTURE_ENV
+        .try_with(Clone::clone)
+        .ok()
+        .filter(|env| env.is_managed())
+}
+
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const SNAPSHOT_RETENTION: Duration = Duration::from_secs(60 * 60 * 24 * 3); // 3 days retention.
 const SNAPSHOT_DIR: &str = "shell_snapshots";
@@ -629,6 +642,9 @@ async fn capture_snapshot(
     let capture = CapturedSnapshot::parse(shell_type, raw_snapshot.as_bytes())
         .ok_or_else(|| anyhow!("invalid shell snapshot capture"))?;
     let Some(credential_broker) = credential_broker else {
+        if capture_environment().is_some() {
+            return Ok((capture.render_state(), None));
+        }
         return Ok((capture.render_script(shell_environment_policy), None));
     };
 
@@ -644,7 +660,9 @@ async fn capture_snapshot(
         .collect::<Vec<_>>();
     let policy = &credential_broker.shell_environment_policy;
     // Child visibility must not change the trusted destination of an inherited credential.
-    let inherited_env = std::env::vars().collect();
+    let inherited_env = capture_environment()
+        .map(|env| env.vars().clone())
+        .unwrap_or_else(|| std::env::vars().collect());
     let network_config = credential_broker.network_proxy.current_cfg().await?;
     let inherited_env = network_config
         .credential_broker_context
@@ -952,7 +970,11 @@ async fn capture_snapshot(
         .filter_map(|key| env_value(&env, key).map(|value| (key.clone(), value.clone())))
         .collect();
     Ok((
-        snapshot,
+        if capture_environment().is_some() {
+            capture.render_state()
+        } else {
+            snapshot
+        },
         Some(SnapshotCredentials {
             network_proxy: credential_broker.network_proxy.clone(),
             broker_config_revision,
@@ -1060,10 +1082,16 @@ async fn run_script_with_timeout(
         args[1] = "-fc".to_string();
     }
     let shell_name = shell.name();
-    let mut prepared_env = None;
+    let mut prepared_env = capture_environment().map(|env| env.vars().clone());
     if let Some(credential_broker) = credential_broker {
         let policy = &credential_broker.shell_environment_policy;
-        let mut env = create_env_from_vars(std::env::vars(), policy, /*thread_id*/ None);
+        let mut env = create_env_from_vars(
+            prepared_env
+                .take()
+                .unwrap_or_else(|| std::env::vars().collect()),
+            policy,
+            /*thread_id*/ None,
+        );
         if suppress_startup_files {
             env.remove("BASH_ENV");
             env.remove("ENV");
