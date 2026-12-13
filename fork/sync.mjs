@@ -74,15 +74,9 @@ try {
   const integrated = git("merge-base", previous, "origin/main") === previous;
   let snapshot = previous;
   if (integrated) {
-    const status = readStatus().value;
-    if (status.upstream === version && status.state !== "published" &&
-        !status.detail.startsWith("Import failed")) {
-      console.log("Waiting for publication of " + version);
-      process.exit(0);
-    }
     const next = upcoming(version);
     if (!next) {
-      if (status.detail.startsWith("Import failed")) {
+      if (readStatus().value.detail.startsWith("Import failed")) {
         const release = api("repos/agoodkind/codex/releases/latest");
         if (!release.tag_name.startsWith("v" + version + "+ag.")) throw new Error("Check the current fork release");
         updateStatus(version, "published", "Published " + release.tag_name, release.html_url);
