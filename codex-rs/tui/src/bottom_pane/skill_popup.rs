@@ -181,6 +181,16 @@ impl SkillPopup {
         self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
     }
 
+    // [ag] A catalog refresh must not change the target of a pending Enter.
+    pub(super) fn restore_selection(&mut self, path: &str) {
+        let matches = self.filtered_items();
+        self.state.selected_idx = matches
+            .iter()
+            .position(|&index| self.mentions[index].path.as_deref() == Some(path));
+        self.state
+            .ensure_visible(matches.len(), MAX_POPUP_ROWS.min(matches.len()));
+    }
+
     pub(crate) fn selected_mention(&self) -> Option<&MentionItem> {
         let matches = self.filtered_items();
         let idx = self.state.selected_idx?;

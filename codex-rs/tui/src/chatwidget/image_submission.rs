@@ -1,4 +1,4 @@
-//! Prepare remote image attachments off the event loop, retaining the draft until completion.
+//! [ag] Prepare MCP instructions and image attachments off the event loop until submission.
 //! Cancellation restores the draft; worker notifications from a retired submission are ignored.
 //! Preparation is serialized so canceled decodes cannot pile up across retries or thread switches.
 
@@ -14,35 +14,64 @@ static IMAGE_PREPARATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new
 pub(super) struct PendingImageSubmission {
     id: uuid::Uuid,
     pub(super) message: UserMessage,
+    pub(super) has_commands: bool,
     history_record: UserMessageHistoryRecord,
     source: UserMessageSource,
     result: oneshot::Receiver<Result<Vec<UserInput>, String>>,
 }
 
 impl ChatWidget {
-    pub(super) fn prepare_image_submission(
+    pub(super) fn prepare_submission(
         &mut self,
         message: UserMessage,
         history_record: UserMessageHistoryRecord,
         source: UserMessageSource,
+        requests: Result<Vec<codex_app_server_protocol::McpCommandResolveParams>, String>,
     ) {
+        // [ag] Retain one cancellable draft while the server and image decoder work.
         let id = uuid::Uuid::new_v4();
         let images = message.local_images.clone();
         let remote_bytes = message.remote_image_urls.iter().map(String::len).sum();
+        let snapshot = self.snapshot_local_images;
+        let handle = self.mcp_commands.handle.clone();
+
+        let has_commands = !matches!(&requests, Ok(entries) if entries.is_empty());
         let (mut tx, result) = oneshot::channel();
         let events = self.app_event_tx.clone();
         tokio::spawn(async move {
-            let permit = tokio::select! {
+            let prepare = async {
+                let requests = requests?;
+                let mut inputs = if images.is_empty() {
+                    Vec::new()
+                } else if snapshot {
+                    let permit = IMAGE_PREPARATION.lock().await;
+                    tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        prepare_images(images, remote_bytes)
+                    })
+                    .await
+                    .map_err(|error| format!("Failed to prepare images: {error}"))??
+                } else {
+                    images
+                        .into_iter()
+                        .map(|image| UserInput::LocalImage {
+                            path: image.path,
+                            detail: None,
+                        })
+                        .collect()
+                };
+                if !requests.is_empty() {
+                    let handle =
+                        handle.ok_or("MCP commands are unavailable. Reconnect the server.")?;
+                    inputs.extend(mcp_commands::resolve(&handle, requests).await?);
+                }
+                Ok(inputs)
+            };
+            let prepared = tokio::select! {
                 biased;
                 _ = tx.closed() => return,
-                permit = IMAGE_PREPARATION.lock() => permit,
+                result = prepare => result,
             };
-            let prepared = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                prepare_images(images, remote_bytes)
-            })
-            .await
-            .unwrap_or_else(|error| Err(format!("Failed to prepare images: {error}")));
             if tx.send(prepared).is_ok() {
                 events.send(AppEvent::ImagesPrepared(id));
             }
@@ -50,6 +79,7 @@ impl ChatWidget {
         self.pending_image_submission = Some(PendingImageSubmission {
             id,
             message,
+            has_commands,
             history_record,
             source,
             result,

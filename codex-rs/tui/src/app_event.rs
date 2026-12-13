@@ -1399,6 +1399,13 @@ pub(crate) enum AppEvent {
     /// Abandon the post-install plugin app-auth flow.
     PluginInstallAuthAbandon,
 
+    // [ag] Apply discovery only to the editor that requested it.
+    RefreshMcpCommands,
+    McpCommandsLoaded {
+        request_id: Uuid,
+        result: Result<Vec<codex_app_server_protocol::McpCommand>, String>,
+    },
+
     /// Fetch MCP inventory via app-server RPCs and render it into history.
     FetchMcpInventory {
         detail: McpServerStatusDetail,

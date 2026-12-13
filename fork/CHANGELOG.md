@@ -4,6 +4,9 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- The `$` picker lists prompts and skills from connected MCP servers. Codex loads the selected instructions on submission and restores the draft if loading fails.
+- Fork tests cover MCP discovery, picker selection, history recall, argument handling, and skill file verification.
+
 - During a build, **Run** in the startup header opens the list of release runs for pushes to `main`. The header test checks the link at both full and narrow widths.
 - At startup, Codex shows update progress below the running version and links the version to an active integration pull request when one exists.
 - Starting a tool server does not cancel a pending prompt suggestion when a conversation reopens.

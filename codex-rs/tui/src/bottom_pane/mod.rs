@@ -60,6 +60,7 @@ pub(crate) const STATUS_VIEW_ID: &str = "status";
 pub(crate) use bottom_pane_view::BottomPaneView;
 pub(crate) use bottom_pane_view::ViewCompletion;
 pub(crate) use bottom_pane_view::ViewPresentation;
+use codex_app_server_protocol::McpCommand;
 use codex_app_server_protocol::SkillMetadata;
 use codex_features::Features;
 use codex_file_search::FileMatch;
@@ -459,6 +460,16 @@ impl BottomPane {
             context_window_used_tokens: None,
             keymap,
         }
+    }
+
+    // [ag] The dollar picker lists commands from the active thread's MCP servers.
+    pub(crate) fn set_mcp_commands(&mut self, commands: Vec<McpCommand>) {
+        self.composer.set_mcp_commands(commands);
+        self.request_redraw();
+    }
+
+    pub(crate) fn mcp_commands(&self) -> &[McpCommand] {
+        self.composer.mcp_commands()
     }
 
     pub fn set_skills(&mut self, skills: Option<Vec<SkillMetadata>>) {

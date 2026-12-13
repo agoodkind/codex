@@ -2019,6 +2019,15 @@ impl App {
                         .on_plugin_enabled_set(cwd, plugin_id, enabled, result);
                 }
             }
+            // [ag] Use the same app server as the active thread.
+            AppEvent::RefreshMcpCommands => {
+                if app_server.thread_params_mode() != crate::ThreadParamsMode::Cloud {
+                    self.chat_widget.refresh_mcp_commands(app_server.request_handle());
+                }
+            }
+            AppEvent::McpCommandsLoaded { request_id, result } => {
+                self.chat_widget.on_mcp_commands_loaded(request_id, result);
+            }
             AppEvent::FetchMcpInventory { detail, thread_id } => {
                 self.fetch_mcp_inventory(app_server, detail, thread_id);
             }

@@ -285,10 +285,11 @@ async fn review_and_fork_during_mcp_startup_preserve_drafts_when_foreground_work
                 "turn" => handle_turn_started(&mut chat, "turn-1"),
                 "review" => chat.review.is_review_mode = true,
                 "pending" => chat.input_queue.user_turn_pending_start = true,
-                "images" => chat.prepare_image_submission(
+                "images" => chat.prepare_submission(
                     "image prompt".into(),
                     UserMessageHistoryRecord::UserMessageText,
                     UserMessageSource::Prompt,
+                    Ok(Vec::new()),
                 ),
                 "queued" => chat
                     .input_queue
