@@ -116,6 +116,7 @@ mod config_manager_service;
 mod connection_cleanup;
 mod connection_rpc_gate;
 mod daemon_thread_recovery;
+mod daemon_update;
 mod dynamic_tools;
 mod effective_plugin_change;
 mod error_code;
@@ -1130,6 +1131,7 @@ pub async fn run_main_with_transport_options(
             let mut snapshot_finished = !managed_daemon;
             let mut clients_disconnected = false;
             let mut shutdown_state = ShutdownState::default();
+            let mut update: Option<futures::future::BoxFuture<'static, bool>> = None;
             let mut shutdown_signal_future = Box::pin(shutdown_signal());
             let exit_reason = loop {
                 // Sample submissions first: one can publish a running turn before
@@ -1163,6 +1165,23 @@ pub async fn run_main_with_transport_options(
                 }
 
                 tokio::select! {
+                    // [ag] Continue serving approvals and questions while the updater waits.
+                    confirmed = async {
+                        match &mut update {
+                            Some(handshake) => handshake.await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        update = None;
+                        if confirmed {
+                            shutdown_state.on_signal(ShutdownSignal::GracefulOnly, connections.len(), 0, &processor.turn_admission);
+                        } else if !shutdown_state.requested() {
+                            let processor = Arc::clone(&processor);
+                            thread_listener_tasks.spawn(async move {
+                                processor.resume_queued_turns().await;
+                            });
+                        }
+                    }
                     _ = &mut snapshot, if shutdown_state.requested() && active_admissions == 0 && !snapshot_finished => {
                         snapshot_finished = true;
                     }
@@ -1199,7 +1218,22 @@ pub async fn run_main_with_transport_options(
                             continue;
                         }
                         match event {
-                            // [ag] Pause new turns until the updater confirms shutdown.
+                            // [ag] A scheduled fork update pauses submissions before waiting for running turns.
+                            TransportEvent::DaemonUpdate { ready, acknowledged } => {
+                                if update.is_none() && !shutdown_state.requested() {
+                                    let clients = connections.iter().filter_map(|(id, session)| session.initialized().then_some(*id)).collect();
+                                    update = daemon_update::start(
+                                        &processor.turn_admission,
+                                        running_turn_count_rx.clone(),
+                                        Arc::clone(&initialize_notification_sender),
+                                        clients,
+                                        Arc::clone(&processor).wait_for_active_turns(),
+                                        ready,
+                                        acknowledged,
+                                    );
+                                }
+                            }
+                            // [ag] Earlier fork updaters can still request an idle restart.
                             TransportEvent::DaemonShutdownIfIdle { reply, acknowledged } => {
                                 let check = processor.turn_admission.pause_if_idle(
                                     &running_turn_count_rx, processor.idle_for_update(),
@@ -1289,6 +1323,12 @@ pub async fn run_main_with_transport_options(
                                             processor
                                                 .finish_json_initialize(activation, remote_control_status.clone())
                                                 .await;
+                                            // [ag] Clients can join while another turn finishes.
+                                            if update.is_some() {
+                                                initialize_notification_sender
+                                                    .send_server_notification_to_connections(&[connection_id], daemon_update::status(true))
+                                                    .await;
+                                            }
                                         }
                                     }
                                     JSONRPCMessage::Response(response) => {

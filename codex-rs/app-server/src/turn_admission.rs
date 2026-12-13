@@ -10,10 +10,18 @@ use tokio::sync::watch;
 use crate::error_code::invalid_request;
 use crate::error_code::server_draining_error;
 
+// [ag] During an update, clients can still attach and answer a running turn.
+#[derive(Debug, PartialEq)]
+enum Pause {
+    Workspace,
+    Updating,
+    Restarting,
+}
+
 #[derive(Debug, Default)]
 struct AdmissionState {
     closed: bool,
-    paused: bool,
+    pause: Option<Pause>,
     active: usize,
 }
 
@@ -38,19 +46,27 @@ pub(crate) struct TurnPermit(TurnAdmission);
 pub(crate) struct TurnAdmissionPause(TurnAdmission);
 
 impl TurnAdmission {
+    fn try_pause(&self, reason: Pause) -> Option<TurnAdmissionPause> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.closed || state.pause.is_some() {
+            return None;
+        }
+        state.pause = Some(reason);
+        Some(TurnAdmissionPause(self.clone()))
+    }
+
+    pub(crate) fn pause_for_update(&self) -> Option<TurnAdmissionPause> {
+        self.try_pause(Pause::Updating)
+    }
+
     pub(crate) async fn pause(&self) -> Result<TurnAdmissionPause, JSONRPCErrorError> {
         let mut active = self.subscribe_active();
-        {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if state.closed || state.paused {
-                return Err(invalid_request("Runtime changes are already paused"));
-            }
-            state.paused = true;
-        }
-        let pause = TurnAdmissionPause(self.clone());
+        let pause = self
+            .try_pause(Pause::Workspace)
+            .ok_or_else(|| invalid_request("Runtime changes are already paused"))?;
         tokio::time::timeout(
             std::time::Duration::from_secs(/*secs*/ 10),
             active.wait_for(|active| *active == 0),
@@ -78,13 +94,13 @@ impl TurnAdmission {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.closed
-            || state.paused
+            || state.pause.is_some()
             || !matches!(admissions.has_changed(), Ok(false))
             || *running.borrow() != 0
         {
             return None;
         }
-        state.paused = true;
+        state.pause = Some(Pause::Restarting);
         Some(TurnAdmissionPause(self.clone()))
     }
 
@@ -102,14 +118,27 @@ impl TurnAdmission {
     // Admit and close take the same short lock. The permit keeps shutdown from
     // finishing while an earlier request is still preparing or submitting work.
     pub(crate) fn admit(&self) -> Result<TurnPermit, JSONRPCErrorError> {
+        self.admit_request(false)
+    }
+
+    pub(crate) fn admit_during_update(&self) -> Result<TurnPermit, JSONRPCErrorError> {
+        self.admit_request(true)
+    }
+
+    fn admit_request(&self, allow_during_update: bool) -> Result<TurnPermit, JSONRPCErrorError> {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed {
+        if state.closed || state.pause == Some(Pause::Restarting) {
             return Err(server_draining_error());
         }
-        if state.paused {
+        if state.pause == Some(Pause::Updating) && !allow_during_update {
+            let mut error = invalid_request("Update in progress please wait");
+            error.data = Some(serde_json::json!({ "reason": "serverUpdating" }));
+            return Err(error);
+        }
+        if state.pause == Some(Pause::Workspace) {
             return Err(invalid_request(
                 "Workspace change in progress; retry when it completes",
             ));
@@ -120,6 +149,22 @@ impl TurnAdmission {
     }
 }
 
+impl TurnAdmissionPause {
+    // [ag] Exclude late attachments before confirming the restart with the updater.
+    pub(crate) fn reserve_restart(&self) -> bool {
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.active != 0 {
+            return false;
+        }
+        state.pause = Some(Pause::Restarting);
+        true
+    }
+}
+
 impl Drop for TurnAdmissionPause {
     fn drop(&mut self) {
         let mut state = self
@@ -127,7 +172,7 @@ impl Drop for TurnAdmissionPause {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.paused = false;
+        state.pause = None;
         if !state.closed {
             self.0.resumed_tx.send_replace(());
         }

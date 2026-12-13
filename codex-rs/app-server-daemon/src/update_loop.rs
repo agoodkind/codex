@@ -368,16 +368,42 @@ async fn update_once(
         // latest-channel marker. Retry after the interval instead of exiting.
         return Ok((UpdateLoopControl::Continue, None));
     }
-    let (package_root, _, previous_release) = selected_release(daemon)?;
+    let (package_root, previous, previous_release) = selected_release(daemon)?;
     // [ag] Install fork releases on Apple Silicon.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if crate::APPLE_SILICON {
         let version = previous_release
             .strip_suffix("-aarch64-apple-darwin")
             .context("Expected an Apple Silicon daemon package")?;
-        tokio::select! {
-            result = fork::install(daemon, &package_root, version, trigger) => result?,
+        // [ag] Only an explicit update can switch an official installation to the fork.
+        if trigger == UpdateTrigger::Scheduled
+            && crate::managed_install::release_version(version)
+                .is_some_and(|(_, revision)| revision == 0)
+        {
+            return Ok((UpdateLoopControl::Stop, None));
+        }
+        let staged = tokio::select! {
+            result = fork::download(&package_root, version) => result?,
             _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+        };
+        if let Some((stage, name)) = staged {
+            if trigger == UpdateTrigger::Scheduled {
+                return fork::scheduled(
+                    daemon,
+                    &package_root,
+                    &previous,
+                    stage.path(),
+                    &name,
+                    terminate,
+                )
+                .await;
+            }
+            tokio::select! {
+                result = fork::install(daemon, &package_root, &previous, stage.path(), &name) => result?,
+                _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+            }
+        } else if trigger == UpdateTrigger::Scheduled {
+            return Ok((UpdateLoopControl::Continue, None));
         }
         return restart_selected(
             daemon,
@@ -388,6 +414,8 @@ async fn update_once(
         )
         .await;
     }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = previous;
     let codex_home = package_root
         .parent()
         .and_then(Path::parent)
@@ -494,13 +522,7 @@ async fn restart_selected(
             "trigger": if trigger == UpdateTrigger::Scheduled { "scheduled" } else { "manual" },
         }),
     );
-    // [ag] Restart the daemon only when idle after a scheduled fork update.
-    let target;
     let restart_mode = match trigger {
-        UpdateTrigger::Scheduled if crate::APPLE_SILICON => {
-            target = executable_identity(&managed_codex_bin).await?;
-            RestartMode::WhenIdle(&target)
-        }
         UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => {
             RestartMode::IfBinaryOrVersionChanged
         }
@@ -517,29 +539,13 @@ async fn restart_selected(
         if terminate.recv().now_or_never().flatten().is_some() {
             return Ok((UpdateLoopControl::Stop, None));
         }
-        // [ag] Recheck update permissions before retrying an idle restart.
         match daemon
             .try_restart_if_running(restart_mode, &managed_codex_bin, package_root)
             .await?
         {
             RestartIfRunningOutcome::Busy => {
-                let wait_for_idle = matches!(restart_mode, RestartMode::WhenIdle(_));
-                let delay = if wait_for_idle {
-                    Duration::from_secs(5)
-                } else {
-                    RESTART_RETRY_INTERVAL
-                };
-                if sleep_or_terminate(delay, terminate).await {
+                if sleep_or_terminate(RESTART_RETRY_INTERVAL, terminate).await {
                     return Ok((UpdateLoopControl::Stop, None));
-                }
-                if wait_for_idle {
-                    crate::update_policy::ensure_allowed(daemon).await?;
-                    if !UpdaterSettings::load(&daemon.settings_file)
-                        .await?
-                        .auto_update_enabled
-                    {
-                        return Ok((UpdateLoopControl::Stop, None));
-                    }
                 }
             }
             RestartIfRunningOutcome::Restarted => {

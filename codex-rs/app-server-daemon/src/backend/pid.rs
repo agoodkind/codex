@@ -90,6 +90,42 @@ enum PidCommandKind {
     UpdateLoop { restore_release: Option<String> },
 }
 
+// [ag] A scheduled update must still own the same server when it confirms the restart.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) struct UpdatePermit<'a> {
+    backend: &'a PidBackend,
+    record: PidRecord,
+    request: crate::client::UpdateRequest,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl UpdatePermit<'_> {
+    pub(crate) async fn confirm(self) -> Result<()> {
+        let Self {
+            backend,
+            record,
+            request,
+        } = self;
+        anyhow::ensure!(
+            backend.wait_for_pid_start().await?.as_ref() == Some(&record)
+                && backend.record_is_active(&record).await?,
+            "The managed daemon changed during the update"
+        );
+        request.confirm().await?;
+        // Once the daemon commits to shutdown, it must finish saving threads
+        // before the updater can start its replacement.
+        while backend.record_is_active(&record).await? {
+            if let Ok(pid) = libc::pid_t::try_from(record.pid)
+                && pid > 0
+            {
+                unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+            }
+            sleep(STOP_POLL_INTERVAL).await;
+        }
+        Ok(())
+    }
+}
+
 impl PidBackend {
     pub(crate) async fn running_executable_identity(&self) -> Result<Option<ExecutableIdentity>> {
         match self.read_pid_file_state().await? {
@@ -169,36 +205,23 @@ impl PidBackend {
         self.stop_with_grace(DEFAULT_SHUTDOWN_GRACE_SECONDS).await
     }
 
-    // [ag] Wait for an idle daemon to exit without forcing a shutdown.
-    pub(crate) async fn stop_when_idle(&self, socket_path: &Path) -> Result<bool> {
-        let Some(record) = self.wait_for_pid_start().await? else {
-            return Ok(true);
-        };
-        if !self.record_is_active(&record).await? {
-            return Ok(true);
-        }
-        if !crate::client::request_idle_shutdown(socket_path, record.pid).await? {
-            return Ok(false);
-        }
-        // An automatic update must never escalate a slow shutdown to a forced exit.
-        let deadline = tokio::time::Instant::now()
-            + Duration::from_secs(u64::from(DEFAULT_SHUTDOWN_GRACE_SECONDS));
-        while self.record_is_active(&record).await? {
-            if tokio::time::Instant::now() >= deadline {
-                bail!(
-                    "Daemon {} did not exit after accepting an idle restart",
-                    record.pid
-                );
-            }
-            #[cfg(unix)]
-            if let Ok(pid) = libc::pid_t::try_from(record.pid)
-                && pid > 0
-            {
-                unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
-            }
-            sleep(STOP_POLL_INTERVAL).await;
-        }
-        Ok(true)
+    // [ag] Wait without the lifecycle lock while clients finish active turns.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) async fn wait_for_update(&self, socket_path: &Path) -> Result<UpdatePermit<'_>> {
+        let record = self
+            .wait_for_pid_start()
+            .await?
+            .context("The daemon exited before the update")?;
+        anyhow::ensure!(
+            self.record_is_active(&record).await?,
+            "The daemon exited before the update"
+        );
+        let request = crate::client::wait_for_update(socket_path, record.pid).await?;
+        Ok(UpdatePermit {
+            backend: self,
+            record,
+            request,
+        })
     }
 
     pub(crate) async fn stop_with_grace(&self, grace_seconds: u32) -> Result<()> {

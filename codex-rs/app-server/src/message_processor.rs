@@ -855,6 +855,17 @@ impl MessageProcessor {
             && !self.outgoing.has_pending_requests().await
     }
 
+    // [ag] A thread can start a turn before its listener updates the running count.
+    pub(crate) async fn wait_for_active_turns(self: Arc<Self>) {
+        while self.thread_queue_processor.has_active_turns().await {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    pub(crate) async fn resume_queued_turns(&self) {
+        self.thread_queue_processor.resume_queued_turns().await;
+    }
+
     pub(crate) async fn daemon_recovery_snapshot(
         &self,
     ) -> codex_app_server_transport::daemon_recovery::RecoverySnapshot {
@@ -1077,9 +1088,11 @@ impl MessageProcessor {
         );
 
         let (turn_admission, recheck_turn_admission) = match &codex_request {
+            // [ag] Clients can attach and answer questions during an update.
             ClientRequest::ThreadStart { .. }
-            | ClientRequest::ThreadFork { .. }
-            | ClientRequest::ThreadResume { .. }
+            | ClientRequest::ThreadResume { .. } => (Some(self.turn_admission.admit_during_update()?), false),
+            ClientRequest::TurnSteer { .. } => (Some(self.turn_admission.admit_during_update()?), true),
+            ClientRequest::ThreadFork { .. }
             | ClientRequest::ThreadRevert { .. }
             | ClientRequest::ThreadSettingsUpdate { .. }
             | ClientRequest::ThreadEnvironmentAttach { .. }
@@ -1089,7 +1102,6 @@ impl MessageProcessor {
             ClientRequest::ThreadSample { .. }
             | ClientRequest::ThreadGuardianReview { .. }
             | ClientRequest::TurnStart { .. }
-            | ClientRequest::TurnSteer { .. }
             | ClientRequest::ReviewStart { .. }
             | ClientRequest::ThreadCompactStart { .. }
             | ClientRequest::ThreadShellCommand { .. }
@@ -1147,9 +1159,16 @@ impl MessageProcessor {
                 let _turn_admission = turn_admission;
                 // Runtime changes already admitted before drain finish normally. Turn work
                 // still waiting in serialization must observe the newly closed gate.
-                if recheck_turn_admission && let Err(error) = processor.turn_admission.admit() {
-                    processor.outgoing.send_error(error_request_id, error).await;
-                    return;
+                if recheck_turn_admission {
+                    let permit = if matches!(codex_request, ClientRequest::TurnSteer { .. }) {
+                        processor.turn_admission.admit_during_update()
+                    } else {
+                        processor.turn_admission.admit()
+                    };
+                    if let Err(error) = permit {
+                        processor.outgoing.send_error(error_request_id, error).await;
+                        return;
+                    }
                 }
                 let processor_for_request = Arc::clone(&processor);
                 let originator = AuthStorageOriginator::from_client_name(

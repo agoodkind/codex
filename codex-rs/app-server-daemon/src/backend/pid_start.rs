@@ -116,20 +116,29 @@ impl PidBackend {
         // Older or pinned managed binaries may predate this optional startup flag.
         let managed_app_server =
             matches!(self.command_kind, super::PidCommandKind::AppServer { .. });
+        // [ag] Fork releases require managed mode for update notices and thread recovery.
+        // A slow help command must not disable either feature.
+        #[cfg(target_os = "macos")]
+        let fork_server = managed_app_server
+            && crate::fork_release::executable_version(&codex_bin)
+                .is_ok_and(|version| version.contains("+ag."));
+        #[cfg(not(target_os = "macos"))]
+        let fork_server = false;
         if managed_app_server
-            && matches!(
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(5),
-                    Command::new(&codex_bin)
-                        .args(["app-server", "--managed-daemon", "--help"])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .kill_on_drop(true)
-                        .status(),
-                ).await,
-                Ok(Ok(status)) if status.success()
-            )
+            && (fork_server
+                || matches!(
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        Command::new(&codex_bin)
+                            .args(["app-server", "--managed-daemon", "--help"])
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .kill_on_drop(true)
+                            .status(),
+                    ).await,
+                    Ok(Ok(status)) if status.success()
+                ))
         {
             command.arg("--managed-daemon");
         } else if managed_app_server {

@@ -1,20 +1,26 @@
 // [ag] Recheck the selected daemon and update policy before switching releases.
 //! Install verified fork releases in the daemon's own package directory.
 
-use super::UpdateTrigger;
+use super::UpdateLoopControl;
 use super::selected_release;
 use crate::Daemon;
+use crate::RestartIfRunningOutcome;
 use crate::fork_release;
 use crate::fork_release::Manifest;
 use crate::fork_release::RELEASES;
+use crate::managed_install::executable_identity;
 use crate::managed_install::release_version;
 use crate::settings::UpdaterSettings;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
+use codex_app_server_transport::daemon_recovery;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::path::PathBuf;
+use std::time::Duration;
+use tokio::signal::unix::Signal;
 
 const TARGET: &str = "aarch64-apple-darwin";
 
@@ -55,63 +61,333 @@ fn stage(root: &Path, installed: &str) -> Result<Option<(tempfile::TempDir, Stri
     Ok(Some((stage, format!("{version}-{TARGET}"))))
 }
 
+pub(super) async fn download(
+    root: &Path,
+    installed: &str,
+) -> Result<Option<(tempfile::TempDir, String)>> {
+    let directory = root.to_owned();
+    let version = installed.to_owned();
+    tokio::task::spawn_blocking(move || stage(&directory, &version)).await?
+}
+
+fn check_selection(daemon: &Daemon, root: &Path, previous: &Path) -> Result<()> {
+    let (current_root, current, _) = selected_release(daemon)?;
+    ensure!(
+        current_root == root && current == previous && daemon.is_stable_standalone_release()?,
+        "The daemon package changed during the update"
+    );
+    Ok(())
+}
+
 pub(super) async fn install(
     daemon: &Daemon,
     root: &Path,
-    installed: &str,
-    trigger: UpdateTrigger<'_>,
-) -> Result<()> {
-    let directory = root.to_owned();
-    let version = installed.to_owned();
-    let result = tokio::task::spawn_blocking(move || stage(&directory, &version)).await??;
-    let Some((stage, name)) = result else {
-        return Ok(());
-    };
-    select(daemon, root, installed, trigger, stage.path(), &name).await
-}
-
-async fn select(
-    daemon: &Daemon,
-    root: &Path,
-    installed: &str,
-    trigger: UpdateTrigger<'_>,
+    previous: &Path,
     stage: &Path,
     name: &str,
 ) -> Result<()> {
     let _lock = crate::install_lock::acquire_install_lock(root).await?;
-    let (current_root, previous, selected) = selected_release(daemon)?;
-    ensure!(
-        current_root == root
-            && selected == format!("{installed}-{TARGET}")
-            && daemon.is_stable_standalone_release()?,
-        "The daemon package changed during download"
-    );
+    check_selection(daemon, root, previous)?;
     crate::update_policy::ensure_allowed(daemon).await?;
-    ensure!(
-        trigger != UpdateTrigger::Scheduled
-            || UpdaterSettings::load(&daemon.settings_file)
-                .await?
-                .auto_update_enabled,
-        "Automatic daemon updates were disabled during download"
-    );
+    publish(root, previous, stage, name)
+}
+
+fn publish(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> {
     let release = root.join("releases").join(name);
+    symlink(previous, stage.join("previous"))?;
     symlink(&release, stage.join("current"))?;
     fs::write(stage.join("auto-update-version"), name)?;
     fs::rename(stage.join("payload"), &release)?;
-    fs::rename(stage.join("current"), root.join("current"))?;
-    fs::rename(
+    // [ag] A failed publication must leave the old selection usable and
+    // the release name available for the next scheduled attempt.
+    if let Err(error) = fs::rename(stage.join("current"), root.join("current")) {
+        fs::rename(&release, stage.join("payload"))?;
+        return Err(error).context("Cannot select the new daemon release");
+    }
+    if let Err(error) = fs::rename(
         stage.join("auto-update-version"),
         root.join("auto-update-version"),
-    )?;
-    if let Err(error) = crate::release_pruning::record_selection(root, Some(&previous)) {
+    ) {
+        fs::rename(stage.join("previous"), root.join("current"))?;
+        fs::rename(&release, stage.join("payload"))?;
+        return Err(error).context("Cannot publish the automatic daemon update marker");
+    }
+    if let Err(error) = crate::release_pruning::record_selection(root, Some(previous)) {
         tracing::warn!(%error, "Cannot record the previous daemon release for cleanup");
     }
     Ok(())
 }
 
+// [ag] Let new clients connect while the server finishes active turns. Dropping
+// the unconfirmed permit releases the pause if the update loses permission.
+pub(super) async fn scheduled(
+    daemon: &Daemon,
+    root: &Path,
+    previous: &Path,
+    stage: &Path,
+    name: &str,
+    terminate: &mut Signal,
+) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
+    check_selection(daemon, root, previous)?;
+    let settings = daemon.load_settings().await?;
+    if !settings.auto_update_enabled {
+        return Ok((UpdateLoopControl::Stop, None));
+    }
+    crate::update_policy::ensure_allowed(daemon).await?;
+    let backend = crate::backend::pid_backend(daemon.backend_paths(&settings));
+    let previous_bin = previous.join("bin/codex");
+    let candidate = stage.join("payload/bin/codex");
+    let identity = executable_identity(&previous_bin).await?;
+    let target = executable_identity(&candidate).await?;
+    let release = root.join("releases").join(name);
+    ensure!(
+        !release.try_exists()?,
+        "The target daemon release already exists"
+    );
+
+    let permit = if backend.is_starting_or_running().await? {
+        ensure!(
+            backend.running_executable_identity().await?.as_ref() == Some(&identity),
+            "The running daemon differs from the selected release"
+        );
+        let wait = backend.wait_for_update(&daemon.socket_path);
+        tokio::pin!(wait);
+        loop {
+            tokio::select! {
+                biased;
+                _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+                prepared = &mut wait => break Some(prepared?),
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {
+                    check_selection(daemon, root, previous)?;
+                    crate::update_policy::ensure_allowed(daemon).await?;
+                    if !UpdaterSettings::load(&daemon.settings_file).await?.auto_update_enabled {
+                        return Ok((UpdateLoopControl::Stop, None));
+                    }
+                }
+            }
+        }
+    } else {
+        None
+    };
+
+    // [ag] The server allows ten seconds to confirm once work finishes.
+    // Reserve time for the final PID check and the confirmation message.
+    let preflight = async {
+        let operation = daemon.acquire_operation_lock().await?;
+        let install = crate::install_lock::acquire_install_lock(root).await?;
+        check_selection(daemon, root, previous)?;
+        let settings = daemon.load_settings().await?;
+        ensure!(
+            settings.auto_update_enabled,
+            "Automatic daemon updates are disabled"
+        );
+        crate::update_policy::ensure_allowed(daemon).await?;
+        ensure!(
+            executable_identity(&previous_bin).await? == identity
+                && executable_identity(&candidate).await? == target
+                && !release.try_exists()?,
+            "The daemon executables changed during the update"
+        );
+        if permit.is_none() {
+            ensure!(
+                !backend.is_starting_or_running().await?
+                    && crate::client::probe(&daemon.socket_path).await.is_err(),
+                "A server started while preparing the daemon update"
+            );
+        }
+        anyhow::Ok((operation, install, settings))
+    };
+    let (_operation, _install, settings) = tokio::select! {
+        biased;
+        _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+        result = tokio::time::timeout(Duration::from_secs(8), preflight) => {
+            result.context("The daemon update could not lock and verify the release in time. Retry after other daemon operations finish.")??
+        }
+    };
+
+    let outcome = if let Some(permit) = permit {
+        let recovery = daemon.recovery_file()?;
+        permit.confirm().await?;
+        replace(
+            root,
+            previous,
+            stage,
+            name,
+            &recovery,
+            |bin| {
+                let settings = &settings;
+                async move { daemon.launch_replacement(settings, &bin).await }
+            },
+            async {
+                if backend.is_starting_or_running().await? {
+                    let mut expected = target.clone();
+                    expected.path_digest = Some(crate::managed_install::path_digest(
+                        &release.join("bin/codex").canonicalize()?,
+                    ));
+                    ensure!(
+                        backend.running_executable_identity().await? == Some(expected),
+                        "A different daemon now owns the server socket"
+                    );
+                    backend.stop().await?;
+                }
+                Ok(())
+            },
+        )
+        .await?;
+        RestartIfRunningOutcome::Restarted
+    } else {
+        publish(root, previous, stage, name)?;
+        RestartIfRunningOutcome::NotRunning
+    };
+    crate::diagnostics::event(
+        "package_selected",
+        serde_json::json!({
+            "release": name, "trigger": "scheduled",
+        }),
+    );
+    if let Err(error) = crate::release_pruning::prune(daemon, root, &settings).await {
+        tracing::debug!(%error, "skipped daemon release pruning");
+    }
+    Ok((UpdateLoopControl::Continue, Some(outcome)))
+}
+
+// [ag] The new daemon consumes its recovery snapshot before reporting readiness.
+// Save a copy for the previous release until the replacement answers the probe.
+async fn replace<Launch>(
+    root: &Path,
+    previous: &Path,
+    stage: &Path,
+    name: &str,
+    recovery: &Path,
+    launch: impl Fn(PathBuf) -> Launch,
+    stop_failed: impl Future<Output = Result<()>> + Send,
+) -> Result<()>
+where
+    Launch: Future<Output = Result<()>> + Send,
+{
+    let release = root.join("releases").join(name);
+    let mut snapshot = None;
+    let update = async {
+        let saved = daemon_recovery::read_snapshot(recovery)?;
+        fs::copy(
+            root.join("auto-update-version"),
+            stage.join("previous-version"),
+        )?;
+        publish(root, previous, stage, name)?;
+        snapshot = Some(saved);
+        launch(release.join("bin/codex")).await
+    }
+    .await;
+    let Err(error) = update else {
+        return Ok(());
+    };
+    let started = std::time::Instant::now();
+    let rollback = async {
+        if let Some(snapshot) = snapshot {
+            stop_failed.await?;
+            fs::rename(stage.join("previous"), root.join("current"))?;
+            fs::rename(
+                stage.join("previous-version"),
+                root.join("auto-update-version"),
+            )?;
+            if let Err(error) = fs::rename(&release, stage.join("payload")) {
+                tracing::warn!(%error, "Cannot retire the failed daemon release");
+            }
+            if let Err(error) = crate::release_pruning::record_selection(root, None) {
+                tracing::warn!(%error, "Cannot record the restored daemon release");
+            }
+            daemon_recovery::write_snapshot(recovery, &snapshot)?;
+        }
+        launch(previous.join("bin/codex")).await
+    }
+    .await;
+    crate::diagnostics::result("daemon_rollback", started, rollback)
+        .with_context(|| format!("Daemon rollback failed after update error: {error:#}"))?;
+    Err(error).context("Daemon update failed. Restored the previous release")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ag_reverts_daemon_selection_if_marker_publication_fails() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let root = home.path();
+        let previous = root.join("releases/old");
+        let stage = root.join("stage");
+        fs::create_dir_all(&previous)?;
+        fs::create_dir_all(stage.join("payload"))?;
+        symlink(&previous, root.join("current"))?;
+        fs::create_dir(root.join("auto-update-version"))?;
+
+        assert!(publish(root, &previous, &stage, "new").is_err());
+        assert_eq!(fs::read_link(root.join("current"))?, previous);
+        assert!(!root.join("releases/new").exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ag_restores_previous_daemon_and_threads_after_failed_update() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let root = home.path();
+        let previous = root.join("releases/old");
+        let stage = root.join("stage");
+        let recovery = root.join("loaded-threads.json");
+        fs::create_dir_all(previous.join("bin"))?;
+        fs::create_dir_all(stage.join("payload/bin"))?;
+        fs::write(previous.join("bin/codex"), "old")?;
+        fs::write(stage.join("payload/bin/codex"), "new")?;
+        symlink(&previous, root.join("current"))?;
+        fs::write(root.join("auto-update-version"), "old")?;
+        let threads = ["active".to_string()].into_iter().collect();
+        daemon_recovery::write_candidates(&recovery, &threads)?;
+
+        use std::sync::atomic::AtomicBool;
+        use std::sync::atomic::Ordering;
+
+        let stopped = AtomicBool::new(false);
+        let restored = std::cell::Cell::new(false);
+        let launch = |bin: PathBuf| -> Result<()> {
+            assert_eq!(
+                fs::read_to_string(&bin)?,
+                fs::read_to_string(root.join("auto-update-version"))?
+            );
+            assert_eq!(
+                root.join("current/bin/codex").canonicalize()?,
+                bin.canonicalize()?
+            );
+            if bin.starts_with(&previous) {
+                assert!(stopped.load(Ordering::Relaxed));
+                assert_eq!(daemon_recovery::read_candidates(&recovery)?, threads);
+                restored.set(true);
+                return Ok(());
+            }
+            fs::remove_file(&recovery)?;
+            anyhow::bail!("The replacement failed its readiness check")
+        };
+        let failure = replace(
+            root,
+            &previous,
+            &stage,
+            "new",
+            &recovery,
+            |bin| std::future::ready(launch(bin)),
+            async {
+                stopped.store(true, Ordering::Relaxed);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            failure.root_cause().to_string(),
+            "The replacement failed its readiness check"
+        );
+        assert!(restored.get());
+        assert!(!root.join("releases/new").exists());
+        Ok(())
+    }
 
     #[test]
     fn ag_selects_fork_revisions_numerically_and_checks_the_tag() {

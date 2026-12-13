@@ -74,8 +74,51 @@ async fn connect_at(socket_path: &Path, url: &str) -> Result<WebSocketStream<Uni
     Ok(websocket)
 }
 
-// [ag] Confirm the daemon PID before approving an idle restart.
-pub(crate) async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Result<bool> {
+// [ag] Dropping the connection before confirmation cancels the update pause.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) struct UpdateRequest(WebSocketStream<UnixStream>);
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl UpdateRequest {
+    pub(crate) async fn confirm(mut self) -> Result<()> {
+        self.0.send(Message::Text("restart".into())).await?;
+        match self
+            .0
+            .next()
+            .await
+            .context("The daemon closed the update connection before confirming shutdown")??
+        {
+            Message::Text(reply) if reply == "restarting" => Ok(()),
+            _ => anyhow::bail!("The daemon did not confirm shutdown"),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) async fn wait_for_update(socket_path: &Path, pid: u32) -> Result<UpdateRequest> {
+    let mut socket = timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
+        let mut socket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
+        socket
+            .send(Message::Text(format!("update:{pid}").into()))
+            .await?;
+        Ok::<_, anyhow::Error>(socket)
+    })
+    .await
+    .context("Timed out requesting a scheduled daemon update")??;
+    // Active turns and approvals can outlast a normal control request.
+    match socket
+        .next()
+        .await
+        .context("The daemon canceled the update")??
+    {
+        Message::Text(reply) if reply.as_str() == pid.to_string() => Ok(UpdateRequest(socket)),
+        _ => anyhow::bail!("The daemon did not confirm PID {pid} for the update"),
+    }
+}
+
+// [ag] Exercise the idle request that older updaters still send.
+#[cfg(all(test, unix))]
+async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Result<bool> {
     timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
         let mut websocket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
         websocket
@@ -213,13 +256,16 @@ mod tests {
 
     use super::parse_version_from_user_agent;
 
-    // [ag] Check that both the server and updater agree to restart.
-    #[tokio::test]
-    async fn ag_idle_restart_requires_server_and_updater_agreement() {
+    async fn control_socket(
+        home: &std::path::Path,
+    ) -> (
+        std::path::PathBuf,
+        tokio::sync::mpsc::Receiver<codex_app_server_transport::TransportEvent>,
+        tokio::task::JoinHandle<()>,
+    ) {
         use codex_app_server_transport as transport;
-        let home = tempfile::tempdir().unwrap();
-        let socket = transport::app_server_control_socket_path(home.path()).unwrap();
-        let (tx, mut events) = tokio::sync::mpsc::channel(1);
+        let socket = transport::app_server_control_socket_path(home).unwrap();
+        let (tx, events) = tokio::sync::mpsc::channel(1);
         let acceptor = transport::start_control_socket_acceptor(
             socket.clone(),
             tx,
@@ -229,6 +275,15 @@ mod tests {
         )
         .await
         .unwrap();
+        (socket.as_path().to_owned(), events, acceptor)
+    }
+
+    // [ag] Check that both the server and updater agree to restart.
+    #[tokio::test]
+    async fn ag_idle_restart_requires_server_and_updater_agreement() {
+        use codex_app_server_transport as transport;
+        let home = tempfile::tempdir().unwrap();
+        let (socket, mut events, acceptor) = control_socket(home.path()).await;
         for idle in [false, true] {
             let answer = async {
                 let Some(transport::TransportEvent::DaemonShutdownIfIdle {
@@ -247,6 +302,68 @@ mod tests {
             );
             assert_eq!((result.unwrap(), confirmed), (idle, idle));
         }
+        acceptor.abort();
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[tokio::test]
+    async fn ag_update_requires_confirmation_after_active_turns_finish() {
+        use codex_app_server_transport::TransportEvent;
+        let home = tempfile::tempdir().unwrap();
+        let (socket, mut events, acceptor) = control_socket(home.path()).await;
+        let pid = std::process::id();
+        let canceled = async {
+            let Some(TransportEvent::DaemonUpdate {
+                ready,
+                acknowledged,
+            }) = events.recv().await
+            else {
+                panic!("Expected a scheduled update");
+            };
+            drop(acknowledged);
+            ready.send(()).unwrap();
+        };
+        let confirm_canceled = async {
+            let request = super::wait_for_update(socket.as_path(), pid).await.unwrap();
+            assert!(request.confirm().await.is_err());
+        };
+        tokio::join!(canceled, confirm_canceled);
+        for confirm in [false, true] {
+            let server = async {
+                let Some(TransportEvent::DaemonUpdate {
+                    ready,
+                    acknowledged,
+                }) = events.recv().await
+                else {
+                    panic!("Expected a scheduled update");
+                };
+                ready.send(()).unwrap();
+                acknowledged.await.is_ok()
+            };
+            let updater = async {
+                let request = super::wait_for_update(socket.as_path(), pid).await.unwrap();
+                if confirm {
+                    request.confirm().await.unwrap();
+                }
+            };
+            let (confirmed, ()) = tokio::join!(server, updater);
+            assert_eq!(confirmed, confirm);
+        }
+        let mut waiting = Box::pin(super::wait_for_update(socket.as_path(), pid));
+        let event = tokio::select! {
+            _ = &mut waiting => panic!("The server still has active turns"),
+            event = events.recv() => event,
+        };
+        let Some(TransportEvent::DaemonUpdate {
+            ready,
+            acknowledged,
+        }) = event
+        else {
+            panic!("Expected a scheduled update");
+        };
+        drop(waiting);
+        assert!(acknowledged.await.is_err());
+        assert!(ready.send(()).is_err());
         acceptor.abort();
     }
 
