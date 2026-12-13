@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "properties": {
+    "arguments": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "name": {
+      "type": "string"
+    },
+    "server": {
+      "type": "string"
+    },
+    "skillUri": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "arguments",
+    "name",
+    "server",
+    "threadId"
+  ],
+  "title": "McpCommandResolveParams",
+  "type": "object"
+}

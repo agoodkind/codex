@@ -510,7 +510,12 @@ impl ChatWidget {
         if let Some(pending) = &self.pending_image_submission {
             preview.queued_messages.insert(
                 /*index*/ 0,
-                format!("Preparing images: {}", pending.message.text),
+                // [ag] Show the pending command while the server prepares its reply.
+                if pending.has_commands {
+                    format!("Loading MCP instructions: {}", pending.message.text)
+                } else {
+                    format!("Preparing images: {}", pending.message.text)
+                },
             );
         }
         self.bottom_pane.set_pending_input_preview(

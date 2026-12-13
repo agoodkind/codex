@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "McpCommand": {
+      "properties": {
+        "arguments": {
+          "items": {
+            "$ref": "#/definitions/McpCommandArgument"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "skillUri": {
+          "description": "Skills use the original resource URI. Prompts use their server and name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "arguments",
+        "name",
+        "server"
+      ],
+      "type": "object"
+    },
+    "McpCommandArgument": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "required"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "commands": {
+      "items": {
+        "$ref": "#/definitions/McpCommand"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "commands"
+  ],
+  "title": "McpCommandListResponse",
+  "type": "object"
+}

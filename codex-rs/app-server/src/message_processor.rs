@@ -1985,6 +1985,17 @@ impl MessageProcessor {
                     .mcp_server_status_list(&request_id, params)
                     .await
             }
+            // [ag] Resolve only the command the client selects.
+            ClientRequest::McpCommandList { params, .. } => {
+                self.mcp_processor
+                    .mcp_command_list(&request_id, params)
+                    .await
+            }
+            ClientRequest::McpCommandResolve { params, .. } => {
+                self.mcp_processor
+                    .mcp_command_resolve(&request_id, params)
+                    .await
+            }
             ClientRequest::McpResourceRead { params, .. } => {
                 self.mcp_processor
                     .mcp_resource_read(&request_id, params)

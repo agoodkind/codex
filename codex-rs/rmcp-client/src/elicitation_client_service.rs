@@ -35,6 +35,14 @@ use crate::rmcp_client::ElicitationPauseState;
 use crate::rmcp_client::ElicitationResponse;
 use crate::rmcp_client::SendElicitation;
 
+// [ag] Notify the picker without publishing a server name or content across chats.
+static COMMAND_CHANGES: std::sync::LazyLock<tokio::sync::watch::Sender<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(()));
+
+pub fn subscribe_command_changes() -> tokio::sync::watch::Receiver<()> {
+    COMMAND_CHANGES.subscribe()
+}
+
 const MCP_PROGRESS_TOKEN_META_KEY: &str = "progressToken";
 const MCP_ELICITATION_CREATE_METHOD: &str = "elicitation/create";
 const OPENAI_FORM_METHOD: &str = "openai/form";
@@ -320,6 +328,16 @@ impl Service<RoleClient> for ElicitationClientService {
         notification: ServerNotification,
         context: NotificationContext<RoleClient>,
     ) -> Result<(), rmcp::ErrorData> {
+        // [ag] The host refreshes each chat from its own connections.
+        if matches!(
+            &notification,
+            ServerNotification::PromptListChangedNotification(_)
+                | ServerNotification::ResourceListChangedNotification(_)
+        ) || matches!(&notification, ServerNotification::CustomNotification(change)
+                if change.method == "notifications/skills/list_changed")
+        {
+            COMMAND_CHANGES.send_replace(());
+        }
         if let ServerNotification::CancelledNotification(cancelled) = &notification
             && let Some(request_id) = cancelled.params.request_id.as_ref()
         {

@@ -87,7 +87,11 @@ impl DraftState {
             let token = format!("{}{}", binding.sigil, binding.mention);
             let task_mention = crate::task_mentions::valid_thread_path(&binding.path).is_some();
             let mut range = None;
-            if task_mention || crate::mention_codec::is_cloud_plugin_mention_path(&binding.path) {
+            // [ag] Match the exact MCP span when the draft also includes a literal example.
+            if task_mention
+                || crate::mention_codec::is_cloud_plugin_mention_path(&binding.path)
+                || crate::mention_codec::is_mcp_command_path(&binding.path)
+            {
                 let mut matching = self
                     .textarea
                     .text_element_snapshots()

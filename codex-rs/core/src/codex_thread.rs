@@ -1808,6 +1808,12 @@ impl CodexThread {
         self.session.inspect_selected_capability_roots()
     }
 
+    // [ag] Apply pending MCP configuration changes before discovery and invocation.
+    pub async fn mcp_command_client(&self) -> codex_mcp::McpResourceClient {
+        self.session.refresh_mcp_if_dirty().await;
+        codex_mcp::McpResourceClient::new(Arc::clone(&self.session.services.mcp_runtime))
+    }
+
     pub async fn read_mcp_resource(
         &self,
         server: &str,

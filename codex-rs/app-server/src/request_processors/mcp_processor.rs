@@ -2,6 +2,10 @@ use super::account_processor::EnterpriseLoginCompletion;
 use super::account_processor::EnterpriseLoginTarget;
 use super::thread_input::ensure_direct_input_allowed;
 use super::*;
+use codex_app_server_protocol::McpCommandListParams;
+use codex_app_server_protocol::McpCommandListResponse;
+use codex_app_server_protocol::McpCommandResolveParams;
+use codex_app_server_protocol::McpCommandResolveResponse;
 use codex_config::types::McpServerAuth;
 use codex_core::McpRefreshReason;
 use codex_extension_api::McpServerContributionContext;
@@ -78,6 +82,63 @@ impl McpRequestProcessor {
         self.list_mcp_server_status(request_id, params)
             .await
             .map(|()| None)
+    }
+
+    // [ag] Run discovery and invocation outside the dispatcher, like resource reads.
+    pub(crate) async fn mcp_command_list(
+        &self,
+        request_id: &ConnectionRequestId,
+        params: McpCommandListParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
+        let outgoing = Arc::clone(&self.outgoing);
+        let request = request_id.clone();
+        self.spawn_mcp_request(request_id, async move {
+            let result = thread
+                .mcp_command_client()
+                .await
+                .list_commands()
+                .await
+                .and_then(|entries| {
+                    let commands = entries
+                        .into_iter()
+                        .map(serde_json::from_value)
+                        .collect::<Result<_, _>>()?;
+                    Ok(McpCommandListResponse { commands })
+                })
+                .map_err(mcp_operation_error);
+            outgoing.send_result(request, result).await;
+        })
+        .await;
+        Ok(None)
+    }
+
+    pub(crate) async fn mcp_command_resolve(
+        &self,
+        request_id: &ConnectionRequestId,
+        params: McpCommandResolveParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
+        ensure_direct_input_allowed(thread.as_ref()).await?;
+        let outgoing = Arc::clone(&self.outgoing);
+        let request = request_id.clone();
+        self.spawn_mcp_request(request_id, async move {
+            let result = thread
+                .mcp_command_client()
+                .await
+                .resolve_command(
+                    &params.server,
+                    &params.name,
+                    params.skill_uri.as_deref(),
+                    params.arguments,
+                )
+                .await
+                .map(|text| McpCommandResolveResponse { text })
+                .map_err(mcp_operation_error);
+            outgoing.send_result(request, result).await;
+        })
+        .await;
+        Ok(None)
     }
 
     pub(crate) async fn mcp_resource_read(

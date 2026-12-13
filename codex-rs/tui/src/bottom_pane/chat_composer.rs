@@ -42,6 +42,8 @@
 //! By default, `@` lists plugins, filesystem entries, and skills. Skills are hidden when their
 //! owning plugin is listed. `$` lists individual skills and apps, but not plugins.
 //! Disabling `mentions_v2` restores file-only `@` search and adds plugins back to `$`.
+//! [ag] The `$` popup also lists MCP prompts and skills. The composer binds
+//! `$server:name` to the selected MCP entry for submission and history recall.
 //! Confirmed `$` selections and dispatched slash commands rank future matches within each
 //! tier using separate rolling usage windows.
 //! A cached plugin skill keeps its ranking when its installed version changes.
@@ -460,6 +462,7 @@ mod reconnect;
 pub(crate) use reconnect::DisconnectedCommandState;
 pub(crate) use reconnect::RestrictedInputMode;
 mod edit_history;
+mod mcp_picker;
 // [ag] The composer handles prompt suggestions.
 mod prompt_suggestions;
 mod slash_argument;
@@ -499,6 +502,7 @@ use crate::history_cell;
 use crate::skills_helpers::skill_display_name;
 use crate::tui::FrameRequester;
 use crate::ui_consts::LIVE_PREFIX_COLS;
+use codex_app_server_protocol::McpCommand;
 #[cfg(test)]
 use codex_app_server_protocol::SkillInterface;
 use codex_app_server_protocol::SkillMetadata;
@@ -718,6 +722,8 @@ pub(crate) struct ChatComposer {
     /// prepare their argument text without also double-recording the full command invocation.
     pending_slash_command_history: Option<HistoryEntry>,
     skills: Option<Vec<SkillMetadata>>,
+    // [ag] Only the main composer receives a thread's MCP catalog.
+    mcp_commands: Option<Vec<McpCommand>>,
     plugins: Option<Vec<PluginCapabilitySummary>>,
     task_mentions: Option<Vec<crate::task_mentions::TaskMention>>,
     connectors_snapshot: Option<ConnectorsSnapshot>,
@@ -903,6 +909,7 @@ impl ChatComposer {
             queue_submissions: false,
             pending_slash_command_history: None,
             skills: None,
+            mcp_commands: None,
             plugins: None,
             task_mentions: None,
             connectors_snapshot: None,
@@ -2873,7 +2880,7 @@ impl ChatComposer {
                 .connectors_snapshot
                 .as_ref()
                 .is_some_and(|snapshot| !snapshot.connectors.is_empty());
-        skills_ready || plugins_ready || connectors_ready
+        skills_ready || plugins_ready || connectors_ready || self.mcp_commands.is_some()
     }
 
     fn current_prefixed_token(
@@ -2952,13 +2959,7 @@ impl ChatComposer {
                         .get_or_init(|| {
                             self.mention_items()
                                 .into_iter()
-                                .filter(|mention| {
-                                    mention.path.is_some()
-                                        && Self::mention_token_from_insert_text(
-                                            &mention.insert_text,
-                                        )
-                                        .is_some()
-                                })
+                                .filter(Self::can_bind_mention)
                                 .collect()
                         })
                         .iter()
@@ -3037,7 +3038,11 @@ impl ChatComposer {
         let id = self.draft.textarea.insert_element(insert_text);
         let inserted_range = start_idx..start_idx.saturating_add(insert_text.len());
 
-        let mention = if path
+        let mention = if path.is_some_and(crate::mention_codec::is_mcp_command_path) {
+            insert_text
+                .strip_prefix('$')
+                .map(|name| ('$', name.to_string()))
+        } else if path
             .and_then(crate::task_mentions::valid_thread_path)
             .is_some()
         {
@@ -3068,9 +3073,11 @@ impl ChatComposer {
 
         let inserted_space = self.advance_past_completion_separator();
         let is_skill = path.is_some_and(|path| {
-            self.skills
-                .as_deref()
-                .is_some_and(|skills| skills.iter().any(|skill| skill.path.as_str() == path))
+            crate::mention_codec::is_mcp_command_path(path)
+                || self
+                    .skills
+                    .as_deref()
+                    .is_some_and(|skills| skills.iter().any(|skill| skill.path.as_str() == path))
         });
         self.draft.skill_completion_space = inserted_space.filter(|_| is_skill);
         if let Some(sigil) = insert_text.chars().next()
@@ -3102,6 +3109,13 @@ impl ChatComposer {
         token_range
     }
 
+    fn can_bind_mention(mention: &MentionItem) -> bool {
+        mention.path.as_deref().is_some_and(|path| {
+            crate::mention_codec::is_mcp_command_path(path)
+                || Self::mention_token_from_insert_text(&mention.insert_text).is_some()
+        })
+    }
+
     fn mention_token_from_insert_text(insert_text: &str) -> Option<(char, String)> {
         let sigil = insert_text.chars().next()?;
         if !matches!(sigil, '$' | '@') {
@@ -3129,7 +3143,8 @@ impl ChatComposer {
             .into_iter()
             .filter_map(|snapshot| {
                 if let Some(binding) = self.draft.mention_bindings.get(&snapshot.id)
-                    && crate::task_mentions::valid_thread_path(&binding.path).is_some()
+                    && (crate::task_mentions::valid_thread_path(&binding.path).is_some()
+                        || crate::mention_codec::is_mcp_command_path(&binding.path))
                     && snapshot.text == format!("{}{}", binding.sigil, binding.mention)
                 {
                     return Some((snapshot.id, binding.sigil, binding.mention.clone()));
@@ -3153,6 +3168,7 @@ impl ChatComposer {
                 let binding = self.draft.mention_bindings.get(&element.id)?;
                 if element.text != format!("{}{}", binding.sigil, binding.mention)
                     || (crate::task_mentions::valid_thread_path(&binding.path).is_none()
+                        && !crate::mention_codec::is_mcp_command_path(&binding.path)
                         && Self::mention_token_from_insert_text(&element.text).is_none())
                 {
                     return None;
@@ -4135,6 +4151,13 @@ impl ChatComposer {
         // Track queries independently of rows so an empty catalog can recover.
         let previous = self.popups.active_plugin_query.take();
         self.sync_popup_state();
+        // [ag] Refresh only when opening the dollar picker.
+        if self.mcp_commands.is_some()
+            && self.popups.active_plugin_query == Some('$')
+            && previous != Some('$')
+        {
+            self.app_event_tx.send(AppEvent::RefreshMcpCommands);
+        }
         if self.popups.refresh_cloud_plugins
             && self.popups.active_plugin_query.is_some()
             && previous != self.popups.active_plugin_query
@@ -4479,6 +4502,9 @@ impl ChatComposer {
                 });
             }
         }
+
+        // [ag] Include MCP entries regardless of the plugin picker setting.
+        mentions.extend(self.mcp_commands().iter().map(mcp_picker::mention_item));
 
         if !self.mentions_v2_enabled
             && let Some(plugins) = self.plugins.as_ref()

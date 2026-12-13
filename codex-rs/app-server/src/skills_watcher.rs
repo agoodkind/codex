@@ -143,24 +143,21 @@ impl SkillsWatcher {
             warn!("skills watcher listener skipped: no Tokio runtime available");
             return;
         };
+        // [ag] MCP list changes refresh the picker without invalidating local skill files.
+        let mut commands = codex_mcp::subscribe_command_changes();
         handle.spawn(async move {
             loop {
-                let event = tokio::select! {
+                tokio::select! {
                     _ = shutdown_token.cancelled() => break,
-                    event = rx.recv() => event,
-                };
-                let Some(event) = event else {
-                    break;
-                };
-                // The legacy user-skills root contains `.system` and is watched recursively.
-                if event
-                    .paths
-                    .iter()
-                    .all(|path| path.starts_with(system_skills_root.as_path()))
-                {
-                    continue;
+                    Ok(()) = commands.changed() => {}
+                    Some(event) = rx.recv() => {
+                        // The legacy user-skills root includes the system skills directory.
+                        if event.paths.iter().all(|path| path.starts_with(system_skills_root.as_path())) {
+                            continue;
+                        }
+                        skills_service.clear_cache();
+                    }
                 }
-                skills_service.clear_cache();
                 outgoing
                     .send_server_notification(ServerNotification::SkillsChanged(
                         SkillsChangedNotification {},
