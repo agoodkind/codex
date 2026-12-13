@@ -675,7 +675,7 @@ impl ChatWidget {
         self.thread_usage.replaying_turn_completion = was_replaying_turn_completion;
         // [ag] Request the suggestion after the turn finishes.
         if suggest {
-            self.suggest_next_prompt(notification.turn.id);
+            self.suggest_next_prompt(Some(notification.turn.id));
         }
     }
 

@@ -74,7 +74,7 @@ async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Resul
         let mut requests = Vec::new();
         while let Ok(event) = events.try_recv() {
             if let AppEvent::GeneratePromptSuggestion(request) = event {
-                requests.push(request.turn_id);
+                requests.push(request.turn_id.expect("saved turn ID"));
             }
         }
         assert_eq!(requests, expected);

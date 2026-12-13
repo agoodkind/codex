@@ -18,7 +18,8 @@ pub(crate) const PROMPT: &str = include_str!("../assets/prompt_suggestion.txt");
 #[derive(Clone, Debug)]
 pub(crate) struct SuggestionRequest {
     pub(crate) thread_id: ThreadId,
-    pub(crate) turn_id: String,
+    // A new fork or side chat can inherit context before its first visible turn.
+    pub(crate) turn_id: Option<String>,
     pub(crate) summary: Option<codex_protocol::config_types::ReasoningSummary>,
     pub(crate) id: Uuid,
     pub(crate) cancellation: CancellationToken,

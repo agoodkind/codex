@@ -15,6 +15,10 @@ impl ChatWidget {
         self.turn_lifecycle.suggestion_requested = false;
     }
 
+    fn has_inherited_prompt_context(&self) -> bool {
+        self.active_side_conversation || self.forked_from.is_some()
+    }
+
     pub(crate) fn ready_for_prompt_suggestion(&mut self) -> bool {
         if self.has_prompt_suggestion() {
             return false;
@@ -23,7 +27,7 @@ impl ChatWidget {
             self.turn_lifecycle.suggestion_requested = false;
             return false;
         }
-        self.turn_lifecycle.has_turn_history
+        (self.turn_lifecycle.has_turn_history || self.has_inherited_prompt_context())
             && !self.turn_lifecycle.suggestion_requested
             && self.local_settings.tui.prompt_suggestions_enabled()
             && self.app_event_tx.view_focused()
@@ -34,8 +38,10 @@ impl ChatWidget {
             && !self.has_queued_follow_up_messages()
     }
 
-    pub(crate) fn suggest_next_prompt(&mut self, turn_id: String) {
-        if !self.ready_for_prompt_suggestion() {
+    pub(crate) fn suggest_next_prompt(&mut self, turn_id: Option<String>) {
+        if !self.ready_for_prompt_suggestion()
+            || (turn_id.is_none() && !self.has_inherited_prompt_context())
+        {
             return;
         }
         let Some(thread_id) = self.thread_id() else {

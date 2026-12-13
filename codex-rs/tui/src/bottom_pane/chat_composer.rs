@@ -123,6 +123,7 @@
 //! An empty composer shows the suggestion in dim text. Typing hides it until the draft
 //! is empty again. Accepting copies the text into the draft. Escape cancels
 //! even a pending suggestion. Popups, Vim Escape, attachments, and paste bursts take precedence.
+//! MCP startup hides a suggestion temporarily. A new turn cancels it.
 //! Interactive transcript footers hide the suggestion and its reserved height until editing resumes.
 //! When recalling a persistent entry, encoded task links restore atomic elements and bindings.
 //! Recall moves the cursor to the end. Question editors copy primary history on recall/search;
@@ -4595,10 +4596,6 @@ impl ChatComposer {
     }
 
     pub fn set_task_running(&mut self, running: bool) {
-        // [ag] Clear suggestions when a task starts.
-        if running {
-            self.clear_prompt_suggestion();
-        }
         self.is_task_running = running;
     }
 
