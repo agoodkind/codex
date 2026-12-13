@@ -1,4 +1,4 @@
-// [ag] Check visible follow-ups before the first local message.
+// [ag] Verify that reopened, forked, and side chats display a prompt suggestion before their first local message.
 use super::*;
 use crate::app_server_session::ResumeModelSettings;
 use crate::app_server_session::SideChatStorage;

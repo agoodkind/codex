@@ -1,4 +1,4 @@
-// [ag] Require every Rust fork test that passed on the integration PR's base commit.
+// [ag] Fail an integration pull request if any ag_ Rust test that passed on its base commit does not pass.
 use std::collections::BTreeSet;
 use std::env;
 use std::error::Error;
@@ -17,7 +17,7 @@ fn passed(log: &str, source: &str) -> Result<BTreeSet<String>> {
                 .next()
                 .and_then(|file| file.rsplit_once('-'));
         }
-        // The TUI can print terminal control sequences before the test name.
+        // Split from the right because TUI tests can print terminal control sequences before "test ".
         if let Some((_, name)) = line
             .strip_suffix(" ... ok")
             .and_then(|s| s.rsplit_once("test "))

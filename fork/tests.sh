@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [ag] Run the fork's Rust tests or compare their results with the base commit.
+# [ag] Run ag_ Rust tests or compare passing test names against the integration pull request base commit.
 set -euo pipefail
 
 : "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory}"
