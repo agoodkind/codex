@@ -37,9 +37,7 @@ impl App {
         if store.active_turn_id().is_some() {
             return;
         }
-        let Some(turn_id) = store.latest_turn_id.clone() else {
-            return;
-        };
+        let turn_id = store.latest_turn_id.clone();
         drop(store);
         self.chat_widget.suggest_next_prompt(turn_id);
     }
@@ -111,7 +109,11 @@ impl App {
         };
         let mut params = ThreadForkParams {
             thread_id: request.thread_id.to_string(),
-            last_turn_id: (!temporary_side).then(|| request.turn_id.clone()),
+            last_turn_id: if temporary_side {
+                None
+            } else {
+                request.turn_id.clone()
+            },
             model: Some(self.chat_widget.current_model().to_string()),
             model_provider: Some(config.model_provider_id.clone()),
             service_tier: Some(self.chat_widget.current_service_tier().map(str::to_owned)),

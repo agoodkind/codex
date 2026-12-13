@@ -12,7 +12,7 @@ fn request() -> SuggestionRequest {
     SuggestionRequest {
         keys: Default::default(),
         thread_id: ThreadId::new(),
-        turn_id: "turn".into(),
+        turn_id: Some("turn".into()),
         summary: None,
         id: Uuid::new_v4(),
         cancellation: CancellationToken::new(),
