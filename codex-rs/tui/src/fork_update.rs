@@ -1,4 +1,5 @@
 // [ag] Check fork releases and refresh the update status at startup.
+use crate::history_cell::ForkNotice;
 use crate::history_cell::ForkStatus;
 use anyhow::Context;
 use anyhow::Result;
@@ -40,7 +41,7 @@ struct InstallFailed(String);
 
 fn failure_banner(error: &anyhow::Error, previous: &ForkStatus) -> ForkStatus {
     let mut status = ForkStatus {
-        label: "Unknown",
+        notice: ForkNotice::Unknown,
         latest: previous.latest.clone(),
         upstream: previous.upstream.clone(),
         published: previous.published.clone(),
@@ -48,7 +49,7 @@ fn failure_banner(error: &anyhow::Error, previous: &ForkStatus) -> ForkStatus {
         ..Default::default()
     };
     if let Some(InstallFailed(tag)) = error.downcast_ref::<InstallFailed>() {
-        status.label = "Install failed";
+        status.notice = ForkNotice::InstallFailed(tag.clone());
         status.latest = Some(tag.clone());
         status.upstream = tag
             .strip_prefix('v')
@@ -108,27 +109,45 @@ impl Health {
     fn banner(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> ForkStatus {
         let status = &self.status;
         let mut banner = ForkStatus {
-            label: ForkStatus::WAITING,
             upstream: Some(self.upstream().to_owned()),
             latest: self.latest.clone(),
             published: self.published_at.map(publication::local_time),
             checked: Some(publication::local_time(self.checked)),
             ..Default::default()
         };
-        if self.waiting_for.is_some() {
+        if let Some(version) = &self.waiting_for {
+            banner.notice = ForkNotice::Waiting(version.clone());
             return banner;
         }
-        banner.label = match status.state {
-            State::Blocked if status.detail.to_ascii_lowercase().contains("conflict") => "Conflict",
-            State::Blocked => "Blocked",
-            State::Integrating if now - status.updated_at > MAX_AGE => "Stale",
-            State::Integrating if status.url.contains("/pull/") => "Checking",
-            State::Integrating => "Building",
-            State::Published => match self.latest.as_deref() {
-                Some(tag) if tag == running => "Current",
-                Some(_) if mode == Mode::Inspect => "Update available",
-                Some(_) => "Update ready",
-                None => "Unknown",
+        let base = running.trim_start_matches('v').split('+').next();
+        banner.notice = match status.state {
+            State::Blocked if status.detail.to_ascii_lowercase().contains("conflict") => {
+                ForkNotice::Conflict(status.upstream.clone())
+            }
+            State::Blocked => ForkNotice::Blocked(status.upstream.clone()),
+            State::Integrating if now - status.updated_at > MAX_AGE => ForkNotice::Stale,
+            State::Integrating if status.url.contains("/pull/") => {
+                ForkNotice::Testing(status.upstream.clone())
+            }
+            State::Integrating if base == Some(status.upstream.as_str()) => {
+                ForkNotice::BuildingRevision
+            }
+            State::Integrating => ForkNotice::Building(status.upstream.clone()),
+            State::Published => match &self.latest {
+                Some(tag) if tag == running => ForkNotice::Current,
+                // [ag] A new CLI can start with the previous release's cache.
+                Some(tag) if mode == Mode::Inspect => {
+                    let version = |tag: &str| semver::Version::parse(tag.trim_start_matches('v'));
+                    match (version(tag), version(running)) {
+                        (Ok(latest), Ok(current)) if latest > current => {
+                            ForkNotice::Available(tag.clone())
+                        }
+                        (Ok(_), Ok(_)) => return ForkStatus::default(),
+                        _ => ForkNotice::Unknown,
+                    }
+                }
+                Some(tag) => ForkNotice::Ready(tag.clone()),
+                None => ForkNotice::Unknown,
             },
         };
         if !matches!(status.state, State::Published)
@@ -152,7 +171,7 @@ impl Health {
     fn display(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> String {
         let status = &self.status;
         if let Some(version) = &self.waiting_for {
-            return format!("OpenAI v{version} · {}", ForkStatus::WAITING);
+            return format!("OpenAI v{version} · New release waiting to start integration");
         }
         let version = &status.upstream;
         let link = &status.url;
@@ -376,10 +395,7 @@ static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
         ),
         Err(error) => {
             tracing::debug!("Cannot read cached fork status. {error:#}");
-            ForkStatus {
-                label: "Checking",
-                ..Default::default()
-            }
+            ForkStatus::default()
         }
     };
     Arc::new(RwLock::new(status))
