@@ -168,6 +168,7 @@ impl ChatComposer {
 
     /// Classify an explicit paste before integrating text shared with the buffered key path.
     pub fn handle_paste(&mut self, pasted: String) -> bool {
+        // [ag] Pasting cancels a pending suggestion request.
         if self
             .prompt_suggestion
             .as_ref()

@@ -1,3 +1,4 @@
+// [ag] The CLI and daemon share signature, checksum, and version checks.
 //! Verify fork packages before the CLI or the managed daemon selects a release.
 
 use anyhow::Context;

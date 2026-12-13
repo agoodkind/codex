@@ -434,6 +434,7 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         request_id: Uuid,
     },
+    // [ag] Track each prompt suggestion from request to completion.
     GeneratePromptSuggestion(crate::prompt_suggestions::SuggestionRequest),
     PromptSuggestionStarted {
         request: crate::prompt_suggestions::SuggestionRequest,
@@ -1451,6 +1452,7 @@ pub(crate) enum AppEvent {
     /// Background output and later refreshes must preserve the user's reading position.
     FollowTranscript,
 
+    // [ag] Notify the TUI when the fork update status changes.
     ForkStatusChanged,
     InsertHistoryCell(Box<dyn HistoryCell>),
     InsertRecoveredHistoryCell {

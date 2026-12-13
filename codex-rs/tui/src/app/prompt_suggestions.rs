@@ -1,3 +1,4 @@
+// [ag] Suggest the next prompt after the conversation becomes idle.
 //! Generate an editable follow-up for the active conversation in an isolated fork.
 
 use super::app_server_event_targets::ServerNotificationThreadTarget;

@@ -1127,6 +1127,7 @@ See the Codex keymap documentation for supported actions and examples."
             )
         });
         let runtime_keymap = startup_try!(runtime_keymap);
+        // [ag] Check for fork releases on Apple Silicon.
         #[cfg(not(debug_assertions))]
         let upgrade_version = if codex_app_server_daemon::APPLE_SILICON {
             None
@@ -1831,6 +1832,7 @@ See the Codex keymap documentation for supported actions and examples."
                             | AppEvent::TaskToolsAvailable { backend_id, .. }
                             | AppEvent::OlderThreadHistoryLoaded { key: crate::backend_id::ThreadKey { backend_id, .. }, .. }
                             | AppEvent::UserVerificationFinished { backend_id, .. }
+                            // [ag] Use the backend that started the suggestion request.
                             | AppEvent::PromptSuggestionStarted { backend_id, .. }
                             | AppEvent::PromptSuggestionFinished { backend_id, .. }
                             | AppEvent::ThreadTitleStarted { backend_id, .. }

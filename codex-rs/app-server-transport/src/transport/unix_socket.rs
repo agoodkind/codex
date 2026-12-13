@@ -40,6 +40,7 @@ const MAX_UNFRAGMENTED_MESSAGE_BYTES_HEADER: &str =
 #[derive(Clone, Copy)]
 pub enum DaemonShutdownAccess {
     Disabled,
+    // [ag] Allow the updater to stop only an idle daemon.
     IdleOnly,
     Managed,
 }
@@ -196,6 +197,7 @@ async fn run_control_socket_acceptor(
                 |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
                  mut response: HandshakeResponse| {
                     if request.uri().path() == "/daemon/shutdown" {
+                        // [ag] Accept idle shutdown requests on the control socket.
                         if matches!(daemon_shutdown_access, DaemonShutdownAccess::Disabled) {
                             let mut rejection = Response::new(Some("unmanaged server".to_string()));
                             *rejection.status_mut() = StatusCode::FORBIDDEN;
@@ -233,6 +235,7 @@ async fn run_control_socket_acceptor(
                 }
             };
             if shutdown_request {
+                // [ag] Pass the shutdown policy to the request handler.
                 run_daemon_shutdown(websocket_stream, transport_event_tx, daemon_shutdown_access)
                     .await;
                 return;
@@ -250,6 +253,7 @@ async fn run_control_socket_acceptor(
     info!("control socket acceptor shutting down");
 }
 
+// [ag] Require an idle server and updater confirmation for idle restarts.
 async fn run_daemon_shutdown(
     mut websocket: tokio_tungstenite::WebSocketStream<UnixStream>,
     transport_event_tx: mpsc::Sender<TransportEvent>,

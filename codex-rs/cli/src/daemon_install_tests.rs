@@ -8,6 +8,7 @@ fn running_daemon_replacement_prompt() {
         destination: "/home/packages/app-server-daemon".into(),
         installed_version: Some("0.152.0".into()),
         restart_required: true,
+        // [ag] Exercise the prompt for a pinned daemon.
         automatic_updates: false,
     };
     insta::assert_snapshot!(describe_install(&request), @r"

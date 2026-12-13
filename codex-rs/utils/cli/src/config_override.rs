@@ -295,6 +295,7 @@ mod tests {
         );
     }
 
+    // [ag] Check that the CLI accepts a prompt suggestion override.
     #[test]
     fn ag_prompt_suggestions_accepts_a_launch_override() {
         let overrides = CliConfigOverrides {

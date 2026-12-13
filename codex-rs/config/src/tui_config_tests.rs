@@ -194,6 +194,7 @@ fn empty_tui_table_uses_config_defaults() {
     );
 }
 
+// [ag] Check the default and explicit prompt suggestion settings.
 #[test]
 fn ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings() {
     assert!(Tui::default().prompt_suggestions_enabled());

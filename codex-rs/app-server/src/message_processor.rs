@@ -849,6 +849,7 @@ impl MessageProcessor {
         Arc::downgrade(&self.thread_processor.thread_manager)
     }
 
+    // [ag] Wait for queued work and replies before updating the daemon.
     pub(crate) async fn idle_for_update(&self) -> bool {
         !self.thread_queue_processor.has_pending_work().await
             && !self.outgoing.has_pending_requests().await
@@ -1092,6 +1093,7 @@ impl MessageProcessor {
             | ClientRequest::ReviewStart { .. }
             | ClientRequest::ThreadCompactStart { .. }
             | ClientRequest::ThreadShellCommand { .. }
+            // [ag] Pause new queue entries during daemon updates.
             | ClientRequest::ThreadQueueAdd { .. }
             | ClientRequest::ThreadQueueStart { .. }
             | ClientRequest::ThreadRealtimeStart { .. } => {

@@ -1,3 +1,4 @@
+// [ag] These tests cover suggestion keys, taps, and cancellation.
 //! Verify that suggestions preserve the draft until acceptance.
 
 use super::super::tests::new_test_composer;

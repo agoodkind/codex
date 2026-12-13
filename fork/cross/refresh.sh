@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# [ag] Resolve the pinned V8 crate without fetching Chromium submodules.
 set -euo pipefail
 
 : "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory}"

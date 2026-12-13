@@ -119,6 +119,7 @@
 //!
 //! Plain-text history recall strips images and their placeholders.
 //!
+// [ag] The composer keeps suggestions separate from draft text.
 //! An empty composer shows the suggestion in dim text. Typing hides it until the draft
 //! is empty again. Accepting copies the text into the draft. Escape cancels
 //! even a pending suggestion. Popups, Vim Escape, attachments, and paste bursts take precedence.
@@ -458,6 +459,7 @@ mod reconnect;
 pub(crate) use reconnect::DisconnectedCommandState;
 pub(crate) use reconnect::RestrictedInputMode;
 mod edit_history;
+// [ag] The composer handles prompt suggestions.
 mod prompt_suggestions;
 mod slash_argument;
 mod slash_input;
@@ -701,6 +703,7 @@ pub(crate) struct ChatComposer {
     luna_reserve_active: bool,
     attachments: AttachmentState,
     placeholder_text: String,
+    // [ag] Track suggestion text, tap targets, and key bindings.
     prompt_suggestion: Option<crate::prompt_suggestions::PromptSuggestion>,
     suggestion_rows: std::cell::RefCell<Vec<Rect>>,
     suggestion_reserved: HashMap<KeyCode, KeymapContextSet>,
@@ -889,6 +892,7 @@ impl ChatComposer {
             luna_reserve_active: false,
             attachments: AttachmentState::default(),
             placeholder_text,
+            // [ag] Start with an empty suggestion and key state.
             prompt_suggestion: None,
             suggestion_rows: Default::default(),
             suggestion_reserved: HashMap::new(),
@@ -1162,6 +1166,7 @@ impl ChatComposer {
     /// the same snapshot's editor bindings so a live remap cannot leave submit
     /// keys updated while cursor/editing keys still use old defaults.
     pub(crate) fn set_keymap_bindings(&mut self, keymap: &RuntimeKeymap) {
+        // [ag] Respect existing bindings when accepting suggestions.
         self.update_suggestion_bindings(keymap);
         self.submit_keys = keymap.composer.submit.clone();
         self.queue_keys = keymap.composer.queue.clone();
@@ -2110,6 +2115,7 @@ impl ChatComposer {
             return (InputResult::None, false);
         }
 
+        // [ag] Ignore repeated keys after accepting a suggestion.
         if matches!(key_event.kind, KeyEventKind::Release) {
             if self.suggestion_accepted == Some(key_event.code) {
                 self.suggestion_accepted = None;
@@ -2157,6 +2163,7 @@ impl ChatComposer {
         if is_char && !self.draft.paste_burst.is_active() {
             self.draft.skill_completion_space = None;
         }
+        // [ag] Typing cancels pending requests and hides completed suggestions.
         if !matches!(result.0, InputResult::None)
             || ((!self.is_empty() || self.is_in_paste_burst())
                 && self
@@ -3719,6 +3726,7 @@ impl ChatComposer {
             self.draft.textarea.enter_vim_insert_mode();
             return (InputResult::None, true);
         }
+        // [ag] Handle suggestion keys before the default Escape action.
         if self.handle_prompt_suggestion_key(key_event) {
             return (InputResult::None, true);
         }
@@ -4587,6 +4595,7 @@ impl ChatComposer {
     }
 
     pub fn set_task_running(&mut self, running: bool) {
+        // [ag] Clear suggestions when a task starts.
         if running {
             self.clear_prompt_suggestion();
         }
@@ -5107,6 +5116,7 @@ impl ChatComposer {
                 textarea_is_empty = false;
             }
         }
+        // [ag] Draw the suggestion and record the text area for taps.
         self.suggestion_rows.borrow_mut().clear();
         if let Some(lines) = self.prompt_suggestion_lines(textarea_rect.width, options) {
             self.suggestion_rows

@@ -1,3 +1,4 @@
+// [ag] Open and monitor the next upstream integration PR.
 import { execFileSync } from "node:child_process";
 import { git, importRelease, nextRelease, prepareCandidate, versionOf } from "./import.mjs";
 import { readStatus, updateStatus } from "./status.mjs";

@@ -1,3 +1,4 @@
+// [ag] Check fork releases and refresh the update status at startup.
 use crate::history_cell::ForkStatus;
 use anyhow::Context;
 use anyhow::Result;

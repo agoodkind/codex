@@ -278,6 +278,7 @@ impl App {
     }
 
     fn begin_reconnect_inner(&mut self, preserve_startup_input: bool) -> bool {
+        // [ag] Discard the current suggestion before reconnecting.
         self.chat_widget.clear_prompt_suggestion();
         if matches!(self.app_server_target, AppServerTarget::Embedded) {
             return false;
@@ -624,6 +625,7 @@ impl App {
         self.reconnect.startup_cloud_losses.clear();
         self.pending_plugin_enabled_writes.clear();
         self.pending_hook_enabled_writes.clear();
+        // [ag] Remove suggestion requests for the reconnecting backend.
         self.threads
             .prompt_requests
             .retain(|key, _| key.backend_id != reconnecting);

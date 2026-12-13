@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# [ag] Cross-compile the Mac CLI on Linux with OSXCross.
 set -euo pipefail
 
 : "${CODEX_FORK_TEAM_ID:?Set CODEX_FORK_TEAM_ID to the Apple signing team ID}"

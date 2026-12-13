@@ -1,3 +1,4 @@
+# [ag] Share Cargo downloads and cache each build profile separately.
 name: Cache Rust dependencies
 description: Share Cargo downloads across jobs and cache compiled files by profile.
 inputs:

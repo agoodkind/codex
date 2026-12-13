@@ -213,6 +213,7 @@ pub(super) struct BackendThreads {
         HashMap<ThreadId, VecDeque<crate::chatwidget::RealtimeTranscriptRecord>>,
     pub(super) realtime_replay_order: VecDeque<ThreadId>,
     pub(super) background_voice_error: Option<(ThreadId, String)>,
+    // [ag] Track active and detached suggestion threads by backend.
     /// Ignore late notifications after the server detaches an ephemeral suggestion fork.
     pub(super) hidden_prompt_threads: VecDeque<ThreadKey>,
     pub(super) prompt_requests: HashMap<ThreadKey, mpsc::UnboundedSender<ServerNotification>>,

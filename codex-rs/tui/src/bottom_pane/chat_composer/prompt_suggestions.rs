@@ -1,3 +1,4 @@
+// [ag] The composer accepts suggestions by key or tap.
 //! Typing cancels a pending request and hides an existing suggestion until the draft is empty.
 
 use super::*;

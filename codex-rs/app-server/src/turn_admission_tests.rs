@@ -3,6 +3,7 @@ use crate::error_code::INVALID_REQUEST_ERROR_CODE;
 use codex_extension_api::TurnStartAdmission;
 use pretty_assertions::assert_eq;
 
+// [ag] Check that only an idle server can pause new turns for an update.
 #[tokio::test]
 async fn ag_update_reserves_idle_server_until_restart_or_cancellation() {
     let admission = TurnAdmission::default();

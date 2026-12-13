@@ -1,3 +1,4 @@
+// [ag] Record integration and release status for the CLI.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 

@@ -169,6 +169,7 @@ impl PidBackend {
         self.stop_with_grace(DEFAULT_SHUTDOWN_GRACE_SECONDS).await
     }
 
+    // [ag] Wait for an idle daemon to exit without forcing a shutdown.
     pub(crate) async fn stop_when_idle(&self, socket_path: &Path) -> Result<bool> {
         let Some(record) = self.wait_for_pid_start().await? else {
             return Ok(true);

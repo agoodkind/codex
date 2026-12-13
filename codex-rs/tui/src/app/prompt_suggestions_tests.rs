@@ -1,3 +1,4 @@
+// [ag] Check prompt suggestions for idle conversations and side chats.
 //! Tests hidden suggestion forks through the app-server API.
 
 use super::*;

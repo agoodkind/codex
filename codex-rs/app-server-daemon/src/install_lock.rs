@@ -28,6 +28,7 @@ pub(crate) async fn acquire_install_lock(root: &Path) -> Result<InstallLock> {
     #[cfg(unix)]
     let use_lockf = {
         // Match the installer so both processes coordinate on the same lock.
+        // [ag] Look up lockf and flock without launching a shell.
         if cfg!(target_os = "macos") && which::which("lockf").is_ok() {
             true
         } else if which::which("flock").is_ok() {

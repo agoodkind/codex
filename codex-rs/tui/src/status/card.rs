@@ -2,6 +2,7 @@ use crate::legacy_core::config::Config;
 use crate::line_truncation::line_width;
 use crate::session_state::ConfirmedPermissions;
 use crate::style::accent_color;
+// [ag] Render the full fork version and links in the report.
 use crate::terminal_hyperlinks::visible_lines;
 use crate::token_usage::TokenUsage;
 use crate::token_usage::TokenUsageInfo;
@@ -562,6 +563,7 @@ impl StatusReport {
                 id,
                 label: row.label.clone(),
                 value,
+                // [ag] Keep rate limit fields as plain text.
                 url: None,
             });
             formatted.push(ReportRow { field, lines });
@@ -715,6 +717,7 @@ fn decorate_workspace_sandbox_label(sandbox: &str, workspace_root_suffix: Option
 }
 
 impl StatusReport {
+    // [ag] Show Updates after Session on Apple Silicon and in Linux tests.
     const SHOW_UPDATES: bool =
         codex_app_server_daemon::APPLE_SILICON || cfg!(all(test, target_os = "linux"));
     pub(crate) const TAB_TITLES: &[&str] = if Self::SHOW_UPDATES {
@@ -723,6 +726,7 @@ impl StatusReport {
         &["Overview", "Configuration", "Session"]
     };
 
+    // [ag] Read the latest fork status each time the panel renders.
     pub(crate) fn tabs(&self, width: u16) -> Vec<StatusTab> {
         let mut tabs = Vec::from(self.render_sections(width, StatusLayout::Tabs));
         tabs.extend(self.updates(width));
@@ -753,6 +757,7 @@ impl StatusReport {
             self.render_sections(width, StatusLayout::FullReport);
         configuration.lines.extend(session.lines);
         configuration.lines.extend(overview.lines);
+        // [ag] Include Updates when copying the full report.
         if let Some(updates) = self.updates(width)
             && !updates.lines.is_empty()
         {
@@ -762,6 +767,7 @@ impl StatusReport {
         visible_lines(configuration.lines)
     }
 
+    // [ag] Build the three standard sections before adding Updates.
     fn render_sections(&self, width: u16, layout: StatusLayout) -> [StatusTab; 3] {
         let available_width = usize::from(width);
         if available_width == 0 {
@@ -947,6 +953,7 @@ impl StatusReport {
         let mut rendered = Vec::new();
         if !tabbed {
             let mut title = vec![indent.into()];
+            // [ag] Include the fork revision in the report title.
             title.extend(crate::history_cell::codex_title(cli_version()));
             rendered = word_wrap_lines(
                 [Line::from(title)],

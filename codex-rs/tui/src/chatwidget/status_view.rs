@@ -27,6 +27,7 @@ use crate::style::accent_color;
 use crate::style::selection_style;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::mark_buffer_hyperlinks;
+// [ag] Use the full fork version in the status header.
 use crate::version::cli_version;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -86,6 +87,7 @@ impl StatusView {
         }
     }
 
+    // [ag] Allow the optional Updates tab.
     fn tab_reports(&self, width: u16) -> Vec<StatusTab> {
         let inner = popup_content_width(width);
         let width = if inner == 0 { width } else { inner };
@@ -209,6 +211,7 @@ impl StatusView {
         let title = Line::from(vec![">_ ".fg(accent_color()), "Session status".bold()]);
         let row = Rect { height: 1, ..area };
         let has_message = message.is_some();
+        // [ag] Show the fork revision when the header has room.
         let info = message.unwrap_or_else(|| Line::from(format!("v{}", cli_version()).dim()));
         if title.width() + 2 + info.width() <= usize::from(area.width) {
             title.render(row, buf);
@@ -219,6 +222,7 @@ impl StatusView {
             title.render(row, buf);
         }
         if area.height > 1 {
+            // [ag] Use the tab titles for this build.
             render_filled_tab_bar(
                 StatusReport::TAB_TITLES,
                 self.tab,
@@ -352,6 +356,7 @@ impl Renderable for StatusView {
         viewport.height = usize::from(height);
         let selected = viewport.reconcile(tab).map(|index| &tab.fields[index].0);
         let offset = viewport.offset;
+        // [ag] Keep update links aligned with the visible rows while scrolling.
         for (y, line) in (body_y..body_y + height).zip(tab.lines.iter().skip(offset)) {
             let row = Rect::new(inner.x, y, inner.width, 1);
             Widget::render(&line.line, row, buf);

@@ -1681,6 +1681,7 @@ impl CodexThread {
         })
     }
 
+    // [ag] Read live history for prompt suggestions in temporary side chats.
     /// Capture the current model context for a fork without reading a saved rollout.
     pub async fn live_fork_history(&self) -> Vec<RolloutItem> {
         self.session.guardian_fork_history().await

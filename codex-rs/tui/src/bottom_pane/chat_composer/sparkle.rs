@@ -67,6 +67,7 @@ pub(super) struct Sparkle {
     command_input: RefCell<String>,
     phase: Cell<Phase>,
     fresh: bool,
+    // [ag] The composer checks terminal focus before showing suggestions.
     pub(super) terminal_focused: bool,
 }
 
@@ -144,6 +145,7 @@ impl BottomPane {
             return;
         }
         sparkle.terminal_focused = focused;
+        // [ag] Refresh the Rex pane owner when the terminal gains focus.
         if focused && let Some(suggestion) = &mut self.composer.prompt_suggestion {
             suggestion
                 .request

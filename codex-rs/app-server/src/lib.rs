@@ -867,6 +867,7 @@ pub async fn run_main_with_transport_options(
                 {
                     DaemonShutdownAccess::Managed
                 } else if managed_daemon && codex_app_server_daemon::APPLE_SILICON {
+                    // [ag] Allow the updater to stop an idle daemon on Apple Silicon.
                     DaemonShutdownAccess::IdleOnly
                 } else {
                     DaemonShutdownAccess::Disabled
@@ -1183,6 +1184,7 @@ pub async fn run_main_with_transport_options(
                             continue;
                         }
                         match event {
+                            // [ag] Pause new turns until the updater confirms shutdown.
                             TransportEvent::DaemonShutdownIfIdle { reply, acknowledged } => {
                                 let check = processor.turn_admission.pause_if_idle(
                                     &running_turn_count_rx, processor.idle_for_update(),

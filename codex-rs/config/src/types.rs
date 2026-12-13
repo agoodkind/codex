@@ -832,6 +832,7 @@ pub enum TuiPetAnchor {
     ScreenBottom,
 }
 
+// [ag] Define the keys that accept a suggested prompt.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TuiPromptSuggestionKey {
@@ -1007,6 +1008,7 @@ pub struct Tui {
     #[serde(default = "default_true")]
     pub auto_recap: bool,
 
+    // [ag] Configure prompt suggestions and the acceptance key.
     /// Choose the key that accepts a suggestion for editing. Auto uses Tab and also accepts Space when a Rex mobile app owns the pane.
     #[serde(default)]
     pub prompt_suggestion_key: TuiPromptSuggestionKey,
@@ -1167,6 +1169,7 @@ pub struct Tui {
     pub terminal_resize_reflow_max_rows: Option<usize>,
 }
 
+// [ag] Enable suggestions unless the user opts out.
 impl Tui {
     pub fn prompt_suggestions_enabled(&self) -> bool {
         self.prompt_suggestions.unwrap_or(true)

@@ -5597,6 +5597,7 @@ impl ThreadRequestProcessor {
                 "`experimentalPredictionMode` requires a thread id without a path or turn cutoff",
             ));
         }
+        // [ag] Use live context for suggestions in temporary side chats.
         // A temporary side chat keeps its model context only in the running session.
         let (source_thread_id, source_thread, loaded_parent, live_history) = if ephemeral
             && exclude_turns
@@ -5634,6 +5635,7 @@ impl ThreadRequestProcessor {
             let parent = self.thread_manager.get_thread(source.thread_id).await.ok();
             (source.thread_id, Some(source), parent, None)
         };
+        // [ag] Use the parent ID even without a saved thread.
         let inherited_fork = if experimental_prediction_mode {
             // Keep inherited state and its preparation off the fork handler's stack.
             let (mut options, settings) = Box::pin(async {
@@ -5693,6 +5695,7 @@ impl ThreadRequestProcessor {
         } else {
             None
         };
+        // [ag] Check pagination only for saved threads.
         let paginated_source = source_thread
             .as_ref()
             .is_some_and(|source| source.history_mode == ThreadHistoryMode::Paginated);
@@ -5723,6 +5726,7 @@ impl ThreadRequestProcessor {
             )
             .await;
         }
+        // [ag] Read the path and name only for saved threads.
         let source_path = source_thread
             .as_ref()
             .and_then(|source| source.rollout_path.clone());
@@ -5762,6 +5766,7 @@ impl ThreadRequestProcessor {
         } else {
             None
         };
+        // [ag] Prefer live side chat history for prompt suggestions.
         let source_history_items = if let Some(history) = live_history {
             Arc::new(history)
         } else if let Some(prepared_fork) = prepared_fork.as_ref() {
@@ -5786,6 +5791,7 @@ impl ThreadRequestProcessor {
                     })?,
             )
         };
+        // [ag] Use the saved working directory only when available.
         let history_cwd = source_thread.as_ref().map(|source| source.cwd.clone());
 
         // Persist Windows sandbox mode.
@@ -5871,6 +5877,7 @@ impl ThreadRequestProcessor {
             history_revision: None,
             conversation_id: source_thread_id,
             history: Arc::clone(latest_context.as_ref().unwrap_or(&source_history_items)),
+            // [ag] Allow live history without a rollout path.
             rollout_path: source_path.clone(),
         })
         .get_multi_agent_version()
@@ -5953,6 +5960,7 @@ impl ThreadRequestProcessor {
             }
         }
 
+        // [ag] Reuse the preview only for saved threads.
         let inherited_preview = if paginated_source
             && last_turn_id.is_none()
             && before_turn_id.is_none()
@@ -5978,6 +5986,7 @@ impl ThreadRequestProcessor {
         let ephemeral_token_usage_turn_id = (ephemeral && include_turns)
             .then(|| restored_token_usage_turn_id(&history_items, ephemeral_turns.as_slice()));
         let token_usage_history_items = paginated_source.then(|| Arc::clone(&history_items));
+        // [ag] Inherit the project only from a saved thread.
         let inherited_project_id = source_thread
             .as_ref()
             .and_then(|source| source.project_id.clone());
@@ -5990,6 +5999,7 @@ impl ThreadRequestProcessor {
                 StoreThreadMetadataPatch {
                     preview: (!inherited_preview.is_empty()).then(|| inherited_preview.clone()),
                     project_id: inherited_project_id.clone().map(Some),
+                    // [ag] Read the Daybreak setting only for saved threads.
                     daybreak_enabled: source_thread
                         .as_ref()
                         .and_then(|source| source.daybreak_enabled),
@@ -6024,6 +6034,7 @@ impl ThreadRequestProcessor {
                         history_revision: None,
                         conversation_id: source_thread_id,
                         history: history_items,
+                        // [ag] Allow a side chat fork without a rollout path.
                         rollout_path: source_path,
                     }),
                 )

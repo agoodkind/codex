@@ -41,6 +41,7 @@ use crate::managed_install::resolved_managed_codex_bin;
 use crate::settings::DaemonSettings;
 use crate::settings::UpdaterSettings;
 
+// [ag] Compile the fork installer on macOS and Linux.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod fork;
 #[path = "manual_update.rs"]
@@ -58,6 +59,7 @@ pub(crate) async fn request_manual_update(
         .is_some_and(|name| name == crate::LEGACY_PID_FILE_NAME)
         && manual_update::supported(daemon)?
     {
+        // [ag] Require a CLI package to migrate legacy Apple Silicon daemons.
         anyhow::ensure!(
             !crate::APPLE_SILICON,
             "Run `codex app-server daemon update --from-cli` to migrate the legacy daemon"
@@ -367,6 +369,7 @@ async fn update_once(
         return Ok((UpdateLoopControl::Continue, None));
     }
     let (package_root, _, previous_release) = selected_release(daemon)?;
+    // [ag] Install fork releases on Apple Silicon.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if crate::APPLE_SILICON {
         let version = previous_release
@@ -464,6 +467,7 @@ async fn update_once(
         return Ok((UpdateLoopControl::Continue, None));
     }
 
+    // [ag] Share the restart procedure across both update channels.
     restart_selected(
         daemon,
         &package_root,
@@ -490,6 +494,7 @@ async fn restart_selected(
             "trigger": if trigger == UpdateTrigger::Scheduled { "scheduled" } else { "manual" },
         }),
     );
+    // [ag] Restart the daemon only when idle after a scheduled fork update.
     let target;
     let restart_mode = match trigger {
         UpdateTrigger::Scheduled if crate::APPLE_SILICON => {
@@ -512,6 +517,7 @@ async fn restart_selected(
         if terminate.recv().now_or_never().flatten().is_some() {
             return Ok((UpdateLoopControl::Stop, None));
         }
+        // [ag] Recheck update permissions before retrying an idle restart.
         match daemon
             .try_restart_if_running(restart_mode, &managed_codex_bin, package_root)
             .await?
@@ -548,6 +554,7 @@ async fn restart_selected(
                     Some(RestartIfRunningOutcome::NotRunning),
                 ));
             }
+            // [ag] Verify the selected executable still matches the running daemon.
             RestartIfRunningOutcome::AlreadyCurrent
                 if restart_mode != RestartMode::IfVersionChanged =>
             {
