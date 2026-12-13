@@ -30,7 +30,7 @@ Prompt suggestion settings:
 
 ## Updates
 
-At startup, Codex displays the running CLI version and update progress in the header. During a build, each click on **Run** in the fullscreen transcript uses GitHub CLI (`gh`) to open the latest release build on `main` in the browser. If the lookup fails, Codex displays an error in the chat.
+At startup, Codex displays the running CLI version and update progress in the header. During a build, **Run** opens the list of release runs for pushes to `main`. Select the first run to view the latest build.
 
 The **Updates** tab in `/status` compares the background server version against the CLI upstream version, lists the latest OpenAI and fork releases, and links to the integration pull request and workflow run from the last update check.
 
@@ -58,7 +58,6 @@ Fork Rust tests:
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override` |
 | [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection` |
-| [Run action](../codex-rs/tui/src/fork_run_tests.rs) | `ag_run_opens_the_latest_main_build_on_each_click`, `ag_run_reports_lookup_failures_without_opening_a_build` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields` |
 | [Background server release selection](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag` |
 | [Idle restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement` |

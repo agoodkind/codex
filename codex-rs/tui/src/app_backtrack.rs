@@ -472,11 +472,7 @@ impl App {
                 return Ok(());
             }
             let thread_link = t.pending_thread_link.take();
-            // [ag] Close the transcript to show any build lookup error in the chat.
-            if t.pending_fork_run {
-                crate::fork_run::open(self.app_event_tx.clone());
-            }
-            let close_overlay = t.is_done() || thread_link.is_some() || t.pending_fork_run;
+            let close_overlay = t.is_done() || thread_link.is_some();
             let select_mode_closed = was_select_mode && (!t.is_select_mode() || close_overlay);
             let pending_follow_id = t.pending_follow_id();
             if let Some(thread_id) = thread_link {

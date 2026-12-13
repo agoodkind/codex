@@ -180,8 +180,6 @@ mod terminal_program_status;
 use app::terminal_resume;
 pub use insert_history::insert_history_lines;
 mod footer_hint;
-// [ag] Resolve the release build when the user clicks Run.
-mod fork_run;
 // [ag] Expose the fork updater to the CLI and Linux tests.
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 pub mod fork_update;
@@ -212,9 +210,9 @@ pub(crate) mod onboarding;
 mod open_in_codex;
 mod oss_selection;
 mod pager_overlay;
-mod projectless;
 // [ag] Load the prompt suggestion settings and key handling.
 mod prompt_suggestions;
+mod projectless;
 mod render;
 mod resume_permissions;
 mod resume_picker;

@@ -29,8 +29,6 @@ pub(crate) struct TranscriptOverlay {
     pub(crate) dot_panel: DotPanel,
     pub(crate) dot_action: Option<crate::dot::MessageAction>,
     pub(crate) pending_thread_link: Option<codex_protocol::ThreadId>,
-    // [ag] The app opens the build after the overlay handles the click.
-    pub(crate) pending_fork_run: bool,
     pub(crate) browsing_footer: Option<Line<'static>>,
     find_transcript: Vec<crate::key_hint::KeyBinding>,
     select_transcript: Vec<crate::key_hint::KeyBinding>,
@@ -91,7 +89,6 @@ impl TranscriptOverlay {
             dot_panel: DotPanel::default(),
             dot_action: None,
             pending_thread_link: None,
-            pending_fork_run: false,
             browsing_footer: None,
             find_transcript: Vec::new(),
             select_transcript: Vec::new(),
@@ -738,8 +735,6 @@ impl TranscriptOverlay {
         } else if let ViewAction::OpenLink(url) = action {
             if let Some(thread_id) = crate::thread_links::thread_id(&url) {
                 self.pending_thread_link = Some(thread_id);
-            } else if url == crate::fork_run::ACTION {
-                self.pending_fork_run = true;
             } else if let Err(error) = webbrowser::open(&url) {
                 self.notice = Some(format!("Could not open link: {error}"));
             }

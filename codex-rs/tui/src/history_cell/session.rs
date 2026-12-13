@@ -407,24 +407,22 @@ pub(crate) struct ForkStatus {
 }
 
 impl ForkStatus {
-    // [ag] Link the version in the header. The Updates tab shows the PR number.
+    // [ag] Link to the release list because a new push can replace the build during a session.
     fn header_line(&self) -> HyperlinkLine {
+        const RELEASE_RUNS: &str = "https://github.com/agoodkind/codex/actions/workflows/fork-release.yml?query=branch%3Amain+event%3Apush";
+
         let mut line = self.linked_notice();
-        // [ag] The release run can change while this session stays open.
         if matches!(
             self.notice,
             ForkNotice::Building(_) | ForkNotice::BuildingRevision
         ) {
             line.push_span(" · ".dim(), None);
-            line.push_linked_span(
-                "Run".fg(accent_color()).underlined(),
-                line.source_width(),
-                crate::fork_run::ACTION.to_owned(),
-            );
+            line.push_span("Run".fg(accent_color()).underlined(), Some(RELEASE_RUNS));
         }
         line
     }
 
+    // [ag] Keep the integration pull request separate from the build list.
     fn linked_notice(&self) -> HyperlinkLine {
         let message = self.notice.message();
         if matches!(self.notice, ForkNotice::Blocked(_) | ForkNotice::Stale)

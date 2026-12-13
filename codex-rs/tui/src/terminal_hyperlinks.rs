@@ -268,10 +268,7 @@ impl TerminalHyperlink {
     }
 
     pub(crate) fn interaction_destination(&self) -> Option<String> {
-        // [ag] Codex handles Run locally. The terminal must not open a cached URL.
-        if self.destination_kind == DestinationKind::DotExchange
-            || self.destination == crate::fork_run::ACTION
-        {
+        if self.destination_kind == DestinationKind::DotExchange {
             return Some(self.destination.clone());
         }
         if crate::thread_links::thread_id(&self.destination).is_some() {

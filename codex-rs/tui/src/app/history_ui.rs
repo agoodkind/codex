@@ -139,11 +139,6 @@ impl App {
     }
 
     pub(super) fn open_url_in_browser(&mut self, url: String) {
-        // [ag] Resolve the latest main build on each click.
-        if url == crate::fork_run::ACTION {
-            crate::fork_run::open(self.app_event_tx.clone());
-            return;
-        }
         if let Some(thread_id) = crate::thread_links::thread_id(&url) {
             self.app_event_tx
                 .send(AppEvent::OpenThreadLink { thread_id });
