@@ -46,6 +46,8 @@ The **Updates** tab in `/status` compares the background server version against 
 
 On Macs with Apple silicon, the CLI checks for new fork releases at startup, verifies each package before installing it for the next launch, and removes older packages after processes stop using them. Managed background servers check for fork updates separately and wait until active work finishes before restarting.
 
+Both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
+
 ## Upstream integration
 
 The [sync workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
@@ -78,6 +80,7 @@ Fork Rust tests:
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
+| [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures` |
 | [Background server release selection](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag` |
 | [Idle restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |

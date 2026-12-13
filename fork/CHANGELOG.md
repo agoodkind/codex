@@ -4,6 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- On macOS, the CLI and background server can install updates even when the Mac has not yet cached Apple's notarization ticket.
 - On macOS and Linux, Codex reads login shell exports at startup. Each interactive launch updates shell variables for every session’s next turn, including Remote Control.
 - A macOS installer registers a LaunchAgent to start Codex at login.
 - Fork tests check local socket access, turn isolation, variable removal, hooks, and MCP authentication and connection reuse.
