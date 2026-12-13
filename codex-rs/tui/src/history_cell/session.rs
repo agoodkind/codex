@@ -354,39 +354,41 @@ pub(crate) enum ForkNotice {
 impl ForkNotice {
     pub(crate) fn message(&self) -> Span<'static> {
         match self {
-            Self::Checking => "Checking for updates…".dim(),
+            Self::Checking => "Checking for the next update…".dim(),
             Self::Current => "✓ Running the latest release".green().dim(),
             Self::Waiting(version) => {
-                format!("OpenAI released v{version} · Waiting for automatic integration").dim()
+                format!("The next update (v{version}) is waiting for automatic integration").dim()
             }
-            Self::Testing(version) => format!("GitHub is testing v{version}").dim(),
+            Self::Testing(version) => {
+                format!("GitHub is testing the next update (v{version})").dim()
+            }
             Self::Building(version) => {
                 format!("GitHub is building the next update (v{version})").dim()
             }
-            Self::BuildingRevision => "GitHub is building the next fork revision".dim(),
-            Self::Available(tag) => format!("↑ Update available · {tag}").blue(),
+            Self::BuildingRevision => "GitHub is building the next update".dim(),
+            Self::Available(tag) => format!("↑ Next update available · {tag}").blue(),
             Self::Ready(tag) => Span::styled(
-                format!("✓ Updated to {tag} · Applies on next launch"),
+                format!("✓ Next update installed ({tag}) · Applies on next launch"),
                 status_style(StatusTone::Success),
             ),
             Self::Conflict(version) => Span::styled(
-                format!("⚠ v{version} requires manual conflict resolution"),
+                format!("⚠ The next update (v{version}) requires manual conflict resolution"),
                 status_style(StatusTone::Failure),
             ),
             Self::Blocked(version) => Span::styled(
-                format!("⚠ GitHub failed to prepare v{version}"),
+                format!("⚠ GitHub failed to prepare the next update (v{version})"),
                 status_style(StatusTone::Failure),
             ),
             Self::Stale => Span::styled(
-                "⚠ Update progress has not changed in 6 hours",
+                "⚠ The next update has not progressed in 6 hours",
                 status_style(StatusTone::Attention),
             ),
             Self::InstallFailed(tag) => Span::styled(
-                format!("⚠ Could not install {tag} · See /status"),
+                format!("⚠ Could not install the next update ({tag}) · See /status"),
                 status_style(StatusTone::Failure),
             ),
             Self::Unknown => Span::styled(
-                "Could not check for updates · See /status",
+                "Could not check for the next update · See /status",
                 status_style(StatusTone::Attention),
             ),
         }
@@ -405,16 +407,33 @@ pub(crate) struct ForkStatus {
 }
 
 impl ForkStatus {
+    // [ag] Link the version in the header. The Updates tab shows the PR number.
     fn header_line(&self) -> HyperlinkLine {
-        let mut line = HyperlinkLine::new(self.notice.message().into());
-        let link = match (&self.notice, &self.workflow) {
-            (ForkNotice::Blocked(_) | ForkNotice::Stale, Some(url)) => Some(("View run", url)),
-            _ => self.link.as_ref().map(|(label, url)| (label.as_str(), url)),
-        };
-        if let Some((label, url)) = link {
+        let message = self.notice.message();
+        if matches!(self.notice, ForkNotice::Blocked(_) | ForkNotice::Stale)
+            && let Some(url) = &self.workflow
+        {
+            let mut line = HyperlinkLine::new(message.into());
             line.push_span(" · ".dim(), None);
-            line.push_span(label.to_owned().fg(accent_color()).underlined(), Some(url));
+            line.push_span("View run".fg(accent_color()).underlined(), Some(url));
+            return line;
         }
+        let Some((_, url)) = &self.link else {
+            return HyperlinkLine::new(message.into());
+        };
+        let anchor = self
+            .upstream
+            .as_ref()
+            .map(|base| format!("v{base}"))
+            .filter(|version| message.content.contains(version))
+            .unwrap_or_else(|| "next update".to_owned());
+        let Some((before, after)) = message.content.split_once(&anchor) else {
+            return HyperlinkLine::new(message.into());
+        };
+        let mut line = HyperlinkLine::default();
+        line.push_span(Span::styled(before.to_owned(), message.style), None);
+        line.push_span(anchor.fg(accent_color()).underlined(), Some(url));
+        line.push_span(Span::styled(after.to_owned(), message.style), None);
         line
     }
 }
