@@ -259,6 +259,8 @@ mod history_replay;
 mod home_cleanup_tests;
 #[path = "tests/luna_reserve_usage_tests.rs"]
 mod luna_reserve_usage_tests;
+// [ag] Cover MCP command submission and recovery.
+mod mcp_commands;
 mod mcp_startup;
 #[path = "tests/misalignment_policy_tests.rs"]
 mod misalignment_policy;

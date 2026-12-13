@@ -1,6 +1,14 @@
 # Codex fork features and tests
 
-This fork adds prompt suggestions, automatic updates, and upstream release integration to Codex CLI. See [CHANGELOG.md](CHANGELOG.md) for release history.
+This fork adds MCP prompts and skills to the Codex CLI picker, suggests prompts, updates the CLI automatically, and integrates upstream releases. See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+## MCP prompts and skills
+
+Typing `$` lists prompts and skills from connected MCP servers alongside local skills. Each MCP entry includes the server name and an `[MCP Prompt]` or `[MCP Skill]` label. Enter inserts the selection into the draft. For example, selecting Tack’s orientation prompt inserts `$tack:tack_getting_started`.
+
+Submitting the message loads the instructions from the selected server. Prompts accept arguments in the order the server specifies. Quotes group words into a single argument. If a required argument is missing or the server cannot load the instructions, Codex displays the error and restores the draft.
+
+Codex discovers prompts with `prompts/list` and skills through the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview). Codex checks skill metadata and verifies files against the server’s manifest when the server supplies one.
 
 ## Prompt suggestions
 
@@ -62,6 +70,11 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| [MCP discovery and file verification](../codex-rs/codex-mcp/src/resource_client/commands/tests.rs) | `ag_prompt_pages_preserve_parameters_and_assistant_messages`, `ag_mcp_skill_rejects_modified_supporting_files` |
+| [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
+| [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |
+| [MCP invocation](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft` |
+| [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
 | [Opening conversations](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn` |
 | [Suggestion generation and isolation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork` |
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_only_follows_enabled_successful_live_turns` |

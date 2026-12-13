@@ -331,6 +331,8 @@ impl ChatWidget {
                 }
             }
             ServerNotification::SkillsChanged(_) => {
+                // [ag] MCP servers can change their catalog during an open chat.
+                self.app_event_tx.send(AppEvent::RefreshMcpCommands);
                 self.refresh_skills_for_current_cwd(/*force_reload*/ true);
             }
             ServerNotification::ModelRerouted(_) => {}

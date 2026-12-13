@@ -162,12 +162,16 @@ pub(crate) fn encode_history_mentions_at_elements(
     if mentions.is_empty() || text.is_empty() {
         return text.to_string();
     }
-    let plugin_uses_span = |path| match mode {
-        HistoryMentionMode::Standard => {
-            is_account_plugin_mention_path(path)
-                || (is_cloud_plugin_mention_path(path) && path.contains('?'))
-        }
-        HistoryMentionMode::Cloud => is_cloud_plugin_mention_path(path),
+    // [ag] Preserve the server and original target even when two entries share a label.
+    let uses_span = |path| {
+        is_mcp_command_path(path)
+            || match mode {
+                HistoryMentionMode::Standard => {
+                    is_account_plugin_mention_path(path)
+                        || (is_cloud_plugin_mention_path(path) && path.contains('?'))
+                }
+                HistoryMentionMode::Cloud => is_cloud_plugin_mention_path(path),
+            }
     };
 
     let mut mentions_by_token: HashMap<(char, &str), VecDeque<&str>> = HashMap::new();
@@ -202,7 +206,7 @@ pub(crate) fn encode_history_mentions_at_elements(
                     .get(&(sigil, name))
                     .and_then(VecDeque::front)
                     .is_some_and(|path| {
-                        plugin_uses_span(path)
+                        uses_span(path)
                             || (sigil == PLUGIN_TEXT_MENTION_SIGIL
                                 && crate::task_mentions::valid_thread_path(path).is_some())
                     })
@@ -210,7 +214,7 @@ pub(crate) fn encode_history_mentions_at_elements(
                     .get_mut(&(sigil, name))
                     .and_then(VecDeque::pop_front)
             {
-                if plugin_uses_span(path) {
+                if uses_span(path) {
                     out.push_str(&format!("[{sigil}{name}]({path})"));
                 } else {
                     out.push_str(&crate::task_mentions::format_task_link(name, path));
@@ -237,7 +241,7 @@ pub(crate) fn encode_history_mentions_at_elements(
                             .and_then(VecDeque::front)
                             .is_some_and(|path| {
                                 crate::task_mentions::valid_thread_path(path).is_none()
-                                    && (!plugin_uses_span(path) || elements.is_empty())
+                                    && (!uses_span(path) || elements.is_empty())
                             })
                         && let Some(path) = mentions_by_token
                             .get_mut(&(sigil, name))
@@ -300,7 +304,7 @@ pub(crate) fn decode_history_mentions_with_at_mentions(
             let start = out.len();
             out.push(sigil);
             out.push_str(name);
-            if is_cloud_plugin_mention_path(path) {
+            if is_cloud_plugin_mention_path(path) || is_mcp_command_path(path) {
                 linked_mention_ranges.push(start..out.len());
             }
             mentions.push(LinkedMention {
@@ -380,7 +384,7 @@ pub(crate) fn parse_linked_tool_mention(
 
     let mut name_end = name_start + 1;
     while let Some(next_byte) = text_bytes.get(name_end)
-        && is_mention_name_char(*next_byte)
+        && (is_mention_name_char(*next_byte) || (sigil == TOOL_MENTION_SIGIL && *next_byte == b':'))
     {
         name_end += 1;
     }
@@ -415,6 +419,9 @@ pub(crate) fn parse_linked_tool_mention(
     }
 
     let name = &text[name_start..name_end];
+    if name.contains(':') && !is_mcp_command_path(path) {
+        return None;
+    }
     Some((name, path, path_end + 1))
 }
 
@@ -469,9 +476,14 @@ pub(crate) fn is_common_env_var(name: &str) -> bool {
     )
 }
 
+pub(crate) fn is_mcp_command_path(path: &str) -> bool {
+    path.starts_with("mcp-command://")
+}
+
 fn is_tool_path(path: &str) -> bool {
     path.starts_with("app://")
         || path.starts_with("mcp://")
+        || is_mcp_command_path(path)
         || path.starts_with("plugin://")
         || path.starts_with("skill://")
         || path

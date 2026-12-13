@@ -284,6 +284,8 @@ impl ChatWidget {
         self.sync_worktrees_enabled();
         self.sync_plugins_command_enabled();
         self.sync_goal_command_enabled();
+        // [ag] Never reuse another thread's commands or request handle.
+        self.reset_mcp_commands();
         self.refresh_plugin_mentions();
         let model_for_header = self.current_model().to_string();
         if display == SessionConfiguredDisplay::Normal {

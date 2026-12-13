@@ -293,20 +293,42 @@ impl ChatWidget {
 
         if let Some(prepared_images) = prepared_images {
             items.extend(prepared_images);
-        } else if self.snapshot_local_images && !local_images.is_empty() {
-            self.prepare_image_submission(
-                UserMessage {
-                    text,
-                    local_images,
-                    remote_image_urls,
-                    text_elements,
-                    mention_bindings,
-                },
-                history_record,
-                source,
-            );
-            return (true, None);
         } else {
+            // [ag] Prepare explicit MCP commands and images once, before recording the turn.
+            let requests = if matches!(
+                source,
+                UserMessageSource::Prompt
+                    | UserMessageSource::DirectEnter
+                    | UserMessageSource::StartupPrompt
+            ) && let Some(thread_id) = self.thread_id
+                && text.contains(':')
+            {
+                crate::mcp_commands::requests(
+                    &thread_id.to_string(),
+                    self.bottom_pane.mcp_commands(),
+                    &text,
+                    &mention_bindings,
+                )
+            } else {
+                Ok(Vec::new())
+            };
+            if (self.snapshot_local_images && !local_images.is_empty())
+                || !matches!(&requests, Ok(entries) if entries.is_empty())
+            {
+                self.prepare_submission(
+                    UserMessage {
+                        text,
+                        local_images,
+                        remote_image_urls,
+                        text_elements,
+                        mention_bindings,
+                    },
+                    history_record,
+                    source,
+                    requests,
+                );
+                return (true, None);
+            }
             items.extend(local_images.iter().map(|image| UserInput::LocalImage {
                 path: image.path.clone(),
                 detail: None,

@@ -250,6 +250,11 @@ impl ChatWidget {
             McpServerStartupState::Cancelled => McpStartupStatus::Cancelled,
         };
         self.update_mcp_startup_status((notification.name, notification.environment_id), status);
+        // [ag] Refresh after startup, including server removal and failed reconnects.
+        if self.mcp_startup_status.is_none() {
+            self.app_event_tx
+                .send(crate::app_event::AppEvent::RefreshMcpCommands);
+        }
         if refresh_connector_mentions {
             self.refresh_connector_mentions(/*force_refresh*/ false);
         }

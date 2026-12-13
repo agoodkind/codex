@@ -370,7 +370,8 @@ fn extract_tool_mentions_from_text_with_sigil(text: &str, sigil: char) -> ToolMe
 
         let mut name_end = name_start + 1;
         while let Some(next_byte) = text_bytes.get(name_end)
-            && is_mention_name_char(*next_byte)
+            // [ag] A server prefix must not invoke a local skill with the same name.
+            && (is_mention_name_char(*next_byte) || (sigil == '$' && *next_byte == b':'))
         {
             name_end += 1;
         }

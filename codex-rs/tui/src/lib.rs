@@ -197,6 +197,8 @@ mod markdown;
 mod markdown_render;
 mod markdown_stream;
 mod markdown_text_merge;
+// [ag] Resolve explicit MCP commands in the composer.
+mod mcp_commands;
 mod mention_codec;
 mod model_catalog;
 mod model_migration;

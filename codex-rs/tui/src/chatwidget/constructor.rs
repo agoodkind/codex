@@ -216,6 +216,8 @@ impl ChatWidget {
             statusline_disconnected: false,
             snapshot_local_images: false,
             thread_params_mode: crate::app_server_session::ThreadParamsMode::Embedded,
+            // [ag] Load commands after thread configuration.
+            mcp_commands: Default::default(),
             pending_image_submission: None,
             local_worktree_operations: true,
             windows_sandbox_local_server: false,

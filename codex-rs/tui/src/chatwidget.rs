@@ -297,6 +297,8 @@ mod questions;
 mod startup_submission;
 use self::interrupts::InterruptManager;
 mod keymap_picker;
+// [ag] Use this editor's MCP catalog for command completion.
+mod mcp_commands;
 mod mcp_startup;
 use self::mcp_startup::McpStartupStatus;
 mod misalignment_policy;
@@ -608,6 +610,8 @@ pub(crate) struct ChatWidget {
     /// Remote app servers cannot read image paths on the TUI host.
     pub(crate) snapshot_local_images: bool,
     pub(crate) thread_params_mode: crate::app_server_session::ThreadParamsMode,
+    // [ag] Keep discovery and invocation scoped to this editor.
+    mcp_commands: mcp_commands::CommandCatalog,
     pending_image_submission: Option<image_submission::PendingImageSubmission>,
     pub(crate) local_worktree_operations: bool,
     pub(crate) windows_sandbox_local_server: bool,

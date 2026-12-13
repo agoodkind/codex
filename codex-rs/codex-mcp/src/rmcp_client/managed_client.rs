@@ -59,7 +59,10 @@ impl ManagedClient {
         }
     }
 
-    async fn with_lease_request<T>(&self, operation: impl Future<Output = Result<T>>) -> Result<T> {
+    pub(crate) async fn with_lease_request<T>(
+        &self,
+        operation: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
         // Keep one copy of the request future as it passes through both lease scopes.
         let operation = std::pin::pin!(operation);
         self.with_active_shared_lease(async {
@@ -127,8 +130,23 @@ impl ManagedClient {
             .await?
     }
 
-    /// Reads a resource using this chat's input authority and lease lifetime.
+    // [ag] Check supporting files against the manifest retained when the skill loaded.
     pub(crate) async fn read_resource(
+        &self,
+        params: rmcp::model::ReadResourceRequestParams,
+        timeout: Option<Duration>,
+    ) -> Result<rmcp::model::ReadResourceResult> {
+        let uri = params.uri.clone();
+        let result = self.fetch_resource(params, timeout).await?;
+        self.tool_catalog
+            .skill_files
+            .verify(&uri, &result.contents)
+            .await?;
+        Ok(result)
+    }
+
+    /// Reads a resource using this chat's input authority and lease lifetime.
+    pub(crate) async fn fetch_resource(
         &self,
         mut params: rmcp::model::ReadResourceRequestParams,
         timeout: Option<Duration>,

@@ -913,6 +913,25 @@ impl RmcpClient {
         params: Option<PaginatedRequestParams>,
         timeout: Option<Duration>,
     ) -> Result<ListToolsResult> {
+        // [ag] A prompt or skill server can omit tools/list entirely.
+        if self
+            .current_session()
+            .await?
+            .service
+            .peer()
+            .peer_info()
+            .is_some_and(|info| {
+                let caps = &info.capabilities;
+                caps.tools.is_none()
+                    && (caps.prompts.is_some()
+                        || caps
+                            .extensions
+                            .as_ref()
+                            .is_some_and(|ext| ext.contains_key("io.modelcontextprotocol/skills")))
+            })
+        {
+            return Ok(ListToolsResult::with_all_items(Vec::new()));
+        }
         let mut params = crate::trace_context::traced_pagination(params);
         self.refresh_oauth_if_needed().await?;
         if self.requires_read_only_tools {
