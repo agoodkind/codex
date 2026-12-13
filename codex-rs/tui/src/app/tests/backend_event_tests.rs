@@ -51,7 +51,7 @@ async fn ag_update_notice_tracks_daemon_events() {
             )
             .await;
             let frame = render_bottom_popup(&app.chat_widget, 80);
-            assert_eq!(frame.contains("Update in progress please wait"), updating);
+            assert_eq!(frame.contains("Update in progress, please wait."), updating);
             assert_eq!(frame.contains("unsent work"), !updating);
         }
     }

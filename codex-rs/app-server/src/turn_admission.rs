@@ -134,7 +134,7 @@ impl TurnAdmission {
             return Err(server_draining_error());
         }
         if state.pause == Some(Pause::Updating) && !allow_during_update {
-            let mut error = invalid_request("Update in progress please wait");
+            let mut error = invalid_request("Update in progress, please wait.");
             error.data = Some(serde_json::json!({ "reason": "serverUpdating" }));
             return Err(error);
         }

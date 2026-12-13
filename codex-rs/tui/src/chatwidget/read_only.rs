@@ -37,7 +37,7 @@ impl ReadOnlyThread {
 }
 
 impl ChatWidget {
-    pub(crate) const DAEMON_UPDATE_NOTICE: &'static str = "Update in progress please wait";
+    pub(crate) const DAEMON_UPDATE_NOTICE: &'static str = "Update in progress, please wait.";
 
     pub(crate) fn daemon_updating(&self) -> bool {
         self.view_id()

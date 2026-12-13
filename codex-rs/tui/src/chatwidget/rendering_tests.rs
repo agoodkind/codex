@@ -246,7 +246,7 @@ async fn ag_update_notice_preserves_draft_attachments_and_queued_prompts() {
     assert!(contains_text(&render_frame(&widget, 80), "draft to keep"));
     sender.set_daemon_updating(owner, true);
     let frame = render_frame(&widget, 80);
-    assert!(contains_text(&frame, "Update in progress please wait"));
+    assert!(contains_text(&frame, "Update in progress, please wait."));
     for hidden in ["draft to keep", "retry", "fork"] {
         assert!(!contains_text(&frame, hidden));
     }
@@ -319,7 +319,7 @@ async fn ag_update_notice_allows_approval_for_running_turn() {
     );
     assert!(contains_text(
         &render_frame(&widget, 80),
-        "Update in progress please wait"
+        "Update in progress, please wait."
     ));
 
     widget.apply_external_edit("unsent draft".into());

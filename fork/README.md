@@ -54,7 +54,7 @@ The **Updates** tab in `/status` compares the background server version against 
 
 On Macs with Apple silicon, the CLI checks for new fork releases at startup, verifies each package before installing it for the next launch, and removes older packages after processes stop using them. Switching the managed background server from OpenAI releases to the fork requires a manual update.
 
-After the switch, the background server checks for fork releases separately. Once the updater verifies a new release, the server pauses new turns and connected fork clients show **Update in progress please wait** in place of the composer. Running turns continue to display output and accept answers and approvals.
+After the switch, the background server checks for fork releases separately. Once the updater verifies a new release, the server pauses new turns and connected fork clients show **Update in progress, please wait.** in place of the composer. Running turns continue to display output and accept answers and approvals.
 
 When active turns and pending requests finish, the updater restarts the server. Clients reconnect automatically and restore drafts and attachments. Queued prompts resume on the new server. If the updater cancels before restart, the current server resumes accepting turns. If the replacement fails to start or respond, the updater restores the previous release and reports the error.
 
