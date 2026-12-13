@@ -1,0 +1,41 @@
+# Codex fork changelog
+
+Each fork version combines the upstream OpenAI release number with a `+ag.` fork revision, such as `0.177.4+ag.1`. Release dates use UTC.
+
+## Unreleased
+
+- At startup, Codex shows update progress below the running version and links the version to an active integration pull request when one exists.
+- Starting a tool server does not cancel a pending prompt suggestion when a conversation reopens.
+- Forked conversations and side chats request a prompt suggestion from inherited history before their first local message, while new conversations with an empty history wait for the first reply.
+- Automated tests verify that reopened, forked, and side chats display a prompt suggestion before their first local message.
+- On `integrate/*` branches, the **Fork tests** job blocks automatic merging if the pull request omits or ignores any `ag_` Rust test that passed on `main`.
+
+## [0.177.4+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.1) · December 13, 2026
+
+- Codex requests a prompt suggestion when a conversation reopens with an empty composer, and temporary side chats use their live conversation history.
+- Upstream sync checks for the next stable OpenAI release while GitHub Actions builds an earlier version.
+
+## [0.177.3+ag.4](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.4) · December 12, 2026
+
+- Opening the **Updates** tab in `/status` compares the background server version against the CLI upstream version and displays release links, integration progress, and the last update check.
+- Fork release packages include the full CLI version in their metadata so the background server accepts fork builds during installation.
+- On Macs with Apple silicon, managed background servers install verified fork updates automatically and wait until active work finishes before restarting.
+- GitHub Actions cancels an in-progress release build when a newer merge starts another build.
+
+## [0.177.3+ag.3](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.3) · December 12, 2026
+
+- Typing hides the active prompt suggestion, and clearing the draft restores that suggestion.
+- Tapping a prompt suggestion copies it into the composer for editing, Space also accepts it when a connected Rex mobile client owns the pane, and `tui.prompt_suggestion_key` configures the acceptance key.
+- Startup headers show update status and link to the active integration pull request.
+- Codex removes older fork packages once running processes stop using them.
+
+## [0.177.3+ag.2](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.2) · December 12, 2026
+
+- GitHub Actions runs all fork tests in a single job and caches Cargo dependencies and build outputs.
+
+## [0.177.3+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.1) · December 12, 2026
+
+- Codex displays a prompt suggestion after each successful reply. Pressing Tab copies the suggestion into the composer for editing, and pressing Escape dismisses it.
+- Both the startup header and `codex --version` display the fork revision.
+- At startup, Codex checks for fork updates and verifies each package before installing it for the next launch.
+- Automated workflows import stable OpenAI releases and publish signed, notarized builds for Macs with Apple silicon.

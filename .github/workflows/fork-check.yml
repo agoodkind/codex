@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -42,4 +43,11 @@ jobs:
       - working-directory: .
         run: bash fork/cross/refresh.sh
       - name: Run fork tests
-        run: cargo test --config "$V8_PATCH" --locked --profile dev-small -p codex-utils-cli -p codex-config -p codex-tui -p codex-app-server -p codex-app-server-daemon --lib -- ::ag_
+        run: bash ../fork/tests.sh run
+      - name: Check for missing fork tests
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'integrate/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ../fork/tests.sh compare

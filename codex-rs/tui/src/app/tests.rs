@@ -103,6 +103,8 @@ pub(super) use safety_buffering::wait_for_turn_completed;
 mod saved_chat_loading;
 #[path = "tests/session_lifecycle_requests.rs"]
 mod session_lifecycle_requests;
+// [ag] Verify prompt suggestions when a conversation opens with inherited history.
+mod idle_prompt_suggestions;
 #[path = "tests/side_chat_policy_tests.rs"]
 mod side_chat_policy_tests;
 #[path = "tests/sidebar_chooser_hover_tests.rs"]
