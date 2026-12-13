@@ -136,14 +136,30 @@ impl EnvironmentCommandExecutor {
             sandbox.permissions = PermissionProfile::Disabled;
             sandbox
         });
+        // [ag] Local hooks get the turn exports after the owner's policy.
+        let (env_policy, env) = if self.turn.launch_environment.is_managed()
+            && !environment.environment().is_remote()
+        {
+            let mut base = self
+                .turn
+                .launch_environment
+                .shell_env(environment.shell_environment_policy(), None);
+            base.extend(env);
+            (None, base)
+        } else {
+            (
+                Some(exec_env_policy_from_shell_policy(
+                    environment.shell_environment_policy(),
+                )),
+                env,
+            )
+        };
         let params = ExecParams {
             process_id,
             metadata: None,
             argv,
             cwd: environment.cwd().clone(),
-            env_policy: Some(exec_env_policy_from_shell_policy(
-                environment.shell_environment_policy(),
-            )),
+            env_policy,
             shell_snapshot: None,
             env,
             tty: false,

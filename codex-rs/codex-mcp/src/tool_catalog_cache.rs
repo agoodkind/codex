@@ -338,8 +338,12 @@ impl ToolCatalogIdentity {
         client_context: (&ElicitationCapability, &ClientMcpExtensions),
         connection_identity: Option<(&McpServerConnectionIdentity, McpProtocolMode, bool)>,
     ) -> Option<Self> {
-        let transport =
-            ToolCatalogTransportIdentity::new(config, client_context, connection_identity)?;
+        let transport = ToolCatalogTransportIdentity::new(
+            config,
+            client_context,
+            connection_identity,
+            runtime_context,
+        )?;
         Some(Self {
             server_name: server_name.to_string(),
             transport,
@@ -364,6 +368,7 @@ impl ToolCatalogTransportIdentity {
         config: &McpServerConfig,
         client_context: (&ElicitationCapability, &ClientMcpExtensions),
         connection_identity: Option<(&McpServerConnectionIdentity, McpProtocolMode, bool)>,
+        runtime_context: &McpRuntimeContext,
     ) -> Option<Self> {
         let (client_elicitation_capability, client_mcp_extensions) = client_context;
         if let McpServerTransportConfig::StreamableHttp {
@@ -415,20 +420,9 @@ impl ToolCatalogTransportIdentity {
                 ))
                 .ok()?,
             );
-            let mut env_vars = bearer_token_env_var
-                .iter()
-                .chain(env_http_headers.iter().flat_map(|headers| headers.values()))
-                .collect::<Vec<_>>();
-            env_vars.sort_unstable();
-            env_vars.dedup();
-            for name in env_vars {
-                hasher.update(name.as_bytes());
-                if connection_identity.credential_policy == McpCredentialPolicy::HostFallbackAllowed
-                {
-                    let mut value_hasher = DefaultHasher::new();
-                    std::env::var_os(name).hash(&mut value_hasher);
-                    hasher.update(value_hasher.finish().to_le_bytes());
-                }
+            // [ag] Partition cached catalogs by the same inputs as live connections.
+            if connection_identity.credential_policy == McpCredentialPolicy::HostFallbackAllowed {
+                hash_launch_inputs(&mut hasher, config, runtime_context);
             }
             return Some(Self::StreamableHttp {
                 fingerprint: hasher.finalize().into(),
@@ -478,15 +472,21 @@ impl ToolCatalogTransportIdentity {
             ))
             .ok()?,
         );
-        for env_var in env_vars {
-            hasher.update(env_var.name().as_bytes());
-            let mut value_hasher = DefaultHasher::new();
-            std::env::var_os(env_var.name()).hash(&mut value_hasher);
-            hasher.update(value_hasher.finish().to_le_bytes());
-        }
+        hash_launch_inputs(&mut hasher, config, runtime_context);
 
         Some(Self::Stdio {
             fingerprint: hasher.finalize().into(),
         })
     }
+}
+
+fn hash_launch_inputs(
+    hasher: &mut Sha1,
+    config: &McpServerConfig,
+    runtime_context: &McpRuntimeContext,
+) {
+    let mut value_hasher = DefaultHasher::new();
+    crate::server::launch_inputs(config, &runtime_context.launch_environment)
+        .hash(&mut value_hasher);
+    hasher.update(value_hasher.finish().to_le_bytes());
 }

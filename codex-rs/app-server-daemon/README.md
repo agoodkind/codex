@@ -19,9 +19,11 @@ Windows automatic attachment requires the canonical socket address to fit the
 resolved address exceeds that limit falls back to the embedded server. Use a
 shorter `CODEX_HOME` to share the daemon; discovery does not trust a mutable alias.
 
-Shared clients use the environment inherited when the daemon started. Opening a
-new terminal or clearing variables there does not clear the running daemon's
-environment; per-client environment isolation is not provided.
+<!-- [ag] Local CLI launches replace the daemon's exports on macOS and Linux. -->
+On macOS and Linux, the managed daemon uses the fork’s
+[shared environment](../../fork/README.md#shared-environment).
+On Windows, shared clients inherit the daemon’s startup environment.
+
 An invocation that sets `CODEX_EXEC_SERVER_URL` skips implicit daemon attachment
 so its executor selection is preserved. If an implicitly discovered daemon cannot
 initialize the connection, the TUI starts an embedded server instead. Explicit

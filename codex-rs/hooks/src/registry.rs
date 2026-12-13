@@ -66,6 +66,8 @@ pub struct Hooks {
     // TODO: Once legacy `notify` is removed, capture this snapshot in `CommandHookRuntime::new`
     // and remove the environment plumbing from `Hooks` and `from_config`.
     environment: Arc<Vec<(OsString, OsString)>>,
+    // [ag] Rebind notify and command hooks together without dropping async work.
+    notify_argv: Option<Vec<String>>,
     after_agent: Arc<[Hook]>,
     engine: ClaudeHooksEngine,
     plugin_hook_sources: Arc<[PluginHookSource]>,
@@ -99,6 +101,38 @@ impl Hooks {
             Arc::clone(&self.environment),
             |shell| self.engine.command_runtime.reconfigured(shell),
         )
+    }
+
+    // [ag] The old runtime stays alive for hooks already in progress.
+    pub fn with_launch_environment(
+        self: &Arc<Self>,
+        launch: &codex_protocol::launch_environment::EnvironmentSnapshot,
+    ) -> Arc<Self> {
+        if self.environment.len() == launch.vars().len()
+            && self.environment.iter().all(|(key, value)| {
+                key.to_str()
+                    .and_then(|name| launch.vars().get(name))
+                    .is_some_and(|expected| value == std::ffi::OsStr::new(expected))
+            })
+        {
+            return Arc::clone(self);
+        }
+        let mut hooks = self.as_ref().clone();
+        hooks.environment = Arc::new(
+            launch
+                .vars()
+                .iter()
+                .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+                .collect(),
+        );
+        hooks.engine.command_runtime.environment = Arc::clone(&hooks.environment);
+        hooks.after_agent = hooks
+            .notify_argv
+            .clone()
+            .map(|argv| crate::legacy_notify::notify_hook(argv, Arc::clone(&hooks.environment)))
+            .into_iter()
+            .collect();
+        Arc::new(hooks)
     }
 
     pub fn matches_plugin_hooks<'a>(
@@ -177,9 +211,11 @@ impl Hooks {
         environment: Arc<Vec<(OsString, OsString)>>,
         build_runtime: impl FnOnce(CommandShell) -> CommandHookRuntime,
     ) -> Self {
-        let after_agent = config
+        let notify_argv = config
             .legacy_notify_argv
-            .filter(|argv| !argv.is_empty() && !argv[0].is_empty())
+            .filter(|argv| !argv.is_empty() && !argv[0].is_empty());
+        let after_agent = notify_argv
+            .clone()
             .map(|argv| crate::legacy_notify::notify_hook(argv, Arc::clone(&environment)))
             .into_iter()
             .collect();
@@ -198,6 +234,7 @@ impl Hooks {
         );
         Self {
             environment,
+            notify_argv,
             after_agent,
             engine,
             plugin_hook_sources: config.plugin_hook_sources.into(),

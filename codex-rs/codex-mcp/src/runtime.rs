@@ -42,6 +42,7 @@ use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use codex_protocol::ThreadId;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
+use codex_protocol::launch_environment::EnvironmentSnapshot;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::McpResourceOriginCheckpoint;
@@ -49,7 +50,7 @@ use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_rmcp_client::ElicitationResponse;
-use codex_rmcp_client::with_http_headers_helper;
+use codex_rmcp_client::with_http_headers_helper_from;
 use rmcp::model::ReadResourceRequestParams;
 use rmcp::model::ReadResourceResult;
 use rmcp::model::RequestId;
@@ -137,6 +138,8 @@ pub struct McpRuntimeInput {
 /// their exact connections and configuration for as long as they are needed.
 pub struct McpRuntime {
     current: ArcSwap<PublishedMcpRuntime>,
+    // [ag] A publication and its lazy clients must see the same launch.
+    launch_environment: ArcSwap<EnvironmentSnapshot>,
     // This mutex is held only through synchronous publication, never network I/O or call drain.
     catalog_publication: Mutex<u64>,
     // Old bindings keep leases alive after publication; cancellation alone does not release them.
@@ -308,6 +311,7 @@ impl McpRuntime {
     /// runtime handle before its full MCP inputs are available.
     pub fn empty(prefix_mcp_tool_names: bool) -> Self {
         Self {
+            launch_environment: ArcSwap::from_pointee(EnvironmentSnapshot::current()),
             current: ArcSwap::from_pointee(PublishedMcpRuntime {
                 connections: Arc::new(McpConnectionSet::empty(prefix_mcp_tool_names)),
                 config: None,
@@ -335,6 +339,33 @@ impl McpRuntime {
             resource_origins: Mutex::default(),
             ema_auth: OnceLock::new(),
         }
+    }
+
+    // [ag] Reconcile at the turn boundary only when an MCP input changed.
+    pub fn set_launch_environment(&self, snapshot: &EnvironmentSnapshot) -> bool {
+        if !snapshot.is_managed() {
+            return false;
+        }
+        let previous = self.launch_environment.load();
+        if std::ptr::eq(previous.vars(), snapshot.vars()) {
+            return false;
+        }
+        self.launch_environment.store(Arc::new(snapshot.clone()));
+        let changed = self.current.load().config.as_ref().is_some_and(|config| {
+            config.mcp_server_catalog.servers().any(|(_, server)| {
+                let settings = server.config();
+                settings.enabled
+                    && settings.is_local_environment()
+                    && server.credential_policy()
+                        == crate::server::McpCredentialPolicy::HostFallbackAllowed
+                    && crate::server::launch_inputs(settings, &previous)
+                        != crate::server::launch_inputs(settings, snapshot)
+            })
+        });
+        if changed {
+            self.invalidate_resource_caches();
+        }
+        changed
     }
 
     /// Updates this thread's bounded resource provenance from a live or restored event.
@@ -428,7 +459,9 @@ impl McpRuntime {
         }
     }
 
-    async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) {
+    async fn publish(&self, mut input: McpRuntimeInput, reuse_previous: bool) {
+        input.runtime_context.launch_environment =
+            self.launch_environment.load_full().as_ref().clone();
         // Also cover callers which replace the runtime without Core's dirty-state machinery.
         self.invalidate_apps_tool_refresh();
         let current = self.current.load_full();
@@ -1209,6 +1242,7 @@ impl McpRuntime {
 /// environment registry, captured thread selections, and the host-local cwd used by MCP processes.
 #[derive(Clone)]
 pub struct McpRuntimeContext {
+    pub(crate) launch_environment: EnvironmentSnapshot,
     pub(crate) connection_pool: Option<McpConnectionPool>,
     environment_manager: Arc<EnvironmentManager>,
     environment_selections: Arc<[TurnEnvironmentSelection]>,
@@ -1227,7 +1261,13 @@ pub fn apply_http_headers_helper(
     config: &codex_config::McpServerConfig,
     local_process_cwd: PathBuf,
 ) -> Result<Arc<dyn HttpClient>, String> {
-    apply_http_headers_helper_at(client, config, local_process_cwd, /*wire_url*/ None)
+    apply_http_headers_helper_at(
+        client,
+        config,
+        local_process_cwd,
+        /*wire_url*/ None,
+        EnvironmentSnapshot::current(),
+    )
 }
 
 pub(crate) fn apply_http_headers_helper_at(
@@ -1235,6 +1275,7 @@ pub(crate) fn apply_http_headers_helper_at(
     config: &codex_config::McpServerConfig,
     local_process_cwd: PathBuf,
     wire_url: Option<&str>,
+    launch_environment: EnvironmentSnapshot,
 ) -> Result<Arc<dyn HttpClient>, String> {
     if matches!(
         config.disabled_reason,
@@ -1256,8 +1297,14 @@ pub(crate) fn apply_http_headers_helper_at(
     if !config.is_local_environment() {
         return Err("HTTP headers helpers can only run in the local environment".to_string());
     }
-    with_http_headers_helper(client, wire_url.unwrap_or(url), helper, local_process_cwd)
-        .map_err(|error| error.to_string())
+    with_http_headers_helper_from(
+        client,
+        wire_url.unwrap_or(url),
+        helper,
+        local_process_cwd,
+        launch_environment,
+    )
+    .map_err(|error| error.to_string())
 }
 
 impl McpRuntimeContext {
@@ -1268,6 +1315,7 @@ impl McpRuntimeContext {
         );
         Self {
             connection_pool: None,
+            launch_environment: EnvironmentSnapshot::current(),
             environment_manager,
             environment_selections: Arc::default(),
             ready_environments: HashMap::new(),
@@ -1391,7 +1439,13 @@ impl McpRuntimeContext {
             Some(environment) if environment.is_remote() => environment.get_http_client(),
             Some(_) | None => self.local_http_client(),
         };
-        apply_http_headers_helper(client, config, self.local_process_cwd())
+        apply_http_headers_helper_at(
+            client,
+            config,
+            self.local_process_cwd(),
+            None,
+            self.launch_environment.clone(),
+        )
     }
 }
 
@@ -1445,6 +1499,38 @@ mod tests {
             oauth_resource: None,
             tools: HashMap::new(),
         }
+    }
+
+    // [ag] Only a change to the environment of a registered server requires a refresh.
+    #[test]
+    fn ag_refresh_mcp_only_for_effective_launch_changes() -> anyhow::Result<()> {
+        let mut runtime = McpRuntime::empty(true);
+        let mut config = crate::mcp::tests::test_mcp_config(std::env::temp_dir());
+        let mut catalog = config.mcp_server_catalog.to_builder();
+        catalog.register(crate::McpServerRegistration::from_config(
+            "sample".into(),
+            serde_json::from_value(serde_json::json!({
+                "command": "sample",
+                "env": {"PATH": "/fixed"},
+                "env_vars": ["EXPLICIT"],
+            }))?,
+        ));
+        config.mcp_server_catalog = catalog.build();
+        let mut state = runtime.current.into_inner();
+        Arc::get_mut(&mut state).expect("new runtime").config = Some(Arc::new(config));
+        runtime.current = ArcSwap::new(state);
+
+        let mut exports = HashMap::from([("PATH".into(), "/tools".into())]);
+        let first = EnvironmentSnapshot::from_vars(exports.clone());
+        runtime.set_launch_environment(&first);
+        assert!(!runtime.set_launch_environment(&first));
+        exports.insert("PATH".into(), "/other".into());
+        assert!(!runtime.set_launch_environment(&EnvironmentSnapshot::from_vars(exports.clone())));
+        exports.insert("EXPLICIT".into(), "configured".into());
+        assert!(runtime.set_launch_environment(&EnvironmentSnapshot::from_vars(exports.clone())));
+        exports.remove("EXPLICIT");
+        assert!(runtime.set_launch_environment(&EnvironmentSnapshot::from_vars(exports)));
+        Ok(())
     }
 
     #[tokio::test]

@@ -43,7 +43,8 @@ pub(crate) struct ExecOptions {
 #[derive(Clone, Debug)]
 pub(crate) struct ExecServerEnvConfig {
     pub(crate) policy: codex_exec_server::ExecEnvPolicy,
-    pub(crate) local_policy_env: HashMap<String, String>,
+    // [ag] Only remote or standalone clients need an overlay against process exports.
+    pub(crate) local_policy_env: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug)]

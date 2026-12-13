@@ -259,6 +259,57 @@ fn required_hooks_stack(
     .expect("config layer stack")
 }
 
+// [ag] A pending hook uses the exports from its own turn.
+#[cfg(unix)]
+#[tokio::test]
+async fn ag_hook_uses_its_turn_environment() -> anyhow::Result<()> {
+    use codex_protocol::launch_environment::EnvironmentSnapshot;
+    let temp = tempdir()?;
+    let stack = required_hooks_stack(
+        managed_hooks_for_current_platform(
+            temp.path(),
+            pre_tool_use_hook_events("/usr/bin/printenv AG_HOOK_EXPORT"),
+        ),
+        RequirementSource::LegacyManagedConfigTomlFromMdm,
+    );
+    let (hooks, _receiver) = crate::Hooks::new(
+        crate::HooksConfig {
+            feature_enabled: true,
+            config_layer_stack: Some(stack),
+            ..Default::default()
+        },
+        ThreadId::new(),
+        mcp_executor(),
+    )?;
+    let first =
+        Arc::new(hooks).with_launch_environment(&EnvironmentSnapshot::from_vars(HashMap::from([
+            ("AG_HOOK_EXPORT".into(), "first".into()),
+        ])));
+    let next = first.with_launch_environment(&EnvironmentSnapshot::from_vars(HashMap::new()));
+    let request = PreToolUseRequest {
+        session_id: ThreadId::new(),
+        turn_id: "turn-1".into(),
+        subagent: None,
+        cwd: cwd(),
+        tool_cwd: None,
+        transcript_path: None,
+        model: "gpt-test".into(),
+        permission_mode: "default".into(),
+        tool_name: "Bash".into(),
+        matcher_aliases: Vec::new(),
+        tool_use_id: "tool-1".into(),
+        parent_tool_use_id: None,
+        tool_target_is_remote: None,
+        tool_input: serde_json::json!({}),
+        review_only: false,
+    };
+    let before = first.run_pre_tool_use(request.clone()).await;
+    let after = next.run_pre_tool_use(request).await;
+    assert_eq!(before.hook_events[0].run.status, HookRunStatus::Completed);
+    assert_eq!(after.hook_events[0].run.status, HookRunStatus::Failed);
+    Ok(())
+}
+
 #[test]
 fn recorded_review_selects_only_synchronous_hooks_without_changing_live_selection() {
     let temp = tempdir().expect("create temp dir");

@@ -43,6 +43,7 @@ use codex_exec_server::ExecEnvPolicy;
 use codex_exec_server::ExecParams;
 use codex_exec_server::ExecProcess;
 use codex_protocol::config_types::ShellEnvironmentPolicyInherit;
+use codex_protocol::launch_environment::EnvironmentSnapshot;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 #[cfg(unix)]
@@ -79,8 +80,8 @@ use crate::executor_process_transport::ExecutorProcessTransport;
 use crate::local_stdio_transport::LocalStdioTransport;
 use crate::program_resolver;
 use crate::protocol_mode::McpProtocolMode;
-use crate::utils::create_env_for_mcp_server;
 use crate::utils::create_env_overlay_for_remote_mcp_server;
+use crate::utils::local_mcp_environment;
 use crate::utils::remote_mcp_env_var_names;
 
 // General purpose public code.
@@ -319,6 +320,8 @@ impl StdioServerCommand {
 #[derive(Clone)]
 pub struct LocalStdioServerLauncher {
     fallback_cwd: PathBuf,
+    // [ag] Keep delayed launches and retries on the same environment.
+    launch_environment: EnvironmentSnapshot,
 }
 
 impl LocalStdioServerLauncher {
@@ -327,7 +330,15 @@ impl LocalStdioServerLauncher {
     /// `fallback_cwd` is used when the MCP server config omits `cwd`, so
     /// relative commands resolve from the caller's runtime working directory.
     pub fn new(fallback_cwd: PathBuf) -> Self {
-        Self { fallback_cwd }
+        Self {
+            fallback_cwd,
+            launch_environment: EnvironmentSnapshot::current(),
+        }
+    }
+
+    pub fn with_launch_environment(mut self, snapshot: EnvironmentSnapshot) -> Self {
+        self.launch_environment = snapshot;
+        self
     }
 }
 
@@ -336,12 +347,12 @@ impl StdioServerLauncher for LocalStdioServerLauncher {
         &self,
         command: StdioServerCommand,
     ) -> BoxFuture<'static, io::Result<StdioServerTransport>> {
-        let fallback_cwd = self.fallback_cwd.clone();
+        let launcher = self.clone();
         async move {
             // Cancel queued launches when startup is dropped. A worker that already started
             // drops its transport and cleans up the child when it finishes.
             AbortOnDropHandle::new(tokio::task::spawn_blocking(move || {
-                Self::launch_server(command, fallback_cwd)
+                launcher.launch_server(command)
             }))
             .await
             .map_err(io::Error::other)?
@@ -449,10 +460,7 @@ mod private {
 impl private::Sealed for LocalStdioServerLauncher {}
 
 impl LocalStdioServerLauncher {
-    fn launch_server(
-        command: StdioServerCommand,
-        fallback_cwd: PathBuf,
-    ) -> io::Result<StdioServerTransport> {
+    fn launch_server(self, command: StdioServerCommand) -> io::Result<StdioServerTransport> {
         let StdioServerCommand {
             program,
             args,
@@ -463,8 +471,9 @@ impl LocalStdioServerLauncher {
             replacement_slot,
         } = command;
         let program_name = program.to_string_lossy().into_owned();
-        let envs = create_env_for_mcp_server(env, &env_vars).map_err(io::Error::other)?;
-        let cwd = cwd.map(PathBuf::from).unwrap_or(fallback_cwd);
+        let envs = local_mcp_environment(&self.launch_environment, env, &env_vars)
+            .map_err(io::Error::other)?;
+        let cwd = cwd.map(PathBuf::from).unwrap_or(self.fallback_cwd);
         let resolved_program =
             program_resolver::resolve(program, &envs, &cwd).map_err(io::Error::other)?;
 

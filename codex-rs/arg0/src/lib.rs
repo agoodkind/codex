@@ -161,6 +161,10 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
         std::process::exit(exit_code);
     }
 
+    // [ag] Capture exports after removing pane credentials and before changing PATH.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    codex_protocol::launch_environment::capture_launch();
+
     // This modifies the environment, which is not thread-safe, so do this
     // before creating any threads/the Tokio runtime.
     load_dotenv();

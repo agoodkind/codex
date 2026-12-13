@@ -365,6 +365,8 @@ impl Session {
             turn.finishing = None;
             Arc::clone(&turn.turn_state)
         };
+        // [ag] Only an admitted turn may change this session's MCP clients.
+        self.adopt_launch_environment(&turn_context.launch_environment);
         turn_state.lock().await.token_usage_at_turn_start = token_usage_at_turn_start.clone();
         self.emit_turn_start_lifecycle(
             turn_context.as_ref(),

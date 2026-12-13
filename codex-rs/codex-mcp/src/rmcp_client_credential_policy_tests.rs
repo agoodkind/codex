@@ -31,6 +31,36 @@ fn servers_without_environment_credentials_do_not_require_host_fallback() {
     }
 }
 
+// [ag] Removing a credential must not restore the original daemon value.
+#[test]
+fn ag_local_mcp_uses_the_turn_bearer_token() -> anyhow::Result<()> {
+    use codex_protocol::launch_environment::EnvironmentSnapshot;
+    use std::collections::HashMap;
+
+    let active = EnvironmentSnapshot::from_vars(HashMap::from([("PATH".into(), "fixture".into())]));
+    let next = EnvironmentSnapshot::from_vars(HashMap::new());
+    let resolve = |snapshot| {
+        super::resolve_launch_bearer_token(
+            "docs",
+            Some("PATH"),
+            McpCredentialPolicy::HostFallbackAllowed,
+            Some(snapshot),
+        )
+    };
+    assert!(resolve(&next).unwrap_err().to_string().contains("not set"));
+    assert_eq!(resolve(&active)?.as_deref(), Some("fixture"));
+    assert!(
+        super::resolve_launch_bearer_token(
+            "docs",
+            Some("PATH"),
+            McpCredentialPolicy::ExecutorOnly,
+            Some(&active),
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
 #[test]
 fn configured_credentials_retain_host_environment_resolution() {
     // PATH is nonsecret and read without changing the process environment.

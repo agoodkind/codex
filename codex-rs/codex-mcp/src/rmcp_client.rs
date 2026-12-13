@@ -77,6 +77,7 @@ use codex_connectors::ConnectorRuntimeSnapshot;
 use codex_exec_server::Environment;
 use codex_login::AuthChangeState;
 use codex_otel::auth_storage::AuthStorageOriginator;
+use codex_protocol::launch_environment::EnvironmentSnapshot;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::McpServerInfo;
 use codex_protocol::protocol::Event;
@@ -1186,10 +1187,21 @@ fn is_untrusted_connector_meta_key(key: &str) -> bool {
     UNTRUSTED_CONNECTOR_META_KEYS.contains(&key)
 }
 
+#[cfg(test)]
 fn resolve_bearer_token(
     server_name: &str,
     bearer_token_env_var: Option<&str>,
     credential_policy: McpCredentialPolicy,
+) -> Result<Option<String>> {
+    resolve_launch_bearer_token(server_name, bearer_token_env_var, credential_policy, None)
+}
+
+// [ag] Bind local credentials to the turn without overriding executor authorization.
+fn resolve_launch_bearer_token(
+    server_name: &str,
+    bearer_token_env_var: Option<&str>,
+    credential_policy: McpCredentialPolicy,
+    launch_environment: Option<&EnvironmentSnapshot>,
 ) -> Result<Option<String>> {
     let Some(env_var) = bearer_token_env_var else {
         return Ok(None);
@@ -1201,7 +1213,17 @@ fn resolve_bearer_token(
         ));
     }
 
-    match env::var(env_var) {
+    let token = if let Some(snapshot) = launch_environment.filter(|snapshot| snapshot.is_managed())
+    {
+        snapshot
+            .vars()
+            .get(env_var)
+            .cloned()
+            .ok_or(env::VarError::NotPresent)
+    } else {
+        env::var(env_var)
+    };
+    match token {
         Ok(value) => {
             if value.is_empty() {
                 Err(anyhow!(
@@ -1668,9 +1690,10 @@ pub(crate) async fn make_rmcp_client(
                 // TODO(starr): Unify local stdio MCP launch with
                 // `ExecutorStdioServerLauncher` once the executor-backed path
                 // preserves `LocalStdioServerLauncher` semantics.
-                Arc::new(LocalStdioServerLauncher::new(
-                    runtime_context.local_process_cwd(),
-                )) as Arc<dyn StdioServerLauncher>
+                Arc::new(
+                    LocalStdioServerLauncher::new(runtime_context.local_process_cwd())
+                        .with_launch_environment(runtime_context.launch_environment.clone()),
+                ) as Arc<dyn StdioServerLauncher>
             } else {
                 let Some(environment) = resolved_environment.as_ref() else {
                     unreachable!(
@@ -1732,6 +1755,7 @@ pub(crate) async fn make_rmcp_client(
                         server.config(),
                         runtime_context.local_process_cwd(),
                         Some(url),
+                        runtime_context.launch_environment.clone(),
                     )
                     .map_err(anyhow::Error::msg)?;
                     (url.to_owned(), client)
@@ -1772,10 +1796,11 @@ pub(crate) async fn make_rmcp_client(
                     Some(StreamableHttpBearerToken::ProvidedByHttpClient),
                 )
             } else {
-                let token = resolve_bearer_token(
+                let token = resolve_launch_bearer_token(
                     server_name,
                     bearer_token_env_var.as_deref(),
                     server.credential_policy(),
+                    is_local_environment.then_some(&runtime_context.launch_environment),
                 )
                 .map_err(StartupOutcomeError::from)?
                 .map(StreamableHttpBearerToken::Resolved);
@@ -1788,7 +1813,7 @@ pub(crate) async fn make_rmcp_client(
             } else {
                 StreamableHttpRedirectMode::Legacy
             };
-            RmcpClient::new_streamable_http_client_with_protocol_mode_and_redirect_mode(
+            RmcpClient::new_streamable_http_client_with_environment(
                 oauth_credential_name.as_ref(),
                 &url,
                 resolved_bearer_token,
@@ -1803,6 +1828,7 @@ pub(crate) async fn make_rmcp_client(
                 redirect_mode,
                 oauth_refresh_mode,
                 server.request_hook().cloned(),
+                is_local_environment.then_some(runtime_context.launch_environment.clone()),
             )
             .await
             .map_err(StartupOutcomeError::from)

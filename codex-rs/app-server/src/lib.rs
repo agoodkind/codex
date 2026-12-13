@@ -599,6 +599,18 @@ pub async fn run_main_with_transport_options(
     };
     config.validate_windows_mxc_requirement()?;
     config.auth_config().validate()?;
+    // [ag] Seed the shared environment before recovery or any remote turn.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if managed_daemon {
+        let launch = codex_protocol::launch_environment::take_launch();
+        let vars = if config.permissions.allow_login_shell {
+            codex_app_server_daemon::login_environment().await?
+        } else {
+            launch?
+                .ok_or_else(|| std::io::Error::other("Missing managed daemon launch environment"))?
+        };
+        codex_protocol::launch_environment::publish(vars);
+    }
     let auth_manager =
         AuthManager::shared_from_config(&config, /*enable_codex_api_key_env*/ false)
             .await
@@ -869,6 +881,9 @@ pub async fn run_main_with_transport_options(
                 } else if managed_daemon && codex_app_server_daemon::APPLE_SILICON {
                     // [ag] Allow the updater to stop an idle daemon on Apple Silicon.
                     DaemonShutdownAccess::IdleOnly
+                } else if managed_daemon && cfg!(any(target_os = "macos", target_os = "linux")) {
+                    // [ag] Allow environment updates independently of idle restarts.
+                    DaemonShutdownAccess::EnvironmentOnly
                 } else {
                     DaemonShutdownAccess::Disabled
                 },

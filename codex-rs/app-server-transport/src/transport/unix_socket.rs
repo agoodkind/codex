@@ -40,6 +40,8 @@ const MAX_UNFRAGMENTED_MESSAGE_BYTES_HEADER: &str =
 #[derive(Clone, Copy)]
 pub enum DaemonShutdownAccess {
     Disabled,
+    // [ag] Managed Unix servers can accept exports without enabling shutdown.
+    EnvironmentOnly,
     // [ag] Allow the updater to stop only an idle daemon.
     IdleOnly,
     Managed,
@@ -182,6 +184,19 @@ async fn run_control_socket_acceptor(
 
         let transport_event_tx = transport_event_tx.clone();
         tokio::spawn(async move {
+            // [ag] Handle launch data before the WebSocket implementation can log frames.
+            #[cfg(unix)]
+            let mut stream = tokio::io::BufReader::new(stream);
+            #[cfg(unix)]
+            if crate::daemon_environment::handle_request(
+                &mut stream,
+                daemon_shutdown_access,
+                codex_protocol::launch_environment::publish,
+            )
+            .await
+            {
+                return;
+            }
             let mut shutdown_request = false;
             let mut negotiated_compression = WebSocketCompression::Plain;
             let websocket_config = WebSocketConfig::default();
@@ -198,7 +213,10 @@ async fn run_control_socket_acceptor(
                  mut response: HandshakeResponse| {
                     if request.uri().path() == "/daemon/shutdown" {
                         // [ag] Accept idle shutdown requests on the control socket.
-                        if matches!(daemon_shutdown_access, DaemonShutdownAccess::Disabled) {
+                        if matches!(
+                            daemon_shutdown_access,
+                            DaemonShutdownAccess::Disabled | DaemonShutdownAccess::EnvironmentOnly
+                        ) {
                             let mut rejection = Response::new(Some("unmanaged server".to_string()));
                             *rejection.status_mut() = StatusCode::FORBIDDEN;
                             return Err(rejection);
@@ -254,8 +272,8 @@ async fn run_control_socket_acceptor(
 }
 
 // [ag] Require an idle server and updater confirmation for idle restarts.
-async fn run_daemon_shutdown(
-    mut websocket: tokio_tungstenite::WebSocketStream<UnixStream>,
+async fn run_daemon_shutdown<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    mut websocket: tokio_tungstenite::WebSocketStream<S>,
     transport_event_tx: mpsc::Sender<TransportEvent>,
     access: DaemonShutdownAccess,
 ) {

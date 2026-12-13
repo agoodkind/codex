@@ -12,6 +12,12 @@ readonly PACKAGES=(
     codex-tui
     codex-app-server
     codex-app-server-daemon
+    codex-app-server-transport
+    codex-protocol
+    codex-core
+    codex-hooks
+    codex-mcp
+    codex-rmcp-client
 )
 
 run_tests() {

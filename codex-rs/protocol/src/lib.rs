@@ -38,6 +38,8 @@ pub mod error;
 pub mod exec_output;
 pub mod hooks;
 pub mod items;
+// [ag] Share the local daemon's immutable launch environment.
+pub mod launch_environment;
 mod legacy_events;
 pub mod mcp;
 pub mod mcp_approval_meta;
