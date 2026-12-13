@@ -1,0 +1,138 @@
+name: Release Codex for Apple Silicon
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_COMMIT: ${{ github.sha }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+  TARGET: aarch64-apple-darwin
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      revision: ${{ steps.prepare.outputs.revision }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: prepare
+        run: ruby fork/release/release.rb prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  cli:
+    needs: prepare
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    env:
+      CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/fork-cache
+        with:
+          profile: release
+      - run: bash fork/cross/refresh.sh
+      - name: Cross-compile the Apple Silicon CLI
+        run: bash fork/cross/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli
+          path: cli/
+          if-no-files-found: error
+          overwrite: true
+
+  sign:
+    needs: [prepare, cli]
+    runs-on: ubuntu-24.04-arm
+    environment: release
+    env:
+      CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
+      stage: ${{ steps.failure.outputs.stage }}
+    steps:
+      - *checkout
+      - id: upstream
+        run: ruby fork/release/package.rb prepare
+      - uses: actions/download-artifact@v8
+        with:
+          name: cli
+          path: cli
+      - id: signing
+        run: ruby fork/release/package.rb sign
+        env:
+          APPLE_P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+      - id: packaging
+        run: ruby fork/release/package.rb assemble
+      - id: notarization
+        run: ruby fork/release/package.rb notarize
+        env:
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+      - id: verify
+        run: ruby fork/release/package.rb archive
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified
+          path: codex-aarch64-apple-darwin.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+      - id: failure
+        if: failure()
+        run: echo "stage=$STAGE" >> "$GITHUB_OUTPUT"
+        env:
+          STAGE: >-
+            ${{ steps.upstream.outcome == 'failure' && 'upstream package verification' ||
+                steps.signing.outcome == 'failure' && 'signing' ||
+                steps.packaging.outcome == 'failure' && 'packaging' ||
+                steps.notarization.outcome == 'failure' && 'notarization' ||
+                steps.verify.outcome == 'failure' && 'verification' || 'artifact transfer' }}
+
+  publish:
+    needs: [prepare, sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified
+      - run: ruby fork/release/release.rb publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+          VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
+
+  status:
+    if: ${{ !cancelled() }}
+    needs: [prepare, cli, sign, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - *checkout
+      - run: ruby fork/release/release.rb report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+          JOBS: ${{ toJSON(needs) }}
