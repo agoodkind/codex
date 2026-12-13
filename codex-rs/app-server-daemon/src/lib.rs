@@ -18,6 +18,11 @@ mod launch;
 pub use launch::restart_with_features;
 pub use launch::start_with_features;
 pub use launch::start_with_features_classified;
+// [ag] Read login shell exports on every managed server start.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod login_environment;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use login_environment::login_environment;
 mod managed_install;
 // [ag] Enable fork updates on Apple Silicon.
 pub const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));

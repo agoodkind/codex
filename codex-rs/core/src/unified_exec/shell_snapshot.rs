@@ -64,6 +64,8 @@ impl Session {
             return None;
         }
 
+        // [ag] Prepare shell state for this turn's environment revision.
+        let launch = step_context.turn.launch_environment.clone();
         let environments = step_context.environments.clone();
         let session = Arc::clone(self);
         Some(AbortOnDropHandle::new(tokio::spawn(async move {
@@ -108,7 +110,17 @@ impl Session {
                         ),
                         use_legacy_landlock: environment.config().use_legacy_landlock,
                     });
-                let mut env = apply_unified_exec_env(HashMap::new());
+                let mut policy =
+                    exec_env_policy_from_shell_policy(environment.shell_environment_policy());
+                let inherited = if launch.is_managed() {
+                    policy.inherit =
+                        codex_protocol::config_types::ShellEnvironmentPolicyInherit::None;
+                    policy.r#set.clear();
+                    launch.shell_env(environment.shell_environment_policy(), None)
+                } else {
+                    HashMap::new()
+                };
+                let mut env = apply_unified_exec_env(inherited);
                 env.insert(
                     CODEX_THREAD_ID_ENV_VAR.to_string(),
                     session.thread_id().to_string(),
@@ -134,14 +146,12 @@ impl Session {
                     // speculative work through tool approvals or exec-policy bypass.
                     argv: shell.derive_exec_args("", /*use_login_shell*/ true),
                     cwd: environment.cwd().clone(),
-                    env_policy: Some(exec_env_policy_from_shell_policy(
-                        environment.shell_environment_policy(),
-                    )),
+                    env_policy: Some(policy),
                     shell_snapshot: Some(ShellSnapshotRequest {
-                        scope_id: format!(
-                            "{}:{}",
+                        scope_id: snapshot_scope(
                             session.thread_id(),
-                            environment.selection.environment_id
+                            &environment.selection.environment_id,
+                            launch.revision(),
                         ),
                         shell: ShellInfo {
                             name: shell.name().to_string(),
@@ -171,6 +181,15 @@ impl Session {
     }
 }
 
+// [ag] Keep cached shell state separate across local environment replacements.
+fn snapshot_scope(thread: impl std::fmt::Display, environment: &str, revision: u64) -> String {
+    if revision == 0 {
+        format!("{thread}:{environment}")
+    } else {
+        format!("{thread}:{environment}:{revision}")
+    }
+}
+
 pub(super) fn shell_snapshot_request(
     request: &PreparedExecCommand,
     context: &UnifiedExecContext,
@@ -185,10 +204,14 @@ pub(super) fn shell_snapshot_request(
 
     let shell = &request.resolved.shell.shell;
     Some(ShellSnapshotRequest {
-        scope_id: format!(
-            "{}:{}",
+        scope_id: snapshot_scope(
             context.session.thread_id(),
-            request.turn_environment.selection.environment_id
+            &request.turn_environment.selection.environment_id,
+            if request.turn_environment.environment().is_remote() {
+                0
+            } else {
+                context.step_context.turn.launch_environment.revision()
+            },
         ),
         shell: ShellInfo {
             name: shell.name().to_string(),

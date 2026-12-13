@@ -20,6 +20,35 @@ use tokio::sync::Notify;
 use tokio::time::Duration;
 use tokio::time::Instant;
 
+// [ag] Local executors must not restore variables a terminal removed.
+#[test]
+fn ag_local_executor_uses_complete_turn_exports() {
+    let env = HashMap::from([("PATH".to_string(), "/tools".to_string())]);
+    let mut request = ExecRequest::new(
+        vec!["tool".to_string()],
+        codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(std::env::temp_dir())
+            .unwrap(),
+        env.clone(),
+        crate::exec::ExecExpiration::DefaultTimeout,
+        crate::exec::ExecCapturePolicy::ShellTool,
+        SandboxType::None,
+        Vec::new(),
+        WindowsSandboxLevel::Disabled,
+        codex_protocol::models::PermissionProfile::Disabled,
+        None,
+    );
+    request.exec_server_env_config = Some(ExecServerEnvConfig {
+        policy: exec_env_policy_from_shell_policy(&ShellEnvironmentPolicy::default()),
+        local_policy_env: None,
+    });
+    let (policy, overrides) = exec_server_env_for_request(&request);
+    assert_eq!(
+        policy.unwrap().inherit,
+        codex_protocol::config_types::ShellEnvironmentPolicyInherit::None
+    );
+    assert_eq!(overrides, env);
+}
+
 #[test]
 fn unified_exec_env_injects_defaults() {
     let env = apply_unified_exec_env(HashMap::new());
@@ -238,7 +267,7 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
             r#set: HashMap::new(),
             include_only: Vec::new(),
         },
-        local_policy_env: HashMap::from([
+        local_policy_env: Some(HashMap::from([
             ("HOME".to_string(), "/client-home".to_string()),
             ("PATH".to_string(), "/client-path".to_string()),
             (
@@ -250,7 +279,7 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
                 "SSL_CERT_FILE".to_string(),
                 "/client/custom-ca.pem".to_string(),
             ),
-        ]),
+        ])),
     });
     request.exec_server_enforce_managed_network = true;
     request.exec_server_managed_network = Some(managed_network.clone());

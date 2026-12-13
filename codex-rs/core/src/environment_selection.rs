@@ -579,7 +579,10 @@ impl ThreadEnvironments {
         config: &EnvironmentConfigState,
     ) -> ShellSnapshotTask {
         // Protected snapshots require the command's sandbox and are captured lazily.
-        if shell_snapshot.should_rebuild_inherited() {
+        // [ag] A managed turn captures shell state lazily against its pinned revision.
+        if shell_snapshot.should_rebuild_inherited()
+            || codex_protocol::launch_environment::EnvironmentSnapshot::managed()
+        {
             return futures::future::ready(None).boxed().shared();
         }
         let EnvironmentConfigState::Ready(config) = config else {

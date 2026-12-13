@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::exec::ExecCapturePolicy;
 use crate::exec::StdoutStream;
-use crate::exec_env::create_env;
+
 use crate::exec_env::inject_apply_patch_env;
 use crate::exec_env::inject_session_env;
 use crate::sandboxing::ExecRequest;
@@ -156,18 +156,26 @@ pub(crate) async fn execute_user_shell_command(
         .await;
         return;
     };
-    let shell_snapshot = turn_environment
-        .shell_snapshot(
-            &cwd,
-            &display_command,
-            environment_shell,
-            &turn_context.config,
-            /*sandbox*/ None,
+    // [ag] Use identical exports for shell capture and command execution.
+    let shell_snapshot = crate::shell_snapshot::CAPTURE_ENV
+        .scope(
+            turn_context.launch_environment.clone(),
+            turn_environment.shell_snapshot(
+                &cwd,
+                &display_command,
+                environment_shell,
+                &turn_context.config,
+                /*sandbox*/ None,
+            ),
         )
         .await;
     let shell_snapshot_location = shell_snapshot.as_ref().map(|snapshot| snapshot.path());
     let shell_environment_policy = turn_environment.shell_environment_policy();
-    let mut exec_env_map = create_env(shell_environment_policy, Some(session.thread_id));
+    // [ag] Keep /shell on this turn's revision.
+    let mut exec_env_map = turn_context.launch_environment.shell_env(
+        shell_environment_policy,
+        Some(&session.thread_id.to_string()),
+    );
     inject_session_env(&mut exec_env_map, session.session_id());
     inject_apply_patch_env(&mut exec_env_map);
     if exec_env_map.contains_key(PROXY_ACTIVE_ENV_KEY) {

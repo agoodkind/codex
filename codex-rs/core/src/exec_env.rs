@@ -5,6 +5,7 @@ use codex_protocol::ThreadId;
 use codex_protocol::config_types::EnvironmentVariablePattern;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::models::ActivePermissionProfile;
+#[cfg(test)]
 use codex_protocol::shell_environment;
 use std::collections::HashMap;
 
@@ -34,7 +35,9 @@ pub fn create_env(
     thread_id: Option<ThreadId>,
 ) -> HashMap<String, String> {
     let thread_id = thread_id.map(|thread_id| thread_id.to_string());
-    shell_environment::create_env(policy, thread_id.as_deref())
+    // [ag] Direct command requests have no enclosing turn.
+    codex_protocol::launch_environment::EnvironmentSnapshot::current()
+        .shell_env(policy, thread_id.as_deref())
 }
 
 /// Exposes the shared root-session identity and harness version to shell commands.

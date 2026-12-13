@@ -6597,6 +6597,26 @@ impl Session {
         turn_state.lock().await.has_memory_citation = true;
     }
 
+    // [ag] Keep already running tasks on their original environment.
+    pub(crate) fn adopt_launch_environment(
+        &self,
+        environment: &codex_protocol::launch_environment::EnvironmentSnapshot,
+    ) {
+        if !environment.is_managed() {
+            return;
+        }
+        if self
+            .services
+            .mcp_runtime
+            .set_launch_environment(environment)
+        {
+            self.mark_mcp_runtime_dirty(McpRefreshReason::EnvironmentBindingsChanged);
+        }
+        self.services
+            .hooks
+            .rcu(|hooks| hooks.with_launch_environment(environment));
+    }
+
     pub(crate) fn hooks(&self) -> Arc<Hooks> {
         self.services.hooks.load_full()
     }

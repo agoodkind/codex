@@ -71,6 +71,8 @@ pub(crate) type ShellSnapshotCache =
 
 #[derive(Eq, Hash, PartialEq)]
 pub(crate) struct ShellSnapshotCacheKey {
+    // [ag] A shell can define aliases and functions based on exported variables.
+    revision: u64,
     cwd: AbsolutePathBuf,
     shell_path: PathBuf,
     allow_login_shell: bool,
@@ -177,20 +179,32 @@ impl TurnEnvironment {
         {
             return None;
         }
-        if credential_broker_enabled {
-            let sandbox = sandbox?;
+        let revision = crate::shell_snapshot::CAPTURE_ENV
+            .try_with(|env| env.revision())
+            .unwrap_or_default();
+        if credential_broker_enabled || revision != 0 {
+            let sandbox = if credential_broker_enabled {
+                Some(sandbox?)
+            } else {
+                None
+            };
             let use_login_shell = command[1] == "-lc";
             let shell_snapshot_builder = self.shell_snapshot_builder.as_ref()?;
             let key = ShellSnapshotCacheKey {
+                revision,
                 cwd: cwd.clone(),
                 shell_path: shell.shell_path.clone(),
                 allow_login_shell: use_login_shell,
-                sandbox: sandbox
-                    .cache_key()
-                    .inspect_err(|err| {
-                        tracing::warn!("Failed to identify shell snapshot sandbox: {err:?}");
-                    })
-                    .ok()?,
+                sandbox: if let Some(sandbox) = sandbox.as_ref() {
+                    sandbox
+                        .cache_key()
+                        .inspect_err(|err| {
+                            tracing::warn!("Failed to identify shell snapshot sandbox: {err:?}");
+                        })
+                        .ok()?
+                } else {
+                    String::new()
+                },
             };
             if let Some(snapshot) = self
                 .shell_snapshot_cache
@@ -199,7 +213,9 @@ impl TurnEnvironment {
                 .get(&key)
                 .filter(|snapshot| {
                     snapshot.path().as_path().is_file()
-                        && snapshot.is_brokered_for(self.shell_environment_policy())
+                        && snapshot.shell_environment_policy == *self.shell_environment_policy()
+                        && (!credential_broker_enabled
+                            || snapshot.is_brokered_for(self.shell_environment_policy()))
                 })
                 .cloned()
             {
@@ -217,10 +233,12 @@ impl TurnEnvironment {
                         Some(shell.clone()),
                         use_login_shell,
                         self.shell_environment_policy().clone(),
-                        Some(sandbox.clone()),
+                        sandbox.clone(),
                     )
                     .await?;
-                if !snapshot.is_brokered_for(self.shell_environment_policy()) {
+                if credential_broker_enabled
+                    && !snapshot.is_brokered_for(self.shell_environment_policy())
+                {
                     continue;
                 }
                 let mut snapshots = self.shell_snapshot_cache.lock().await;
@@ -379,6 +397,8 @@ struct PendingInitialInput(Vec<TurnInput>);
 /// The context needed for a single turn of the thread.
 #[derive(Debug)]
 pub struct TurnContext {
+    // [ag] All steps in a turn share a single revision, including after another CLI connects.
+    pub(crate) launch_environment: codex_protocol::launch_environment::EnvironmentSnapshot,
     pub(crate) sub_id: String,
     /// Last history append before admission. Steers and tool outputs receive later sequences.
     pub(crate) history_sequence_at_start: u64,
@@ -499,6 +519,7 @@ impl TurnContext {
         }
 
         Self {
+            launch_environment: self.launch_environment.clone(),
             sub_id,
             history_sequence_at_start: self.history_sequence_at_start,
             client_turn_id: None,
@@ -969,6 +990,7 @@ impl TurnContext {
         let session_telemetry = step_settings.telemetry(&self.session_telemetry);
 
         Self {
+            launch_environment: self.launch_environment.clone(),
             sub_id: self.sub_id.clone(),
             history_sequence_at_start: self.history_sequence_at_start,
             client_turn_id: self.client_turn_id.clone(),
@@ -1255,6 +1277,7 @@ impl Session {
         ));
         extension_data.insert(skills_snapshot);
         TurnContext {
+            launch_environment: codex_protocol::launch_environment::EnvironmentSnapshot::current(),
             sub_id,
             history_sequence_at_start: 0,
             client_turn_id: None,
@@ -1424,6 +1447,8 @@ impl Session {
         build_mode: TurnContextBuildMode,
         git_enrichment_policy: GitEnrichmentPolicy,
     ) -> Arc<TurnContext> {
+        // [ag] Select one environment revision before asynchronous startup work.
+        let launch_environment = codex_protocol::launch_environment::EnvironmentSnapshot::current();
         let default_turn_environment = turn_environments.resolve_env(/*target*/ None).ok();
         let mut per_turn_config = Self::build_per_turn_config(
             &session_configuration,
@@ -1561,6 +1586,7 @@ impl Session {
                 .map(|discovery| discovery.snapshot.as_ref().clone())
                 .unwrap_or_else(|| HostSkillsSnapshot::new(Arc::new(SkillLoadOutcome::default()))),
         );
+        turn_context.launch_environment = launch_environment;
         if let Some(discovery) = skill_discovery {
             turn_context.extension_data.insert(discovery);
         }

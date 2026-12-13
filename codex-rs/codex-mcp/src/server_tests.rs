@@ -96,6 +96,53 @@ fn explicit_authorization_server() -> EffectiveMcpServer {
     )
 }
 
+// [ag] Reuse connections across launches when their inputs match.
+#[test]
+fn ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports() -> anyhow::Result<()> {
+    use codex_protocol::launch_environment::EnvironmentSnapshot;
+    use std::collections::HashMap;
+
+    let server = EffectiveMcpServer::from_host_config(serde_json::from_value(serde_json::json!({
+        "url": "http://127.0.0.1/mcp",
+        "bearer_token_env_var": "OBSIDIAN_API_KEY",
+    }))?);
+    let mut runtime = runtime_context();
+    let cache = McpToolCatalogCache::default();
+    let catalog = |context: &McpRuntimeContext, identity| {
+        cache
+            .context(
+                "obsidian",
+                server.config(),
+                context,
+                None,
+                (
+                    &ElicitationCapability::default(),
+                    &ClientMcpExtensions::default(),
+                ),
+                Some((identity, McpProtocolMode::Legacy, false)),
+            )
+            .expect("bearer authentication permits catalog caching")
+    };
+    let mut exports = HashMap::from([("OBSIDIAN_API_KEY".into(), "fixture".into())]);
+    runtime.launch_environment = EnvironmentSnapshot::from_vars(exports.clone());
+    let first = connection_identity(&server, &runtime);
+    let initial = catalog(&runtime, &first);
+    initial.publish_if_newest(initial.begin_fetch(), &[], None);
+
+    exports.insert("REX_BLOCK".into(), "other".into());
+    runtime.launch_environment = EnvironmentSnapshot::from_vars(exports.clone());
+    let same = connection_identity(&server, &runtime);
+    assert!(first == same);
+    assert_eq!(catalog(&runtime, &same).current_tools(), Some(Vec::new()));
+
+    exports.remove("OBSIDIAN_API_KEY");
+    runtime.launch_environment = EnvironmentSnapshot::from_vars(exports);
+    let missing = connection_identity(&server, &runtime);
+    assert!(first != missing);
+    assert_eq!(catalog(&runtime, &missing).current_tools(), None);
+    Ok(())
+}
+
 #[test]
 fn connection_identity_does_not_reuse_connections_across_credential_policies() {
     let runtime_context = runtime_context();

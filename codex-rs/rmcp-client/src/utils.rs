@@ -2,6 +2,7 @@ use anyhow::Result;
 use anyhow::anyhow;
 use codex_config::types::McpServerEnvVar;
 use codex_network_proxy::CUSTOM_CA_ENV_KEYS;
+use codex_protocol::launch_environment::EnvironmentSnapshot;
 use codex_protocol::shell_environment::is_non_inheritable_env_var;
 use http::HeaderMap;
 use http::HeaderName;
@@ -13,7 +14,30 @@ use std::ffi::OsString;
 
 pub(crate) const MCP_USER_AGENT: &str = concat!("codex-mcp-client/", env!("CARGO_PKG_VERSION"));
 
+// [ag] Read managed exports directly so removed variables stay unset.
+pub fn mcp_env_var(snapshot: Option<&EnvironmentSnapshot>, name: &str) -> Option<OsString> {
+    if let Some(snapshot) = snapshot.filter(|snapshot| snapshot.is_managed()) {
+        snapshot.vars().get(name).map(OsString::from)
+    } else {
+        env::var_os(name)
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn create_env_for_mcp_server(
+    extra_env: Option<HashMap<OsString, OsString>>,
+    env_vars: &[McpServerEnvVar],
+) -> Result<HashMap<OsString, OsString>> {
+    local_mcp_environment(&EnvironmentSnapshot::current(), extra_env, env_vars)
+}
+
+// [ag] Apply identical filters during process startup and connection reuse.
+pub fn local_mcp_env_names() -> impl Iterator<Item = &'static str> {
+    DEFAULT_ENV_VARS.iter().copied().chain(CUSTOM_CA_ENV_KEYS)
+}
+
+pub(crate) fn local_mcp_environment(
+    snapshot: &EnvironmentSnapshot,
     extra_env: Option<HashMap<OsString, OsString>>,
     env_vars: &[McpServerEnvVar],
 ) -> Result<HashMap<OsString, OsString>> {
@@ -22,10 +46,12 @@ pub(crate) fn create_env_for_mcp_server(
         .iter()
         .copied()
         .chain(additional_env_vars)
-        .filter_map(|var| env::var_os(var).map(|value| (OsString::from(var), value)))
+        .filter_map(|var| {
+            mcp_env_var(Some(snapshot), var).map(|value| (OsString::from(var), value))
+        })
         .collect();
     for name in CUSTOM_CA_ENV_KEYS {
-        let Some(value) = env::var_os(name) else {
+        let Some(value) = mcp_env_var(Some(snapshot), name) else {
             continue;
         };
         if value.is_empty() {
@@ -104,6 +130,19 @@ pub(crate) fn build_default_headers(
     http_headers: Option<HashMap<String, String>>,
     env_http_headers: Option<HashMap<String, String>>,
 ) -> Result<HeaderMap> {
+    build_default_headers_from(
+        Some(&EnvironmentSnapshot::current()),
+        http_headers,
+        env_http_headers,
+    )
+}
+
+// [ag] Reconnect with credentials from each original MCP binding.
+pub(crate) fn build_default_headers_from(
+    snapshot: Option<&EnvironmentSnapshot>,
+    http_headers: Option<HashMap<String, String>>,
+    env_http_headers: Option<HashMap<String, String>>,
+) -> Result<HeaderMap> {
     let mut headers = HeaderMap::new();
     headers.insert(USER_AGENT, HeaderValue::from_static(MCP_USER_AGENT));
 
@@ -129,7 +168,9 @@ pub(crate) fn build_default_headers(
 
     if let Some(env_headers) = env_http_headers {
         for (name, env_var) in env_headers {
-            if let Ok(value) = env::var(&env_var) {
+            if let Some(value) =
+                mcp_env_var(snapshot, &env_var).and_then(|value| value.into_string().ok())
+            {
                 if value.trim().is_empty() {
                     continue;
                 }
@@ -185,6 +226,36 @@ mod tests {
 
     use serial_test::serial;
     use std::ffi::OsStr;
+
+    // [ag] Apply MCP allowlists and explicit overrides to each turn's exports.
+    #[test]
+    fn ag_local_mcp_uses_snapshot_for_stdio_and_headers() -> Result<()> {
+        let snapshot = EnvironmentSnapshot::from_vars(HashMap::from([
+            ("PATH".into(), "/tools".into()),
+            ("USER".into(), "before".into()),
+            ("SSL_CERT_FILE".into(), "/test.crt".into()),
+            ("EXPLICIT".into(), "declared".into()),
+            ("PRIVATE".into(), "excluded".into()),
+        ]));
+        let extra = HashMap::from([(OsString::from("USER"), OsString::from("override"))]);
+        let env = local_mcp_environment(&snapshot, Some(extra), &["EXPLICIT".into()])?;
+        assert_eq!(env[OsStr::new("PATH")], "/tools");
+        assert_eq!(env[OsStr::new("USER")], "override");
+        assert_eq!(
+            env[OsStr::new("SSL_CERT_FILE")],
+            std::path::absolute("/test.crt")?.into_os_string()
+        );
+        assert_eq!(env[OsStr::new("EXPLICIT")], "declared");
+        assert!(!env.contains_key(OsStr::new("PRIVATE")));
+        assert!(!env.contains_key(OsStr::new("HOME")));
+        let headers = build_default_headers_from(
+            Some(&snapshot),
+            None,
+            Some(HashMap::from([("X-Value".into(), "EXPLICIT".into())])),
+        )?;
+        assert_eq!(headers["X-Value"], "declared");
+        Ok(())
+    }
 
     struct EnvVarGuard {
         key: String,
