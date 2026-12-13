@@ -78,11 +78,10 @@ and running versions. A running daemon restarts, so active or queued work may be
 interrupted; a stopped daemon stays stopped. Installer errors return nonzero.
 The updater uses saved network settings; CLI `-c` overrides do not reach it.
 
-For all managed app-server shutdowns, including explicit stop and restart and
-updater-triggered restarts, `shutdownGraceSeconds` defaults to 60 and accepts
+For manual stops and restarts, `shutdownGraceSeconds` defaults to 60 and accepts
 an integer from 0 through 300. Zero forces shutdown immediately after requesting
-a graceful exit; the five-minute maximum bounds the wait even if a turn is still
-running.
+a graceful exit. Scheduled fork updates on Apple silicon wait for running turns
+without applying this deadline.
 
 ## Bootstrap flow
 
