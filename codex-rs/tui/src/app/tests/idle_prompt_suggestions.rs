@@ -67,9 +67,12 @@ async fn check_opening(opening: Opening) -> Result<()> {
                 .await?
         }
         Opening::Fork => {
-            server
+            let mut fork = server
                 .fork_thread(&app.local_settings, app.config.clone(), parent)
-                .await?
+                .await?;
+            // The server has the parent context even before the TUI loads the first page.
+            fork.turns.clear();
+            fork
         }
         Opening::Side(_) => started,
     };
