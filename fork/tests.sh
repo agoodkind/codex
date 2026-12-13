@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# [ag] Run ag_ Rust tests or compare passing test names against the integration pull request base commit.
+# [ag] Run fork tests or compare their results with the base commit.
 set -euo pipefail
 
+if [[ $# -ne 1 ]]; then
+    echo "Usage: $0 run | compare" >&2
+    exit 1
+fi
+: "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory.}"
 readonly RESULTS_LOG="$RUNNER_TEMP/fork-tests.log"
 readonly BASE_LOG="$RUNNER_TEMP/base-tests.log"
 readonly COMPARE_BIN="$RUNNER_TEMP/compare-tests"
@@ -21,6 +26,7 @@ readonly PACKAGES=(
 )
 
 run_tests() {
+    : "${V8_PATCH:?Run fork/cross/refresh.sh to set V8_PATCH.}"
     local cargo_args=(
         --config "$V8_PATCH"
         --locked
@@ -32,29 +38,30 @@ run_tests() {
         cargo_args+=(-p "$package")
     done
 
+    # Stream Cargo output to CI and save the same output for comparison.
     cargo test "${cargo_args[@]}" --lib -- ::ag_ --color never 2>&1 | tee "$RESULTS_LOG"
 }
 
 compare_tests() {
+    : "${BASE_SHA:?Set BASE_SHA to the pull request base commit.}"
+    local run_file="$RUNNER_TEMP/base-run"
     local run_id
-    run_id="$(
-        gh run list \
-            --workflow fork-check.yml \
-            --branch main \
-            --event push \
-            --commit "$BASE_SHA" \
-            --status success \
-            --limit 1 \
-            --json databaseId \
-            --jq '.[0].databaseId // empty'
-    )"
+    gh run list \
+        --workflow fork-check.yml \
+        --branch main \
+        --event push \
+        --commit "$BASE_SHA" \
+        --status success \
+        --limit 1 \
+        --json databaseId \
+        --jq '.[].databaseId' >"$run_file"
 
-    if [[ -z "$run_id" ]]; then
+    if [[ ! -s "$run_file" ]]; then
         echo "Wait for Fork tests to pass on main at $BASE_SHA, then rerun this check." >&2
         exit 1
     fi
-
-    gh run view "$run_id" --log > "$BASE_LOG"
+    read -r run_id <"$run_file"
+    gh run view "$run_id" --log >"$BASE_LOG"
     rustc --edition=2024 ../fork/compare_tests.rs -o "$COMPARE_BIN"
     "$COMPARE_BIN" "$BASE_LOG" "$RESULTS_LOG"
 }
