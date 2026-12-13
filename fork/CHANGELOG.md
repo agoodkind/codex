@@ -7,7 +7,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - The managed server initializes from the login shell on macOS and Linux. Each local interactive launch updates the next turn in every session, including Remote Control.
 - A macOS installer registers a LaunchAgent that starts the managed server at login.
 - Fork tests check local socket access, turn isolation, variable removal, hooks, and MCP authentication and connection reuse.
-
+- During a build, **Run** in the startup header opens the list of release runs for pushes to `main`. The header test checks the link at both full and narrow widths.
 - At startup, Codex shows update progress below the running version and links the version to an active integration pull request when one exists.
 - Starting a tool server does not cancel a pending prompt suggestion when a conversation reopens.
 - Forked conversations and side chats request a prompt suggestion from inherited history before their first local message, while new conversations with an empty history wait for the first reply.
