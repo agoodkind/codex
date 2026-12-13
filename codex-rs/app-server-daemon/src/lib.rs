@@ -10,6 +10,7 @@ pub use backend::windows::is_elevated;
 use backend::windows::try_lock_file;
 mod client;
 mod diagnostics;
+// [ag] Share package verification with the CLI updater.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod fork_release;
 mod install_lock;
@@ -18,6 +19,7 @@ pub use launch::restart_with_features;
 pub use launch::start_with_features;
 pub use launch::start_with_features_classified;
 mod managed_install;
+// [ag] Enable fork updates on Apple Silicon.
 pub const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 mod prepare_install;
 mod release_pruning;
@@ -228,6 +230,7 @@ pub(crate) enum RestartIfRunningOutcome {
     Restarted,
 }
 
+// [ag] Idle restarts compare the running executable with the selected one.
 #[cfg(any(unix, windows))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RestartMode<'a> {
@@ -583,6 +586,7 @@ impl Daemon {
             .await)
     }
 
+    // [ag] Borrow the selected executable identity for an idle restart.
     #[cfg(any(unix, windows))]
     pub(crate) async fn try_restart_if_running(
         &self,
@@ -596,6 +600,7 @@ impl Daemon {
         }
         let settings = self.load_settings().await?;
         let outcome = if let Some(backend) = self.running_backend_instance(&settings).await? {
+            // [ag] Skip the version probe for idle restarts.
             let idle_target = match mode {
                 RestartMode::WhenIdle(target) => Some(target),
                 _ => None,
@@ -622,6 +627,7 @@ impl Daemon {
             {
                 return Ok(RestartIfRunningOutcome::AlreadyCurrent);
             }
+            // [ag] Compare executables to detect changes in the fork revision.
             let mode = if let Some(target) = idle_target {
                 if backend.running_executable_identity().await?.as_ref() == Some(target) {
                     return Ok(RestartIfRunningOutcome::AlreadyCurrent);
@@ -652,6 +658,7 @@ impl Daemon {
                 RestartDecision::Restart => {
                     #[cfg(windows)]
                     backend::windows::ensure_detached_launch(managed_codex_bin)?;
+                    // [ag] Defer a scheduled restart while the server is busy.
                     if idle_target.is_some() {
                         if !backend.stop_when_idle(&self.socket_path).await? {
                             return Ok(RestartIfRunningOutcome::Busy);
@@ -1299,6 +1306,7 @@ fn already_remote_control_status(mode: RemoteControlMode) -> RemoteControlStatus
     }
 }
 
+// [ag] Resolve idle restarts before comparing server versions.
 #[cfg(any(unix, windows))]
 fn restart_decision(
     mode: RestartMode<'_>,

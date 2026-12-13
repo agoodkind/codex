@@ -1,3 +1,4 @@
+// [ag] The chat widget checks when to request a follow-up.
 //! The composer cancels pending requests and rejects stale replies.
 
 use super::*;

@@ -1,3 +1,4 @@
+# [ag] Run fork tests on pull requests and refresh the cache on main.
 name: Test Codex CLI
 on:
   pull_request:

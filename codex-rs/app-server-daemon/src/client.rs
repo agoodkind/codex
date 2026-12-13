@@ -74,6 +74,7 @@ async fn connect_at(socket_path: &Path, url: &str) -> Result<WebSocketStream<Uni
     Ok(websocket)
 }
 
+// [ag] Confirm the daemon PID before approving an idle restart.
 pub(crate) async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Result<bool> {
     timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
         let mut websocket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
@@ -212,6 +213,7 @@ mod tests {
 
     use super::parse_version_from_user_agent;
 
+    // [ag] Check that both the server and updater agree to restart.
     #[tokio::test]
     async fn ag_idle_restart_requires_server_and_updater_agreement() {
         use codex_app_server_transport as transport;

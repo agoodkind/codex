@@ -1,3 +1,4 @@
+// [ag] These tests check which turn events trigger suggestions.
 //! Tests follow-up suggestion eligibility and deduplication.
 
 use super::*;

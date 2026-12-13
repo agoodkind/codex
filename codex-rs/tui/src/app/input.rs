@@ -1049,6 +1049,7 @@ impl App {
     pub(crate) fn should_handle_backtrack_esc(&self, key_event: KeyEvent) -> bool {
         !self.chat_widget.is_read_only_view()
             && !self.chat_widget.has_provider_error()
+            // [ag] Let Escape dismiss the suggestion before backtracking.
             && !self.chat_widget.has_prompt_suggestion()
             && !self.chat_widget.side_conversation_active()
             && !self.chat_widget.shortcut_overlay_visible()
@@ -1059,6 +1060,7 @@ impl App {
 
     pub(super) fn should_reject_side_backtrack_esc(&self, key_event: KeyEvent) -> bool {
         self.chat_widget.side_conversation_active()
+            // [ag] Let Escape dismiss suggestions in side chats.
             && !self.chat_widget.has_prompt_suggestion()
             && !self.chat_widget.shortcut_overlay_visible()
             && self.chat_widget.is_normal_backtrack_mode()

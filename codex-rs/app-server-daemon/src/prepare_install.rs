@@ -1,3 +1,4 @@
+// [ag] Track the daemon update channel during package installation.
 //! Initial startup preserves the installed daemon. An explicit fork installation
 //! selects the fork release channel for scheduled updates.
 //! WinGet sources are verified in their original layout before staging a canonical daemon package.
@@ -24,6 +25,7 @@ pub struct InstallRequest {
     pub destination: PathBuf,
     pub installed_version: Option<String>,
     pub restart_required: bool,
+    // [ag] Tell the caller whether the package supports automatic updates.
     pub automatic_updates: bool,
 }
 
@@ -43,6 +45,7 @@ pub(super) async fn prepare(daemon: &Daemon, settings: &DaemonSettings) -> Resul
     .map(|_| ())
 }
 
+// [ag] Preserve automatic updates for stable Apple Silicon releases.
 /// Select this CLI's complete package and restart only a running daemon.
 /// Returns None when the user cancels without changing the installation.
 pub async fn update_from_cli(
@@ -68,6 +71,7 @@ pub async fn update_from_cli(
         return Ok(None);
     }
     let managed_codex_path = daemon.current_managed_codex_bin()?;
+    // [ag] Report the selected update channel after installation.
     let installed = managed_install::managed_codex_version(&managed_codex_path).await?;
     let message = if daemon.is_stable_standalone_release()? {
         "The managed daemon uses fork releases."
@@ -172,6 +176,7 @@ async fn prepare_from_package(
     let manifest_bytes = std::fs::read(source.join("codex-package.json"))?;
     let manifest: CodexPackageManifest = serde_json::from_slice(&manifest_bytes)?;
     let version = manifest.version.to_string();
+    // [ag] Allow stable replacements on Apple Silicon to update automatically.
     let stable = stable_version(&version).is_some();
     let automatic = stable && (crate::APPLE_SILICON || mode == InstallMode::Missing);
     let target = platform_target()?;
@@ -205,6 +210,7 @@ async fn prepare_from_package(
             .ok()
             .and_then(Result::ok),
             restart_required: backend.is_some(),
+            // [ag] Include the update policy in the installation prompt.
             automatic_updates: automatic,
         })? {
             return Ok(false);
@@ -316,6 +322,7 @@ async fn prepare_from_package(
         !stable || version == binary_version,
         "the CLI package version does not match its executable"
     );
+    // [ag] Use the release version for packages that update automatically.
     let mut name = if automatic {
         format!("{version}-{target}")
     } else {
@@ -396,6 +403,7 @@ async fn prepare_from_package(
     let release = release.canonicalize()?;
     let standalone = home.join("packages/standalone");
     let canonical_source = source.canonicalize()?;
+    // [ag] Enable updates when an explicit replacement selects the fork.
     let follows_latest = automatic
         && (mode == InstallMode::Replace
             || standalone.join("current").canonicalize().ok().as_deref()
@@ -489,6 +497,7 @@ async fn prepare_from_package(
             "daemon package selected but could not start; retry with `codex app-server daemon start`",
         )?;
         selected.wait_until_ready().await?;
+        // [ag] Start the updater after the new daemon reports readiness.
         if follows_latest {
             selected.ensure_managed_updater(settings).await?;
         }
@@ -572,6 +581,7 @@ fn package_tree(
     Ok(hasher.finalize().to_hex().to_string())
 }
 
+// [ag] Accept fork revisions as stable only on Apple Silicon.
 fn stable_version(value: &str) -> Option<semver::Version> {
     let (version, revision) = managed_install::release_version(value)?;
     ((crate::APPLE_SILICON || revision == 0)

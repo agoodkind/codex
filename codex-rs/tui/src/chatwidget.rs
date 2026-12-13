@@ -291,6 +291,7 @@ mod input_receipts;
 mod input_restore;
 mod input_submission;
 mod interrupts;
+// [ag] The chat widget requests follow-up suggestions.
 mod prompt_suggestions;
 mod questions;
 mod startup_submission;
@@ -1641,6 +1642,7 @@ impl ChatWidget {
                 DEFAULT_MODEL_DISPLAY_NAME.to_string(),
                 /*reasoning_effort*/ None,
                 config.cwd.to_path_buf(),
+                // [ag] Show the fork revision in the session header.
                 crate::version::cli_version(),
             )
             .with_yolo_mode(history_cell::is_yolo_mode(config)),

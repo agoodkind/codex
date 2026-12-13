@@ -77,6 +77,7 @@ impl ThreadQueueRequestProcessor {
         }
     }
 
+    // [ag] Defer updates when work remains or a queue check fails.
     pub(crate) async fn has_pending_work(&self) -> bool {
         for id in self.thread_manager.list_thread_ids().await {
             let Ok(thread) = self.thread_manager.get_thread(id).await else {

@@ -306,6 +306,7 @@ pub(super) fn fields(path: &str) -> &'static str {
         "skills" => "bundled config include_instructions max_context_tokens",
         "skills.config" => "enabled name path",
         "tool_suggest" => "disabled_tools discoverables",
+        // [ag] Allow both prompt suggestion settings in CLI overrides.
         "tui" => "agents_overview_grouping alternate_screen animations auto_recap collapse_turn_details copy_on_select
             copy_on_select_clear_selection default_hosts disable_paste_burst effects fullscreen_transcript
             keymap model_availability_nux mouse_scroll_speed notification_condition notification_method

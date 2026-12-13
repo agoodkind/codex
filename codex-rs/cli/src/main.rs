@@ -113,6 +113,7 @@ use codex_protocol::user_input::UserInput;
 #[derive(Debug, Parser)]
 #[clap(
     author,
+    // [ag] Include the fork revision in --version.
     version = codex_tui::cli_version(),
     // If a sub‑command is given, ignore requirements of the default args.
     subcommand_negates_reqs = true,
@@ -671,6 +672,7 @@ enum AppServerDaemonSubcommand {
 
     /// Update the daemon package (may interrupt running work).
     Update {
+        // [ag] Explain how --from-cli affects fork updates.
         /// Copy this CLI package. Fork releases retain automatic updates.
         #[arg(long)]
         from_cli: bool,
@@ -873,6 +875,7 @@ fn resolve_windows_update_command_from_path(
         .ok_or_else(|| anyhow::anyhow!("could not find update command `{command}` on PATH"))
 }
 
+// [ag] Use fork releases on Apple Silicon.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn run_update_command() -> anyhow::Result<()> {
     println!("{}", codex_tui::fork_update::update()?);

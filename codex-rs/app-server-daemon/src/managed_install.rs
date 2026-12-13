@@ -55,6 +55,7 @@ pub(crate) fn managed_codex_bin(codex_home: &Path) -> PathBuf {
     }
 }
 
+// [ag] Compare fork revisions numerically within each upstream release.
 /// A stable upstream release precedes the first fork revision with the same base.
 pub(crate) fn release_version(value: &str) -> Option<(semver::Version, u64)> {
     let mut version = semver::Version::parse(value).ok()?;
@@ -108,6 +109,7 @@ pub(crate) fn is_stable_standalone_release(codex_home: &Path, codex_bin: &Path) 
     else {
         return false;
     };
+    // [ag] Allow automatic fork updates only for Apple Silicon packages.
     let Some((_, revision)) = release_version(version) else {
         return false;
     };
@@ -124,6 +126,7 @@ pub(crate) async fn supports_daemon_update_loop(codex_bin: &Path) -> bool {
 
 /// Probe an internal daemon command without running a long-lived process.
 pub(crate) async fn supports_daemon_command(codex_bin: &Path, args: &[&str]) -> bool {
+    // [ag] Recognize fork update commands from the embedded version.
     #[cfg(target_os = "macos")]
     if matches!(args, ["pid-update-loop" | "update", "--help"])
         && crate::fork_release::executable_version(codex_bin).is_ok()
@@ -158,6 +161,7 @@ pub(crate) async fn resolved_managed_codex_bin(codex_bin: &Path) -> Result<PathB
 }
 
 pub(crate) async fn managed_codex_version(codex_bin: &Path) -> Result<String> {
+    // [ag] Read the full fork version directly from the executable.
     #[cfg(target_os = "macos")]
     if let Ok(version) = crate::fork_release::executable_version(codex_bin) {
         return Ok(version);

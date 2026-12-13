@@ -1,3 +1,4 @@
+// [ag] Import stable release snapshots and preserve fork workflows.
 import { execFileSync } from "node:child_process";
 import { compareVersions } from "./status.mjs";
 

@@ -1,3 +1,4 @@
+// [ag] Check fork installation, cleanup, and startup status.
 use super::*;
 use flate2::Compression;
 use flate2::write::GzEncoder;

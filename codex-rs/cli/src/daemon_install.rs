@@ -22,6 +22,7 @@ pub(crate) fn confirm_install(request: &InstallRequest, yes: bool) -> Result<boo
 }
 
 fn describe_install(request: &InstallRequest) -> String {
+    // [ag] Explain whether the copied daemon will check for fork releases.
     let mut message = format!(
         "Replace installed daemon version {} with CLI version {} from {}.\nThe daemon package will be installed in {}.",
         request.installed_version.as_deref().unwrap_or("unknown"),

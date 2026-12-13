@@ -1531,6 +1531,7 @@ impl BottomPane {
 
     // esc_backtrack_hint_visible removed; hints are controlled internally.
 
+    // [ag] Let the chat widget manage composer suggestions.
     pub(crate) fn set_prompt_suggestion(
         &mut self,
         request: crate::prompt_suggestions::SuggestionRequest,

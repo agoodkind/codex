@@ -277,6 +277,7 @@ async fn standalone_seed_preserves_explicit_pin_or_latest_channel() {
     }
 }
 
+// [ag] Check which explicit installations keep automatic updates.
 #[tokio::test]
 async fn explicit_selection_requires_unchanged_cli_and_respects_the_update_channel() {
     for legacy in [false, true] {
@@ -347,6 +348,7 @@ async fn explicit_selection_requires_unchanged_cli_and_respects_the_update_chann
         for version in [
             "0.153.0",
             "0.151.0",
+            // [ag] Include a fork revision alongside upstream releases.
             "0.151.0+ag.1",
             "0.154.0-alpha.1",
             "0.0.0",
@@ -417,6 +419,7 @@ async fn explicit_selection_requires_unchanged_cli_and_respects_the_update_chann
                     "unexpected release: {path:?}"
                 );
             }
+            // [ag] Expect automatic updates for stable Apple Silicon packages.
             let automatic =
                 crate::APPLE_SILICON && matches!(version, "0.153.0" | "0.151.0" | "0.151.0+ag.1");
             assert_eq!(daemon.is_stable_standalone_release().unwrap(), automatic);

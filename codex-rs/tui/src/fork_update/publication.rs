@@ -1,3 +1,4 @@
+// [ag] Read the OpenAI publication time and format local timestamps.
 use anyhow::Context;
 use anyhow::Result;
 use chrono::DateTime;

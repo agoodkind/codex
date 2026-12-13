@@ -32,6 +32,7 @@ impl ChatWidget {
         input_result: InputResult,
         had_modal_or_popup: bool,
     ) {
+        // [ag] Clear the suggestion when the composer produces an action.
         if !matches!(input_result, InputResult::None) {
             self.clear_prompt_suggestion();
         }

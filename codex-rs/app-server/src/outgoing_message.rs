@@ -837,6 +837,7 @@ impl OutgoingMessageSender {
         callbacks.remove_entry(id)
     }
 
+    // [ag] Delay daemon updates while the server waits for client replies.
     pub(crate) async fn has_pending_requests(&self) -> bool {
         !self.request_id_to_callback.lock().await.is_empty()
     }

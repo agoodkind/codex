@@ -34,6 +34,7 @@ const STRUCTURED_RESPONSE_MAX_BYTES: usize = 8 * 1024;
 pub(crate) enum TemporaryThreadKind {
     Title,
     Recap,
+    // [ag] Prompt suggestions use a temporary fork.
     PromptSuggestion,
 }
 
@@ -63,6 +64,7 @@ pub(crate) async fn start_temporary_thread(
         active_permission_profile,
     } = options;
     let (source, permissions, approval_policy) = match kind {
+        // [ag] Require a parent turn for prompt suggestions.
         TemporaryThreadKind::PromptSuggestion => {
             return Err(eyre!("prompt suggestions require a completed parent turn"));
         }
@@ -78,6 +80,7 @@ pub(crate) async fn start_temporary_thread(
         ),
     };
     let response: ThreadStartResponse = tokio::time::timeout(STRUCTURED_TURN_TIMEOUT, async {
+        // [ag] Share the isolated configuration with suggestion forks.
         let mut config = isolated_thread_config(request_handle, cwd.clone()).await?;
         if permissions.is_none() {
             // Managed profiles take precedence over the legacy sandbox override below.
@@ -134,6 +137,7 @@ pub(crate) async fn start_temporary_thread(
     Ok(response)
 }
 
+// [ag] Disable tools and MCP servers in suggestion forks.
 pub(crate) async fn isolated_thread_config(
     request_handle: &AppServerRequestHandle,
     cwd: String,
@@ -191,6 +195,7 @@ impl TemporaryThreadKind {
         output_schema: Value,
         effort: Option<ReasoningEffort>,
     ) -> TurnStartParams {
+        // [ag] Use read-only permissions for titles and prompt suggestions.
         let read_only = self != Self::Recap;
         TurnStartParams {
             thread_id,

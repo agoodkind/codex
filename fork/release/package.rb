@@ -1,5 +1,6 @@
 #!/usr/bin/env ruby
 
+# [ag] Sign, notarize, and verify the fork package for Apple Silicon.
 require "base64"
 require "fileutils"
 require "rubygems/package"

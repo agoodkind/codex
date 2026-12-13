@@ -273,6 +273,7 @@ impl ChatComposer {
             .unwrap_or(u16::MAX);
         let remote_images_separator = u16::from(remote_images_height > 0);
         let input_height = [
+            // [ag] Reserve space for each visible suggestion line.
             self.prompt_suggestion_lines(inner_width, options)
                 .map_or_else(
                     || self.draft.textarea.desired_height(inner_width),

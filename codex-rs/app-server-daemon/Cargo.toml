@@ -44,6 +44,7 @@ tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
 
+# [ag] Find lock tools and verify fork releases with Rust libraries.
 [target.'cfg(unix)'.dependencies]
 which = { workspace = true }
 

@@ -3,6 +3,7 @@
 use super::*;
 use crate::line_truncation::line_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+// [ag] Style the shared fork status in the session header.
 use crate::style::StatusTone;
 use crate::style::accent_color;
 use crate::style::status_style;
@@ -154,6 +155,7 @@ pub(crate) fn fullscreen_session_lines(
 }
 
 impl HistoryCell for SessionInfoCell {
+    // [ag] Recompute the session height when the update notice wraps.
     fn has_stable_transcript_height(&self) -> bool {
         self.0
             .parts
@@ -216,6 +218,7 @@ pub(crate) fn new_session_info(
         model_display_name.to_string(),
         session.reasoning_effort.clone(),
         session.cwd.to_path_buf(),
+        // [ag] Include the fork revision in the session title.
         crate::version::cli_version(),
     )
     .with_yolo_mode(has_yolo_permissions(
@@ -307,6 +310,7 @@ pub(crate) fn has_yolo_permissions(
 pub(crate) struct ClearScreenHeader(pub(crate) SessionHeaderHistoryCell);
 
 impl HistoryCell for ClearScreenHeader {
+    // [ag] Keep the integration PR link after clearing the screen.
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
         self.0.display_hyperlink_lines(width)
     }
@@ -328,6 +332,7 @@ impl HistoryCell for ClearScreenHeader {
     }
 }
 
+// [ag] Share the update status between startup and /status.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct ForkStatus {
     pub(crate) upstream: Option<String>,
@@ -375,6 +380,7 @@ impl ForkStatus {
 /// Session banner with a model label already resolved for presentation by its caller.
 #[derive(Debug)]
 pub(crate) struct SessionHeaderHistoryCell {
+    // [ag] Read the latest fork status when rendering the title.
     pub(crate) fork_status: Option<Arc<RwLock<ForkStatus>>>,
     version: &'static str,
     model: String,
@@ -391,6 +397,7 @@ impl SessionHeaderHistoryCell {
         version: &'static str,
     ) -> Self {
         Self {
+            // [ag] Attach the live update check on Apple Silicon.
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             fork_status: (version == crate::cli_version()).then(crate::fork_update::banner),
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -443,6 +450,7 @@ impl SessionHeaderHistoryCell {
 }
 
 impl HistoryCell for SessionHeaderHistoryCell {
+    // [ag] Allow the header height to change after the update check.
     fn has_stable_transcript_height(&self) -> bool {
         self.fork_status.is_none()
     }
@@ -459,6 +467,7 @@ impl HistoryCell for SessionHeaderHistoryCell {
         let width = usize::from(width);
         let mut title = vec!["  ".into()];
         title.extend(codex_title(self.version));
+        // [ag] Wrap the update notice without losing the PR link.
         let mut title = HyperlinkLine::new(Line::from(title));
         if let Some(status) = &self.fork_status {
             status
@@ -487,6 +496,7 @@ impl HistoryCell for SessionHeaderHistoryCell {
                 "YOLO mode".magenta().bold(),
             ]));
         }
+        // [ag] Place all title lines above the working directory.
         std::iter::once(HyperlinkLine::from(""))
             .chain(titles)
             .chain(lines.into_iter().map(|line| {
@@ -496,6 +506,7 @@ impl HistoryCell for SessionHeaderHistoryCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
+        // [ag] Include the update notice in plain text transcripts.
         let mut title = HyperlinkLine::new(Line::from(format!("OpenAI Codex (v{})", self.version)));
         if let Some(status) = &self.fork_status {
             status

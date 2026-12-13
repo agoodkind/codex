@@ -264,6 +264,7 @@ mod permission_shortcuts;
 mod pets;
 mod platform_actions;
 mod plugin_mentions;
+// [ag] Generate prompt suggestions in temporary threads.
 mod prompt_suggestions;
 pub(crate) mod provider;
 mod rate_limit_refresh;
@@ -1600,6 +1601,7 @@ impl App {
                     && self.initial_history_replay_buffer.is_none()
                     && (!self.thread_unavailable(id) || frozen)
             });
+            // [ag] Suggest a follow-up when the visible chat becomes idle.
             if let Some(id) = visible
                 && !frozen
                 && self.overlay.is_none()

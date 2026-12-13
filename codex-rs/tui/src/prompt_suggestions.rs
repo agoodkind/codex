@@ -1,3 +1,4 @@
+// [ag] Check the Rex pane owner for automatic Space acceptance.
 //! A suggestion belongs to one live completed turn and never becomes draft text implicitly.
 //! The composer owns cancellation; dropping it also cancels requests during thread switches.
 

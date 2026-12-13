@@ -1,3 +1,4 @@
+# [ag] Build, sign, and publish the latest fork revision for Apple Silicon.
 name: Release Codex for Apple Silicon
 
 on:

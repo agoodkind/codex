@@ -161,6 +161,7 @@ impl App {
                     | AppEvent::ThreadInterruptFailed(_)
                     | AppEvent::OlderThreadHistoryLoaded { .. }
                     | AppEvent::InsertHistoryCell(_)
+                    // [ag] Allow fork status updates while offline.
                     | AppEvent::ForkStatusChanged
                     | AppEvent::InsertRecoveredHistoryCell { .. }
                     | AppEvent::CompleteBackgroundCommand(_)
@@ -198,6 +199,7 @@ impl App {
                     | AppEvent::DynamicToolCallCompleted { .. }
                     | AppEvent::DynamicToolThreadStarted { .. }
                     | AppEvent::TaskToolsAvailable { .. }
+                    // [ag] Handle pending suggestion events while offline.
                     | AppEvent::PromptSuggestionStarted { .. }
                     | AppEvent::PromptSuggestionFinished { .. }
                     | AppEvent::ThreadTitleStarted { .. }
@@ -1262,6 +1264,7 @@ impl App {
                 self.transcript_view.jump_to_latest();
                 tui.frame_requester().schedule_frame();
             }
+            // [ag] Redraw the header when the fork status changes.
             AppEvent::ForkStatusChanged => self.schedule_immediate_resize_reflow(tui),
             AppEvent::InsertHistoryCell(mut cell) => {
                 self.prepare_collab_history(app_server, cell.as_mut());
@@ -3624,6 +3627,7 @@ impl App {
                 self.suggest_thread_name(app_server, thread_id, request_id)
                     .await;
             }
+            // [ag] Start and track suggestions until the composer receives a result.
             AppEvent::GeneratePromptSuggestion(request) => {
                 self.generate_prompt_suggestion(app_server, request);
             }

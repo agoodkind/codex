@@ -1,3 +1,4 @@
+// [ag] Remove older fork packages only when they are idle.
 use super::install::REQUIRED;
 use super::stable;
 use anyhow::Result;

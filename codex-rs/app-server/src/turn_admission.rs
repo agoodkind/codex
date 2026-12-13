@@ -61,6 +61,7 @@ impl TurnAdmission {
         Ok(pause)
     }
 
+    // [ag] Pause new turns only if the server stays idle during the update check.
     pub(crate) async fn pause_if_idle(
         &self,
         running: &watch::Receiver<usize>,

@@ -1,3 +1,4 @@
+// [ag] Recheck the selected daemon and update policy before switching releases.
 //! Install verified fork releases in the daemon's own package directory.
 
 use super::UpdateTrigger;

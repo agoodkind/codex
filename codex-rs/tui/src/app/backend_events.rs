@@ -83,6 +83,7 @@ impl App {
             && let AppServerEvent::ServerNotification(notification) = &event.event
         {
             let notification = notification.as_ref();
+            // [ag] Handle suggestion events from other backends.
             if displayed_owner != event.backend_id
                 && self.route_prompt_notification(event.backend_id, notification)
             {

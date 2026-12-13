@@ -1,3 +1,4 @@
+// [ag] Show CLI, server, and release details in the Updates tab.
 use super::format::FieldFormatter;
 use super::format::ReportRow;
 use super::format::StatusTab;

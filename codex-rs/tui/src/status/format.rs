@@ -3,6 +3,7 @@ use ratatui::style::Stylize;
 use std::collections::BTreeSet;
 
 use crate::line_truncation::line_width;
+// [ag] Preserve update links when wrapping fields.
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::remap_wrapped_line;
 use crate::width::display_width;
@@ -24,6 +25,7 @@ pub(crate) struct StatusField {
     pub(crate) id: StatusFieldId,
     pub(crate) label: String,
     pub(crate) value: String,
+    // [ag] Store the link destination separately from the visible value.
     pub(super) url: Option<String>,
 }
 
@@ -46,6 +48,7 @@ impl ReportRow {
 /// Each copyable field owns a contiguous range of screen lines in this layout.
 #[derive(Default)]
 pub(crate) struct StatusTab {
+    // [ag] Keep link positions for each rendered row.
     pub(crate) lines: Vec<HyperlinkLine>,
     pub(crate) fields: Vec<(Range<usize>, StatusField)>,
 }
@@ -100,6 +103,7 @@ impl FieldFormatter {
                 id: StatusFieldId::Named(label),
                 label: label.trim_start().into(),
                 value,
+                // [ag] Leave ordinary fields unlinked.
                 url: None,
             }),
             lines: vec![Line::from(self.full_spans(label, spans))],
@@ -178,6 +182,7 @@ impl FieldFormatter {
         let mut tab = StatusTab::default();
         for row in rows {
             let start = tab.lines.len();
+            // [ag] Map each link to its columns after wrapping.
             let wrapped = row.lines.into_iter().flat_map(&wrap);
             if let Some(field) = &row.field
                 && let Some(url) = &field.url

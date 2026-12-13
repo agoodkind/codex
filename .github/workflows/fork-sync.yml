@@ -1,3 +1,4 @@
+# [ag] Check stable OpenAI releases for the next integration.
 name: Import upstream Codex releases
 on:
   schedule:

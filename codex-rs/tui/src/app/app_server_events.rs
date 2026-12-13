@@ -176,6 +176,7 @@ impl App {
         app_server_client: &AppServerSession,
         event: AppServerEvent,
     ) {
+        // [ag] Handle suggestion events outside the conversation history.
         if let AppServerEvent::ServerNotification(notification) = &event
             && self.route_prompt_notification(app_server_client.backend_id(), notification)
         {
@@ -287,6 +288,7 @@ impl App {
                 self.repaint_agents_overview();
             }
             AppServerEvent::ThreadStreamReconnected(thread_id) => {
+                // [ag] Clear the visible suggestion when the thread reconnects.
                 if self
                     .chat_widget
                     .thread_id()
@@ -914,6 +916,7 @@ impl App {
             // A shared server may deliver a request owned by another client.
             return;
         }
+        // [ag] Reject tool and user requests from suggestion threads.
         if thread_id.is_some_and(|id| {
             let key = backend_id.thread(id);
             self.threads.hidden_prompt_threads.contains(&key)

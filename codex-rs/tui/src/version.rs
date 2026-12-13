@@ -1,6 +1,7 @@
 /// The current Codex CLI version as embedded at compile time.
 pub const CODEX_CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+// [ag] Append the fork revision without changing the protocol version.
 pub(crate) const REVISION: &str = match option_env!("CODEX_FORK_REVISION") {
     Some(value) => value,
     None => "",
@@ -25,6 +26,7 @@ pub fn cli_version() -> &'static str {
     VERSION
 }
 
+// [ag] Check that the updater can read the embedded version.
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn ag_updater_reads_the_cli_version_from_the_executable() {

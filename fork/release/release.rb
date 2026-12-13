@@ -1,5 +1,6 @@
 #!/usr/bin/env ruby
 
+# [ag] Publish fork revisions and report the build status.
 require "digest"
 require "json"
 require "open3"
