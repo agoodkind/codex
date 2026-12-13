@@ -197,7 +197,8 @@ pub fn executable_version(path: &Path) -> Result<String> {
     Ok(version.to_owned())
 }
 
-// [ag] A missing ticket can cause macOS to reject the signing requirement.
+// [ag] A file can fail to meet its signing requirement if macOS has not
+// cached its notarization ticket.
 #[cfg(any(target_os = "macos", test))]
 fn verify_with_ticket(
     mut meets_requirement: impl FnMut() -> Result<bool>,
