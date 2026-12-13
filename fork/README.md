@@ -30,7 +30,9 @@ Prompt suggestion settings:
 
 ## Updates
 
-At startup, Codex displays the running CLI version and update progress in the header. Opening the **Updates** tab in `/status` compares the background server version against the CLI upstream version, lists the latest OpenAI and fork releases, and links to active integration pull requests and workflow runs.
+At startup, Codex displays the running CLI version and update progress in the header. During a build, **Run** opens the list of release runs for pushes to `main`. Select the first run to view the latest build.
+
+The **Updates** tab in `/status` compares the background server version against the CLI upstream version, lists the latest OpenAI and fork releases, and links to the integration pull request and workflow run from the last update check.
 
 On Macs with Apple silicon, the CLI checks for new fork releases at startup, verifies each package before installing it for the next launch, and removes older packages after processes stop using them. Managed background servers check for fork updates separately and wait until active work finishes before restarting.
 

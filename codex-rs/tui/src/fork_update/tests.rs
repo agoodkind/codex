@@ -371,9 +371,12 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     let before = header.display_hyperlink_lines(100);
     assert_eq!(
         before[2].line.to_string(),
-        "     GitHub is building the next update"
+        "     GitHub is building the next update · Run"
     );
-    assert!(before[2].hyperlinks.is_empty());
+    let releases = "https://github.com/agoodkind/codex/actions/workflows/fork-release.yml?query=branch%3Amain+event%3Apush";
+    let run = &before[2].hyperlinks[0];
+    assert_eq!(run.terminal_destination().as_deref(), Some(releases));
+    assert_eq!(run.interaction_destination().as_deref(), Some(releases));
     health.status.upstream = "0.178.0".into();
     health.status.integration_pr = Some(12);
     let workflow = std::mem::replace(
@@ -405,8 +408,18 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         let notice = &lines[2];
         assert_eq!(
             notice.line.to_string(),
-            "     GitHub is building the next update (v0.178.0)"
+            "     GitHub is building the next update (v0.178.0) · Run"
         );
+        let run = &notice.hyperlinks[1];
+        assert_eq!(run.destination, releases);
+        let label: String = notice
+            .line
+            .to_string()
+            .chars()
+            .skip(run.columns.start)
+            .take(run.columns.len())
+            .collect();
+        assert_eq!(label, "Run");
         let link = &notice.hyperlinks[0];
         assert_eq!(
             link.destination,
@@ -418,7 +431,8 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         header
             .display_hyperlink_lines(42)
             .iter()
-            .any(|line| !line.hyperlinks.is_empty())
+            .flat_map(|line| &line.hyperlinks)
+            .any(|link| link.destination == releases)
     );
     *banner.write().unwrap() = health.banner(now() + Duration::hours(7), running, Mode::Startup);
     let stale = header.display_hyperlink_lines(100);
