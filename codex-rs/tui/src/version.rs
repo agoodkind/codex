@@ -5,7 +5,7 @@ pub use const_format::concatcp;
 pub const CODEX_CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 static VERSION: OnceLock<&'static str> = OnceLock::new();
 
-// [ag] Read the revision in the executable so a new release can reuse the TUI library.
+// [ag] Read CODEX_FORK_REVISION in each executable to avoid recompiling codex-tui.
 #[macro_export]
 macro_rules! initialize_cli_version {
     () => {{
@@ -19,7 +19,7 @@ macro_rules! initialize_cli_version {
             $crate::version::concatcp!($crate::version::CODEX_CLI_VERSION, "+ag.", REVISION)
         };
 
-        // The updater reads the signed Mach-O section without launching the candidate CLI.
+        // macOS updaters read this signed Mach-O section without launching a candidate CLI.
         #[cfg(target_os = "macos")]
         #[used]
         #[unsafe(link_section = "__TEXT,__codex_version")]
@@ -38,13 +38,13 @@ pub fn initialize(version: &'static str) {
 }
 
 pub fn cli_version() -> &'static str {
-    // The Rust test harness bypasses main.
+    // Rust unit tests bypass main.
     #[cfg(test)]
     initialize_cli_version!();
     VERSION.get().copied().unwrap_or(CODEX_CLI_VERSION)
 }
 
-// [ag] Check the version that the updater reads from the signed section.
+// [ag] Verify that macOS updaters read the same version as the CLI.
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn ag_updater_reads_the_cli_version_from_the_executable() {
