@@ -44,12 +44,9 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
       RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: "true"
     steps:
       - *checkout
-      - uses: mozilla-actions/sccache-action@v0.0.11
-        with:
-          version: v0.21.0
+      - uses: ./.github/actions/fork-rust-cache
       - run: bash fork/cross/refresh.sh
       - name: Cross-compile the Apple Silicon CLI
         env:
