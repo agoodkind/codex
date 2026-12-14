@@ -4,6 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- The CLI releases its update lock when the check finishes, even if a child process still has the file open.
 - When the local background server pauses new conversations during an update, `codex resume` shows the saved conversation and retries automatically.
 - Scheduled updates restart idle servers immediately. When a turn is running, the new server accepts other chats while the old server waits for a safe point to hand off the turn.
 - During an update, only the chat changing servers shows **Update in progress, please wait.** The `/status` command shows which server runs that chat.

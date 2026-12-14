@@ -240,10 +240,20 @@ fn ag_reports_integration_and_blocked_stages_without_downloading() -> Result<()>
 }
 
 #[test]
+fn ag_releases_the_update_lock_with_an_inherited_file_open() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let lock = UpdateLock::acquire(temp.path())?;
+    let _inherited = lock.0.try_clone()?;
+    assert!(UpdateLock::acquire(temp.path()).is_err());
+    drop(lock);
+    let _next = UpdateLock::acquire(temp.path())?;
+    Ok(())
+}
+
+#[test]
 fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    let lock = File::create(temp.path().join("update.lock"))?;
-    lock.try_lock()?;
+    let lock = UpdateLock::acquire(temp.path())?;
     let run = || {
         check(
             temp.path(),
