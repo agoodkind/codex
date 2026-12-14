@@ -5,6 +5,8 @@
 //! events, keeps server metadata, and aggregates tools and resources across
 //! running RMCP clients.
 
+#[path = "connection_manager/browser_host.rs"]
+mod browser_host;
 #[path = "connection_manager/catalog_telemetry.rs"]
 mod catalog_telemetry;
 #[path = "connection_manager/network_policy.rs"]
@@ -381,6 +383,8 @@ pub(crate) struct PreviousMcpConnections<'a> {
 
 /// A published view over a set of running MCP server connections.
 pub(crate) struct McpConnectionSet {
+    // [ag] A chat owns its browser state even when MCP discovery shares connections.
+    browser_host: Option<browser_host::BrowserHost>,
     config: Option<Arc<crate::McpConfig>>,
     network_policy_metadata: Option<Arc<dyn NetworkPolicyMetadataProvider>>,
     servers: HashMap<McpServerKey, McpServerView>,
@@ -529,6 +533,7 @@ impl McpConnectionSet {
                 )
             })
         });
+        let mut browser_host = None;
         for (server_key, server) in mcp_servers
             .into_iter()
             .filter(|(_, server)| server.enabled())
@@ -606,6 +611,26 @@ impl McpConnectionSet {
                 client_mcp_extensions
             };
             let configured_tool_filter = ToolFilter::from_config(&configured_config);
+            if cfg!(target_os = "macos")
+                && report_startup
+                && server.parent_socket.is_none()
+                && registration.is_some_and(|registration| {
+                    matches!(registration.source(), McpServerSource::Config)
+                })
+                && browser_host::applies(&server_key, &configured_config)
+            {
+                browser_host = Some(browser_host::BrowserHost::new(
+                    server_key.clone(),
+                    runtime_context.launch_environment.clone(),
+                    client_mcp_extensions.clone(),
+                    elicitation_requests.make_sender(
+                        server_key.clone(),
+                        server_name.clone(),
+                        tx_event.clone(),
+                        &client_mcp_extensions,
+                    ),
+                ));
+            }
             let startup_timeout = configured_config
                 .startup_timeout_sec
                 .unwrap_or(DEFAULT_STARTUP_TIMEOUT);
@@ -1243,7 +1268,24 @@ impl McpConnectionSet {
             }
         }
         let summary_config = Arc::clone(&config);
+        if let Some(host) = &mut browser_host
+            && same_owner
+            && let Some(previous) = reusable_previous
+            && let Some(old) = &previous.browser_host
+            && let Some(view) = servers.get(&host.key)
+            && let Some(prior) = previous.server(&host.key)
+            && Arc::ptr_eq(&view.connection, &prior.connection)
+            && let Some(old_config) = &previous.config
+            && old_config.host_cwd == config.host_cwd
+            && old_config.approval_policy.value() == config.approval_policy.value()
+            && old_config.codex_home == config.codex_home
+            && old_config.permission_profile_for_server(&host.key)
+                == config.permission_profile_for_server(&host.key)
+        {
+            host.reuse(old);
+        }
         let manager = Self {
+            browser_host,
             config: Some(config),
             network_policy_metadata,
             servers,
@@ -1335,6 +1377,7 @@ impl McpConnectionSet {
 
     pub fn empty(prefix_mcp_tool_names: bool) -> Self {
         Self {
+            browser_host: None,
             config: None,
             network_policy_metadata: None,
             servers: HashMap::new(),
@@ -1664,8 +1707,10 @@ impl McpConnectionSet {
                     .await,
             )?;
         }
-        let result: rmcp::model::CallToolResult = client
-            .call_tool(
+        let result = self
+            .dispatch_tool(
+                server_key,
+                &client,
                 tool.to_string(),
                 arguments,
                 self.network_policy_meta_for_call(
