@@ -1654,7 +1654,11 @@ impl ChatWidget {
     }
 
     /// Merge the real session info cell with any placeholder header to avoid double boxes.
-    fn apply_session_info_cell(&mut self, cell: history_cell::SessionInfoCell) {
+    fn apply_session_info_cell(&mut self, mut cell: history_cell::SessionInfoCell) {
+        // [ag] Scope the header to the server and conversation that created it.
+        if let (Some(owner), Some(id)) = (self.view_id().backend_id, self.thread_id()) {
+            cell.set_update_status(self.app_event_tx.header_update_status(owner.thread(id)));
+        }
         let mut session_info_cell = Some(Box::new(cell) as Box<dyn HistoryCell>);
         let merged_header = if let Some(active) = self.transcript.take_active_cell() {
             if active

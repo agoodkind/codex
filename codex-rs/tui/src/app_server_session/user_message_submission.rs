@@ -58,12 +58,29 @@ pub(crate) enum UserMessageAdmission {
 pub(crate) enum UserMessageSubmissionFailure {
     Preflight(String),
     Rejected(Report),
+    // [ag] The daemon refused admission while changing versions.
+    ServerUpdating,
     Unconfirmed { error: Report, reconnect: bool },
     Unhandled(Report),
 }
 
+// [ag] Require the structured reason. Other invalid requests still show their errors.
+pub(crate) fn server_updating(error: &TypedRequestError) -> bool {
+    matches!(error, TypedRequestError::Server { source, .. }
+        if source.code == JSONRPC_INVALID_REQUEST
+            && source.data.as_ref().is_some_and(|data| data["reason"] == "serverUpdating"))
+}
+
 impl UserMessageSubmissionFailure {
     fn conventional(error: Report, intent: CloudSubmissionIntent) -> Self {
+        // [ag] turn_start adds context before the caller classifies the failure.
+        if error.chain().any(|cause| {
+            cause
+                .downcast_ref::<TypedRequestError>()
+                .is_some_and(server_updating)
+        }) {
+            return Self::ServerUpdating;
+        }
         if intent == CloudSubmissionIntent::UseKnownTurn
             || super::model_provider_error(&error).is_some()
         {
@@ -424,7 +441,9 @@ impl AppServerSession {
 
 // [ag] A rejection restores the draft. A lost receipt must not trigger a retry.
 fn handoff_failure(error: TypedRequestError) -> UserMessageSubmissionFailure {
-    if matches!(error, TypedRequestError::Server { .. }) {
+    if server_updating(&error) {
+        UserMessageSubmissionFailure::ServerUpdating
+    } else if matches!(error, TypedRequestError::Server { .. }) {
         UserMessageSubmissionFailure::Rejected(error.into())
     } else {
         UserMessageSubmissionFailure::Unconfirmed {

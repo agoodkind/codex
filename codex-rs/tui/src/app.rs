@@ -1363,7 +1363,9 @@ impl App {
             }
             return Ok(AppRunControl::Continue);
         }
+        // [ag] Keep the normal locked conversation controls available during reconnect.
         if self.reconnect.offline
+            && !(self.chat_widget.update_blocks_composer() && self.overlay.is_none())
             && !self.chat_widget.keymap_contexts().is_warnings()
             && !matches!(&self.overlay, Some(Overlay::Transcript(_)))
             && let TuiEvent::Key(key) = &event

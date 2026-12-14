@@ -40,6 +40,29 @@ enum ViewRouting {
     View,
 }
 
+// [ag] A retained header shares the conversation's status without retaining its event channel.
+#[derive(Debug)]
+pub(crate) struct HeaderUpdateStatus {
+    thread: ThreadKey,
+    servers: Arc<Mutex<HashSet<BackendId>>>,
+    threads: Arc<Mutex<HashMap<ThreadKey, ThreadServerChangedNotification>>>,
+}
+
+impl HeaderUpdateStatus {
+    pub(crate) fn in_progress(&self) -> bool {
+        self.servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&self.thread.backend_id)
+            || self
+                .threads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&self.thread)
+                .is_some_and(|server| server.updating || server.retiring)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct AppEventSender {
     channel: Arc<Mutex<UnboundedSender<AppEvent>>>,
@@ -87,6 +110,14 @@ impl AppEventSender {
             generation: None,
             view_routing: ViewRouting::Direct,
             view: ThreadViewId::default(),
+        }
+    }
+
+    pub(crate) fn header_update_status(&self, thread: ThreadKey) -> HeaderUpdateStatus {
+        HeaderUpdateStatus {
+            thread,
+            servers: Arc::clone(&self.updating_servers),
+            threads: Arc::clone(&self.thread_servers),
         }
     }
 

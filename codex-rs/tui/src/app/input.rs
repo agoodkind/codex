@@ -633,7 +633,8 @@ impl App {
                 _ => {}
             }
         }
-        if self.chat_widget.is_read_only_view()
+        // [ag] Share the read-only keyboard controls with a chat waiting for an update.
+        if let Some(lock) = self.chat_widget.locked_thread()
             && self.overlay.is_none()
             && self.chat_widget.no_modal_or_popup_active()
             && key_event.kind == KeyEventKind::Press
@@ -657,8 +658,11 @@ impl App {
                 self.app_event_tx.send(AppEvent::Exit(ExitMode::Immediate));
                 return;
             }
-            if self.chat_widget.is_external_writer_view()
-                && matches!(key_event.code, KeyCode::Char('f' | 'F'))
+            if matches!(
+                lock,
+                crate::chatwidget::ReadOnlyThread::ExternalWriter
+                    | crate::chatwidget::ReadOnlyThread::Updating
+            ) && matches!(key_event.code, KeyCode::Char('f' | 'F'))
                 && (modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT)
             {
                 self.chat_widget.fork_in_progress = true;
@@ -675,6 +679,23 @@ impl App {
                 && (modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT)
                 && let Some(thread_id) = self.current_displayed_thread_id()
             {
+                if lock == crate::chatwidget::ReadOnlyThread::Updating {
+                    if self.reconnect.offline {
+                        self.retry_reconnect();
+                    } else if self.chat_widget.last_turn_id().is_none() {
+                        // [ag] Disconnecting a blank chat can discard its only live subscription.
+                        if let Err(error) = app_server.thread_read(thread_id, false).await
+                            && !self.recover_transport_error(&error)
+                        {
+                            self.chat_widget.add_error_message(
+                                "Codex could not check this conversation. Press R to retry.".into(),
+                            );
+                        }
+                    } else {
+                        self.begin_reconnect();
+                    }
+                    return;
+                }
                 if !self.chat_widget.is_archived_view() {
                     archived_thread::resume_displayed_thread(self, tui, app_server, thread_id)
                         .await;
@@ -1047,7 +1068,7 @@ impl App {
     }
 
     pub(crate) fn should_handle_backtrack_esc(&self, key_event: KeyEvent) -> bool {
-        !self.chat_widget.is_read_only_view()
+        self.chat_widget.locked_thread().is_none()
             && !self.chat_widget.has_provider_error()
             // [ag] Let Escape dismiss the suggestion before backtracking.
             && !self.chat_widget.has_prompt_suggestion()

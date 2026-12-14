@@ -48,7 +48,7 @@ Explicit `shell_environment_policy.set` values override terminal exports for she
 
 ## Updates
 
-At startup, Codex displays the running CLI version and update progress in the header. During a build, **Run** opens the list of release runs for pushes to `main`. Select the first run to view the latest build.
+At startup, Codex displays the running CLI version and update progress in the header. In **GitHub is building the next update**, select **update** to open the release runs for pushes to `main`. Codex hides the build message while the conversation changes servers.
 
 The **Updates** tab in `/status` compares the background server version against the CLI upstream version, lists the latest OpenAI and fork releases, and links to the integration pull request and workflow run from the last update check.
 
@@ -62,7 +62,7 @@ During the handoff, **Enter** steers the current turn. If that turn ends first, 
 
 The old server exits after it releases its last conversation. Clients reconnect automatically and restore drafts and attachments. If the new server fails to start, the updater keeps the previous release.
 
-When a server temporarily refuses a resume request during a restart, `codex resume` opens the saved history and retries automatically. A prompt supplied on the command line remains an unsent draft.
+When a server temporarily refuses a resume request during a restart, `codex resume` opens the saved history and retries automatically. The update notice uses the same controls as a conversation open in another app. Press **Esc** for the command center, **Ctrl+T** for the transcript, or **Q** or **Ctrl+C** to exit. Codex keeps a prompt that the server refuses during an update as an unsent draft.
 
 Both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
 
@@ -107,7 +107,7 @@ Fork Rust tests:
 | [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag`, `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update` |
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_handoff_requires_release_and_confirmation_before_promotion` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice` |
-| [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events`, `ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft` |
+| [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events`, `ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft`, `ag_update_keeps_read_only_exit_keys_available` |
 | [Resume during an update](../codex-rs/tui/src/app/tests/disconnect_tests.rs) | `ag_resume_during_update_replays_history_and_restores_the_draft`, `ag_only_resume_update_refusals_extend_reconnect` |
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
@@ -117,7 +117,7 @@ Fork Rust tests:
 | [Turn recovery](../codex-rs/app-server/src/handoff/transfer.rs) | `ag_update_recovers_only_the_latest_unfinished_turn`, `ag_handoff_restores_workspace_write_and_named_permissions` |
 | [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts` |
 | [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
-| [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer` |
+| [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft` |
 | [Conversation server version](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_shows_the_server_running_this_conversation` |
 | [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
 

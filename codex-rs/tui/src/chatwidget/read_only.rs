@@ -8,13 +8,13 @@ use codex_app_server_protocol::ModelProviderError;
 pub(super) enum BlockedThreadView<'a> {
     ProviderError(&'a ModelProviderError),
     ReadOnly(ReadOnlyThread),
-    // [ag] Show the update card without freezing the transcript.
-    Updating,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReadOnlyThread {
     ExternalWriter,
+    // [ag] Use the read-only controls while the server changes.
+    Updating,
     Archived,
     Unarchived,
 }
@@ -22,6 +22,7 @@ pub(crate) enum ReadOnlyThread {
 impl ReadOnlyThread {
     pub(super) fn message(self) -> &'static str {
         match self {
+            Self::Updating => "Codex will reconnect automatically. Press R to retry now.",
             Self::ExternalWriter => "Close it there and press R to continue here.",
             Self::Unarchived => "Check the conversation’s status before trying to resume it again.",
             Self::Archived => "Press U to unarchive this thread and continue here.",
@@ -30,7 +31,7 @@ impl ReadOnlyThread {
 
     pub(super) fn action(self) -> (&'static str, &'static str) {
         match self {
-            Self::ExternalWriter | Self::Unarchived => ("r", "retry"),
+            Self::ExternalWriter | Self::Updating | Self::Unarchived => ("r", "retry"),
             Self::Archived => ("u", "unarchive"),
         }
     }
@@ -78,11 +79,19 @@ impl ChatWidget {
                 .is_some_and(|q| q.expanded)
     }
 
+    // [ag] The update only changes the controls. Keep approvals and live output active.
+    pub(crate) fn locked_thread(&self) -> Option<ReadOnlyThread> {
+        self.read_only_thread.or_else(|| {
+            self.update_blocks_composer()
+                .then_some(ReadOnlyThread::Updating)
+        })
+    }
+
     pub(super) fn blocked_thread_view(&self) -> Option<BlockedThreadView<'_>> {
         self.provider_error
             .as_ref()
             .map(BlockedThreadView::ProviderError)
-            .or_else(|| self.read_only_thread.map(BlockedThreadView::ReadOnly))
+            .or_else(|| self.locked_thread().map(BlockedThreadView::ReadOnly))
     }
 
     pub(super) fn blocked_thread_command_center_key(&self) -> Option<crate::key_hint::KeyBinding> {

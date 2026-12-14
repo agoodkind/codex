@@ -154,6 +154,23 @@ pub(crate) fn fullscreen_session_lines(
     }
 }
 
+impl SessionInfoCell {
+    // [ag] Refresh the existing header when this conversation changes servers.
+    pub(crate) fn set_update_status(
+        &mut self,
+        status: crate::app_event_sender::HeaderUpdateStatus,
+    ) {
+        if let Some(header) = self
+            .0
+            .parts
+            .iter_mut()
+            .find_map(|cell| cell.as_any_mut().downcast_mut::<SessionHeaderHistoryCell>())
+        {
+            header.update_status = Some(status);
+        }
+    }
+}
+
 impl HistoryCell for SessionInfoCell {
     // [ag] Recompute the session height when the update notice wraps.
     fn has_stable_transcript_height(&self) -> bool {
@@ -411,19 +428,6 @@ impl ForkStatus {
     fn header_line(&self) -> HyperlinkLine {
         const RELEASE_RUNS: &str = "https://github.com/agoodkind/codex/actions/workflows/fork-release.yml?query=branch%3Amain+event%3Apush";
 
-        let mut line = self.linked_notice();
-        if matches!(
-            self.notice,
-            ForkNotice::Building(_) | ForkNotice::BuildingRevision
-        ) {
-            line.push_span(" · ".dim(), None);
-            line.push_span("Run".fg(accent_color()).underlined(), Some(RELEASE_RUNS));
-        }
-        line
-    }
-
-    // [ag] Keep the integration pull request separate from the build list.
-    fn linked_notice(&self) -> HyperlinkLine {
         let message = self.notice.message();
         if matches!(self.notice, ForkNotice::Blocked(_) | ForkNotice::Stale)
             && let Some(url) = &self.workflow
@@ -433,22 +437,33 @@ impl ForkStatus {
             line.push_span("View run".fg(accent_color()).underlined(), Some(url));
             return line;
         }
-        let Some((_, url)) = &self.link else {
-            return HyperlinkLine::new(message.into());
-        };
-        let anchor = self
-            .upstream
-            .as_ref()
-            .map(|base| format!("v{base}"))
-            .filter(|version| message.content.contains(version))
-            .unwrap_or_else(|| "next update".to_owned());
-        let Some((before, after)) = message.content.split_once(&anchor) else {
-            return HyperlinkLine::new(message.into());
-        };
+
+        // [ag] Link the word `update` to the release list and the version to its pull request.
         let mut line = HyperlinkLine::default();
-        line.push_span(Span::styled(before.to_owned(), message.style), None);
-        line.push_span(anchor.fg(accent_color()).underlined(), Some(url));
-        line.push_span(Span::styled(after.to_owned(), message.style), None);
+        let mut remaining: &str = &message.content;
+        if matches!(
+            self.notice,
+            ForkNotice::Building(_) | ForkNotice::BuildingRevision
+        ) && let Some((before, after)) = remaining.split_once("update")
+        {
+            line.push_span(Span::styled(before.to_owned(), message.style), None);
+            line.push_span("update".fg(accent_color()).underlined(), Some(RELEASE_RUNS));
+            remaining = after;
+        }
+        if let Some((_, url)) = &self.link {
+            let anchor = self
+                .upstream
+                .as_ref()
+                .map(|base| format!("v{base}"))
+                .filter(|version| remaining.contains(version))
+                .unwrap_or_else(|| "next update".to_owned());
+            if let Some((before, after)) = remaining.split_once(&anchor) {
+                line.push_span(Span::styled(before.to_owned(), message.style), None);
+                line.push_span(anchor.fg(accent_color()).underlined(), Some(url));
+                remaining = after;
+            }
+        }
+        line.push_span(Span::styled(remaining.to_owned(), message.style), None);
         line
     }
 }
@@ -457,6 +472,7 @@ impl ForkStatus {
 #[derive(Debug)]
 pub(crate) struct SessionHeaderHistoryCell {
     // [ag] Read the latest fork status when rendering the title.
+    pub(crate) update_status: Option<crate::app_event_sender::HeaderUpdateStatus>,
     pub(crate) fork_status: Option<Arc<RwLock<ForkStatus>>>,
     version: &'static str,
     model: String,
@@ -473,6 +489,7 @@ impl SessionHeaderHistoryCell {
         version: &'static str,
     ) -> Self {
         Self {
+            update_status: None,
             // [ag] Attach the live update check on Apple Silicon.
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             fork_status: (version == crate::cli_version()).then(crate::fork_update::banner),
@@ -488,6 +505,14 @@ impl SessionHeaderHistoryCell {
 
     // [ag] Read a single update message for each header render.
     fn update_line(&self) -> Option<HyperlinkLine> {
+        // [ag] The server's update notice takes precedence over the CLI build status.
+        if self
+            .update_status
+            .as_ref()
+            .is_some_and(|status| status.in_progress())
+        {
+            return None;
+        }
         let status = self.fork_status.as_ref()?;
         Some(
             status

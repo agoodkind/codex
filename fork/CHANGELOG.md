@@ -5,7 +5,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 ## Unreleased
 
 - The CLI releases its update lock when the check finishes, even if a child process still has the file open.
-- When the local background server pauses new conversations during an update, `codex resume` shows the saved conversation and retries automatically.
+- During an update, `codex resume` shows the saved conversation with the usual read-only controls. Codex restores a rejected prompt as a draft and retries the connection automatically.
 - Scheduled updates restart idle servers immediately. When a turn is running, the new server accepts other chats while the old server waits for a safe point to hand off the turn.
 - During an update, only the chat changing servers shows **Update in progress, please wait.** The `/status` command shows which server runs that chat.
 - Fork tests cover server startup, conversation routing, approval replies, turn recovery, shell exports, steering, and queued follow-ups.
@@ -15,7 +15,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - On macOS and Linux, Codex reads login shell exports at startup. Each interactive launch updates shell variables for every session’s next turn, including Remote Control.
 - A macOS installer registers a LaunchAgent to start Codex at login.
 - Fork tests check local socket access, turn isolation, variable removal, hooks, and MCP authentication and connection reuse.
-- During a build, **Run** in the startup header opens the list of release runs for pushes to `main`. The header test checks the link at both full and narrow widths.
+- During a build, the word **update** in the header opens the release runs for pushes to `main`. Codex hides this message while the server updates the conversation.
 - At startup, Codex shows update progress below the running version and links the version to an active integration pull request when one exists.
 - Starting a tool server does not cancel a pending prompt suggestion when a conversation reopens.
 - Forked conversations and side chats request a prompt suggestion from inherited history before their first local message, while new conversations with an empty history wait for the first reply.

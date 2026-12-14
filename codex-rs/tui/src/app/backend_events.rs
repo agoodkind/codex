@@ -21,6 +21,10 @@ impl App {
         if !self.app_event_tx.set_daemon_updating(owner, updating) {
             return;
         }
+        if self.app_server_backend_id == Some(owner) {
+            self.app_event_tx
+                .send(crate::app_event::AppEvent::ForkStatusChanged);
+        }
         if !updating && !self.reconnect.offline && self.app_server_backend_id == Some(owner) {
             self.chat_widget.maybe_send_next_queued_input();
         }
@@ -56,9 +60,16 @@ impl App {
             tracing::warn!("Ignoring an invalid thread ID in a daemon update notice");
             return;
         };
+        let previous = self.app_event_tx.thread_server(owner.thread(id));
+        let changed = previous.is_some_and(|old| old.updating || old.retiring)
+            != (server.updating || server.retiring);
         self.app_event_tx
             .set_thread_server(owner.thread(id), server.clone());
         if self.app_server_backend_id == Some(owner) && self.chat_widget.thread_id() == Some(id) {
+            if changed {
+                self.app_event_tx
+                    .send(crate::app_event::AppEvent::ForkStatusChanged);
+            }
             if !server.updating && !self.reconnect.offline {
                 self.chat_widget.maybe_send_next_queued_input();
             }
