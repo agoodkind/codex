@@ -107,6 +107,13 @@ pub(crate) enum CloudSubmissionIntent {
     QuestionAnswer { during_turn: bool },
 }
 
+// [ag] Bind input to the user's choice before a thread changes servers.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum HandoffInput {
+    Steer(String),
+    Queue,
+}
+
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) enum AppCommand {
@@ -133,6 +140,8 @@ pub(crate) enum AppCommand {
     UserTurn {
         turn_trigger: &'static str,
         cloud_submission: CloudSubmissionIntent,
+        #[serde(skip)]
+        handoff: Option<HandoffInput>,
         client_user_message_id: String,
         items: Vec<UserInput>,
         cwd: PathBuf,
@@ -266,6 +275,7 @@ impl AppCommand {
         Self::UserTurn {
             turn_trigger,
             cloud_submission,
+            handoff: None,
             client_user_message_id,
             items,
             cwd,

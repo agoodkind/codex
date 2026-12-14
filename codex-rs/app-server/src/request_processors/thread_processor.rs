@@ -560,13 +560,13 @@ pub(crate) struct ThreadRequestProcessor {
     turn_cache: Arc<TurnCache>,
     pub(super) auth_manager: Arc<AuthManager>,
     pub(crate) thread_manager: Arc<ThreadManager>,
-    pub(super) outgoing: Arc<OutgoingMessageSender>,
+    pub(crate) outgoing: Arc<OutgoingMessageSender>,
     pub(super) arg0_paths: Arg0DispatchPaths,
     pub(super) config: Arc<Config>,
     pub(super) config_manager: ConfigManager,
-    pub(super) thread_store: Arc<dyn ThreadStore>,
+    pub(crate) thread_store: Arc<dyn ThreadStore>,
     pub(crate) pending_thread_unloads: PendingThreadUnloads,
-    pub(super) thread_state_manager: ThreadStateManager,
+    pub(crate) thread_state_manager: ThreadStateManager,
     pub(super) thread_watch_manager: ThreadWatchManager,
     pub(super) thread_list_state_permit: Arc<ThreadListState>,
     pub(super) thread_goal_processor: ThreadGoalRequestProcessor,
@@ -583,6 +583,8 @@ pub(crate) struct ThreadRequestProcessor {
 pub(crate) enum ThreadResumeTarget {
     Client(ConnectionRequestId),
     DaemonRecovery(Option<codex_app_server_transport::daemon_recovery::InterruptedTurn>),
+    // [ag] Continue a released turn before starting queued prompts.
+    Update,
 }
 
 /// Outcome of trying to satisfy a resume request from an already loaded thread.
@@ -1212,7 +1214,7 @@ impl ThreadRequestProcessor {
             .map_err(|err| internal_error(format!("failed to set app server client info: {err}")))
     }
 
-    async fn finalize_thread_teardown(&self, thread_id: ThreadId) {
+    pub(crate) async fn finalize_thread_teardown(&self, thread_id: ThreadId) {
         self.outgoing
             .cancel_requests_for_thread(thread_id, /*error*/ None)
             .await;
@@ -4153,8 +4155,7 @@ impl ThreadRequestProcessor {
         let redact_resume_payloads =
             should_redact_thread_resume_payloads(app_server_client_name.as_deref());
 
-        let exclusive =
-            retry.force_exclusive || matches!(target, ThreadResumeTarget::DaemonRecovery(_));
+        let exclusive = retry.force_exclusive || !matches!(target, ThreadResumeTarget::Client(_));
         let mut permit = match retry.held_permit.take() {
             Some(permit) => permit,
             None => ResumePermit::acquire(self, params, exclusive).await?,
@@ -4186,12 +4187,12 @@ impl ThreadRequestProcessor {
                     return Ok(ControlFlow::Continue(()));
                 }
             },
-            ThreadResumeTarget::DaemonRecovery(saved) => {
+            ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update => {
                 let thread_id = ThreadId::from_string(&params.thread_id)
                     .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
                 // Recheck under the same permit as client resume, including after config loading.
                 if self.thread_manager.get_thread(thread_id).await.is_ok() {
-                    if let Some(saved) = saved {
+                    if let ThreadResumeTarget::DaemonRecovery(Some(saved)) = target {
                         self.continue_daemon_turn(&params.thread_id, saved.clone())
                             .await;
                     }
@@ -4582,7 +4583,7 @@ impl ThreadRequestProcessor {
                     ThreadResumeTarget::Client(request_id) => {
                         self.request_trace_context(request_id).await
                     }
-                    ThreadResumeTarget::DaemonRecovery(_) => None,
+                    ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update => None,
                 },
                 client_mcp_extensions,
                 ..StartThreadOptions::new(config)
@@ -4600,10 +4601,12 @@ impl ThreadRequestProcessor {
                     self.thread_watch_manager
                         .upsert_thread(&thread_id.to_string())
                         .await;
-                    // Invoke idle work before arming subscriber-based unloading.
-                    codex_thread
-                        .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
-                        .await;
+                    // [ag] A successor must attach clients before starting work.
+                    if !matches!(target, ThreadResumeTarget::Update) {
+                        codex_thread
+                            .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
+                            .await;
+                    }
                     if let ThreadResumeTarget::DaemonRecovery(Some(saved)) = target {
                         self.continue_daemon_turn(&thread_id.to_string(), saved.clone())
                             .await;

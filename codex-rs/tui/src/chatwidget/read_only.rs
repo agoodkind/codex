@@ -39,10 +39,33 @@ impl ReadOnlyThread {
 impl ChatWidget {
     pub(crate) const DAEMON_UPDATE_NOTICE: &'static str = "Update in progress, please wait.";
 
+    // [ag] The same client can display conversations on different server versions.
+    pub(crate) fn thread_server(
+        &self,
+    ) -> Option<codex_app_server_protocol::ThreadServerChangedNotification> {
+        let owner = self.view_id().backend_id?;
+        self.app_event_tx
+            .thread_server(owner.thread(self.thread_id()?))
+    }
+
+    pub(crate) fn server_retiring(&self) -> bool {
+        self.thread_server().is_some_and(|server| server.retiring)
+    }
+
+    // [ag] A completed turn may still appear in the transcript.
+    pub(super) fn handoff_turn_id(&self) -> Option<&str> {
+        if self.is_agent_turn_running() {
+            self.last_turn_id()
+        } else {
+            self.admitted_turn_id()
+        }
+    }
+
     pub(crate) fn daemon_updating(&self) -> bool {
         self.view_id()
             .backend_id
             .is_some_and(|owner| self.app_event_tx.daemon_updating(owner))
+            || self.thread_server().is_some_and(|server| server.updating)
     }
 
     pub(crate) fn update_blocks_composer(&self) -> bool {

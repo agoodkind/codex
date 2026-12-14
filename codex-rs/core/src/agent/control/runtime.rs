@@ -31,6 +31,7 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::PoisonError;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
@@ -43,6 +44,9 @@ const MAX_RETAINED_SHUTDOWN_FAILURES: usize = 64;
 
 #[derive(Debug)]
 pub(crate) struct AgentTreeShutdownState {
+    // [ag] Serialize new starts with a root-only update.
+    admission: Mutex<()>,
+    incomplete_history: AtomicBool,
     members: TaskTracker,
     report: Mutex<AgentTreeShutdownReport>,
     disposition: OnceLock<TreeDisposition>,
@@ -62,6 +66,8 @@ enum TreeDisposition {
 impl Default for AgentTreeShutdownState {
     fn default() -> Self {
         Self {
+            admission: Mutex::default(),
+            incomplete_history: AtomicBool::new(false),
             members: TaskTracker::new(),
             disposition: OnceLock::new(),
             suspended: Mutex::default(),
@@ -350,7 +356,34 @@ impl AgentControlInit {
 }
 
 impl LocalAgentRuntime {
+    // [ag] A successful flush cannot recover a write that the writer rejected.
+    pub(crate) fn mark_incomplete_history(&self) {
+        self.shutdown_state
+            .incomplete_history
+            .store(true, Ordering::Release);
+    }
+
+    // [ag] A running root owns one membership. A second member can still
+    // start a child or publish a result, even before the child registers.
+    pub(crate) fn close_for_root_update(&self) -> bool {
+        let state = &self.shutdown_state;
+        let _admission = state
+            .admission
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.members.len() == 1
+            && !state.incomplete_history.load(Ordering::Acquire)
+            && self.unconfirmed_results.load(Ordering::Acquire) == 0
+            && state.disposition.get().is_none()
+            && state.members.close()
+    }
+
     pub(crate) fn admit_start(&self) -> CodexResult<AgentTreeMembership> {
+        let _admission = self
+            .shutdown_state
+            .admission
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if self.shutdown_state.members.is_closed() {
             return Err(
                 CodexErr::InvalidRequest("agent runtime is shutting down".to_owned())

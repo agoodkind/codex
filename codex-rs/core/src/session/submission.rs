@@ -17,6 +17,15 @@ pub(crate) enum SubmissionOp {
     Protocol(Box<Op>),
     Answer(Box<super::prompts::QueuedAnswer>),
     StopWorker(oneshot::Sender<std::sync::Arc<super::worker_stop::WorkerSlots>>),
+    // [ag] The turn waits between model requests until dispatch decides whether to suspend.
+    SuspendForUpdate {
+        pause: super::turn_suspension::UpdatePause,
+        reply: oneshot::Sender<CodexResult<codex_protocol::turn_input::SuspendTurnOutcome>>,
+    },
+    ShutdownIdleForUpdate {
+        root: bool,
+        reply: oneshot::Sender<bool>,
+    },
     TurnInput {
         request: Box<TurnInputRequest<ResolvedUserInput>>,
         mode: TurnInputMode,
@@ -36,6 +45,8 @@ impl SubmissionOp {
             Self::Protocol(op) => Some(op),
             Self::TurnInput { .. }
             | Self::StopWorker(_)
+            | Self::SuspendForUpdate { .. }
+            | Self::ShutdownIdleForUpdate { .. }
             | Self::Answer(_)
             | Self::AttachEnvironment(_) => None,
         }
@@ -47,6 +58,8 @@ impl SubmissionOp {
             Self::Answer(reply) => reply.kind(),
             Self::TurnInput { .. } => "turn_input",
             Self::StopWorker(_) => "stop_worker",
+            Self::SuspendForUpdate { .. } => "suspend_for_update",
+            Self::ShutdownIdleForUpdate { .. } => "shutdown_idle_for_update",
             Self::AttachEnvironment(_) => "attach_environment",
         }
     }
@@ -58,6 +71,8 @@ impl std::fmt::Debug for SubmissionOp {
             Self::Protocol(op) => std::fmt::Debug::fmt(op, f),
             Self::Answer(_) => f.write_str("Answer"),
             Self::StopWorker(_) => f.write_str("StopWorker"),
+            Self::SuspendForUpdate { .. } => f.write_str("SuspendForUpdate"),
+            Self::ShutdownIdleForUpdate { .. } => f.write_str("ShutdownIdleForUpdate"),
             Self::AttachEnvironment(_) => f.write_str("AttachEnvironment"),
             Self::TurnInput { request, .. } => f
                 .debug_struct("TurnInput")

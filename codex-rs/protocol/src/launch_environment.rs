@@ -82,15 +82,16 @@ impl EnvironmentSnapshot {
         CURRENT.read().expect("daemon environment lock").is_some()
     }
 
+    // [ag] A successor may only inherit exports that a managed launch published.
+    pub fn managed_current() -> Option<Self> {
+        CURRENT.read().expect("daemon environment lock").clone()
+    }
+
     pub fn current() -> Self {
-        CURRENT
-            .read()
-            .expect("daemon environment lock")
-            .clone()
-            .unwrap_or_else(|| Self {
-                revision: 0,
-                variables: Arc::new(exported()),
-            })
+        Self::managed_current().unwrap_or_else(|| Self {
+            revision: 0,
+            variables: Arc::new(exported()),
+        })
     }
 
     pub fn from_vars(mut vars: Variables) -> Self {

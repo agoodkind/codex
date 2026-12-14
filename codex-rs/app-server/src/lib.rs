@@ -116,6 +116,7 @@ mod config_manager_service;
 mod connection_cleanup;
 mod connection_rpc_gate;
 mod daemon_thread_recovery;
+// [ag] Hand off each chat independently during a managed update.
 mod daemon_update;
 mod dynamic_tools;
 mod effective_plugin_change;
@@ -127,6 +128,7 @@ mod filters;
 mod fs_watch;
 mod fuzzy_file_search;
 mod gateway_oauth_notifications;
+mod handoff;
 mod image_url;
 pub mod in_process;
 mod log_write_warning;
@@ -817,7 +819,19 @@ pub async fn run_main_with_transport_options(
     } else {
         RemoteControlPolicy::Allowed
     };
+    // [ag] The public server keeps Remote Control until it exits.
+    let public_socket = app_server_control_socket_path(codex_home.as_path())?;
+    let private_socket = public_socket.as_path().with_file_name("successor.sock");
+    let mut standby = managed_daemon
+        && std::env::var_os("CODEX_HANDOFF_SUCCESSOR").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        && matches!(&transport, AppServerTransport::UnixSocket { socket_path } if socket_path.as_path() == private_socket);
     let remote_control_startup_mode = runtime_options.remote_control_startup_mode;
+    let remote_control_startup_mode = if standby {
+        RemoteControlStartupMode::DisabledEphemeral
+    } else {
+        remote_control_startup_mode
+    };
     let remote_control_explicitly_requested =
         remote_control_startup_mode == RemoteControlStartupMode::EnabledEphemeral;
     if remote_control_explicitly_requested
@@ -842,6 +856,8 @@ pub async fn run_main_with_transport_options(
     let transport_shutdown_token = CancellationToken::new();
     // Remote enrollment must cancel before RPC drain without shutting down telemetry.
     let remote_control_shutdown_token = transport_shutdown_token.child_token();
+    // [ag] Promotion closes only the private listener.
+    let initial_listener = transport_shutdown_token.child_token();
     let mut transport_accept_handles = Vec::<JoinHandle<()>>::new();
 
     let websocket_compression = if config
@@ -873,7 +889,7 @@ pub async fn run_main_with_transport_options(
             let accept_handle = start_control_socket_acceptor(
                 socket_path.clone(),
                 transport_event_tx.clone(),
-                transport_shutdown_token.clone(),
+                initial_listener.clone(),
                 if cfg!(windows)
                     && std::env::var_os(codex_app_server_transport::DAEMON_SHUTDOWN_SOCKET_ENV)
                         .is_some()
@@ -1051,6 +1067,8 @@ pub async fn run_main_with_transport_options(
             .as_path()
             .join("app-server-daemon/settings.json")
     });
+    // [ag] Avoid extending the lifetime of a stdio session.
+    let control_events = transport_event_tx.downgrade();
     let processor_handle = tokio::spawn({
         let auth_manager = Arc::clone(&auth_manager);
         let initialize_notification_sender = outgoing_message_sender.clone();
@@ -1098,7 +1116,13 @@ pub async fn run_main_with_transport_options(
         let mut remote_control_status = remote_control_status_rx.borrow().clone();
         let transport_shutdown_token = transport_shutdown_token.clone();
         async move {
-            let recovery_task = if managed_daemon {
+            // [ag] A successor loads only the conversations its predecessor releases.
+            let router = handoff::Router::new(private_socket, control_events.clone());
+            let successor = handoff::Successor::default();
+            if managed_daemon {
+                initialize_notification_sender.set_retiring(false);
+            }
+            let recovery_task = if managed_daemon && !standby {
                 match daemon_thread_recovery::start_recovery(
                     recovery_file.clone(),
                     Arc::clone(&processor),
@@ -1128,7 +1152,10 @@ pub async fn run_main_with_transport_options(
                 });
                 let _ = tokio_util::task::AbortOnDropHandle::new(task).await;
             });
-            let mut snapshot_finished = !managed_daemon;
+            // [ag] A private server must not overwrite the managed restart snapshot.
+            let mut snapshot_finished = !managed_daemon || standby;
+            let mut rolling = false;
+            let mut global_pause = false;
             let mut clients_disconnected = false;
             let mut shutdown_state = ShutdownState::default();
             let mut update: Option<futures::future::BoxFuture<'static, bool>> = None;
@@ -1173,6 +1200,10 @@ pub async fn run_main_with_transport_options(
                         }
                     } => {
                         update = None;
+                        // [ag] The successor already owns every released conversation.
+                        snapshot_finished |= confirmed && rolling;
+                        rolling = false;
+                        global_pause = false;
                         if confirmed {
                             shutdown_state.on_signal(ShutdownSignal::GracefulOnly, connections.len(), 0, &processor.turn_admission);
                         } else if !shutdown_state.requested() {
@@ -1218,10 +1249,65 @@ pub async fn run_main_with_transport_options(
                             continue;
                         }
                         match event {
+                            // [ag] Reserve idle restarts and start a handoff only for a busy server.
+                            TransportEvent::PrepareUpdate { idle, confirm } => {
+                                if standby || update.is_some() || shutdown_state.requested() { continue; }
+                                let check = processor.turn_admission.pause_if_idle(&running_turn_count_rx, processor.idle_for_update());
+                                let Ok(Some(pause)) = tokio::time::timeout(std::time::Duration::from_secs(1), check).await else {
+                                    let _ = idle.send(false);
+                                    continue;
+                                };
+                                if idle.send(true).is_ok() {
+                                    let admission = processor.turn_admission.clone();
+                                    update = Some(Box::pin(async move {
+                                        let _pause = pause;
+                                        if confirm.await.is_err() {return false;}
+                                        admission.begin_drain();
+                                        true
+                                    }));
+                                }
+                            }
+                            TransportEvent::Handoff { version, started, ready, confirm } => {
+                                if standby || update.is_some() || shutdown_state.requested() { continue; }
+                                rolling = true;
+                                let router = router.clone();
+                                let processor = Arc::clone(&processor);
+                                update = Some(Box::pin(async move {
+                                    router.run(processor, version, started, ready, confirm).await
+                                }));
+                            }
+                            TransportEvent::Successor { command, reply } => {
+                                if !standby {continue;}
+                                if command.starts_with("promote:") {
+                                    let Some(events) = control_events.upgrade() else {continue};
+                                    match start_control_socket_acceptor(public_socket.clone(), events, transport_shutdown_token.clone(), DaemonShutdownAccess::IdleOnly, websocket_compression).await {
+                                        Ok(listener) => {
+                                            drop(listener);
+                                            standby = false;
+                                            snapshot_finished = false;
+                                            initial_listener.cancel();
+                                            if runtime_options.remote_control_startup_mode == RemoteControlStartupMode::EnabledEphemeral
+                                                && let Err(error) = remote_control_handle.enable_ephemeral() {
+                                                warn!("Cannot enable Remote Control after promotion: {error}");
+                                            }
+                                            let _ = reply.send("promoted".into());
+                                        }
+                                        Err(error) => warn!("Cannot bind the public control socket: {error}"),
+                                    }
+                                } else {
+                                    let processor = Arc::clone(&processor);
+                                    let successor = successor.clone();
+                                    thread_listener_tasks.spawn(async move {
+                                        let response = successor.command(&processor, &command).await;
+                                        let _ = reply.send(response);
+                                    });
+                                }
+                            }
                             // [ag] A scheduled fork update pauses submissions before waiting for running turns.
                             TransportEvent::DaemonUpdate { ready, acknowledged } => {
                                 if update.is_none() && !shutdown_state.requested() {
                                     let clients = connections.iter().filter_map(|(id, session)| session.initialized().then_some(*id)).collect();
+                                    global_pause = true;
                                     update = daemon_update::start(
                                         &processor.turn_admission,
                                         running_turn_count_rx.clone(),
@@ -1258,6 +1344,8 @@ pub async fn run_main_with_transport_options(
                                 writer,
                                 disconnect_sender,
                             } => {
+                                // [ag] Keep the public connection while its chats change servers.
+                                if managed_daemon { router.open(connection_id, writer.clone(), disconnect_sender.clone()).await; }
                                 let session = Arc::new(ConnectionSessionState::with_auth(origin, auth));
                                 let outbound = OutboundConnectionState::new(
                                     writer,
@@ -1280,6 +1368,8 @@ pub async fn run_main_with_transport_options(
                                 let Some(session) = connections.remove(&connection_id) else {
                                     continue;
                                 };
+                                // [ag] Closing the public connection also closes its private connection.
+                                if managed_daemon {router.close(connection_id).await;}
                                 let stdio_closed = session.origin == ConnectionOrigin::Stdio;
                                 session.rpc_gate.close().await;
                                 let outbound_closed = outbound_control_tx
@@ -1309,6 +1399,14 @@ pub async fn run_main_with_transport_options(
                                 if session.rpc_gate.is_closed() {
                                     continue;
                                 }
+                                // [ag] Authenticate each client locally before forwarding requests.
+                                if managed_daemon {
+                                    if !session.initialized() {
+                                        router.initialize(connection_id, &message).await;
+                                    } else if rolling && router.route(connection_id, &message).await {
+                                        continue;
+                                    }
+                                }
                                 match message {
                                     JSONRPCMessage::Request(request) => {
                                         if let Some(activation) = processor
@@ -1324,7 +1422,7 @@ pub async fn run_main_with_transport_options(
                                                 .finish_json_initialize(activation, remote_control_status.clone())
                                                 .await;
                                             // [ag] Clients can join while another turn finishes.
-                                            if update.is_some() {
+                                            if global_pause && update.is_some() {
                                                 initialize_notification_sender
                                                     .send_server_notification_to_connections(&[connection_id], daemon_update::status(true))
                                                     .await;

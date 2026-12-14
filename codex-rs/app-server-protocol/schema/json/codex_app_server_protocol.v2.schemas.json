@@ -19507,6 +19507,26 @@
           "properties": {
             "method": {
               "enum": [
+                "thread/server/changed"
+              ],
+              "title": "Thread/server/changedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadServerChangedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Thread/server/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "daemon/update/status/changed"
               ],
               "title": "Daemon/update/status/changedNotificationMethod",
@@ -25086,6 +25106,31 @@
         "section"
       ],
       "title": "ThreadSectionUpdateResponse",
+      "type": "object"
+    },
+    "ThreadServerChangedNotification": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "retiring": {
+          "type": "boolean"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "updating": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "retiring",
+        "threadId",
+        "updating",
+        "version"
+      ],
+      "title": "ThreadServerChangedNotification",
       "type": "object"
     },
     "ThreadSetNameParams": {

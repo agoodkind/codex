@@ -168,14 +168,19 @@ pub(crate) async fn prune(daemon: &Daemon, root: &Path, settings: &DaemonSetting
     );
     let paths = daemon.current_installation()?.backend_paths(settings);
     let server = backend::pid_backend(paths.clone());
-    let updater = backend::pid_update_loop_backend(paths);
+    let updater = backend::pid_update_loop_backend(paths.clone());
+    // [ag] The successor can own active turns before it becomes the selected release.
+    let successor = backend::pid_backend(backend::BackendPaths {
+        pid_file: paths.pid_file.with_file_name("daemon-successor.pid"),
+        ..paths
+    });
     anyhow::ensure!(
         server.is_starting_or_running().await?
             || crate::client::probe(&daemon.socket_path).await.is_err(),
         "unmanaged daemon"
     );
     let mut identities = Vec::new();
-    for worker in [server, updater] {
+    for worker in [server, updater, successor] {
         if worker.is_starting_or_running().await? {
             identities.push(
                 worker

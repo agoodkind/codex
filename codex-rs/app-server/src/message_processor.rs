@@ -183,8 +183,8 @@ pub(crate) struct MessageProcessor {
     pub(super) remote_control_processor: RemoteControlRequestProcessor,
     search_processor: SearchRequestProcessor,
     thread_goal_processor: ThreadGoalRequestProcessor,
-    thread_queue_processor: ThreadQueueRequestProcessor,
-    thread_processor: ThreadRequestProcessor,
+    pub(crate) thread_queue_processor: ThreadQueueRequestProcessor,
+    pub(crate) thread_processor: ThreadRequestProcessor,
     turn_processor: TurnRequestProcessor,
     windows_sandbox_processor: WindowsSandboxRequestProcessor,
     request_serialization_queues: RequestSerializationQueues,
@@ -1091,6 +1091,8 @@ impl MessageProcessor {
             // [ag] Clients can attach and answer questions during an update.
             ClientRequest::ThreadStart { .. }
             | ClientRequest::ThreadResume { .. } => (Some(self.turn_admission.admit_during_update()?), false),
+            ClientRequest::ThreadQueueAdd { .. } if self.turn_admission.rolling() => (Some(self.turn_admission.admit_during_update()?), false),
+            ClientRequest::ThreadQueueAdd { .. } => (Some(self.turn_admission.admit()?), true),
             ClientRequest::TurnSteer { .. } => (Some(self.turn_admission.admit_during_update()?), true),
             ClientRequest::ThreadFork { .. }
             | ClientRequest::ThreadRevert { .. }
@@ -1106,7 +1108,6 @@ impl MessageProcessor {
             | ClientRequest::ThreadCompactStart { .. }
             | ClientRequest::ThreadShellCommand { .. }
             // [ag] Pause new queue entries during daemon updates.
-            | ClientRequest::ThreadQueueAdd { .. }
             | ClientRequest::ThreadQueueStart { .. }
             | ClientRequest::ThreadRealtimeStart { .. } => {
                 (Some(self.turn_admission.admit()?), true)

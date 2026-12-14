@@ -180,6 +180,21 @@ impl FromStr for AppServerTransport {
 #[derive(Debug)]
 pub enum TransportEvent {
     /// Accepted on the managed local control socket, outside JSON-RPC.
+    // [ag] Only the managed local socket accepts these requests.
+    PrepareUpdate {
+        idle: tokio::sync::oneshot::Sender<bool>,
+        confirm: tokio::sync::oneshot::Receiver<()>,
+    },
+    Handoff {
+        version: String,
+        started: tokio::sync::oneshot::Sender<()>,
+        ready: tokio::sync::oneshot::Sender<()>,
+        confirm: tokio::sync::oneshot::Receiver<()>,
+    },
+    Successor {
+        command: String,
+        reply: tokio::sync::oneshot::Sender<String>,
+    },
     DaemonShutdown,
     // [ag] The updater can cancel while the server finishes active turns.
     DaemonUpdate {

@@ -1962,6 +1962,11 @@ impl UnifiedExecProcessManager {
         })
     }
 
+    // [ag] A running turn may still need output from a command that already exited.
+    pub(crate) async fn has_uncollected_commands(&self) -> bool {
+        !self.process_store.lock().await.processes.is_empty()
+    }
+
     pub(crate) async fn list_processes(&self) -> Vec<BackgroundTerminalInfo> {
         let store = self.process_store.lock().await;
         let mut entries = store

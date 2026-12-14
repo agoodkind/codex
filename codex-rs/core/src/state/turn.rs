@@ -209,6 +209,18 @@ impl Drop for ApprovalPrompt<'_> {
 }
 
 impl TurnState {
+    // [ag] A replacement cannot answer prompts or consume unsaved input.
+    pub(crate) fn can_suspend_for_update(&self) -> bool {
+        self.pending_input.is_empty()
+            && self.pending_elicitations.is_empty()
+            && self.pending_dynamic_tools.is_empty()
+            && self
+                .pending_approvals
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+    }
+
     pub(crate) fn track_prompt<'a>(
         &self,
         network_events: Option<&'a async_channel::Sender<Event>>,

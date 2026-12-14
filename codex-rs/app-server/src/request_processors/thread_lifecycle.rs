@@ -1161,6 +1161,8 @@ async fn handle_pending_thread_resume_request(
                 .as_ref()
                 .is_some_and(|turn| matches!(turn.status, TurnStatus::InProgress));
 
+    // [ag] Attach every subscriber before restarting a suspended turn or its queue.
+    let handoff = crate::outgoing_message::is_bridge_resume(&pending.request_id.request_id);
     let request_id = pending.request_id;
     let connection_id = request_id.connection_id;
     let mut thread = pending.thread_summary;
@@ -1377,10 +1379,11 @@ async fn handle_pending_thread_resume_request(
             }
         });
     }
-    // Give queued input a chance to start before releasing the next same-thread RPC.
-    conversation
-        .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
-        .await;
+    if !handoff {
+        conversation
+            .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
+            .await;
+    }
 }
 
 pub(super) async fn send_thread_goal_snapshot_notification(

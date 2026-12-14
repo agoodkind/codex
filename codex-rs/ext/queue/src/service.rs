@@ -296,7 +296,8 @@ impl QueuedItemService {
         lock
     }
 
-    async fn dispatch_guard(&self, thread_id: ThreadId) -> OwnedMutexGuard<()> {
+    // [ag] A replacement must recover a suspended turn before starting its queued follow-ups.
+    pub async fn dispatch_guard(&self, thread_id: ThreadId) -> OwnedMutexGuard<()> {
         self.dispatch_lock(thread_id).lock_owned().await
     }
 

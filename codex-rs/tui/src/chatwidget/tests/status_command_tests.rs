@@ -479,6 +479,35 @@ async fn status_command_drops_stale_usd_when_updated_usage_has_only_credits() {
     assert!(!refreshed.contains("~$1.82"));
 }
 
+// [ag] The daemon connection may already advertise the replacement version.
+#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+#[tokio::test]
+async fn ag_status_shows_the_server_running_this_conversation() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(None).await;
+    let owner = crate::backend_id::BackendId::new();
+    let id = ThreadId::new();
+    chat.thread_id = Some(id);
+    chat.app_event_tx = chat.app_event_tx.for_widget(Some(owner));
+    chat.remote_connection = Some(crate::status::remote_connection::RemoteConnectionStatus {
+        address: "unix:///tmp/codex.sock".to_owned(),
+        version: Some("v1.0.0+ag.9".to_owned()),
+        is_local_daemon: true,
+        is_managed_daemon: true,
+    });
+    chat.app_event_tx.set_thread_server(
+        owner.thread(id),
+        codex_app_server_protocol::ThreadServerChangedNotification {
+            thread_id: id.to_string(),
+            version: "1.0.0+ag.8".to_owned(),
+            retiring: true,
+            updating: false,
+        },
+    );
+    chat.dispatch_command(SlashCommand::Status);
+    let status = report(&chat).copy_text();
+    assert!(status.contains("1.0.0+ag.8"));
+}
+
 #[tokio::test]
 async fn status_command_requests_thread_usage_for_remote_connection_metadata() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;

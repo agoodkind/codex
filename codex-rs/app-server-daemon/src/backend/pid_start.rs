@@ -20,6 +20,33 @@ use tokio::process::Command;
 
 impl PidBackend {
     pub(super) async fn start_inner(&self, replacement: Option<PidRecord>) -> Result<Option<u32>> {
+        self.start_on_socket(replacement, None).await
+    }
+
+    // [ag] The current server continues to accept connections on the public socket.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) async fn start_successor(&self, socket: &std::path::Path) -> Result<u32> {
+        anyhow::ensure!(
+            matches!(self.command_kind, super::PidCommandKind::AppServer { .. }),
+            "Only an app-server can start on the successor socket"
+        );
+        anyhow::ensure!(
+            socket.is_absolute(),
+            "The successor needs an absolute socket path"
+        );
+        let path = socket
+            .to_str()
+            .context("The successor socket path must use UTF-8")?;
+        self.start_on_socket(None, Some(path))
+            .await?
+            .context("A successor daemon is already running")
+    }
+
+    async fn start_on_socket(
+        &self,
+        replacement: Option<PidRecord>,
+        successor: Option<&str>,
+    ) -> Result<Option<u32>> {
         #[cfg(windows)]
         crate::backend::windows::ensure_not_elevated()?;
         if let Some(parent) = self.pid_file.parent() {
@@ -109,7 +136,12 @@ impl PidBackend {
         command
             // Handoff suppression belongs to the foreground CLI, not its long-lived children.
             .env_remove(crate::telemetry::HANDOFF_ENV)
-            .args(self.command_args().iter().map(std::borrow::Cow::as_ref))
+            .env_remove("CODEX_HANDOFF_SUCCESSOR")
+            .args(
+                self.command_args(successor)
+                    .iter()
+                    .map(std::borrow::Cow::as_ref),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(stderr_log.into_std().await));
@@ -124,8 +156,12 @@ impl PidBackend {
                 .is_ok_and(|version| version.contains("+ag."));
         #[cfg(not(target_os = "macos"))]
         let fork_server = false;
+        if successor.is_some() {
+            command.env("CODEX_HANDOFF_SUCCESSOR", "1");
+        }
         if managed_app_server
-            && (fork_server
+            && (successor.is_some()
+                || fork_server
                 || matches!(
                     tokio::time::timeout(
                         std::time::Duration::from_secs(5),

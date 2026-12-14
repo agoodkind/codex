@@ -487,6 +487,7 @@ impl ChatWidget {
             | ServerNotification::EnvironmentDisconnected(_)
             | ServerNotification::RemoteControlStatusChanged(_)
             | ServerNotification::DaemonUpdateStatusChanged(_)
+            | ServerNotification::ThreadServerChanged(_)
             | ServerNotification::ExternalAgentConfigImportProgress(_)
             | ServerNotification::ExternalAgentConfigImportCompleted(_)
             | ServerNotification::FsChanged(_)

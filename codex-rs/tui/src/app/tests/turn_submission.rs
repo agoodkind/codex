@@ -11,6 +11,125 @@ use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 use pretty_assertions::assert_eq;
 
+// [ag] Exercise Tab and Enter against the typed request transport during an upgrade.
+#[tokio::test]
+async fn ag_handoff_transfers_tab_once_and_restores_a_late_steer() -> Result<()> {
+    use crate::app::user_turn_submission::try_submit_user_turn;
+    use crate::backend_id::BackendId;
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_client::CloudOperation;
+    use codex_app_server_protocol::ClientRequest;
+    use codex_app_server_protocol::JSONRPCErrorError;
+    use codex_app_server_protocol::ThreadServerChangedNotification;
+
+    let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+    let owner = BackendId::new();
+    let id = ThreadId::new();
+    app.bind_test_backend(owner);
+    app.bind_thread_view(Some(id));
+    app.configure_test_thread_quiet(id);
+    let sender = app.app_event_tx.clone();
+    app.chat_widget
+        .rebind_parked_view(&sender, owner.thread(id));
+    app.chat_widget.view_id().set_parked_key(None);
+    app.chat_widget
+        .handle_server_notification(turn_started_notification(id, "original"), None);
+    let mut status = ThreadServerChangedNotification {
+        thread_id: id.to_string(),
+        version: "1.0.0+ag.8".to_owned(),
+        updating: false,
+        retiring: true,
+    };
+    app.update_thread_server(owner, &status);
+    let (client, mut commands, _notifications) = CloudClient::channel(2);
+    let mut server = AppServerSession::new(
+        owner,
+        AppServerClient::Cloud(client),
+        crate::ThreadParamsMode::Remote,
+    );
+    app.chat_widget.apply_external_edit("do this later".into());
+    app.chat_widget
+        .handle_key_event(KeyEvent::from(KeyCode::Tab));
+    let queued = next_user_turn_op(&mut ops);
+    let Op::UserTurn {
+        client_user_message_id,
+        ..
+    } = &queued
+    else {
+        unreachable!()
+    };
+    let expected_id = client_user_message_id.clone();
+    let worker = tokio::spawn(async move {
+        let command = commands.recv().await.unwrap();
+        let CloudOperation::Request(request) = command.operation else {
+            panic!("expected a queue request")
+        };
+        let ClientRequest::ThreadQueueAdd { params, .. } = *request else {
+            panic!("expected thread/queue/add")
+        };
+        assert_eq!(params.thread_id, id.to_string());
+        assert_eq!(params.client_user_message_id, expected_id);
+        assert!(
+            matches!(params.input.as_slice(), [UserInput::Text { text, .. }] if text == "do this later")
+        );
+        command
+            .response
+            .send(Ok(Ok(serde_json::json!({"queuedSubmission":{
+                "id":"queued", "input":params.input, "clientUserMessageId":expected_id
+            }}))))
+            .unwrap();
+
+        let command = commands.recv().await.unwrap();
+        let CloudOperation::Request(request) = command.operation else {
+            panic!("expected a steer request")
+        };
+        let ClientRequest::TurnSteer { params, .. } = *request else {
+            panic!("expected turn/steer")
+        };
+        assert_eq!(params.expected_turn_id, "original");
+        assert!(
+            matches!(params.input.as_slice(), [UserInput::Text { text, .. }] if text == "change course")
+        );
+        command
+            .response
+            .send(Ok(Err(JSONRPCErrorError {
+                code: -32600,
+                message: "no active turn to steer".into(),
+                data: None,
+            })))
+            .unwrap();
+    });
+    try_submit_user_turn(&mut app, &mut server, id, &queued).await?;
+    app.chat_widget.apply_external_edit("change course".into());
+    app.chat_widget
+        .handle_key_event(KeyEvent::from(KeyCode::Enter));
+    let steer = next_user_turn_op(&mut ops);
+    status.retiring = false;
+    status.version = "1.0.0+ag.9".to_owned();
+    app.update_thread_server(owner, &status);
+    app.ensure_thread_channel(id)
+        .store
+        .lock()
+        .await
+        .set_active_turn_id("replacement".into());
+    try_submit_user_turn(&mut app, &mut server, id, &steer).await?;
+    worker.await?;
+    app.chat_widget.handle_server_notification(
+        turn_completed_notification(id, "original", TurnStatus::Completed),
+        None,
+    );
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "change course"
+    );
+    assert!(app.chat_widget.queued_user_message_texts().is_empty());
+    assert!(
+        !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn cloud_admission_keeps_tab_input_queued_until_the_admitted_turn_finishes() {
     use crate::app_command::CloudSubmissionIntent;

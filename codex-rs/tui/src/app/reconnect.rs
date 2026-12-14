@@ -860,6 +860,9 @@ impl App {
         if let ThreadToolTransport::Mcp(server) = app_server.thread_tool_transport() {
             server.reconnect(app_server.request_handle(), sender);
         }
+        // [ag] The new connection receives fresh assignments from the router.
+        self.app_event_tx
+            .clear_thread_servers(app_server.backend_id());
         // [ag] The replacement connection can now accept queued prompts.
         self.app_event_tx
             .set_daemon_updating(app_server.backend_id(), false);

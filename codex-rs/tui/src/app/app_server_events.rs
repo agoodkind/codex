@@ -183,6 +183,12 @@ impl App {
             self.set_daemon_updating(app_server_client.backend_id(), status.updating);
             return;
         }
+        // [ag] Record the server assignment independently of the displayed thread.
+        if let AppServerEvent::ServerNotification(notification) = &event
+            && self.handle_thread_server_event(app_server_client.backend_id(), notification)
+        {
+            return;
+        }
         // [ag] Handle suggestion events outside the conversation history.
         if let AppServerEvent::ServerNotification(notification) = &event
             && self.route_prompt_notification(app_server_client.backend_id(), notification)

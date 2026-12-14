@@ -42,6 +42,17 @@ impl ChatWidget {
             UserMessageAdmission::StartResponse(turn_id) => {
                 self.record_safety_buffering_turn(turn_id, turn)
             }
+            // [ag] Only the server may start this queued turn after handoff.
+            UserMessageAdmission::Persisted => {
+                self.take_submitted_message(client_id);
+                self.add_info_message(
+                    "The server queued this message for the next turn.".into(),
+                    None,
+                );
+                self.refresh_pending_input_preview();
+                self.update_task_running_state();
+                self.maybe_send_next_queued_input();
+            }
             UserMessageAdmission::Queued(message) => {
                 if !self.enqueue_rejected_steer_by_id(Some(client_id)) {
                     self.add_error_message(message);

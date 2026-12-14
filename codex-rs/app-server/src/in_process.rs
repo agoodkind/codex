@@ -822,6 +822,8 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
                     };
                     let outgoing_message = queued_message.message;
                     match outgoing_message {
+                        // [ag] Only managed servers can overlap during an update.
+                        OutgoingMessage::Forwarded(_) => unreachable!("in-process connections cannot change servers"),
                         OutgoingMessage::Response(response) => {
                             if let Some(response_tx) = pending_request_responses.remove(&response.id) {
                                 let result = serde_json::to_value(response.result).map_err(|err| {

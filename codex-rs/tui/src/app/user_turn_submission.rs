@@ -19,6 +19,7 @@ pub(super) async fn try_submit_user_turn(
         turn_trigger,
         items,
         cloud_submission,
+        handoff,
         client_user_message_id,
         ..
     } = op
@@ -98,7 +99,8 @@ pub(super) async fn try_submit_user_turn(
         }
     }
 
-    let ordinary = intent != CloudSubmissionIntent::UseKnownTurn;
+    // [ag] Handle receipts for answers bound to the retiring turn too.
+    let ordinary = intent != CloudSubmissionIntent::UseKnownTurn || handoff.is_some();
     if let Err(UserMessageSubmissionFailure::Unhandled(error)) = result {
         return Err(error);
     }

@@ -6913,6 +6913,16 @@ class ThreadSectionUpdateParams(BaseModel):
     ]
 
 
+class ThreadServerChangedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    retiring: bool
+    thread_id: Annotated[str, Field(alias="threadId")]
+    updating: bool
+    version: str
+
+
 class ThreadSetNameParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -10764,6 +10774,23 @@ class AccountGatewayOAuthChangedServerNotification(BaseModel):
         Field(title="Account/gatewayOAuth/changedNotificationMethod"),
     ]
     params: GatewayOAuthChangedNotification
+
+
+class ThreadServerChangedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/server/changed"], Field(title="Thread/server/changedNotificationMethod")
+    ]
+    params: ThreadServerChangedNotification
 
 
 class TurnModerationMetadataServerNotification(BaseModel):
@@ -15037,6 +15064,7 @@ class ServerNotification(
         | AccountGatewayOAuthChangedServerNotification
         | AccountRateLimitsUpdatedServerNotification
         | AppListUpdatedServerNotification
+        | ThreadServerChangedServerNotification
         | DaemonUpdateStatusChangedServerNotification
         | RemoteControlStatusChangedServerNotification
         | ExternalAgentConfigImportProgressServerNotification
@@ -15129,6 +15157,7 @@ class ServerNotification(
         | AccountGatewayOAuthChangedServerNotification
         | AccountRateLimitsUpdatedServerNotification
         | AppListUpdatedServerNotification
+        | ThreadServerChangedServerNotification
         | DaemonUpdateStatusChangedServerNotification
         | RemoteControlStatusChangedServerNotification
         | ExternalAgentConfigImportProgressServerNotification

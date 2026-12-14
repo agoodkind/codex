@@ -253,6 +253,11 @@ impl ChatWidget {
             .collect();
         let agents_summary =
             crate::status::compose_agents_summary(&self.config, &self.instruction_source_paths);
+        // [ag] Show the version serving this chat during an overlapping upgrade.
+        let mut connection = self.remote_connection.clone();
+        if let (Some(connection), Some(server)) = (&mut connection, self.thread_server()) {
+            connection.version = Some(format!("v{}", server.version));
+        }
         let report = Arc::new(StatusReport::new(
             &self.config,
             model.to_owned(),
@@ -260,7 +265,7 @@ impl ChatWidget {
             self.requires_openai_auth,
             self.thread_id
                 .map(|_| self.config.model_provider_id.as_str()),
-            self.remote_connection.as_ref(),
+            connection.as_ref(),
             self.status_account_display.as_ref(),
             token_info,
             total_usage,

@@ -5,6 +5,17 @@ use crate::TS;
 use serde::Deserialize;
 use serde::Serialize;
 
+// [ag] Only the conversation changing servers pauses input.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadServerChangedNotification {
+    pub thread_id: String,
+    pub version: String,
+    pub updating: bool,
+    pub retiring: bool,
+}
+
 // [ag] Clients resume input after cancellation or after reconnecting to the new daemon.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]

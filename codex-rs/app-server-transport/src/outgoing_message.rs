@@ -13,6 +13,8 @@ pub use codex_app_server_remote_client::ConnectionId;
 #[serde(untagged)]
 #[allow(clippy::large_enum_variant)]
 pub enum OutgoingMessage {
+    // [ag] The successor already applied the client's notification filters.
+    Forwarded(Box<codex_app_server_protocol::JSONRPCMessage>),
     Request(ServerRequest),
     /// AppServerNotification is specific to the case where this is run as an
     /// "app server" as opposed to an MCP server.

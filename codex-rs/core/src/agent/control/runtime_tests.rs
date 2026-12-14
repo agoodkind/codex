@@ -15,6 +15,40 @@ fn runtime() -> LocalAgentRuntime {
     )
 }
 
+// [ag] An incomplete rollout cannot restore an unfinished turn.
+#[test]
+fn ag_update_declines_incomplete_history_without_closing_admission() {
+    let runtime = runtime();
+    let _root = runtime.admit_session(None).expect("start root");
+    runtime.mark_incomplete_history();
+    assert!(!runtime.close_for_root_update());
+    drop(
+        runtime
+            .admit_start()
+            .expect("the original turn can start work"),
+    );
+}
+
+// [ag] Reject new children only after the root has committed to suspension.
+#[test]
+fn ag_update_refuses_live_children_and_fences_new_starts() {
+    let runtime = runtime();
+    let _root = runtime.admit_session(None).expect("start root");
+    let child = runtime
+        .admit_session(Some(ThreadId::new()))
+        .expect("start child");
+    assert!(!runtime.close_for_root_update());
+    assert!(!runtime.shutdown.is_cancelled());
+    drop(
+        runtime
+            .admit_start()
+            .expect("the child can still start work"),
+    );
+    drop(child);
+    assert!(runtime.close_for_root_update());
+    assert!(runtime.admit_start().is_err());
+}
+
 #[tokio::test]
 async fn aborted_teardown_reports_operation_and_thread() {
     let runtime = runtime();

@@ -14,6 +14,7 @@ use crate::error_code::server_draining_error;
 #[derive(Debug, PartialEq)]
 enum Pause {
     Workspace,
+    Rolling,
     Updating,
     Restarting,
 }
@@ -56,6 +57,19 @@ impl TurnAdmission {
         }
         state.pause = Some(reason);
         Some(TurnAdmissionPause(self.clone()))
+    }
+
+    // [ag] Only the successor may start queued prompts during a handoff.
+    pub(crate) fn pause_for_handoff(&self) -> Option<TurnAdmissionPause> {
+        self.try_pause(Pause::Rolling)
+    }
+
+    pub(crate) fn rolling(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pause
+            == Some(Pause::Rolling)
     }
 
     pub(crate) fn pause_for_update(&self) -> Option<TurnAdmissionPause> {
@@ -133,7 +147,7 @@ impl TurnAdmission {
         if state.closed || state.pause == Some(Pause::Restarting) {
             return Err(server_draining_error());
         }
-        if state.pause == Some(Pause::Updating) && !allow_during_update {
+        if matches!(state.pause, Some(Pause::Updating | Pause::Rolling)) && !allow_during_update {
             let mut error = invalid_request("Update in progress, please wait.");
             error.data = Some(serde_json::json!({ "reason": "serverUpdating" }));
             return Err(error);

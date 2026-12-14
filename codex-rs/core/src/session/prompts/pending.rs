@@ -33,6 +33,11 @@ impl<T> Default for Pending<T> {
 }
 
 impl<T> Pending<T> {
+    // [ag] A pending question or permission request needs its original session.
+    pub(in crate::session) fn is_empty(&self) -> bool {
+        self.entries().is_empty()
+    }
+
     fn entries(&self) -> MutexGuard<'_, HashMap<Uuid, Entry<T>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

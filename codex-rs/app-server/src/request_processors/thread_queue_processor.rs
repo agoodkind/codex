@@ -57,7 +57,7 @@ pub(crate) struct ThreadQueueRequestProcessor {
     thread_store: Arc<dyn ThreadStore>,
     outgoing: Arc<OutgoingMessageSender>,
     config_manager: ConfigManager,
-    service: Option<Arc<QueuedItemService>>,
+    pub(crate) service: Option<Arc<QueuedItemService>>,
 }
 
 impl ThreadQueueRequestProcessor {

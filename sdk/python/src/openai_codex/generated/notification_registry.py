@@ -81,6 +81,7 @@ from .v2_all import ThreadRevertedNotification
 from .v2_all import ThreadSampleTextDeltaNotification
 from .v2_all import ThreadSearchPartialNotification
 from .v2_all import ThreadSectionChangedNotification
+from .v2_all import ThreadServerChangedNotification
 from .v2_all import ThreadSettingsUpdatedNotification
 from .v2_all import ThreadStartedNotification
 from .v2_all import ThreadStatusChangedNotification
@@ -170,6 +171,7 @@ KnownNotificationPayload: TypeAlias = (
     | ThreadSampleTextDeltaNotification
     | ThreadSearchPartialNotification
     | ThreadSectionChangedNotification
+    | ThreadServerChangedNotification
     | ThreadSettingsUpdatedNotification
     | ThreadStartedNotification
     | ThreadStatusChangedNotification
@@ -262,6 +264,7 @@ NOTIFICATION_MODELS: dict[str, type[KnownNotificationPayload]] = {
     "thread/sample/textDelta": ThreadSampleTextDeltaNotification,
     "thread/search/partial": ThreadSearchPartialNotification,
     "thread/section/changed": ThreadSectionChangedNotification,
+    "thread/server/changed": ThreadServerChangedNotification,
     "thread/settings/updated": ThreadSettingsUpdatedNotification,
     "thread/started": ThreadStartedNotification,
     "thread/status/changed": ThreadStatusChangedNotification,

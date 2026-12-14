@@ -5,7 +5,9 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 ## Unreleased
 
 - When the local background server pauses new conversations during an update, `codex resume` shows the saved conversation and retries automatically.
-- Scheduled fork updates pause new turns and show **Update in progress, please wait.** while active turns finish. If the replacement server fails to start, the updater restores the previous release.
+- Scheduled updates restart idle servers immediately. When a turn is running, the new server accepts other chats while the old server waits for a safe point to hand off the turn.
+- During an update, only the chat changing servers shows **Update in progress, please wait.** The `/status` command shows which server runs that chat.
+- Fork tests cover server startup, conversation routing, approval replies, turn recovery, shell exports, steering, and queued follow-ups.
 - The `$` picker lists prompts and skills from connected MCP servers. Codex loads the selected instructions on submission and restores the draft if loading fails.
 - Fork tests cover MCP discovery, picker selection, history recall, argument handling, and skill file verification.
 - On macOS, the CLI and background server can install updates even when the Mac has not yet cached Apple's notarization ticket.
