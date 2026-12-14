@@ -48,7 +48,7 @@ Explicit `shell_environment_policy.set` values override terminal exports for she
 
 ## Updates
 
-At startup, Codex displays the running CLI version and update progress in the header. The header, `codex --version`, and the updater use the fork revision from the executable. In **GitHub is building the next update**, select **update** to open the release runs for pushes to `main`. Codex hides the build message while the conversation changes servers.
+At startup, Codex displays the running CLI version and update progress in the header. The header, `codex --version`, and the updater use the fork revision from the executable. During a build, **update** links to the release runs for pushes to `main`. If GitHub reports a failure or a delay of six hours, **update** links to the specific workflow run when Codex knows its ID. A linked version opens the integration pull request. Codex hides the build message while the conversation changes servers.
 
 The **Updates** tab in `/status` compares the background server version against the CLI upstream version, lists the latest OpenAI and fork releases, and links to the integration pull request and workflow run from the last update check.
 

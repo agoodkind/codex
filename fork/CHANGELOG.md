@@ -16,7 +16,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - On macOS and Linux, Codex reads login shell exports at startup. Each interactive launch updates shell variables for every session’s next turn, including Remote Control.
 - A macOS installer registers a LaunchAgent to start Codex at login.
 - Fork tests check local socket access, turn isolation, variable removal, hooks, and MCP authentication and connection reuse.
-- During a build, the word **update** in the header opens the release runs for pushes to `main`. Codex hides this message while the server updates the conversation.
+- In the header, **update** opens the release runs during a build and the specific workflow run for a failed or stalled update. Codex hides this message while the server updates the conversation.
 - At startup, Codex shows update progress below the running version and links the version to an active integration pull request when one exists.
 - Starting a tool server does not cancel a pending prompt suggestion when a conversation reopens.
 - Forked conversations and side chats request a prompt suggestion from inherited history before their first local message, while new conversations with an empty history wait for the first reply.

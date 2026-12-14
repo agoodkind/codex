@@ -429,25 +429,19 @@ impl ForkStatus {
         const RELEASE_RUNS: &str = "https://github.com/agoodkind/codex/actions/workflows/fork-release.yml?query=branch%3Amain+event%3Apush";
 
         let message = self.notice.message();
-        if matches!(self.notice, ForkNotice::Blocked(_) | ForkNotice::Stale)
-            && let Some(url) = &self.workflow
-        {
-            let mut line = HyperlinkLine::new(message.into());
-            line.push_span(" · ".dim(), None);
-            line.push_span("View run".fg(accent_color()).underlined(), Some(url));
-            return line;
-        }
-
-        // [ag] Link the word `update` to the release list and the version to its pull request.
+        // [ag] Link the update to its workflow and the version to its integration PR.
+        let workflow = match self.notice {
+            ForkNotice::Building(_) | ForkNotice::BuildingRevision => Some(RELEASE_RUNS),
+            ForkNotice::Blocked(_) | ForkNotice::Stale => self.workflow.as_deref(),
+            _ => None,
+        };
         let mut line = HyperlinkLine::default();
         let mut remaining: &str = &message.content;
-        if matches!(
-            self.notice,
-            ForkNotice::Building(_) | ForkNotice::BuildingRevision
-        ) && let Some((before, after)) = remaining.split_once("update")
+        if let Some(url) = workflow
+            && let Some((before, after)) = remaining.split_once("update")
         {
             line.push_span(Span::styled(before.to_owned(), message.style), None);
-            line.push_span("update".fg(accent_color()).underlined(), Some(RELEASE_RUNS));
+            line.push_span("update".fg(accent_color()).underlined(), Some(url));
             remaining = after;
         }
         if let Some((_, url)) = &self.link {

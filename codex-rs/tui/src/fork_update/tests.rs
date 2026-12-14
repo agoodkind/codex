@@ -472,9 +472,33 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         );
     }
     *banner.write().unwrap() = health.banner(now() + Duration::hours(7), running, Mode::Startup);
-    let stale = header.display_hyperlink_lines(100);
-    assert!(stale[2].line.to_string().ends_with(" · View run"));
-    assert_eq!(stale[2].hyperlinks[0].destination, health.status.url);
+    let check_workflow = |expected: &str, workflow: &str| {
+        for lines in [
+            header.display_hyperlink_lines(100),
+            header.transcript_hyperlink_lines(100),
+        ] {
+            let notice = &lines[2];
+            assert_eq!(notice.line.to_string(), expected);
+            let start = ratatui::text::Line::from(expected.split_once("update").unwrap().0).width();
+            let link = &notice.hyperlinks[0];
+            assert_eq!(link.columns, start..start + "update".len());
+            assert_eq!(link.destination, workflow);
+        }
+    };
+    check_workflow(
+        "     ⚠ The next update has not progressed in 6 hours",
+        &health.status.url,
+    );
+    health.status.state = State::Blocked;
+    *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
+    check_workflow(
+        "     ⚠ GitHub failed to prepare the next update (v0.178.0)",
+        &health.status.url,
+    );
+    assert_eq!(
+        header.display_hyperlink_lines(100)[2].hyperlinks[1].destination,
+        "https://github.com/agoodkind/codex/pull/12"
+    );
 
     health.status.state = State::Published;
     health.latest = Some("v0.178.0+ag.1".into());
