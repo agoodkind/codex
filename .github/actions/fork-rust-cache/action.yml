@@ -1,0 +1,24 @@
+# [ag] Share Cargo downloads and cache compiler outputs per job on Linux.
+name: Cache Rust builds
+description: Install sccache and restore Cargo downloads and compiler outputs.
+runs:
+  using: composite
+  steps:
+    - uses: mozilla-actions/sccache-action@v0.0.11
+      with:
+        version: v0.21.0
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
+        restore-keys: cargo-home-
+    - uses: actions/cache@v6
+      with:
+        path: ~/.cache/sccache
+        key: sccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
+        restore-keys: |
+          sccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+          sccache-${{ runner.arch }}-${{ github.job }}-
