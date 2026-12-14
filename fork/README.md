@@ -10,6 +10,14 @@ Submitting the message loads the instructions from the selected server. Prompts 
 
 Codex discovers prompts with `prompts/list` and skills through the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview). Codex checks skill metadata and verifies files against the server’s manifest when the server supplies one.
 
+## ChatGPT for Chrome on macOS
+
+The fork uses OpenAI’s standalone Codex installation to run ChatGPT’s local `node_repl` tools when `BROWSER_USE_AVAILABLE_BACKENDS` includes `chrome`. These tools share browser state, including the Chrome connection and the tabs that Codex controls. The fork still runs the conversation and handles permission requests.
+
+On the first tool call, the fork verifies OpenAI’s signature on the standalone CLI under `CODEX_HOME` and starts a private [Codex app server](https://learn.chatgpt.com/docs/app-server). The experimental `process/spawn` API starts the ChatGPT tool outside the shell command sandbox. Only ChatGPT’s bundled executable qualifies. Each chat uses its own tool process and retains its original session and turn identifiers.
+
+The fork closes the tool host when the conversation releases its connection. If the host disconnects during a call, Codex reports the failure without repeating the action.
+
 ## Prompt suggestions
 
 Codex requests a prompt suggestion after a successful reply and when a conversation reopens with an empty composer. Forked conversations and side chats use inherited history to request a prompt suggestion before their first local message. A new conversation with an empty history waits until the first reply finishes. Starting a tool server can temporarily hide an active prompt suggestion without canceling it.
@@ -80,6 +88,7 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| [Chrome tool host](../codex-rs/codex-mcp/src/connection_manager/browser_host_tests.rs) | `ag_only_chatgpt_local_chrome_registration_uses_host`, `ag_browser_host_reuses_chat_and_routes_approvals`, `ag_browser_host_streams_bytes_and_reports_disconnects` |
 | [MCP discovery and file verification](../codex-rs/codex-mcp/src/resource_client/commands/tests.rs) | `ag_prompt_pages_preserve_parameters_and_assistant_messages`, `ag_mcp_skill_rejects_modified_supporting_files` |
 | [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
 | [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |

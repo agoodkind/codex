@@ -36,7 +36,7 @@ pub fn local_mcp_env_names() -> impl Iterator<Item = &'static str> {
     DEFAULT_ENV_VARS.iter().copied().chain(CUSTOM_CA_ENV_KEYS)
 }
 
-pub(crate) fn local_mcp_environment(
+pub fn local_mcp_environment(
     snapshot: &EnvironmentSnapshot,
     extra_env: Option<HashMap<OsString, OsString>>,
     env_vars: &[McpServerEnvVar],

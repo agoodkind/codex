@@ -129,6 +129,7 @@ pub use tool_list_changes::ToolListRevision;
 pub use trace_context::McpRequestTrace;
 pub use user_verification::UserVerificationReason;
 pub use utils::local_mcp_env_names;
+pub use utils::local_mcp_environment;
 pub use utils::mcp_env_var;
 
 mod request_hook;

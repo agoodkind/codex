@@ -514,8 +514,10 @@ impl PreparedMcpCall {
                         self.server_environment_id(),
                         meta,
                     );
-                    self.client
-                        .call_tool(
+                    self.connections
+                        .dispatch_tool(
+                            self.server_key(),
+                            &self.client,
                             tool_name.clone(),
                             arguments,
                             policy_meta,
