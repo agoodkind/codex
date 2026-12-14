@@ -291,7 +291,8 @@ mod updates;
 #[cfg(any(not(debug_assertions), test))]
 mod updates_cache;
 mod user_prompt;
-mod version;
+#[doc(hidden)]
+pub mod version;
 // [ag] Expose the full CLI version to the launcher.
 pub use version::cli_version;
 mod vim_search;

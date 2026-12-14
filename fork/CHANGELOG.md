@@ -4,6 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Cargo can reuse the terminal interface library when only the fork revision changes.
 - The CLI releases its update lock when the check finishes, even if a child process still has the file open.
 - During an update, `codex resume` shows the saved conversation with the usual read-only controls. Codex restores a rejected prompt as a draft and retries the connection automatically.
 - Scheduled updates restart idle servers immediately. When a turn is running, the new server accepts other chats while the old server waits for a safe point to hand off the turn.
