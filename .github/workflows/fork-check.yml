@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CARGO_BUILD_JOBS: "2"
+  CARGO_BUILD_JOBS: "3"
   CARGO_INCREMENTAL: "0"
   CODEX_FORK_REVISION: "1"
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -44,7 +44,13 @@ jobs:
       - name: Run fork tests
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
-        run: bash ../fork/tests.sh run
+        run: /usr/bin/time -v bash ../fork/tests.sh run
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cargo-timings-${{ github.job }}
+          path: codex-rs/target/cargo-timings/cargo-timing.html
+          if-no-files-found: error
+          overwrite: true
       - name: Check for missing fork tests
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'integrate/')
         env:
