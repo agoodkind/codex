@@ -346,11 +346,10 @@ fn location() -> Result<PathBuf> {
 }
 
 fn running() -> Result<(&'static str, u64)> {
-    let revision = match crate::version::REVISION {
-        "" => 0,
-        revision => revision.parse()?,
-    };
-    Ok((crate::version::CODEX_CLI_VERSION, revision))
+    match crate::cli_version().split_once("+ag.") {
+        Some((version, revision)) => Ok((version, revision.parse()?)),
+        None => Ok((crate::version::CODEX_CLI_VERSION, 0)),
+    }
 }
 
 fn refresh(root: &Path, mode: Mode) -> Result<Health> {

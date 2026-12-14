@@ -1042,6 +1042,7 @@ fn stage_str(stage: Stage) -> &'static str {
 
 fn main() -> anyhow::Result<()> {
     codex_build_info::initialize!();
+    codex_tui::initialize_cli_version!();
     // arg0_dispatch strips the credential before any helpers or threads start.
     let resume_token = std::env::var(codex_arg0::TERMINAL_RESUME_TOKEN_ENV).ok();
     let remote_control_disabled = codex_app_server::take_remote_control_disabled_env();
