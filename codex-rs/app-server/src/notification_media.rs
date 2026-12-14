@@ -108,6 +108,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::AppListUpdated(_)
         | ServerNotification::RemoteControlStatusChanged(_)
         // [ag] Daemon update notices contain only the update state.
+        | ServerNotification::ThreadServerChanged(_)
         | ServerNotification::DaemonUpdateStatusChanged(_)
         | ServerNotification::ExternalAgentConfigImportProgress(_)
         | ServerNotification::ExternalAgentConfigImportCompleted(_)

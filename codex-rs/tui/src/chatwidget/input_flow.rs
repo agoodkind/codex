@@ -145,6 +145,13 @@ impl ChatWidget {
                     && !self.input_queue.rate_limit_recovery_pending
                     && (!self.input_queue.user_turn_pending_start
                         || self.turn_lifecycle.agent_turn_running);
+                // [ag] An unsent steer must not become a queued follow-up.
+                if self.server_retiring()
+                    && (!should_submit_now || self.only_user_shell_commands_running())
+                {
+                    self.restore_user_message_to_composer(user_message);
+                    return;
+                }
                 if should_submit_now {
                     if self.only_user_shell_commands_running()
                         && !user_message.text.starts_with('!')
@@ -324,7 +331,7 @@ impl ChatWidget {
             if model_prompt && !should_run_now {
                 self.bottom_pane.clear_pending_questions();
             }
-            if should_run_now {
+            if should_run_now || self.server_retiring() {
                 self.maybe_send_next_queued_input();
             }
             true
@@ -339,7 +346,28 @@ impl ChatWidget {
         }
     }
 
-    /// If idle and there are queued inputs, submit exactly one to start the next turn.
+    // [ag] Transfer ordinary follow-ups in order. Commands still wait for the new server.
+    fn can_dispatch_queued_input(&self) -> bool {
+        if !self.server_retiring() {
+            return !self.is_user_turn_pending_or_running();
+        }
+        self.pending_image_submission.is_none()
+            && !self.input_queue.user_turn_pending_start
+            && self.input_queue.rejected_steers_queue.is_empty()
+            && self
+                .input_queue
+                .queued_user_messages
+                .front()
+                .is_some_and(|entry| {
+                    entry.source == UserMessageSource::Prompt
+                        && entry.delivery == MessageDelivery::Unsent
+                        && (entry.action == QueuedInputAction::Literal
+                            || entry.action == QueuedInputAction::Plain
+                                && !entry.user_message.text.starts_with('!'))
+                })
+    }
+
+    /// Submit one follow-up or transfer it to the retiring server's queue.
     pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
         // [ag] Do not remove a queued prompt until this backend can start a turn.
         if self.daemon_updating() || !self.app_event_tx.view_focused() {
@@ -361,11 +389,8 @@ impl ChatWidget {
         if self.blocks_direct_input {
             return false;
         }
-        if self.is_user_turn_pending_or_running() {
-            return false;
-        }
         let mut submitted_follow_up = false;
-        while !self.is_user_turn_pending_or_running() {
+        while self.can_dispatch_queued_input() {
             let Some((mut queued_message, history_record)) = self.pop_next_queued_user_message()
             else {
                 break;

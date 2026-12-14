@@ -17,6 +17,8 @@ pub(super) struct PendingImageSubmission {
     pub(super) has_commands: bool,
     history_record: UserMessageHistoryRecord,
     source: UserMessageSource,
+    // [ag] Preparing an attachment may outlast the original turn.
+    expected_turn: Option<String>,
     result: oneshot::Receiver<Result<Vec<UserInput>, String>>,
 }
 
@@ -82,6 +84,15 @@ impl ChatWidget {
             has_commands,
             history_record,
             source,
+            expected_turn: if matches!(
+                source,
+                UserMessageSource::DirectEnter | UserMessageSource::QuestionAnswer
+            ) && self.server_retiring()
+            {
+                self.handoff_turn_id().map(str::to_owned)
+            } else {
+                None
+            },
             result,
         });
         self.refresh_pending_input_preview();
@@ -95,6 +106,17 @@ impl ChatWidget {
         else {
             return;
         };
+        if let Some(expected) = &pending.expected_turn
+            && (!self.server_retiring() || self.handoff_turn_id() != Some(expected.as_str()))
+        {
+            self.restore_user_message_to_composer(user_message_for_restore(
+                pending.message,
+                &pending.history_record,
+            ));
+            self.refresh_pending_input_preview();
+            self.request_redraw();
+            return;
+        }
         match pending
             .result
             .try_recv()
@@ -135,6 +157,15 @@ impl ChatWidget {
 
     pub(super) fn requeue_image_submission(&mut self) {
         if let Some(mut pending) = self.pending_image_submission.take() {
+            if pending.expected_turn.is_some() {
+                self.restore_user_message_to_composer(user_message_for_restore(
+                    pending.message,
+                    &pending.history_record,
+                ));
+                self.refresh_pending_input_preview();
+                self.request_redraw();
+                return;
+            }
             self.input_queue
                 .queued_user_messages
                 .push_front(QueuedUserMessage {

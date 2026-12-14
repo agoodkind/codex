@@ -2,7 +2,15 @@
 #[cfg(unix)]
 mod daemon_environment;
 #[cfg(unix)]
+pub use daemon_environment::LaunchEnvironmentMirror;
+#[cfg(unix)]
+pub use daemon_environment::mirror_launch_environment;
+#[cfg(unix)]
+pub use daemon_environment::pin_launch_environment;
+#[cfg(unix)]
 pub use daemon_environment::sync_launch_environment;
+#[cfg(not(unix))]
+pub async fn pin_launch_environment() {}
 pub mod daemon_recovery;
 #[cfg(any(windows, test))]
 mod daemon_shutdown;

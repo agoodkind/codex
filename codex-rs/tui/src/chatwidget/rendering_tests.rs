@@ -247,8 +247,9 @@ async fn ag_update_notice_preserves_draft_attachments_and_queued_prompts() {
     sender.set_daemon_updating(owner, true);
     let frame = render_frame(&widget, 80);
     assert!(contains_text(&frame, "Update in progress, please wait."));
-    for hidden in ["draft to keep", "retry", "fork"] {
-        assert!(!contains_text(&frame, hidden));
+    assert!(!contains_text(&frame, "draft to keep"));
+    for control in ["retry", "fork", "command center", "exit", "transcript"] {
+        assert!(contains_text(&frame, control), "{control}");
     }
     widget.handle_paste("other text".into());
     widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

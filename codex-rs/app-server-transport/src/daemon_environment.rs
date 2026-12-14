@@ -3,16 +3,21 @@
 use crate::DaemonShutdownAccess;
 use crate::app_server_control_socket_path;
 use crate::verified_local_daemon_socket;
+use codex_protocol::launch_environment::EnvironmentSnapshot;
 use codex_uds::UnixStream;
 use std::collections::HashMap;
 use std::io;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::Weak;
 use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::io::BufReader;
+use tokio::sync::RwLock;
 use tokio::time::timeout;
 
 // A WebSocket upgrade starts with GET. Older servers reject this preamble
@@ -37,8 +42,68 @@ pub async fn sync_launch_environment(
         return Ok(false);
     }
 
+    exchange(physical.as_path(), vars).await
+}
+
+// [ag] Keep the initial snapshot and later publications in the same order on both servers.
+static SUCCESSOR: RwLock<Weak<PathBuf>> = RwLock::const_new(Weak::new());
+
+/// [ag] Keep both servers on the same exports between a safe turn boundary and resume.
+#[must_use]
+pub async fn pin_launch_environment() -> impl Send + Sync {
+    SUCCESSOR.read().await
+}
+
+/// Forward new launches until the handoff finishes or rolls back.
+#[must_use]
+pub struct LaunchEnvironmentMirror {
+    _socket: Arc<PathBuf>,
+}
+
+/// Copy the daemon's latest shell exports before the successor accepts work.
+pub async fn mirror_launch_environment(socket: &Path) -> io::Result<LaunchEnvironmentMirror> {
+    start_mirror(&SUCCESSOR, socket, EnvironmentSnapshot::managed_current).await
+}
+
+async fn start_mirror(
+    successor: &RwLock<Weak<PathBuf>>,
+    socket: &Path,
+    current: impl FnOnce() -> Option<EnvironmentSnapshot>,
+) -> io::Result<LaunchEnvironmentMirror> {
+    let mut active = successor.write().await;
+    if active.upgrade().is_some() {
+        return Err(io::Error::new(
+            ErrorKind::AlreadyExists,
+            "Codex is already synchronizing a successor.",
+        ));
+    }
+    let snapshot = current()
+        .ok_or_else(|| io::Error::other("The daemon has not received a launch environment."))?;
+    forward(socket, snapshot.vars()).await?;
+    let socket = Arc::new(socket.to_path_buf());
+    *active = Arc::downgrade(&socket);
+    Ok(LaunchEnvironmentMirror { _socket: socket })
+}
+
+async fn forward(socket: &Path, vars: &HashMap<String, String>) -> io::Result<()> {
+    let physical = verified_local_daemon_socket(socket)?.ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::PermissionDenied,
+            "Codex could not verify the successor socket.",
+        )
+    })?;
+    if !exchange(physical.as_path(), vars).await? {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "The successor cannot synchronize terminal exports.",
+        ));
+    }
+    Ok(())
+}
+
+async fn exchange(physical: &Path, vars: &HashMap<String, String>) -> io::Result<bool> {
     timeout(DEADLINE, async {
-        let mut stream = UnixStream::connect(physical.as_path()).await?;
+        let mut stream = UnixStream::connect(physical).await?;
         stream.ensure_same_user()?;
         stream.write_all(REQUEST).await?;
         let mut response = [0; READY.len()];
@@ -127,8 +192,22 @@ async fn receive(
     {
         return Err(ErrorKind::InvalidData.into());
     }
-    publish(vars);
+    publish_launch(&SUCCESSOR, vars, publish).await?;
     stream.write_u8(APPLIED).await
+}
+
+// [ag] A new launch may use either server immediately after it receives confirmation.
+async fn publish_launch(
+    successor: &RwLock<Weak<PathBuf>>,
+    vars: HashMap<String, String>,
+    publish: impl FnOnce(HashMap<String, String>) -> u64,
+) -> io::Result<()> {
+    let active = successor.write().await;
+    if let Some(socket) = active.upgrade() {
+        forward(&socket, &vars).await?;
+    }
+    publish(vars);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -136,6 +215,81 @@ mod tests {
     use super::*;
     use crate::bind_private_daemon_socket;
     use pretty_assertions::assert_eq;
+
+    // [ag] The successor receives the last launch first, then complete replacements.
+    #[tokio::test]
+    async fn ag_handoff_mirrors_launches_only_until_the_guard_drops() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let socket = home.path().join("successor.sock");
+        let (mut listener, _guard) = bind_private_daemon_socket(&socket).await?;
+        let active = RwLock::new(Weak::new());
+        let initial = HashMap::from([("EDITOR".to_owned(), "first".to_owned())]);
+        let next = HashMap::from([("PATH".to_owned(), "/latest".to_owned())]);
+        let successor = async {
+            let mut received = Vec::new();
+            for _ in 0..2 {
+                let mut stream = BufReader::new(listener.accept().await?);
+                assert!(
+                    handle_request(&mut stream, DaemonShutdownAccess::IdleOnly, |vars| {
+                        received.push(vars);
+                        1
+                    })
+                    .await
+                );
+            }
+            Ok::<_, io::Error>(received)
+        };
+        let predecessor = async {
+            let mirror = start_mirror(&active, &socket, || {
+                Some(EnvironmentSnapshot::from_vars(initial.clone()))
+            })
+            .await?;
+            let mut applied = Vec::new();
+            let mut publish = |vars| {
+                applied.push(vars);
+                1
+            };
+            publish_launch(&active, next.clone(), &mut publish).await?;
+            drop(mirror);
+            publish_launch(&active, HashMap::new(), publish).await?;
+            assert_eq!(applied, [next.clone(), HashMap::new()]);
+            Ok::<_, io::Error>(())
+        };
+        let (received, ()) = tokio::try_join!(successor, predecessor)?;
+        assert_eq!(received, [initial, next]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ag_resume_keeps_the_turn_environment_until_adoption() -> io::Result<()> {
+        let pin = pin_launch_environment().await;
+        let published = std::cell::Cell::new(false);
+        let launch = publish_launch(&SUCCESSOR, HashMap::new(), |_| {
+            published.set(true);
+            1
+        });
+        tokio::pin!(launch);
+        assert!(futures::poll!(&mut launch).is_pending());
+        assert!(!published.get());
+        drop(pin);
+        launch.await?;
+        assert!(published.get());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ag_handoff_rejects_an_unverified_successor() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let socket = home.path().join("successor.sock");
+        let active = RwLock::new(Weak::new());
+        let result = start_mirror(&active, &socket, || {
+            Some(EnvironmentSnapshot::from_vars(HashMap::new()))
+        })
+        .await;
+        assert!(matches!(result, Err(error) if error.kind() == ErrorKind::PermissionDenied));
+        assert!(active.read().await.upgrade().is_none());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn ag_unverified_socket_cannot_receive_terminal_exports() -> io::Result<()> {

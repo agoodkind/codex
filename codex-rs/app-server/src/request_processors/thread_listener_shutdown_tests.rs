@@ -716,7 +716,8 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
                     envelope.notification,
                     ServerNotification::TurnStarted(_) | ServerNotification::TurnCompleted(_)
                 ),
-                OutgoingMessage::Request(_) => false,
+                // [ag] A forwarded message belongs to the successor.
+                OutgoingMessage::Request(_) | OutgoingMessage::Forwarded(_) => false,
             };
             if relevant && observed_tx.send(message).is_err() {
                 break;

@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "properties": {
+    "retiring": {
+      "type": "boolean"
+    },
+    "threadId": {
+      "type": "string"
+    },
+    "updating": {
+      "type": "boolean"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "retiring",
+    "threadId",
+    "updating",
+    "version"
+  ],
+  "title": "ThreadServerChangedNotification",
+  "type": "object"
+}

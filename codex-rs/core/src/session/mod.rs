@@ -5847,6 +5847,8 @@ impl Session {
         if let Some(live_thread) = live_thread
             && let Err(e) = live_thread.append_items(items).await
         {
+            // [ag] Keep this session running if a replacement would miss history.
+            runtime.mark_incomplete_history();
             error!("failed to record rollout items: {e:#}");
             if runtime.suspension_root().is_some() {
                 runtime.record_shutdown_failure(

@@ -810,6 +810,8 @@ pub(super) async fn submission_loop(
         );
         let dispatch_span = submission_dispatch_span(&sub);
         let should_exit = async {
+            // [ag] Keep the task paused while the session rechecks and closes its writer.
+            let mut update_pause = None;
             let op = match sub.op {
                 SubmissionOp::Answer(reply) => {reply.dispatch(&sess).await;return false;}
                 SubmissionOp::TurnInput {
@@ -841,6 +843,19 @@ pub(super) async fn submission_loop(
                 SubmissionOp::StopWorker(reply) => {
                     SamplingInterrupt::request(&sess, Some(reply)).await;
                     return false;
+                }
+                SubmissionOp::SuspendForUpdate { pause, reply } => {
+                    if reply.is_closed() {
+                        return false;
+                    }
+                    update_pause = Some(pause);
+                    Op::SuspendTurnAndShutdown { reply }
+                }
+                SubmissionOp::ShutdownIdleForUpdate { root, reply } => {
+                    let accepted = !reply.is_closed()
+                        && super::turn_suspension::close_idle_for_update(&sess, root).await;
+                    let _ = reply.send(accepted);
+                    return accepted && shutdown(&sess, sub.id).await;
                 }
                 SubmissionOp::Protocol(op) => *op,
             };
@@ -953,7 +968,7 @@ pub(super) async fn submission_loop(
                 }
                 Op::SuspendTurnAndShutdown { reply } => {
                     let result =
-                        super::turn_suspension::suspend_turn_and_shutdown(&sess, sub.id.clone())
+                        super::turn_suspension::suspend_turn_and_shutdown(&sess, sub.id.clone(), update_pause)
                             .await;
                     // Exit only after history is durable and its writer has closed; an error
                     // must leave responsibility for the thread with the current worker.

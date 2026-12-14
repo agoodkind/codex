@@ -48,17 +48,21 @@ Explicit `shell_environment_policy.set` values override terminal exports for she
 
 ## Updates
 
-At startup, Codex displays the running CLI version and update progress in the header. The header, `codex --version`, and the updater use the fork revision from the executable. During a build, **Run** opens the list of release runs for pushes to `main`. Select the first run to view the latest build.
+At startup, Codex displays the running CLI version and update progress in the header. The header, `codex --version`, and the updater use the fork revision from the executable. During a build, **update** links to the release runs for pushes to `main`. If GitHub reports a failure or a delay of six hours, **update** links to the specific workflow run when Codex knows its ID. A linked version opens the integration pull request. Codex hides the build message while the conversation changes servers.
 
 The **Updates** tab in `/status` compares the background server version against the CLI upstream version, lists the latest OpenAI and fork releases, and links to the integration pull request and workflow run from the last update check.
 
 On Macs with Apple silicon, the CLI checks for new fork releases at startup, verifies each package before installing it for the next launch, and removes older packages after processes stop using them. Switching the managed background server from OpenAI releases to the fork requires a manual update.
 
-After the switch, the background server checks for fork releases separately. Once the updater verifies a new release, the server pauses new turns and connected fork clients show **Update in progress, please wait.** in place of the composer. Running turns continue to display output and accept answers and approvals.
+After the manual switch, the background server checks for fork releases separately. When the updater verifies a release and every chat is idle, it restarts the server immediately.
 
-If the local server refuses to resume a conversation while it finishes active turns, `codex resume` opens the saved history with the same notice. Codex retries automatically and restores the composer when the server accepts the conversation. A prompt supplied on the command line remains an unsent draft.
+If a chat is busy, the updater starts the new server alongside the old one. The new server handles new chats and takes over idle chats. The old server keeps answering clients and running tools. It waits for answers and approvals before handing off an unfinished turn. The new server checks the saved turn, workspace, model, and permissions before continuing. If the old server cannot safely pause a turn, it lets the turn finish. The updater does not impose a time limit on a running turn.
 
-When active turns and pending requests finish, the updater restarts the server. Clients reconnect automatically and restore drafts and attachments. Queued prompts resume on the new server. If the updater cancels before restart, the current server resumes accepting turns. If the replacement fails to start or respond, the updater restores the previous release and reports the error.
+During the handoff, **Enter** steers the current turn. If that turn ends first, Codex restores the message as an unsent draft. **Tab** queues a follow-up for the new server. Only the conversation changing servers shows **Update in progress, please wait.** The other conversations remain usable. Run `/status` to see which server runs the current conversation.
+
+The old server exits after it releases its last conversation. Clients reconnect automatically and restore drafts and attachments. If the new server fails to start, the updater keeps the previous release.
+
+When a server temporarily refuses a resume request during a restart, `codex resume` opens the saved history and retries automatically. The update notice uses the same controls as a conversation open in another app. Press **Esc** for the command center, **Ctrl+T** for the transcript, or **Q** or **Ctrl+C** to exit. Codex keeps a prompt that the server refuses during an update as an unsent draft.
 
 Both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
 
@@ -88,10 +92,10 @@ Fork Rust tests:
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override` |
-| [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection` |
+| [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields` |
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
-| [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request` |
+| [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor` |
 | [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
 | [Local commands](../codex-rs/core/src/unified_exec/process_manager_tests.rs) | `ag_local_executor_uses_complete_turn_exports` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
@@ -101,10 +105,20 @@ Fork Rust tests:
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
 | [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures` |
 | [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag`, `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update` |
-| [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish` |
+| [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_handoff_requires_release_and_confirmation_before_promotion` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice` |
-| [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events` |
+| [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events`, `ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft`, `ag_update_keeps_read_only_exit_keys_available` |
 | [Resume during an update](../codex-rs/tui/src/app/tests/disconnect_tests.rs) | `ag_resume_during_update_replays_history_and_restores_the_draft`, `ag_only_resume_update_refusals_extend_reconnect` |
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
+| [Private server startup](../codex-rs/app-server-daemon/src/backend/pid_tests.rs) | `ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings` |
+| [Conversation routing](../codex-rs/app-server/src/handoff/tests.rs) | `ag_handoff_buffers_only_the_chat_changing_servers` |
+| [Approval replies](../codex-rs/app-server/src/handoff/bridge.rs) | `ag_successor_hides_resume_and_routes_approval_replies_to_the_correct_server` |
+| [Turn recovery](../codex-rs/app-server/src/handoff/transfer.rs) | `ag_update_recovers_only_the_latest_unfinished_turn`, `ag_handoff_restores_workspace_write_and_named_permissions` |
+| [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts` |
+| [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
+| [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft` |
+| [Conversation server version](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_shows_the_server_running_this_conversation` |
 | [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
+
+The [Core integration test](../codex-rs/core/tests/suite/abort_tasks.rs) `ag_update_waits_for_question_and_recovers_its_result_once` checks that a resumed turn keeps its ID and records an answer once.

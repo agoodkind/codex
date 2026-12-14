@@ -690,6 +690,7 @@ pub(crate) async fn run_turn(
 
                 let SamplingRequestResult {
                     needs_follow_up: model_needs_follow_up,
+                    completed_for_update,
                     worker_self_stop,
                     mailbox_preempted,
                     last_agent_message: sampling_request_last_agent_message,
@@ -745,6 +746,19 @@ pub(crate) async fn run_turn(
                 let model_needs_follow_up = model_needs_follow_up && !worker_self_stop;
                 let needs_follow_up = model_needs_follow_up || has_pending_input;
                 let token_limit_reached = token_status.token_limit_reached;
+
+                // [ag] Only the model loop can certify that the stream ended and
+                // every tool finished before the next request starts.
+                if completed_for_update
+                    && model_needs_follow_up
+                    && !has_pending_input
+                    && !mailbox_preempted
+                    && unfinished_plan_id.is_none()
+                    && super::turn_suspension::pause_for_update(&turn_context, &cancellation_token)
+                        .await
+                {
+                    return Ok(None);
+                }
 
                 super::async_compaction::maybe_start(
                     &sess,
@@ -2437,6 +2451,7 @@ async fn run_sampling_request(
             return Ok(Some((
                 SamplingRequestResult {
                     needs_follow_up: true,
+                    completed_for_update: false,
                     worker_self_stop: false,
                     mailbox_preempted: draining_for_mailbox,
                     last_agent_message: AssistantMessages::default(),
@@ -2579,6 +2594,8 @@ impl AssistantMessages {
 #[derive(Debug)]
 struct SamplingRequestResult {
     needs_follow_up: bool,
+    // [ag] Preemption and accounting-only responses also request follow-ups.
+    completed_for_update: bool,
     worker_self_stop: bool,
     /// Queued mail interrupted sampling and must be drained before the next request.
     mailbox_preempted: bool,
@@ -3249,6 +3266,10 @@ async fn drain_in_flight(
                     .await;
             }
             Err(err) => {
+                // [ag] Never recover a turn with a missing tool result.
+                turn_context
+                    .extension_data
+                    .insert(super::turn_suspension::MissingToolResult);
                 error_or_panic(format!("in-flight tool future failed during drain: {err}"));
             }
         }
@@ -3444,6 +3465,7 @@ async fn try_run_sampling_request(
                     .await;
             break Ok(SamplingRequestResult {
                 needs_follow_up: needs_follow_up || mailbox_preempted,
+                completed_for_update: !*draining_for_mailbox && !tool_cancellation.is_cancelled(),
                 worker_self_stop: false,
                 mailbox_preempted,
                 last_agent_message,
@@ -3524,6 +3546,7 @@ async fn try_run_sampling_request(
             if stream.consumer_dropped.is_cancelled() {
                 break Ok(SamplingRequestResult {
                     needs_follow_up: true,
+                    completed_for_update: false,
                     worker_self_stop: false,
                     mailbox_preempted: *draining_for_mailbox,
                     last_agent_message,
@@ -3554,6 +3577,7 @@ async fn try_run_sampling_request(
                     // receiving the interrupt. Do not retry without that pending input.
                     break Ok(SamplingRequestResult {
                         needs_follow_up: true,
+                        completed_for_update: false,
                         worker_self_stop: false,
                         mailbox_preempted: true,
                         last_agent_message,
@@ -3998,6 +4022,7 @@ async fn try_run_sampling_request(
                 if wait_for_bill_only {
                     break Ok(SamplingRequestResult {
                         needs_follow_up: true,
+                        completed_for_update: false,
                         worker_self_stop: false,
                         mailbox_preempted: *draining_for_mailbox,
                         last_agent_message,

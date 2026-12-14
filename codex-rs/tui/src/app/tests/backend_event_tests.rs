@@ -12,6 +12,117 @@ use codex_app_server_protocol::ThreadStatus;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
 
+// [ag] Changing one conversation's server must leave all other editors usable.
+#[tokio::test]
+async fn ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft() {
+    use crate::chatwidget::tests::helpers::render_bottom_popup;
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_protocol::ThreadServerChangedNotification;
+
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let owner = BackendId::new();
+    let id = ThreadId::new();
+    app.bind_test_backend(owner);
+    app.configure_test_thread_quiet(id);
+    let sender = app.app_event_tx.clone();
+    app.chat_widget
+        .rebind_parked_view(&sender, owner.thread(id));
+    app.chat_widget.view_id().set_parked_key(None);
+    app.chat_widget.handle_paste("unsent work".into());
+    let (client, _requests, _notifications) = CloudClient::channel(2);
+    let server = AppServerSession::new(
+        owner,
+        AppServerClient::Cloud(client),
+        crate::ThreadParamsMode::Remote,
+    );
+    let other = ThreadId::new();
+    for (thread, updating, version, locked) in [
+        (other, true, "1.0.0+ag.8", false),
+        (id, true, "1.0.0+ag.8", true),
+        (other, false, "1.0.0+ag.9", true),
+        (id, false, "1.0.0+ag.9", false),
+    ] {
+        let notification =
+            ServerNotification::ThreadServerChanged(ThreadServerChangedNotification {
+                thread_id: thread.to_string(),
+                version: version.to_string(),
+                retiring: false,
+                updating,
+            });
+        app.handle_polled_backend_event(
+            &server,
+            owner,
+            &mut HashMap::new(),
+            AppServerSessionEvent {
+                backend_id: owner,
+                event: AppServerEvent::ServerNotification(Box::new(notification)),
+            },
+        )
+        .await;
+        let frame = render_bottom_popup(&app.chat_widget, 80);
+        assert_eq!(frame.contains("Update in progress, please wait."), locked);
+        assert_eq!(frame.contains("unsent work"), !locked);
+        let closed =
+            ServerNotification::ThreadClosed(codex_app_server_protocol::ThreadClosedNotification {
+                thread_id: id.to_string(),
+            });
+        assert_eq!(app.handle_thread_server_event(owner, &closed), locked);
+        assert!(!app.handle_thread_server_event(BackendId::new(), &closed));
+    }
+    assert_eq!(
+        app.chat_widget.thread_server().unwrap().version,
+        "1.0.0+ag.9"
+    );
+}
+
+// [ag] Exercise app-level key routing before the composer can consume a quit key.
+#[tokio::test]
+async fn ag_update_keeps_read_only_exit_keys_available() -> Result<()> {
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    for offline in [false, true] {
+        for key in [
+            KeyEvent::from(KeyCode::Char('q')),
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        ] {
+            let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+            let owner = BackendId::new();
+            let id = ThreadId::new();
+            app.bind_test_backend(owner);
+            app.configure_test_thread_quiet(id);
+            let sender = app.app_event_tx.clone();
+            app.chat_widget
+                .rebind_parked_view(&sender, owner.thread(id));
+            app.chat_widget.view_id().set_parked_key(None);
+            app.chat_widget.handle_paste("keep this draft".into());
+            app.set_daemon_updating(owner, true);
+            app.reconnect.offline = offline;
+            let (client, _requests, _notices) = CloudClient::channel(1);
+            let mut session = AppServerSession::new(
+                owner,
+                AppServerClient::Cloud(client),
+                crate::ThreadParamsMode::Remote,
+            );
+            let mut tui = crate::tui::test_support::make_test_tui()?;
+            let control = app
+                .handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
+                .await?;
+            assert!(
+                matches!(control, AppRunControl::Exit(ExitReason::UserRequested))
+                    || std::iter::from_fn(|| events.try_recv().ok())
+                        .any(|event| matches!(event, AppEvent::Exit(ExitMode::Immediate))),
+                "offline={offline} key={key:?}"
+            );
+            assert_eq!(
+                app.chat_widget.composer_text_with_pending(),
+                "keep this draft"
+            );
+        }
+    }
+    Ok(())
+}
+
 // [ag] Check both active and parked connections when the updater cancels a restart.
 #[tokio::test]
 async fn ag_update_notice_tracks_daemon_events() {

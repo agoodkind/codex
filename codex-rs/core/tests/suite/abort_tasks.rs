@@ -19,7 +19,10 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::request_user_input::RequestUserInputAnswer;
+use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
+use core_test_support::AnswerPrompt;
 use core_test_support::ThreadIdle;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -86,6 +89,140 @@ async fn interrupt_long_running_tool_emits_turn_aborted() {
     // Expect TurnAborted soon after.
     wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnAborted(_))).await;
     codex.submit(Op::CleanBackgroundTerminals).await.unwrap();
+}
+
+// [ag] The old server must accept the answer and save it before the replacement
+// makes the next request under the original turn ID.
+#[tokio::test]
+async fn ag_update_waits_for_question_and_recovers_its_result_once() -> anyhow::Result<()> {
+    let server = start_mock_server().await;
+    let first = mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("question"),
+            ev_function_call(
+                "choice",
+                "request_user_input",
+                &json!({
+                    "questions": [{
+                        "id": "color",
+                        "header": "Color",
+                        "question": "Which color?",
+                        "options": [
+                            {"label": "Blue", "description": "Use blue."},
+                            {"label": "Green", "description": "Use green."}
+                        ]
+                    }]
+                })
+                .to_string(),
+            ),
+            ev_completed("question"),
+        ]),
+    )
+    .await;
+    let mut builder = test_codex().with_config(|config| {
+        config
+            .features
+            .enable(Feature::DefaultModeRequestUserInput)
+            .expect("enable questions");
+    });
+    let test = builder.build(&server).await?;
+    let codex = &test.codex;
+    let codex_core::TurnInputSubmission::Started { turn_id, .. } = codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Choose a color".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?
+    else {
+        panic!("expected a started turn");
+    };
+    let question = wait_for_event_match(codex, |event| match event {
+        EventMsg::RequestUserInput(request) => Some(request.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        codex.suspend_for_update("another-turn").await?,
+        SuspendTurnOutcome::NotActive
+    );
+    let suspension = codex.suspend_for_update(&turn_id);
+    tokio::pin!(suspension);
+    assert!(futures::poll!(&mut suspension).is_pending());
+    assert!(!codex.shutdown_if_idle_for_update().await?);
+    assert_eq!(
+        codex.suspend_for_update(&turn_id).await?,
+        SuspendTurnOutcome::UnsupportedTask
+    );
+    codex
+        .answer_question(
+            &question,
+            RequestUserInputResponse {
+                answers: HashMap::from([(
+                    "color".into(),
+                    RequestUserInputAnswer {
+                        answers: vec!["Blue".into()],
+                    },
+                )]),
+            },
+        )
+        .await?;
+    assert_eq!(
+        suspension.await?,
+        SuspendTurnOutcome::Suspended {
+            turn_id: turn_id.clone()
+        }
+    );
+    assert_eq!(first.requests().len(), 1);
+    let rollout = codex.rollout_path().expect("persistent thread");
+    test.thread_manager
+        .remove_thread(&test.session_configured.thread_id)
+        .await
+        .expect("unload root");
+    let replacement = start_mock_server().await;
+    let next = mount_sse_once(
+        &replacement,
+        sse(vec![
+            ev_assistant_message("answer", "I chose blue."),
+            ev_completed("final"),
+        ]),
+    )
+    .await;
+    let resumed = builder
+        .resume(&replacement, Arc::clone(&test.home), rollout)
+        .await?;
+    let started = resumed
+        .codex
+        .recover_turn_if_idle(RecoverTurnRequest {
+            turn_id: turn_id.clone(),
+            thread_settings: Default::default(),
+            trace: None,
+            prompt_cache_ttl: None,
+            cyber_access_program: None,
+        })
+        .await?;
+    assert_eq!(
+        started,
+        codex_core::StartIfIdleSubmission::Started {
+            root_turn_id: turn_id.clone(),
+            turn_id: turn_id.clone(),
+        }
+    );
+    let completed = wait_for_event_match(&resumed.codex, |event| match event {
+        EventMsg::TurnComplete(event) => Some(event.turn_id.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(completed, turn_id);
+    let request = next.single_request();
+    assert_eq!(request.inputs_of_type("function_call_output").len(), 1);
+    assert!(
+        request
+            .function_call_output("choice")
+            .to_string()
+            .contains("Blue")
+    );
+    Ok(())
 }
 
 const CHILD_RESULT: &str = "the original worker found the issue";

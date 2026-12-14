@@ -24,6 +24,7 @@ use color_eyre::eyre::Report;
 
 use crate::app_command::AppCommand;
 use crate::app_command::CloudSubmissionIntent;
+use crate::app_command::HandoffInput;
 
 use super::AppServerSession;
 use super::JSONRPC_INVALID_PARAMS;
@@ -49,18 +50,37 @@ pub(crate) enum UserMessageAdmission {
     StartResponse(String),
     Duplicate,
     Queued(String),
+    // [ag] The server accepted responsibility for the next turn.
+    Persisted,
 }
 
 #[derive(Debug)]
 pub(crate) enum UserMessageSubmissionFailure {
     Preflight(String),
     Rejected(Report),
+    // [ag] The daemon refused admission while changing versions.
+    ServerUpdating,
     Unconfirmed { error: Report, reconnect: bool },
     Unhandled(Report),
 }
 
+// [ag] Require the structured reason. Other invalid requests still show their errors.
+pub(crate) fn server_updating(error: &TypedRequestError) -> bool {
+    matches!(error, TypedRequestError::Server { source, .. }
+        if source.code == JSONRPC_INVALID_REQUEST
+            && source.data.as_ref().is_some_and(|data| data["reason"] == "serverUpdating"))
+}
+
 impl UserMessageSubmissionFailure {
     fn conventional(error: Report, intent: CloudSubmissionIntent) -> Self {
+        // [ag] turn_start adds context before the caller classifies the failure.
+        if error.chain().any(|cause| {
+            cause
+                .downcast_ref::<TypedRequestError>()
+                .is_some_and(server_updating)
+        }) {
+            return Self::ServerUpdating;
+        }
         if intent == CloudSubmissionIntent::UseKnownTurn
             || super::model_provider_error(&error).is_some()
         {
@@ -200,6 +220,7 @@ impl AppServerSession {
     {
         let AppCommand::UserTurn {
             turn_trigger,
+            handoff,
             client_user_message_id,
             items,
             final_output_json_schema,
@@ -214,6 +235,54 @@ impl AppServerSession {
         else {
             unreachable!("user-message submission requires a user turn")
         };
+        // [ag] A late steer must never start a turn or target a different turn.
+        if let Some(handoff) = handoff {
+            let admission = match handoff {
+                HandoffInput::Steer(expected) => {
+                    let response = self
+                        .turn_steer(
+                            thread_id,
+                            expected.clone(),
+                            client_user_message_id.clone(),
+                            items.clone(),
+                        )
+                        .await
+                        .map_err(handoff_failure)?;
+                    UserMessageAdmission::Steered(response.turn_id)
+                }
+                HandoffInput::Queue => {
+                    use codex_app_server_protocol::ClientRequest;
+                    use codex_app_server_protocol::ThreadQueueAddParams;
+                    use codex_app_server_protocol::ThreadQueueAddResponse;
+
+                    let request = ClientRequest::ThreadQueueAdd {
+                        request_id: self.next_request_id(),
+                        params: ThreadQueueAddParams {
+                            thread_id: thread_id.to_string(),
+                            input: items.clone(),
+                            client_user_message_id: client_user_message_id.clone(),
+                            responsesapi_client_metadata: None,
+                        },
+                    };
+                    let response = self
+                        .request_handle()
+                        .request_typed::<ThreadQueueAddResponse>(request)
+                        .await
+                        .map_err(handoff_failure)?;
+                    if response.queued_submission.client_user_message_id != *client_user_message_id
+                    {
+                        return Err(UserMessageSubmissionFailure::Unconfirmed {
+                            error: color_eyre::eyre::eyre!(
+                                "The server confirmed a different queued message."
+                            ),
+                            reconnect: true,
+                        });
+                    }
+                    UserMessageAdmission::Persisted
+                }
+            };
+            return Ok((admission, None));
+        }
         let cloud = self.thread_params_mode() == ThreadParamsMode::Cloud;
         if (!cloud || intent == CloudSubmissionIntent::UseKnownTurn) && active_turn.is_some() {
             if *turn_trigger != "user" {
@@ -367,6 +436,20 @@ impl AppServerSession {
                 failure => failure,
             },
         )
+    }
+}
+
+// [ag] A rejection restores the draft. A lost receipt must not trigger a retry.
+fn handoff_failure(error: TypedRequestError) -> UserMessageSubmissionFailure {
+    if server_updating(&error) {
+        UserMessageSubmissionFailure::ServerUpdating
+    } else if matches!(error, TypedRequestError::Server { .. }) {
+        UserMessageSubmissionFailure::Rejected(error.into())
+    } else {
+        UserMessageSubmissionFailure::Unconfirmed {
+            error: error.into(),
+            reconnect: true,
+        }
     }
 }
 

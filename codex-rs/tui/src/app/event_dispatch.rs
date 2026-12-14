@@ -875,7 +875,8 @@ impl App {
                 return self.delete_current_thread(tui, app_server).await;
             }
             AppEvent::ForkCurrentSession { name } => {
-                let from_locked_thread = self.chat_widget.is_external_writer_view();
+                // [ag] Keep unsent input when forking from the update notice.
+                let from_locked_thread = self.chat_widget.is_external_writer_view() || self.chat_widget.update_blocks_composer();
                 let source = if from_agents_overview {
                     "agents_overview_shortcut"
                 } else if from_locked_thread {
@@ -977,6 +978,11 @@ impl App {
                                     ));
                                 }
                             }
+                        }
+                        Err(err) if err.chain().any(|cause| cause
+                            .downcast_ref::<codex_app_server_client::TypedRequestError>()
+                            .is_some_and(crate::app_server_session::user_message_submission::server_updating)) => {
+                            self.chat_widget.add_info_message("This server cannot fork a chat during an update. Try /fork after the update finishes.".into(), None);
                         }
                         Err(err) => {
                             self.chat_widget.add_error_message(format!(

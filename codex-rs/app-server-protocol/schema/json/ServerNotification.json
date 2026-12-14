@@ -6808,6 +6808,29 @@
       ],
       "type": "object"
     },
+    "ThreadServerChangedNotification": {
+      "properties": {
+        "retiring": {
+          "type": "boolean"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "updating": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "retiring",
+        "threadId",
+        "updating",
+        "version"
+      ],
+      "type": "object"
+    },
     "ThreadSettings": {
       "properties": {
         "activePermissionProfile": {
@@ -8914,6 +8937,26 @@
         "params"
       ],
       "title": "App/list/updatedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "thread/server/changed"
+          ],
+          "title": "Thread/server/changedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadServerChangedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Thread/server/changedNotification",
       "type": "object"
     },
     {

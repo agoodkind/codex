@@ -2209,6 +2209,7 @@ server_notification_definitions! {
     AccountRateLimitsUpdated => "account/rateLimits/updated" (v2::AccountRateLimitsUpdatedNotification),
     AppListUpdated => "app/list/updated" (v2::AppListUpdatedNotification),
     // [ag] Tell connected clients when a scheduled daemon update pauses new turns.
+    ThreadServerChanged => "thread/server/changed" (v2::ThreadServerChangedNotification),
     DaemonUpdateStatusChanged => "daemon/update/status/changed" (v2::DaemonUpdateStatusChangedNotification),
     RemoteControlStatusChanged => "remoteControl/status/changed" (v2::RemoteControlStatusChangedNotification),
     ExternalAgentConfigImportProgress => "externalAgentConfig/import/progress" (v2::ExternalAgentConfigImportProgressNotification),

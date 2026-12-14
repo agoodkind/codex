@@ -175,6 +175,11 @@ impl CodeModeService {
         self.session().await?.terminate(request).await
     }
 
+    // [ag] A yielded cell can continue running between model requests.
+    pub(crate) fn has_active_cells(&self) -> bool {
+        !self.dispatch_broker.active_cell_ids().is_empty()
+    }
+
     pub(crate) async fn interrupt_active_cells(&self) {
         let Some(session) = self.session.get() else {
             return;

@@ -205,9 +205,9 @@ impl PidBackend {
         self.stop_with_grace(DEFAULT_SHUTDOWN_GRACE_SECONDS).await
     }
 
-    // [ag] Wait without the lifecycle lock while clients finish active turns.
+    // [ag] Each request must address the process that owns the PID file.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) async fn wait_for_update(&self, socket_path: &Path) -> Result<UpdatePermit<'_>> {
+    async fn active_record(&self) -> Result<PidRecord> {
         let record = self
             .wait_for_pid_start()
             .await?
@@ -216,6 +216,42 @@ impl PidBackend {
             self.record_is_active(&record).await?,
             "The daemon exited before the update"
         );
+        Ok(record)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) async fn prepare_update(
+        &self,
+        socket_path: &Path,
+    ) -> Result<Option<UpdatePermit<'_>>> {
+        let record = self.active_record().await?;
+        let request = crate::client::UpdateRequest::prepare(socket_path, record.pid).await?;
+        Ok(request.map(|request| UpdatePermit {
+            backend: self,
+            record,
+            request,
+        }))
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) async fn wait_for_handoff(
+        &self,
+        socket_path: &Path,
+        version: &str,
+    ) -> Result<UpdatePermit<'_>> {
+        let record = self.active_record().await?;
+        let request =
+            crate::client::UpdateRequest::handoff(socket_path, record.pid, version).await?;
+        Ok(UpdatePermit {
+            backend: self,
+            record,
+            request,
+        })
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) async fn wait_for_update(&self, socket_path: &Path) -> Result<UpdatePermit<'_>> {
+        let record = self.active_record().await?;
         let request = crate::client::wait_for_update(socket_path, record.pid).await?;
         Ok(UpdatePermit {
             backend: self,
@@ -445,7 +481,12 @@ impl PidBackend {
     }
 
     #[cfg(any(unix, windows))]
-    fn command_args(&self) -> Vec<Cow<'_, str>> {
+    fn command_args(&self, successor: Option<&str>) -> Vec<Cow<'_, str>> {
+        // [ag] Give only the successor an explicit private socket.
+        let listen = match successor {
+            Some(path) => Cow::Owned(format!("unix://{path}")),
+            None => Cow::Borrowed("unix://"),
+        };
         let mut args = match &self.command_kind {
             PidCommandKind::AppServer {
                 remote_control_enabled: true,
@@ -453,11 +494,11 @@ impl PidBackend {
                 "app-server".into(),
                 "--remote-control".into(),
                 "--listen".into(),
-                "unix://".into(),
+                listen,
             ],
             PidCommandKind::AppServer {
                 remote_control_enabled: false,
-            } => vec!["app-server".into(), "--listen".into(), "unix://".into()],
+            } => vec!["app-server".into(), "--listen".into(), listen],
             PidCommandKind::UpdateLoop { restore_release } => {
                 let mut args = vec![
                     "app-server".into(),

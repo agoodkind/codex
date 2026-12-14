@@ -169,6 +169,27 @@ impl ChatWidget {
         }
         self.empty_state_animation.borrow_mut().dismiss();
         // [ag] Retain pending submissions, including images prepared during an update.
+        use crate::app_command::HandoffInput;
+        let handoff = if self.server_retiring() {
+            match source {
+                UserMessageSource::DirectEnter | UserMessageSource::QuestionAnswer => {
+                    let Some(turn_id) = self.handoff_turn_id() else {
+                        self.restore_user_message_to_composer(user_message_for_restore(
+                            user_message,
+                            &history_record,
+                        ));
+                        return (false, None);
+                    };
+                    Some(HandoffInput::Steer(turn_id.to_owned()))
+                }
+                UserMessageSource::Prompt | UserMessageSource::StartupPrompt => {
+                    Some(HandoffInput::Queue)
+                }
+                UserMessageSource::SafetyRecourse => None,
+            }
+        } else {
+            None
+        };
         let answering = source == UserMessageSource::QuestionAnswer && self.is_agent_turn_running();
         if (self.daemon_updating() && !answering)
             || !self.app_event_tx.view_focused()
@@ -176,6 +197,13 @@ impl ChatWidget {
             || self.pending_image_submission.is_some()
             || self.safety_recourse.is_some()
         {
+            if matches!(handoff, Some(HandoffInput::Steer(_))) {
+                self.restore_user_message_to_composer(user_message_for_restore(
+                    user_message,
+                    &history_record,
+                ));
+                return (false, None);
+            }
             let model_prompt = matches!(
                 source,
                 UserMessageSource::Prompt
@@ -269,7 +297,7 @@ impl ChatWidget {
             mut mention_bindings,
         } = user_message;
 
-        let render_in_history = !self.turn_lifecycle.agent_turn_running;
+        let render_in_history = handoff.is_none() && !self.turn_lifecycle.agent_turn_running;
         let mut items: Vec<UserInput> = Vec::new();
 
         // Special-case: "!cmd" executes a local shell command instead of sending to the model.
@@ -558,7 +586,7 @@ impl ChatWidget {
         });
         let service_tier = self.service_tier_update_for_core();
         let active_permission_profile = self.config.permissions.active_permission_profile();
-        let op = AppCommand::user_turn(
+        let mut op = AppCommand::user_turn(
             if source == UserMessageSource::SafetyRecourse {
                 "safety_recourse_follow_up"
             } else {
@@ -577,6 +605,12 @@ impl ChatWidget {
             /*final_output_json_schema*/ None,
             collaboration_mode,
         );
+        if let AppCommand::UserTurn {
+            handoff: target, ..
+        } = &mut op
+        {
+            *target = handoff;
+        }
         let submitted_message = UserMessage {
             text,
             local_images,

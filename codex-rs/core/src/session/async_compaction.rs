@@ -39,6 +39,11 @@ pub(crate) struct AsyncCompactionState {
     shutdown_cancellation: CancellationToken,
 }
 
+// [ag] A background compaction can still stream while the foreground model waits.
+pub(super) async fn running(sess: &Session) -> bool {
+    !sess.state.lock().await.async_compaction.tasks.is_empty()
+}
+
 pub(super) fn enabled(sess: &Session, turn_context: &TurnContext) -> bool {
     let features = &turn_context.config.features;
     features.enabled(Feature::AsyncCompaction)

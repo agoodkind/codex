@@ -10,7 +10,6 @@ use crate::fork_release::Manifest;
 use crate::fork_release::RELEASES;
 use crate::managed_install::executable_identity;
 use crate::managed_install::release_version;
-use crate::settings::UpdaterSettings;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
@@ -23,6 +22,10 @@ use std::time::Duration;
 use tokio::signal::unix::Signal;
 
 const TARGET: &str = "aarch64-apple-darwin";
+
+// [ag] Only busy servers need a second process during an update.
+#[path = "rolling.rs"]
+mod rolling;
 
 fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>> {
     let current = release_version(installed).context("Invalid installed daemon version")?;
@@ -94,14 +97,21 @@ pub(super) async fn install(
 
 fn publish(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> {
     let release = root.join("releases").join(name);
+    fs::rename(stage.join("payload"), &release)?;
+    if let Err(error) = select(root, previous, stage, name) {
+        fs::rename(&release, stage.join("payload"))?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+// [ag] The successor already runs from its final directory during a handoff.
+fn select(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> {
+    let release = root.join("releases").join(name);
     symlink(previous, stage.join("previous"))?;
     symlink(&release, stage.join("current"))?;
     fs::write(stage.join("auto-update-version"), name)?;
-    fs::rename(stage.join("payload"), &release)?;
-    // [ag] A failed publication must leave the old selection usable and
-    // the release name available for the next scheduled attempt.
     if let Err(error) = fs::rename(stage.join("current"), root.join("current")) {
-        fs::rename(&release, stage.join("payload"))?;
         return Err(error).context("Cannot select the new daemon release");
     }
     if let Err(error) = fs::rename(
@@ -109,7 +119,6 @@ fn publish(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()>
         root.join("auto-update-version"),
     ) {
         fs::rename(stage.join("previous"), root.join("current"))?;
-        fs::rename(&release, stage.join("payload"))?;
         return Err(error).context("Cannot publish the automatic daemon update marker");
     }
     if let Err(error) = crate::release_pruning::record_selection(root, Some(previous)) {
@@ -118,8 +127,8 @@ fn publish(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()>
     Ok(())
 }
 
-// [ag] Let new clients connect while the server finishes active turns. Dropping
-// the unconfirmed permit releases the pause if the update loses permission.
+// [ag] Reserve an idle server for immediate restart. A busy server stays
+// available while the updater starts and verifies the next release.
 pub(super) async fn scheduled(
     daemon: &Daemon,
     root: &Path,
@@ -150,22 +159,26 @@ pub(super) async fn scheduled(
             backend.running_executable_identity().await?.as_ref() == Some(&identity),
             "The running daemon differs from the selected release"
         );
-        let wait = backend.wait_for_update(&daemon.socket_path);
-        tokio::pin!(wait);
-        loop {
-            tokio::select! {
-                biased;
-                _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
-                prepared = &mut wait => break Some(prepared?),
-                _ = tokio::time::sleep(Duration::from_secs(5)) => {
-                    check_selection(daemon, root, previous)?;
-                    crate::update_policy::ensure_allowed(daemon).await?;
-                    if !UpdaterSettings::load(&daemon.settings_file).await?.auto_update_enabled {
-                        return Ok((UpdateLoopControl::Stop, None));
-                    }
-                }
+        let prepared = tokio::select! {
+            biased;
+            _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+            result = backend.prepare_update(&daemon.socket_path) => result?,
+        };
+        let Some(permit) = prepared else {
+            return rolling::Handoff {
+                daemon,
+                root,
+                previous,
+                stage,
+                name,
+                identity,
+                target,
+                settings,
             }
-        }
+            .run(terminate)
+            .await;
+        };
+        Some(permit)
     } else {
         None
     };
@@ -239,16 +252,25 @@ pub(super) async fn scheduled(
         publish(root, previous, stage, name)?;
         RestartIfRunningOutcome::NotRunning
     };
+    selected(daemon, root, name, &settings).await;
+    Ok((UpdateLoopControl::Continue, Some(outcome)))
+}
+
+async fn selected(
+    daemon: &Daemon,
+    root: &Path,
+    name: &str,
+    settings: &crate::settings::DaemonSettings,
+) {
     crate::diagnostics::event(
         "package_selected",
         serde_json::json!({
             "release": name, "trigger": "scheduled",
         }),
     );
-    if let Err(error) = crate::release_pruning::prune(daemon, root, &settings).await {
+    if let Err(error) = crate::release_pruning::prune(daemon, root, settings).await {
         tracing::debug!(%error, "skipped daemon release pruning");
     }
-    Ok((UpdateLoopControl::Continue, Some(outcome)))
 }
 
 // [ag] The new daemon consumes its recovery snapshot before reporting readiness.

@@ -350,6 +350,7 @@ impl ChatWidget {
     pub(crate) fn reconnect_failed(&mut self, can_retry: bool) {
         // [ag] Restore the draft and ordinary retry controls on a failed restart.
         if let Some(owner) = self.view_id().backend_id {
+            self.app_event_tx.clear_thread_servers(owner);
             self.app_event_tx.set_daemon_updating(owner, false);
         }
         self.bottom_pane

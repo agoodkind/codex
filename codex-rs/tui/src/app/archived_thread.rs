@@ -25,6 +25,8 @@ pub(super) fn show_read_only_thread(app: &mut App, thread_id: ThreadId, reason: 
             channel.mark_replay_only();
         }
         ReadOnlyThread::ExternalWriter => channel.mark_external_writer(),
+        // [ag] A server update never freezes the live subscription.
+        ReadOnlyThread::Updating => return,
     }
     app.chat_widget.show_read_only_thread(reason);
 }

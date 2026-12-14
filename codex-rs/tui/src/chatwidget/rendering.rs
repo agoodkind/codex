@@ -117,13 +117,6 @@ impl BlockedThreadNotice<'_> {
                 lines
             }
             BlockedThreadView::ReadOnly(reason) => Self::read_only_card_lines(reason, width),
-            BlockedThreadView::Updating => word_wrap_lines(
-                &[Line::from(vec![
-                    "🔒  ".into(),
-                    ChatWidget::DAEMON_UPDATE_NOTICE.bold(),
-                ])],
-                usize::from(width),
-            ),
         }
     }
 
@@ -132,6 +125,8 @@ impl BlockedThreadNotice<'_> {
             ReadOnlyThread::ExternalWriter => {
                 ("🔒  ", "This conversation is open in another app", "    ")
             }
+            // [ag] Keep the read-only layout and shortcuts during a server update.
+            ReadOnlyThread::Updating => ("🔒  ", ChatWidget::DAEMON_UPDATE_NOTICE, "    "),
             ReadOnlyThread::Unarchived => ("", "This thread was unarchived", ""),
             ReadOnlyThread::Archived => ("", "This thread was archived", ""),
         };
@@ -166,7 +161,6 @@ impl BlockedThreadNotice<'_> {
     fn footer_lines(&self, width: u16) -> Vec<Line<'static>> {
         let mut items = Vec::new();
         match self.view {
-            BlockedThreadView::Updating => return Vec::new(),
             BlockedThreadView::ProviderError(_) => {
                 if self.can_continue() {
                     items.push(("c".to_string(), "continue in new chat".to_string()));
@@ -176,7 +170,10 @@ impl BlockedThreadNotice<'_> {
             BlockedThreadView::ReadOnly(reason) => {
                 let (key, action) = reason.action();
                 items.push((key.to_string(), action.to_string()));
-                if reason == ReadOnlyThread::ExternalWriter {
+                if matches!(
+                    reason,
+                    ReadOnlyThread::ExternalWriter | ReadOnlyThread::Updating
+                ) {
                     items.push(("f".to_string(), "fork".to_string()));
                 }
             }
@@ -417,18 +414,17 @@ impl ChatWidget {
                     /*top*/ 1, /*left*/ 2, /*bottom*/ 1, /*right*/ 2,
                 )),
             ))
-        } else if self.daemon_updating() {
-            // [ag] Keep the transcript live and show approvals above the update notice.
-            let notice = BlockedThreadNotice {
-                widget: self,
-                view: BlockedThreadView::Updating,
-            };
-            self.bottom_pane
-                .backdrop_with_options(options, Some(RenderableItem::Owned(Box::new(notice))))
         } else if let Some(view) = self.blocked_thread_view()
             && !self.bottom_pane.has_active_view()
         {
-            RenderableItem::Owned(Box::new(BlockedThreadNotice { widget: self, view }))
+            let notice =
+                RenderableItem::Owned(Box::new(BlockedThreadNotice { widget: self, view }));
+            if self.daemon_updating() {
+                self.bottom_pane
+                    .backdrop_with_options(options, Some(notice))
+            } else {
+                notice
+            }
         } else {
             let right_reserve = if self
                 .bottom_pane

@@ -206,6 +206,31 @@ impl Health {
     }
 }
 
+// [ag] A child can inherit the open file during a concurrent launch.
+// Release the lock when this check ends even if the child still has a copy.
+struct UpdateLock(File);
+
+impl UpdateLock {
+    fn acquire(root: &Path) -> Result<Self> {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join("update.lock"))?;
+        file.try_lock()
+            .context("Another fork update may be running")?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for UpdateLock {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(%error, "Cannot release the fork update lock");
+        }
+    }
+}
+
 fn check(
     root: &Path,
     mode: Mode,
@@ -215,13 +240,7 @@ fn check(
     archive: impl Fn(&str) -> Result<File>,
     verify: impl Fn(install::Check<'_>) -> Result<()>,
 ) -> Result<Health> {
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(root.join("update.lock"))?;
-    lock.try_lock()
-        .context("Another fork update may be running")?;
+    let _lock = UpdateLock::acquire(root)?;
     if mode == Mode::Startup && startup_mode(root, &std::env::current_exe()?)? != Mode::Startup {
         anyhow::bail!("The selected fork changed before the update check");
     }

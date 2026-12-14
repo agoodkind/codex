@@ -240,10 +240,20 @@ fn ag_reports_integration_and_blocked_stages_without_downloading() -> Result<()>
 }
 
 #[test]
+fn ag_releases_the_update_lock_with_an_inherited_file_open() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let lock = UpdateLock::acquire(temp.path())?;
+    let _inherited = lock.0.try_clone()?;
+    assert!(UpdateLock::acquire(temp.path()).is_err());
+    drop(lock);
+    let _next = UpdateLock::acquire(temp.path())?;
+    Ok(())
+}
+
+#[test]
 fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    let lock = File::create(temp.path().join("update.lock"))?;
-    lock.try_lock()?;
+    let lock = UpdateLock::acquire(temp.path())?;
     let run = || {
         check(
             temp.path(),
@@ -368,13 +378,28 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     let mut header =
         SessionHeaderHistoryCell::new("model".to_owned(), None, PathBuf::new(), "0.177.3+ag.1");
     header.fork_status = Some(Arc::clone(&banner));
+    // [ag] A retained header must follow the current server even if the build check changes.
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let sender = crate::app_event_sender::AppEventSender::new(tx);
+    let owner = crate::backend_id::BackendId::new();
+    let thread = owner.thread(codex_protocol::ThreadId::new());
+    header.update_status = Some(sender.header_update_status(thread));
+    sender.set_daemon_updating(owner, true);
+    assert!(
+        !header
+            .display_lines(100)
+            .iter()
+            .any(|line| line.to_string().contains("building"))
+    );
+    sender.set_daemon_updating(owner, false);
     let before = header.display_hyperlink_lines(100);
     assert_eq!(
         before[2].line.to_string(),
-        "     GitHub is building the next update · Run"
+        "     GitHub is building the next update"
     );
     let releases = "https://github.com/agoodkind/codex/actions/workflows/fork-release.yml?query=branch%3Amain+event%3Apush";
     let run = &before[2].hyperlinks[0];
+    assert_eq!(&before[2].line.to_string()[run.columns.clone()], "update");
     assert_eq!(run.terminal_destination().as_deref(), Some(releases));
     assert_eq!(run.interaction_destination().as_deref(), Some(releases));
     health.status.upstream = "0.178.0".into();
@@ -408,36 +433,72 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         let notice = &lines[2];
         assert_eq!(
             notice.line.to_string(),
-            "     GitHub is building the next update (v0.178.0) · Run"
+            "     GitHub is building the next update (v0.178.0)"
         );
-        let run = &notice.hyperlinks[1];
+        let run = &notice.hyperlinks[0];
         assert_eq!(run.destination, releases);
-        let label: String = notice
-            .line
-            .to_string()
-            .chars()
-            .skip(run.columns.start)
-            .take(run.columns.len())
-            .collect();
-        assert_eq!(label, "Run");
-        let link = &notice.hyperlinks[0];
+        assert_eq!(&notice.line.to_string()[run.columns.clone()], "update");
+        let link = &notice.hyperlinks[1];
         assert_eq!(
             link.destination,
             "https://github.com/agoodkind/codex/pull/12"
         );
         assert_eq!(&notice.line.to_string()[link.columns.clone()], "v0.178.0");
     }
-    assert!(
-        header
-            .display_hyperlink_lines(42)
+    for lines in [
+        header.display_hyperlink_lines(32),
+        header.transcript_hyperlink_lines(32),
+    ] {
+        let labels = lines
             .iter()
-            .flat_map(|line| &line.hyperlinks)
-            .any(|link| link.destination == releases)
-    );
+            .flat_map(|line| {
+                line.hyperlinks.iter().map(move |link| {
+                    (
+                        line.line.to_string()[link.columns.clone()].to_owned(),
+                        link.destination.as_str(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                ("update".to_owned(), releases),
+                (
+                    "v0.178.0".to_owned(),
+                    "https://github.com/agoodkind/codex/pull/12"
+                ),
+            ]
+        );
+    }
     *banner.write().unwrap() = health.banner(now() + Duration::hours(7), running, Mode::Startup);
-    let stale = header.display_hyperlink_lines(100);
-    assert!(stale[2].line.to_string().ends_with(" · View run"));
-    assert_eq!(stale[2].hyperlinks[0].destination, health.status.url);
+    let check_workflow = |expected: &str, workflow: &str| {
+        for lines in [
+            header.display_hyperlink_lines(100),
+            header.transcript_hyperlink_lines(100),
+        ] {
+            let notice = &lines[2];
+            assert_eq!(notice.line.to_string(), expected);
+            let start = ratatui::text::Line::from(expected.split_once("update").unwrap().0).width();
+            let link = &notice.hyperlinks[0];
+            assert_eq!(link.columns, start..start + "update".len());
+            assert_eq!(link.destination, workflow);
+        }
+    };
+    check_workflow(
+        "     ⚠ The next update has not progressed in 6 hours",
+        &health.status.url,
+    );
+    health.status.state = State::Blocked;
+    *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
+    check_workflow(
+        "     ⚠ GitHub failed to prepare the next update (v0.178.0)",
+        &health.status.url,
+    );
+    assert_eq!(
+        header.display_hyperlink_lines(100)[2].hyperlinks[1].destination,
+        "https://github.com/agoodkind/codex/pull/12"
+    );
 
     health.status.state = State::Published;
     health.latest = Some("v0.178.0+ag.1".into());

@@ -80,17 +80,71 @@ pub(crate) struct UpdateRequest(WebSocketStream<UnixStream>);
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl UpdateRequest {
-    pub(crate) async fn confirm(mut self) -> Result<()> {
-        self.0.send(Message::Text("restart".into())).await?;
+    // [ag] The first reply acknowledges a control request. Active turns can
+    // take any amount of time after the daemon starts routing new work.
+    async fn begin(socket_path: &Path, command: String) -> Result<(Self, String)> {
+        timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
+            let mut socket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
+            socket.send(Message::Text(command.into())).await?;
+            let mut request = Self(socket);
+            let reply = request.read_reply().await?;
+            Ok((request, reply))
+        })
+        .await
+        .context("Timed out waiting for the daemon to acknowledge the update request")?
+    }
+
+    async fn read_reply(&mut self) -> Result<String> {
         match self
             .0
             .next()
             .await
-            .context("The daemon closed the update connection before confirming shutdown")??
+            .context("The daemon closed the update connection")??
         {
-            Message::Text(reply) if reply == "restarting" => Ok(()),
-            _ => anyhow::bail!("The daemon did not confirm shutdown"),
+            Message::Text(reply) => Ok(reply.to_string()),
+            _ => anyhow::bail!("The daemon did not send an update response"),
         }
+    }
+
+    pub(crate) async fn prepare(socket_path: &Path, pid: u32) -> Result<Option<Self>> {
+        let (request, reply) = Self::begin(socket_path, format!("prepare:{pid}")).await?;
+        match reply.as_str() {
+            "idle" => Ok(Some(request)),
+            "busy" => Ok(None),
+            _ => anyhow::bail!("The daemon did not report its availability for an update"),
+        }
+    }
+
+    pub(crate) async fn handoff(socket_path: &Path, pid: u32, version: &str) -> Result<Self> {
+        let (mut request, reply) =
+            Self::begin(socket_path, format!("handoff:{pid}:{version}")).await?;
+        anyhow::ensure!(
+            reply == "routing",
+            "The daemon refused to start the handoff"
+        );
+        anyhow::ensure!(
+            request.read_reply().await? == "ready",
+            "The daemon canceled the handoff"
+        );
+        Ok(request)
+    }
+
+    pub(crate) async fn promote(socket_path: &Path, pid: u32) -> Result<()> {
+        let (_, reply) = Self::begin(socket_path, format!("promote:{pid}")).await?;
+        anyhow::ensure!(
+            reply == "promoted",
+            "The successor did not accept the public socket"
+        );
+        Ok(())
+    }
+
+    pub(crate) async fn confirm(mut self) -> Result<()> {
+        self.0.send(Message::Text("restart".into())).await?;
+        anyhow::ensure!(
+            self.read_reply().await? == "restarting",
+            "The daemon did not confirm shutdown"
+        );
+        Ok(())
     }
 }
 
@@ -364,6 +418,84 @@ mod tests {
         drop(waiting);
         assert!(acknowledged.await.is_err());
         assert!(ready.send(()).is_err());
+        acceptor.abort();
+    }
+
+    // [ag] Only an idle daemon can authorize an immediate restart.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[tokio::test]
+    async fn ag_prepares_idle_restart_and_leaves_busy_server_running() {
+        use codex_app_server_transport::TransportEvent;
+        let home = tempfile::tempdir().unwrap();
+        let (socket, mut events, acceptor) = control_socket(home.path()).await;
+        for available in [false, true] {
+            let server = async {
+                let Some(TransportEvent::PrepareUpdate { idle, confirm }) = events.recv().await
+                else {
+                    panic!("Expected a request for daemon availability");
+                };
+                idle.send(available).unwrap();
+                confirm.await.is_ok()
+            };
+            let updater = async {
+                let request = super::UpdateRequest::prepare(&socket, std::process::id())
+                    .await
+                    .unwrap();
+                assert_eq!(request.is_some(), available);
+                if let Some(request) = request {
+                    request.confirm().await.unwrap();
+                }
+            };
+            let (confirmed, ()) = tokio::join!(server, updater);
+            assert_eq!(confirmed, available);
+        }
+        acceptor.abort();
+    }
+
+    // [ag] A lost updater cancels a handoff even while the server still owns active turns.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[tokio::test]
+    async fn ag_handoff_requires_release_and_confirmation_before_promotion() {
+        use codex_app_server_transport::TransportEvent;
+        let home = tempfile::tempdir().unwrap();
+        let (socket, mut events, acceptor) = control_socket(home.path()).await;
+        let pid = std::process::id();
+        let target = "0.177.4+ag.10";
+        for cancel in [true, false] {
+            let mut waiting = Box::pin(super::UpdateRequest::handoff(&socket, pid, target));
+            let event = tokio::select! {
+                _ = &mut waiting => panic!("The server still owns active turns"),
+                event = events.recv() => event,
+            };
+            let Some(TransportEvent::Handoff {
+                version,
+                started,
+                ready,
+                confirm,
+            }) = event
+            else {
+                panic!("Expected a handoff request");
+            };
+            assert_eq!(version, target);
+            started.send(()).unwrap();
+            if cancel {
+                drop(waiting);
+                assert!(confirm.await.is_err());
+                continue;
+            }
+            ready.send(()).unwrap();
+            waiting.await.unwrap().confirm().await.unwrap();
+            confirm.await.unwrap();
+        }
+        let promote = async {
+            let Some(TransportEvent::Successor { command, reply }) = events.recv().await else {
+                panic!("Expected a promotion request");
+            };
+            assert_eq!(command, format!("promote:{pid}"));
+            reply.send("promoted".to_string()).unwrap();
+        };
+        let ((), result) = tokio::join!(promote, super::UpdateRequest::promote(&socket, pid));
+        result.unwrap();
         acceptor.abort();
     }
 

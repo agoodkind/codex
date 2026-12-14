@@ -1,0 +1,461 @@
+//! [ag] Only one daemon can write a chat. Close the source before loading the
+//! destination and wait for client subscriptions before resuming an unfinished turn.
+
+use crate::message_processor::MessageProcessor;
+use crate::request_processors::ThreadResumeTarget;
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::ensure;
+use codex_app_server_protocol::SandboxMode;
+use codex_app_server_protocol::ThreadEnvironment;
+use codex_app_server_protocol::ThreadResumeParams;
+use codex_config::SandboxModeRequirement;
+use codex_config::sandbox_mode_requirement_for_permission_profile;
+use codex_core::CodexThread;
+use codex_core::RecoverTurnRequest;
+use codex_core::StartIfIdleSubmission;
+use codex_core::SuspendTurnOutcome;
+use codex_protocol::ThreadId;
+use codex_protocol::mcp::ClientMcpExtensions;
+use codex_protocol::models::ActivePermissionProfile;
+use codex_protocol::models::PermissionProfile;
+use codex_protocol::protocol::EnvironmentConfigState;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::ThreadSettingsSnapshot;
+use codex_protocol::turn_input::CyberAccessProgram;
+use codex_protocol::turn_input::PromptCacheTtl;
+use codex_rollout::RolloutItem;
+use codex_thread_store::PersistContext;
+use serde::Deserialize;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Transfer {
+    pub(super) id: ThreadId,
+    pub(super) turn_id: Option<String>,
+    settings: ThreadSettingsSnapshot,
+    environment: ThreadEnvironment,
+    extensions: HashMap<String, serde_json::Value>,
+    cache_ttl: Option<CacheTtl>,
+    program: Option<CyberAccessProgram>,
+    // The original daemon pins the launch environment only from the safe
+    // boundary until recovery. The transfer message never includes exports.
+    #[serde(skip)]
+    _launch: Option<Arc<dyn Send + Sync>>,
+}
+
+// The model API only serializes PromptCacheTtl. Keep the wire choices explicit.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+enum CacheTtl {
+    ThirtyMinutes,
+    TwelveHours,
+}
+
+async fn local_environment(thread: &CodexThread) -> Option<ThreadEnvironment> {
+    let config = thread.config_snapshot().await;
+    let [environment] = config.environment_selections() else {
+        return None;
+    };
+    if config.ephemeral
+        || config.parent_thread_id.is_some()
+        || config.session_source.is_non_root_agent()
+        || environment.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
+        || environment.config != EnvironmentConfigState::FromThread
+    {
+        return None;
+    }
+    Some(environment.into())
+}
+
+async fn requests_resolved(processor: &MessageProcessor, id: ThreadId) -> bool {
+    let threads = &processor.thread_processor;
+    if !threads
+        .outgoing
+        .pending_requests_for_thread(id)
+        .await
+        .is_empty()
+    {
+        return false;
+    }
+    let state = threads.thread_state_manager.thread_state(id).await;
+    let state = state.lock().await;
+    state.pending_interrupts.is_empty() && state.network_approvals.is_empty()
+}
+
+// A child can still receive work from an active parent. Leave it available
+// until every session in the tree finishes its current turn.
+async fn tree_idle(processor: &MessageProcessor, thread: &CodexThread) -> bool {
+    let manager = &processor.thread_processor.thread_manager;
+    for id in manager.list_thread_ids().await {
+        if let Ok(other) = manager.get_thread(id).await
+            && other.agent_tree_id() == thread.agent_tree_id()
+            && other.has_active_turn().await
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) async fn release(
+    processor: &MessageProcessor,
+    id: ThreadId,
+    cancel: &CancellationToken,
+    on_release: impl AsyncFnOnce() + Send,
+) -> Result<Option<Transfer>> {
+    let threads = &processor.thread_processor;
+    if cancel.is_cancelled()
+        || threads
+            .pending_thread_unloads
+            .lock()
+            .await
+            .contains_key(&id)
+    {
+        return Ok(None);
+    }
+    let Ok(thread) = threads.thread_manager.get_thread(id).await else {
+        return Ok(None);
+    };
+    if thread.has_shutdown_status() {
+        thread.wait_until_terminated().await;
+        on_release().await;
+        retire(processor, id, &thread).await?;
+        return Ok(None);
+    }
+    let Some(environment) = local_environment(&thread).await else {
+        // An ephemeral chat needs its current process until the last client leaves.
+        let ephemeral = thread.config_snapshot().await.ephemeral;
+        if (!ephemeral || !threads.thread_state_manager.has_subscribers(id).await)
+            && requests_resolved(processor, id).await
+            && tree_idle(processor, &thread).await
+            && !cancel.is_cancelled()
+            && thread.shutdown_if_idle_for_update().await?
+        {
+            on_release().await;
+            retire(processor, id, &thread).await?;
+        }
+        return Ok(None);
+    };
+    threads
+        .thread_store
+        .persist_thread(id, PersistContext::Standard)
+        .await?;
+    let mut launch: Option<Arc<dyn Send + Sync>> = None;
+    let (turn_id, cache_ttl, program) = if thread.has_active_turn().await {
+        let Some((turn_id, options, _)) = thread.interrupted_turn().await else {
+            return Ok(None);
+        };
+        match thread
+            .suspend_for_update_if(&turn_id, cancel, async || {
+                launch = Some(Arc::new(
+                    codex_app_server_transport::pin_launch_environment().await,
+                ));
+                requests_resolved(processor, id).await
+                    && local_environment(&thread).await.as_ref() == Some(&environment)
+            })
+            .await?
+        {
+            SuspendTurnOutcome::Suspended { turn_id } => {
+                let ttl = options.prompt_cache_ttl.map(|ttl| match ttl {
+                    PromptCacheTtl::ThirtyMinutes => CacheTtl::ThirtyMinutes,
+                    PromptCacheTtl::TwelveHours => CacheTtl::TwelveHours,
+                });
+                (Some(turn_id), ttl, options.cyber_access_program)
+            }
+            SuspendTurnOutcome::NotActive | SuspendTurnOutcome::UnsupportedTask => return Ok(None),
+        }
+    } else if requests_resolved(processor, id).await
+        && !cancel.is_cancelled()
+        && thread.shutdown_if_idle_for_update().await?
+    {
+        (None, None, None)
+    } else {
+        return Ok(None);
+    };
+    on_release().await;
+    let transfer = Transfer {
+        id,
+        turn_id,
+        settings: thread.thread_settings_snapshot().await,
+        environment,
+        extensions: thread
+            .client_mcp_extensions()
+            .iter()
+            .map(|(key, value)| (key.to_owned(), value.clone()))
+            .collect(),
+        cache_ttl,
+        program,
+        _launch: launch,
+    };
+    retire(processor, id, &thread).await?;
+    Ok(Some(transfer))
+}
+
+async fn retire(
+    processor: &MessageProcessor,
+    id: ThreadId,
+    thread: &Arc<CodexThread>,
+) -> Result<()> {
+    let threads = &processor.thread_processor;
+    let _resume = threads.thread_state_manager.lock_goal_resume(id).await;
+    let current = threads.thread_manager.get_thread(id).await?;
+    ensure!(
+        Arc::ptr_eq(&current, thread),
+        "Chat {id} changed during the update"
+    );
+    if !thread.session_source().is_non_root_agent() {
+        threads
+            .thread_manager
+            .request_agent_tree_shutdown(id)
+            .await?
+            .wait()
+            .await?;
+    }
+    let state = threads.thread_state_manager.thread_state(id).await;
+    let drain = {
+        let state = state.lock().await;
+        if state.listener_matches(thread) {
+            state.shutdown_drain.clone()
+        } else {
+            None
+        }
+    };
+    if let Some(mut drain) = drain {
+        drain
+            .wait_for(|complete| *complete)
+            .await
+            .context("The chat listener stopped before shutdown")?;
+    }
+    threads
+        .thread_manager
+        .remove_thread_if_matches(&id, thread)
+        .await
+        .context("The original chat runtime changed during shutdown")?;
+    threads.finalize_thread_teardown(id).await;
+    Ok(())
+}
+
+pub(super) async fn discard(processor: &MessageProcessor, id: ThreadId) -> Result<()> {
+    let Ok(thread) = processor
+        .thread_processor
+        .thread_manager
+        .get_thread(id)
+        .await
+    else {
+        return Ok(());
+    };
+    ensure!(
+        thread.shutdown_if_idle_for_update().await?,
+        "Chat {id} already started work"
+    );
+    retire(processor, id, &thread).await
+}
+
+// Resolve a named profile against the successor's current policy. A legacy
+// sandbox selection belongs to the conversation even when the defaults differ.
+fn resume_permissions(
+    active: Option<&ActivePermissionProfile>,
+    permissions: &PermissionProfile,
+) -> (Option<String>, Option<SandboxMode>) {
+    if let Some(profile) = active {
+        return (Some(profile.id.clone()), None);
+    }
+    let sandbox = match sandbox_mode_requirement_for_permission_profile(permissions) {
+        SandboxModeRequirement::WorkspaceWrite => Some(SandboxMode::WorkspaceWrite),
+        SandboxModeRequirement::ReadOnly => Some(SandboxMode::ReadOnly),
+        SandboxModeRequirement::DangerFullAccess => Some(SandboxMode::DangerFullAccess),
+        SandboxModeRequirement::ExternalSandbox => None,
+    };
+    (None, sandbox)
+}
+
+pub(super) async fn load(processor: &MessageProcessor, transfer: &Transfer) -> Result<()> {
+    let threads = &processor.thread_processor;
+    let id = transfer.id;
+    ensure!(
+        threads.thread_manager.get_thread(id).await.is_err(),
+        "Chat {id} already has a writer"
+    );
+    let settings = &transfer.settings;
+    let (permissions, sandbox) = resume_permissions(
+        settings.active_permission_profile.as_ref(),
+        &settings.permission_profile,
+    );
+    let result = async {
+        threads
+            .thread_resume(
+                ThreadResumeTarget::Update,
+                ThreadResumeParams {
+                    thread_id: id.to_string(),
+                    model: Some(settings.model.clone()),
+                    model_provider: Some(settings.model_provider_id.clone()),
+                    service_tier: Some(settings.service_tier.clone()),
+                    cwd: Some(settings.cwd.to_string_lossy().into_owned()),
+                    runtime_workspace_roots: settings
+                        .runtime_workspace_roots
+                        .clone()
+                        .map(|roots| roots.into_iter().map(Into::into).collect()),
+                    approval_policy: Some(settings.approval_policy.into()),
+                    approvals_reviewer: Some(
+                        settings
+                            .requested_approvals_reviewer
+                            .unwrap_or(settings.approvals_reviewer)
+                            .into(),
+                    ),
+                    permissions,
+                    sandbox,
+                    exclude_turns: true,
+                    ..Default::default()
+                },
+                None,
+                None,
+                ClientMcpExtensions::new(transfer.extensions.clone()),
+            )
+            .await
+            .map_err(|error| anyhow::anyhow!("Cannot load chat {id}: {}", error.message))?;
+        let thread = threads.thread_manager.get_thread(id).await?;
+        validate(&thread, transfer).await
+    }
+    .await;
+    if result.is_err() {
+        discard(processor, id).await?;
+    }
+    result
+}
+
+async fn validate(thread: &CodexThread, transfer: &Transfer) -> Result<()> {
+    ensure!(
+        local_environment(thread).await.as_ref() == Some(&transfer.environment),
+        "The workspace changed during the update"
+    );
+    let settings = thread.thread_settings_snapshot().await;
+    ensure!(
+        settings.permission_profile == transfer.settings.permission_profile
+            && settings.approval_policy == transfer.settings.approval_policy
+            && settings.approvals_reviewer == transfer.settings.approvals_reviewer
+            && settings.model_provider_id == transfer.settings.model_provider_id
+            && settings.model == transfer.settings.model,
+        "The model or permissions changed during the update"
+    );
+    Ok(())
+}
+
+pub(super) async fn resume(processor: &MessageProcessor, transfer: &Transfer) -> Result<()> {
+    let Some(turn_id) = &transfer.turn_id else {
+        return Ok(());
+    };
+    let thread = processor
+        .thread_processor
+        .thread_manager
+        .get_thread(transfer.id)
+        .await?;
+    validate(&thread, transfer).await?;
+    let path = thread
+        .rollout_path()
+        .context("The chat does not have a saved history")?;
+    let (history, _, errors) = codex_rollout::RolloutRecorder::load_rollout_items(&path).await?;
+    ensure!(
+        errors == 0 && unfinished(&history, turn_id),
+        "Cannot verify unfinished turn {turn_id}"
+    );
+    let settings = &transfer.settings;
+    let started = thread
+        .recover_turn_if_idle(RecoverTurnRequest {
+            turn_id: turn_id.clone(),
+            thread_settings: ThreadSettingsOverrides {
+                collaboration_mode: Some(settings.collaboration_mode.clone()),
+                disabled_plugin_ids: Some(settings.disabled_plugin_ids.clone()),
+                service_tier: Some(settings.service_tier.clone()),
+                summary: settings.reasoning_summary,
+                personality: settings.personality,
+                ..Default::default()
+            },
+            trace: None,
+            prompt_cache_ttl: transfer.cache_ttl.map(|ttl| match ttl {
+                CacheTtl::ThirtyMinutes => PromptCacheTtl::ThirtyMinutes,
+                CacheTtl::TwelveHours => PromptCacheTtl::TwelveHours,
+            }),
+            cyber_access_program: transfer.program,
+        })
+        .await?;
+    ensure!(
+        matches!(started, StartIfIdleSubmission::Started { turn_id: ref actual, .. } if actual == turn_id),
+        "Core did not accept recovery of turn {turn_id}"
+    );
+    Ok(())
+}
+
+fn unfinished(history: &[RolloutItem], turn_id: &str) -> bool {
+    for item in history.iter().rev() {
+        match item.event_msg() {
+            Some(EventMsg::TurnStarted(event)) => return event.turn_id == turn_id,
+            Some(EventMsg::TurnComplete(event)) if event.turn_id == turn_id => return false,
+            Some(EventMsg::TurnAborted(event))
+                if event.turn_id.as_deref().is_none_or(|id| id == turn_id) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_protocol::protocol::TurnAbortReason;
+    use codex_protocol::protocol::TurnAbortedEvent;
+    use codex_protocol::protocol::TurnStartedEvent;
+
+    #[test]
+    fn ag_handoff_restores_workspace_write_and_named_permissions() {
+        let workspace = PermissionProfile::workspace_write();
+        assert_eq!(
+            resume_permissions(None, &workspace),
+            (None, Some(SandboxMode::WorkspaceWrite))
+        );
+        let profile = ActivePermissionProfile::new("project");
+        assert_eq!(
+            resume_permissions(Some(&profile), &workspace),
+            (Some("project".to_owned()), None)
+        );
+    }
+
+    #[test]
+    fn ag_update_recovers_only_the_latest_unfinished_turn() {
+        let started = |id: &str| {
+            RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                turn_id: id.into(),
+                turn_attribution: None,
+                client_turn_id: None,
+                root_turn_id: None,
+                trace_id: None,
+                started_at: None,
+                model_context_window: None,
+                collaboration_mode_kind: Default::default(),
+            }))
+        };
+        let mut history = vec![started("original")];
+        assert!(unfinished(&history, "original"));
+        history.push(started("next"));
+        assert!(!unfinished(&history, "original"));
+        history.push(RolloutItem::EventMsg(EventMsg::TurnAborted(
+            TurnAbortedEvent {
+                turn_id: Some("next".into()),
+                root_turn_id: None,
+                client_turn_id: None,
+                reason: TurnAbortReason::Interrupted,
+                error: None,
+                started_at: None,
+                completed_at: None,
+                duration_ms: None,
+            },
+        )));
+        assert!(!unfinished(&history, "next"));
+    }
+}

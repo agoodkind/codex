@@ -19,6 +19,7 @@ pub(super) async fn try_submit_user_turn(
         turn_trigger,
         items,
         cloud_submission,
+        handoff,
         client_user_message_id,
         ..
     } = op
@@ -76,7 +77,9 @@ pub(super) async fn try_submit_user_turn(
     // copies registered for cleanup when we know the turn was not admitted.
     if !matches!(
         &result,
-        Err(UserMessageSubmissionFailure::Preflight(_) | UserMessageSubmissionFailure::Rejected(_))
+        Err(UserMessageSubmissionFailure::Preflight(_)
+            | UserMessageSubmissionFailure::Rejected(_)
+            | UserMessageSubmissionFailure::ServerUpdating)
             | Ok((UserMessageAdmission::Queued(_), _))
     ) {
         for item in items {
@@ -98,7 +101,8 @@ pub(super) async fn try_submit_user_turn(
         }
     }
 
-    let ordinary = intent != CloudSubmissionIntent::UseKnownTurn;
+    // [ag] Handle receipts for answers bound to the retiring turn too.
+    let ordinary = intent != CloudSubmissionIntent::UseKnownTurn || handoff.is_some();
     if let Err(UserMessageSubmissionFailure::Unhandled(error)) = result {
         return Err(error);
     }
@@ -153,19 +157,22 @@ pub(super) async fn try_submit_user_turn(
             app.chat_widget
                 .restore_rejected_user_message(client_user_message_id, message);
         }
-        Err(UserMessageSubmissionFailure::Rejected(error)) => {
-            // [ag] The server refused the prompt before the client received the update notice.
-            if let Some(TypedRequestError::Server { source, .. }) =
-                error.downcast_ref::<TypedRequestError>()
-                && source
-                    .data
-                    .as_ref()
-                    .is_some_and(|data| data["reason"] == "serverUpdating")
-            {
-                app.chat_widget
-                    .restore_rejected_draft(client_user_message_id);
-                return Ok(true);
+        // [ag] A refusal can arrive before the update notice. Keep the draft out of autosend.
+        Err(UserMessageSubmissionFailure::ServerUpdating) => {
+            app.chat_widget
+                .restore_rejected_draft(client_user_message_id);
+            let owner = app_server.backend_id();
+            if let Some(mut assignment) = app.app_event_tx.thread_server(owner.thread(thread_id)) {
+                // A reply from the previous server cannot reopen a completed handoff.
+                if handoff.is_none() || assignment.retiring {
+                    assignment.updating = true;
+                    app.update_thread_server(owner, &assignment);
+                }
+            } else if handoff.is_none() {
+                app.set_daemon_updating(owner, true);
             }
+        }
+        Err(UserMessageSubmissionFailure::Rejected(error)) => {
             if app
                 .chat_widget
                 .is_pending_startup_prompt(client_user_message_id)

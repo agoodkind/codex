@@ -3,6 +3,7 @@
 //! This wraps the raw channel so call sites can submit typed `AppCommand`s
 //! without duplicating event construction or session logging behavior.
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -25,8 +26,10 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app_event::AppEvent;
 use crate::backend_id::BackendId;
+use crate::backend_id::ThreadKey;
 use crate::backend_id::ThreadViewId;
 use crate::session_log;
+use codex_app_server_protocol::ThreadServerChangedNotification;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ViewRouting {
@@ -37,6 +40,29 @@ enum ViewRouting {
     View,
 }
 
+// [ag] A retained header shares the conversation's status without retaining its event channel.
+#[derive(Debug)]
+pub(crate) struct HeaderUpdateStatus {
+    thread: ThreadKey,
+    servers: Arc<Mutex<HashSet<BackendId>>>,
+    threads: Arc<Mutex<HashMap<ThreadKey, ThreadServerChangedNotification>>>,
+}
+
+impl HeaderUpdateStatus {
+    pub(crate) fn in_progress(&self) -> bool {
+        self.servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&self.thread.backend_id)
+            || self
+                .threads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&self.thread)
+                .is_some_and(|server| server.updating || server.retiring)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct AppEventSender {
     channel: Arc<Mutex<UnboundedSender<AppEvent>>>,
@@ -44,6 +70,8 @@ pub(crate) struct AppEventSender {
     pub(crate) voice_only: Arc<AtomicBool>,
     // [ag] Parked and newly opened views share the update state of their server.
     updating_servers: Arc<Mutex<HashSet<BackendId>>>,
+    // [ag] All views of the same conversation share its server assignment.
+    thread_servers: Arc<Mutex<HashMap<ThreadKey, ThreadServerChangedNotification>>>,
     pub(crate) backend_id: Option<crate::backend_id::BackendId>,
     generation: Option<uuid::Uuid>,
     view_routing: ViewRouting,
@@ -77,10 +105,19 @@ impl AppEventSender {
             voice_only: Arc::default(),
             pasted_images: Arc::default(),
             updating_servers: Arc::default(),
+            thread_servers: Arc::default(),
             backend_id: None,
             generation: None,
             view_routing: ViewRouting::Direct,
             view: ThreadViewId::default(),
+        }
+    }
+
+    pub(crate) fn header_update_status(&self, thread: ThreadKey) -> HeaderUpdateStatus {
+        HeaderUpdateStatus {
+            thread,
+            servers: Arc::clone(&self.updating_servers),
+            threads: Arc::clone(&self.thread_servers),
         }
     }
 
@@ -94,6 +131,32 @@ impl AppEventSender {
         } else {
             servers.remove(&owner)
         }
+    }
+
+    pub(crate) fn set_thread_server(
+        &self,
+        key: ThreadKey,
+        server: ThreadServerChangedNotification,
+    ) {
+        self.thread_servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, server);
+    }
+
+    pub(crate) fn clear_thread_servers(&self, owner: BackendId) {
+        self.thread_servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|key, _| key.backend_id != owner);
+    }
+
+    pub(crate) fn thread_server(&self, key: ThreadKey) -> Option<ThreadServerChangedNotification> {
+        self.thread_servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
     }
 
     pub(crate) fn any_daemon_updating(&self) -> bool {
@@ -196,6 +259,7 @@ impl AppEventSender {
             voice_only: Arc::default(),
             pasted_images: self.pasted_images.clone(),
             updating_servers: Arc::clone(&self.updating_servers),
+            thread_servers: Arc::clone(&self.thread_servers),
             backend_id: None,
             generation: None,
             view_routing: self.view_routing,

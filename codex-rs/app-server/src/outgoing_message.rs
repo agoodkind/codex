@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicI64;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
@@ -19,6 +20,7 @@ use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ServerRequestPayload;
 use codex_app_server_protocol::ServerRequestResolvedNotification;
 use codex_app_server_protocol::ServerResponse;
+use codex_app_server_protocol::ThreadServerChangedNotification;
 use codex_diagnostics::Gauge;
 use codex_diagnostics::GaugeGuard;
 use codex_otel::span_w3c_trace_context;
@@ -152,6 +154,8 @@ pub(crate) enum NotificationTarget {
 
 /// Sends messages to the client and manages request callbacks.
 pub(crate) struct OutgoingMessageSender {
+    // [ag] Only managed daemons announce which version owns a conversation.
+    retiring: OnceLock<AtomicBool>,
     verification_auth: OnceLock<Arc<codex_login::AuthManager>>,
     verification_connections: Mutex<HashSet<ConnectionId>>,
     human_approval_connections: Mutex<HashSet<ConnectionId>>,
@@ -347,6 +351,7 @@ impl OutgoingMessageSender {
         pending_replies.close();
         Self {
             pending_replies,
+            retiring: OnceLock::new(),
             verification_auth: OnceLock::new(),
             verification_connections: Mutex::new(HashSet::new()),
             human_approval_connections: Mutex::new(HashSet::new()),
@@ -358,6 +363,13 @@ impl OutgoingMessageSender {
             request_contexts: Mutex::new(HashMap::new()),
             analytics_events_client,
         }
+    }
+
+    // [ag] The managed daemon enables these notices before accepting clients.
+    pub(crate) fn set_retiring(&self, retiring: bool) {
+        self.retiring
+            .get_or_init(|| AtomicBool::new(retiring))
+            .store(retiring, Ordering::Release);
     }
 
     pub(crate) fn with_process_reply_sender(
@@ -1000,19 +1012,46 @@ impl OutgoingMessageSender {
                 );
             }
         }
+        // [ag] Associate the notice with the returned thread, including a new fork's ID.
+        let assignment = self.retiring.get().and_then(|retiring| {
+            let thread = match &response {
+                ClientResponsePayload::ThreadStart(response) => &response.thread,
+                ClientResponsePayload::ThreadResume(response)
+                    if !is_bridge_resume(&request_id.request_id) =>
+                {
+                    &response.thread
+                }
+                ClientResponsePayload::ThreadFork(response) => &response.thread,
+                _ => return None,
+            };
+            Some((thread.id.clone(), retiring))
+        });
         let response = Box::new(response);
         let request_context = self.take_request_context(&request_id).await;
         let outgoing_message = OutgoingMessage::Response(OutgoingResponse {
             id: request_id.request_id,
             result: response,
         });
-        self.send_outgoing_message_to_connection(
-            request_context,
-            connection_id,
-            outgoing_message,
-            "response",
-        )
-        .await;
+        let sent = self
+            .send_outgoing_message_to_connection(
+                request_context,
+                connection_id,
+                outgoing_message,
+                "response",
+            )
+            .await;
+        if sent && let Some((thread_id, retiring)) = assignment {
+            self.send_server_notification_to_connections(
+                &[connection_id],
+                ServerNotification::ThreadServerChanged(ThreadServerChangedNotification {
+                    thread_id,
+                    version: crate::handoff::version(),
+                    retiring: retiring.load(Ordering::Acquire),
+                    updating: false,
+                }),
+            )
+            .await;
+        }
     }
 
     pub(crate) async fn send_server_notification(&self, notification: ServerNotification) {
@@ -1065,6 +1104,15 @@ impl OutgoingMessageSender {
         connection_ids: &[ConnectionId],
         notification: ServerNotification,
     ) {
+        // [ag] Releasing the old server's copy does not close the conversation.
+        if matches!(notification, ServerNotification::ThreadClosed(_))
+            && self
+                .retiring
+                .get()
+                .is_some_and(|retiring| retiring.load(Ordering::Acquire))
+        {
+            return;
+        }
         tracing::trace!(
             targeted_connections = connection_ids.len(),
             "app-server event: {notification}"
@@ -1171,7 +1219,7 @@ impl OutgoingMessageSender {
         connection_id: ConnectionId,
         message: OutgoingMessage,
         message_kind: &'static str,
-    ) {
+    ) -> bool {
         // Process requests serialize by handle. A blocked resize reply would also block the next kill.
         let sender = if request_context
             .as_ref()
@@ -1198,10 +1246,29 @@ impl OutgoingMessageSender {
 
         if let Err(err) = send_result {
             warn!("failed to send {message_kind} to client: {err:?}");
-        } else if let Some(written_rx) = written_rx {
-            let _ = written_rx.await;
+            return false;
         }
+        if let Some(written_rx) = written_rx {
+            return written_rx.await.is_ok();
+        }
+        true
     }
+}
+
+// [ag] The bridge attaches listeners before the successor can continue the turn.
+// Only the router can announce completion of this internal resume.
+pub(crate) fn is_bridge_resume(request_id: &RequestId) -> bool {
+    let RequestId::String(id) = request_id else {
+        return false;
+    };
+    let Some(raw) = id.strip_prefix("resume:") else {
+        return false;
+    };
+    uuid::Uuid::parse_str(raw).is_ok_and(|id| {
+        id.get_version_num() == 7
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.to_string() == raw
+    })
 }
 
 fn now_unix_timestamp_ms() -> u64 {
@@ -1562,6 +1629,107 @@ mod tests {
             CommandExecutionApprovalDecision::AcceptForSession
         );
     }
+    // [ag] A connection receives its own assignment after each successful attachment.
+    #[tokio::test]
+    async fn ag_managed_server_announces_thread_owner_and_suppresses_retirement_close() {
+        let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(4);
+        let outgoing =
+            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let response = json!({
+            "thread": {
+                "id": "new-thread", "sessionId": "original", "preview": "", "ephemeral": false,
+                "modelProvider": "openai", "createdAt": 1, "updatedAt": 1,
+                "status": { "type": "idle" }, "cwd": "/tmp", "cliVersion": "0.0.0",
+                "source": "exec", "turns": []
+            },
+            "model": "gpt-5", "modelProvider": "openai", "cwd": "/tmp",
+            "approvalPolicy": "on-request", "approvalsReviewer": "user",
+            "sandbox": { "type": "workspaceWrite", "writableRoots": ["/tmp"] }
+        });
+        outgoing.set_retiring(false);
+        outgoing
+            .send_response_as(
+                ConnectionRequestId {
+                    connection_id: ConnectionId(42),
+                    request_id: RequestId::String(format!("resume:{}", uuid::Uuid::now_v7())),
+                },
+                ClientResponsePayload::ThreadResume(
+                    serde_json::from_value(response.clone()).unwrap(),
+                ),
+            )
+            .await;
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            OutgoingEnvelope::ToConnection {
+                message: OutgoingMessage::Response(_),
+                ..
+            }
+        ));
+        assert!(rx.is_empty());
+
+        for (retiring, payload) in [
+            (
+                false,
+                ClientResponsePayload::ThreadStart(
+                    serde_json::from_value(response.clone()).unwrap(),
+                ),
+            ),
+            (
+                true,
+                ClientResponsePayload::ThreadResume(
+                    serde_json::from_value(response.clone()).unwrap(),
+                ),
+            ),
+            (
+                false,
+                ClientResponsePayload::ThreadFork(serde_json::from_value(response).unwrap()),
+            ),
+        ] {
+            outgoing.set_retiring(retiring);
+            let recipient = ConnectionId(42);
+            outgoing
+                .send_response_as(
+                    ConnectionRequestId {
+                        connection_id: recipient,
+                        request_id: RequestId::String("resume:client".into()),
+                    },
+                    payload,
+                )
+                .await;
+            assert!(matches!(
+                rx.try_recv().unwrap(),
+                OutgoingEnvelope::ToConnection {
+                    message: OutgoingMessage::Response(_),
+                    ..
+                }
+            ));
+            let OutgoingEnvelope::ToConnection {
+                connection_id,
+                message: OutgoingMessage::AppServerNotification(envelope),
+                ..
+            } = rx.try_recv().unwrap()
+            else {
+                panic!("expected the thread owner after the response");
+            };
+            assert_eq!(connection_id, recipient);
+            let ServerNotification::ThreadServerChanged(status) = envelope.notification else {
+                panic!("expected thread/server/changed");
+            };
+            assert_eq!(status.thread_id, "new-thread");
+            assert_eq!(status.version, crate::handoff::version());
+            assert_eq!(status.retiring, retiring);
+            assert!(!status.updating);
+            outgoing
+                .send_server_notification(ServerNotification::ThreadClosed(
+                    codex_app_server_protocol::ThreadClosedNotification {
+                        thread_id: status.thread_id,
+                    },
+                ))
+                .await;
+            assert_eq!(rx.try_recv().is_ok(), !retiring);
+        }
+    }
+
     #[tokio::test]
     async fn send_response_routes_to_target_connection() {
         let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(4);

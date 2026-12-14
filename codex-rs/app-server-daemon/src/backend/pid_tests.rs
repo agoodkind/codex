@@ -710,7 +710,7 @@ fn update_loop_uses_hidden_app_server_subcommand() {
     };
 
     assert_eq!(
-        backend.command_args(),
+        backend.command_args(None),
         vec!["app-server", "daemon", "pid-update-loop"]
     );
 }
@@ -724,12 +724,32 @@ fn app_server_remote_control_uses_runtime_flag() {
     );
 
     assert_eq!(
-        backend.command_args(),
+        backend.command_args(None),
         vec![
             "app-server",
             "--remote-control",
             "--listen",
             "unix://",
+            "--analytics-default-enabled"
+        ]
+    );
+}
+
+// [ag] The public socket continues serving clients until the old daemon exits.
+#[test]
+fn ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings() {
+    let backend = PidBackend::new(
+        "codex".into(),
+        "daemon-successor.pid".into(),
+        /*remote_control_enabled*/ true,
+    );
+    assert_eq!(
+        backend.command_args(Some("/tmp/codex/successor.sock")),
+        vec![
+            "app-server",
+            "--remote-control",
+            "--listen",
+            "unix:///tmp/codex/successor.sock",
             "--analytics-default-enabled"
         ]
     );
@@ -744,7 +764,7 @@ fn app_server_disabled_remote_control_uses_compatible_args_and_runtime_env() {
     );
 
     assert_eq!(
-        backend.command_args(),
+        backend.command_args(None),
         vec![
             "app-server",
             "--listen",
