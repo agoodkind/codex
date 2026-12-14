@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CARGO_BUILD_JOBS: "2"
+  CARGO_BUILD_JOBS: "3"
   CARGO_INCREMENTAL: "0"
   CODEX_FORK_REVISION: "1"
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
