@@ -9,7 +9,7 @@ runs:
         version: v0.21.0
     - uses: actions/cache@v6
       if: github.ref == 'refs/heads/main'
-      with: &downloads
+      with:
         path: |
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
@@ -18,10 +18,16 @@ runs:
         restore-keys: cargo-home-
     - uses: actions/cache/restore@v6
       if: github.ref != 'refs/heads/main'
-      with: *downloads
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
+        restore-keys: cargo-home-
     - uses: actions/cache@v6
       if: github.ref == 'refs/heads/main'
-      with: &compiler
+      with:
         path: ~/.cache/sccache
         key: sccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
         restore-keys: |
@@ -29,4 +35,9 @@ runs:
           sccache-${{ runner.arch }}-${{ github.job }}-
     - uses: actions/cache/restore@v6
       if: github.ref != 'refs/heads/main'
-      with: *compiler
+      with:
+        path: ~/.cache/sccache
+        key: sccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
+        restore-keys: |
+          sccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+          sccache-${{ runner.arch }}-${{ github.job }}-
