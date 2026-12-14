@@ -56,6 +56,8 @@ On Macs with Apple silicon, the CLI checks for new fork releases at startup, ver
 
 After the switch, the background server checks for fork releases separately. Once the updater verifies a new release, the server pauses new turns and connected fork clients show **Update in progress, please wait.** in place of the composer. Running turns continue to display output and accept answers and approvals.
 
+If the local server refuses to resume a conversation while it finishes active turns, `codex resume` opens the saved history with the same notice. Codex retries automatically and restores the composer when the server accepts the conversation. A prompt supplied on the command line remains an unsent draft.
+
 When active turns and pending requests finish, the updater restarts the server. Clients reconnect automatically and restore drafts and attachments. Queued prompts resume on the new server. If the updater cancels before restart, the current server resumes accepting turns. If the replacement fails to start or respond, the updater restores the previous release and reports the error.
 
 Both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
@@ -102,6 +104,7 @@ Fork Rust tests:
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice` |
 | [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events` |
+| [Resume during an update](../codex-rs/tui/src/app/tests/disconnect_tests.rs) | `ag_resume_during_update_replays_history_and_restores_the_draft`, `ag_only_resume_update_refusals_extend_reconnect` |
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
 | [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |

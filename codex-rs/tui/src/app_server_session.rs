@@ -430,6 +430,8 @@ pub(crate) struct AppServerSession {
     thread_params_mode: ThreadParamsMode,
     /// Explicit CLI provider selection, distinct from resolved configuration defaults.
     pub(crate) model_provider_override: Option<String>,
+    // [ag] The daemon may exit before the locked view finishes reading history.
+    update_preview: Option<Box<Thread>>,
     history_support: ThreadHistorySupport,
     pub(crate) thread_settings_update_supported: bool,
     cloud_turn_settings: user_message_submission::PendingCloudTurnSettings,
@@ -586,6 +588,17 @@ pub(crate) fn is_active_writer_error(err: &color_eyre::eyre::Report) -> bool {
         .any(|cause| cause.to_string().contains("already has an active writer"))
 }
 
+// [ag] Only an explicit refusal of thread/resume can defer the initial attachment.
+pub(crate) fn resume_blocked_by_update(error: &TypedRequestError) -> bool {
+    matches!(
+        error,
+        TypedRequestError::Server { method, source }
+            if method == "thread/resume" && source.code == JSONRPC_INVALID_REQUEST
+                && (is_server_shutting_down_error(source)
+                    || source.data.as_ref().is_some_and(|data| data["reason"] == "serverUpdating"))
+    )
+}
+
 /// Recognizes a draining server's refusal, using the legacy message only when data is absent.
 pub(crate) fn is_server_shutting_down_error(error: &JSONRPCErrorError) -> bool {
     error.code == JSONRPC_INVALID_REQUEST
@@ -727,6 +740,7 @@ impl AppServerSession {
             remote_cwd_override: None,
             thread_params_mode,
             model_provider_override: None,
+            update_preview: None,
             history_support: ThreadHistorySupport::Paginated,
             thread_settings_update_supported: true,
             cloud_turn_settings: Default::default(),

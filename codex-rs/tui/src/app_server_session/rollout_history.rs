@@ -48,7 +48,15 @@ impl AppServerSession {
         local_settings: &crate::local_settings::LocalSettings,
         thread_id: ThreadId,
     ) -> Result<(AppServerStartedThread, Option<&'static str>)> {
-        let mut thread = if let AppServerRequestHandle::Cloud(handle) = &self.request_handle
+        // [ag] Reuse the metadata that the local daemon returned before refusing resume.
+        let preview = self
+            .update_preview
+            .take()
+            .filter(|thread| thread.id == thread_id.to_string());
+        let updating = preview.is_some();
+        let mut thread = if let Some(preview) = preview {
+            *preview
+        } else if let AppServerRequestHandle::Cloud(handle) = &self.request_handle
             && let Some(result) = handle
                 .read_native_thread_for_viewing(&thread_id.to_string())
                 .await
@@ -61,7 +69,7 @@ impl AppServerSession {
             self.thread_read(thread_id, /*include_turns*/ false).await?
         };
         let mut history_notice = None;
-        if let Err(error) = self
+        let history = self
             .hydrate_initial_thread_history(
                 &mut thread,
                 /*turn_cursor*/ None,
@@ -70,7 +78,14 @@ impl AppServerSession {
                 Some(local_settings),
                 HistoryHydrationScope::Initial,
             )
-            .await
+            .await;
+        // [ag] If the socket closes mid-read, reconnect will reload the transcript.
+        if let Err(error) = history
+            && !(updating
+                && matches!(
+                    error.downcast_ref::<TypedRequestError>(),
+                    Some(TypedRequestError::Transport { .. })
+                ))
         {
             if thread.history_mode == ThreadHistoryMode::Legacy
                 || self.thread_params_mode() == ThreadParamsMode::Cloud
@@ -315,6 +330,7 @@ impl AppServerSession {
             None
         };
         // Capture the receipt before the resume-time history boundary. Later results are delivered live.
+        self.update_preview = None;
         self.unread_revisions.remove(&thread_id);
         let metadata = Box::pin(self.thread_read(thread_id, /*include_turns*/ false))
             .await
@@ -370,6 +386,7 @@ impl AppServerSession {
             && (!self.uses_embedded_app_server()
                 || (rollout_maintenance_guard.is_some()
                     && metadata
+                        .as_ref()
                         .is_some_and(|thread| thread.history_mode == ThreadHistoryMode::Legacy)));
         params.exclude_turns = paginated && !known_legacy;
         if params.exclude_turns {
@@ -401,6 +418,12 @@ impl AppServerSession {
                     })?
             }
             Err(err) => {
+                if self.thread_params_mode() == ThreadParamsMode::Embedded
+                    && !self.uses_embedded_app_server()
+                    && super::resume_blocked_by_update(&err)
+                {
+                    self.update_preview = metadata.map(Box::new);
+                }
                 return Err(bootstrap_request_error(
                     "thread/resume failed during TUI bootstrap",
                     err,

@@ -354,7 +354,8 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             previous_thread,
             /*remote_cwd*/ None,
             session.thread_tool_transport(),
-            app.reconnect.presentation,
+            // [ag] The app retains the resume options until the new connection succeeds.
+            app.reconnect.presentation.clone(),
         )
         .await?;
         let old_event_tx = app.app_event_tx.channel();
