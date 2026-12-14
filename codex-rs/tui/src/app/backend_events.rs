@@ -16,7 +16,21 @@ use codex_protocol::ThreadId;
 use std::collections::HashMap;
 
 impl App {
+    // [ag] Apply the notice to every view on this server, including views opened during the update.
+    pub(super) fn set_daemon_updating(&mut self, owner: BackendId, updating: bool) {
+        if !self.app_event_tx.set_daemon_updating(owner, updating) {
+            return;
+        }
+        if !updating && !self.reconnect.offline && self.app_server_backend_id == Some(owner) {
+            self.chat_widget.maybe_send_next_queued_input();
+        }
+        self.chat_widget.request_redraw();
+    }
+
     pub(super) fn disconnect_backend(&mut self, owner: BackendId) {
+        if self.app_server_backend_id != Some(owner) {
+            self.app_event_tx.set_daemon_updating(owner, false);
+        }
         self.backend_registry.disconnect(owner);
         self.invalidate_side_subscriptions(owner);
         let selected = self.thread_views.current_key();
@@ -83,6 +97,12 @@ impl App {
             && let AppServerEvent::ServerNotification(notification) = &event.event
         {
             let notification = notification.as_ref();
+            if displayed_owner != event.backend_id
+                && let ServerNotification::DaemonUpdateStatusChanged(status) = notification
+            {
+                self.set_daemon_updating(event.backend_id, status.updating);
+                return;
+            }
             // [ag] Handle suggestion events from other backends.
             if displayed_owner != event.backend_id
                 && self.route_prompt_notification(event.backend_id, notification)

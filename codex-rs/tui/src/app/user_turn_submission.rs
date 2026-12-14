@@ -154,6 +154,18 @@ pub(super) async fn try_submit_user_turn(
                 .restore_rejected_user_message(client_user_message_id, message);
         }
         Err(UserMessageSubmissionFailure::Rejected(error)) => {
+            // [ag] The server refused the prompt before the client received the update notice.
+            if let Some(TypedRequestError::Server { source, .. }) =
+                error.downcast_ref::<TypedRequestError>()
+                && source
+                    .data
+                    .as_ref()
+                    .is_some_and(|data| data["reason"] == "serverUpdating")
+            {
+                app.chat_widget
+                    .restore_rejected_draft(client_user_message_id);
+                return Ok(true);
+            }
             if app
                 .chat_widget
                 .is_pending_startup_prompt(client_user_message_id)

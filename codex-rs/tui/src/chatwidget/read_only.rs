@@ -8,6 +8,8 @@ use codex_app_server_protocol::ModelProviderError;
 pub(super) enum BlockedThreadView<'a> {
     ProviderError(&'a ModelProviderError),
     ReadOnly(ReadOnlyThread),
+    // [ag] Show the update card without freezing the transcript.
+    Updating,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +37,24 @@ impl ReadOnlyThread {
 }
 
 impl ChatWidget {
+    pub(crate) const DAEMON_UPDATE_NOTICE: &'static str = "Update in progress, please wait.";
+
+    pub(crate) fn daemon_updating(&self) -> bool {
+        self.view_id()
+            .backend_id
+            .is_some_and(|owner| self.app_event_tx.daemon_updating(owner))
+    }
+
+    pub(crate) fn update_blocks_composer(&self) -> bool {
+        self.daemon_updating()
+            && !self.bottom_pane.has_active_view()
+            && !self
+                .bottom_pane
+                .questions
+                .as_ref()
+                .is_some_and(|q| q.expanded)
+    }
+
     pub(super) fn blocked_thread_view(&self) -> Option<BlockedThreadView<'_>> {
         self.provider_error
             .as_ref()

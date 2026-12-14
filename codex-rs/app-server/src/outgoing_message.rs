@@ -33,6 +33,8 @@ use tokio::sync::SemaphorePermit;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 use tracing::Instrument;
 use tracing::Span;
 use tracing::warn;
@@ -158,6 +160,8 @@ pub(crate) struct OutgoingMessageSender {
     sender: mpsc::Sender<OutgoingEnvelope>,
     process_reply_sender: mpsc::Sender<OutgoingEnvelope>,
     request_id_to_callback: Mutex<HashMap<RequestId, PendingCallbackEntry>>,
+    // [ag] Wake the updater when the last client request completes or cancels.
+    pending_replies: TaskTracker,
     /// Incoming requests that are still waiting on a final response or error.
     /// We keep them here because this is where responses, errors, and
     /// disconnect cleanup all get handled.
@@ -215,6 +219,7 @@ pub(crate) struct ThreadScopedOutgoingMessageSender {
 }
 
 struct PendingCallbackEntry {
+    _pending_reply: TaskTrackerToken,
     human_approval_recipients: HashSet<ConnectionId>,
     verification_owner: Option<ConnectionId>,
     verification_auth_revision: Option<u64>,
@@ -337,7 +342,11 @@ impl OutgoingMessageSender {
         sender: mpsc::Sender<OutgoingEnvelope>,
         analytics_events_client: AnalyticsEventsClient,
     ) -> Self {
+        // A closed tracker wakes waiters whenever its last token drops.
+        let pending_replies = TaskTracker::new();
+        pending_replies.close();
         Self {
+            pending_replies,
             verification_auth: OnceLock::new(),
             verification_connections: Mutex::new(HashSet::new()),
             human_approval_connections: Mutex::new(HashSet::new()),
@@ -569,6 +578,7 @@ impl OutgoingMessageSender {
             request_id_to_callback.insert(
                 id,
                 PendingCallbackEntry {
+                    _pending_reply: self.pending_replies.token(),
                     human_approval_recipients: if requires_human_approval(&request) {
                         connection_ids.unwrap_or_default().iter().copied().collect()
                     } else {
@@ -840,6 +850,10 @@ impl OutgoingMessageSender {
     // [ag] Delay daemon updates while the server waits for client replies.
     pub(crate) async fn has_pending_requests(&self) -> bool {
         !self.request_id_to_callback.lock().await.is_empty()
+    }
+
+    pub(crate) async fn wait_for_replies(&self) {
+        self.pending_replies.wait().await;
     }
 
     pub(crate) async fn pending_requests_for_thread(

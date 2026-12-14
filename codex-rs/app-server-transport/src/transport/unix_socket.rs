@@ -42,7 +42,7 @@ pub enum DaemonShutdownAccess {
     Disabled,
     // [ag] Managed Unix servers can accept exports without enabling shutdown.
     EnvironmentOnly,
-    // [ag] Allow the updater to stop only an idle daemon.
+    // [ag] Allow the updater to stop the daemon only after active turns finish.
     IdleOnly,
     Managed,
 }
@@ -271,7 +271,7 @@ async fn run_control_socket_acceptor(
     info!("control socket acceptor shutting down");
 }
 
-// [ag] Require an idle server and updater confirmation for idle restarts.
+// [ag] Require the updater to confirm the server PID before a scheduled restart.
 async fn run_daemon_shutdown<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     mut websocket: tokio_tungstenite::WebSocketStream<S>,
     transport_event_tx: mpsc::Sender<TransportEvent>,
@@ -281,6 +281,34 @@ async fn run_daemon_shutdown<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + U
     let Some(Ok(Message::Text(request))) = websocket.next().await else {
         return;
     };
+    if matches!(access, DaemonShutdownAccess::IdleOnly)
+        && request.as_str() == format!("update:{pid}")
+    {
+        let (ready, drained) = tokio::sync::oneshot::channel();
+        let (confirm, acknowledged) = tokio::sync::oneshot::channel();
+        let event = TransportEvent::DaemonUpdate {
+            ready,
+            acknowledged,
+        };
+        if transport_event_tx.send(event).await.is_err() {
+            return;
+        }
+        // A disconnect cancels the pause even if a turn still needs a reply.
+        tokio::select! {
+            _ = websocket.next() => return,
+            result = drained => if result.is_err() { return },
+        }
+        if websocket.send(Message::Text(pid.into())).await.is_ok()
+            && matches!(tokio::time::timeout(Duration::from_secs(10), websocket.next()).await, Ok(Some(Ok(Message::Text(value)))) if value == "restart")
+            && confirm.send(()).is_ok()
+        {
+            if let Err(error) = websocket.send(Message::Text("restarting".into())).await {
+                warn!(%error, "Cannot confirm the daemon restart to the updater");
+            }
+        }
+        return;
+    }
+    // Older fork updaters only request a restart when the server is already idle.
     if matches!(access, DaemonShutdownAccess::IdleOnly) && request.as_str() == format!("idle:{pid}")
     {
         let (reply, accepted) = tokio::sync::oneshot::channel();

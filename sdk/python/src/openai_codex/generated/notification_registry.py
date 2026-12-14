@@ -17,6 +17,7 @@ from .v2_all import CommandExecOutputDeltaNotification
 from .v2_all import CommandExecutionOutputDeltaNotification
 from .v2_all import ConfigWarningNotification
 from .v2_all import ContextCompactedNotification
+from .v2_all import DaemonUpdateStatusChangedNotification
 from .v2_all import DeprecationNoticeNotification
 from .v2_all import EnvironmentConnectionNotification
 from .v2_all import ErrorNotification
@@ -105,6 +106,7 @@ KnownNotificationPayload: TypeAlias = (
     | CommandExecutionOutputDeltaNotification
     | ConfigWarningNotification
     | ContextCompactedNotification
+    | DaemonUpdateStatusChangedNotification
     | DeprecationNoticeNotification
     | EnvironmentConnectionNotification
     | ErrorNotification
@@ -192,6 +194,7 @@ NOTIFICATION_MODELS: dict[str, type[KnownNotificationPayload]] = {
     "autoApprovalReview/strictReviewRequired": StrictReviewRequiredNotification,
     "command/exec/outputDelta": CommandExecOutputDeltaNotification,
     "configWarning": ConfigWarningNotification,
+    "daemon/update/status/changed": DaemonUpdateStatusChangedNotification,
     "deprecationNotice": DeprecationNoticeNotification,
     "error": ErrorNotification,
     "externalAgentConfig/import/completed": ExternalAgentConfigImportCompletedNotification,

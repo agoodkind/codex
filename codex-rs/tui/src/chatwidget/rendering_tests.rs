@@ -228,6 +228,112 @@ async fn owned_live_history_keeps_all_sources_in_each_presentation() {
     }
 }
 
+// [ag] A daemon update pauses the composer without changing the thread's ownership.
+#[tokio::test]
+async fn ag_update_notice_preserves_draft_attachments_and_queued_prompts() {
+    let (mut widget, sender, _events, mut ops) = make_chatwidget_manual_with_sender().await;
+    let owner = BackendId::new();
+    widget.app_event_tx = sender.for_widget(Some(owner));
+    let thread_id = ThreadId::new();
+    widget.thread_id = Some(thread_id);
+    widget.handle_paste("draft to keep".into());
+    widget.attach_images(
+        [PathBuf::from("diagram.png")],
+        ClipboardPasteContext::Composer,
+    );
+    let draft = widget.composer_text_with_pending();
+    sender.set_daemon_updating(BackendId::new(), true);
+    assert!(contains_text(&render_frame(&widget, 80), "draft to keep"));
+    sender.set_daemon_updating(owner, true);
+    let frame = render_frame(&widget, 80);
+    assert!(contains_text(&frame, "Update in progress, please wait."));
+    for hidden in ["draft to keep", "retry", "fork"] {
+        assert!(!contains_text(&frame, hidden));
+    }
+    widget.handle_paste("other text".into());
+    widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(widget.queue_user_message("follow up".into()));
+    assert!(!widget.maybe_send_next_queued_input());
+    assert_eq!(widget.queued_user_message_texts(), ["follow up"]);
+    assert!(ops.try_recv().is_err());
+
+    widget.pause_for_disconnect();
+    widget.handle_restricted_key(
+        KeyCode::Enter.into(),
+        crate::bottom_pane::RestrictedInputMode::Disconnected,
+    );
+    let mut input = widget.capture_thread_input_state().unwrap();
+    input.reconnect_pending = true;
+    let (mut widget, _sender, _events, mut ops) = make_chatwidget_manual_with_sender().await;
+    widget.app_event_tx = sender.for_widget(Some(owner));
+    widget.thread_id = Some(thread_id);
+    widget.restore_reconnected_input(Some(input), &[]);
+    assert!(!widget.maybe_send_next_queued_input());
+    sender.set_daemon_updating(owner, false);
+    assert_eq!(widget.composer_text_with_pending(), draft);
+    assert_eq!(widget.bottom_pane.composer_local_images().len(), 1);
+    assert!(contains_text(&render_frame(&widget, 80), "draft to keep"));
+    assert!(widget.maybe_send_next_queued_input());
+    assert!(matches!(ops.try_recv(), Ok(AppCommand::UserTurn { .. })));
+    assert!(!widget.maybe_send_next_queued_input());
+}
+
+#[tokio::test]
+async fn ag_update_notice_allows_approval_for_running_turn() {
+    use codex_app_server_protocol::CommandExecutionApprovalDecision;
+    let (mut widget, sender, mut events, mut ops) = make_chatwidget_manual_with_sender().await;
+    let owner = BackendId::new();
+    sender.set_daemon_updating(owner, true);
+    widget.app_event_tx = sender.for_widget(Some(owner));
+    let thread_id = ThreadId::new();
+    widget.thread_id = Some(thread_id);
+    widget.on_task_started();
+    widget.push_approval_request(ApprovalRequest::Exec(ExecApprovalRequest {
+        kind: Default::default(),
+        thread_id,
+        thread_label: None,
+        id: "approval".into(),
+        environment_id: None,
+        command: vec!["pwd".into()],
+        reason: None,
+        available_decisions: vec![
+            CommandExecutionApprovalDecision::Accept,
+            CommandExecutionApprovalDecision::Cancel,
+        ],
+        network_approval_context: None,
+        additional_permissions: None,
+    }));
+    assert!(contains_text(&render_frame(&widget, 80), "pwd"));
+    widget.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::SubmitThreadOp {
+                op: AppCommand::ExecApproval {
+                    decision: CommandExecutionApprovalDecision::Accept,
+                    ..
+                },
+                ..
+            }
+        ))
+    );
+    assert!(contains_text(
+        &render_frame(&widget, 80),
+        "Update in progress, please wait."
+    ));
+
+    widget.apply_external_edit("unsent draft".into());
+    widget.chat_keymap.interrupt_turn = vec![crate::key_hint::plain(KeyCode::F(12))];
+    for key in [
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        KeyEvent::from(KeyCode::F(12)),
+    ] {
+        widget.handle_key_event(key);
+        assert!(matches!(ops.try_recv(), Ok(AppCommand::Interrupt)));
+        assert_eq!(widget.composer_text_with_pending(), "unsent draft");
+    }
+}
+
 #[tokio::test]
 async fn external_writer_view_shows_notice_instead_of_composer() {
     let (mut widget, _sender, _events, _operations) = make_chatwidget_manual_with_sender().await;

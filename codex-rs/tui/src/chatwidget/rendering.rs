@@ -117,6 +117,13 @@ impl BlockedThreadNotice<'_> {
                 lines
             }
             BlockedThreadView::ReadOnly(reason) => Self::read_only_card_lines(reason, width),
+            BlockedThreadView::Updating => word_wrap_lines(
+                &[Line::from(vec![
+                    "🔒  ".into(),
+                    ChatWidget::DAEMON_UPDATE_NOTICE.bold(),
+                ])],
+                usize::from(width),
+            ),
         }
     }
 
@@ -159,6 +166,7 @@ impl BlockedThreadNotice<'_> {
     fn footer_lines(&self, width: u16) -> Vec<Line<'static>> {
         let mut items = Vec::new();
         match self.view {
+            BlockedThreadView::Updating => return Vec::new(),
             BlockedThreadView::ProviderError(_) => {
                 if self.can_continue() {
                     items.push(("c".to_string(), "continue in new chat".to_string()));
@@ -178,31 +186,28 @@ impl BlockedThreadNotice<'_> {
             .widget
             .blocked_thread_command_center_key()
             .map(|key| key.display_label());
-        let command_center_key = match self.view {
-            BlockedThreadView::ReadOnly(_) => {
-                Some(left.map_or_else(|| escape.clone(), |left| format!("{left}/{escape}")))
-            }
-            BlockedThreadView::ProviderError(_) => left,
+        let read_only = matches!(self.view, BlockedThreadView::ReadOnly(_));
+        let command_center_key = if read_only {
+            Some(left.map_or_else(|| escape.clone(), |left| format!("{left}/{escape}")))
+        } else {
+            left
         };
         if let Some(key) = command_center_key {
             items.push((key, "command center".to_string()));
         }
-        match self.view {
-            BlockedThreadView::ProviderError(_) => items.push((escape, "other chats".to_string())),
-            BlockedThreadView::ReadOnly(_) => {
-                let quit_keys = [
-                    crate::key_hint::ctrl(KeyCode::Char('c')).display_label(),
-                    crate::key_hint::plain(KeyCode::Char('q')).display_label(),
-                ];
-                items.push((quit_keys.join("/"), "exit".to_string()));
-                if let Some(hint) = self.widget.bottom_pane.transcript_shortcut_hint() {
-                    items.push((hint.display_label(), "transcript".to_string()));
-                }
+        let (leading, separator) = if read_only {
+            let quit_keys = [
+                crate::key_hint::ctrl(KeyCode::Char('c')).display_label(),
+                crate::key_hint::plain(KeyCode::Char('q')).display_label(),
+            ];
+            items.push((quit_keys.join("/"), "exit".to_string()));
+            if let Some(hint) = self.widget.bottom_pane.transcript_shortcut_hint() {
+                items.push((hint.display_label(), "transcript".to_string()));
             }
-        }
-        let (leading, separator) = match self.view {
-            BlockedThreadView::ProviderError(_) => ("", " · "),
-            BlockedThreadView::ReadOnly(_) => (" ", "   "),
+            (" ", "   ")
+        } else {
+            items.push((escape, "other chats".to_string()));
+            ("", " · ")
         };
         let mut spans = vec![leading.into()];
         for (index, (key, label)) in items.into_iter().enumerate() {
@@ -412,6 +417,14 @@ impl ChatWidget {
                     /*top*/ 1, /*left*/ 2, /*bottom*/ 1, /*right*/ 2,
                 )),
             ))
+        } else if self.daemon_updating() {
+            // [ag] Keep the transcript live and show approvals above the update notice.
+            let notice = BlockedThreadNotice {
+                widget: self,
+                view: BlockedThreadView::Updating,
+            };
+            self.bottom_pane
+                .backdrop_with_options(options, Some(RenderableItem::Owned(Box::new(notice))))
         } else if let Some(view) = self.blocked_thread_view()
             && !self.bottom_pane.has_active_view()
         {
@@ -453,7 +466,7 @@ impl ChatWidget {
             if options.dot_reply_panel && self.dot_reply.is_some() {
                 options.max_height = options.max_height.map(|rows| rows.saturating_sub(2).max(3));
             }
-            let bottom_pane = self.bottom_pane.backdrop_with_options(options);
+            let bottom_pane = self.bottom_pane.backdrop_with_options(options, None);
             let above_composer = if self.quick_dial_menu && !options.floating_shortcuts {
                 RenderableItem::Owned(Box::new(self.quick_dial_hud()))
             } else if let Some(target) = &self.dot_reply {

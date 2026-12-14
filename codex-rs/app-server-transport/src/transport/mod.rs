@@ -181,6 +181,11 @@ impl FromStr for AppServerTransport {
 pub enum TransportEvent {
     /// Accepted on the managed local control socket, outside JSON-RPC.
     DaemonShutdown,
+    // [ag] The updater can cancel while the server finishes active turns.
+    DaemonUpdate {
+        ready: tokio::sync::oneshot::Sender<()>,
+        acknowledged: tokio::sync::oneshot::Receiver<()>,
+    },
     // [ag] Exchange the idle decision and restart confirmation with the updater.
     DaemonShutdownIfIdle {
         reply: tokio::sync::oneshot::Sender<bool>,

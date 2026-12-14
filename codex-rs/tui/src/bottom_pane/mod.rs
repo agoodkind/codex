@@ -2679,7 +2679,7 @@ impl BottomPane {
         &'a self,
         options: ComposerRenderOptions<'a>,
     ) -> RenderableItem<'a> {
-        self.renderable_for_views(options, &self.view_stack)
+        self.renderable_for_views(options, &self.view_stack, None)
     }
 
     pub(crate) fn centered_dialog(&self) -> Option<CenteredView<'_>> {
@@ -2693,6 +2693,7 @@ impl BottomPane {
     pub(crate) fn backdrop_with_options<'a>(
         &'a self,
         mut options: ComposerRenderOptions<'a>,
+        composer_notice: Option<RenderableItem<'a>>,
     ) -> RenderableItem<'a> {
         let views = if self.centered_dialog().is_some() {
             options.is_dialog_backdrop = true;
@@ -2700,13 +2701,14 @@ impl BottomPane {
         } else {
             &self.view_stack
         };
-        self.renderable_for_views(options, views)
+        self.renderable_for_views(options, views, composer_notice)
     }
 
     fn renderable_for_views<'a>(
         &'a self,
         mut options: ComposerRenderOptions<'a>,
         views: &'a [Box<dyn BottomPaneView>],
+        composer_notice: Option<RenderableItem<'a>>,
     ) -> RenderableItem<'a> {
         if self.warnings_active()
             && let Some(warnings) = &self.warnings_view
@@ -2856,6 +2858,9 @@ impl BottomPane {
             flex2.push(/*flex*/ 1, RenderableItem::Owned(above_composer));
             let composer: RenderableItem<'_> = if let Some(questions) = question_editor {
                 RenderableItem::Borrowed(questions.as_ref())
+            // [ag] Replace only the composer so approvals and question replies remain available.
+            } else if let Some(notice) = composer_notice {
+                notice
             } else if options.max_height.is_none()
                 && options.stream_interrupt_key.is_none()
                 && options.image_previews.is_none()

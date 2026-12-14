@@ -52,7 +52,11 @@ At startup, Codex displays the running CLI version and update progress in the he
 
 The **Updates** tab in `/status` compares the background server version against the CLI upstream version, lists the latest OpenAI and fork releases, and links to the integration pull request and workflow run from the last update check.
 
-On Macs with Apple silicon, the CLI checks for new fork releases at startup, verifies each package before installing it for the next launch, and removes older packages after processes stop using them. Managed background servers check for fork updates separately and wait until active work finishes before restarting.
+On Macs with Apple silicon, the CLI checks for new fork releases at startup, verifies each package before installing it for the next launch, and removes older packages after processes stop using them. Switching the managed background server from OpenAI releases to the fork requires a manual update.
+
+After the switch, the background server checks for fork releases separately. Once the updater verifies a new release, the server pauses new turns and connected fork clients show **Update in progress, please wait.** in place of the composer. Running turns continue to display output and accept answers and approvals.
+
+When active turns and pending requests finish, the updater restarts the server. Clients reconnect automatically and restore drafts and attachments. Queued prompts resume on the new server. If the updater cancels before restart, the current server resumes accepting turns. If the replacement fails to start or respond, the updater restores the previous release and reports the error.
 
 Both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
 
@@ -94,7 +98,10 @@ Fork Rust tests:
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
 | [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures` |
-| [Background server release selection](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag` |
-| [Idle restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement` |
+| [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag`, `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update` |
+| [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish` |
+| [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice` |
+| [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events` |
+| [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
 | [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |

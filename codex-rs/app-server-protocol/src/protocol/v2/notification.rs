@@ -5,6 +5,14 @@ use crate::TS;
 use serde::Deserialize;
 use serde::Serialize;
 
+// [ag] Clients resume input after cancellation or after reconnecting to the new daemon.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct DaemonUpdateStatusChangedNotification {
+    pub updating: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]

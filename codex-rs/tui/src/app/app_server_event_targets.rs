@@ -199,6 +199,10 @@ pub(super) fn server_notification_thread_target(
                 None => return ServerNotificationThreadTarget::AppScoped,
             }
         }
+        // [ag] A scheduled update applies to every conversation on this server.
+        ServerNotification::DaemonUpdateStatusChanged(_) => {
+            return ServerNotificationThreadTarget::AppScoped;
+        }
         ServerNotification::ProjectChanged(_)
         | ServerNotification::SkillsChanged(_)
         | ServerNotification::AccountUpdated(_)

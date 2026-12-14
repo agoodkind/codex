@@ -61,7 +61,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_composer_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        self.bottom_pane.handle_composer_mouse(event)
+        !self.update_blocks_composer() && self.bottom_pane.handle_composer_mouse(event)
     }
 
     /// Snapshot the paste target without changing pending submissions. Unlike mouse paste,
@@ -70,14 +70,14 @@ impl ChatWidget {
         &self,
         shortcut: Option<KeyCode>,
     ) -> Option<crate::bottom_pane::ClipboardPasteTarget> {
-        if self.blocks_direct_input {
+        if self.blocks_direct_input || self.update_blocks_composer() {
             return None;
         }
         self.bottom_pane.clipboard_paste_target(shortcut)
     }
 
     pub(crate) fn prepare_composer_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        self.bottom_pane.prepare_composer_mouse(event)
+        !self.update_blocks_composer() && self.bottom_pane.prepare_composer_mouse(event)
     }
 
     pub(crate) fn agents_navigation_key_available(&self) -> bool {
@@ -223,6 +223,19 @@ impl ChatWidget {
         key_event: KeyEvent,
         activation_key: Option<crate::key_hint::KeyBinding>,
     ) -> KeyEventAction {
+        // [ag] Interrupt the running turn directly so Ctrl+C cannot clear the hidden draft.
+        if self.update_blocks_composer() {
+            let interrupt = self.chat_keymap.interrupt_turn.is_pressed(key_event)
+                || key_hint::ctrl(KeyCode::Char('c')).is_press(key_event);
+            if interrupt && self.is_cancellable_work_active() {
+                if self.submit_op(AppCommand::interrupt()) {
+                    self.pause_active_goal_for_interrupt();
+                }
+            } else {
+                self.handle_question_key(key_event);
+            }
+            return KeyEventAction::None;
+        }
         if self.handle_quick_dial_menu(key_event) {
             return KeyEventAction::None;
         }
@@ -713,8 +726,9 @@ impl ChatWidget {
 
     pub(crate) fn handle_paste(&mut self, text: String) {
         self.cancel_quick_dial_menu();
-        if (self.is_read_only_view() || self.has_provider_error())
-            && !self.bottom_pane.has_active_view()
+        if self.update_blocks_composer()
+            || ((self.is_read_only_view() || self.has_provider_error())
+                && !self.bottom_pane.has_active_view())
         {
             return;
         }

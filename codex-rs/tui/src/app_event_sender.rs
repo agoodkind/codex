@@ -3,6 +3,7 @@
 //! This wraps the raw channel so call sites can submit typed `AppCommand`s
 //! without duplicating event construction or session logging behavior.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -23,6 +24,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app_event::AppEvent;
+use crate::backend_id::BackendId;
 use crate::backend_id::ThreadViewId;
 use crate::session_log;
 
@@ -40,6 +42,8 @@ pub(crate) struct AppEventSender {
     channel: Arc<Mutex<UnboundedSender<AppEvent>>>,
     pub(crate) pasted_images: Arc<crate::clipboard_paste::PastedImages>,
     pub(crate) voice_only: Arc<AtomicBool>,
+    // [ag] Parked and newly opened views share the update state of their server.
+    updating_servers: Arc<Mutex<HashSet<BackendId>>>,
     pub(crate) backend_id: Option<crate::backend_id::BackendId>,
     generation: Option<uuid::Uuid>,
     view_routing: ViewRouting,
@@ -72,11 +76,39 @@ impl AppEventSender {
             channel: Arc::new(Mutex::new(app_event_tx)),
             voice_only: Arc::default(),
             pasted_images: Arc::default(),
+            updating_servers: Arc::default(),
             backend_id: None,
             generation: None,
             view_routing: ViewRouting::Direct,
             view: ThreadViewId::default(),
         }
+    }
+
+    pub(crate) fn set_daemon_updating(&self, owner: BackendId, updating: bool) -> bool {
+        let mut servers = self
+            .updating_servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if updating {
+            servers.insert(owner)
+        } else {
+            servers.remove(&owner)
+        }
+    }
+
+    pub(crate) fn any_daemon_updating(&self) -> bool {
+        !self
+            .updating_servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    }
+
+    pub(crate) fn daemon_updating(&self, owner: BackendId) -> bool {
+        self.updating_servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&owner)
     }
 
     pub(crate) fn channel(&self) -> UnboundedSender<AppEvent> {
@@ -163,6 +195,7 @@ impl AppEventSender {
             channel: Arc::new(Mutex::new(app_event_tx)),
             voice_only: Arc::default(),
             pasted_images: self.pasted_images.clone(),
+            updating_servers: Arc::clone(&self.updating_servers),
             backend_id: None,
             generation: None,
             view_routing: self.view_routing,

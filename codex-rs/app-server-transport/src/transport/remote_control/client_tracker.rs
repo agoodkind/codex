@@ -483,7 +483,8 @@ fn transport_event_name(event: &TransportEvent) -> &'static str {
         TransportEvent::ConnectionOpened { .. } => "connection_opened",
         TransportEvent::ConnectionClosed { .. } => "connection_closed",
         TransportEvent::IncomingMessage { .. } => "incoming_message",
-        // [ag] Log idle shutdown requests under the same event as other shutdowns.
+        // [ag] Only the local control socket accepts daemon update requests.
+        TransportEvent::DaemonUpdate { .. } => "daemon_update",
         TransportEvent::DaemonShutdown | TransportEvent::DaemonShutdownIfIdle { .. } => {
             "daemon_shutdown"
         }
