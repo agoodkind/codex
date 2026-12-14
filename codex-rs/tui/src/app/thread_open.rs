@@ -13,6 +13,14 @@ pub(super) struct HistoryReadError(color_eyre::Report);
 enum Restriction {
     ReadOnly(ReadOnlyThread),
     Provider(ModelProviderError),
+    // [ag] Retry the original resume when the local server accepts new work.
+    Updating(reconnect::DeferredResume),
+}
+
+pub(super) fn resume_blocked_by_update(error: &color_eyre::Report) -> bool {
+    error
+        .downcast_ref::<TypedRequestError>()
+        .is_some_and(crate::app_server_session::resume_blocked_by_update)
 }
 
 #[derive(Default)]
@@ -33,8 +41,27 @@ impl ThreadOpenState {
         self.restriction.is_none()
     }
 
-    pub(super) fn from_error(error: &color_eyre::Report, thread_id: ThreadId) -> Option<Self> {
-        if let Some(error) = crate::app_server_session::model_provider_error(error) {
+    pub(super) fn from_error(
+        error: &color_eyre::Report,
+        thread_id: ThreadId,
+        server: &AppServerSession,
+        model: &crate::app_server_session::ResumeModelSettings,
+        permissions: crate::resume_permissions::ResumePermissions,
+    ) -> Option<Self> {
+        if server.thread_params_mode() == crate::ThreadParamsMode::Embedded
+            && !server.uses_embedded_app_server()
+            && resume_blocked_by_update(error)
+        {
+            Some(Self {
+                restriction: Some(Restriction::Updating(reconnect::DeferredResume {
+                    key: server.backend_id().thread(thread_id),
+                    model: model.clone(),
+                    permissions,
+                    provider: server.model_provider_override.clone(),
+                })),
+                history_notice: None,
+            })
+        } else if let Some(error) = crate::app_server_session::model_provider_error(error) {
             Some(Self {
                 restriction: Some(Restriction::Provider(error)),
                 history_notice: None,
@@ -66,6 +93,14 @@ impl ThreadOpenState {
                 widget.show_provider_error(error.clone(), /*rejected_message_id*/ None)
             }
             Some(Restriction::ReadOnly(reason)) => widget.show_read_only_thread(*reason),
+            Some(Restriction::Updating(resume)) => {
+                widget
+                    .event_sender()
+                    .set_daemon_updating(resume.key.backend_id, true);
+                if let Some(message) = widget.initial_user_message.take() {
+                    widget.restore_user_message_to_composer(message);
+                }
+            }
             None => {}
         }
     }
@@ -73,6 +108,11 @@ impl ThreadOpenState {
     pub(super) fn apply(&self, app: &mut App, thread_id: ThreadId) {
         if let Some(Restriction::ReadOnly(reason)) = self.restriction {
             archived_thread::show_read_only_thread(app, thread_id, reason);
+        } else if let Some(Restriction::Updating(resume)) = &self.restriction {
+            app.ensure_thread_channel(thread_id).mark_replay_only();
+            app.set_daemon_updating(resume.key.backend_id, true);
+            app.begin_reconnect();
+            app.reconnect.presentation = reconnect::ReconnectPresentation::Resume(resume.clone());
         } else {
             self.prepare_widget(&mut app.chat_widget);
         }

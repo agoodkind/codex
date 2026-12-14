@@ -4,6 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- When the local background server pauses new conversations during an update, `codex resume` shows the saved conversation and retries automatically.
 - Scheduled fork updates pause new turns and show **Update in progress, please wait.** while active turns finish. If the replacement server fails to start, the updater restores the previous release.
 - The `$` picker lists prompts and skills from connected MCP servers. Codex loads the selected instructions on submission and restores the draft if loading fails.
 - Fork tests cover MCP discovery, picker selection, history recall, argument handling, and skill file verification.

@@ -7,10 +7,20 @@ use crate::app_server_session::ResumeModelSettings;
 use crate::app_server_session::is_server_shutting_down_error;
 use crate::dynamic_tools_mcp::ThreadToolTransport;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+// [ag] The daemon refused the first resume before it could apply launch overrides.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct DeferredResume {
+    pub(super) key: crate::backend_id::ThreadKey,
+    pub(super) model: ResumeModelSettings,
+    pub(super) permissions: crate::resume_permissions::ResumePermissions,
+    pub(super) provider: Option<String>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) enum ReconnectPresentation {
     #[default]
     Conversation,
+    Resume(DeferredResume),
     Overview,
     Startup(tokio::time::Instant),
 }
@@ -66,15 +76,17 @@ pub(super) async fn reconnect(
     }
     // Connecting already has transport deadlines. Give healthy history/inventory hydration one
     // shared budget instead of repeatedly discarding its progress on a short per-attempt timer.
-    let deadline = match presentation {
+    let retry_budget = Duration::from_secs(120);
+    let mut deadline = match presentation {
         ReconnectPresentation::Startup(deadline) => deadline,
-        ReconnectPresentation::Conversation | ReconnectPresentation::Overview => {
-            tokio::time::Instant::now() + Duration::from_secs(/*secs*/ 120)
-        }
+        ReconnectPresentation::Conversation
+        | ReconnectPresentation::Resume(_)
+        | ReconnectPresentation::Overview => tokio::time::Instant::now() + retry_budget,
     };
     // Track only the stage. Transport errors can contain endpoint credentials.
     let mut stage = "connecting to the server";
     for delay in [0, 1, 2, 4].into_iter().chain(std::iter::repeat(/*elt*/ 8)) {
+        let attempt_deadline = deadline;
         let attempt = async {
             tokio::time::sleep(Duration::from_secs(delay)).await;
             stage = "connecting to the server";
@@ -83,16 +95,31 @@ pub(super) async fn reconnect(
                 .with_local_codex_home(&config.codex_home)
                 .with_remote_cwd_override(remote_cwd.clone())
                 .with_thread_tool_transport(task_tools.clone());
+            let deferred = match &presentation {
+                ReconnectPresentation::Resume(resume)
+                    if resume.key.backend_id == backend_id
+                        && Some(resume.key.thread_id) == thread_id =>
+                {
+                    session.model_provider_override.clone_from(&resume.provider);
+                    Some(resume)
+                }
+                _ => None,
+            };
             stage = "loading session settings";
             let bootstrap = session.bootstrap(&config).await?;
             let (thread, archived_thread) = if let Some(thread_id) = thread_id {
                 stage = "resuming the conversation";
+                let (model, permissions) = match deferred {
+                    Some(resume) => (resume.model.clone(), resume.permissions),
+                    None => (ResumeModelSettings::Reconnect, Default::default()),
+                };
                 match session
-                    .resume_thread(
+                    .resume_thread_with_permission_overrides(
                         &local_settings,
                         config.clone(),
                         thread_id,
-                        ResumeModelSettings::Reconnect,
+                        model,
+                        permissions,
                     )
                     .await
                 {
@@ -103,6 +130,14 @@ pub(super) async fn reconnect(
                             Some(TypedRequestError::Transport { .. })
                         ) =>
                     {
+                        return Err(error);
+                    }
+                    // [ag] Renew the retry budget only on an explicit local update refusal.
+                    Err(error)
+                        if matches!(target, AppServerTarget::LocalDaemon { .. })
+                            && thread_open::resume_blocked_by_update(&error) =>
+                    {
+                        deadline = tokio::time::Instant::now() + retry_budget;
                         return Err(error);
                     }
                     // Draining servers and unloading threads both reject resume temporarily.
@@ -147,7 +182,7 @@ pub(super) async fn reconnect(
                 archived_thread,
             })
         };
-        let result = tokio::time::timeout_at(deadline, attempt).await;
+        let result = tokio::time::timeout_at(attempt_deadline, attempt).await;
         match result {
             Ok(Ok(connected)) => return Ok(connected),
             Ok(Err(_)) => {}
@@ -263,7 +298,12 @@ impl App {
 
     // Let the event loop start a fresh bounded attempt without pausing input again.
     pub(super) fn retry_reconnect(&mut self) {
-        self.reconnect.presentation = ReconnectPresentation::Conversation;
+        if !matches!(
+            self.reconnect.presentation,
+            ReconnectPresentation::Resume(_)
+        ) {
+            self.reconnect.presentation = ReconnectPresentation::Conversation;
+        }
         self.reconnect.failed = false;
         self.chat_widget.show_reconnecting();
         if let Ok(mut state) = self.agents_overview.view_state.lock() {
@@ -824,6 +864,12 @@ impl App {
         self.app_event_tx
             .set_daemon_updating(app_server.backend_id(), false);
         self.reconnect.offline = false;
+        if matches!(
+            self.reconnect.presentation,
+            ReconnectPresentation::Resume(_)
+        ) {
+            self.reconnect.presentation = ReconnectPresentation::Conversation;
+        }
         if self.chat_widget.refresh_config_panel(/*notice*/ None) {
             self.app_event_tx
                 .send(AppEvent::RefreshConfigReasoningSummary);

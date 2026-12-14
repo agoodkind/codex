@@ -846,8 +846,13 @@ impl App {
                     Ok(Ok(resumed)) => Ok(resumed),
                     Ok(Err(err))
                         if !permissions.confirm_preset
-                            && let Some(restriction) =
-                                ThreadOpenState::from_error(&err, target_session.thread_id)
+                            && let Some(restriction) = ThreadOpenState::from_error(
+                                &err,
+                                target_session.thread_id,
+                                &app_server,
+                                &model_settings,
+                                permissions,
+                            )
                             && (app_server.thread_params_mode()
                                 == crate::ThreadParamsMode::Cloud
                                 || !crate::session_start::is_archived_session_error(
@@ -1607,9 +1612,15 @@ See the Codex keymap documentation for supported actions and examples."
                     continue;
                 }
                 if app.reconnect.offline && !app.reconnect.failed && reconnect.is_none() {
-                    let presentation = app.reconnect.presentation;
-                    let wait_for_drain =
-                        app.pending_startup_thread_start && backends.is_listening(displayed_owner);
+                    let wait_for_drain = match app.reconnect.presentation {
+                        reconnect::ReconnectPresentation::Startup(deadline)
+                            if app.pending_startup_thread_start
+                                && backends.is_listening(displayed_owner) =>
+                        {
+                            Some(deadline)
+                        }
+                        _ => None,
+                    };
                     let attempt = reconnect::reconnect(
                         displayed_owner,
                         app.app_server_target.clone(),
@@ -1623,12 +1634,10 @@ See the Codex keymap documentation for supported actions and examples."
                         backends
                             .session_at(displayed_session)
                             .thread_tool_transport(),
-                        presentation,
+                        app.reconnect.presentation.clone(),
                     );
                     let future = Box::pin(async move {
-                        if let reconnect::ReconnectPresentation::Startup(deadline) = presentation
-                            && wait_for_drain
-                        {
+                        if let Some(deadline) = wait_for_drain {
                             tokio::time::sleep_until(deadline).await;
                             color_eyre::eyre::bail!(
                                 "Automatic reconnect timed out waiting for the server to finish shutting down."

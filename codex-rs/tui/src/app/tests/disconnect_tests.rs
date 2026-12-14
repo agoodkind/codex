@@ -471,6 +471,184 @@ where
     }
     Ok(methods)
 }
+
+// [ag] A local daemon can still serve saved history after closing turn admission.
+#[tokio::test]
+async fn ag_resume_during_update_replays_history_and_restores_the_draft() -> Result<()> {
+    resume_during_update(false).await?;
+    resume_during_update(true).await
+}
+
+async fn resume_during_update(disconnect_during_read: bool) -> Result<()> {
+    use crate::app_server_session::ResumeModelSettings;
+    use crate::backend_id::BackendId;
+
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let id = ThreadId::new();
+    let owner = BackendId::new();
+    let cwd = app.config.cwd.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?;
+    app.app_server_target = AppServerTarget::LocalDaemon {
+        endpoint: endpoint.clone(),
+        allow_embedded_fallback: false,
+    };
+    app.app_server_backend_id = Some(owner);
+    let sender = app.app_event_tx.clone();
+    app.chat_widget
+        .rebind_parked_view(&sender, owner.thread(id));
+    app.chat_widget.view_id().set_parked_key(None);
+    app.config.model = Some("gpt-test".into());
+    let thread = json!({
+        "id": id, "sessionId": id, "preview": "Saved message", "ephemeral": false,
+        "modelProvider": "test-provider", "createdAt": 1, "updatedAt": 2,
+        "status": {"type": "idle"}, "cwd": cwd, "cliVersion": "0.0.0", "source": "cli",
+        "turns": [test_turn("saved", TurnStatus::Completed, vec![ThreadItemPayload::UserMessage {
+            id: "input".into(), client_id: None, content: vec![UserInput::Text { text: "Saved message".into(), text_elements: Vec::new() }],
+        }])]
+    });
+    let serve = |draining: bool| {
+        let thread = thread.clone();
+        let cwd = cwd.clone();
+        let listener = &listener;
+        async move {
+            let (stream, _) = listener.accept().await?;
+            serve_reconnect_requests(tokio_tungstenite::accept_async(stream).await?, |request| {
+                std::future::ready(match request.method.as_str() {
+                    "thread/read" if draining && disconnect_during_read => {
+                        if request.params.unwrap()["includeTurns"] == true {
+                            return std::future::ready(None);
+                        }
+                        let mut metadata = thread.clone();
+                        metadata["turns"] = json!([]);
+                        Some(json!({"result":{"thread":metadata}}))
+                    }
+                    "thread/read" => Some(json!({"result":{"thread":thread}})),
+                    "thread/resume" if draining => Some(json!({"error":{
+                        "code": -32600, "message": "Try again later", "data":{"reason":"serverShuttingDown"}
+                    }})),
+                    "thread/resume" => {
+                        let params = request.params.unwrap();
+                        assert_eq!(params["threadId"], id.to_string());
+                        assert_eq!(params["model"], "gpt-test");
+                        assert_eq!(params["config"]["model_reasoning_effort"], "high");
+                        assert!(!params["approvalPolicy"].is_null());
+                        Some(json!({"result":{"thread":thread, "model":"gpt-test",
+                            "modelProvider":"test-provider", "cwd":cwd, "approvalPolicy":"never",
+                            "approvalsReviewer":"user", "sandbox":{"type":"dangerFullAccess"},
+                            "reasoningEffort":null}}))
+                    }
+                    "thread/list" | "thread/loaded/list" => Some(json!({"result":{"data":[],"nextCursor":null}})),
+                    "thread/goal/get" => Some(json!({"result":{"goal":null}})),
+                    method => panic!("Unexpected request during resume: {method}"),
+                })
+            }).await
+        }
+    };
+    let client = async {
+        let mut session = AppServerSession::new(
+            owner,
+            crate::connect_remote_app_server(endpoint).await?,
+            ThreadParamsMode::Embedded,
+        );
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        let config = app.config.clone();
+        let local = app.local_settings.clone();
+        let (started, view) = Box::pin(app.open_thread_for_navigation(
+            &mut tui,
+            &mut session,
+            (&config, &local),
+            id,
+            ResumeModelSettings::Launch {
+                model: Some("gpt-test".into()),
+                effort: Some(json!("high")),
+            },
+            crate::resume_permissions::ResumePermissions {
+                approval_policy: true,
+                ..Default::default()
+            },
+        ))
+        .await?;
+        assert!(started.session.read_only_history);
+        if disconnect_during_read {
+            assert!(started.turns.is_empty());
+        } else {
+            assert_eq!(started.turns[0].id, "saved");
+        }
+        app.chat_widget.initial_user_message = Some("Unsent prompt".into());
+        view.prepare_widget(&mut app.chat_widget);
+        app.enqueue_primary_thread_session(started.session, started.turns)
+            .await?;
+        view.apply(&mut app, id);
+        assert!(app.reconnect.offline);
+        assert_eq!(app.reconnect_thread_id(), Some(id));
+        let notice = render_bottom_popup(&app.chat_widget, 80);
+        assert!(
+            notice.contains("Update in progress, please wait."),
+            "{notice}"
+        );
+        assert!(!notice.contains("open in another app"));
+        let connected = reconnect(
+            owner,
+            app.app_server_target.clone(),
+            config,
+            local,
+            Some(id),
+            None,
+            crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
+            app.reconnect.presentation.clone(),
+        )
+        .await?;
+        app.finish_reconnect(
+            &mut tui,
+            &mut session,
+            &mut events,
+            connected,
+            CODEX_CLI_VERSION,
+        )
+        .await?;
+        assert!(!app.reconnect.offline);
+        assert!(!app.chat_widget.daemon_updating());
+        assert_eq!(app.current_displayed_thread_id(), Some(id));
+        assert_eq!(
+            app.chat_widget.composer_text_with_pending(),
+            "Unsent prompt"
+        );
+        session.shutdown().await?;
+        Ok::<_, color_eyre::Report>(())
+    };
+    // The old connection can outlive the replacement. Stop serving when the client finishes.
+    let servers = async {
+        tokio::try_join!(biased; serve(true), serve(false))?;
+        std::future::pending::<Result<()>>().await
+    };
+    tokio::select! {
+        biased;
+        result = servers => result,
+        result = tokio::time::timeout(Duration::from_secs(5), Box::pin(client)) => result?,
+    }
+}
+
+#[test]
+fn ag_only_resume_update_refusals_extend_reconnect() {
+    for (method, reason, blocked) in [
+        ("thread/resume", "serverShuttingDown", true),
+        ("thread/resume", "serverUpdating", true),
+        ("thread/resume", "missingThread", false),
+        ("thread/start", "serverShuttingDown", false),
+    ] {
+        let error = color_eyre::Report::new(TypedRequestError::Server {
+            method: method.to_string(),
+            source: JSONRPCErrorError {
+                code: -32600,
+                message: "Try again later".into(),
+                data: Some(json!({"reason": reason})),
+            },
+        });
+        assert_eq!(thread_open::resume_blocked_by_update(&error), blocked);
+    }
+}
+
 #[tokio::test]
 async fn lost_initial_thread_reply_keeps_startup_draft_offline() -> Result<()> {
     for disconnect_first in [false, true] {
@@ -656,7 +834,7 @@ async fn rejected_initial_thread_start_reconnects_and_submits_prompt_once() -> R
             /*thread_id*/ None,
             /*remote_cwd*/ None,
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
-            app.reconnect.presentation,
+            app.reconnect.presentation.clone(),
         )
         .await?;
         app.finish_reconnect(

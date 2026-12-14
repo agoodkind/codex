@@ -1054,13 +1054,16 @@ impl App {
             local_settings,
             config.clone(),
             thread_id,
-            model,
+            model.clone(),
             permissions,
         ));
         let resumed = match self.wait_for_opening_task(tui, resume).await {
             Ok(resumed) => resumed,
             Err(error) => {
-                let Some(mut view) = ThreadOpenState::from_error(&error, thread_id) else {
+                // [ag] Only the local daemon can pause this conversation for an update.
+                let Some(mut view) =
+                    ThreadOpenState::from_error(&error, thread_id, app_server, &model, permissions)
+                else {
                     return Err(error);
                 };
                 let history = crate::boxed_future!(view.read_history(
