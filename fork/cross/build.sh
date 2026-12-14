@@ -47,7 +47,7 @@ cd codex-rs
 rustup target add "$TARGET"
 # Four concurrent Rust compilers exhausted 16 GB while compiling the CLI.
 # Cargo reads CARGO_LOG before it starts sccache, which hashes the variable.
-cargo build --jobs 2 --config "$V8_PATCH" --locked --release \
+cargo build --jobs 2 --config "$V8_PATCH" --locked --release --timings \
     --config 'env.CARGO_LOG.value=""' --config env.CARGO_LOG.force=true \
     --target "$TARGET" --package codex-cli --bin codex
 llvm-lipo "target/$TARGET/release/codex" -verify_arch arm64

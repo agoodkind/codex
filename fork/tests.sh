@@ -33,6 +33,7 @@ run_tests() {
         --config 'env.CARGO_LOG.value=""' --config env.CARGO_LOG.force=true
         --locked
         --profile dev-small
+        --timings
     )
 
     for package in "${PACKAGES[@]}"; do
