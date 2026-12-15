@@ -446,7 +446,7 @@ pub(crate) enum AppEvent {
     PromptSuggestionFinished {
         backend_id: BackendId,
         request: crate::prompt_suggestions::SuggestionRequest,
-        temporary_thread_id: ThreadId,
+        temporary_thread_id: Option<ThreadId>,
         text: Option<String>,
     },
     /// Register a hidden title-generation thread started in the background.

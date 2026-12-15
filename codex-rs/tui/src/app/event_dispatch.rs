@@ -3644,7 +3644,7 @@ impl App {
             }
             // [ag] Start and track suggestions until the composer receives a result.
             AppEvent::GeneratePromptSuggestion(request) => {
-                self.generate_prompt_suggestion(app_server, request);
+                self.generate_prompt_suggestion(app_server, request, tui.frame_requester());
             }
             AppEvent::PromptSuggestionStarted {
                 backend_id,
@@ -3662,7 +3662,9 @@ impl App {
                 }
             }
             AppEvent::PromptSuggestionFinished { backend_id, request, temporary_thread_id, text } => {
-                self.threads.prompt_requests.remove(&backend_id.thread(temporary_thread_id));
+                if let Some(id) = temporary_thread_id {
+                    self.threads.prompt_requests.remove(&backend_id.thread(id));
+                }
                 self.chat_widget.apply_prompt_suggestion(&request, text);
             }
             AppEvent::ThreadTitleStarted {

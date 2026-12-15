@@ -97,7 +97,11 @@ async fn check_opening(opening: Opening) -> Result<()> {
             responses::ev_response_created("suggestion"),
             responses::ev_assistant_message(
                 "reply",
-                r#"{"suggestion":"Check the slowest request"}"#,
+                if opening == Opening::Resume {
+                    "Check the slowest request"
+                } else {
+                    r#"{"suggestion":"Check the slowest request"}"#
+                },
             ),
             responses::ev_completed("suggestion"),
         ]),
@@ -165,6 +169,10 @@ async fn check_opening(opening: Opening) -> Result<()> {
     assert!(app.chat_widget.composer_is_empty());
     let composer = render_bottom_popup(&app.chat_widget, 80);
     assert!(composer.contains("Check the slowest request"), "{composer}");
+    assert!(
+        !composer.contains("Generating suggestion…") && !composer.contains("{\"suggestion\""),
+        "{composer}"
+    );
     server.shutdown().await?;
     Ok(())
 }

@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- The empty composer shows **Generating suggestion…** while Codex prepares a follow-up. Saved chats use `thread/sample` to reuse the conversation’s prompt cache and request low reasoning effort. Tests cover saved side chat replies, cancellation, timeouts, and draft protection.
+
 - Codex keeps chats available when a daemon update fails after the replacement accepts a turn. Tests cover fresh connections, pending approvals, writer conflicts, and unsent drafts with attachments.
 
 - Cargo builds Apple Silicon releases without debug line tables to reduce memory use. Fork packages did not include those tables, and optimization settings still match upstream.

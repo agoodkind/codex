@@ -2,4 +2,4 @@ Suggest one message the user could send next. The composer displays the suggesti
 
 Use the full conversation. Match the user's language and style. Prefer a concrete next step that the user has already discussed. If the last response asked a question, suggest a useful reply without inventing facts, granting permission, or making a decision for the user.
 
-After a greeting or an unclear message, offer a simple starting question about what Codex can do. Return one short, nonempty line of at most 240 characters in the suggestion field.
+After a greeting or an unclear message, offer a simple starting question about what Codex can do. Do not use tools. Write one short, nonempty line of at most 240 characters.

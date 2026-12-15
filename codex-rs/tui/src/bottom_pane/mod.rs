@@ -1548,6 +1548,7 @@ impl BottomPane {
         request: crate::prompt_suggestions::SuggestionRequest,
     ) {
         self.composer.set_prompt_suggestion(request);
+        self.request_redraw();
     }
 
     pub(crate) fn has_prompt_suggestion(&self) -> bool {

@@ -94,6 +94,30 @@ fn ag_backspace_restores_the_same_suggestion_for_keys_and_taps() {
 }
 
 #[test]
+fn ag_progress_never_becomes_a_draft() {
+    let (mut composer, _rx) = new_test_composer();
+    let pending = request();
+    composer.set_prompt_suggestion(pending.clone());
+    let area = Rect::new(0, 0, 60, 8);
+    let mut buffer = Buffer::empty(area);
+    composer.render(area, &mut buffer);
+    assert!(
+        buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+            .contains("Generating suggestion…")
+    );
+    assert!(composer.suggestion_rows.borrow().is_empty());
+    composer.handle_key_event(KeyCode::Tab.into());
+    assert!(composer.current_text().is_empty());
+    composer.apply_prompt_suggestion(&pending, None);
+    assert!(!composer.has_prompt_suggestion());
+    assert!(!composer.accept_visible_prompt_suggestion());
+}
+
+#[test]
 fn ag_escape_and_typing_discard_late_suggestions() {
     for key in [KeyCode::Esc, KeyCode::Char('a')] {
         let (mut composer, _rx) = new_test_composer();

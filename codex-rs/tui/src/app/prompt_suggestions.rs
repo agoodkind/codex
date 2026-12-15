@@ -1,5 +1,5 @@
 // [ag] Suggest the next prompt after the conversation becomes idle.
-//! Generate an editable follow-up for the active conversation in an isolated fork.
+//! Sample a saved turn or fork inherited context when the server cannot sample it.
 
 use super::app_server_event_targets::ServerNotificationThreadTarget;
 use super::app_server_event_targets::server_notification_thread_target;
@@ -10,17 +10,77 @@ use crate::temporary_structured_request::TemporaryThreadKind;
 use crate::temporary_structured_request::isolated_thread_config;
 use crate::temporary_structured_request::run_temporary_structured_turn;
 use crate::temporary_structured_request::unsubscribe_temporary_thread;
+use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SandboxPolicy;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
+use codex_app_server_protocol::ThreadSampleCancelParams;
+use codex_app_server_protocol::ThreadSampleCancelResponse;
+use codex_app_server_protocol::ThreadSampleParams;
+use codex_app_server_protocol::ThreadSampleResponse;
 use codex_app_server_protocol::ThreadSource;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use serde_json::json;
 
 const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
+
+// [ag] The server preserves the source prompt and intercepts tool calls before execution.
+async fn sample_suggestion(
+    handle: &AppServerRequestHandle,
+    request: &SuggestionRequest,
+    turn_id: &str,
+) -> Option<String> {
+    let request_id = RequestId::String(format!("suggestion-sample-{}", request.id));
+    let sample = handle.request_typed::<ThreadSampleResponse>(ClientRequest::ThreadSample {
+        request_id: request_id.clone(),
+        params: ThreadSampleParams {
+            thread_id: request.thread_id.to_string(),
+            expected_turn_id: turn_id.to_owned(),
+            prompt: format!(
+                "{}Return only the suggested message.",
+                crate::prompt_suggestions::PROMPT
+            ),
+            effort: Some(ReasoningEffortConfig::Low),
+            thread_source: Some(ThreadSource::Feature("prompt_suggestion".to_owned())),
+            ..Default::default()
+        },
+    });
+    tokio::select! {
+        biased;
+        _ = request.cancellation.cancelled() => {},
+        _ = tokio::time::sleep(SUGGESTION_TIMEOUT) => {},
+        result = sample => {
+            let Ok(response) = result else {
+                tracing::debug!("prompt suggestion sample failed");
+                return None;
+            };
+            if response.source_turn_id != turn_id {
+                return None;
+            }
+            return crate::prompt_suggestions::validate_suggestion(response.text.as_deref()?);
+        }
+    }
+    request.cancellation.cancel();
+    let handle = handle.clone();
+    let id = request.id;
+    tokio::spawn(async move {
+        let cancel =
+            handle.request_typed::<ThreadSampleCancelResponse>(ClientRequest::ThreadSampleCancel {
+                request_id: RequestId::String(format!("suggestion-cancel-{id}")),
+                params: ThreadSampleCancelParams { request_id },
+            });
+        if !matches!(
+            tokio::time::timeout(SUGGESTION_TIMEOUT, cancel).await,
+            Ok(Ok(_))
+        ) {
+            tracing::debug!("could not cancel prompt suggestion sample");
+        }
+    });
+    None
+}
 
 impl App {
     pub(super) async fn suggest_when_idle(&mut self, thread_id: ThreadId) {
@@ -82,6 +142,7 @@ impl App {
         &mut self,
         app_server: &AppServerSession,
         request: SuggestionRequest,
+        frame_requester: crate::tui::FrameRequester,
     ) {
         if !self.local_settings.tui.prompt_suggestions_enabled()
             || request.cancellation.is_cancelled()
@@ -98,6 +159,22 @@ impl App {
             .side_threads
             .get(&request.thread_id)
             .is_some_and(|side| side.storage == SideChatStorage::Temporary);
+        let handle = app_server.request_handle();
+        let backend_id = app_server.backend_id();
+        let events = self.backend_completion_sender(backend_id);
+        if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
+            tokio::spawn(async move {
+                let text = sample_suggestion(&handle, &request, &turn_id).await;
+                events.send(AppEvent::PromptSuggestionFinished {
+                    backend_id,
+                    request,
+                    temporary_thread_id: None,
+                    text,
+                });
+            });
+            return;
+        }
+
         let config = self.chat_widget.config_ref();
         let cwd = if app_server.uses_remote_workspace() {
             app_server
@@ -109,11 +186,6 @@ impl App {
         };
         let mut params = ThreadForkParams {
             thread_id: request.thread_id.to_string(),
-            last_turn_id: if temporary_side {
-                None
-            } else {
-                request.turn_id.clone()
-            },
             model: Some(self.chat_widget.current_model().to_string()),
             model_provider: Some(config.model_provider_id.clone()),
             service_tier: Some(self.chat_widget.current_service_tier().map(str::to_owned)),
@@ -132,14 +204,12 @@ impl App {
         tokio::spawn(async move {
             tokio::select! {
                 _ = cancellation.cancelled() => {},
-                _ = finished.cancelled() => {},
+                _ = finished.cancelled() => return,
                 _ = tokio::time::sleep(SUGGESTION_TIMEOUT) => cancellation.cancel(),
             }
+            // Restore the placeholder even if a late fork still needs cleanup.
+            frame_requester.schedule_frame();
         });
-
-        let handle = app_server.request_handle();
-        let backend_id = app_server.backend_id();
-        let events = self.backend_completion_sender(backend_id);
         tokio::spawn(async move {
             let config = tokio::select! {
                 _ = request.cancellation.cancelled() => return,
@@ -153,7 +223,10 @@ impl App {
             // Fork history can select a multi-agent version independently of feature flags.
             config.insert("agents.enabled".to_string(), false.into());
             config.insert("features.sleep_tool".to_string(), false.into());
-            config.insert("features.send_message_to_user_async".to_string(), false.into());
+            config.insert(
+                "features.send_message_to_user_async".to_string(),
+                false.into(),
+            );
             params.config = Some(config);
             // Wait for the fork ID even after cancellation to detach late responses.
             let fork = handle
@@ -203,7 +276,7 @@ impl App {
             } else {
                 let mut turn = TemporaryThreadKind::PromptSuggestion.turn_params(
                     thread,
-                    crate::prompt_suggestions::PROMPT.to_owned(),
+                    format!("{}Return the message in the suggestion field.", crate::prompt_suggestions::PROMPT),
                     json!({
                         "type": "object",
                         "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},
@@ -229,7 +302,7 @@ impl App {
             events.send(AppEvent::PromptSuggestionFinished {
                 backend_id,
                 request,
-                temporary_thread_id,
+                temporary_thread_id: Some(temporary_thread_id),
                 text,
             });
         });

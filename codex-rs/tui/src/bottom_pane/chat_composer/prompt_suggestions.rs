@@ -39,7 +39,7 @@ impl ChatComposer {
         }
     }
 
-    pub(super) fn visible_prompt_suggestion(&self) -> Option<&str> {
+    fn visible_suggestion_state(&self) -> Option<&PromptSuggestion> {
         let suggestion = self.prompt_suggestion.as_ref()?;
         (self.has_focus
             && self.sparkle.terminal_focused
@@ -52,8 +52,11 @@ impl ChatComposer {
             && !self.popup_active()
             && !self.is_in_paste_burst()
             && !suggestion.request.cancellation.is_cancelled())
-        .then_some(suggestion.text.as_deref())
-        .flatten()
+        .then_some(suggestion)
+    }
+
+    pub(super) fn visible_prompt_suggestion(&self) -> Option<&str> {
+        self.visible_suggestion_state()?.text.as_deref()
     }
 
     pub(super) fn prompt_suggestion_lines(
@@ -64,8 +67,14 @@ impl ChatComposer {
         if options.unfocused || options.footer.is_some_and(|footer| footer.is_interactive) {
             return None;
         }
+        // Only the renderer sees the pending label. Keys and taps require actual text.
+        let text = self
+            .visible_suggestion_state()?
+            .text
+            .as_deref()
+            .unwrap_or("Generating suggestion…");
         Some(
-            textwrap::wrap(self.visible_prompt_suggestion()?, usize::from(width.max(1)))
+            textwrap::wrap(text, usize::from(width.max(1)))
                 .into_iter()
                 .map(|line| Line::from(line.into_owned().dim()))
                 .collect(),
