@@ -125,6 +125,9 @@ pub struct LifecycleOutput {
     /// [ag] Show the in-progress handoff, including recovery after a lost updater.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff: Option<serde_json::Value>,
+    /// [ag] The most recent managed fork release check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_check: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -777,6 +780,11 @@ impl Daemon {
             )
             .await;
         output.handoff = handoff;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if APPLE_SILICON {
+            output.update_check =
+                update_loop::check::diagnostics(self, settings.auto_update_enabled).await?;
+        }
         Ok(output)
     }
 
@@ -1276,6 +1284,7 @@ impl Daemon {
             cli_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             app_server_version,
             handoff: None,
+            update_check: None,
         }
     }
 
@@ -1426,6 +1435,7 @@ mod tests {
             cli_version: Some("1.2.3".to_string()),
             app_server_version: Some("1.2.4".to_string()),
             handoff: None,
+            update_check: None,
         };
         let output = RemoteControlStartOutput::Start(lifecycle_output.clone());
 

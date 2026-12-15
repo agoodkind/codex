@@ -86,7 +86,13 @@ The **Updates** tab in `/status` compares the background server version against 
 
 On Macs with Apple silicon, the CLI checks for new fork releases at startup, verifies each package before installing it for the next launch, and removes older packages after processes stop using them. Switching the managed background server from OpenAI releases to the fork requires a manual update.
 
-After the manual switch, the background server checks for fork releases separately. Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
+After the manual switch, the background server checks for fork releases every five minutes by default. The updater respects an explicit `updater.updateIntervalMinutes` value and skips scheduled checks when `updater.autoUpdateEnabled` is false.
+
+If a temporary network or HTTP error interrupts the release manifest request, Codex retries after 15 seconds, 30 seconds, one minute, two minutes, and then five minutes. Codex adds up to 10% to each delay without exceeding five minutes or a shorter configured interval. A longer `Retry-After` from GitHub takes precedence. A successful check resets the delay. Manual updates remain available between attempts.
+
+After the first release check, `codex app-server daemon version` reports the latest result in `updateCheck`. It includes the last successful check, next scheduled check, elapsed time, and consecutive failure count. When a request fails, it identifies the operation, error category, timeout, and HTTP status when available. Timestamps use milliseconds since the Unix epoch. The updater restores the next check time after a restart. A failed manual check cannot postpone an earlier retry unless GitHub requests a longer wait. Codex limits repeated error logs and records recovery once.
+
+Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
 
 When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. The original server finishes each model request and tool call already in progress. It still accepts answers, approvals and steering messages. Each chat can transfer independently.
 
@@ -159,10 +165,12 @@ Fork Rust tests:
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
-| [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures` |
+| [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures`, `ag_release_verification_preserves_failure_kinds` |
+| [Release requests](../codex-rs/app-server-daemon/src/fork_release/request_failure.rs) | `ag_release_check_classifies_transport_errors`, `ag_release_check_honors_retry_after`, `ag_release_check_rejects_invalid_retry_after` |
+| [Release checks](../codex-rs/app-server-daemon/src/update_loop/check_tests.rs) | `ag_fork_schedule_respects_custom_intervals_and_disabled_updates`, `ag_manifest_timeout_backs_off_and_recovers_once`, `ag_only_transient_manifest_failures_schedule_early_checks`, `ag_release_rate_limit_survives_restart`, `ag_thousand_failed_checks_bound_state_and_log_volume`, `ag_release_retry_survives_restart_and_manual_failure` |
 | [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag`, `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update`, `ag_manual_updates_use_handoff_without_enabling_scheduled_updates`, `ag_daemon_updates_exclude_a_second_installer_until_release` |
 | [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_failed_promotion_keeps_the_successor_available_after_retries`, `ag_partial_handoff_retries_before_reversing_without_restart_loops`, `ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest` |
-| [Recovery delays](../codex-rs/app-server-daemon/src/update_loop_tests.rs) | `ag_recovery_backs_off_after_repeated_failures` |
+| [Updater scheduling](../codex-rs/app-server-daemon/src/update_loop_tests.rs) | `ag_recovery_backs_off_after_repeated_failures`, `ag_manual_update_can_run_during_manifest_backoff` |
 | [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update` |
 | [CLI installation confirmation](../codex-rs/cli/src/daemon_install_tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_handoff_requires_release_and_confirmation_before_promotion`, `ag_reverse_handoff_requires_explicit_release` |

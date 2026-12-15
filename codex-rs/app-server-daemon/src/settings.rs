@@ -11,7 +11,8 @@ use serde_json::Map;
 use serde_json::Value;
 use tokio::fs;
 
-pub(crate) const DEFAULT_UPDATE_INTERVAL_MINUTES: u32 = 60;
+// [ag] Only Apple silicon daemons check the fork manifest on a schedule.
+pub(crate) const DEFAULT_UPDATE_INTERVAL_MINUTES: u32 = if crate::APPLE_SILICON { 5 } else { 60 };
 pub(crate) const DEFAULT_SHUTDOWN_GRACE_SECONDS: u32 = 60;
 pub(crate) const MAX_SHUTDOWN_GRACE_SECONDS: u32 = 5 * 60;
 

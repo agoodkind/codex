@@ -462,6 +462,105 @@ fn manual_update_daemon(home: &TempDir) -> (Daemon, String) {
     )
 }
 
+// [ag] The updater uses the same installation reservation for scheduled and manual checks.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[tokio::test(start_paused = true)]
+async fn ag_manual_update_can_run_during_manifest_backoff() -> anyhow::Result<()> {
+    use anyhow::Context;
+    use tokio::io::AsyncReadExt;
+    use tokio::io::AsyncWriteExt;
+
+    struct ManifestRequests(
+        tokio::sync::mpsc::Sender<tokio::sync::oneshot::Sender<anyhow::Result<Vec<u8>>>>,
+    );
+    impl InstallerHttp for ManifestRequests {
+        async fn get(&self, _: &str) -> anyhow::Result<InstallerResponse> {
+            panic!("A fork release must not use the standalone installer")
+        }
+        async fn manifest(&self) -> anyhow::Result<Vec<u8>> {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            self.0
+                .send(tx)
+                .await
+                .map_err(|_| anyhow::anyhow!("Test receiver closed"))?;
+            rx.await?
+        }
+    }
+    let home = TempDir::new()?;
+    let (daemon, original) = manual_update_daemon(&home);
+    let root = home.path().join("packages/standalone");
+    let release = "1.0.0+ag.1-aarch64-apple-darwin";
+    std::fs::rename(
+        root.join("releases").join(original),
+        root.join("releases").join(release),
+    )?;
+    std::fs::remove_file(root.join("current"))?;
+    std::os::unix::fs::symlink(root.join("releases").join(release), root.join("current"))?;
+    std::fs::write(root.join("auto-update-version"), release)?;
+    let identity = executable_identity(&daemon.managed_codex_bin).await?;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let http = ManifestRequests(tx);
+    let scheduler = super::run_with_http(&http, &daemon, &identity, None);
+    tokio::pin!(scheduler);
+    let client = async {
+        let check = rx.recv().await.context("Missing scheduled check")?;
+        assert!(super::fork::claim_update(&root).is_err());
+        let mut socket =
+            codex_uds::UnixStream::connect(&daemon.manual_update_socket_path()).await?;
+        socket.write_all(b"update\n").await?;
+        tokio::time::advance(Duration::from_secs(15)).await;
+        let start = tokio::time::Instant::now();
+        let timeout =
+            crate::fork_release::RequestFailure::from(ureq::Error::Timeout(ureq::Timeout::Global));
+        assert!(check.send(Err(timeout.into())).is_ok());
+        let manual = rx.recv().await.context("Missing manual check")?;
+        assert!(start.elapsed() < Duration::from_secs(15));
+        let report = super::check::diagnostics(&daemon, true)
+            .await?
+            .context("Missing check report")?;
+        assert_eq!(report["failure"], "timeout");
+        let next = report["nextCheckAtMs"]
+            .as_u64()
+            .context("Missing next check")?
+            - report["checkedAtMs"]
+                .as_u64()
+                .context("Missing check time")?;
+        assert!((15000..=16500).contains(&next));
+        assert!(
+            manual
+                .send(Ok(serde_json::to_vec(&serde_json::json!({
+                    "upstream":"1.0.0","revision":1,"tag":"v1.0.0+ag.1","sha256":"a".repeat(64)
+                }))?))
+                .is_ok()
+        );
+        let mut response = Vec::new();
+        socket.read_to_end(&mut response).await?;
+        let outcome: Result<UpdateOutput, String> = serde_json::from_slice(&response)?;
+        assert_eq!(
+            outcome.map_err(anyhow::Error::msg)?.status,
+            UpdateStatus::NoUpdate
+        );
+        drop(super::fork::claim_update(&root)?);
+        assert!(!super::fork::pending(&daemon)?);
+        let _scheduled = rx.recv().await.context("Missing next scheduled check")?;
+        assert!(start.elapsed() >= Duration::from_secs(300));
+        let after = super::check::diagnostics(&daemon, true)
+            .await?
+            .context("Missing manual result")?;
+        assert_eq!(after["status"], "current");
+        assert_eq!(after["consecutiveFailures"], 0);
+        assert_eq!(
+            std::fs::read_to_string(root.join("auto-update-version"))?,
+            release
+        );
+        anyhow::Ok(())
+    };
+    tokio::select! {
+        result=&mut scheduler=>panic!("Updater stopped before the manual request: {result:?}"),
+        result=client=>result,
+    }
+}
+
 #[cfg(unix)]
 fn test_terminate() -> tokio::signal::unix::Signal {
     tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())

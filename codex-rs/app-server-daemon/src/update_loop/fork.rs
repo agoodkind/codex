@@ -3,6 +3,7 @@
 
 use super::UpdateLoopControl;
 use super::UpdateTrigger;
+use super::check::Operation;
 use super::selected_release;
 use crate::Daemon;
 use crate::RestartIfRunningOutcome;
@@ -165,23 +166,33 @@ fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>>
         manifest.tag == format!("v{version}"),
         "Fork release tag does not match its manifest"
     );
+    ensure!(
+        manifest.sha256.len() == 64
+            && manifest
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')),
+        "Invalid SHA-256 in the release manifest"
+    );
     Ok((target > current).then_some(version))
 }
 
-fn stage(root: &Path, installed: &str) -> Result<Option<(tempfile::TempDir, String)>> {
-    let manifest: Manifest = serde_json::from_slice(&fork_release::metadata(&format!(
-        "{RELEASES}/latest/download/manifest.json"
-    ))?)?;
-    let Some(version) = newer_release(installed, &manifest)? else {
-        return Ok(None);
-    };
+fn stage(root: &Path, version: &str, manifest: &Manifest) -> Result<(tempfile::TempDir, String)> {
     let archive = fork_release::download(&format!(
         "{RELEASES}/download/{}/codex-{TARGET}.tar.gz",
         manifest.tag
-    ))?;
+    ))
+    .context(Operation::Archive)?;
     let stage = tempfile::tempdir_in(root)?;
     let payload = stage.path().join("payload");
-    fork_release::unpack(&payload, &manifest, archive, fork_release::verify)?;
+    fork_release::unpack(&payload, manifest, archive, fork_release::verify)
+        .context(Operation::Verify)?;
+    verify_package(&payload, version).context(Operation::Verify)?;
+    symlink("bin/codex", payload.join("codex"))?;
+    Ok((stage, format!("{version}-{TARGET}")))
+}
+
+fn verify_package(payload: &Path, version: &str) -> Result<()> {
     let package: serde_json::Value =
         serde_json::from_slice(&fs::read(payload.join("codex-package.json"))?)?;
     ensure!(
@@ -190,17 +201,24 @@ fn stage(root: &Path, installed: &str) -> Result<Option<(tempfile::TempDir, Stri
             && package["entrypoint"] == "bin/codex",
         "Fork package metadata does not match the verified release"
     );
-    symlink("bin/codex", payload.join("codex"))?;
-    Ok(Some((stage, format!("{version}-{TARGET}"))))
+    Ok(())
 }
 
 pub(super) async fn download(
+    http: &impl super::InstallerHttp,
     root: &Path,
     installed: &str,
 ) -> Result<Option<(tempfile::TempDir, String)>> {
+    let bytes = http.manifest().await.context(Operation::Manifest)?;
+    let manifest: Manifest = serde_json::from_slice(&bytes).context(Operation::ValidateManifest)?;
+    let Some(version) = newer_release(installed, &manifest).context(Operation::ValidateManifest)?
+    else {
+        return Ok(None);
+    };
     let directory = root.to_owned();
-    let version = installed.to_owned();
-    tokio::task::spawn_blocking(move || stage(&directory, &version)).await?
+    tokio::task::spawn_blocking(move || stage(&directory, &version, &manifest))
+        .await?
+        .map(Some)
 }
 
 fn check_selection(daemon: &Daemon, root: &Path, previous: &Path) -> Result<()> {
@@ -588,7 +606,7 @@ mod tests {
             upstream: "0.177.3".into(),
             revision: 10,
             tag: "v0.177.3+ag.10".into(),
-            sha256: String::new(),
+            sha256: "a".repeat(64),
         };
         assert_eq!(
             newer_release("0.177.3", &release).unwrap().as_deref(),
@@ -601,6 +619,9 @@ mod tests {
         );
         assert!(newer_release("0.177.3+ag.10", &release).unwrap().is_none());
         assert!(newer_release("0.178.0+ag.1", &release).unwrap().is_none());
+        release.sha256.clear();
+        assert!(newer_release("0.177.3+ag.9", &release).is_err());
+        release.sha256 = "a".repeat(64);
         release.tag = "v0.177.3+ag.9".into();
         assert!(newer_release("0.177.3+ag.9", &release).is_err());
     }
