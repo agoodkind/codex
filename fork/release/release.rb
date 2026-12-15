@@ -43,13 +43,28 @@ module Release
     latest + 1
   end
 
-  def check_main
-    head = capture("gh", "api", "repos/agoodkind/codex/commits/main", "--jq", ".sha")
-    raise "The release commit differs from main" unless head == ENV.fetch("GITHUB_SHA")
+  def compare(base, head)
+    capture("gh", "api", "repos/agoodkind/codex/compare/#{base}...#{head}", "--jq", ".status")
+  end
+
+  def check_release_commit(published_tag: nil)
+    commit = ENV.fetch("GITHUB_SHA")
+    unless %w[ahead identical].include?(compare(commit, "main"))
+      raise "Cannot release #{commit} outside the history of main"
+    end
+
+    latest = capture("gh", "api", "repos/agoodkind/codex/releases/latest", "--jq", ".tag_name")
+    if published_tag
+      raise "The latest release is #{latest}, expected #{published_tag}" unless latest == published_tag
+      raise "#{latest} does not point to #{commit}" unless compare(latest, commit) == "identical"
+      return
+    end
+
+    raise "Release commit #{commit} must follow #{latest}" unless compare(latest, commit) == "ahead"
   end
 
   def prepare
-    check_main
+    check_release_commit
     pages = capture("gh", "api", "--paginate", "--slurp", "repos/agoodkind/codex/releases?per_page=100")
     tags = JSON.parse(pages).flatten.map { |release| release.fetch("tag_name") }
     revision = next_revision(upstream, tags)
@@ -72,7 +87,7 @@ module Release
   end
 
   def publish
-    check_main
+    check_release_commit
     digest = Digest::SHA256.file(ARCHIVE).hexdigest
     raise "Archive differs from the verified build" unless digest == ENV.fetch("VERIFIED_SHA")
 
@@ -86,16 +101,15 @@ module Release
   end
 
   def report
-    check_main
     jobs = JSON.parse(ENV.fetch("JOBS"))
     if jobs.fetch("publish").fetch("result") == "success"
       tag = "v#{upstream}+ag.#{ENV.fetch('CODEX_FORK_REVISION')}"
-      latest = capture("gh", "api", "repos/agoodkind/codex/releases/latest", "--jq", ".tag_name")
-      raise "The latest release is #{latest}, expected #{tag}" unless latest == tag
+      check_release_commit(published_tag: tag)
 
       return status("published", "Published #{tag}")
     end
 
+    check_release_commit
     stages = jobs.select { |_, job| %w[failure cancelled].include?(job.fetch("result")) }
     raise "Missing failed release stage" if stages.empty?
 

@@ -101,7 +101,13 @@ Both updaters check each executable and library against its signing requirement.
 
 The [sync workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
 
-The [Fork tests workflow](../.github/workflows/fork-check.yml) runs all `ag_` Rust unit tests on Linux for every pull request and push to `main`. On `integrate/*` branches, the **Fork tests** job compares the passing test list against the successful Linux run for the pull request base commit on `main`. A missing test or an unavailable base run fails the check and blocks automatic merging.
+The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release tests and all `ag_` Rust unit tests on Linux. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
+
+On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. A missing test or an unavailable base run fails the check and blocks automatic merging.
+
+The [Apple Silicon release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
+
+The [release tests](release/release_test.rb) verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
 
 ## Rust test index
 

@@ -424,7 +424,7 @@ pub(crate) struct ForkStatus {
 }
 
 impl ForkStatus {
-    // [ag] Link to the release list because a new push can replace the build during a session.
+    // [ag] Link to the release list to show both active and queued builds.
     fn header_line(&self) -> HyperlinkLine {
         const RELEASE_RUNS: &str = "https://github.com/agoodkind/codex/actions/workflows/fork-release.yml?query=branch%3Amain+event%3Apush";
 
