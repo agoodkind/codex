@@ -31,6 +31,7 @@ impl CollaborationModeState {
         messages: ResolvedCollaborationModeMessages<'_>,
         update_plan_enabled: bool,
         custom_model_catalog: bool,
+        blocking_only: bool,
     ) -> Self {
         let bundled = ResolvedModelMessages::bundled().collaboration_modes();
         // Before Plan, preserve custom caller text only when it would win over the catalog.
@@ -48,7 +49,7 @@ impl CollaborationModeState {
         };
         let instructions = catalog_instructions.or(supplied).map(str::to_string);
         let instructions = instructions.map(|instructions| {
-            if update_plan_enabled {
+            if update_plan_enabled && !blocking_only {
                 return instructions;
             }
             let builtin = match catalog_instructions {
@@ -61,11 +62,17 @@ impl CollaborationModeState {
                     instructions == bundled.default.text() || instructions == bundled.plan.text()
                 }
             };
-            if builtin {
-                without_update_plan_instructions(&instructions)
-            } else {
-                instructions
+            if !builtin {
+                return instructions;
             }
+            let mut instructions = instructions;
+            if !update_plan_enabled {
+                instructions = without_update_plan_instructions(&instructions);
+            }
+            if blocking_only {
+                instructions = crate::context::blocking_questions::instructions(&instructions);
+            }
+            instructions
         });
         // Keep an empty-state snapshot so removing instructions clears retained history only once.
         let fragment = CollaborationModeInstructions {

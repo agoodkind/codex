@@ -18,6 +18,21 @@ On the first tool call, the fork verifies OpenAI’s signature on the standalone
 
 The fork closes the tool host when the conversation releases its connection. If the host disconnects during a call, Codex reports the failure without repeating the action.
 
+## Blocking questions
+
+With these settings, Codex opens the question picker immediately in Plan and Default modes. Select an option or enter a custom answer to resume the turn. Esc interrupts the turn. The picker does not submit an answer after a timeout.
+
+```toml
+[tools.experimental_request_user_input]
+enabled = true
+blocking_only = true
+
+[features]
+default_mode_request_user_input = true
+```
+
+The `blocking_only` setting defaults to `false`. Enabling it removes both asynchronous questions and freeform asynchronous messages from the available tools. Agents can still post progress updates in commentary. Shift+Left still edits queued messages.
+
 ## Prompt suggestions
 
 Codex requests a prompt suggestion after a successful reply and when a conversation reopens with an empty composer. Forked conversations and side chats use inherited history to request a prompt suggestion before their first local message. A new conversation with an empty history waits until the first reply finishes. Starting a tool server can temporarily hide an active prompt suggestion without canceling it.
@@ -96,6 +111,8 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| [Question tool selection](../codex-rs/core/src/tools/spec_plan_tests.rs) | `ag_blocking_questions_only_register_the_direct_picker` |
+| [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) | `ag_blocking_picker_waits_past_the_answer_timeout` |
 | [Chrome tool host](../codex-rs/codex-mcp/src/connection_manager/browser_host_tests.rs) | `ag_only_chatgpt_local_chrome_registration_uses_host`, `ag_browser_host_reuses_chat_and_routes_approvals`, `ag_browser_host_streams_bytes_and_reports_disconnects` |
 | [MCP discovery and file verification](../codex-rs/codex-mcp/src/resource_client/commands/tests.rs) | `ag_prompt_pages_preserve_parameters_and_assistant_messages`, `ag_mcp_skill_rejects_modified_supporting_files` |
 | [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
@@ -109,7 +126,7 @@ Fork Rust tests:
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | `ag_osc_7577_reports_saved_threads_per_full_access_pane`, `ag_full_access_excludes_project_and_workspace_installations` |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
-| [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override` |
+| [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
 | [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields` |
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
@@ -140,5 +157,9 @@ Fork Rust tests:
 | [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
 
 The [CLI integration tests](../codex-rs/cli/tests/daemon_startup.rs) `terminal_resume_reports_codex_by_name_and_clears_on_quit` and `terminal_resume_reports_full_access_without_a_known_terminal_brand` verify the authenticated command and its removal on quit.
+
+The [model instruction test](../codex-rs/core/tests/suite/base_instructions.rs) `ag_blocking_questions_replace_only_model_guidance` checks that Codex replaces asynchronous question instructions and preserves unrelated guidance.
+
+The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_user_input.rs) `ag_blocking_questions_wait_in_both_modes` checks that both modes request a blocking answer and resolve the request before completing the turn.
 
 The [Core integration test](../codex-rs/core/tests/suite/abort_tasks.rs) `ag_update_waits_for_question_and_recovers_its_result_once` checks that a resumed turn keeps its ID and records an answer once.

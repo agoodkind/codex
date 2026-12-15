@@ -90,7 +90,10 @@ fn tools_experimental_request_user_input_defaults_to_enabled() {
         cfg.tools,
         Some(ToolsToml {
             web_search: None,
-            experimental_request_user_input: Some(ExperimentalRequestUserInput { enabled: true }),
+            experimental_request_user_input: Some(ExperimentalRequestUserInput {
+                enabled: true,
+                blocking_only: false
+            }),
             update_plan: None,
         })
     );
@@ -110,7 +113,10 @@ enabled = false
         cfg.tools,
         Some(ToolsToml {
             web_search: None,
-            experimental_request_user_input: Some(ExperimentalRequestUserInput { enabled: false }),
+            experimental_request_user_input: Some(ExperimentalRequestUserInput {
+                enabled: false,
+                blocking_only: false
+            }),
             update_plan: None,
         })
     );

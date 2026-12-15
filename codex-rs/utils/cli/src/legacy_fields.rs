@@ -36,8 +36,9 @@ pub(super) fn fields(path: &str) -> &'static str {
         "agents.*" => "config_file description nickname_candidates",
         "analytics" | "cloud.skills" | "feedback" | "orchestrator.mcp" | "orchestrator.skills"
         | "plugins._default" | "profiles.*.analytics"
-        | "profiles.*.tools.experimental_request_user_input" | "profiles.*.tools.update_plan"
-        | "skills.bundled" | "tools.experimental_request_user_input" | "tools.update_plan" => "enabled",
+        | "profiles.*.tools.update_plan" | "skills.bundled" | "tools.update_plan" => "enabled",
+        // [ag] Allow individual launches to use the blocking question picker.
+        "profiles.*.tools.experimental_request_user_input" | "tools.experimental_request_user_input" => "enabled blocking_only",
         "approval_policy" | "profiles.*.approval_policy" => "granular",
         "approval_policy.granular" | "profiles.*.approval_policy.granular" => "mcp_elicitations request_permissions rules sandbox_approval skill_approval",
         "apps" | "plugins" => "* _default",

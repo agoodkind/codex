@@ -1808,6 +1808,25 @@ mod tests {
     }
 
     #[test]
+    fn ag_blocking_picker_waits_past_the_answer_timeout() {
+        let (tx, mut rx) = test_sender();
+        let mut overlay = RequestUserInputOverlay::new(
+            request_event("turn-1", vec![question_with_options("q1", "First")]),
+            tx,
+            /*has_input_focus*/ true,
+            /*enhanced_keys_supported*/ false,
+            /*disable_paste_burst*/ false,
+        );
+        let now = Instant::now() + AUTO_RESOLUTION_HIDDEN_GRACE + AUTO_RESOLUTION_VISIBLE_COUNTDOWN;
+        overlay.pre_draw_tick(now);
+        assert!(!overlay.done);
+        assert!(rx.try_recv().is_err());
+        overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
+        let (_, _, response) = expect_user_input_answer(rx.try_recv().expect("selected answer"));
+        assert_eq!(response.answers["q1"].answers, vec!["Option 1"]);
+    }
+
+    #[test]
     fn auto_resolution_absent_has_no_timer() {
         let (tx, _rx) = test_sender();
         let overlay = RequestUserInputOverlay::new(
