@@ -1888,6 +1888,11 @@
     "ExperimentalRequestUserInput": {
       "additionalProperties": false,
       "properties": {
+        "blocking_only": {
+          "default": false,
+          "description": "[ag] Wait for a reply and disable asynchronous user messaging tools.",
+          "type": "boolean"
+        },
         "enabled": {
           "default": true,
           "type": "boolean"

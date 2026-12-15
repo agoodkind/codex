@@ -397,6 +397,7 @@ async fn new_config(
         web_search_config: None,
         use_search_mcp: None,
         experimental_request_user_input_enabled: true,
+        request_user_input_blocking_only: false,
         update_plan_enabled: true,
         tool_registry: Default::default(),
         response_process_mode: Default::default(),

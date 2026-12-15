@@ -977,6 +977,50 @@ async fn update_plan_tool_respects_config_gate() {
 }
 
 #[tokio::test]
+async fn ag_blocking_questions_only_register_the_direct_picker() {
+    for deferred in [false, true] {
+        let plan = probe(|turn| {
+            set_features(
+                turn,
+                &[
+                    Feature::CodeMode,
+                    Feature::CodeModeOnly,
+                    Feature::SendMessageToUserAsync,
+                ],
+            );
+            update_config(turn, |config| {
+                config.request_user_input_blocking_only = true;
+            });
+            update_turn_settings_for_test(turn, |settings| {
+                let model = Arc::make_mut(&mut settings.model_info);
+                model.supports_search_tool = true;
+                model.deferred_message_user_tools = deferred;
+                model.experimental_supported_tools = vec![
+                    "request_user_input_async".into(),
+                    "send_user_message_async".into(),
+                    "send_message_to_user_async".into(),
+                ];
+            });
+        })
+        .await;
+        let picker = ToolName::namespaced("message_user", "request_user_input").to_string();
+        assert_eq!(plan.exposure(&picker), ToolExposure::DirectModelOnly);
+        assert_eq!(
+            plan.namespace_function_names("message_user"),
+            &["request_user_input"]
+        );
+        for name in [
+            "request_user_input_async",
+            "send_user_message_async",
+            "send_message_to_user_async",
+        ] {
+            let namespaced = ToolName::namespaced("message_user", name).to_string();
+            plan.assert_registered_lacks(&[name, &namespaced]);
+        }
+    }
+}
+
+#[tokio::test]
 async fn request_user_input_respects_direct_only_namespace_with_search() {
     let question = ToolName::namespaced("message_user", "request_user_input").to_string();
     let plan = probe(|turn| {

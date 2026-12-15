@@ -1523,11 +1523,19 @@ fn add_core_utility_tools(
         ));
     }
 
-    if turn_context.config.experimental_request_user_input_enabled {
+    // [ag] Present the picker directly even when Code Mode defers other tools.
+    let blocking_only = turn_context.config.request_user_input_blocking_only;
+    if turn_context.config.experimental_request_user_input_enabled
+        && !(blocking_only && turn_context.root_capabilities_restricted)
+    {
         let handler = RequestUserInputHandler {
             available_modes: request_user_input_available_modes(features),
         };
-        let exposure = context.request_tool_exposure(registry, &handler.tool_name());
+        let exposure = if blocking_only {
+            ToolExposure::DirectModelOnly
+        } else {
+            context.request_tool_exposure(registry, &handler.tool_name())
+        };
         registry.add_with_exposure(handler, exposure);
     }
 
@@ -1545,7 +1553,8 @@ fn add_core_utility_tools(
     } else {
         ToolExposure::DirectModelOnly
     };
-    if turn_context.config.experimental_request_user_input_enabled
+    if !blocking_only
+        && turn_context.config.experimental_request_user_input_enabled
         && !turn_context.root_capabilities_restricted
         && context
             .model_info
@@ -1582,7 +1591,7 @@ fn add_core_utility_tools(
                 .any(|tool| tool == "send_message_to_user_async"));
     let subagent_messages = features.subagent_async_messages_enabled
         && turn_context.session_source.parent_thread_id().is_some();
-    if root_messages || subagent_messages {
+    if !blocking_only && (root_messages || subagent_messages) {
         let exposure = match (
             can_defer_user_messages,
             features.async_messages_in_code_mode,

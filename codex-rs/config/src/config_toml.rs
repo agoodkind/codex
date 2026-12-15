@@ -760,6 +760,9 @@ pub enum ResponseProcessMode {
 pub struct ExperimentalRequestUserInput {
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// [ag] Wait for a reply and disable asynchronous user messaging tools.
+    #[serde(default)]
+    pub blocking_only: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]

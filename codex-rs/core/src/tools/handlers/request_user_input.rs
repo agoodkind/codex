@@ -75,7 +75,8 @@ impl RequestUserInputHandler {
             .map_err(FunctionCallError::RespondToModel)?;
         let args = RequestUserInputArgs {
             questions: args.questions,
-            is_blocking: mode == ModeKind::Plan,
+            // [ag] A blocking picker never submits an empty answer on timeout.
+            is_blocking: mode == ModeKind::Plan || turn.config.request_user_input_blocking_only,
             auto_resolution_ms: None,
         };
         // Retain answers even while an older checkpoint needs compatibility review.

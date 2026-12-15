@@ -6,6 +6,7 @@ mod apps_instructions;
 mod audio_transcript_provider;
 mod available_plugins_instructions;
 mod base_instructions;
+pub(crate) mod blocking_questions;
 mod compaction_summary;
 mod content_filter_guidance;
 mod contextual_user_message;
