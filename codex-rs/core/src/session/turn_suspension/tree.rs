@@ -27,7 +27,7 @@ impl Member {
     async fn prepare(thread: Arc<CodexThread>, cancel: &CancellationToken) -> Option<Self> {
         if thread.has_shutdown_status()
             || thread.session.is_hosted_worker()
-            || thread.session.live_thread().is_none()
+            || (thread.session.live_thread().is_none() && !thread.config_snapshot().await.ephemeral)
         {
             return None;
         }
@@ -64,7 +64,8 @@ impl Member {
             return Ok(false);
         }
         let Some(writer) = session.live_thread() else {
-            return Ok(false);
+            self.thread.begin_ephemeral_capture();
+            return Ok(true);
         };
         writer.flush().await.map_err(|error| {
             CodexErr::Fatal(format!(
@@ -154,6 +155,11 @@ impl ThreadManager {
         {
             return Ok(None);
         }
+        if members.iter().any(|member| {
+            member.thread.session.live_thread().is_some() != root.session.live_thread().is_some()
+        }) {
+            return Ok(None);
+        }
         let mut ids = Vec::with_capacity(members.len());
         for member in &members {
             if !member.ready().await? {
@@ -202,6 +208,7 @@ fn commit(
     let mut active = Vec::with_capacity(members.len());
     let mut waiting_children = Vec::new();
     let mut queues = Vec::with_capacity(members.len());
+    let mut temporary = Vec::new();
     let mut pauses = Vec::with_capacity(members.len());
     for member in members.iter_mut() {
         let session = &member.thread.session;
@@ -211,6 +218,13 @@ fn commit(
         if !member.thread.io.tx_sub.is_empty()
             || !session.approval_publications.is_empty()
             || *session.subscribe_elicitation_pause_state().borrow()
+        {
+            return Ok(None);
+        }
+        if session.live_thread().is_none()
+            && !member
+                .thread
+                .has_ephemeral_capture(member.pause.as_ref().map(|pause| pause.turn_id.as_str()))
         {
             return Ok(None);
         }
@@ -243,19 +257,31 @@ fn commit(
         {
             waiting_children.push(session.thread_id);
         }
+        if session.live_thread().is_none() {
+            temporary.push(&member.thread);
+        }
         queues.push(&session.input_queue);
         active.push(turn);
     }
     let runtime = &root.session.services.local_agent_runtime;
     if runtime
-        .close_tree_for_update(active.len(), &waiting_children, true, || {
-            queues.iter().try_fold(0usize, |count, queue| {
-                Some(count + queue.queued_results_for_update()?)
-            })
-        })
+        .close_tree_for_update(
+            active.len(),
+            &waiting_children,
+            root.session.live_thread().is_some(),
+            || {
+                let count = queues.iter().try_fold(0usize, |count, queue| {
+                    Some(count + queue.queued_results_for_update()?)
+                })?;
+                Some(count)
+            },
+        )
         .is_err()
     {
         return Ok(None);
+    }
+    for member in temporary {
+        member.confirm_ephemeral_capture();
     }
     for mut store in stores {
         store.commit_transfer();

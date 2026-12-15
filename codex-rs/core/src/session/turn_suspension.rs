@@ -19,9 +19,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-// [ag] Each attempt owns one registration until its caller drops or commits the pause.
+mod ephemeral;
 mod tree;
 
+// [ag] Each attempt owns one registration until its caller drops or commits the pause.
 struct UpdateRequest {
     owner: std::sync::Weak<()>,
     ready: Mutex<Option<oneshot::Sender<UpdatePause>>>,
@@ -194,8 +195,7 @@ impl CodexThread {
             if context.sub_id != expected_turn_id || task.cancellation_token.is_cancelled() {
                 return Err(SuspendTurnOutcome::NotActive);
             }
-            if task.kind != TaskKind::Regular || context.realtime_active || context.config.ephemeral
-            {
+            if task.kind != TaskKind::Regular || context.realtime_active {
                 return Err(SuspendTurnOutcome::UnsupportedTask);
             }
             if !context.extension_data.insert_if(
@@ -411,13 +411,12 @@ pub(super) async fn suspend_turn_and_shutdown(
         return Ok(SuspendTurnOutcome::UnsupportedTask);
     }
 
-    let live_thread = session
-        .live_thread_for_persistence("suspend an unfinished root turn")
-        .map_err(|error| CodexErr::Fatal(error.to_string()))?;
-    // Flush before canceling execution so a persistence failure leaves the original turn running.
-    live_thread.flush().await.map_err(|error| {
-        CodexErr::Fatal(format!("flush before root turn suspension failed: {error}"))
-    })?;
+    let live_thread = session.live_thread();
+    if let Some(writer) = live_thread {
+        writer.flush().await.map_err(|error| {
+            CodexErr::Fatal(format!("flush before root turn suspension failed: {error}"))
+        })?;
+    }
 
     // The flush can yield while the active turn completes or changes. Recheck its
     // kind under the same lock used to remove it.
@@ -431,6 +430,19 @@ pub(super) async fn suspend_turn_and_shutdown(
         };
         if task.kind != TaskKind::Regular {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
+        }
+        // [ag] Only an approved in-memory checkpoint can replace a durable writer.
+        if live_thread.is_none()
+            && (!task.turn_context.config.ephemeral
+                || task
+                    .turn_context
+                    .extension_data
+                    .get::<CommittedUpdate>()
+                    .is_none())
+        {
+            return Err(CodexErr::Fatal(
+                "Cannot suspend a turn without a writer or temporary checkpoint".into(),
+            ));
         }
         // [ag] Close admission last. Every earlier refusal leaves the task runnable.
         if let Some(pause) = &update
@@ -515,12 +527,14 @@ pub(super) async fn suspend_turn_and_shutdown(
     // If either persistence step fails, do not report success: the current worker
     // retains ownership until worker-failure recovery can take responsibility.
     handlers::shutdown_session_runtime(session).await;
-    live_thread.flush().await.map_err(|error| {
-        CodexErr::Fatal(format!("flush after root turn suspension failed: {error}"))
-    })?;
-    live_thread.shutdown().await.map_err(|error| {
-        CodexErr::Fatal(format!("close suspended root turn writer failed: {error}"))
-    })?;
+    if let Some(writer) = live_thread {
+        writer.flush().await.map_err(|error| {
+            CodexErr::Fatal(format!("flush after root turn suspension failed: {error}"))
+        })?;
+        writer.shutdown().await.map_err(|error| {
+            CodexErr::Fatal(format!("close suspended root turn writer failed: {error}"))
+        })?;
+    }
     recorded?;
     crate::agent::turn_metrics::record_suspension(&task.turn_context);
     // Announce completion only after extension cleanup and writer closure so a
@@ -537,21 +551,22 @@ pub(super) async fn suspend_turn_and_shutdown(
 pub(super) async fn stop_tree_member(session: &Arc<Session>) -> bool {
     let runtime = &session.services.local_agent_runtime;
     let submission_id = super::new_submission_id();
+    let committed = session
+        .active_turn
+        .lock()
+        .await
+        .as_ref()
+        .and_then(|turn| turn.task.as_ref())
+        .is_some_and(|task| {
+            task.turn_context
+                .extension_data
+                .get::<CommittedUpdate>()
+                .is_some()
+        });
     if let Some(root) = runtime.suspension_root()
-        && session.live_thread().is_some()
+        && (session.live_thread().is_some() || committed)
         && (root == session.thread_id
-            || session
-                .active_turn
-                .lock()
-                .await
-                .as_ref()
-                .and_then(|turn| turn.task.as_ref())
-                .is_some_and(|task| {
-                    task.turn_context
-                        .extension_data
-                        .get::<CommittedUpdate>()
-                        .is_some()
-                })
+            || committed
             || session
                 .multi_agent_version()
                 .is_some_and(MultiAgentVersion::uses_v2_runtime)

@@ -204,6 +204,23 @@ impl ThreadManager {
             .await
     }
 
+    /// [ag] Restore a temporary child under a previously loaded temporary parent.
+    pub async fn load_temporary_update_agent(
+        &self,
+        root: &Arc<CodexThread>,
+        child_id: ThreadId,
+        history: Arc<Vec<RolloutItem>>,
+        developer_instructions: Option<String>,
+    ) -> CodexResult<LoadedSuspendedAgent> {
+        self.check_local_agent_root(root).await?;
+        root.session
+            .services
+            .local_agent_runtime
+            .control(root.session.session_id())
+            .load_temporary_child(root, child_id, history, developer_instructions)
+            .await
+    }
+
     /// [ag] Restore an agent for live migration without starting any model work.
     pub async fn load_update_agent(
         &self,

@@ -564,8 +564,10 @@ impl codex_extension_api::ToolLifecycleContributor for StepGate {
 }
 
 // [ag] A recovered turn uses the sender's snapshot. A new turn selects current exports.
+#[test_case(false; "persistent chat")]
+#[test_case(true; "temporary chat")]
 #[tokio::test]
-async fn ag_live_update_resumes_original_environment() -> anyhow::Result<()> {
+async fn ag_live_update_resumes_original_environment(ephemeral: bool) -> anyhow::Result<()> {
     use codex_protocol::launch_environment::EnvironmentSnapshot;
 
     let server = start_mock_server().await;
@@ -578,7 +580,8 @@ async fn ag_live_update_resumes_original_environment() -> anyhow::Result<()> {
         test_codex()
             .with_extensions(Arc::clone(&extensions))
             .with_model("gpt-5.6-sol")
-            .with_config(|config| {
+            .with_config(move |config| {
+                config.ephemeral = ephemeral;
                 config
                     .features
                     .enable(Feature::Collab)
@@ -609,14 +612,21 @@ async fn ag_live_update_resumes_original_environment() -> anyhow::Result<()> {
         .await?
         .expect("started turn");
     let token = tokio_util::sync::CancellationToken::new();
-    let update =
-        source
-            .thread_manager
-            .suspend_agent_tree_for_update(&source.codex, &token, async |_| true);
-    tokio::pin!(update);
-    assert!(futures::poll!(update.as_mut()).is_pending());
-    release.send(()).expect("allow source tool result");
-    let saved = update.await?.expect("suspended tree");
+    let mut checkpoint = None;
+    let saved = {
+        let update = source.thread_manager.suspend_agent_tree_for_update(&source.codex, &token, async |_| {
+            if ephemeral {
+                let history = source.codex.ephemeral_history_for_update().await.expect("temporary checkpoint");
+                assert!(history.iter().any(|item| matches!(item.event_msg(), Some(EventMsg::TurnStarted(event)) if event.turn_id == turn_id)));
+                checkpoint = Some(serde_json::to_vec(&history).expect("encode private checkpoint"));
+            }
+            true
+        });
+        tokio::pin!(update);
+        assert!(futures::poll!(update.as_mut()).is_pending());
+        release.send(()).expect("allow source tool result");
+        update.await?.expect("suspended tree")
+    };
     assert_eq!(saved.root_turn_id.as_ref(), Some(&turn_id));
 
     let replacement = start_mock_server().await;
@@ -630,9 +640,32 @@ async fn ag_live_update_resumes_original_environment() -> anyhow::Result<()> {
         ],
     )
     .await;
-    let target = builder()
-        .restart_with_auto_env(&replacement, &source)
-        .await?;
+    let (target, thread) = if let Some(bytes) = checkpoint {
+        let target = builder().build_with_auto_env(&replacement).await?;
+        let mut options = target.start_thread_options().await;
+        options.initial_history =
+            codex_history::InitialHistory::Resumed(codex_history::ResumedHistory {
+                history_revision: None,
+                conversation_id: source.session_configured.thread_id,
+                rollout_path: None,
+                history: Arc::new(serde_json::from_slice(&bytes)?),
+            });
+        let restored = target.thread_manager.start_thread(options).await?;
+        assert_eq!(restored.thread_id, source.session_configured.thread_id);
+        assert_eq!(
+            restored.thread.startup_metadata().session_id,
+            source.codex.startup_metadata().session_id
+        );
+        assert!(restored.thread.rollout_path().is_none());
+        assert!(source.codex.rollout_path().is_none());
+        (target, restored.thread)
+    } else {
+        let target = builder()
+            .restart_with_auto_env(&replacement, &source)
+            .await?;
+        let thread = Arc::clone(&target.codex);
+        (target, thread)
+    };
     let marker = "CODEX_TEST_LIVE_TURN";
     let snapshot =
         EnvironmentSnapshot::from_vars(HashMap::from([(marker.into(), "original".into())]));
@@ -645,19 +678,17 @@ async fn ag_live_update_resumes_original_environment() -> anyhow::Result<()> {
     };
     let abandoned = codex_core::UpdateBarrier::new();
     assert_matches!(
-        target
-            .codex
+        thread
             .recover_turn_for_update(request(), snapshot.clone(), &abandoned)
             .await?,
         codex_core::StartIfIdleSubmission::Started { .. }
     );
     abandoned.abort().await;
-    assert!(!target.codex.has_active_turn().await);
+    assert!(!thread.has_active_turn().await);
     assert!(requests.requests().is_empty());
     let barrier = codex_core::UpdateBarrier::new();
     assert_matches!(
-        target
-            .codex
+        thread
             .recover_turn_for_update(request(), snapshot, &barrier)
             .await?,
         codex_core::StartIfIdleSubmission::Started { .. }
@@ -666,21 +697,28 @@ async fn ag_live_update_resumes_original_environment() -> anyhow::Result<()> {
     barrier.commit();
     for recovered in [true, false] {
         if !recovered {
-            target.codex.start_or_steer_turn(input()).await?;
+            thread.start_or_steer_turn(input()).await?;
         }
         let (_, current, release) = tokio::time::timeout(Duration::from_secs(10), steps.recv())
             .await?
             .expect("next tool call");
-        let environment = target
-            .codex
+        let environment = thread
             .active_turn_launch_environment(&current)
             .await
             .expect("current exports");
         assert_eq!(turn_id == current, recovered);
         assert_eq!(environment.vars().contains_key(marker), recovered);
         release.send(()).expect("finish tool");
-        ThreadIdle::wait(&target.codex).await;
+        ThreadIdle::wait(&thread).await;
     }
+    assert_eq!(thread.config_snapshot().await.ephemeral, ephemeral);
+    assert!(
+        target
+            .thread_manager
+            .get_thread(source.session_configured.thread_id)
+            .await
+            .is_ok()
+    );
     let requests = requests.requests();
     assert_eq!(requests[0].inputs_of_type("function_call_output").len(), 1);
     Ok(())
@@ -803,10 +841,17 @@ async fn ag_live_update_restores_legacy_child() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[test_case(true; "live siblings and a nested agent")]
-#[test_case(false; "finished children with unread errors")]
+#[test_case(true, false, &[false, true]; "live siblings and a nested agent")]
+#[test_case(false, false, &[false, true]; "finished children with unread errors")]
+#[test_case(true, true, &[false, true]; "temporary siblings and a nested agent")]
+#[test_case(false, true, &[false, true]; "temporary children after a declined transfer")]
+#[test_case(false, true, &[true]; "temporary children with unread errors")]
 #[tokio::test]
-async fn ag_live_update_retries_the_same_tree(live: bool) -> anyhow::Result<()> {
+async fn ag_live_update_retries_the_same_tree(
+    live: bool,
+    temporary: bool,
+    attempts: &[bool],
+) -> anyhow::Result<()> {
     let server = start_mock_server().await;
     let (sender, mut steps) = tokio::sync::mpsc::unbounded_channel();
     let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
@@ -815,7 +860,8 @@ async fn ag_live_update_retries_the_same_tree(live: bool) -> anyhow::Result<()> 
     let source = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_model("gpt-5.6-sol")
-        .with_config(|config| {
+        .with_config(move |config| {
+            config.ephemeral = temporary;
             config.multi_agent_v2.max_concurrent_threads_per_session = 5;
             config
                 .features
@@ -901,7 +947,8 @@ async fn ag_live_update_retries_the_same_tree(live: bool) -> anyhow::Result<()> 
         root_turn_id: Some(turn_id.clone()),
         ..Default::default()
     };
-    for allow in [false, true] {
+    let mut histories = HashMap::new();
+    for &allow in attempts {
         let mut releases = Vec::new();
         let count = if live { 4 } else { 1 };
         for _ in 0..count {
@@ -922,6 +969,22 @@ async fn ag_live_update_retries_the_same_tree(live: bool) -> anyhow::Result<()> 
         let cancel = tokio_util::sync::CancellationToken::new();
         let update = manager.suspend_agent_tree_for_update(&source.codex, &cancel, async |ids| {
             assert_eq!(ids.len(), 4);
+            if temporary {
+                for id in ids {
+                    let thread = manager.get_thread(id).await.expect("temporary thread");
+                    assert!(thread.rollout_path().is_none());
+                    let items = thread
+                        .ephemeral_history_for_update()
+                        .await
+                        .expect("temporary history");
+                    let bytes = serde_json::to_vec(&items).expect("serialize history");
+                    histories.insert(
+                        id,
+                        serde_json::from_slice::<Vec<RolloutItem>>(&bytes)
+                            .expect("restore history"),
+                    );
+                }
+            }
             allow
         });
         tokio::pin!(update);
@@ -938,7 +1001,65 @@ async fn ag_live_update_retries_the_same_tree(live: bool) -> anyhow::Result<()> 
             assert_eq!(outcome, None);
         }
     }
-    if !live {
+    if temporary {
+        let target_server = start_mock_server().await;
+        let target = test_codex()
+            .with_config(|config| config.ephemeral = true)
+            .build_with_auto_env(&target_server)
+            .await?;
+        let mut options = source.start_thread_options().await;
+        options.initial_history =
+            codex_history::InitialHistory::Resumed(codex_history::ResumedHistory {
+                history_revision: None,
+                conversation_id: root_id,
+                rollout_path: None,
+                history: Arc::new(histories.remove(&root_id).expect("root history")),
+            });
+        let root = target.thread_manager.start_thread(options).await?.thread;
+        assert!(root.rollout_path().is_none());
+        let mut children = histories.into_iter().collect::<Vec<_>>();
+        children.sort_by_key(|(_, items)| match &items[0] {
+            RolloutItem::SessionMeta(line) => line.meta.parent_thread_id != Some(root_id),
+            _ => panic!("missing agent metadata"),
+        });
+        for (id, history) in children {
+            let child = target
+                .thread_manager
+                .load_temporary_update_agent(
+                    &root,
+                    id,
+                    Arc::new(history),
+                    source.config.developer_instructions.clone(),
+                )
+                .await?
+                .thread;
+            assert!(child.rollout_path().is_none());
+            assert_eq!(child.agent_tree_id(), root.agent_tree_id());
+            assert!(!child.has_active_turn().await);
+            if !live {
+                assert_matches!(
+                    child.agent_status().await,
+                    codex_protocol::protocol::AgentStatus::Errored(_)
+                );
+            }
+        }
+        if !live {
+            let history = root.live_fork_history().await;
+            let RolloutItem::Compacted(checkpoint) = &history[0] else {
+                panic!("missing checkpoint")
+            };
+            let reports: Vec<RolloutItem> = checkpoint
+                .replacement_history
+                .clone()
+                .expect("model history")
+                .into_iter()
+                .map(RolloutItem::ResponseItem)
+                .collect();
+            for name in ["alpha", "beta", "gamma"] {
+                assert_eq!(child_reports(&reports, &format!("/root/{name}")).len(), 1);
+            }
+        }
+    } else if !live {
         let (history, _, _) = codex_rollout::RolloutRecorder::load_rollout_items(
             &source.codex.rollout_path().expect("parent history"),
         )
