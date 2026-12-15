@@ -4,6 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- On Apple silicon, the managed daemon checks for fork releases every five minutes by default. It retries temporary manifest failures and respects GitHub’s retry delay. The daemon version command reports the latest check and next attempt. Tests cover timeouts, rate limits, manual updates during retries, and log growth across 1,000 failures.
 - The empty composer shows **Generating suggestion…** while Codex prepares a follow-up. Saved chats use `thread/sample` to reuse the conversation’s prompt cache and request low reasoning effort. Tests cover saved side chat replies, cancellation, timeouts, and draft protection.
 
 - Codex keeps chats available when a daemon update fails after the replacement accepts a turn. Tests cover fresh connections, pending approvals, writer conflicts, and unsent drafts with attachments.

@@ -13,8 +13,8 @@ use super::InstallerHttp;
 use super::Signal;
 use super::UpdateLoopControl;
 use super::UpdateTrigger;
+use super::run_update;
 use super::selected_release;
-use super::update_once;
 use crate::Daemon;
 use crate::RestartIfRunningOutcome;
 use crate::UpdateOutput;
@@ -197,7 +197,18 @@ pub(super) async fn handle_request(
     {
         return Ok(RequestDisposition::Unchanged);
     }
-    let result = run(http, daemon, running_updater_identity, terminate, trigger).await;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let mut attempt = None;
+    let result = run_observed(
+        http,
+        daemon,
+        running_updater_identity,
+        terminate,
+        trigger,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        &mut attempt,
+    )
+    .await;
     let interrupted = result.as_ref().err().is_some_and(|err| {
         err.downcast_ref::<std::io::Error>()
             .is_some_and(|err| err.kind() == std::io::ErrorKind::Interrupted)
@@ -205,32 +216,63 @@ pub(super) async fn handle_request(
     let unsupported = result
         .as_ref()
         .is_ok_and(|output| output.status == UpdateStatus::Unsupported);
-    let outcome: std::result::Result<UpdateOutput, String> =
-        result.map_err(|err| format!("{err:#}"));
+    let outcome = result.as_ref().map_err(|err| format!("{err:#}"));
     let sent = connection.write_all(&serde_json::to_vec(&outcome)?).await;
     if interrupted {
         return Ok(RequestDisposition::Stop);
     }
     sent?;
-    Ok(if unsupported {
-        RequestDisposition::Unchanged
-    } else {
-        RequestDisposition::Continue
-    })
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Some(attempt) = attempt {
+        return Ok(RequestDisposition::Checked(attempt, result));
+    }
+    // An unsuccessful request before discovery cannot change the retry deadline.
+    Ok(
+        if unsupported || (crate::APPLE_SILICON && result.is_err()) {
+            RequestDisposition::Unchanged
+        } else {
+            RequestDisposition::Continue
+        },
+    )
 }
 
 pub(super) enum RequestDisposition {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    Checked(super::check::Attempt, Result<UpdateOutput>),
     Continue,
     Unchanged,
     Stop,
 }
 
+#[cfg(test)]
 pub(super) async fn run(
     http: &impl InstallerHttp,
     daemon: &Daemon,
     running_updater_identity: &crate::managed_install::ExecutableIdentity,
     terminate: &mut Signal,
     trigger: UpdateTrigger<'_>,
+) -> Result<UpdateOutput> {
+    run_observed(
+        http,
+        daemon,
+        running_updater_identity,
+        terminate,
+        trigger,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        &mut None,
+    )
+    .await
+}
+
+async fn run_observed(
+    http: &impl InstallerHttp,
+    daemon: &Daemon,
+    running_updater_identity: &crate::managed_install::ExecutableIdentity,
+    terminate: &mut Signal,
+    trigger: UpdateTrigger<'_>,
+    #[cfg(any(target_os = "macos", target_os = "linux"))] attempt: &mut Option<
+        super::check::Attempt,
+    >,
 ) -> Result<UpdateOutput> {
     let settings = daemon.load_settings().await?;
     let managed_running = daemon.running_backend_instance(&settings).await?.is_some();
@@ -244,8 +286,16 @@ pub(super) async fn run(
     let managed_codex_path = daemon.current_managed_codex_bin()?;
     let (_, previous_release, _) = selected_release(daemon)?;
     let previous_identity = executable_identity(&managed_codex_path).await?;
-    let (control, restart) =
-        update_once(http, daemon, running_updater_identity, terminate, trigger).await?;
+    let (control, restart) = run_update(
+        http,
+        daemon,
+        running_updater_identity,
+        terminate,
+        trigger,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        attempt,
+    )
+    .await?;
     if matches!(control, UpdateLoopControl::Stop) {
         return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
     }

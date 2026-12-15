@@ -55,6 +55,8 @@ security-framework = "3"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 flate2 = { workspace = true }
+httpdate = { workspace = true }
+rand = { workspace = true }
 # [ag] Look up account details and login shells by user ID.
 nix = { version = "0.28", features = ["user"] }
 sha2 = { workspace = true }

@@ -1,10 +1,14 @@
 // [ag] The CLI and daemon share signature, checksum, and version checks.
 //! Verify fork packages before the CLI or the managed daemon selects a release.
 
+mod request_failure;
+
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 use flate2::read::GzDecoder;
+use request_failure::ReleaseResolver;
+pub(crate) use request_failure::RequestFailure;
 use semver::Version;
 use serde::Deserialize;
 use sha2::Digest;
@@ -18,6 +22,7 @@ use std::os::unix::fs::symlink;
 use std::path::Component;
 use std::path::Path;
 use std::time::Duration;
+use std::time::SystemTime;
 use tar::Archive;
 
 pub const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
@@ -41,7 +46,11 @@ pub fn stable(value: &str) -> Result<Version> {
     Ok(version)
 }
 
-fn request(url: &str, seconds: u64) -> Result<ureq::http::Response<ureq::Body>> {
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const METADATA_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(300);
+
+fn request(url: &str, timeout: Duration) -> Result<ureq::http::Response<ureq::Body>> {
     use ureq::tls::RootCerts;
     use ureq::tls::TlsConfig;
     use ureq::tls::TlsProvider;
@@ -50,22 +59,26 @@ fn request(url: &str, seconds: u64) -> Result<ureq::http::Response<ureq::Body>> 
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
         .build();
-    let agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .tls_config(tls)
         .https_only(true)
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(Duration::from_secs(seconds)))
+        // Inspect Retry-After before converting unsuccessful responses into errors.
+        .http_status_as_error(false)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(Some(timeout))
         .max_redirects(if url == UPSTREAM { 0 } else { 10 })
-        .build()
-        .new_agent();
-    agent
-        .get(url)
-        .call()
-        .with_context(|| format!("Cannot fetch {url}"))
+        .build();
+    let agent = ureq::Agent::with_parts(
+        config,
+        ureq::unversioned::transport::DefaultConnector::default(),
+        ReleaseResolver,
+    );
+    let response = agent.get(url).call().map_err(RequestFailure::from)?;
+    Ok(RequestFailure::check(response, SystemTime::now())?)
 }
 
 pub fn metadata(url: &str) -> Result<Vec<u8>> {
-    let mut response = request(url, 15)?;
+    let mut response = request(url, METADATA_TIMEOUT)?;
     if url == UPSTREAM {
         ensure!(
             response.status().is_redirection(),
@@ -83,15 +96,17 @@ pub fn metadata(url: &str) -> Result<Vec<u8>> {
     } else {
         65_536
     };
-    Ok(response
+    response
         .body_mut()
         .with_config()
         .limit(limit)
-        .read_to_vec()?)
+        .read_to_vec()
+        .map_err(RequestFailure::from)
+        .map_err(Into::into)
 }
 
 pub fn download(url: &str) -> Result<File> {
-    let mut response = request(url, 300)?;
+    let mut response = request(url, ARCHIVE_TIMEOUT)?;
     ensure!(response.status().is_success(), "Cannot download {url}");
     let mut archive = tempfile::tempfile()?;
     let mut reader = response
@@ -99,7 +114,9 @@ pub fn download(url: &str) -> Result<File> {
         .with_config()
         .limit(512 * 1024 * 1024)
         .reader();
-    io::copy(&mut reader, &mut archive)?;
+    io::copy(&mut reader, &mut archive)
+        .map_err(ureq::Error::from)
+        .map_err(RequestFailure::from)?;
     Ok(archive)
 }
 
@@ -310,6 +327,23 @@ pub fn install(
     Ok(())
 }
 
+#[derive(Debug)]
+pub(crate) enum VerificationFailure {
+    Checksum,
+    Signature,
+}
+
+impl std::fmt::Display for VerificationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Checksum => "Archive SHA-256 mismatch",
+            Self::Signature => "The release failed signature or notarization verification",
+        })
+    }
+}
+
+impl std::error::Error for VerificationFailure {}
+
 pub(crate) fn unpack(
     payload: &Path,
     manifest: &Manifest,
@@ -321,7 +355,7 @@ pub(crate) fn unpack(
     io::copy(&mut archive, &mut digest)?;
     ensure!(
         format!("{:x}", digest.finalize()) == manifest.sha256,
-        "Archive SHA-256 mismatch"
+        VerificationFailure::Checksum
     );
     archive.rewind()?;
     fs::create_dir(payload)?;
@@ -353,7 +387,8 @@ pub(crate) fn unpack(
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         drop(file);
         if executable || is_library(&destination) {
-            verify_file(Check::Signature(&destination, Signer::for_path(&path)?))?;
+            verify_file(Check::Signature(&destination, Signer::for_path(&path)?))
+                .context(VerificationFailure::Signature)?;
         }
     }
     for required in REQUIRED {
@@ -376,6 +411,48 @@ pub(crate) fn unpack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ag_release_verification_preserves_failure_kinds() -> Result<()> {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+
+        let root = tempfile::tempdir()?;
+        let payload = root.path().join("payload");
+        let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o755);
+        header.set_size(1);
+        tar.append_data(&mut header, "bin/codex", b"x".as_slice())?;
+        let bytes = tar.into_inner()?.finish()?;
+        let path = root.path().join("package.tar.gz");
+        fs::write(&path, &bytes)?;
+        let mut manifest = Manifest {
+            upstream: "1.0.0".into(),
+            revision: 1,
+            tag: "v1.0.0+ag.1".into(),
+            sha256: "invalid".into(),
+        };
+        let check = || File::open(&path);
+        let failure = unpack(&payload, &manifest, check()?, |_| {
+            panic!("Unexpected signature check")
+        })
+        .unwrap_err();
+        assert!(matches!(
+            failure.downcast_ref::<VerificationFailure>(),
+            Some(VerificationFailure::Checksum)
+        ));
+        manifest.sha256 = format!("{:x}", Sha256::digest(bytes));
+        let failure = unpack(&payload, &manifest, check()?, |_| {
+            anyhow::bail!("Invalid test signature")
+        })
+        .unwrap_err();
+        assert!(matches!(
+            failure.downcast_ref::<VerificationFailure>(),
+            Some(VerificationFailure::Signature)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn ag_verifies_uncached_notarization_once() -> Result<()> {
