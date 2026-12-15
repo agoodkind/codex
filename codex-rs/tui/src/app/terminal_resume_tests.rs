@@ -59,6 +59,97 @@ fn confirmed_session(cwd: &Path) -> ThreadSessionState {
 }
 
 #[cfg(unix)]
+async fn full_access_chat(cwd: &Path) -> color_eyre::Result<Box<crate::app::App>> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut chat = confirmed_session(cwd);
+    chat.permission_profile = PermissionProfile::Disabled;
+    Arc::make_mut(chat.confirmed_permissions.as_mut().unwrap()).profile =
+        PermissionProfile::Disabled;
+    let path = cwd.join(chat.thread_id.to_string());
+    std::fs::write(&path, "saved")?;
+    chat.rollout_path = Some(path);
+    app.enqueue_primary_thread_session(chat, Vec::new()).await?;
+    Ok(app)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ag_osc_7577_reports_saved_threads_per_full_access_pane() -> color_eyre::Result<()> {
+    let project = tempfile::tempdir()?;
+    let bin = tempfile::tempdir()?;
+    let exe = bin.path().canonicalize()?.join("codex");
+    let mut client = launch(TOKEN.into(), &exe).unwrap();
+    client.no_daemon = false;
+    let mut left = Reporter::new(client.clone());
+    let mut right = Reporter::new(client);
+    let first = full_access_chat(project.path()).await?;
+    let second = full_access_chat(project.path()).await?;
+    let mut third = full_access_chat(project.path()).await?;
+    for (pane, app) in [(&mut *left, &first), (&mut *right, &second)] {
+        let mut output = Vec::new();
+        pane.update_from_app(app, &mut output);
+        assert!(output.is_empty());
+        pane.check_save().await.unwrap();
+        pane.update_from_app(app, &mut output);
+        let id = app.current_displayed_thread_id().unwrap().to_string();
+        let argv = ["codex", "resume", &id]
+            .map(|arg| STANDARD.encode(arg))
+            .join(",");
+        assert!(std::str::from_utf8(&output)?.contains(&format!(":argv={argv}:cwd=")));
+    }
+    let mut output = Vec::new();
+    left.update_from_app(&third, &mut output);
+    assert!(std::str::from_utf8(&output)?.contains(":clear=1:"));
+    output.clear();
+    right.update_from_app(&second, &mut output);
+    assert!(output.is_empty());
+    left.check_save().await.unwrap();
+    left.update_from_app(&third, &mut output);
+    let id = third.current_displayed_thread_id().unwrap().to_string();
+    assert!(std::str::from_utf8(&output)?.contains(&STANDARD.encode(id)));
+
+    // A pending permission change must withdraw the full-access exception.
+    third
+        .primary_session_configured
+        .as_mut()
+        .unwrap()
+        .permission_profile = PermissionProfile::read_only();
+    output.clear();
+    left.update_from_app(&third, &mut output);
+    assert!(std::str::from_utf8(&output)?.contains(":clear=1:"));
+    output.clear();
+    left.check_save().await.unwrap();
+    left.update_from_app(&third, &mut output);
+    assert!(output.is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ag_full_access_excludes_project_and_workspace_installations() -> color_eyre::Result<()> {
+    let project = tempfile::tempdir()?;
+    let workspace = tempfile::tempdir()?;
+    let mut app = full_access_chat(project.path()).await?;
+    let chat = app.primary_session_configured.as_mut().unwrap();
+    chat.runtime_workspace_roots
+        .push(PathUri::from_host_native_path(
+            workspace.path().canonicalize()?,
+        )?);
+    Arc::make_mut(chat.confirmed_permissions.as_mut().unwrap()).roots =
+        chat.runtime_workspace_roots.clone();
+    for dir in [project.path(), workspace.path()] {
+        let client = launch(TOKEN.into(), &dir.canonicalize()?.join("codex")).unwrap();
+        let mut pane = Reporter::new(client);
+        let mut output = Vec::new();
+        pane.update_from_app(&app, &mut output);
+        pane.check_save().await.unwrap();
+        pane.update_from_app(&app, &mut output);
+        assert!(output.is_empty());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn saved_chat_switch_handoff_and_clear() -> std::io::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -80,7 +171,7 @@ async fn saved_chat_switch_handoff_and_clear() -> std::io::Result<()> {
     reporter.update(Some(&chat), /*has_activity*/ true, &mut output);
     let first = take(&mut output);
     let id = chat.thread_id.to_string();
-    let argv = [exe.to_str().unwrap(), "resume", &id, "--no-daemon"]
+    let argv = ["codex", "resume", &id, "--no-daemon"]
         .map(|arg| STANDARD.encode(arg))
         .join(",");
     assert!(first.contains(&format!(":argv={argv}:cwd=")));
