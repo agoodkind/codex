@@ -65,17 +65,19 @@ read -r _ MEMORY_KIB _ < <(grep MemTotal /proc/meminfo)
 } > "$METRICS"
 
 measure() {
-    local phase=$1
+    local row_format=$1
     shift
-    /usr/bin/time --append --output "$METRICS" \
-        --format "| $phase | %e s | %M KiB | %P |" "$@"
+    /usr/bin/time --append --output "$METRICS" --format "$row_format" "$@"
 }
 
 # Four concurrent Rust compilers exhausted 16 GB while compiling the CLI.
-measure "Dependencies (2 jobs)" cargo build --jobs 2 "${BUILD_ARGS[@]}" --lib
+# The sccache server runs cacheable compiles outside this process tree, and time
+# cannot measure their memory or CPU use.
+measure "| Dependencies (2 jobs) | %e s | not measured | not measured |" \
+    cargo build --jobs 2 "${BUILD_ARGS[@]}" --lib
 # Rustc runs one ThinLTO job per Cargo job token for the codex binary, the only
 # remaining unit, so give it every runner core.
-measure "codex binary ($(nproc) jobs)" \
+measure "| codex binary ($(nproc) jobs) | %e s | %M KiB | %P |" \
     cargo build --jobs "$(nproc)" "${BUILD_ARGS[@]}" --bin codex
 tee -a "$GITHUB_STEP_SUMMARY" < "$METRICS"
 llvm-lipo "target/$TARGET/release/codex" -verify_arch arm64

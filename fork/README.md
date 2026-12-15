@@ -113,7 +113,7 @@ The [Apple Silicon release workflow](../.github/workflows/fork-release.yml) queu
 
 When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
 
-Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time, peak process memory, and CPU use of each phase.
+Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
 
 The [release tests](release/release_test.rb) verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
 
