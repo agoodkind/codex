@@ -251,7 +251,8 @@ pub(super) async fn run(
     }
     let current_managed_codex_path = daemon.current_managed_codex_bin()?;
     let installed_version = Some(managed_codex_version(&current_managed_codex_path).await?);
-    let updated = previous_release != selected_release(daemon)?.1
+    let (_, current_release, _name) = selected_release(daemon)?;
+    let updated = previous_release != current_release
         || !previous_identity
             .same_contents(&executable_identity(&current_managed_codex_path).await?);
     let running_version = client::probe(&daemon.socket_path)
@@ -259,6 +260,15 @@ pub(super) async fn run(
         .ok()
         .map(|info| info.app_server_version);
     let message = match restart {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        Some(RestartIfRunningOutcome::Restarted)
+            if crate::APPLE_SILICON
+                && trigger == UpdateTrigger::Manual
+                && previous_release != current_release
+                && super::fork::supports_pair(&previous_release, &_name) =>
+        {
+            "The managed daemon completed the update."
+        }
         Some(RestartIfRunningOutcome::Restarted) => {
             "The managed installation is ready and the running daemon was restarted. Active or queued work may have been interrupted."
         }
