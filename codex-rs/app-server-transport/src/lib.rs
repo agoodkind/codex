@@ -8,7 +8,11 @@ pub use daemon_environment::mirror_launch_environment;
 #[cfg(unix)]
 pub use daemon_environment::pin_launch_environment;
 #[cfg(unix)]
+pub use daemon_environment::send_turn_snapshot;
+#[cfg(unix)]
 pub use daemon_environment::sync_launch_environment;
+#[cfg(unix)]
+pub use daemon_environment::take_turn_snapshot;
 #[cfg(not(unix))]
 pub async fn pin_launch_environment() {}
 pub mod daemon_recovery;

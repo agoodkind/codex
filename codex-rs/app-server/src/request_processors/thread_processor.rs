@@ -584,7 +584,7 @@ pub(crate) enum ThreadResumeTarget {
     Client(ConnectionRequestId),
     DaemonRecovery(Option<codex_app_server_transport::daemon_recovery::InterruptedTurn>),
     // [ag] Continue a released turn before starting queued prompts.
-    Update,
+    Update(Option<Arc<Vec<RolloutItem>>>),
 }
 
 /// Outcome of trying to satisfy a resume request from an already loaded thread.
@@ -4187,7 +4187,7 @@ impl ThreadRequestProcessor {
                     return Ok(ControlFlow::Continue(()));
                 }
             },
-            ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update => {
+            ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update(_) => {
                 let thread_id = ThreadId::from_string(&params.thread_id)
                     .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
                 // Recheck under the same permit as client resume, including after config loading.
@@ -4229,47 +4229,63 @@ impl ThreadRequestProcessor {
             .prepared_config
             .as_mut()
             .and_then(|prepared| prepared.model_context.take());
-        let (thread_history, resume_source_thread) = if let Some(history) = history {
-            (
-                self.resume_thread_from_history(history.as_slice()).await?,
-                None,
-            )
-        } else {
-            let stored_thread = match stored_thread_from_running_probe {
-                Some(stored_thread) => *stored_thread,
-                None => {
-                    self.read_stored_thread_for_resume(
-                        &thread_id,
-                        path.as_ref(),
-                        /*include_history*/ false,
-                    )
-                    .await?
-                }
-            };
-            permit.check_id(stored_thread.thread_id)?;
-            if permit.is_shared() && !resume_permit::source_can_share(&stored_thread) {
-                retry.upgrade(permit).await?;
-                return Ok(ControlFlow::Continue(()));
-            }
-            thread_resume_account::check(
-                &self.config.features,
-                app_server_client_name.as_deref(),
-                &self.auth_manager,
-                &stored_thread,
-            )?;
-            let (thread_history, stored_thread) = self
-                .load_resume_initial_history_from_stored_thread(
-                    stored_thread,
-                    prepared_model_context,
+        // [ag] A temporary chat does not write a rollout. Only the private updater supplies
+        // this checkpoint, and the replacement must never open a persistent writer.
+        let temporary = matches!(target, ThreadResumeTarget::Update(Some(_)));
+        let (thread_history, resume_source_thread) =
+            if let ThreadResumeTarget::Update(Some(items)) = target {
+                let conversation_id = ThreadId::from_string(&thread_id)
+                    .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
+                (
+                    InitialHistory::Resumed(ResumedHistory {
+                        conversation_id,
+                        history: Arc::clone(items),
+                        history_revision: None,
+                        rollout_path: None,
+                    }),
+                    None,
                 )
-                .await?;
-            permit.check_id(stored_thread.thread_id)?;
-            if permit.is_shared() && !resume_permit::source_can_share(&stored_thread) {
-                retry.upgrade(permit).await?;
-                return Ok(ControlFlow::Continue(()));
-            }
-            (thread_history, Some(stored_thread))
-        };
+            } else if let Some(history) = history {
+                (
+                    self.resume_thread_from_history(history.as_slice()).await?,
+                    None,
+                )
+            } else {
+                let stored_thread = match stored_thread_from_running_probe {
+                    Some(stored_thread) => *stored_thread,
+                    None => {
+                        self.read_stored_thread_for_resume(
+                            &thread_id,
+                            path.as_ref(),
+                            /*include_history*/ false,
+                        )
+                        .await?
+                    }
+                };
+                permit.check_id(stored_thread.thread_id)?;
+                if permit.is_shared() && !resume_permit::source_can_share(&stored_thread) {
+                    retry.upgrade(permit).await?;
+                    return Ok(ControlFlow::Continue(()));
+                }
+                thread_resume_account::check(
+                    &self.config.features,
+                    app_server_client_name.as_deref(),
+                    &self.auth_manager,
+                    &stored_thread,
+                )?;
+                let (thread_history, stored_thread) = self
+                    .load_resume_initial_history_from_stored_thread(
+                        stored_thread,
+                        prepared_model_context,
+                    )
+                    .await?;
+                permit.check_id(stored_thread.thread_id)?;
+                if permit.is_shared() && !resume_permit::source_can_share(&stored_thread) {
+                    retry.upgrade(permit).await?;
+                    return Ok(ControlFlow::Continue(()));
+                }
+                (thread_history, Some(stored_thread))
+            };
         if let InitialHistory::Resumed(resumed) = &thread_history {
             permit.check_id(resumed.conversation_id)?;
         }
@@ -4460,6 +4476,9 @@ impl ThreadRequestProcessor {
             personality,
         );
         typesafe_overrides.use_search_mcp = use_search_mcp;
+        if temporary {
+            typesafe_overrides.ephemeral = Some(true);
+        }
         if typesafe_overrides.approval_policy.is_none()
             && let Some(value) = request_overrides
                 .as_mut()
@@ -4574,16 +4593,28 @@ impl ThreadRequestProcessor {
             }
         }
         let response_history = thread_history.clone();
+        let (session_source, thread_source) = if temporary {
+            config.ephemeral = true;
+            config.base_instructions = None;
+            let (source, kind) = thread_history
+                .get_resumed_session_sources()
+                .ok_or_else(|| invalid_request("Missing temporary conversation metadata"))?;
+            (Some(source), kind)
+        } else {
+            (None, None)
+        };
 
         match self
             .thread_manager
             .start_thread(StartThreadOptions {
                 initial_history: thread_history,
+                session_source,
+                thread_source,
                 parent_trace: match target {
                     ThreadResumeTarget::Client(request_id) => {
                         self.request_trace_context(request_id).await
                     }
-                    ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update => None,
+                    ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update(_) => None,
                 },
                 client_mcp_extensions,
                 ..StartThreadOptions::new(config)
@@ -4597,12 +4628,17 @@ impl ThreadRequestProcessor {
                 ..
             }) => {
                 let ThreadResumeTarget::Client(request_id) = target else {
+                    if temporary {
+                        codex_thread
+                            .thread_extension_data()
+                            .insert(crate::handoff::MigratedTemporary);
+                    }
                     // Observe lifecycle events without attaching a client subscription.
                     self.thread_watch_manager
                         .upsert_thread(&thread_id.to_string())
                         .await;
                     // [ag] A successor must attach clients before starting work.
-                    if !matches!(target, ThreadResumeTarget::Update) {
+                    if !matches!(target, ThreadResumeTarget::Update(_)) {
                         codex_thread
                             .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
                             .await;
@@ -4905,13 +4941,28 @@ impl ThreadRequestProcessor {
         } else if let Ok(existing_thread_id) = ThreadId::from_string(&params.thread_id)
             && let Ok(existing_thread) = self.thread_manager.get_thread(existing_thread_id).await
         {
-            let source_thread = self
-                .read_stored_thread_for_resume(
-                    &params.thread_id,
-                    /*path*/ None,
-                    /*include_history*/ false,
+            let source_thread = if existing_thread.config_snapshot().await.ephemeral {
+                if params.path.is_some()
+                    || existing_thread
+                        .thread_extension_data()
+                        .get::<crate::handoff::MigratedTemporary>()
+                        .is_none()
+                {
+                    return Err(invalid_request(
+                        "This temporary thread cannot resume from storage",
+                    ));
+                }
+                None
+            } else {
+                Some(
+                    self.read_stored_thread_for_resume(
+                        &params.thread_id,
+                        /*path*/ None,
+                        /*include_history*/ false,
+                    )
+                    .await?,
                 )
-                .await?;
+            };
             Some((existing_thread_id, existing_thread, source_thread))
         } else {
             let source_thread = self
@@ -4923,7 +4974,9 @@ impl ThreadRequestProcessor {
                 .await?;
             let existing_thread_id = source_thread.thread_id;
             match self.thread_manager.get_thread(existing_thread_id).await {
-                Ok(existing_thread) => Some((existing_thread_id, existing_thread, source_thread)),
+                Ok(existing_thread) => {
+                    Some((existing_thread_id, existing_thread, Some(source_thread)))
+                }
                 Err(_) => {
                     return Ok(RunningThreadResumeResult::NotRunning(Some(Box::new(
                         source_thread,
@@ -4933,18 +4986,23 @@ impl ThreadRequestProcessor {
         };
 
         if let Some((existing_thread_id, existing_thread, mut source_thread)) = running_thread {
-            thread_resume_account::check(
-                &self.config.features,
-                app_server_client_name.as_deref(),
-                &self.auth_manager,
-                &source_thread,
-            )?;
-            let paginated_resume =
-                matches!(source_thread.history_mode, ThreadHistoryMode::Paginated);
-            let existing_thread_rollout_path = existing_thread.rollout_path();
-            let active_path = existing_thread_rollout_path
+            if let Some(stored) = source_thread.as_ref() {
+                thread_resume_account::check(
+                    &self.config.features,
+                    app_server_client_name.as_deref(),
+                    &self.auth_manager,
+                    stored,
+                )?;
+            }
+            let paginated_resume = source_thread
                 .as_ref()
-                .or(source_thread.rollout_path.as_ref());
+                .is_some_and(|stored| matches!(stored.history_mode, ThreadHistoryMode::Paginated));
+            let existing_thread_rollout_path = existing_thread.rollout_path();
+            let active_path = existing_thread_rollout_path.as_ref().or_else(|| {
+                source_thread
+                    .as_ref()
+                    .and_then(|stored| stored.rollout_path.as_ref())
+            });
             if let (Some(requested_path), Some(active_path)) = (params.path.as_ref(), active_path)
                 && !path_utils::paths_match_after_normalization(requested_path, active_path)
             {
@@ -4958,7 +5016,9 @@ impl ThreadRequestProcessor {
             let (config_snapshot, selected_service_tier) =
                 existing_thread.resume_config_snapshot().await;
             if permit.is_shared()
-                && (!resume_permit::source_can_share(&source_thread)
+                && (!source_thread
+                    .as_ref()
+                    .is_some_and(resume_permit::source_can_share)
                     || !resume_permit::source_kind_can_share(
                         &config_snapshot.session_source,
                         /*parent_thread_id*/ None,
@@ -4989,7 +5049,8 @@ impl ThreadRequestProcessor {
                 if can_accept_direct_input(
                     existing_thread.multi_agent_version(),
                     &config_snapshot.session_source,
-                ) && !has_subscribers
+                ) && source_thread.is_some()
+                    && !has_subscribers
                     && matches!(loaded_status, ThreadStatus::Idle)
                     && !is_running
                     && !existing_thread.has_active_turn().await
@@ -5039,10 +5100,10 @@ impl ThreadRequestProcessor {
             }
             let needs_history =
                 !paginated_resume && (include_turns || params.initial_turns_page.is_some());
-            if needs_history {
-                let source_thread_id = source_thread.thread_id.to_string();
-                let source_rollout_path = source_thread.rollout_path.clone();
-                source_thread = self
+            if needs_history && let Some(stored) = source_thread.as_mut() {
+                let source_thread_id = stored.thread_id.to_string();
+                let source_rollout_path = stored.rollout_path.clone();
+                *stored = self
                     .read_stored_thread_for_resume(
                         &source_thread_id,
                         source_rollout_path.as_ref(),
@@ -5056,8 +5117,8 @@ impl ThreadRequestProcessor {
                     .await
                     .map_err(thread_store_resume_read_error)?;
             }
-            let history_items = if needs_history {
-                source_thread
+            let history_items = if needs_history && let Some(stored) = source_thread.as_mut() {
+                stored
                     .history
                     .take()
                     .map(|history| history.items)
@@ -5094,11 +5155,15 @@ impl ThreadRequestProcessor {
             )
             .await?;
 
-            let mut thread_summary = self.stored_thread_to_api_thread(
-                source_thread,
-                config_snapshot.model_provider_id.as_str(),
-                /*include_turns*/ false,
-            )?;
+            let mut thread_summary = if let Some(stored) = source_thread {
+                self.stored_thread_to_api_thread(
+                    stored,
+                    config_snapshot.model_provider_id.as_str(),
+                    /*include_turns*/ false,
+                )?
+            } else {
+                build_thread_from_loaded_snapshot(&existing_thread, &config_snapshot)?
+            };
             thread_summary.session_id = existing_thread.startup_metadata().session_id.to_string();
             thread_summary.thread_source = config_snapshot.thread_source.clone().map(Into::into);
             apply_live_thread_settings(&mut thread_summary, &existing_thread, &config_snapshot);

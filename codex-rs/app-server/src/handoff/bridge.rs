@@ -15,6 +15,7 @@ use codex_uds::UnixStream;
 use futures::SinkExt;
 use futures::StreamExt;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -62,6 +63,19 @@ async fn read(socket: &mut Socket) -> Result<String> {
             _ => bail!("The successor closed the connection or sent an invalid message"),
         }
     }
+}
+
+// [ag] Ownership decisions can take longer than a connection timeout.
+// Wait for the result or a disconnect before asking the other server to resume.
+pub(super) async fn ownership(path: &Path, command: String) -> Result<String> {
+    let mut socket = timeout(IO_TIMEOUT, async {
+        let mut socket = open(path, "ws://localhost/daemon/shutdown").await?;
+        socket.send(Message::Text(command.into())).await?;
+        anyhow::Ok(socket)
+    })
+    .await
+    .context("The successor did not accept the ownership query")??;
+    read(&mut socket).await
 }
 
 pub(super) async fn command(path: &Path, command: String) -> Result<String> {
@@ -182,11 +196,24 @@ async fn relay(
     mut rx: mpsc::Receiver<Submission>,
 ) -> Result<()> {
     let mut resumes = HashMap::<RequestId, Completion>::new();
+    let mut queued = HashSet::new();
+    let mut closing = None;
     loop {
         tokio::select! {
             _ = writer.closed() => return Ok(()),
-            submission = rx.recv() => {
-                let Some(Submission { message, resume, complete }) = submission else { return Ok(()) };
+            // [ag] An update can be canceled after the queue accepted a message.
+            // Deliver the original receipt instead of resubmitting the request.
+            () = async { if let Some(deadline) = closing { tokio::time::sleep_until(deadline).await } }, if closing.is_some() => {
+                bail!("The successor did not confirm pending queue requests");
+            }
+            submission = rx.recv(), if closing.is_none() => {
+                let Some(Submission { message, resume, complete }) = submission else {
+                    if queued.is_empty() {
+                        return Ok(());
+                    }
+                    closing = Some(tokio::time::Instant::now() + IO_TIMEOUT);
+                    continue;
+                };
                 if complete.is_closed() {
                     continue;
                 }
@@ -195,6 +222,10 @@ async fn relay(
                 if resume.is_some() && resumes.len() >= CHANNEL_CAPACITY {
                     let _ = complete.send(Err(anyhow::anyhow!("Too many pending thread resumes")));
                     continue;
+                }
+                if let JSONRPCMessage::Request(request) = &message
+                    && request.method.starts_with("thread/queue/") {
+                    queued.insert(request.id.clone());
                 }
                 write(&mut socket, &message).await?;
                 if let Some(id) = resume {
@@ -205,6 +236,11 @@ async fn relay(
             }
             result = read(&mut socket) => {
                 let message = serde_json::from_str(&result?)?;
+                match &message {
+                    JSONRPCMessage::Response(reply) => { queued.remove(&reply.id); }
+                    JSONRPCMessage::Error(reply) => { queued.remove(&reply.id); }
+                    _ => {}
+                }
                 let resume = match &message {
                     JSONRPCMessage::Response(response) => resumes.remove(&response.id).map(|complete| (complete, Ok(()))),
                     JSONRPCMessage::Error(error) => resumes.remove(&error.id).map(|complete| {
@@ -216,6 +252,9 @@ async fn relay(
                     let _ = complete.send(result);
                 } else {
                     forward(&writer, message).await?;
+                }
+                if closing.is_some() && queued.is_empty() {
+                    return Ok(());
                 }
             }
         }

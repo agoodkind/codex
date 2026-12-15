@@ -39,6 +39,9 @@ fn ag_handoff_buffers_only_the_chat_changing_servers() {
     assert_eq!(routes.destination(client, &start), Destination::Successor);
     assert_eq!(routes.destination(client, &steer), Destination::Local);
     assert_eq!(routes.destination(client, &queue), Destination::Local);
+    routes.live = true;
+    assert_eq!(routes.destination(client, &queue), Destination::Queue);
+    assert_eq!(routes.destination(client, &steer), Destination::Local);
     routes.transferring.insert(first, Vec::new());
     assert_eq!(routes.destination(client, &resume), Destination::Buffered);
     assert_eq!(routes.destination(client, &queue), Destination::Buffered);
@@ -76,7 +79,12 @@ async fn ag_handoff_accepts_idle_input_before_release() {
         })
     };
     assert!(admission.admit_user_turn_start(id).is_none());
+    let child = ThreadId::new();
+    admission.allow_local([child]);
+    let child_steer = admission.admit_local(child, ChatRequest::Continue).unwrap();
+    assert!(!router.reserve_tree(&admission, &[id, child]).await);
     let request = admission.admit_local(id, ChatRequest::Start).unwrap();
+    drop(child_steer);
     let core = admission.admit_user_turn_start(id).unwrap();
     assert!(admission.admit_turn_start().is_none());
     assert!(admission.admit_user_turn_start(ThreadId::new()).is_none());

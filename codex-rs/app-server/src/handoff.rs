@@ -41,11 +41,15 @@ pub(crate) fn version() -> String {
     }
 }
 
+// [ag] Only temporary conversations restored in memory support reattachment.
+pub(crate) struct MigratedTemporary;
+
 struct Peer {
     writer: mpsc::Sender<QueuedOutgoingMessage>,
     disconnect: Option<CancellationToken>,
     initialize: Option<JSONRPCRequest>,
     bridge: Arc<OnceCell<bridge::Bridge>>,
+    owns_successor_chat: bool,
 }
 
 type Pending = Vec<(ConnectionId, JSONRPCMessage)>;
@@ -54,6 +58,7 @@ type Pending = Vec<(ConnectionId, JSONRPCMessage)>;
 struct Routes {
     peers: HashMap<ConnectionId, Peer>,
     local: Option<HashSet<ThreadId>>,
+    live: bool,
     restore: Vec<(transfer::Transfer, Vec<ConnectionId>)>,
     transferring: HashMap<ThreadId, Pending>,
 }
@@ -61,6 +66,7 @@ struct Routes {
 #[derive(Clone)]
 pub(super) struct Router {
     path: PathBuf,
+    live: bool,
     replay: mpsc::UnboundedSender<TransportEvent>,
     routes: Arc<Mutex<Routes>>,
 }
@@ -76,6 +82,7 @@ enum Destination {
     Local,
     Successor,
     Buffered,
+    Queue,
 }
 
 impl From<bool> for Destination {
@@ -101,6 +108,20 @@ impl Routes {
                 pending.push((client, message.clone()));
                 return Destination::Buffered;
             }
+            // [ag] The successor can persist follow-ups before the old writer
+            // finishes. Steering and answers still target the running operation.
+            if self.live
+                && matches!(
+                    request.method.as_str(),
+                    "thread/queue/add"
+                        | "thread/queue/list"
+                        | "thread/queue/update"
+                        | "thread/queue/delete"
+                        | "thread/queue/reorder"
+                )
+            {
+                return Destination::Queue;
+            }
             return (!local.contains(&id)).into();
         }
         matches!(
@@ -115,6 +136,7 @@ impl Router {
     pub(super) fn new(path: PathBuf, replay: mpsc::UnboundedSender<TransportEvent>) -> Self {
         Self {
             path,
+            live: false,
             replay,
             routes: Arc::default(),
         }
@@ -133,6 +155,7 @@ impl Router {
                 disconnect,
                 initialize: None,
                 bridge: Arc::default(),
+                owns_successor_chat: false,
             },
         );
     }
@@ -187,6 +210,13 @@ impl Router {
         match choice {
             Destination::Local => false,
             Destination::Successor => {
+                if let Some(peer) = self.routes.lock().await.peers.get_mut(&id) {
+                    peer.owns_successor_chat = true;
+                }
+                self.send(id, message.clone()).await;
+                true
+            }
+            Destination::Queue => {
                 self.send(id, message.clone()).await;
                 true
             }
@@ -195,25 +225,44 @@ impl Router {
     }
 
     async fn command(&self, command: Command) -> Result<String> {
-        bridge::command(
-            &self.path,
-            format!("transfer:{}", serde_json::to_string(&command)?),
-        )
-        .await
+        let encoded = format!("transfer:{}", serde_json::to_string(&command)?);
+        if self.live && matches!(command, Command::Discard(_) | Command::Status(_)) {
+            return bridge::ownership(&self.path, encoded).await;
+        }
+        let result = bridge::command(&self.path, encoded).await;
+        if self.live && result.is_err() {
+            let id = match command {
+                Command::Load(transfer) => transfer.id,
+                Command::Resume(id) => id,
+                _ => return result,
+            };
+            let query = format!("transfer:{}", serde_json::to_string(&Command::Status(id))?);
+            return bridge::ownership(&self.path, query).await;
+        }
+        result
     }
 
     async fn adopt(&self, transfer: &transfer::Transfer, clients: &[ConnectionId]) -> Result<()> {
         let id = transfer.id;
+        #[cfg(unix)]
+        transfer.send_snapshots(&self.path).await?;
         ensure!(
             self.command(Command::Load(Box::new(transfer.clone())))
                 .await?
                 == "loaded",
             "Cannot load conversation {id}"
         );
-        for client in clients {
-            let result = async { self.bridge(*client).await?.attach(id).await }.await;
-            if self.routes.lock().await.peers.contains_key(client) {
-                result?;
+        for member in transfer.members() {
+            let attached = if member.id == id {
+                clients
+            } else {
+                member.clients.as_slice()
+            };
+            for client in attached {
+                let result = async { self.bridge(*client).await?.attach(member.id).await }.await;
+                if self.routes.lock().await.peers.contains_key(client) {
+                    result?;
+                }
             }
         }
         ensure!(
@@ -277,11 +326,21 @@ impl Router {
         admission: &crate::turn_admission::TurnAdmission,
         id: ThreadId,
     ) -> bool {
+        self.reserve_tree(admission, &[id]).await
+    }
+
+    async fn reserve_tree(
+        &self,
+        admission: &crate::turn_admission::TurnAdmission,
+        ids: &[ThreadId],
+    ) -> bool {
         let mut routes = self.routes.lock().await;
-        if !admission.reserve_chat(id) {
+        if !admission.reserve_chats(ids) {
             return false;
         }
-        routes.transferring.insert(id, Vec::new());
+        for &id in ids {
+            routes.transferring.insert(id, Vec::new());
+        }
         true
     }
 
@@ -352,8 +411,26 @@ impl Router {
                             _ => anyhow::bail!("The successor could not release conversation {id}"),
                         }
                     }
-                    Self::notice(processor, &clients, id, target.to_owned(), false, false).await;
-                    self.finish(id).await;
+                    for member in transfer.members() {
+                        {
+                            let mut routes = self.routes.lock().await;
+                            for client in &member.clients {
+                                if let Some(peer) = routes.peers.get_mut(client) {
+                                    peer.owns_successor_chat = true;
+                                }
+                            }
+                        }
+                        Self::notice(
+                            processor,
+                            &member.clients,
+                            member.id,
+                            target.to_owned(),
+                            false,
+                            false,
+                        )
+                        .await;
+                        self.finish(member.id).await;
+                    }
                     tracing::info!(%id, elapsed_ms = started.elapsed().as_millis(), "Transferred chat");
                     return Ok(());
                 }
@@ -389,14 +466,24 @@ impl Router {
         let mut created = processor.thread_created_receiver();
         let ids = manager.list_thread_ids().await;
         processor.turn_admission.allow_local(ids.iter().copied());
-        self.routes.lock().await.local = Some(ids.iter().copied().collect());
+        {
+            let mut routes = self.routes.lock().await;
+            routes.live = self.live;
+            routes.local = Some(ids.iter().copied().collect());
+        }
         processor.thread_processor.outgoing.set_retiring(true);
         started
             .send(())
             .map_err(|_| anyhow::anyhow!("The updater disconnected"))?;
         let cancel = CancellationToken::new();
-        let mut transfers = ids
-            .into_iter()
+        let mut scheduled = if self.live {
+            transfer::roots(processor, &ids).await
+        } else {
+            ids.into_iter().collect()
+        };
+        let mut transfers = scheduled
+            .iter()
+            .copied()
             .map(|id| self.move_chat(processor, id, target, &cancel))
             .collect::<FuturesUnordered<_>>();
         let mut failure = None;
@@ -418,11 +505,19 @@ impl Router {
                 // Reconcile after completion too. The same child ID can reopen
                 // while its previous writer finishes shutdown.
                 let ids = manager.list_thread_ids().await;
+                let independent = if self.live {
+                    transfer::roots(processor, &ids).await
+                } else {
+                    ids.iter().copied().collect()
+                };
                 let mut routes = self.routes.lock().await;
                 let local = routes.local.as_mut().context("Missing handoff routes")?;
+                scheduled.retain(|id| local.contains(id));
                 for id in ids {
                     if local.insert(id) {
                         processor.turn_admission.allow_local([id]);
+                    }
+                    if independent.contains(&id) && scheduled.insert(id) {
                         transfers.push(self.move_chat(processor, id, target, &cancel));
                     }
                 }
@@ -454,8 +549,13 @@ impl Router {
             Some(service) => Some(service.dispatch_guard(id).await),
             None => None,
         };
-        transfer::load(processor, transfer).await?;
+        let _agents = transfer::load(processor, transfer).await?;
         processor.try_attach_thread_listener(id, clients).await;
+        for child in &transfer.children {
+            processor
+                .try_attach_thread_listener(child.id, child.clients.clone())
+                .await;
+        }
         transfer::resume(processor, transfer).await
     }
 
@@ -470,12 +570,15 @@ impl Router {
         let pending = {
             let mut routes = self.routes.lock().await;
             routes.local = None;
+            routes.live = false;
             for peer in routes.peers.values_mut() {
-                if peer.bridge.get().is_some()
+                // [ag] A shared queue write alone does not change ownership.
+                if peer.owns_successor_chat
                     && let Some(token) = &peer.disconnect
                 {
                     token.cancel();
                 }
+                peer.owns_successor_chat = false;
                 peer.bridge = Arc::default();
             }
             std::mem::take(&mut routes.transferring)
@@ -499,7 +602,7 @@ impl Router {
     }
 
     pub(super) async fn run(
-        self,
+        mut self,
         processor: Arc<MessageProcessor>,
         target: String,
         started: oneshot::Sender<()>,
@@ -521,6 +624,20 @@ impl Router {
                 return false;
             }
         };
+        // [ag] Older successors only understand one root per transfer.
+        #[cfg(unix)]
+        {
+            match self.command(Command::BeginMigration).await {
+                Ok(reply) if reply == "live/v1" => self.live = true,
+                Ok(reply) if reply == "failed" => {
+                    tracing::info!("Using single-chat handoff with an older daemon")
+                }
+                other => {
+                    tracing::warn!(?other, "Could not negotiate live migration");
+                    return false;
+                }
+            }
+        }
         let Some(pause) = processor.turn_admission.pause_for_handoff() else {
             return false;
         };

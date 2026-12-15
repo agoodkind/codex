@@ -24,6 +24,8 @@ use tokio::time::timeout;
 // before Codex sends any values.
 const REQUEST: &[u8] = b"\0codex/daemon/environment/v1\r\n\r\n";
 const READY: &[u8] = b"environment/v1";
+const TURN_REQUEST: &[u8; REQUEST.len()] = b"\0codex/daemon/environment/v2\r\n\r\n";
+const TURN_READY: &[u8; READY.len()] = b"environment/v2";
 const APPLIED: u8 = 1;
 const DEADLINE: Duration = Duration::from_secs(2);
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -101,14 +103,50 @@ async fn forward(socket: &Path, vars: &HashMap<String, String>) -> io::Result<()
     Ok(())
 }
 
+// [ag] A transfer ID refers to one in-memory snapshot. Do not publish a
+// running turn's variables as the defaults for other chats.
+static TURNS: std::sync::LazyLock<std::sync::Mutex<HashMap<uuid::Uuid, Vec<u8>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub async fn send_turn_snapshot(socket: &Path, id: uuid::Uuid, payload: &[u8]) -> io::Result<()> {
+    let path = verified_local_daemon_socket(socket)?.ok_or(ErrorKind::PermissionDenied)?;
+    if !exchange_snapshot(path.as_path(), payload, Some(id)).await? {
+        return Err(ErrorKind::Unsupported.into());
+    }
+    Ok(())
+}
+
+pub fn take_turn_snapshot(id: uuid::Uuid) -> io::Result<Vec<u8>> {
+    TURNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&id)
+        .ok_or_else(|| io::Error::other("Missing private snapshot for a migrating turn"))
+}
+
 async fn exchange(physical: &Path, vars: &HashMap<String, String>) -> io::Result<bool> {
+    let payload = serde_json::to_vec(vars)
+        .map_err(|_| io::Error::other("Codex could not encode terminal exports."))?;
+    exchange_snapshot(physical, &payload, None).await
+}
+
+async fn exchange_snapshot(
+    physical: &Path,
+    payload: &[u8],
+    turn: Option<uuid::Uuid>,
+) -> io::Result<bool> {
     timeout(DEADLINE, async {
         let mut stream = UnixStream::connect(physical).await?;
         stream.ensure_same_user()?;
-        stream.write_all(REQUEST).await?;
+        let (request, ready): (&[u8], &[u8]) = if turn.is_some() {
+            (TURN_REQUEST, TURN_READY)
+        } else {
+            (REQUEST, READY)
+        };
+        stream.write_all(request).await?;
         let mut response = [0; READY.len()];
         match stream.read_exact(&mut response).await {
-            Ok(_) if response == READY => {}
+            Ok(_) if response == ready => {}
             Ok(_) => return Ok(false),
             Err(error)
                 if matches!(
@@ -121,13 +159,14 @@ async fn exchange(physical: &Path, vars: &HashMap<String, String>) -> io::Result
             Err(error) => return Err(error),
         }
 
-        let payload = serde_json::to_vec(vars)
-            .map_err(|_| io::Error::other("Codex could not encode terminal exports."))?;
         if payload.len() > MAX_BYTES {
             return Err(io::Error::other("Terminal exports exceed 16 MiB."));
         }
+        if let Some(turn) = turn {
+            stream.write_all(turn.as_bytes()).await?;
+        }
         stream.write_u32(payload.len() as u32).await?;
-        stream.write_all(&payload).await?;
+        stream.write_all(payload).await?;
         if stream.read_u8().await? != APPLIED {
             return Err(io::Error::other("Codex rejected these terminal exports."));
         }
@@ -174,25 +213,47 @@ async fn receive(
 ) -> io::Result<()> {
     let mut request = [0; REQUEST.len()];
     stream.read_exact(&mut request).await?;
-    if request != REQUEST {
+    let turn = if request == *TURN_REQUEST {
+        stream.write_all(TURN_READY).await?;
+        let mut id = [0; 16];
+        stream.read_exact(&mut id).await?;
+        Some(uuid::Uuid::from_bytes(id))
+    } else if request == REQUEST {
+        stream.write_all(READY).await?;
+        None
+    } else {
         return Err(ErrorKind::InvalidData.into());
-    }
-    stream.write_all(READY).await?;
+    };
     let size = stream.read_u32().await? as usize;
     if size > MAX_BYTES {
         return Err(ErrorKind::InvalidData.into());
     }
     let mut payload = vec![0; size];
     stream.read_exact(&mut payload).await?;
-    let vars: HashMap<String, String> =
-        serde_json::from_slice(&payload).map_err(|_| ErrorKind::InvalidData)?;
-    if vars
-        .iter()
-        .any(|(key, value)| key.is_empty() || key.contains(['=', '\0']) || value.contains('\0'))
-    {
-        return Err(ErrorKind::InvalidData.into());
+    if let Some(id) = turn {
+        let mut turns = TURNS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if turns.contains_key(&id) {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        turns.insert(id, payload);
+        // Release abandoned snapshots if the sender disconnects before Load.
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let _ = take_turn_snapshot(id);
+        });
+    } else {
+        let vars: HashMap<String, String> =
+            serde_json::from_slice(&payload).map_err(|_| ErrorKind::InvalidData)?;
+        if vars
+            .iter()
+            .any(|(key, value)| key.is_empty() || key.contains(['=', '\0']) || value.contains('\0'))
+        {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        publish_launch(&SUCCESSOR, vars, publish).await?;
     }
-    publish_launch(&SUCCESSOR, vars, publish).await?;
     stream.write_u8(APPLIED).await
 }
 
@@ -215,6 +276,29 @@ mod tests {
     use super::*;
     use crate::bind_private_daemon_socket;
     use pretty_assertions::assert_eq;
+
+    #[tokio::test]
+    async fn ag_live_snapshot_is_private_and_single_use() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let socket = home.path().join("successor.sock");
+        let (mut listener, _guard) = bind_private_daemon_socket(&socket).await?;
+        let id = uuid::Uuid::now_v7();
+        let snapshot = b"unread command result";
+        let receiver = async {
+            let mut stream = BufReader::new(listener.accept().await?);
+            assert!(
+                handle_request(&mut stream, DaemonShutdownAccess::IdleOnly, |_| {
+                    panic!("a turn snapshot must not replace global exports")
+                })
+                .await
+            );
+            Ok::<_, io::Error>(())
+        };
+        tokio::try_join!(receiver, send_turn_snapshot(&socket, id, snapshot))?;
+        assert_eq!(take_turn_snapshot(id)?, snapshot);
+        assert!(take_turn_snapshot(id).is_err());
+        Ok(())
+    }
 
     // [ag] The successor receives the last launch first, then complete replacements.
     #[tokio::test]
