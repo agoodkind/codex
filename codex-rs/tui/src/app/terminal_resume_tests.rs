@@ -92,7 +92,7 @@ async fn ag_osc_7577_reports_saved_threads_per_full_access_pane() -> color_eyre:
         pane.check_save().await.unwrap();
         pane.update_from_app(app, &mut output);
         let id = app.current_displayed_thread_id().unwrap().to_string();
-        let argv = [exe.to_str().unwrap(), "resume", &id]
+        let argv = ["codex", "resume", &id]
             .map(|arg| STANDARD.encode(arg))
             .join(",");
         assert!(std::str::from_utf8(&output)?.contains(&format!(":argv={argv}:cwd=")));
@@ -171,7 +171,7 @@ async fn saved_chat_switch_handoff_and_clear() -> std::io::Result<()> {
     reporter.update(Some(&chat), /*has_activity*/ true, &mut output);
     let first = take(&mut output);
     let id = chat.thread_id.to_string();
-    let argv = [exe.to_str().unwrap(), "resume", &id, "--no-daemon"]
+    let argv = ["codex", "resume", &id, "--no-daemon"]
         .map(|arg| STANDARD.encode(arg))
         .join(",");
     assert!(first.contains(&format!(":argv={argv}:cwd=")));

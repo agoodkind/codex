@@ -1,5 +1,5 @@
-//! Register saved local chats with OSC 7577. Use the native executable captured
-//! at startup so a new shell's PATH cannot select another CLI or interpreter.
+//! [ag] Register saved local chats with OSC 7577. Check the running executable
+//! before reporting the command by name for the terminal's resume rules.
 
 use std::io::Write;
 use std::path::Path;
@@ -90,8 +90,7 @@ impl WriteAccess {
             })
     }
 
-    // Exclude project installations and known write grants. The terminal must
-    // still verify file identity when it restores the pane after Codex exits.
+    // Check the current installation. The terminal resolves the command on restart.
     fn allows_installation(&self, exe: &Path) -> Option<()> {
         let cwd = std::fs::canonicalize(self.server.cwd.to_abs_path().ok()?).ok()?;
         let project = codex_git_utils::get_git_repo_root(&cwd);
@@ -249,9 +248,9 @@ impl Reporter {
         if let Some((thread_id, cwd)) = target {
             // Let resume choose its backend again unless the launch disabled the daemon.
             let id = thread_id.to_string();
-            let exe = self.launch.executable.as_path();
             body.push_str("argv=");
-            STANDARD.encode_string(exe.as_os_str().as_encoded_bytes(), &mut body);
+            // [ag] Rex matches its built-in resume rule against the literal program name.
+            STANDARD.encode_string("codex", &mut body);
             let flag = self.launch.no_daemon.then_some("--no-daemon");
             for arg in ["resume", &id].into_iter().chain(flag) {
                 body.push(',');

@@ -18,7 +18,7 @@ async fn auto_daemon_start_attaches_to_shared_server() -> Result<()> {
 
 #[tokio::test]
 #[cfg(unix)]
-async fn terminal_resume_reports_the_native_executable_and_clears_on_quit() -> Result<()> {
+async fn terminal_resume_reports_codex_by_name_and_clears_on_quit() -> Result<()> {
     daemon_startup("restore").await
 }
 
@@ -335,7 +335,7 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
         env.insert("TERM_PROGRAM".into(), "osc7577-test".into());
         std::os::unix::fs::symlink(home.path(), user_home.path().join(".codex"))?;
         env.insert("HOME".into(), user_home.path().display().to_string());
-        // A project first on PATH must not redirect the absolute resume command.
+        // [ag] The reported command must stay the same regardless of the launch PATH.
         let path = env.entry("PATH".into()).or_default();
         *path = format!("{}:{path}", workspace_path.display());
     }
@@ -752,8 +752,7 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                             continue;
                         };
                         ensure!(pid_file.exists());
-                        let executable = codex.to_str().context("executable is not UTF-8")?;
-                        let argv = [executable, "resume", id].map(|arg| STANDARD.encode(arg)).join(",");
+                        let argv = ["codex", "resume", id].map(|arg| STANDARD.encode(arg)).join(",");
                         let cwd = STANDARD.encode(workspace_path.to_str().context("workspace path is not UTF-8")?);
                         let restore = format!("argv={argv}:cwd={cwd}");
                         // Renaming a draft saves it. Its pane can then restore it until /quit.

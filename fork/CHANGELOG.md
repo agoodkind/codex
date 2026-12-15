@@ -4,7 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
-- Codex reports saved conversation IDs to terminals that support OSC 7577 under `danger-full-access`. Tests cover independent panes, conversation switches, executable location checks, and an unknown terminal brand.
+- Codex reports `codex resume <thread-id>` by name to terminals that support OSC 7577, including under `danger-full-access`. Rex can match its built-in rule and run the CLI that the restart shell finds on `PATH`. Tests cover the command, independent panes, conversation switches, executable location checks, and an unknown terminal brand.
 - On macOS, the fork can use the ChatGPT Chrome extension from a custom CLI or daemon session. It requires OpenAI’s standalone Codex installation. Tests cover registration selection, chat isolation, approval requests, and disconnects.
 - Cargo can reuse the terminal interface library when only the fork revision changes.
 - The CLI releases its update lock when the check finishes, even if a child process still has the file open.

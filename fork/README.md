@@ -48,7 +48,9 @@ Prompt suggestion settings:
 
 Codex uses the [Program Resume Protocol (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume) to report `codex resume <thread-id>` for saved local conversations. A direct local terminal signals support with `OSC7577_TOKEN`. Each pane reports its own full thread ID even when several panes share a background server. Switching conversations clears the previous record, and quitting Codex clears the current record.
 
-Under `danger-full-access`, Codex requires the client and server to agree on full access. Codex excludes executables inside the project or any workspace root. Each terminal applies its own trust rules before it runs a resume command.
+Under `danger-full-access`, Codex requires the client and server to agree on full access. Codex skips the report if the running executable is inside the project or any workspace root.
+
+[Rex’s built-in resume rule](https://www.superlogical.com/rex/docs/customize/resume-rules) matches the program name `codex`. On restart, the shell resolves `codex` through `PATH`. If the shell selects a different installation, that installation opens the saved thread.
 
 ## Shared environment
 
@@ -137,6 +139,6 @@ Fork Rust tests:
 | [Conversation server version](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_shows_the_server_running_this_conversation` |
 | [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
 
-The [CLI integration test](../codex-rs/cli/tests/daemon_startup.rs) `terminal_resume_reports_full_access_without_a_known_terminal_brand` verifies the authenticated resume command and its removal on quit.
+The [CLI integration tests](../codex-rs/cli/tests/daemon_startup.rs) `terminal_resume_reports_codex_by_name_and_clears_on_quit` and `terminal_resume_reports_full_access_without_a_known_terminal_brand` verify the authenticated command and its removal on quit.
 
 The [Core integration test](../codex-rs/core/tests/suite/abort_tasks.rs) `ag_update_waits_for_question_and_recovers_its_result_once` checks that a resumed turn keeps its ID and records an answer once.
