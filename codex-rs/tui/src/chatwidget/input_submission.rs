@@ -172,6 +172,10 @@ impl ChatWidget {
         use crate::app_command::HandoffInput;
         let handoff = if self.server_retiring() {
             match source {
+                // [ag] The current server accepts new messages until the transfer starts.
+                UserMessageSource::DirectEnter if !self.turn_lifecycle.is_running_or_admitted() => {
+                    None
+                }
                 UserMessageSource::DirectEnter | UserMessageSource::QuestionAnswer => {
                     let Some(turn_id) = self.handoff_turn_id() else {
                         self.restore_user_message_to_composer(user_message_for_restore(

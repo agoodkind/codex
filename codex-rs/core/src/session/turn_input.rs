@@ -528,6 +528,8 @@ async fn start_or_steer(
         responsesapi_client_metadata,
         ..
     } = request;
+    let user_start =
+        matches!(&input, SubmittedTurnInput::UserInput { content, .. } if !content.is_empty());
     let has_explicit_input = match &input {
         SubmittedTurnInput::UserInput { content, .. } => !content.is_empty(),
         SubmittedTurnInput::ResponseItem(ResponseItem::FunctionCallOutput {
@@ -591,7 +593,15 @@ async fn start_or_steer(
             let _admission = if is_delegated_input {
                 None
             } else {
-                let Some(admission) = session.services.extensions.admit_turn_start() else {
+                let admission = if user_start {
+                    session
+                        .services
+                        .extensions
+                        .admit_user_turn_start(session.thread_id)
+                } else {
+                    session.services.extensions.admit_turn_start()
+                };
+                let Some(admission) = admission else {
                     return Ok(TurnInputSubmission::NotSubmitted {
                         reason: NotSubmittedReason::ServerDraining,
                     });

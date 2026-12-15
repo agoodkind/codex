@@ -3,6 +3,7 @@
 //! Preparation is serialized so canceled decodes cannot pile up across retries or thread switches.
 
 use super::*;
+use codex_app_server_protocol::ThreadServerChangedNotification;
 use codex_protocol::models::ImageDetail;
 use codex_protocol::models::ImageReference;
 use codex_protocol::user_input::UserInput as CoreUserInput;
@@ -17,9 +18,21 @@ pub(super) struct PendingImageSubmission {
     pub(super) has_commands: bool,
     history_record: UserMessageHistoryRecord,
     source: UserMessageSource,
-    // [ag] Preparing an attachment may outlast the original turn.
+    // [ag] A transfer can start or finish while the terminal prepares a steer.
     expected_turn: Option<String>,
+    server_at_submission: Option<ThreadServerChangedNotification>,
     result: oneshot::Receiver<Result<Vec<UserInput>, String>>,
+}
+
+impl PendingImageSubmission {
+    // [ag] Both servers can report normal operation if preparation spans the entire update.
+    fn is_handoff_steer(&self, current: Option<&ThreadServerChangedNotification>) -> bool {
+        let original = self.server_at_submission.as_ref();
+        self.expected_turn.is_some()
+            && (original.is_some_and(|server| server.retiring)
+                || current.is_some_and(|server| server.retiring)
+                || original.map(|server| &server.version) != current.map(|server| &server.version))
+    }
 }
 
 impl ChatWidget {
@@ -87,12 +100,12 @@ impl ChatWidget {
             expected_turn: if matches!(
                 source,
                 UserMessageSource::DirectEnter | UserMessageSource::QuestionAnswer
-            ) && self.server_retiring()
-            {
+            ) {
                 self.handoff_turn_id().map(str::to_owned)
             } else {
                 None
             },
+            server_at_submission: self.thread_server(),
             result,
         });
         self.refresh_pending_input_preview();
@@ -106,8 +119,10 @@ impl ChatWidget {
         else {
             return;
         };
-        if let Some(expected) = &pending.expected_turn
-            && (!self.server_retiring() || self.handoff_turn_id() != Some(expected.as_str()))
+        let current = self.thread_server();
+        if pending.is_handoff_steer(current.as_ref())
+            && (!current.is_some_and(|server| server.retiring)
+                || self.handoff_turn_id() != pending.expected_turn.as_deref())
         {
             self.restore_user_message_to_composer(user_message_for_restore(
                 pending.message,
@@ -157,7 +172,7 @@ impl ChatWidget {
 
     pub(super) fn requeue_image_submission(&mut self) {
         if let Some(mut pending) = self.pending_image_submission.take() {
-            if pending.expected_turn.is_some() {
+            if pending.is_handoff_steer(self.thread_server().as_ref()) {
                 self.restore_user_message_to_composer(user_message_for_restore(
                     pending.message,
                     &pending.history_record,
@@ -243,4 +258,75 @@ fn prepare_images(
             Ok(input)
         })
         .collect()
+}
+
+// [ag] An update can start after Enter and before the attachment is ready.
+#[tokio::test]
+async fn ag_handoff_preserves_a_late_image_steer() {
+    assert_image_steer_restored(false).await;
+}
+
+#[tokio::test]
+async fn ag_handoff_preserves_image_steer_after_server_replacement() {
+    assert_image_steer_restored(true).await;
+}
+
+#[cfg(test)]
+async fn assert_image_steer_restored(transfer_complete: bool) {
+    use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
+    use pretty_assertions::assert_eq;
+
+    let (mut chat, sender, mut events, mut ops) = make_chatwidget_manual_with_sender().await;
+    let owner = BackendId::new();
+    let id = ThreadId::new();
+    chat.app_event_tx = sender.for_widget(Some(owner));
+    chat.thread_id = Some(id);
+    let mut server = ThreadServerChangedNotification {
+        thread_id: id.to_string(),
+        version: "1.0.0+ag.8".into(),
+        retiring: false,
+        updating: false,
+    };
+    sender.set_thread_server(owner.thread(id), server.clone());
+    chat.turn_lifecycle.start(std::time::Instant::now());
+    chat.turn_lifecycle.last_turn_id = Some("original".into());
+    chat.snapshot_local_images = false;
+    let image = LocalImageAttachment {
+        path: PathBuf::from("diagram.png"),
+        placeholder: "[Image #1]".into(),
+    };
+    chat.prepare_submission(
+        UserMessage {
+            local_images: vec![image.clone()],
+            text_elements: vec![TextElement::new(
+                (0..image.placeholder.len()).into(),
+                Some(image.placeholder.clone()),
+            )],
+            ..UserMessage::from("[Image #1] use this diagram")
+        },
+        UserMessageHistoryRecord::UserMessageText,
+        UserMessageSource::DirectEnter,
+        Ok(Vec::new()),
+    );
+    server.retiring = true;
+    sender.set_thread_server(owner.thread(id), server.clone());
+    chat.turn_lifecycle.finish();
+    if transfer_complete {
+        server.retiring = false;
+        server.version = "1.0.0+ag.9".into();
+        sender.set_thread_server(owner.thread(id), server);
+    }
+    loop {
+        if let AppEvent::ImagesPrepared(prepared) = events.recv().await.unwrap() {
+            chat.on_images_prepared(prepared);
+            break;
+        }
+    }
+    assert_eq!(
+        chat.bottom_pane.composer_text(),
+        "[Image #1] use this diagram"
+    );
+    assert_eq!(chat.bottom_pane.composer_local_images(), vec![image]);
+    assert!(chat.queued_user_message_texts().is_empty());
+    assert!(ops.try_recv().is_err());
 }

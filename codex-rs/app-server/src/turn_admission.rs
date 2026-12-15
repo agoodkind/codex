@@ -3,6 +3,8 @@
 
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_extension_api::TurnStartAdmission;
+use codex_protocol::ThreadId;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use tokio::sync::watch;
@@ -24,6 +26,13 @@ struct AdmissionState {
     closed: bool,
     pause: Option<Pause>,
     active: usize,
+    local: HashMap<ThreadId, LocalRequests>,
+}
+
+#[derive(Debug, Default)]
+struct LocalRequests {
+    active: usize,
+    starts: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -43,7 +52,14 @@ impl Default for TurnAdmission {
     }
 }
 
-pub(crate) struct TurnPermit(TurnAdmission);
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ChatRequest {
+    Start,
+    Continue,
+    CoreStart,
+}
+
+pub(crate) struct TurnPermit(TurnAdmission, Option<(ThreadId, ChatRequest)>);
 pub(crate) struct TurnAdmissionPause(TurnAdmission);
 
 impl TurnAdmission {
@@ -70,6 +86,43 @@ impl TurnAdmission {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pause
             == Some(Pause::Rolling)
+    }
+
+    // [ag] Reserve a chat only after its last request completes Core submission.
+    pub(crate) fn allow_local(&self, ids: impl IntoIterator<Item = ThreadId>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for id in ids {
+            state.local.entry(id).or_default();
+        }
+    }
+
+    pub(crate) fn reserve_chat(&self, id: ThreadId) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.closed
+            || state.pause != Some(Pause::Rolling)
+            || state
+                .local
+                .get(&id)
+                .is_none_or(|requests| requests.active != 0)
+        {
+            return false;
+        }
+        state.local.remove(&id);
+        true
+    }
+
+    pub(crate) fn admit_local(
+        &self,
+        id: ThreadId,
+        kind: ChatRequest,
+    ) -> Result<TurnPermit, JSONRPCErrorError> {
+        self.admit_request(kind == ChatRequest::Continue, Some((id, kind)))
     }
 
     pub(crate) fn pause_for_update(&self) -> Option<TurnAdmissionPause> {
@@ -132,14 +185,18 @@ impl TurnAdmission {
     // Admit and close take the same short lock. The permit keeps shutdown from
     // finishing while an earlier request is still preparing or submitting work.
     pub(crate) fn admit(&self) -> Result<TurnPermit, JSONRPCErrorError> {
-        self.admit_request(false)
+        self.admit_request(false, None)
     }
 
     pub(crate) fn admit_during_update(&self) -> Result<TurnPermit, JSONRPCErrorError> {
-        self.admit_request(true)
+        self.admit_request(true, None)
     }
 
-    fn admit_request(&self, allow_during_update: bool) -> Result<TurnPermit, JSONRPCErrorError> {
+    fn admit_request(
+        &self,
+        allow_during_update: bool,
+        local: Option<(ThreadId, ChatRequest)>,
+    ) -> Result<TurnPermit, JSONRPCErrorError> {
         let mut state = self
             .state
             .lock()
@@ -147,11 +204,21 @@ impl TurnAdmission {
         if state.closed || state.pause == Some(Pause::Restarting) {
             return Err(server_draining_error());
         }
-        if matches!(state.pause, Some(Pause::Updating | Pause::Rolling)) && !allow_during_update {
-            let mut error = invalid_request("Update in progress, please wait.");
-            error.data = Some(serde_json::json!({ "reason": "serverUpdating" }));
-            return Err(error);
-        }
+        let tracked = match (&state.pause, local) {
+            (Some(Pause::Rolling), Some((id, kind))) => {
+                let requests = state.local.get_mut(&id).ok_or_else(updating_error)?;
+                if kind == ChatRequest::CoreStart && requests.starts == 0 {
+                    return Err(updating_error());
+                }
+                requests.active += 1;
+                requests.starts += usize::from(kind == ChatRequest::Start);
+                local
+            }
+            (Some(Pause::Updating | Pause::Rolling), _) if !allow_during_update => {
+                return Err(updating_error());
+            }
+            _ => None,
+        };
         if state.pause == Some(Pause::Workspace) {
             return Err(invalid_request(
                 "Workspace change in progress; retry when it completes",
@@ -159,8 +226,14 @@ impl TurnAdmission {
         }
         state.active += 1;
         self.active_tx.send_replace(state.active);
-        Ok(TurnPermit(self.clone()))
+        Ok(TurnPermit(self.clone(), tracked))
     }
+}
+
+fn updating_error() -> JSONRPCErrorError {
+    let mut error = invalid_request("Update in progress, please wait.");
+    error.data = Some(serde_json::json!({ "reason": "serverUpdating" }));
+    error
 }
 
 impl TurnAdmissionPause {
@@ -186,6 +259,7 @@ impl Drop for TurnAdmissionPause {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.local.clear();
         state.pause = None;
         if !state.closed {
             self.0.resumed_tx.send_replace(());
@@ -196,6 +270,12 @@ impl Drop for TurnAdmissionPause {
 impl TurnStartAdmission for TurnAdmission {
     fn admit_turn_start(&self) -> Option<Box<dyn Send>> {
         self.admit()
+            .ok()
+            .map(|permit| Box::new(permit) as Box<dyn Send>)
+    }
+
+    fn admit_user_turn_start(&self, id: ThreadId) -> Option<Box<dyn Send>> {
+        self.admit_local(id, ChatRequest::CoreStart)
             .ok()
             .map(|permit| Box::new(permit) as Box<dyn Send>)
     }
@@ -212,6 +292,12 @@ impl Drop for TurnPermit {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((id, kind)) = self.1
+            && let Some(requests) = state.local.get_mut(&id)
+        {
+            requests.active -= 1;
+            requests.starts -= usize::from(kind == ChatRequest::Start);
+        }
         state.active -= 1;
         self.0.active_tx.send_replace(state.active);
     }

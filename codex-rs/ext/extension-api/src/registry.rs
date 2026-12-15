@@ -240,6 +240,16 @@ impl<C: Sync> ExtensionRegistry<C> {
         }
     }
 
+    pub fn admit_user_turn_start(
+        &self,
+        thread_id: codex_protocol::ThreadId,
+    ) -> Option<Box<dyn Send>> {
+        match &self.turn_start_admission {
+            Some(admission) => admission.admit_user_turn_start(thread_id),
+            None => Some(Box::new(())),
+        }
+    }
+
     /// Subscribes to host admission reopening so pending work can retry its normal gate.
     pub fn turn_start_admission_updates(&self) -> Option<tokio::sync::watch::Receiver<()>> {
         self.turn_start_admission.as_ref()?.admission_updates()
