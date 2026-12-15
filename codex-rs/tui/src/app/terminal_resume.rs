@@ -14,6 +14,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use codex_protocol::ThreadId;
 use codex_protocol::models::PermissionProfile;
+use codex_terminal_detection::TerminalName;
+use codex_terminal_detection::terminal_info;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use futures::future::BoxFuture;
@@ -30,6 +32,7 @@ pub(crate) struct Launch {
     token: String,
     executable: AbsolutePathBuf,
     no_daemon: bool,
+    terminal: TerminalName,
 }
 
 impl Launch {
@@ -47,6 +50,7 @@ impl Launch {
             token,
             executable: executable.clone(),
             no_daemon,
+            terminal: terminal_info().name,
         })
     }
 }
@@ -92,7 +96,7 @@ impl WriteAccess {
 
     // Exclude project installations and known write grants. The terminal must
     // still verify file identity when it restores the pane after Codex exits.
-    fn allows_installation(&self, exe: &Path) -> Option<()> {
+    fn allows_installation(&self, exe: &Path, terminal: TerminalName) -> Option<()> {
         let cwd = std::fs::canonicalize(self.server.cwd.to_abs_path().ok()?).ok()?;
         let project = codex_git_utils::get_git_repo_root(&cwd);
         if exe.starts_with(project.as_deref().unwrap_or(&cwd)) {
@@ -106,6 +110,13 @@ impl WriteAccess {
             {
                 return None;
             }
+        }
+        // [ag] Report a full-access chat to Rex only when both permission profiles agree.
+        if terminal == TerminalName::Rex
+            && self.server.profile == PermissionProfile::Disabled
+            && self.local.is_none()
+        {
+            return Some(());
         }
         for profile in std::iter::once(&self.server.profile).chain(&self.local) {
             let policy = profile.file_system_sandbox_policy();
@@ -188,6 +199,7 @@ impl Reporter {
             // Drop the previous result and clear its record while checking the new context.
             self.probe = self.path.clone().map(|path| {
                 let executable = self.launch.executable.clone();
+                let terminal = self.launch.terminal;
                 let grants = self.grants.clone();
                 Box::pin(async move {
                     // A blank composer needs just one check. Once the first
@@ -199,9 +211,11 @@ impl Reporter {
                             .is_ok_and(crate::app::is_saved_rollout)
                         {
                             return tokio::task::spawn_blocking(move || {
-                                grants
-                                    .iter()
-                                    .all(|g| g.allows_installation(executable.as_path()).is_some())
+                                grants.iter().all(|grant| {
+                                    grant
+                                        .allows_installation(executable.as_path(), terminal)
+                                        .is_some()
+                                })
                             })
                             .await
                             .unwrap_or(false);

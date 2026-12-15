@@ -44,6 +44,12 @@ Prompt suggestion settings:
 | `tui.prompt_suggestions` | `true` | Enables or disables prompt suggestions. |
 | `tui.prompt_suggestion_key` | `auto` | Sets the acceptance key to `auto`, `tab`, `space`, or `right`. |
 
+## Rex resume records
+
+When a local conversation uses `danger-full-access`, the Codex client in each Rex pane reports `codex resume <thread-id>` after Codex saves the conversation. Each pane reports its own full thread ID even when several panes share a background server. Switching conversations clears the previous record, and quitting Codex clears the current record.
+
+Codex requires the client and server to agree on full access. It excludes executables inside the project or any workspace root. Other terminals retain the standard write access checks. Rex applies its own trust rules before it runs a resume command.
+
 ## Shared environment
 
 On macOS and Linux, Codex starts each managed background server with exports from its user’s login shell. If policy disables login shells, Codex uses its startup environment. On macOS, [install-login-agent.sh](install-login-agent.sh) registers a login job that starts Codex with its saved Remote Control setting.
@@ -99,6 +105,7 @@ Fork Rust tests:
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_only_follows_enabled_successful_live_turns` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_escape_and_typing_discard_late_suggestions` |
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
+| [Rex resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | `ag_rex_reports_saved_threads_per_full_access_pane`, `ag_full_access_requires_rex_and_an_external_installation` |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override` |
 | [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open` |
