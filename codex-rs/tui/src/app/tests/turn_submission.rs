@@ -102,6 +102,81 @@ async fn ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_dr
     Ok(())
 }
 
+// [ag] A completed turn can remain in the transcript while the old server owns the chat.
+#[tokio::test]
+async fn ag_handoff_idle_enter_starts_once() -> Result<()> {
+    use crate::app::user_turn_submission::try_submit_user_turn;
+    use crate::backend_id::BackendId;
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_client::CloudOperation;
+    use codex_app_server_protocol::ClientRequest;
+    use codex_app_server_protocol::ThreadServerChangedNotification;
+
+    let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+    let owner = BackendId::new();
+    let id = ThreadId::new();
+    app.bind_test_backend(owner);
+    app.bind_thread_view(Some(id));
+    app.configure_test_thread_quiet(id);
+    let sender = app.app_event_tx.clone();
+    app.chat_widget
+        .rebind_parked_view(&sender, owner.thread(id));
+    app.chat_widget.view_id().set_parked_key(None);
+    app.chat_widget
+        .handle_server_notification(turn_started_notification(id, "previous"), None);
+    let mut status = ThreadServerChangedNotification {
+        thread_id: id.to_string(),
+        version: "1.0.0+ag.8".into(),
+        updating: false,
+        retiring: true,
+    };
+    app.update_thread_server(owner, &status);
+    app.chat_widget.handle_server_notification(
+        turn_completed_notification(id, "previous", TurnStatus::Completed),
+        None,
+    );
+    app.chat_widget.apply_external_edit("continue".into());
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    let op = next_user_turn_op(&mut ops);
+    let (client, mut commands, _notices) = CloudClient::channel(1);
+    let mut server = AppServerSession::new(
+        owner,
+        AppServerClient::Cloud(client),
+        crate::ThreadParamsMode::Remote,
+    );
+    let worker = tokio::spawn(async move {
+        let command = commands.recv().await.unwrap();
+        let CloudOperation::Request(request) = command.operation else {
+            panic!("expected a turn request")
+        };
+        let ClientRequest::TurnStart { params, .. } = *request else {
+            panic!("expected turn/start")
+        };
+        assert_eq!(params.thread_id, id.to_string());
+        assert!(
+            matches!(params.input.as_slice(), [UserInput::Text { text, .. }] if text == "continue")
+        );
+        command
+            .response
+            .send(Ok(Ok(serde_json::json!({
+                "turn": test_turn("next", TurnStatus::InProgress, Vec::new())
+            }))))
+            .unwrap();
+    });
+    assert!(try_submit_user_turn(&mut app, &mut server, id, &op).await?);
+    worker.await?;
+    status.retiring = false;
+    status.version = "1.0.0+ag.9".into();
+    app.update_thread_server(owner, &status);
+    assert!(app.chat_widget.composer_text_with_pending().is_empty());
+    assert!(app.chat_widget.queued_user_message_texts().is_empty());
+    assert!(
+        !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))
+    );
+    Ok(())
+}
+
 // [ag] Exercise Tab and Enter against the typed request transport during an upgrade.
 #[tokio::test]
 async fn ag_handoff_transfers_tab_once_and_restores_a_late_steer() -> Result<()> {

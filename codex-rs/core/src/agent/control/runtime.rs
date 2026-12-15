@@ -4,6 +4,7 @@
 use super::LocalAgentControl;
 use super::execution::AgentExecutionLimiter;
 use super::residency::V2Residency;
+use crate::IdleUpdateBlocker;
 use crate::agent::api::AgentControl;
 use crate::agent::registry::AgentRegistry;
 use crate::config::RolloutBudgetConfig;
@@ -363,19 +364,60 @@ impl LocalAgentRuntime {
             .store(true, Ordering::Release);
     }
 
-    // [ag] A running root owns one membership. A second member can still
-    // start a child or publish a result, even before the child registers.
+    // [ag] An unfinished turn cannot transfer unread results.
     pub(crate) fn close_for_root_update(&self) -> bool {
+        self.close_for_update(/*save_results*/ false, || Some(0))
+            .is_ok()
+    }
+
+    // [ag] Inspect the mailbox after excluding new children. A child still
+    // publishing a result retains its membership until delivery finishes.
+    pub(crate) fn close_for_update(
+        &self,
+        save_results: bool,
+        queued_results: impl FnOnce() -> Option<usize>,
+    ) -> Result<(), IdleUpdateBlocker> {
         let state = &self.shutdown_state;
         let _admission = state
             .admission
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        state.members.len() == 1
-            && !state.incomplete_history.load(Ordering::Acquire)
-            && self.unconfirmed_results.load(Ordering::Acquire) == 0
-            && state.disposition.get().is_none()
-            && state.members.close()
+        if state.disposition.get().is_some() || state.members.is_closed() {
+            return Err(IdleUpdateBlocker::ShuttingDown);
+        }
+        if state.members.len() != 1 {
+            return Err(IdleUpdateBlocker::ActiveChild);
+        }
+        if state.incomplete_history.load(Ordering::Acquire) {
+            return Err(IdleUpdateBlocker::IncompleteHistory);
+        }
+        let mut receipts = queued_results().ok_or(IdleUpdateBlocker::PendingMail)?;
+        let pending = self
+            .mailboxes
+            .pending_results_for_update()
+            .ok_or(IdleUpdateBlocker::PendingMail)?;
+        if !pending.is_empty() {
+            if !save_results {
+                return Err(IdleUpdateBlocker::PendingMail);
+            }
+            // Only save_results_after_eviction can reopen these parent writers.
+            let agents = self.registry.live_agents();
+            for (parent, count) in pending {
+                if !agents.iter().any(|agent| agent.agent_id == Some(parent))
+                    || self.registry.evicted_environments(parent).is_none()
+                {
+                    return Err(IdleUpdateBlocker::PendingMail);
+                }
+                receipts += count;
+            }
+        }
+        if self.unconfirmed_results.load(Ordering::Acquire) != receipts {
+            return Err(IdleUpdateBlocker::OutstandingWrites);
+        }
+        if !state.members.close() {
+            return Err(IdleUpdateBlocker::ShuttingDown);
+        }
+        Ok(())
     }
 
     pub(crate) fn admit_start(&self) -> CodexResult<AgentTreeMembership> {

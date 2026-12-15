@@ -50,3 +50,65 @@ fn ag_handoff_buffers_only_the_chat_changing_servers() {
     routes.local = Some(Default::default());
     assert_eq!(routes.destination(client, &steer), Destination::Successor);
 }
+
+// [ag] A turn can win the race before release or arrive while Core checks the mailbox.
+#[tokio::test]
+async fn ag_handoff_accepts_idle_input_before_release() {
+    use crate::turn_admission::ChatRequest;
+    use crate::turn_admission::TurnAdmission;
+    use codex_app_server_transport::TransportEvent;
+    use codex_extension_api::TurnStartAdmission;
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let router = super::Router::new("unused".into(), tx);
+    let id = ThreadId::new();
+    let client = ConnectionId(4);
+    let admission = TurnAdmission::default();
+    let _pause = admission.pause_for_handoff().unwrap();
+    admission.allow_local([id]);
+    router.routes.lock().await.local = Some([id].into());
+    let start = |n| {
+        JSONRPCMessage::Request(JSONRPCRequest {
+            id: RequestId::Integer(n),
+            method: "turn/start".into(),
+            params: Some(json!({"threadId": id})),
+            trace: None,
+        })
+    };
+    assert!(admission.admit_user_turn_start(id).is_none());
+    let request = admission.admit_local(id, ChatRequest::Start).unwrap();
+    let core = admission.admit_user_turn_start(id).unwrap();
+    assert!(admission.admit_turn_start().is_none());
+    assert!(admission.admit_user_turn_start(ThreadId::new()).is_none());
+    drop(request);
+    assert!(!router.reserve(&admission, id).await);
+    drop(core);
+    assert!(router.reserve(&admission, id).await);
+    assert!(admission.admit_local(id, ChatRequest::Start).is_err());
+    for n in 1..=2 {
+        assert!(router.route(client, &start(n)).await);
+    }
+    router.defer(&admission, id).await;
+    for n in 1..=2 {
+        let TransportEvent::IncomingMessage {
+            connection_id,
+            message,
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("expected a buffered message");
+        };
+        assert_eq!(connection_id, client);
+        assert_eq!(message, start(n));
+        assert!(!router.route(client, &message).await);
+        let _permit = admission.admit_local(id, ChatRequest::Start).unwrap();
+        assert!(admission.admit_user_turn_start(id).is_some());
+    }
+    assert!(rx.try_recv().is_err());
+    assert!(router.reserve(&admission, id).await);
+    router.finish(id).await;
+    assert_eq!(
+        router.routes.lock().await.destination(client, &start(3)),
+        Destination::Successor
+    );
+    assert!(admission.admit_local(id, ChatRequest::Start).is_err());
+}

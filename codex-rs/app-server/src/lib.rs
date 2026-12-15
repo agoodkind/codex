@@ -1117,7 +1117,8 @@ pub async fn run_main_with_transport_options(
         let transport_shutdown_token = transport_shutdown_token.clone();
         async move {
             // [ag] A successor loads only the conversations its predecessor releases.
-            let router = handoff::Router::new(private_socket, control_events.clone());
+            let (replay_tx, mut replay_rx) = mpsc::unbounded_channel();
+            let router = handoff::Router::new(private_socket, replay_tx);
             let successor = handoff::Successor::default();
             if managed_daemon {
                 initialize_notification_sender.set_retiring(false);
@@ -1238,7 +1239,14 @@ pub async fn run_main_with_transport_options(
                             warn!("turn admission watcher closed during graceful restart drain");
                         }
                     }
-                    event = transport_event_rx.recv() => {
+                    // [ag] Process buffered requests before later client input.
+                    event = async {
+                        tokio::select! {
+                            biased;
+                            Some(event) = replay_rx.recv() => Some(event),
+                            event = transport_event_rx.recv() => event,
+                        }
+                    } => {
                         let Some(event) = event else {
                             break "transport_channel_closed";
                         };

@@ -61,7 +61,7 @@ struct Routes {
 #[derive(Clone)]
 pub(super) struct Router {
     path: PathBuf,
-    events: mpsc::WeakSender<TransportEvent>,
+    replay: mpsc::UnboundedSender<TransportEvent>,
     routes: Arc<Mutex<Routes>>,
 }
 
@@ -112,10 +112,10 @@ impl Routes {
 }
 
 impl Router {
-    pub(super) fn new(path: PathBuf, events: mpsc::WeakSender<TransportEvent>) -> Self {
+    pub(super) fn new(path: PathBuf, replay: mpsc::UnboundedSender<TransportEvent>) -> Self {
         Self {
             path,
-            events,
+            replay,
             routes: Arc::default(),
         }
     }
@@ -270,6 +270,44 @@ impl Router {
             .await;
     }
 
+    // [ag] Route and dispatch run on the transport loop. Once the last
+    // admitted request finishes, buffer later requests before closing Core.
+    async fn reserve(
+        &self,
+        admission: &crate::turn_admission::TurnAdmission,
+        id: ThreadId,
+    ) -> bool {
+        let mut routes = self.routes.lock().await;
+        if !admission.reserve_chat(id) {
+            return false;
+        }
+        routes.transferring.insert(id, Vec::new());
+        true
+    }
+
+    async fn defer(&self, admission: &crate::turn_admission::TurnAdmission, id: ThreadId) {
+        if let Some(pending) = self.routes.lock().await.transferring.remove(&id) {
+            admission.allow_local([id]);
+            self.replay_local(pending);
+        }
+    }
+
+    fn replay_local(&self, pending: Pending) {
+        for (connection_id, message) in pending {
+            if self
+                .replay
+                .send(TransportEvent::IncomingMessage {
+                    connection_id,
+                    message,
+                })
+                .is_err()
+            {
+                tracing::warn!("The local dispatcher closed during handoff");
+                return;
+            }
+        }
+    }
+
     async fn move_chat(
         &self,
         processor: &MessageProcessor,
@@ -280,44 +318,59 @@ impl Router {
         let subscribers = &processor.thread_processor.thread_state_manager;
         let mut clients = subscribers.subscribed_connection_ids(id).await;
         Self::notice(processor, &clients, id, version(), true, false).await;
+        let started = tokio::time::Instant::now();
+        let mut status = processor
+            .thread_processor
+            .thread_watch_manager
+            .subscribe(id)
+            .await;
+        let mut last = None;
+        let mut delay = Duration::from_millis(250);
         loop {
             if cancel.is_cancelled() {
                 return Ok(());
             }
-            let released = transfer::release(processor, id, cancel, async || {
-                self.routes.lock().await.transferring.insert(id, Vec::new());
-                clients = subscribers.subscribed_connection_ids(id).await;
-                Self::notice(processor, &clients, id, version(), true, true).await;
-            })
-            .await?;
-            if let Some(transfer) = released {
-                if let Err(error) = self.adopt(&transfer, &clients).await {
-                    // A lost commit reply does not grant permission to repeat the turn.
-                    match self.command(Command::Discard(id)).await?.as_str() {
-                        "running" => {}
-                        "released" => {
-                            self.routes.lock().await.restore.push((transfer, clients));
-                            return Err(error);
-                        }
-                        _ => anyhow::bail!("The successor could not release conversation {id}"),
-                    }
+            let mut admissions = processor.turn_admission.subscribe_active();
+            let released = transfer::release(processor, id, cancel, self, &mut clients).await?;
+            let reason = match released {
+                transfer::Release::Deferred(reason) => reason,
+                transfer::Release::Gone => {
+                    self.routes.lock().await.transferring.entry(id).or_default();
+                    self.finish(id).await;
+                    tracing::info!(%id, elapsed_ms = started.elapsed().as_millis(), "Released closed chat");
+                    return Ok(());
                 }
-                Self::notice(processor, &clients, id, target.to_owned(), false, false).await;
-                self.finish(id).await;
-                return Ok(());
+                transfer::Release::Ready(transfer) => {
+                    if let Err(error) = self.adopt(&transfer, &clients).await {
+                        // A lost commit reply does not grant permission to repeat the turn.
+                        match self.command(Command::Discard(id)).await?.as_str() {
+                            "running" => {}
+                            "released" => {
+                                self.routes.lock().await.restore.push((*transfer, clients));
+                                return Err(error);
+                            }
+                            _ => anyhow::bail!("The successor could not release conversation {id}"),
+                        }
+                    }
+                    Self::notice(processor, &clients, id, target.to_owned(), false, false).await;
+                    self.finish(id).await;
+                    tracing::info!(%id, elapsed_ms = started.elapsed().as_millis(), "Transferred chat");
+                    return Ok(());
+                }
+            };
+            self.defer(&processor.turn_admission, id).await;
+            if last != Some(reason) {
+                tracing::info!(%id, ?reason, "Waiting to transfer chat");
+                last = Some(reason);
+                delay = Duration::from_millis(250);
             }
-            if processor
-                .thread_processor
-                .thread_manager
-                .get_thread(id)
-                .await
-                .is_err()
-            {
-                self.routes.lock().await.transferring.entry(id).or_default();
-                self.finish(id).await;
-                return Ok(());
+            // Some resources, including background commands, lack a state notification.
+            tokio::select! {
+                () = cancel.cancelled() => return Ok(()),
+                Ok(()) = status.changed() => delay = Duration::from_millis(250),
+                Ok(()) = admissions.changed(), if reason == transfer::Blocker::ClientRequest => {},
+                () = tokio::time::sleep(delay) => delay = (delay * 2).min(Duration::from_secs(5)),
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
 
@@ -332,7 +385,10 @@ impl Router {
         let mut admission = processor.turn_admission.subscribe_active();
         admission.wait_for(|count| *count == 0).await?;
         let manager = &processor.thread_processor.thread_manager;
+        // [ag] A turn on the current owner can spawn or reload children after this snapshot.
+        let mut created = processor.thread_created_receiver();
         let ids = manager.list_thread_ids().await;
+        processor.turn_admission.allow_local(ids.iter().copied());
         self.routes.lock().await.local = Some(ids.iter().copied().collect());
         processor.thread_processor.outgoing.set_retiring(true);
         started
@@ -348,11 +404,28 @@ impl Router {
         while !transfers.is_empty() {
             let result = tokio::select! {
                 _ = ready.closed(), if !cancel.is_cancelled() => Err(anyhow::anyhow!("The updater canceled the handoff")),
+                event = created.recv(), if !cancel.is_cancelled() => match event {
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => anyhow::bail!("Thread creation stopped during handoff"),
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => Ok(()),
+                },
                 Some(result) = transfers.next() => result,
             };
             if let Err(error) = result {
                 cancel.cancel();
                 failure.get_or_insert(error);
+            }
+            if !cancel.is_cancelled() {
+                // Reconcile after completion too. The same child ID can reopen
+                // while its previous writer finishes shutdown.
+                let ids = manager.list_thread_ids().await;
+                let mut routes = self.routes.lock().await;
+                let local = routes.local.as_mut().context("Missing handoff routes")?;
+                for id in ids {
+                    if local.insert(id) {
+                        processor.turn_admission.allow_local([id]);
+                        transfers.push(self.move_chat(processor, id, target, &cancel));
+                    }
+                }
             }
         }
         if let Some(error) = failure {
@@ -420,15 +493,8 @@ impl Router {
                 .await;
             Self::notice(processor, &clients, id, version(), false, false).await;
         }
-        if let Some(events) = self.events.upgrade() {
-            for (connection_id, message) in pending.into_values().flatten() {
-                let _ = events
-                    .send(TransportEvent::IncomingMessage {
-                        connection_id,
-                        message,
-                    })
-                    .await;
-            }
+        for batch in pending.into_values() {
+            self.replay_local(batch);
         }
     }
 

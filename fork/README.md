@@ -89,7 +89,9 @@ After the manual switch, the background server checks for fork releases separate
 
 If a chat is busy, the updater starts the new server alongside the old one. The new server handles new chats and takes over idle chats. The old server keeps answering clients and running tools. It waits for answers and approvals before handing off an unfinished turn. The new server checks the saved turn, workspace, model, and permissions before continuing. If the old server cannot safely pause a turn, it lets the turn finish. The updater does not impose a time limit on a running turn.
 
-During the handoff, **Enter** steers the current turn. If that turn ends first, Codex restores the message as an unsent draft. **Tab** queues a follow-up for the new server. Only the conversation changing servers shows **Update in progress, please wait.** The other conversations remain usable. Run `/status` to see which server runs the current conversation.
+While the old server waits to transfer an idle chat, **Enter** starts a turn on that server. If a subagent finishes after its parent, Codex saves the unread result before transferring the chat. The server logs why a transfer must wait and records when the reason changes.
+
+During a running turn, **Enter** steers that turn. If the turn ends before Codex accepts the message, Codex restores the draft and its attachments. **Tab** queues a follow-up for the new server. Only the conversation changing servers shows **Update in progress, please wait.** The other conversations remain usable. Run `/status` to see which server runs the current conversation.
 
 The old server exits after it releases its last conversation. Clients reconnect automatically and restore drafts and attachments. If the new server fails to start, the updater keeps the previous release.
 
@@ -153,12 +155,14 @@ Fork Rust tests:
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
 | [Private server startup](../codex-rs/app-server-daemon/src/backend/pid_tests.rs) | `ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings` |
-| [Conversation routing](../codex-rs/app-server/src/handoff/tests.rs) | `ag_handoff_buffers_only_the_chat_changing_servers` |
+| [Conversation routing](../codex-rs/app-server/src/handoff/tests.rs) | `ag_handoff_buffers_only_the_chat_changing_servers`, `ag_handoff_accepts_idle_input_before_release` |
 | [Approval replies](../codex-rs/app-server/src/handoff/bridge.rs) | `ag_successor_hides_resume_and_routes_approval_replies_to_the_correct_server` |
 | [Turn recovery](../codex-rs/app-server/src/handoff/transfer.rs) | `ag_update_recovers_only_the_latest_unfinished_turn`, `ag_handoff_restores_workspace_write_and_named_permissions` |
-| [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts` |
+| [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts`, `ag_idle_update_waits_for_the_result_receipt` |
+| [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
 | [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
-| [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft` |
+| [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
+| [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
 | [Conversation server version](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_shows_the_server_running_this_conversation` |
 | [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
 
@@ -168,4 +172,8 @@ The [model instruction test](../codex-rs/core/tests/suite/base_instructions.rs) 
 
 The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_user_input.rs) `ag_blocking_questions_wait_in_both_modes` checks that both modes request a blocking answer and resolve the request before completing the turn.
 
-The [Core integration test](../codex-rs/core/tests/suite/abort_tasks.rs) `ag_update_waits_for_question_and_recovers_its_result_once` checks that a resumed turn keeps its ID and records an answer once.
+The [Core integration tests](../codex-rs/core/tests/suite/abort_tasks.rs) cover turn recovery and unread subagent results.
+
+- `ag_update_waits_for_question_and_recovers_its_result_once` checks that a resumed turn keeps its ID and records an answer once.
+- `ag_idle_update_preserves_late_child_error` checks that the next turn reads the error once and that a failed write prevents transfer.
+- `ag_idle_update_saves_grandchild_result` checks that Codex saves the result whether the parent remains in memory or Codex has already unloaded it.

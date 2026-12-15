@@ -11,6 +11,11 @@
 pub trait TurnStartAdmission: std::fmt::Debug + Send + Sync {
     fn admit_turn_start(&self) -> Option<Box<dyn Send>>;
 
+    // [ag] Hosts may admit explicit turns on chats they still own during a rolling update.
+    fn admit_user_turn_start(&self, _thread_id: codex_protocol::ThreadId) -> Option<Box<dyn Send>> {
+        self.admit_turn_start()
+    }
+
     /// Signals that a temporary pause ended and pending work can retry admission.
     /// Subscribe before attempting starts; a notification does not itself grant a permit.
     /// Hosts that never reopen admission can leave this unimplemented.

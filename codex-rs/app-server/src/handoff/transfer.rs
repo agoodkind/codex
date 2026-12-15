@@ -12,9 +12,15 @@ use codex_app_server_protocol::ThreadResumeParams;
 use codex_config::SandboxModeRequirement;
 use codex_config::sandbox_mode_requirement_for_permission_profile;
 use codex_core::CodexThread;
+use codex_core::IdleUpdateBlocker;
+use codex_core::IdleUpdateOutcome;
+use codex_core::NotSubmittedReason;
 use codex_core::RecoverTurnRequest;
 use codex_core::StartIfIdleSubmission;
 use codex_core::SuspendTurnOutcome;
+use codex_core::ThreadEvictionOutcome;
+use codex_core::TurnInputRequest;
+use codex_core::TurnInputSubmission;
 use codex_protocol::ThreadId;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::ActivePermissionProfile;
@@ -37,6 +43,8 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct Transfer {
     pub(super) id: ThreadId,
     pub(super) turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wake_root_after: Option<String>,
     settings: ThreadSettingsSnapshot,
     environment: ThreadEnvironment,
     extensions: HashMap<String, serde_json::Value>,
@@ -101,12 +109,42 @@ async fn tree_idle(processor: &MessageProcessor, thread: &CodexThread) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Blocker {
+    ClientRequest,
+    Unloading,
+    AttachedEphemeral,
+    ActiveTree,
+    ActiveTurn,
+    Core(IdleUpdateBlocker),
+}
+
+pub(super) enum Release {
+    Deferred(Blocker),
+    Gone,
+    Ready(Box<Transfer>),
+}
+
+async fn notify_release(
+    processor: &MessageProcessor,
+    id: ThreadId,
+    clients: &mut Vec<codex_app_server_transport::ConnectionId>,
+) {
+    *clients = processor
+        .thread_processor
+        .thread_state_manager
+        .subscribed_connection_ids(id)
+        .await;
+    super::Router::notice(processor, clients, id, super::version(), true, true).await;
+}
+
 pub(super) async fn release(
     processor: &MessageProcessor,
     id: ThreadId,
     cancel: &CancellationToken,
-    on_release: impl AsyncFnOnce() + Send,
-) -> Result<Option<Transfer>> {
+    router: &super::Router,
+    clients: &mut Vec<codex_app_server_transport::ConnectionId>,
+) -> Result<Release> {
     let threads = &processor.thread_processor;
     if cancel.is_cancelled()
         || threads
@@ -115,39 +153,67 @@ pub(super) async fn release(
             .await
             .contains_key(&id)
     {
-        return Ok(None);
+        return Ok(Release::Deferred(Blocker::Unloading));
     }
     let Ok(thread) = threads.thread_manager.get_thread(id).await else {
-        return Ok(None);
+        return Ok(Release::Gone);
     };
     if thread.has_shutdown_status() {
         thread.wait_until_terminated().await;
-        on_release().await;
+        if !router.reserve(&processor.turn_admission, id).await {
+            return Ok(Release::Deferred(Blocker::ClientRequest));
+        }
+        notify_release(processor, id, clients).await;
         retire(processor, id, &thread).await?;
-        return Ok(None);
+        return Ok(Release::Gone);
     }
     let Some(environment) = local_environment(&thread).await else {
-        // An ephemeral chat needs its current process until the last client leaves.
-        let ephemeral = thread.config_snapshot().await.ephemeral;
-        if (!ephemeral || !threads.thread_state_manager.has_subscribers(id).await)
-            && requests_resolved(processor, id).await
-            && tree_idle(processor, &thread).await
-            && !cancel.is_cancelled()
-            && thread.shutdown_if_idle_for_update().await?
+        if thread.config_snapshot().await.ephemeral
+            && threads.thread_state_manager.has_subscribers(id).await
         {
-            on_release().await;
-            retire(processor, id, &thread).await?;
+            return Ok(Release::Deferred(Blocker::AttachedEphemeral));
         }
-        return Ok(None);
+        if !tree_idle(processor, &thread).await {
+            return Ok(Release::Deferred(Blocker::ActiveTree));
+        }
+        if cancel.is_cancelled()
+            || !requests_resolved(processor, id).await
+            || !router.reserve(&processor.turn_admission, id).await
+        {
+            return Ok(Release::Deferred(Blocker::ClientRequest));
+        }
+        if let Some(outcome) = threads
+            .thread_manager
+            .try_evict_v2_thread_for_update(Arc::clone(&thread))
+            .await?
+        {
+            if outcome != ThreadEvictionOutcome::Evicted {
+                return Ok(Release::Deferred(Blocker::ActiveTree));
+            }
+            // [ag] Eviction already removed this child. A parent can reload
+            // the same ID while the previous listener finishes.
+            let _resume = threads.thread_state_manager.lock_goal_resume(id).await;
+            if threads.thread_manager.get_thread(id).await.is_err() {
+                threads.finalize_thread_teardown(id).await;
+            }
+            return Ok(Release::Gone);
+        }
+        if !thread.shutdown_if_idle_for_update().await? {
+            return Ok(Release::Deferred(Blocker::ActiveTree));
+        }
+        notify_release(processor, id, clients).await;
+        retire(processor, id, &thread).await?;
+        return Ok(Release::Gone);
     };
     threads
         .thread_store
         .persist_thread(id, PersistContext::Standard)
         .await?;
     let mut launch: Option<Arc<dyn Send + Sync>> = None;
+    let mut wake_root_after = None;
     let (turn_id, cache_ttl, program) = if thread.has_active_turn().await {
         let Some((turn_id, options, _)) = thread.interrupted_turn().await else {
-            return Ok(None);
+            return Ok(Release::Deferred(Blocker::ActiveTurn));
         };
         match thread
             .suspend_for_update_if(&turn_id, cancel, async || {
@@ -156,6 +222,7 @@ pub(super) async fn release(
                 ));
                 requests_resolved(processor, id).await
                     && local_environment(&thread).await.as_ref() == Some(&environment)
+                    && router.reserve(&processor.turn_admission, id).await
             })
             .await?
         {
@@ -166,20 +233,32 @@ pub(super) async fn release(
                 });
                 (Some(turn_id), ttl, options.cyber_access_program)
             }
-            SuspendTurnOutcome::NotActive | SuspendTurnOutcome::UnsupportedTask => return Ok(None),
+            SuspendTurnOutcome::NotActive | SuspendTurnOutcome::UnsupportedTask => {
+                return Ok(Release::Deferred(Blocker::ActiveTurn));
+            }
         }
-    } else if requests_resolved(processor, id).await
-        && !cancel.is_cancelled()
-        && thread.shutdown_if_idle_for_update().await?
-    {
-        (None, None, None)
     } else {
-        return Ok(None);
+        if cancel.is_cancelled()
+            || !requests_resolved(processor, id).await
+            || !router.reserve(&processor.turn_admission, id).await
+        {
+            return Ok(Release::Deferred(Blocker::ClientRequest));
+        }
+        match thread.release_idle_for_update().await? {
+            IdleUpdateOutcome::Deferred(reason) => {
+                return Ok(Release::Deferred(Blocker::Core(reason)));
+            }
+            IdleUpdateOutcome::Released {
+                wake_root_after: wake,
+            } => wake_root_after = wake,
+        }
+        (None, None, None)
     };
-    on_release().await;
+    notify_release(processor, id, clients).await;
     let transfer = Transfer {
         id,
         turn_id,
+        wake_root_after,
         settings: thread.thread_settings_snapshot().await,
         environment,
         extensions: thread
@@ -192,7 +271,7 @@ pub(super) async fn release(
         _launch: launch,
     };
     retire(processor, id, &thread).await?;
-    Ok(Some(transfer))
+    Ok(Release::Ready(Box::new(transfer)))
 }
 
 async fn retire(
@@ -345,15 +424,38 @@ async fn validate(thread: &CodexThread, transfer: &Transfer) -> Result<()> {
 }
 
 pub(super) async fn resume(processor: &MessageProcessor, transfer: &Transfer) -> Result<()> {
-    let Some(turn_id) = &transfer.turn_id else {
+    if transfer.turn_id.is_none() && transfer.wake_root_after.is_none() {
         return Ok(());
-    };
+    }
     let thread = processor
         .thread_processor
         .thread_manager
         .get_thread(transfer.id)
         .await?;
     validate(&thread, transfer).await?;
+    let Some(turn_id) = &transfer.turn_id else {
+        if let Some(previous) = &transfer.wake_root_after {
+            // [ag] Only the predecessor recorded by Core can wake the idle root.
+            let result = thread
+                .continue_turn_if_idle(TurnInputRequest::user_input(Vec::new()), previous.clone())
+                .await?;
+            ensure!(
+                matches!(
+                    result,
+                    TurnInputSubmission::Started { .. }
+                        | TurnInputSubmission::NotSubmitted {
+                            reason: NotSubmittedReason::Superseded
+                                | NotSubmittedReason::NotIdle
+                                | NotSubmittedReason::PendingTriggerTurn
+                                | NotSubmittedReason::PlanMode
+                        }
+                ),
+                "Cannot wake chat {} after handoff: {result:?}",
+                transfer.id
+            );
+        }
+        return Ok(());
+    };
     let path = thread
         .rollout_path()
         .context("The chat does not have a saved history")?;

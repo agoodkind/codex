@@ -21,12 +21,43 @@ fn ag_update_declines_incomplete_history_without_closing_admission() {
     let runtime = runtime();
     let _root = runtime.admit_session(None).expect("start root");
     runtime.mark_incomplete_history();
-    assert!(!runtime.close_for_root_update());
+    assert_eq!(
+        runtime.close_for_update(/*save_results*/ true, || Some(0)),
+        Err(IdleUpdateBlocker::IncompleteHistory)
+    );
     drop(
         runtime
             .admit_start()
             .expect("the original turn can start work"),
     );
+}
+
+// [ag] A result that another task claimed still needs a confirmed write.
+#[test]
+fn ag_idle_update_waits_for_the_result_receipt() {
+    use crate::agent_communication::AgentCommunicationContext;
+    use crate::agent_communication::AgentCommunicationKind;
+    use crate::agent_communication::MessageDelivery;
+
+    let runtime = runtime();
+    let _root = runtime.admit_session(None).expect("start root");
+    let delivery = MessageDelivery::publish(
+        &AgentCommunicationContext::new(AgentCommunicationKind::Result, ThreadId::new()),
+        &[],
+        Some(&runtime.unconfirmed_results),
+    );
+    let receipt = delivery.consumed(ThreadId::new()).expect("claim result");
+    assert_eq!(
+        runtime.close_for_update(/*save_results*/ true, || Some(0)),
+        Err(IdleUpdateBlocker::OutstandingWrites)
+    );
+    drop(
+        runtime
+            .admit_start()
+            .expect("original runtime remains open"),
+    );
+    receipt.confirm();
+    assert!(runtime.close_for_root_update());
 }
 
 // [ag] Reject new children only after the root has committed to suspension.

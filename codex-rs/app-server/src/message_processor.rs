@@ -121,6 +121,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
 use crate::models_refresh_worker::ModelsRefreshWorker;
+use crate::turn_admission::ChatRequest;
 use crate::turn_admission::TurnAdmission;
 
 const CONNECTION_RPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
@@ -1064,6 +1065,16 @@ impl MessageProcessor {
         }
     }
 
+    fn admit_chat(
+        &self,
+        thread_id: &str,
+        kind: ChatRequest,
+    ) -> Result<crate::turn_admission::TurnPermit, JSONRPCErrorError> {
+        let id = ThreadId::from_string(thread_id)
+            .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
+        self.turn_admission.admit_local(id, kind)
+    }
+
     async fn dispatch_initialized_client_request(
         self: &Arc<Self>,
         connection_request_id: ConnectionRequestId,
@@ -1089,11 +1100,21 @@ impl MessageProcessor {
 
         let (turn_admission, recheck_turn_admission) = match &codex_request {
             // [ag] Clients can attach and answer questions during an update.
-            ClientRequest::ThreadStart { .. }
-            | ClientRequest::ThreadResume { .. } => (Some(self.turn_admission.admit_during_update()?), false),
-            ClientRequest::ThreadQueueAdd { .. } if self.turn_admission.rolling() => (Some(self.turn_admission.admit_during_update()?), false),
+            ClientRequest::ThreadStart { .. } => (Some(self.turn_admission.admit_during_update()?), false),
+            ClientRequest::ThreadResume { params, .. } => {
+                let permit = if let Ok(id) = ThreadId::from_string(&params.thread_id) {
+                    self.turn_admission.admit_local(id, ChatRequest::Continue)?
+                } else {
+                    self.turn_admission.admit_during_update()?
+                };
+                (Some(permit), false)
+            }
+            ClientRequest::ThreadQueueAdd { params, .. } if self.turn_admission.rolling() => {
+                (Some(self.admit_chat(&params.thread_id, ChatRequest::Continue)?), false)
+            }
             ClientRequest::ThreadQueueAdd { .. } => (Some(self.turn_admission.admit()?), true),
-            ClientRequest::TurnSteer { .. } => (Some(self.turn_admission.admit_during_update()?), true),
+            ClientRequest::TurnSteer { params, .. } => (Some(self.admit_chat(&params.thread_id, ChatRequest::Continue)?), true),
+            ClientRequest::TurnStart { params, .. } => (Some(self.admit_chat(&params.thread_id, ChatRequest::Start)?), true),
             ClientRequest::ThreadFork { .. }
             | ClientRequest::ThreadRevert { .. }
             | ClientRequest::ThreadSettingsUpdate { .. }
@@ -1103,7 +1124,6 @@ impl MessageProcessor {
             | ClientRequest::ThreadArchive { .. } => (Some(self.turn_admission.admit()?), false),
             ClientRequest::ThreadSample { .. }
             | ClientRequest::ThreadGuardianReview { .. }
-            | ClientRequest::TurnStart { .. }
             | ClientRequest::ReviewStart { .. }
             | ClientRequest::ThreadCompactStart { .. }
             | ClientRequest::ThreadShellCommand { .. }
@@ -1161,10 +1181,14 @@ impl MessageProcessor {
                 // Runtime changes already admitted before drain finish normally. Turn work
                 // still waiting in serialization must observe the newly closed gate.
                 if recheck_turn_admission {
-                    let permit = if matches!(codex_request, ClientRequest::TurnSteer { .. }) {
-                        processor.turn_admission.admit_during_update()
-                    } else {
-                        processor.turn_admission.admit()
+                    let permit = match &codex_request {
+                        ClientRequest::TurnSteer { params, .. } => {
+                            processor.admit_chat(&params.thread_id, ChatRequest::Continue)
+                        }
+                        ClientRequest::TurnStart { params, .. } => {
+                            processor.admit_chat(&params.thread_id, ChatRequest::Start)
+                        }
+                        _ => processor.turn_admission.admit(),
                     };
                     if let Err(error) = permit {
                         processor.outgoing.send_error(error_request_id, error).await;
