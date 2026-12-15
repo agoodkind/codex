@@ -1,0 +1,118 @@
+#!/usr/bin/env ruby
+
+# [ag] Exercise release jobs with an in-memory GitHub history.
+require "minitest/autorun"
+require "tmpdir"
+require_relative "release"
+
+class ReleaseTest < Minitest::Test
+  include Release
+
+  def setup
+    @history = %w[base first second third]
+    @releases = { "v1.0.0+ag.9" => "base" }
+    @statuses = []
+    @env = ENV.to_hash
+    ENV["RUN_URL"] = "https://github.com/agoodkind/codex/actions/runs/1"
+  end
+
+  def teardown
+    ENV.replace(@env)
+  end
+
+  def upstream
+    "1.0.0"
+  end
+
+  def capture(*command)
+    endpoint = command.find { |arg| arg.start_with?("repos/agoodkind/codex/") }
+    case endpoint
+    when "repos/agoodkind/codex/releases?per_page=100"
+      JSON.generate([@releases.keys.map { |tag| { tag_name: tag } }])
+    when "repos/agoodkind/codex/releases/latest"
+      @releases.keys.last
+    when %r{/compare/(.+)\.\.\.(.+)\z}
+      base, head = Regexp.last_match.captures
+      base = @releases.fetch(base, base)
+      head = @history.last if head == "main"
+      return "diverged" unless @history.include?(base)
+
+      return "identical" if base == head
+      return "ahead" if @history.index(head) > @history.index(base)
+
+      "behind"
+    else
+      flunk "Unexpected GitHub request: #{command.inspect}"
+    end
+  end
+
+  def system(*command, exception:)
+    if command.first == "fork/status.sh"
+      @statuses << command[2, 2]
+      return
+    end
+
+    assert_equal %w[gh release create], command.first(3)
+    assert_includes command, "--latest"
+    @releases[command.fetch(3)] = command.fetch(command.index("--target") + 1)
+  end
+
+  def build(commit)
+    ENV["GITHUB_SHA"] = commit
+    ENV["GITHUB_OUTPUT"] = "#{commit}.out"
+    prepare
+    ENV["CODEX_FORK_REVISION"] = File.read(ENV.fetch("GITHUB_OUTPUT")).strip.delete_prefix("revision=")
+    File.write(ARCHIVE, commit)
+    ENV["VERIFIED_SHA"] = Digest::SHA256.hexdigest(commit)
+    publish
+    ENV["JOBS"] = JSON.generate(publish: { result: "success" })
+    report
+  end
+
+  def test_queued_pushes_publish_consecutive_revisions_at_their_own_commits
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        %w[first second third].each { |commit| build(commit) }
+      end
+    end
+    assert_equal({ "v1.0.0+ag.9" => "base", "v1.0.0+ag.10" => "first",
+                   "v1.0.0+ag.11" => "second", "v1.0.0+ag.12" => "third" }, @releases)
+    assert_equal ["published", "Published v1.0.0+ag.12"], @statuses.last
+  end
+
+  def test_failed_build_reports_the_stage_and_leaves_the_revision_available
+    ENV["GITHUB_SHA"] = "first"
+    ENV["JOBS"] = JSON.generate(cli: { result: "failure" }, publish: { result: "skipped" })
+    report
+    assert_equal ["blocked", "Release failed during cli"], @statuses.last
+    Dir.mktmpdir { |dir| Dir.chdir(dir) { build("second") } }
+    assert_equal "second", @releases.fetch("v1.0.0+ag.10")
+  end
+
+  def test_old_rerun_cannot_replace_a_newer_release_or_its_status
+    @releases["v1.0.0+ag.10"] = "second"
+    ENV["GITHUB_SHA"] = "first"
+    ENV["JOBS"] = JSON.generate(publish: { result: "failure" })
+    %i[prepare publish report].each do |job|
+      error = assert_raises(RuntimeError) { send(job) }
+      assert_includes error.message, "must follow v1.0.0+ag.10"
+    end
+    assert_empty @statuses
+  end
+
+  def test_commit_outside_main_cannot_start_a_release
+    ENV["GITHUB_SHA"] = "other"
+    error = assert_raises(RuntimeError) { prepare }
+    assert_includes error.message, "outside the history of main"
+  end
+
+  def test_status_retry_checks_the_commit_behind_the_latest_tag
+    @releases["v1.0.0+ag.10"] = "second"
+    ENV["GITHUB_SHA"] = "first"
+    ENV["CODEX_FORK_REVISION"] = "10"
+    ENV["JOBS"] = JSON.generate(publish: { result: "success" })
+    error = assert_raises(RuntimeError) { report }
+    assert_includes error.message, "does not point to first"
+    assert_empty @statuses
+  end
+end

@@ -1,4 +1,4 @@
-# [ag] Build, sign, and publish the latest fork revision for Apple Silicon.
+# [ag] Build, sign, and publish each fork revision for Apple Silicon.
 name: Release Codex for Apple Silicon
 
 on:
@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: fork-release
-  cancel-in-progress: ${{ github.run_attempt == 1 }}
+  queue: max
 
 permissions:
   contents: read
