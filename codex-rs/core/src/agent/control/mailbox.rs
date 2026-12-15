@@ -88,6 +88,25 @@ impl Mailboxes {
             .collect()
     }
 
+    // [ag] The root has already collected its own mail. Inspect other queues
+    // without claiming their receipts or changing delivery order.
+    pub(super) fn pending_results_for_update(&self) -> Option<Vec<(ThreadId, usize)>> {
+        let mailboxes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut results = Vec::new();
+        for (id, mailbox) in mailboxes.as_ref()? {
+            if mailbox.pending.is_empty() {
+                continue;
+            }
+            if mailbox.pending.iter().any(|mail| {
+                mail.communication.trigger_turn || !mail.communication.awaits_result_write()
+            }) {
+                return None;
+            }
+            results.push((*id, mailbox.pending.len()));
+        }
+        Some(results)
+    }
+
     pub(super) fn watch(&self, agent: ThreadId) -> watch::Receiver<bool> {
         let mut mailboxes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         match mailboxes.as_mut() {

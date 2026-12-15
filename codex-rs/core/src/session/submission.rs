@@ -23,8 +23,8 @@ pub(crate) enum SubmissionOp {
         reply: oneshot::Sender<CodexResult<codex_protocol::turn_input::SuspendTurnOutcome>>,
     },
     ShutdownIdleForUpdate {
-        root: bool,
-        reply: oneshot::Sender<bool>,
+        target: super::turn_suspension::IdleUpdateTarget,
+        reply: oneshot::Sender<CodexResult<super::turn_suspension::IdleUpdateDecision>>,
     },
     TurnInput {
         request: Box<TurnInputRequest<ResolvedUserInput>>,

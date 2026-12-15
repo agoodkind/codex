@@ -41,6 +41,16 @@ impl ThreadManagerState {
         thread: Arc<CodexThread>,
         membership: &AgentTreeMembership,
     ) -> CodexResult<ThreadEvictionOutcome> {
+        self.evict_v2_thread(thread, membership, /*for_update*/ false)
+            .await
+    }
+
+    pub(crate) async fn evict_v2_thread(
+        self: &Arc<Self>,
+        thread: Arc<CodexThread>,
+        membership: &AgentTreeMembership,
+        for_update: bool,
+    ) -> CodexResult<ThreadEvictionOutcome> {
         let Ok(residency_guard) = Arc::clone(&thread.residency_gate).try_write_owned() else {
             return Ok(ThreadEvictionOutcome::Busy);
         };
@@ -52,7 +62,10 @@ impl ThreadManagerState {
         {
             return Ok(ThreadEvictionOutcome::NotCurrent);
         }
-        if !is_resident_candidate(&thread) || !is_unloadable(&thread).await {
+        if !is_resident_candidate(&thread)
+            || !is_unloadable(&thread).await
+            || (for_update && !thread.can_evict_for_update().await)
+        {
             return Ok(ThreadEvictionOutcome::Busy);
         }
         let manager = Arc::clone(self);

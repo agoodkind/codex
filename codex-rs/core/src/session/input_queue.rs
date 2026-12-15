@@ -1,4 +1,6 @@
+use crate::IdleUpdateBlocker;
 use crate::agent::api::AgentControl;
+use crate::agent::control::LocalAgentRuntime;
 use crate::agent_communication::PENDING_MAILBOX_MESSAGES;
 use crate::state::ActiveTurn;
 use crate::state::MailboxDeliveryPhase;
@@ -178,6 +180,12 @@ pub(crate) struct PendingMailboxCommunication {
 }
 
 impl PendingMailboxCommunication {
+    fn can_save_for_update(&self) -> bool {
+        self.communication.awaits_result_write()
+            && !self.communication.trigger_turn
+            && self.injected_after.is_empty()
+    }
+
     fn new(communication: crate::PendingAgentMessage, start_options: TurnStartOptions) -> Self {
         Self {
             communication,
@@ -296,6 +304,31 @@ impl InputQueue {
             .iter_mut()
             .flat_map(|mail| std::mem::take(&mut mail.injected_after))
             .collect()
+    }
+
+    // [ag] Leave mixed mail in delivery order for the next turn. Only a durable
+    // root can save tracked reports without running another turn.
+    pub(crate) async fn can_evict_for_update(&self) -> bool {
+        let mut pending = self.mailbox_pending_mails.lock().await;
+        self.read_mailbox(&mut pending);
+        pending
+            .iter()
+            .all(PendingMailboxCommunication::can_save_for_update)
+    }
+
+    pub(super) async fn close_root_for_update(
+        &self,
+        runtime: &LocalAgentRuntime,
+        save_results: bool,
+    ) -> Result<(), IdleUpdateBlocker> {
+        let mut pending = self.mailbox_pending_mails.lock().await;
+        runtime.close_for_update(save_results, || {
+            self.read_mailbox(&mut pending);
+            pending
+                .iter()
+                .all(|mail| save_results && mail.can_save_for_update())
+                .then_some(pending.len())
+        })
     }
 
     pub(crate) async fn has_pending_mailbox_items(&self) -> bool {
@@ -741,6 +774,47 @@ mod tests {
             content.to_string(),
             trigger_turn,
         )
+    }
+
+    // [ag] An idle update must leave a pending follow-up and its context in order.
+    #[tokio::test]
+    async fn ag_idle_update_keeps_mixed_mail_for_the_next_turn() {
+        let runtime = crate::agent::control::LocalAgentControl::default().runtime;
+        let _root = runtime.admit_session(None).expect("start root");
+        let queue = InputQueue::new();
+        let worker = AgentPath::try_from("/root/worker").expect("agent path");
+        let report = make_mail(
+            worker.clone(),
+            AgentPath::root(),
+            "report",
+            /*trigger_turn*/ false,
+        );
+        let task = make_mail(
+            worker,
+            AgentPath::root(),
+            "next task",
+            /*trigger_turn*/ true,
+        );
+        for mail in [&report, &task] {
+            queue
+                .enqueue_mailbox_communication(mail.clone().into(), Default::default())
+                .await;
+        }
+        assert_eq!(
+            queue
+                .close_root_for_update(&runtime, /*save_results*/ true)
+                .await,
+            Err(IdleUpdateBlocker::PendingMail)
+        );
+        let (items, _) = queue.drain_mailbox_input_items().await;
+        assert_eq!(
+            items,
+            vec![
+                TurnInput::InterAgentCommunication(report.into()),
+                TurnInput::InterAgentCommunication(task.into())
+            ]
+        );
+        assert!(runtime.admit_start().is_ok());
     }
 
     #[tokio::test]

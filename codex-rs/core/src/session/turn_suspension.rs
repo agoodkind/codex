@@ -1,6 +1,7 @@
 use super::handlers;
 use super::session::Session;
 use super::turn_context::TurnContext;
+use crate::agent::control::AgentTreeShutdownState;
 use crate::codex_thread::CodexThread;
 use crate::state::TaskKind;
 use crate::thread_manager::AgentTreeShutdownFailure;
@@ -29,15 +30,86 @@ pub(crate) struct UpdatePause {
 
 pub(super) struct MissingToolResult;
 
+/// [ag] A deferred update leaves the original session available for input.
+#[derive(Debug, PartialEq, Eq)]
+pub enum IdleUpdateOutcome {
+    Released { wake_root_after: Option<String> },
+    Deferred(IdleUpdateBlocker),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdleUpdateBlocker {
+    ActiveTurn,
+    BackgroundWork,
+    LiveCommand,
+    PendingMail,
+    ActiveChild,
+    OutstandingWrites,
+    IncompleteHistory,
+    ShuttingDown,
+}
+
+pub(crate) enum IdleUpdateTarget {
+    Child,
+    Cleanup,
+    Transfer,
+}
+
+pub(crate) enum IdleUpdateDecision {
+    Deferred(IdleUpdateBlocker),
+    Shutdown,
+    Suspend(Arc<AgentTreeShutdownState>),
+}
+
 impl CodexThread {
-    /// [ag] Stop a session only if it remains idle when Core handles the request.
+    // [ag] The residency guard excludes new deliveries while a worker unloads.
+    pub(crate) async fn can_evict_for_update(&self) -> bool {
+        !has_background_work(&self.session).await
+            && self
+                .session
+                .services
+                .unified_exec_manager
+                .list_processes()
+                .await
+                .is_empty()
+            && self.session.input_queue.can_evict_for_update().await
+    }
+
+    /// [ag] Cleanup cannot promise a successor to consume pending results.
     pub async fn shutdown_if_idle_for_update(&self) -> CodexResult<bool> {
-        let root = !self.session_source.is_non_root_agent() && !self.session.is_hosted_worker();
+        let target = if self.session_source.is_non_root_agent() || self.session.is_hosted_worker() {
+            IdleUpdateTarget::Child
+        } else {
+            IdleUpdateTarget::Cleanup
+        };
+        Ok(matches!(
+            self.request_idle_update(target).await?,
+            IdleUpdateOutcome::Released { .. }
+        ))
+    }
+
+    /// [ag] Save unread reports and wait for the old writer before transferring a root.
+    pub async fn release_idle_for_update(&self) -> CodexResult<IdleUpdateOutcome> {
+        if self.session_source.is_non_root_agent()
+            || self.session.is_hosted_worker()
+            || self.session.live_thread().is_none()
+        {
+            return Err(CodexErr::InvalidRequest(
+                "An idle update requires a persistent local root".into(),
+            ));
+        }
+        self.request_idle_update(IdleUpdateTarget::Transfer).await
+    }
+
+    async fn request_idle_update(
+        &self,
+        target: IdleUpdateTarget,
+    ) -> CodexResult<IdleUpdateOutcome> {
         let (reply, result) = oneshot::channel();
         self.io
             .submit_with_id(Box::new(super::Submission {
                 id: super::new_submission_id(),
-                op: super::SubmissionOp::ShutdownIdleForUpdate { root, reply },
+                op: super::SubmissionOp::ShutdownIdleForUpdate { target, reply },
                 turn_extension_init: None,
                 trace: None,
                 parent_turn_id: None,
@@ -46,15 +118,24 @@ impl CodexThread {
                 message_delivery: None,
             }))
             .await?;
-        let accepted = tokio::select! {
+        let decision = tokio::select! {
             biased;
-            result = result => result.map_err(|_| CodexErr::InternalAgentDied)?,
+            result = result => result.map_err(|_| CodexErr::InternalAgentDied)??,
             () = self.io.session_loop_termination.clone() => return Err(CodexErr::InternalAgentDied),
         };
-        if accepted {
-            self.io.session_loop_termination.clone().await;
-        }
-        Ok(accepted)
+        // The session loop must finish its own shutdown before the tree can drain.
+        let wake_root_after = match decision {
+            IdleUpdateDecision::Deferred(reason) => return Ok(IdleUpdateOutcome::Deferred(reason)),
+            IdleUpdateDecision::Shutdown => {
+                self.io.session_loop_termination.clone().await;
+                None
+            }
+            IdleUpdateDecision::Suspend(shutdown) => {
+                self.io.session_loop_termination.clone().await;
+                shutdown.suspended_tree().await?.wake_root_after
+            }
+        };
+        Ok(IdleUpdateOutcome::Released { wake_root_after })
     }
 
     /// [ag] Wait for the named root turn to finish a model request and its tools.
@@ -154,29 +235,53 @@ async fn has_background_work(session: &Session) -> bool {
 }
 
 // [ag] A turn submitted before this operation wins the race with shutdown.
-pub(super) async fn close_idle_for_update(session: &Session, root: bool) -> bool {
-    if has_background_work(session).await
-        || !session
-            .services
-            .unified_exec_manager
-            .list_processes()
-            .await
-            .is_empty()
-        || session.input_queue.has_pending_mailbox_items().await
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "[ag] Keep the root idle while checking its mailbox and closing child admission."
+)]
+pub(super) async fn close_idle_for_update(
+    session: &Session,
+    target: IdleUpdateTarget,
+) -> CodexResult<IdleUpdateDecision> {
+    use IdleUpdateDecision::Deferred;
+
+    if has_background_work(session).await {
+        return Ok(Deferred(IdleUpdateBlocker::BackgroundWork));
+    }
+    if !session
+        .services
+        .unified_exec_manager
+        .list_processes()
+        .await
+        .is_empty()
     {
-        return false;
+        return Ok(Deferred(IdleUpdateBlocker::LiveCommand));
     }
     let active = session.active_turn.lock().await;
     if active.is_some() {
-        return false;
+        return Ok(Deferred(IdleUpdateBlocker::ActiveTurn));
     }
-    if root {
-        if !session.services.local_agent_runtime.close_for_root_update() {
-            return false;
+    if matches!(target, IdleUpdateTarget::Child) {
+        if session.input_queue.has_pending_mailbox_items().await {
+            return Ok(Deferred(IdleUpdateBlocker::PendingMail));
         }
-        session.services.local_agent_runtime.request_shutdown();
+        return Ok(IdleUpdateDecision::Shutdown);
     }
-    true
+    let runtime = &session.services.local_agent_runtime;
+    let transfer = matches!(target, IdleUpdateTarget::Transfer);
+    if let Err(reason) = session
+        .input_queue
+        .close_root_for_update(runtime, transfer)
+        .await
+    {
+        return Ok(Deferred(reason));
+    }
+    if transfer {
+        let shutdown = runtime.request_suspension(session.thread_id)?;
+        return Ok(IdleUpdateDecision::Suspend(shutdown));
+    }
+    runtime.request_shutdown();
+    Ok(IdleUpdateDecision::Shutdown)
 }
 
 // [ag] The session loop can still process steering, answers and interrupts

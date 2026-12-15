@@ -799,16 +799,21 @@ pub(super) async fn submission_loop(
                 continue;
             }
         };
-        debug!(
-            thread_id = %sess.thread_id(),
-            submission_id = %sub.id,
-            operation = sub.op.kind(),
-            parent_turn_id = ?sub.parent_turn_id,
-            root_turn_id = ?sub.root_turn_id,
-            op = ?sub.op,
-            "Submission"
-        );
-        let dispatch_span = submission_dispatch_span(&sub);
+        // [ag] The router logs idle shutdown blockers when they change.
+        let dispatch_span = if matches!(sub.op, SubmissionOp::ShutdownIdleForUpdate { .. }) {
+            tracing::Span::none()
+        } else {
+            debug!(
+                thread_id = %sess.thread_id(),
+                submission_id = %sub.id,
+                operation = sub.op.kind(),
+                parent_turn_id = ?sub.parent_turn_id,
+                root_turn_id = ?sub.root_turn_id,
+                op = ?sub.op,
+                "Submission"
+            );
+            submission_dispatch_span(&sub)
+        };
         let should_exit = async {
             // [ag] Keep the task paused while the session rechecks and closes its writer.
             let mut update_pause = None;
@@ -851,11 +856,15 @@ pub(super) async fn submission_loop(
                     update_pause = Some(pause);
                     Op::SuspendTurnAndShutdown { reply }
                 }
-                SubmissionOp::ShutdownIdleForUpdate { root, reply } => {
-                    let accepted = !reply.is_closed()
-                        && super::turn_suspension::close_idle_for_update(&sess, root).await;
-                    let _ = reply.send(accepted);
-                    return accepted && shutdown(&sess, sub.id).await;
+                SubmissionOp::ShutdownIdleForUpdate { target, reply } => {
+                    if reply.is_closed() {
+                        return false;
+                    }
+                    let decision = super::turn_suspension::close_idle_for_update(&sess, target).await;
+                    // Suspension cancels the runtime. The next loop iteration drains child mail.
+                    let close = matches!(decision, Ok(super::turn_suspension::IdleUpdateDecision::Shutdown));
+                    let _ = reply.send(decision);
+                    return close && shutdown(&sess, sub.id).await;
                 }
                 SubmissionOp::Protocol(op) => *op,
             };

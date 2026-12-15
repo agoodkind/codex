@@ -1,5 +1,7 @@
 use assert_matches::assert_matches;
 use codex_core::CodexThread;
+use codex_core::IdleUpdateBlocker;
+use codex_core::IdleUpdateOutcome;
 use codex_core::RecoverTurnRequest;
 use codex_core::SuspendTurnOutcome;
 use codex_core::TurnInputRequest;
@@ -518,6 +520,152 @@ async fn root_turn_suspension_preserves_unfinished_turn_history(fail_child_write
     );
 }
 
+fn child_reports(history: &[RolloutItem], sender: &str) -> Vec<String> {
+    history
+        .iter()
+        .filter_map(|entry| match entry {
+            RolloutItem::ResponseItem(item) => match &item.item {
+                ResponseItem::AgentMessage {
+                    author, content, ..
+                } if author == sender => {
+                    codex_protocol::models::plaintext_agent_message_content(content)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+// [ag] The child can finish before or after the updater unloads its parent.
+#[test_case(true; "parent already evicted")]
+#[test_case(false; "parent still loaded")]
+#[tokio::test]
+async fn ag_idle_update_saves_grandchild_result(evict_first: bool) -> anyhow::Result<()> {
+    let server = start_mock_server().await;
+    let gate = Arc::new(ChildCompletionGate {
+        scenario: ChildHandoff::ParentEvicted,
+        ..Default::default()
+    });
+    let (source, _, worker, _) = Box::pin(start_active_tree(
+        &server,
+        Some(&gate),
+        ThreadHistoryMode::Legacy,
+    ))
+    .await?;
+    ThreadIdle::wait(&worker).await;
+    let leaf_id = codex_protocol::ThreadId::from_string(gate.child.get().expect("leaf ID"))?;
+    let leaf = source.thread_manager.get_thread(leaf_id).await?;
+    let evict = |thread| source.thread_manager.try_evict_v2_thread_for_update(thread);
+    let evicted = Some(codex_core::ThreadEvictionOutcome::Evicted);
+    if evict_first {
+        assert_eq!(evict(Arc::clone(&worker)).await?, evicted);
+    }
+    gate.release.notify_one();
+    ThreadIdle::wait(&leaf).await;
+    assert_eq!(evict(leaf).await?, evicted);
+    if !evict_first {
+        assert_eq!(evict(Arc::clone(&worker)).await?, evicted);
+    }
+    assert!(!source.codex.shutdown_if_idle_for_update().await?);
+    assert_eq!(
+        source.codex.release_idle_for_update().await?,
+        IdleUpdateOutcome::Released {
+            wake_root_after: None
+        }
+    );
+    let (history, _, _) = codex_rollout::RolloutRecorder::load_rollout_items(
+        &worker.rollout_path().expect("evicted parent history"),
+    )
+    .await?;
+    let results = child_reports(&history, "/root/worker/leaf");
+    assert_eq!(results.len(), 1);
+    assert!(results[0].contains(CHILD_RESULT));
+    Ok(())
+}
+
+// [ag] An idle parent can receive its child's error after its own turn ends.
+#[test_case(false; "saves the result before the next turn")]
+#[test_case(true; "refuses transfer if persistence fails")]
+#[tokio::test]
+async fn ag_idle_update_preserves_late_child_error(close_writer: bool) -> anyhow::Result<()> {
+    let server = start_mock_server().await;
+    let gate = Arc::new(ChildCompletionGate {
+        scenario: ChildHandoff::ErrorsDuringSuspend,
+        ..Default::default()
+    });
+    let history_mode = if close_writer {
+        ThreadHistoryMode::Paginated
+    } else {
+        ThreadHistoryMode::Legacy
+    };
+    let (source, _, worker, _) =
+        Box::pin(start_active_tree(&server, Some(&gate), history_mode)).await?;
+    assert_eq!(
+        source.codex.release_idle_for_update().await?,
+        IdleUpdateOutcome::Deferred(IdleUpdateBlocker::ActiveChild)
+    );
+    gate.release.notify_one();
+    ThreadIdle::wait(&worker).await;
+    assert!(worker.shutdown_if_idle_for_update().await?);
+    assert!(!source.codex.shutdown_if_idle_for_update().await?);
+    if close_writer {
+        source
+            .thread_store
+            .shutdown_thread(source.session_configured.thread_id)
+            .await?;
+        assert!(source.codex.release_idle_for_update().await.is_err());
+        return Ok(());
+    }
+    assert_eq!(
+        source.codex.release_idle_for_update().await?,
+        IdleUpdateOutcome::Released {
+            wake_root_after: None
+        }
+    );
+    let (history, _, _) = codex_rollout::RolloutRecorder::load_rollout_items(
+        &source.codex.rollout_path().expect("closed parent writer"),
+    )
+    .await?;
+    let messages = child_reports(&history, "/root/worker");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("Agent errored:"));
+
+    let successor = start_mock_server().await;
+    let response = mount_sse_once(&successor, sse_completed("received")).await;
+    let resumed = test_codex()
+        .with_model("gpt-5.6-sol")
+        .with_history_mode(history_mode)
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::MultiAgentV2)
+                .expect("enable V2");
+        })
+        .restart_with_auto_env(&successor, &source)
+        .await?;
+    resumed
+        .codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Continue".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    wait_for_event(&resumed.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    let request = response.single_request();
+    let reports = request
+        .inputs_of_type("agent_message")
+        .into_iter()
+        .filter(|item| item["author"] == "/root/worker")
+        .collect::<Vec<_>>();
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0]["content"].to_string().contains("Agent errored:"));
+    Ok(())
+}
+
 #[test_case(ChildHandoff::QueuedBeforeSuspend; "result already queued")]
 #[test_case(ChildHandoff::FinishesDuringSuspend; "result arrives during suspend")]
 #[test_case(ChildHandoff::ErrorsDuringSuspend; "error arrives during suspend")]
@@ -604,20 +752,7 @@ async fn graceful_suspend_preserves_a_finishing_child_result(
         &parent.rollout_path().expect("closed parent writer"),
     )
     .await?;
-    let messages: Vec<_> = history
-        .iter()
-        .filter_map(|entry| match entry {
-            RolloutItem::ResponseItem(item) => match &item.item {
-                ResponseItem::AgentMessage {
-                    author, content, ..
-                } if author == sender => {
-                    codex_protocol::models::plaintext_agent_message_content(content)
-                }
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
+    let messages = child_reports(&history, sender);
     let [result] = messages.as_slice() else {
         panic!("expected one result, got {messages:?}")
     };
