@@ -47,8 +47,11 @@ cd codex-rs
 rustup target add "$TARGET"
 # Four concurrent Rust compilers exhausted 16 GB while compiling the CLI.
 # Cargo reads CARGO_LOG before it starts sccache, which hashes the variable.
+# The release binary stores only a debug map to runner object files that the job
+# discards. Skip line tables to lower ThinLTO memory and time.
 cargo build --jobs 2 --config "$V8_PATCH" --locked --release --timings \
     --config 'env.CARGO_LOG.value=""' --config env.CARGO_LOG.force=true \
+    --config 'profile.release.debug="none"' \
     --target "$TARGET" --package codex-cli --bin codex
 llvm-lipo "target/$TARGET/release/codex" -verify_arch arm64
 install -Dm755 "target/$TARGET/release/codex" ../cli/bin/codex

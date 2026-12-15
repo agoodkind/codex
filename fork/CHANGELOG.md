@@ -6,6 +6,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 - Codex keeps chats available when a daemon update fails after the replacement accepts a turn. Tests cover fresh connections, pending approvals, writer conflicts, and unsent drafts with attachments.
 
+- Cargo builds Apple Silicon releases without debug line tables to reduce memory use. Fork packages did not include those tables, and optimization settings still match upstream.
 - GitHub Actions queues fork tests and Apple Silicon releases when another run is active. Each successful release build publishes its own revision. Tests cover consecutive pushes, failed builds, and older reruns.
 - Codex reports `codex resume <thread-id>` by name to terminals that support OSC 7577, including under `danger-full-access`. Rex can match its built-in rule and run the CLI that the restart shell finds on `PATH`. Tests cover the command, independent panes, conversation switches, executable location checks, and an unknown terminal brand.
 - The new `tools.experimental_request_user_input.blocking_only` setting makes Codex wait for an answer in the standard picker. Tests cover tool selection, question instructions, timeouts, and answers in Plan and Default modes.
