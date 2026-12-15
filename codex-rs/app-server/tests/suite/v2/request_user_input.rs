@@ -49,7 +49,7 @@ fn create_request_user_input_sse_response(call_id: &str) -> anyhow::Result<Strin
 async fn request_user_input_round_trip() -> Result<()> {
     request_user_input_round_trip_for_mode(
         ModeKind::Plan,
-        /*enable_default_mode_feature*/ false,
+        /*blocking_only*/ false,
         /*expected_is_blocking*/ true,
     )
     .await
@@ -59,15 +59,26 @@ async fn request_user_input_round_trip() -> Result<()> {
 async fn request_user_input_default_mode_forwards_non_blocking() -> Result<()> {
     request_user_input_round_trip_for_mode(
         ModeKind::Default,
-        /*enable_default_mode_feature*/ true,
+        /*blocking_only*/ false,
         /*expected_is_blocking*/ false,
     )
     .await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ag_blocking_questions_wait_in_both_modes() -> Result<()> {
+    for mode in [ModeKind::Default, ModeKind::Plan] {
+        request_user_input_round_trip_for_mode(
+            mode, /*blocking_only*/ true, /*expected_is_blocking*/ true,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 async fn request_user_input_round_trip_for_mode(
     mode: ModeKind,
-    enable_default_mode_feature: bool,
+    blocking_only: bool,
     expected_is_blocking: bool,
 ) -> Result<()> {
     let codex_home = tempfile::TempDir::new()?;
@@ -88,12 +99,16 @@ async fn request_user_input_round_trip_for_mode(
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
             model: Some("mock-model".to_string()),
-            config: enable_default_mode_feature.then(|| {
-                std::collections::HashMap::from([(
+            config: Some(std::collections::HashMap::from([
+                (
                     "features.default_mode_request_user_input".to_string(),
-                    json!(true),
-                )])
-            }),
+                    json!(mode == ModeKind::Default),
+                ),
+                (
+                    "tools.experimental_request_user_input.blocking_only".to_string(),
+                    json!(blocking_only),
+                ),
+            ])),
             ..Default::default()
         })
         .await?;

@@ -113,6 +113,28 @@ fn assert_request_base(request: &Request, base: &str) {
     );
 }
 
+#[tokio::test]
+async fn ag_blocking_questions_replace_only_model_guidance() -> Result<()> {
+    let server = MockServer::start().await;
+    let instructions = "Keep this guidance.\nAsk via request_user_input_async and continue.";
+    let models = vec![managed_model(MODEL, instructions)];
+    responses::mount_models_once_with_etag(&server, ModelsResponse { models }, "\"v1\"").await;
+    let test = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_model(MODEL)
+        .with_config(|config| {
+            config.request_user_input_blocking_only = true;
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let request = send_turn(&test, &server, "Choose an option").await?;
+    let developer = request.message_input_texts("developer").join("\n");
+    assert!(developer.contains("Keep this guidance."));
+    assert!(developer.contains("`request_user_input`"));
+    assert!(!developer.contains("request_user_input_async"));
+    Ok(())
+}
+
 #[test_case(true, None; "managed incremental instructions")]
 #[test_case(false, None; "flag disabled")]
 #[test_case(true, Some("user-supplied instructions"); "custom instructions")]

@@ -141,9 +141,8 @@ impl Session {
             "building step world state"
         );
         let render_current_instructions = || {
-            let instructions = render_model_instructions(model_info);
-            if !turn_context.config.update_plan_enabled
-                && turn_context.config.model_catalog.is_none()
+            let mut instructions = render_model_instructions(model_info);
+            if turn_context.config.model_catalog.is_none()
                 && (incremental_tools
                     || turn_context.config.base_instructions.is_none()
                     || matches!(
@@ -151,10 +150,14 @@ impl Session {
                         Some(BaseInstructionsProvenance::Model { .. })
                     ))
             {
-                codex_prompts::without_update_plan_instructions(&instructions)
-            } else {
-                instructions
+                if !turn_context.config.update_plan_enabled {
+                    instructions = codex_prompts::without_update_plan_instructions(&instructions);
+                }
+                if turn_context.config.request_user_input_blocking_only {
+                    instructions = crate::context::blocking_questions::instructions(&instructions);
+                }
             }
+            instructions
         };
         let model_state = if incremental_tools {
             let base_instructions = self.get_base_instructions().await;
@@ -389,6 +392,7 @@ impl Session {
                 model_messages.collaboration_modes(),
                 turn_context.config.update_plan_enabled,
                 turn_context.config.model_catalog.is_some(),
+                turn_context.config.request_user_input_blocking_only,
             ));
         }
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
@@ -416,13 +420,21 @@ impl Session {
                             .any(|tool| tool == "send_user_message_async"),
                 )
             };
+            let blocking_only = turn_context.config.request_user_input_blocking_only;
+            let template = model_messages.persistent_instructions();
+            let instructions = (blocking_only && turn_context.config.model_catalog.is_none())
+                .then(|| crate::context::blocking_questions::persistent_instructions(template));
             world_state.add_section(PersistentModeState::new(
                 turn_context.config.features.persistent_execution_enabled(
                     step_context.settings.effective_reasoning_effort().as_ref(),
                 ),
-                model_messages.persistent_instructions(),
-                approval_request_available.then_some(async_message_tool),
-                async_message_tool,
+                instructions.as_deref().unwrap_or(template),
+                (approval_request_available && !blocking_only).then_some(async_message_tool),
+                if blocking_only {
+                    "commentary"
+                } else {
+                    async_message_tool
+                },
             ));
         }
         if turn_context.config.include_environment_context {

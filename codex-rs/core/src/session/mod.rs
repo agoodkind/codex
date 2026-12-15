@@ -1869,21 +1869,23 @@ impl Session {
     /// Render the request copy without changing instructions persisted or inherited by forks.
     pub(crate) async fn get_prompt_base_instructions(&self) -> BaseInstructions {
         let config = self.get_config().await;
-        let instructions = self.get_base_instructions().await;
-        if !config.update_plan_enabled
-            && config.model_catalog.is_none()
+        let mut instructions = self.get_base_instructions().await;
+        if config.model_catalog.is_none()
             && matches!(
                 instructions.provenance,
                 Some(BaseInstructionsProvenance::Model { .. })
             )
         {
-            BaseInstructions {
-                text: codex_prompts::without_update_plan_instructions(&instructions.text),
-                ..instructions
+            if !config.update_plan_enabled {
+                instructions.text =
+                    codex_prompts::without_update_plan_instructions(&instructions.text);
             }
-        } else {
-            instructions
+            if config.request_user_input_blocking_only {
+                instructions.text =
+                    crate::context::blocking_questions::instructions(&instructions.text);
+            }
         }
+        instructions
     }
 
     // Merges connector IDs into the session-level explicit connector selection.

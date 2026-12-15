@@ -308,6 +308,23 @@ mod tests {
     }
 
     #[test]
+    fn ag_blocking_questions_accept_a_launch_override() {
+        let overrides = CliConfigOverrides {
+            raw_overrides: vec![
+                "tools.experimental_request_user_input.blocking_only=true".into(),
+                "profiles.work.tools.experimental_request_user_input.blocking_only=false".into(),
+            ],
+        };
+        pretty_assertions::assert_eq!(
+            overrides.legacy_keys().expect("blocking question settings"),
+            BTreeSet::from([
+                "tools.experimental_request_user_input.blocking_only".to_string(),
+                "profiles.*.tools.experimental_request_user_input.blocking_only".to_string(),
+            ])
+        );
+    }
+
+    #[test]
     fn malformed_overrides_do_not_hide_unknown_fields() {
         let overrides = CliConfigOverrides {
             raw_overrides: vec!["missing-equals".into(), "future_setting=true".into()],
