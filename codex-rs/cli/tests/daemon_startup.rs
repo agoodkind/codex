@@ -22,6 +22,13 @@ async fn terminal_resume_reports_the_native_executable_and_clears_on_quit() -> R
     daemon_startup("restore").await
 }
 
+// [ag] Exercise OSC 7577 with full access and an unknown terminal brand.
+#[tokio::test]
+#[cfg(unix)]
+async fn terminal_resume_reports_full_access_without_a_known_terminal_brand() -> Result<()> {
+    daemon_startup("restore-full-access").await
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn agents_can_offer_restart_for_managed_daemon() -> Result<()> {
@@ -191,6 +198,8 @@ async fn daemon_startup(command: &str) -> Result<()> {
     let elevated = false;
     let elevated_launch = command.starts_with("elevated");
     let custom_oss = command.starts_with("oss-custom-");
+    let full_access_restore = command == "restore-full-access";
+    let restore = command == "restore" || full_access_restore;
     let codex = codex_utils_cargo_bin::cargo_bin("codex")?.canonicalize()?;
     let workspace = tempfile::tempdir()?;
     let workspace_path = workspace.path().canonicalize()?;
@@ -272,6 +281,9 @@ model_provider = "local"
 model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "responses" }}"#,
                     model.uri(),
                 )
+            } else if full_access_restore {
+                "sandbox_mode='danger-full-access'\ntui.status_line=['permissions','thread-id']"
+                    .to_string()
             } else if command == "restore" {
                 // Bazel may stage the native executable inside the default temporary write grant.
                 "default_permissions=\":read-only\"\ntui.status_line=[\"model\",\"thread-id\",\"thread-name\"]".to_string()
@@ -319,7 +331,8 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
     #[cfg(unix)]
     let user_home = tempfile::tempdir()?;
     #[cfg(unix)]
-    if command == "restore" {
+    if restore {
+        env.insert("TERM_PROGRAM".into(), "osc7577-test".into());
         std::os::unix::fs::symlink(home.path(), user_home.path().join(".codex"))?;
         env.insert("HOME".into(), user_home.path().display().to_string());
         // A project first on PATH must not redirect the absolute resume command.
@@ -334,7 +347,7 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
     env.insert("TERM".into(), "xterm-256color".into());
     env.remove("OSC7577_TOKEN");
     let token = "test-pane-token-0123456789";
-    if matches!(command, "restore" | "resume") {
+    if restore || command == "resume" {
         env.retain(|key, _| {
             !key.starts_with("TMUX")
                 && !key.starts_with("ZELLIJ")
@@ -347,7 +360,6 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
     if matches!(
         command,
         "start"
-            | "restore"
             | "agents"
             | "agents-no-daemon"
             | "agents-untrusted"
@@ -355,7 +367,8 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             | "bedrock"
             | "bedrock-running"
             | "restrictive-job"
-    ) || mismatch
+    ) || restore
+        || mismatch
         || custom_oss
         || trust_restart
     {
@@ -414,7 +427,9 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
         } else {
             None
         };
-        let expected = if command == "restore" {
+        let expected = if full_access_restore {
+            "FullAccess"
+        } else if restore {
             "GPT-5.6-Terra"
         } else if command == "start" {
             args.extend(["--search".into(), "--approve-for-me".into()]);
@@ -728,7 +743,7 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                     } else if command == "start" {
                         ensure!(text.contains("Server:Localbackgroundserver"));
                         ensure!(home.path().join("app-server-daemon/daemon.pid").exists());
-                    } else if command == "restore" {
+                    } else if restore {
                         use base64::{Engine, engine::general_purpose::STANDARD};
                         use sha2::Digest;
                         // A provisional composer can show the model before the thread exists.
@@ -795,9 +810,9 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             )
         })
         .await;
-        if matches!(command, "restore" | "mismatch-cancel") && matches!(result, Ok(Ok(()))) {
+        if (restore || command == "mismatch-cancel") && matches!(result, Ok(Ok(()))) {
             let status = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), exit).await??;
-            ensure!((status == 0) == (command == "restore"), "{command} exited with {status}");
+            ensure!((status == 0) == restore, "{command} exited with {status}");
         }
         Ok::<_, anyhow::Error>((
             session,

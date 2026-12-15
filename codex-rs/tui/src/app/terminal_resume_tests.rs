@@ -74,13 +74,12 @@ async fn full_access_chat(cwd: &Path) -> color_eyre::Result<Box<crate::app::App>
 
 #[cfg(unix)]
 #[tokio::test]
-async fn ag_rex_reports_saved_threads_per_full_access_pane() -> color_eyre::Result<()> {
+async fn ag_osc_7577_reports_saved_threads_per_full_access_pane() -> color_eyre::Result<()> {
     let project = tempfile::tempdir()?;
     let bin = tempfile::tempdir()?;
     let exe = bin.path().canonicalize()?.join("codex");
     let mut client = launch(TOKEN.into(), &exe).unwrap();
     client.no_daemon = false;
-    client.terminal = TerminalName::Rex;
     let mut left = Reporter::new(client.clone());
     let mut right = Reporter::new(client);
     let first = full_access_chat(project.path()).await?;
@@ -127,16 +126,19 @@ async fn ag_rex_reports_saved_threads_per_full_access_pane() -> color_eyre::Resu
 
 #[cfg(unix)]
 #[tokio::test]
-async fn ag_full_access_requires_rex_and_an_external_installation() -> color_eyre::Result<()> {
+async fn ag_full_access_excludes_project_and_workspace_installations() -> color_eyre::Result<()> {
     let project = tempfile::tempdir()?;
-    let bin = tempfile::tempdir()?;
-    let app = full_access_chat(project.path()).await?;
-    for (terminal, dir) in [
-        (TerminalName::Ghostty, bin.path()),
-        (TerminalName::Rex, project.path()),
-    ] {
-        let mut client = launch(TOKEN.into(), &dir.canonicalize()?.join("codex")).unwrap();
-        client.terminal = terminal;
+    let workspace = tempfile::tempdir()?;
+    let mut app = full_access_chat(project.path()).await?;
+    let chat = app.primary_session_configured.as_mut().unwrap();
+    chat.runtime_workspace_roots
+        .push(PathUri::from_host_native_path(
+            workspace.path().canonicalize()?,
+        )?);
+    Arc::make_mut(chat.confirmed_permissions.as_mut().unwrap()).roots =
+        chat.runtime_workspace_roots.clone();
+    for dir in [project.path(), workspace.path()] {
+        let client = launch(TOKEN.into(), &dir.canonicalize()?.join("codex")).unwrap();
         let mut pane = Reporter::new(client);
         let mut output = Vec::new();
         pane.update_from_app(&app, &mut output);
