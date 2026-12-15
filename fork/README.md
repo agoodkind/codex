@@ -111,6 +111,8 @@ On `integrate/*` branches, the **Fork tests** job compares the passing Rust test
 
 The [Apple Silicon release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
+The release build keeps the upstream release profile optimizations and omits debug line tables. A published `codex` binary stores only a debug map to object files on the build runner, and the release does not include those files. Omitting line tables lowers ThinLTO memory and time for the final link.
+
 The [release tests](release/release_test.rb) verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
 
 ## Rust test index
