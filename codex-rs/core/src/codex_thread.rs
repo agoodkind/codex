@@ -260,6 +260,39 @@ pub enum TurnAdmissionState {
     Admitted { turn_id: String },
 }
 
+/// [ag] Recovered tasks must wait for every admission in their tree.
+/// Dropping the owner before commit releases the reservations without execution.
+#[must_use]
+pub struct UpdateBarrier {
+    decision: tokio::sync::watch::Sender<bool>,
+    pending: tokio_util::task::TaskTracker,
+}
+
+impl Default for UpdateBarrier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UpdateBarrier {
+    pub fn new() -> Self {
+        Self {
+            decision: tokio::sync::watch::channel(false).0,
+            pending: tokio_util::task::TaskTracker::new(),
+        }
+    }
+
+    pub fn commit(self) {
+        self.decision.send_replace(true);
+    }
+
+    pub async fn abort(self) {
+        drop(self.decision);
+        self.pending.close();
+        self.pending.wait().await;
+    }
+}
+
 pub struct CodexThread {
     pub(crate) session: Arc<Session>,
     pub(crate) io: SessionIo,
@@ -768,6 +801,36 @@ impl CodexThread {
                 expected_previous_turn_id,
             },
         )
+        .await
+    }
+
+    /// [ag] Capture the original shell variables for a single in-flight turn.
+    pub async fn active_turn_launch_environment(
+        &self,
+        expected: &str,
+    ) -> Option<codex_protocol::launch_environment::EnvironmentSnapshot> {
+        let active = self.session.active_turn.lock().await;
+        let context = &active.as_ref()?.task.as_ref()?.turn_context;
+        (context.sub_id == expected).then(|| context.launch_environment.clone())
+    }
+
+    /// [ag] Recover this turn with its own exports without changing later launches.
+    pub async fn recover_turn_for_update(
+        &self,
+        request: RecoverTurnRequest,
+        environment: codex_protocol::launch_environment::EnvironmentSnapshot,
+        barrier: &UpdateBarrier,
+    ) -> CodexResult<StartIfIdleSubmission> {
+        let mut data = codex_extension_api::ExtensionDataInit::new();
+        data.insert(crate::session::turn_context::RecoveryEnvironment {
+            environment,
+            decision: barrier.decision.subscribe(),
+            _pending: barrier.pending.token(),
+        });
+        self.recover_turn_if_idle(WithTurnExtensionData {
+            request,
+            turn_extension_init: Some(data),
+        })
         .await
     }
 

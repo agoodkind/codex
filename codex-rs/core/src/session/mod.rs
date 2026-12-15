@@ -5163,8 +5163,9 @@ impl Session {
                 RolloutItem::ResponseItem(response_item),
             ])
             .await;
+        // [ag] Temporary chats checkpoint these reports from their in-memory history.
         if saved
-            && self.live_thread().is_some()
+            && (self.live_thread().is_some() || turn_context.config.ephemeral)
             && let Some(write) = result_write
         {
             write.confirm();

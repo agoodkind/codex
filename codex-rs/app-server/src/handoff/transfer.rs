@@ -1,6 +1,7 @@
 //! [ag] Only one daemon can write a chat. Close the source before loading the
 //! destination and wait for client subscriptions before resuming an unfinished turn.
 
+mod tree;
 use crate::message_processor::MessageProcessor;
 use crate::request_processors::ThreadResumeTarget;
 use anyhow::Context;
@@ -9,6 +10,7 @@ use anyhow::ensure;
 use codex_app_server_protocol::SandboxMode;
 use codex_app_server_protocol::ThreadEnvironment;
 use codex_app_server_protocol::ThreadResumeParams;
+use codex_app_server_transport::ConnectionId;
 use codex_config::SandboxModeRequirement;
 use codex_config::sandbox_mode_requirement_for_permission_profile;
 use codex_core::CodexThread;
@@ -22,6 +24,7 @@ use codex_core::ThreadEvictionOutcome;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
 use codex_protocol::ThreadId;
+use codex_protocol::launch_environment::EnvironmentSnapshot;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::PermissionProfile;
@@ -38,11 +41,30 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+pub(super) use tree::load;
+pub(super) use tree::resume;
+pub(super) use tree::roots;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Transfer {
     pub(super) id: ThreadId,
     pub(super) turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) children: Vec<Transfer>,
+    #[serde(skip)]
+    pub(super) clients: Vec<ConnectionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    snapshot_id: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    command_ids: Vec<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history_ids: Vec<uuid::Uuid>,
+    #[serde(skip)]
+    temporary: Option<Arc<tree::TemporaryChat>>,
+    #[serde(skip)]
+    snapshot: Option<EnvironmentSnapshot>,
+    #[serde(skip)]
+    commands: Vec<codex_core::CompletedCommand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wake_root_after: Option<String>,
     settings: ThreadSettingsSnapshot,
@@ -64,14 +86,18 @@ enum CacheTtl {
 }
 
 async fn local_environment(thread: &CodexThread) -> Option<ThreadEnvironment> {
+    if thread.session_source().is_non_root_agent() {
+        return None;
+    }
+    member_environment(thread).await
+}
+
+async fn member_environment(thread: &CodexThread) -> Option<ThreadEnvironment> {
     let config = thread.config_snapshot().await;
     let [environment] = config.environment_selections() else {
         return None;
     };
-    if config.ephemeral
-        || config.parent_thread_id.is_some()
-        || config.session_source.is_non_root_agent()
-        || environment.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
+    if environment.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
         || environment.config != EnvironmentConfigState::FromThread
     {
         return None;
@@ -115,6 +141,7 @@ pub(super) enum Blocker {
     Unloading,
     AttachedEphemeral,
     ActiveTree,
+    ChildSettings,
     ActiveTurn,
     Core(IdleUpdateBlocker),
 }
@@ -167,7 +194,11 @@ pub(super) async fn release(
         retire(processor, id, &thread).await?;
         return Ok(Release::Gone);
     }
-    let Some(environment) = local_environment(&thread).await else {
+    let ephemeral = thread.config_snapshot().await.ephemeral;
+    let environment = local_environment(&thread)
+        .await
+        .filter(|_| !ephemeral || router.live);
+    let Some(environment) = environment else {
         if thread.config_snapshot().await.ephemeral
             && threads.thread_state_manager.has_subscribers(id).await
         {
@@ -205,10 +236,15 @@ pub(super) async fn release(
         retire(processor, id, &thread).await?;
         return Ok(Release::Gone);
     };
-    threads
-        .thread_store
-        .persist_thread(id, PersistContext::Standard)
-        .await?;
+    if !ephemeral {
+        threads
+            .thread_store
+            .persist_thread(id, PersistContext::Standard)
+            .await?;
+    }
+    if router.live {
+        return tree::release(processor, &thread, router, clients, cancel).await;
+    }
     let mut launch: Option<Arc<dyn Send + Sync>> = None;
     let mut wake_root_after = None;
     let (turn_id, cache_ttl, program) = if thread.has_active_turn().await {
@@ -258,6 +294,14 @@ pub(super) async fn release(
     let transfer = Transfer {
         id,
         turn_id,
+        children: Vec::new(),
+        clients: clients.clone(),
+        snapshot_id: None,
+        command_ids: Vec::new(),
+        history_ids: Vec::new(),
+        temporary: None,
+        snapshot: None,
+        commands: Vec::new(),
         wake_root_after,
         settings: thread.thread_settings_snapshot().await,
         environment,
@@ -327,10 +371,38 @@ pub(super) async fn discard(processor: &MessageProcessor, id: ThreadId) -> Resul
     else {
         return Ok(());
     };
-    ensure!(
-        thread.shutdown_if_idle_for_update().await?,
-        "Chat {id} already started work"
-    );
+    let manager = &processor.thread_processor.thread_manager;
+    let mut children = Vec::new();
+    for member in manager.list_thread_ids().await {
+        if let Ok(child) = manager.get_thread(member).await
+            && child.agent_tree_id() == thread.agent_tree_id()
+        {
+            ensure!(
+                !child.has_active_turn().await,
+                "Chat {member} already started work"
+            );
+            if member != id {
+                children.push((member, child));
+            }
+        }
+    }
+    if children.is_empty() {
+        ensure!(
+            thread.shutdown_if_idle_for_update().await?,
+            "Chat {id} already started work"
+        );
+    } else {
+        manager
+            .request_agent_tree_shutdown(id)
+            .await?
+            .wait()
+            .await?;
+        for (member, child) in children {
+            if manager.get_thread(member).await.is_ok() {
+                retire(processor, member, &child).await?;
+            }
+        }
+    }
     retire(processor, id, &thread).await
 }
 
@@ -352,7 +424,7 @@ fn resume_permissions(
     (None, sandbox)
 }
 
-pub(super) async fn load(processor: &MessageProcessor, transfer: &Transfer) -> Result<()> {
+async fn load_root(processor: &MessageProcessor, transfer: &Transfer) -> Result<()> {
     let threads = &processor.thread_processor;
     let id = transfer.id;
     ensure!(
@@ -367,10 +439,19 @@ pub(super) async fn load(processor: &MessageProcessor, transfer: &Transfer) -> R
     let result = async {
         threads
             .thread_resume(
-                ThreadResumeTarget::Update,
+                ThreadResumeTarget::Update(
+                    transfer
+                        .temporary
+                        .as_ref()
+                        .map(|chat| Arc::clone(&chat.history)),
+                ),
                 ThreadResumeParams {
                     thread_id: id.to_string(),
                     model: Some(settings.model.clone()),
+                    developer_instructions: transfer
+                        .temporary
+                        .as_ref()
+                        .and_then(|chat| chat.developer_instructions.clone()),
                     model_provider: Some(settings.model_provider_id.clone()),
                     service_tier: Some(settings.service_tier.clone()),
                     cwd: Some(settings.cwd.to_string_lossy().into_owned()),
@@ -408,7 +489,8 @@ pub(super) async fn load(processor: &MessageProcessor, transfer: &Transfer) -> R
 
 async fn validate(thread: &CodexThread, transfer: &Transfer) -> Result<()> {
     ensure!(
-        local_environment(thread).await.as_ref() == Some(&transfer.environment),
+        member_environment(thread).await.as_ref() == Some(&transfer.environment)
+            && thread.config_snapshot().await.ephemeral == transfer.temporary.is_some(),
         "The workspace changed during the update"
     );
     let settings = thread.thread_settings_snapshot().await;
@@ -423,7 +505,23 @@ async fn validate(thread: &CodexThread, transfer: &Transfer) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn resume(processor: &MessageProcessor, transfer: &Transfer) -> Result<()> {
+async fn verify_turn(thread: &CodexThread, turn_id: &str) -> Result<()> {
+    let path = thread
+        .rollout_path()
+        .context("The chat does not have a saved history")?;
+    let (history, _, errors) = codex_rollout::RolloutRecorder::load_rollout_items(&path).await?;
+    ensure!(
+        errors == 0 && unfinished(&history, turn_id),
+        "Cannot verify unfinished turn {turn_id}"
+    );
+    Ok(())
+}
+
+async fn resume_member(
+    processor: &MessageProcessor,
+    transfer: &Transfer,
+    barrier: &codex_core::UpdateBarrier,
+) -> Result<()> {
     if transfer.turn_id.is_none() && transfer.wake_root_after.is_none() {
         return Ok(());
     }
@@ -456,34 +554,32 @@ pub(super) async fn resume(processor: &MessageProcessor, transfer: &Transfer) ->
         }
         return Ok(());
     };
-    let path = thread
-        .rollout_path()
-        .context("The chat does not have a saved history")?;
-    let (history, _, errors) = codex_rollout::RolloutRecorder::load_rollout_items(&path).await?;
-    ensure!(
-        errors == 0 && unfinished(&history, turn_id),
-        "Cannot verify unfinished turn {turn_id}"
-    );
     let settings = &transfer.settings;
-    let started = thread
-        .recover_turn_if_idle(RecoverTurnRequest {
-            turn_id: turn_id.clone(),
-            thread_settings: ThreadSettingsOverrides {
-                collaboration_mode: Some(settings.collaboration_mode.clone()),
-                disabled_plugin_ids: Some(settings.disabled_plugin_ids.clone()),
-                service_tier: Some(settings.service_tier.clone()),
-                summary: settings.reasoning_summary,
-                personality: settings.personality,
-                ..Default::default()
-            },
-            trace: None,
-            prompt_cache_ttl: transfer.cache_ttl.map(|ttl| match ttl {
-                CacheTtl::ThirtyMinutes => PromptCacheTtl::ThirtyMinutes,
-                CacheTtl::TwelveHours => PromptCacheTtl::TwelveHours,
-            }),
-            cyber_access_program: transfer.program,
-        })
-        .await?;
+    let request = RecoverTurnRequest {
+        turn_id: turn_id.clone(),
+        thread_settings: ThreadSettingsOverrides {
+            collaboration_mode: Some(settings.collaboration_mode.clone()),
+            disabled_plugin_ids: Some(settings.disabled_plugin_ids.clone()),
+            service_tier: Some(settings.service_tier.clone()),
+            summary: settings.reasoning_summary,
+            personality: settings.personality,
+            ..Default::default()
+        },
+        trace: None,
+        prompt_cache_ttl: transfer.cache_ttl.map(|ttl| match ttl {
+            CacheTtl::ThirtyMinutes => PromptCacheTtl::ThirtyMinutes,
+            CacheTtl::TwelveHours => PromptCacheTtl::TwelveHours,
+        }),
+        cyber_access_program: transfer.program,
+    };
+    let started = match &transfer.snapshot {
+        Some(environment) => {
+            thread
+                .recover_turn_for_update(request, environment.clone(), barrier)
+                .await?
+        }
+        None => thread.recover_turn_if_idle(request).await?,
+    };
     ensure!(
         matches!(started, StartIfIdleSubmission::Started { turn_id: ref actual, .. } if actual == turn_id),
         "Core did not accept recovery of turn {turn_id}"

@@ -1061,9 +1061,14 @@ impl App {
             Ok(resumed) => resumed,
             Err(error) => {
                 // [ag] Only the local daemon can pause this conversation for an update.
-                let Some(mut view) =
-                    ThreadOpenState::from_error(&error, thread_id, app_server, &model, permissions)
-                else {
+                let Some(mut view) = ThreadOpenState::from_error(
+                    &error,
+                    thread_id,
+                    app_server,
+                    &self.app_event_tx,
+                    &model,
+                    permissions,
+                ) else {
                     return Err(error);
                 };
                 let history = crate::boxed_future!(view.read_history(

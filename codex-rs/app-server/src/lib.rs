@@ -1257,9 +1257,13 @@ pub async fn run_main_with_transport_options(
                             continue;
                         }
                         match event {
-                            // [ag] Reserve idle restarts and start a handoff only for a busy server.
+                            // [ag] An idle chat can still own a draft, a terminal or unread agent mail.
                             TransportEvent::PrepareUpdate { idle, confirm } => {
                                 if standby || update.is_some() || shutdown_state.requested() { continue; }
+                                if !processor.thread_processor.thread_manager.list_thread_ids().await.is_empty() {
+                                    let _ = idle.send(false);
+                                    continue;
+                                }
                                 let check = processor.turn_admission.pause_if_idle(&running_turn_count_rx, processor.idle_for_update());
                                 let Ok(Some(pause)) = tokio::time::timeout(std::time::Duration::from_secs(1), check).await else {
                                     let _ = idle.send(false);

@@ -204,7 +204,42 @@ impl ThreadManager {
             .await
     }
 
-    async fn check_local_agent_root(&self, root: &Arc<CodexThread>) -> CodexResult<()> {
+    /// [ag] Restore a temporary child under a previously loaded temporary parent.
+    pub async fn load_temporary_update_agent(
+        &self,
+        root: &Arc<CodexThread>,
+        child_id: ThreadId,
+        history: Arc<Vec<RolloutItem>>,
+        developer_instructions: Option<String>,
+    ) -> CodexResult<LoadedSuspendedAgent> {
+        self.check_local_agent_root(root).await?;
+        root.session
+            .services
+            .local_agent_runtime
+            .control(root.session.session_id())
+            .load_temporary_child(root, child_id, history, developer_instructions)
+            .await
+    }
+
+    /// [ag] Restore an agent for live migration without starting any model work.
+    pub async fn load_update_agent(
+        &self,
+        root: &Arc<CodexThread>,
+        child_id: ThreadId,
+    ) -> CodexResult<LoadedSuspendedAgent> {
+        if root.multi_agent_version() != Some(codex_protocol::protocol::MultiAgentVersion::V1) {
+            return self.load_suspended_agent(root, child_id).await;
+        }
+        self.check_local_agent_root(root).await?;
+        let runtime = &root.session.services.local_agent_runtime;
+        let _membership = runtime.admit_start()?;
+        runtime
+            .control(root.session.session_id())
+            .load_legacy_child_for_update(root, child_id)
+            .await
+    }
+
+    pub(crate) async fn check_local_agent_root(&self, root: &Arc<CodexThread>) -> CodexResult<()> {
         if self.state.agent_control_factory.is_some()
             || root.session_source().is_non_root_agent()
             || !Arc::ptr_eq(

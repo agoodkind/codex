@@ -1,5 +1,6 @@
 //! [ag] Start a second managed server while the first finishes its active turns.
 
+use super::Source;
 use super::TARGET;
 use super::UpdateLoopControl;
 use super::check_selection;
@@ -38,6 +39,7 @@ pub(super) struct Handoff<'a> {
     pub(super) identity: ExecutableIdentity,
     pub(super) target: ExecutableIdentity,
     pub(super) settings: DaemonSettings,
+    pub(super) source: Source,
 }
 
 impl Handoff<'_> {
@@ -89,22 +91,34 @@ impl Handoff<'_> {
         let server = pid_backend(self.daemon.backend_paths(&self.settings));
         let worker = pid_backend(successor.backend_paths(&self.settings));
         let pid = {
+            let existing = self.source.existing_package();
+            let candidate = if existing { &release } else { &payload };
             let _locks = self
-                .lock_and_verify(&server, &payload.join("bin/codex"))
+                .lock_and_verify(&server, &candidate.join("bin/codex"))
                 .await?;
             ensure!(
                 !worker.is_starting_or_running().await?,
                 "A successor daemon already exists"
             );
-            ensure!(
-                !release.try_exists()?,
-                "The successor release already exists"
-            );
-            fs::rename(&payload, &release)?;
+            // [ag] The CLI already verified the complete package under the installation locks.
+            if existing {
+                ensure!(
+                    release.symlink_metadata()?.is_dir(),
+                    "The verified CLI package changed"
+                );
+            } else {
+                ensure!(
+                    !release.try_exists()?,
+                    "The successor release already exists"
+                );
+                fs::rename(&payload, &release)?;
+            }
             match worker.start_successor(&successor.socket_path).await {
                 Ok(pid) => pid,
                 Err(error) => {
-                    fs::rename(&release, &payload)?;
+                    if !existing {
+                        fs::rename(&release, &payload)?;
+                    }
                     return Err(error).context("Cannot start the successor daemon");
                 }
             }
@@ -133,6 +147,10 @@ impl Handoff<'_> {
                         stopped = true;
                         anyhow::bail!("The updater stopped during the handoff");
                     }
+                    _ = tokio::signal::ctrl_c(), if matches!(self.source, Source::Cli { .. }) => {
+                        stopped = true;
+                        anyhow::bail!("The CLI canceled the handoff");
+                    }
                     result = &mut handoff => break result?,
                     _ = tokio::time::sleep(Duration::from_secs(5)) => {
                         self.check_policy().await?;
@@ -158,7 +176,7 @@ impl Handoff<'_> {
                 fs::rename(&self.daemon.pid_file, &successor.pid_file)?;
                 return Err(error);
             }
-            super::selected(self.daemon, self.root, self.name, &self.settings).await;
+            super::selected(self.daemon, self.root, self.name, &self.settings, self.source).await;
             anyhow::Ok(())
         }.await;
 
@@ -199,7 +217,9 @@ impl Handoff<'_> {
                     .launch_replacement(&self.settings, &self.previous.join("bin/codex"))
                     .await?;
             }
-            fs::rename(&release, &payload)?;
+            if !self.source.existing_package() {
+                fs::rename(&release, &payload)?;
+            }
             anyhow::Ok(())
         }
         .await;

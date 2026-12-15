@@ -45,8 +45,11 @@ const MAX_RETAINED_SHUTDOWN_FAILURES: usize = 64;
 
 #[derive(Debug)]
 pub(crate) struct AgentTreeShutdownState {
-    // [ag] Serialize new starts with a root-only update.
-    admission: Mutex<()>,
+    // [ag] Serialize new starts with the final tree membership check.
+    // Track the V1 watchers still waiting for a terminal status. They stop on
+    // suspension. A watcher already delivering a result must finish first.
+    admission: Mutex<HashMap<ThreadId, usize>>,
+    waiting_agents: tokio::sync::watch::Sender<usize>,
     incomplete_history: AtomicBool,
     members: TaskTracker,
     report: Mutex<AgentTreeShutdownReport>,
@@ -68,6 +71,7 @@ impl Default for AgentTreeShutdownState {
     fn default() -> Self {
         Self {
             admission: Mutex::default(),
+            waiting_agents: tokio::sync::watch::channel(0).0,
             incomplete_history: AtomicBool::new(false),
             members: TaskTracker::new(),
             disposition: OnceLock::new(),
@@ -357,11 +361,59 @@ impl AgentControlInit {
 }
 
 impl LocalAgentRuntime {
+    // [ag] A sibling waiting for a message must not freeze the agent that can reply.
+    pub(crate) fn begin_agent_wait(&self) -> impl Drop + use<> {
+        struct Waiting(tokio::sync::watch::Sender<usize>);
+
+        impl Drop for Waiting {
+            fn drop(&mut self) {
+                self.0.send_modify(|count| *count -= 1);
+            }
+        }
+
+        self.shutdown_state
+            .waiting_agents
+            .send_modify(|count| *count += 1);
+        Waiting(self.shutdown_state.waiting_agents.clone())
+    }
+
+    pub(crate) fn watch_agent_waits(&self) -> tokio::sync::watch::Receiver<usize> {
+        self.shutdown_state.waiting_agents.subscribe()
+    }
+
     // [ag] A successful flush cannot recover a write that the writer rejected.
     pub(crate) fn mark_incomplete_history(&self) {
         self.shutdown_state
             .incomplete_history
             .store(true, Ordering::Release);
+    }
+
+    pub(super) fn waiting_for_completion(&self, id: ThreadId) -> impl Drop + use<> {
+        struct Waiting(Arc<AgentTreeShutdownState>, ThreadId);
+
+        impl Drop for Waiting {
+            fn drop(&mut self) {
+                let mut waiting = self
+                    .0
+                    .admission
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if let Some(count) = waiting.get_mut(&self.1) {
+                    *count -= 1;
+                    if *count == 0 {
+                        waiting.remove(&self.1);
+                    }
+                }
+            }
+        }
+        *self
+            .shutdown_state
+            .admission
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(id)
+            .or_default() += 1;
+        Waiting(Arc::clone(&self.shutdown_state), id)
     }
 
     // [ag] An unfinished turn cannot transfer unread results.
@@ -377,15 +429,32 @@ impl LocalAgentRuntime {
         save_results: bool,
         queued_results: impl FnOnce() -> Option<usize>,
     ) -> Result<(), IdleUpdateBlocker> {
+        self.close_tree_for_update(/*members*/ 1, &[], save_results, queued_results)
+    }
+
+    // [ag] A live transfer accounts for each loaded session, including idle children.
+    // Extra memberships indicate startup, publication or teardown still in progress.
+    pub(crate) fn close_tree_for_update(
+        &self,
+        members: usize,
+        waiting_children: &[ThreadId],
+        save_results: bool,
+        queued_results: impl FnOnce() -> Option<usize>,
+    ) -> Result<(), IdleUpdateBlocker> {
         let state = &self.shutdown_state;
-        let _admission = state
+        let watchers = state
             .admission
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if state.disposition.get().is_some() || state.members.is_closed() {
             return Err(IdleUpdateBlocker::ShuttingDown);
         }
-        if state.members.len() != 1 {
+        let passive = watchers
+            .iter()
+            .filter(|(id, _)| waiting_children.contains(id))
+            .map(|(_, count)| *count)
+            .sum::<usize>();
+        if state.members.len() != members + passive {
             return Err(IdleUpdateBlocker::ActiveChild);
         }
         if state.incomplete_history.load(Ordering::Acquire) {

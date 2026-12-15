@@ -84,12 +84,15 @@ impl Handler {
             .await;
 
         let wait_started = Instant::now();
+        // [ag] Other agents in this tree must stay runnable until this wait ends.
+        let waiting = session.services.local_agent_runtime.begin_agent_wait();
         let outcome = tokio::time::timeout(
             Duration::from_millis(timeout_ms as u64),
             wait_for_activity(activity_rx, pending_activity),
         )
         .await
         .unwrap_or(WaitOutcome::TimedOut);
+        drop(waiting);
         // A completed wait may wake for a message, user input, or its timeout.
         // Dropped waits do not have an observed outcome and are not included.
         turn.session_telemetry.record_duration(

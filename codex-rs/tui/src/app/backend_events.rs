@@ -45,7 +45,7 @@ impl App {
             ServerNotification::ThreadClosed(closed) => ThreadId::from_string(&closed.thread_id)
                 .ok()
                 .and_then(|id| self.app_event_tx.thread_server(owner.thread(id)))
-                .is_some_and(|status| status.updating),
+                .is_some_and(|status| status.retiring || status.updating),
             _ => false,
         }
     }

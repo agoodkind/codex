@@ -43,7 +43,7 @@ use crate::settings::UpdaterSettings;
 
 // [ag] Compile the fork installer on macOS and Linux.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-mod fork;
+pub(crate) mod fork;
 #[path = "manual_update.rs"]
 mod manual_update;
 #[path = "migration.rs"]
@@ -382,19 +382,21 @@ async fn update_once(
         {
             return Ok((UpdateLoopControl::Stop, None));
         }
+        let _update = fork::claim_update(&package_root)?;
         let staged = tokio::select! {
             result = fork::download(&package_root, version) => result?,
             _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
         };
         if let Some((stage, name)) = staged {
-            if trigger == UpdateTrigger::Scheduled {
-                return fork::scheduled(
+            if let Some(source) = fork::download_source(trigger, &previous_release, &name) {
+                return fork::apply_download(
                     daemon,
                     &package_root,
                     &previous,
                     stage.path(),
                     &name,
                     terminate,
+                    source,
                 )
                 .await;
             }

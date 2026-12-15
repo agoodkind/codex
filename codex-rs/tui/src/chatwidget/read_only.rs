@@ -81,10 +81,17 @@ impl ChatWidget {
 
     // [ag] The update only changes the controls. Keep approvals and live output active.
     pub(crate) fn locked_thread(&self) -> Option<ReadOnlyThread> {
-        self.read_only_thread.or_else(|| {
-            self.update_blocks_composer()
-                .then_some(ReadOnlyThread::Updating)
-        })
+        match self.read_only_thread {
+            Some(ReadOnlyThread::ExternalWriter)
+                if self.thread_server().is_some_and(|server| server.updating) =>
+            {
+                Some(ReadOnlyThread::Updating)
+            }
+            Some(reason) => Some(reason),
+            None => self
+                .update_blocks_composer()
+                .then_some(ReadOnlyThread::Updating),
+        }
     }
 
     pub(super) fn blocked_thread_view(&self) -> Option<BlockedThreadView<'_>> {

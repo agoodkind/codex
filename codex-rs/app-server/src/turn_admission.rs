@@ -99,21 +99,26 @@ impl TurnAdmission {
         }
     }
 
-    pub(crate) fn reserve_chat(&self, id: ThreadId) -> bool {
+    pub(crate) fn reserve_chats(&self, ids: &[ThreadId]) -> bool {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.closed
             || state.pause != Some(Pause::Rolling)
-            || state
-                .local
-                .get(&id)
-                .is_none_or(|requests| requests.active != 0)
+            || ids.is_empty()
+            || ids.iter().any(|id| {
+                state
+                    .local
+                    .get(id)
+                    .is_none_or(|requests| requests.active != 0)
+            })
         {
             return false;
         }
-        state.local.remove(&id);
+        for id in ids {
+            state.local.remove(id);
+        }
         true
     }
 

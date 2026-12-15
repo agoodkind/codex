@@ -172,7 +172,7 @@ impl ChatWidget {
 
     fn quick_dials_available(&mut self) -> bool {
         if self.blocks_direct_input
-            || self.active_side_conversation
+            || self.side_conversation_active()
             || !self.bottom_pane.composer_input_enabled()
         {
             self.add_error_message("Presets are unavailable in this conversation.".into());

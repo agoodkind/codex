@@ -1109,6 +1109,9 @@ impl MessageProcessor {
                 };
                 (Some(permit), false)
             }
+            ClientRequest::ThreadUnsubscribe { params, .. } if self.turn_admission.rolling() => {
+                (Some(self.admit_chat(&params.thread_id, ChatRequest::Continue)?), false)
+            }
             ClientRequest::ThreadQueueAdd { params, .. } if self.turn_admission.rolling() => {
                 (Some(self.admit_chat(&params.thread_id, ChatRequest::Continue)?), false)
             }

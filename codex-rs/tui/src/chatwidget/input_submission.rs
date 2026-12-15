@@ -186,6 +186,11 @@ impl ChatWidget {
                     };
                     Some(HandoffInput::Steer(turn_id.to_owned()))
                 }
+                UserMessageSource::Prompt | UserMessageSource::StartupPrompt
+                    if self.queues_locally() =>
+                {
+                    None
+                }
                 UserMessageSource::Prompt | UserMessageSource::StartupPrompt => {
                     Some(HandoffInput::Queue)
                 }

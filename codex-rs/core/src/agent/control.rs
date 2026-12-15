@@ -512,6 +512,7 @@ impl LocalAgentControl {
         };
         let teardown = membership.into_teardown_guard("completion_watcher", Some(child_thread_id));
         let control = self.clone();
+        let waiting = self.runtime.waiting_for_completion(child_thread_id);
         let watcher = async move {
             let status = match control.subscribe_status(child_thread_id).await {
                 Ok(mut updates) => {
@@ -535,6 +536,7 @@ impl LocalAgentControl {
                 }
                 Err(_) => control.get_status(child_thread_id).await,
             };
+            drop(waiting);
             // Tree shutdown is a lifecycle handoff, not a child result for the parent.
             if !is_final(&status)
                 || (matches!(&status, AgentStatus::Shutdown)

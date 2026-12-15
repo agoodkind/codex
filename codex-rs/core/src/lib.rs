@@ -71,6 +71,7 @@ pub use codex_thread::ThreadConfigSnapshot;
 pub use codex_thread::ThreadEnvironmentView;
 pub use codex_thread::ThreadViewSettings;
 pub use codex_thread::TurnAdmissionState;
+pub use codex_thread::UpdateBarrier;
 pub use guardian::GuardianInferenceContext;
 pub use guardian::ScoreAuthorization as GuardianScoreAuthorization;
 pub use guardian::guardian_policy_model;
@@ -168,6 +169,7 @@ pub(crate) use skills::skills_load_input_from_config;
 mod stream_events_utils;
 pub mod test_support;
 mod unified_exec;
+pub use unified_exec::CompletedCommand;
 pub mod windows_sandbox;
 #[cfg(windows)]
 mod windows_system_config;

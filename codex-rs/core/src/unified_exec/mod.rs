@@ -46,6 +46,8 @@ use codex_core_plugins::PluginMetricsSidecar;
 
 mod async_watcher;
 mod command_sessions;
+mod completed;
+pub use completed::CompletedCommand;
 mod errors;
 mod oneshot;
 pub(crate) mod output;
@@ -114,11 +116,28 @@ pub(crate) struct ExecCommandRequest {
     pub network: Option<NetworkProxy>,
 }
 
+// [ag] A restored result can satisfy a final poll without launching a command.
+#[derive(Clone, Debug)]
+enum TerminalProcess {
+    Live(Arc<UnifiedExecProcess>),
+    Completed(Arc<CompletedCommand>),
+}
+
+#[cfg(test)]
+impl TerminalProcess {
+    fn live(&self) -> &Arc<UnifiedExecProcess> {
+        let Self::Live(process) = self else {
+            panic!("expected a live terminal")
+        };
+        process
+    }
+}
+
 /// The process and environment behind a terminal session ID at the time of lookup.
 #[derive(Clone, Debug)]
 pub(crate) struct TerminalSession {
     pub(crate) process_id: i32,
-    process: Arc<UnifiedExecProcess>,
+    process: TerminalProcess,
     call_id: String,
     pub(crate) environment_id: String,
 }
@@ -147,11 +166,16 @@ impl std::fmt::Debug for WriteStdinInteractionEvent<'_> {
 #[derive(Default)]
 pub(crate) struct ProcessStore {
     processes: HashMap<i32, ProcessEntry>,
+    completed: HashMap<i32, Arc<CompletedCommand>>,
+    captured: bool,
+    transferred: bool,
     reserved_process_ids: HashSet<i32>,
 }
 
 impl ProcessStore {
     fn remove(&mut self, process_id: i32) -> Option<ProcessEntry> {
+        self.captured = false;
+        self.completed.remove(&process_id);
         if !process_manager::should_use_deterministic_process_ids() {
             self.reserved_process_ids.remove(&process_id);
         }

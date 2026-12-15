@@ -28,6 +28,7 @@ mod managed_install;
 pub const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 mod prepare_install;
 mod release_pruning;
+pub use prepare_install::DaemonInstallAction;
 pub use prepare_install::InstallRequest;
 pub use prepare_install::update_from_cli;
 mod remote_control_client;

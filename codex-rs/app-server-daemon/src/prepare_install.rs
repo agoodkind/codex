@@ -18,13 +18,22 @@ use crate::install_lock::acquire_install_lock;
 use crate::managed_install;
 use crate::settings::DaemonSettings;
 
+/// [ag] The confirmation and the installer must agree on how to handle the daemon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DaemonInstallAction {
+    Stopped,
+    VerifyCurrent,
+    Handoff,
+    Restart,
+}
+
 /// The complete CLI package offered for a daemon installation.
 pub struct InstallRequest {
     pub source: PathBuf,
     pub version: String,
     pub destination: PathBuf,
     pub installed_version: Option<String>,
-    pub restart_required: bool,
+    pub action: DaemonInstallAction,
     // [ag] Tell the caller whether the package supports automatic updates.
     pub automatic_updates: bool,
 }
@@ -46,7 +55,7 @@ pub(super) async fn prepare(daemon: &Daemon, settings: &DaemonSettings) -> Resul
 }
 
 // [ag] Preserve automatic updates for stable Apple Silicon releases.
-/// Select this CLI's complete package and restart only a running daemon.
+/// Select this CLI's complete package and update an existing daemon.
 /// Returns None when the user cancels without changing the installation.
 pub async fn update_from_cli(
     confirm: impl FnOnce(&InstallRequest) -> Result<bool>,
@@ -58,13 +67,17 @@ pub async fn update_from_cli(
     crate::update_policy::ensure_allowed(&daemon).await?;
     let settings = daemon.load_settings().await?;
     let source = InstallContext::current().package_layout.as_ref();
+    let mut action = DaemonInstallAction::Stopped;
     if !Box::pin(prepare_from_package(
         &daemon,
         &settings,
         InstallMode::Replace,
         source.map(|layout| layout.package_dir.as_path()),
         &std::env::current_exe()?,
-        confirm,
+        |request| {
+            action = request.action;
+            confirm(request)
+        },
     ))
     .await?
     {
@@ -73,13 +86,19 @@ pub async fn update_from_cli(
     let managed_codex_path = daemon.current_managed_codex_bin()?;
     // [ag] Report the selected update channel after installation.
     let installed = managed_install::managed_codex_version(&managed_codex_path).await?;
-    let message = if daemon.is_stable_standalone_release()? {
+    let message = if action == DaemonInstallAction::VerifyCurrent {
+        "The running daemon already uses this CLI package."
+    } else if daemon.is_stable_standalone_release()? {
         "The managed daemon uses fork releases."
     } else {
         "The CLI package is selected and pinned. Run `codex app-server daemon update` to return to production updates."
     };
     Ok(Some(crate::UpdateOutput {
-        status: crate::UpdateStatus::Updated,
+        status: if action == DaemonInstallAction::VerifyCurrent {
+            crate::UpdateStatus::NoUpdate
+        } else {
+            crate::UpdateStatus::Updated
+        },
         installed_version: Some(installed),
         running_version: crate::client::probe(&daemon.socket_path)
             .await
@@ -197,6 +216,30 @@ async fn prepare_from_package(
     validate_package(source, source_entrypoint)?;
     // A local build may replace the executable while confirmation is pending.
     let running_identity = managed_install::executable_identity(running_exe).await?;
+    let release_name = format!("{version}-{target}");
+    // [ag] Recheck the same action under the installation locks. Never replace
+    // a confirmed live handoff with a disruptive restart.
+    let install_action = |name: &str| -> Result<DaemonInstallAction> {
+        if backend.is_none() {
+            return Ok(DaemonInstallAction::Stopped);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if mode == InstallMode::Replace
+            && crate::APPLE_SILICON
+            && automatic
+            && previous_root == root
+            && let Some(previous) = previous_release.as_deref()
+            && crate::update_loop::fork::supports_pair(previous, name)
+            && daemon.is_stable_standalone_release()?
+        {
+            if previous.file_name().and_then(|part| part.to_str()) == Some(name) {
+                return Ok(DaemonInstallAction::VerifyCurrent);
+            }
+            return Ok(DaemonInstallAction::Handoff);
+        }
+        Ok(DaemonInstallAction::Restart)
+    };
+    let action = install_action(&release_name)?;
     if mode == InstallMode::Replace {
         if !confirm(&InstallRequest {
             source: source.to_path_buf(),
@@ -209,7 +252,7 @@ async fn prepare_from_package(
             .await
             .ok()
             .and_then(Result::ok),
-            restart_required: backend.is_some(),
+            action,
             // [ag] Include the update policy in the installation prompt.
             automatic_updates: automatic,
         })? {
@@ -221,6 +264,11 @@ async fn prepare_from_package(
             root.display()
         ));
     }
+    // [ag] Serialize explicit selection with the updater while allowing ordinary lifecycle commands.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let _update = (mode == InstallMode::Replace && crate::APPLE_SILICON)
+        .then(|| crate::update_loop::fork::claim_update(&root))
+        .transpose()?;
     // Confirmation must not block lifecycle commands. Recheck the approved
     // selection and running state once this operation owns both locks.
     let _operation_lock = if mode == InstallMode::Replace {
@@ -324,7 +372,7 @@ async fn prepare_from_package(
     );
     // [ag] Use the release version for packages that update automatically.
     let mut name = if automatic {
-        format!("{version}-{target}")
+        release_name
     } else {
         format!("local-{digest}-{target}")
     };
@@ -384,7 +432,8 @@ async fn prepare_from_package(
     }
     #[cfg(windows)]
     windows::validate_selection(&root)?;
-    if release.try_exists()? {
+    let existing = release.try_exists()?;
+    if existing {
         anyhow::ensure!(
             !release.symlink_metadata()?.file_type().is_symlink()
                 && package_tree(&release, /*destination*/ None, &mut BTreeMap::new())? == digest,
@@ -395,6 +444,49 @@ async fn prepare_from_package(
         if !stage.path().join("codex").exists() {
             std::os::unix::fs::symlink("bin/codex", stage.path().join("codex"))?;
         }
+    }
+    anyhow::ensure!(
+        install_action(&name)? == action,
+        "Daemon update mode changed during confirmation. Retry the command."
+    );
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if matches!(
+        action,
+        DaemonInstallAction::Handoff | DaemonInstallAction::VerifyCurrent
+    ) {
+        let previous = previous_release
+            .as_deref()
+            .context("Missing selected daemon release")?;
+        if action == DaemonInstallAction::VerifyCurrent {
+            let backend = backend
+                .as_ref()
+                .context("The daemon stopped during confirmation")?;
+            anyhow::ensure!(
+                existing && previous == release.canonicalize()?,
+                "The selected daemon package changed"
+            );
+            let expected = managed_install::executable_identity(&release.join(entrypoint)).await?;
+            anyhow::ensure!(
+                backend.running_executable_identity().await?.as_ref() == Some(&expected),
+                "The running daemon differs from the selected release"
+            );
+            return Ok(true);
+        }
+        drop(_install_lock);
+        drop(_operation_lock);
+        Box::pin(crate::update_loop::fork::handoff_cli(
+            daemon,
+            &root,
+            previous,
+            &name,
+            (!existing).then_some(stage.path()),
+            running_identity,
+            settings,
+        ))
+        .await?;
+        return Ok(true);
+    }
+    if !existing {
         #[cfg(windows)]
         windows::publish_release(stage.path(), &release).await?;
         #[cfg(not(windows))]

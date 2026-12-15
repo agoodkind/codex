@@ -1024,6 +1024,7 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
                 assert!(
                     original
                         .process
+                        .live()
                         .interaction_lock()
                         .try_lock_owned()
                         .is_err()
@@ -1063,7 +1064,14 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
                 matches!(result, Err(UnifiedExecError::UnknownProcessId { process_id: id }) if id == process_id)
             ),
         }
-        assert!(original.process.interaction_lock().try_lock_owned().is_ok());
+        assert!(
+            original
+                .process
+                .live()
+                .interaction_lock()
+                .try_lock_owned()
+                .is_ok()
+        );
     }
     // Reusing the numeric ID must also reject a subsequent write to the original terminal.
     let context = UnifiedExecContext::new(
@@ -1088,7 +1096,7 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
     assert!(
         matches!(stale, Err(UnifiedExecError::UnknownProcessId { process_id: id }) if id == process_id)
     );
-    original.process.terminate();
+    original.process.live().terminate();
     assert!(session.terminate_background_terminal(process_id).await);
     Ok(())
 }
@@ -1124,7 +1132,12 @@ async fn stdin_approval_observes_strict_review_enabled_while_queued() -> anyhow:
         tokio_util::sync::CancellationToken::new(),
         "write".to_string(),
     );
-    let interaction = terminal.process.interaction_lock().lock_owned().await;
+    let interaction = terminal
+        .process
+        .live()
+        .interaction_lock()
+        .lock_owned()
+        .await;
     let mut queued = Box::pin(manager.write_stdin(
         &context,
         WriteStdinRequest {

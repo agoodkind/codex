@@ -7,14 +7,12 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - GitHub Actions queues fork tests and Apple Silicon releases when another run is active. Each successful release build publishes its own revision. Tests cover consecutive pushes, failed builds, and older reruns.
 - Codex reports `codex resume <thread-id>` by name to terminals that support OSC 7577, including under `danger-full-access`. Rex can match its built-in rule and run the CLI that the restart shell finds on `PATH`. Tests cover the command, independent panes, conversation switches, executable location checks, and an unknown terminal brand.
 - The new `tools.experimental_request_user_input.blocking_only` setting makes Codex wait for an answer in the standard picker. Tests cover tool selection, question instructions, timeouts, and answers in Plan and Default modes.
-- During a rolling update, an idle chat accepts messages while the old server waits to transfer it. Codex saves unread subagent results and preserves steering drafts with attachments. Tests cover late results, failed writes, and messages that arrive during transfer.
+- Compatible managed servers migrate running chats and nested subagents during scheduled and manual updates. Unfinished turns retain their IDs, environment, pending tool results and unread command output.
 - On macOS, the fork can use the ChatGPT Chrome extension from a custom CLI or daemon session. It requires OpenAI’s standalone Codex installation. Tests cover registration selection, chat isolation, approval requests, and disconnects.
 - Cargo can reuse the terminal interface library when only the fork revision changes.
 - The CLI releases its update lock when the check finishes, even if a child process still has the file open.
-- During an update, `codex resume` shows the saved conversation with the usual read-only controls. Codex restores a rejected prompt as a draft and retries the connection automatically.
-- Scheduled updates restart idle servers immediately. When a turn is running, the new server accepts other chats while the old server waits for a safe point to hand off the turn.
-- During an update, only the chat changing servers shows **Update in progress, please wait.** The `/status` command shows which server runs that chat.
-- Fork tests cover server startup, conversation routing, approval replies, turn recovery, shell exports, steering, and queued follow-ups.
+- Temporary chats transfer in memory without saving a transcript. The terminal accepts edits during migration. It restores unsent drafts and attachments and retries a temporary writer conflict during a confirmed update.
+- Tests cover overlapping approvals, agent recovery, concurrent installers, cancellation, steering and queued messages.
 - The `$` picker lists prompts and skills from connected MCP servers. Codex loads the selected instructions on submission and restores the draft if loading fails.
 - Fork tests cover MCP discovery, picker selection, history recall, argument handling, and skill file verification.
 - On macOS, the CLI and background server can install updates even when the Mac has not yet cached Apple's notarization ticket.

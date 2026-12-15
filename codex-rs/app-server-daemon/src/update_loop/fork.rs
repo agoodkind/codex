@@ -2,6 +2,7 @@
 //! Install verified fork releases in the daemon's own package directory.
 
 use super::UpdateLoopControl;
+use super::UpdateTrigger;
 use super::selected_release;
 use crate::Daemon;
 use crate::RestartIfRunningOutcome;
@@ -15,6 +16,7 @@ use anyhow::Result;
 use anyhow::ensure;
 use codex_app_server_transport::daemon_recovery;
 use std::fs;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::path::PathBuf;
@@ -26,6 +28,130 @@ const TARGET: &str = "aarch64-apple-darwin";
 // [ag] Only busy servers need a second process during an update.
 #[path = "rolling.rs"]
 mod rolling;
+
+// [ag] Exclude competing updates across CLI and updater processes without
+// blocking ordinary daemon operations while a turn finishes.
+pub(crate) fn claim_update(root: &Path) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(root.join("fork-update.lock"))?;
+    file.try_lock()
+        .context("Cannot reserve the daemon update. Retry after the current update finishes.")?;
+    Ok(file)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+    Scheduled,
+    Manual,
+    Cli { existing: bool },
+}
+
+impl Source {
+    fn enabled(self, auto_update_enabled: bool) -> bool {
+        self != Self::Scheduled || auto_update_enabled
+    }
+
+    fn existing_package(self) -> bool {
+        matches!(self, Self::Cli { existing: true })
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Scheduled => "scheduled",
+            Self::Manual => "manual",
+            Self::Cli { .. } => "from-cli",
+        }
+    }
+}
+
+// [ag] Version 0.177.4+ag.13 introduced the managed handoff protocol.
+fn supports_handoff(release: &str) -> bool {
+    release
+        .strip_suffix("-aarch64-apple-darwin")
+        .and_then(release_version)
+        .is_some_and(|(upstream, revision)| {
+            revision != 0 && (upstream, revision) >= (semver::Version::new(0, 177, 4), 13)
+        })
+}
+
+pub(super) fn download_source(
+    trigger: UpdateTrigger<'_>,
+    current: &str,
+    target: &str,
+) -> Option<Source> {
+    match trigger {
+        UpdateTrigger::Scheduled => Some(Source::Scheduled),
+        UpdateTrigger::Manual if supports_pair(Path::new(current), target) => Some(Source::Manual),
+        UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => None,
+    }
+}
+
+pub(crate) fn supports_pair(previous: &Path, name: &str) -> bool {
+    previous
+        .file_name()
+        .and_then(|release| release.to_str())
+        .is_some_and(supports_handoff)
+        && supports_handoff(name)
+}
+
+// [ag] A foreground package replacement must not stop a busy daemon or its
+// updater before the verified replacement has adopted the existing chats.
+pub(crate) async fn handoff_cli(
+    daemon: &Daemon,
+    root: &Path,
+    previous: &Path,
+    name: &str,
+    staged_package: Option<&Path>,
+    target: crate::managed_install::ExecutableIdentity,
+    settings: &crate::settings::DaemonSettings,
+) -> Result<()> {
+    let stage = tempfile::tempdir_in(root)?;
+    if let Some(package) = staged_package {
+        fs::rename(package, stage.path().join("payload"))?;
+    }
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let (control, _) = rolling::Handoff {
+        daemon,
+        root,
+        previous,
+        stage: stage.path(),
+        name,
+        identity: executable_identity(&previous.join("bin/codex")).await?,
+        target,
+        settings: settings.clone(),
+        source: Source::Cli {
+            existing: staged_package.is_none(),
+        },
+    }
+    .run(&mut terminate)
+    .await?;
+    if matches!(control, UpdateLoopControl::Stop) {
+        return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+    }
+
+    // The updater cannot replace itself after an installation that the CLI owns.
+    let _operation = daemon.acquire_operation_lock().await?;
+    let _install = crate::install_lock::acquire_install_lock(root).await?;
+    check_selection(
+        daemon,
+        root,
+        &root.join("releases").join(name).canonicalize()?,
+    )?;
+    let current = daemon.current_installation()?;
+    let settings = current.load_settings().await?;
+    if settings.auto_update_enabled && crate::update_policy::allowed(&current).await? {
+        crate::backend::pid_update_loop_backend(current.backend_paths(&settings))
+            .stop()
+            .await?;
+        current.ensure_managed_updater(&settings).await?;
+    }
+    Ok(())
+}
 
 fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>> {
     let current = release_version(installed).context("Invalid installed daemon version")?;
@@ -129,17 +255,18 @@ fn select(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> 
 
 // [ag] Reserve an idle server for immediate restart. A busy server stays
 // available while the updater starts and verifies the next release.
-pub(super) async fn scheduled(
+pub(super) async fn apply_download(
     daemon: &Daemon,
     root: &Path,
     previous: &Path,
     stage: &Path,
     name: &str,
     terminate: &mut Signal,
+    source: Source,
 ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
     check_selection(daemon, root, previous)?;
     let settings = daemon.load_settings().await?;
-    if !settings.auto_update_enabled {
+    if !source.enabled(settings.auto_update_enabled) {
         return Ok((UpdateLoopControl::Stop, None));
     }
     crate::update_policy::ensure_allowed(daemon).await?;
@@ -174,6 +301,7 @@ pub(super) async fn scheduled(
                 identity,
                 target,
                 settings,
+                source,
             }
             .run(terminate)
             .await;
@@ -191,7 +319,7 @@ pub(super) async fn scheduled(
         check_selection(daemon, root, previous)?;
         let settings = daemon.load_settings().await?;
         ensure!(
-            settings.auto_update_enabled,
+            source.enabled(settings.auto_update_enabled),
             "Automatic daemon updates are disabled"
         );
         crate::update_policy::ensure_allowed(daemon).await?;
@@ -252,7 +380,7 @@ pub(super) async fn scheduled(
         publish(root, previous, stage, name)?;
         RestartIfRunningOutcome::NotRunning
     };
-    selected(daemon, root, name, &settings).await;
+    selected(daemon, root, name, &settings, source).await;
     Ok((UpdateLoopControl::Continue, Some(outcome)))
 }
 
@@ -261,11 +389,12 @@ async fn selected(
     root: &Path,
     name: &str,
     settings: &crate::settings::DaemonSettings,
+    source: Source,
 ) {
     crate::diagnostics::event(
         "package_selected",
         serde_json::json!({
-            "release": name, "trigger": "scheduled",
+            "release": name, "trigger": source.label(),
         }),
     );
     if let Err(error) = crate::release_pruning::prune(daemon, root, settings).await {
@@ -331,6 +460,44 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ag_manual_updates_use_handoff_without_enabling_scheduled_updates() {
+        let previous = "0.177.4+ag.13-aarch64-apple-darwin";
+        let target = "0.177.4+ag.14-aarch64-apple-darwin";
+        let source = download_source(UpdateTrigger::Manual, previous, target).unwrap();
+        assert_eq!(source, Source::Manual);
+        assert!(source.enabled(false));
+        assert!(!Source::Scheduled.enabled(false));
+        assert!(supports_pair(Path::new(previous), target));
+        for unsupported in [
+            "0.177.4+ag.12-aarch64-apple-darwin",
+            "0.177.4-aarch64-apple-darwin",
+            "0.178.0-aarch64-apple-darwin",
+            "0.177.4+ag.14-x86_64-apple-darwin",
+            "local-build-aarch64-apple-darwin",
+        ] {
+            assert_eq!(
+                download_source(UpdateTrigger::Manual, unsupported, target),
+                None
+            );
+            assert!(!supports_pair(Path::new(previous), unsupported));
+        }
+        assert_eq!(
+            download_source(UpdateTrigger::RestoreProduction(previous), previous, target),
+            None
+        );
+    }
+
+    #[test]
+    fn ag_daemon_updates_exclude_a_second_installer_until_release() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let owner = claim_update(home.path())?;
+        assert!(claim_update(home.path()).is_err());
+        drop(owner);
+        drop(claim_update(home.path())?);
+        Ok(())
+    }
 
     #[test]
     fn ag_reverts_daemon_selection_if_marker_publication_fails() -> Result<()> {

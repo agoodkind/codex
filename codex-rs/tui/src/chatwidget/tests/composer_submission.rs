@@ -4183,3 +4183,32 @@ async fn provider_error_recovers_the_rejected_initial_prompt() {
     assert!(!chat.input_queue.user_turn_pending_start);
     assert!(operations.try_recv().is_err());
 }
+
+// [ag] Tab must not submit temporary chat content to the persistent queue.
+#[tokio::test]
+async fn ag_live_temporary_follow_up_waits_in_the_terminal() {
+    use codex_app_server_protocol::ThreadServerChangedNotification;
+
+    let (mut chat, sender, _events, mut ops) = make_chatwidget_manual_with_sender().await;
+    let owner = BackendId::new();
+    let id = ThreadId::new();
+    chat.set_side_storage(Some(crate::app_server_session::SideChatStorage::Temporary));
+    chat.app_event_tx = sender.for_widget(Some(owner));
+    chat.thread_id = Some(id);
+    handle_turn_started(&mut chat, "existing");
+    sender.set_thread_server(
+        owner.thread(id),
+        ThreadServerChangedNotification {
+            thread_id: id.to_string(),
+            version: "1.0.0+ag.8".into(),
+            retiring: true,
+            updating: false,
+        },
+    );
+    chat.apply_external_edit("do this next".into());
+    chat.handle_key_event(KeyEvent::from(KeyCode::Tab));
+    assert_eq!(chat.queued_user_message_texts(), ["do this next"]);
+    assert!(ops.try_recv().is_err());
+    handle_turn_completed(&mut chat, "existing", None);
+    assert!(chat.queued_user_message_texts().is_empty());
+}
