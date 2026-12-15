@@ -343,8 +343,14 @@ impl Receipts {
             return Err(resume);
         }
         self.next += 1;
-        let id = RequestId::String(format!("{}{}", self.prefix, self.next));
-        let original = std::mem::replace(&mut request.id, id);
+        // [ag] The receiver recognizes internal attachments by their resume UUID.
+        // They already have unique IDs and must bypass queue dispatch.
+        let original = if resume.is_some() {
+            request.id.clone()
+        } else {
+            let id = RequestId::String(format!("{}{}", self.prefix, self.next));
+            std::mem::replace(&mut request.id, id)
+        };
         self.pending.insert(
             self.next,
             Receipt {
@@ -365,6 +371,11 @@ impl Receipts {
     }
 
     fn key(&self, id: &RequestId) -> Option<u64> {
+        if crate::outgoing_message::is_bridge_resume(id) {
+            return self.pending.iter().find_map(|(&key, receipt)| {
+                (receipt.resume.is_some() && &receipt.original == id).then_some(key)
+            });
+        }
         let RequestId::String(id) = id else {
             return None;
         };
@@ -456,9 +467,9 @@ async fn relay(
             }
             result = read(&mut socket) => {
                 let mut message = serde_json::from_str(&result?)?;
-                let key = match &message {
-                    JSONRPCMessage::Response(reply) => receipts.key(&reply.id),
-                    JSONRPCMessage::Error(reply) => receipts.key(&reply.id),
+                let reply_id = match &message {
+                    JSONRPCMessage::Response(reply) => Some(&reply.id),
+                    JSONRPCMessage::Error(reply) => Some(&reply.id),
                     JSONRPCMessage::Notification(event) if event.method == "thread/closed" => {
                         if let Some(id) = event.params.as_ref()
                             .and_then(|params| params.get("threadId"))
@@ -470,6 +481,10 @@ async fn relay(
                     }
                     _ => None,
                 };
+                let key = reply_id.and_then(|id| receipts.key(id));
+                if key.is_none() && reply_id.is_some_and(crate::outgoing_message::is_bridge_resume) {
+                    continue;
+                }
                 if let Some(key) = key {
                     let Some(receipt) = receipts.remove(key) else {
                         // This request expired. The client has already received its outcome.
@@ -745,6 +760,7 @@ mod tests {
             assert_eq!(initialized.method, "initialized");
             let resume: JSONRPCRequest = serde_json::from_str(&read(&mut socket).await?)?;
             assert_eq!(resume.method, "thread/resume");
+            assert!(crate::outgoing_message::is_bridge_resume(&resume.id));
             assert_eq!(
                 resume.params,
                 Some(json!({"threadId": thread.to_string(), "excludeTurns": true}))
