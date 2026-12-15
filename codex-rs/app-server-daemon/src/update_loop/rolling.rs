@@ -1,4 +1,11 @@
-//! [ag] Start a second managed server while the first finishes its active turns.
+//! [ag] Coordinate a live daemon update without retiring the only writer.
+
+#[path = "handoff_journal.rs"]
+mod journal;
+
+use journal::Journal;
+pub(crate) use journal::diagnostics;
+pub(crate) use journal::pending;
 
 use super::Source;
 use super::TARGET;
@@ -22,12 +29,38 @@ use std::time::Duration;
 use tokio::signal::unix::Signal;
 use tokio::time::timeout;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 enum Phase {
     Starting,
     Routing,
     Restarting,
     Promoted,
+    Reverting,
+    Reverted,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Recovery {
+    RetryForward,
+    ResumePromotion,
+    Rollback,
+}
+
+impl Phase {
+    fn recovery(self, live: bool, canceled: bool, attempts: u64) -> Recovery {
+        if !live || matches!(self, Self::Starting | Self::Reverting | Self::Reverted) {
+            return Recovery::Rollback;
+        }
+        if !canceled && attempts < 2 {
+            return Recovery::RetryForward;
+        }
+        match self {
+            // A lost promotion reply does not authorize draining the new public server.
+            Self::Promoted | Self::Restarting => Recovery::ResumePromotion,
+            _ => Recovery::Rollback,
+        }
+    }
 }
 
 pub(super) struct Handoff<'a> {
@@ -72,35 +105,35 @@ impl Handoff<'_> {
         Ok((operation, install))
     }
 
+    fn successor(&self) -> Daemon {
+        Daemon {
+            socket_path: self.daemon.socket_path.with_file_name("successor.sock"),
+            pid_file: self.daemon.pid_file.with_file_name("daemon-successor.pid"),
+            managed_codex_bin: self.root.join("releases").join(self.name).join("bin/codex"),
+            ..self.daemon.clone()
+        }
+    }
+
     pub(super) async fn run(
         self,
         terminate: &mut Signal,
     ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
-        let version = self
-            .name
-            .strip_suffix(&format!("-{TARGET}"))
-            .context("Invalid successor release name")?;
         let release = self.root.join("releases").join(self.name);
         let payload = self.stage.join("payload");
-        let successor = Daemon {
-            socket_path: self.daemon.socket_path.with_file_name("successor.sock"),
-            pid_file: self.daemon.pid_file.with_file_name("daemon-successor.pid"),
-            managed_codex_bin: release.join("bin/codex"),
-            ..self.daemon.clone()
-        };
+        let successor = self.successor();
         let server = pid_backend(self.daemon.backend_paths(&self.settings));
         let worker = pid_backend(successor.backend_paths(&self.settings));
-        let pid = {
+        let mut journal = Journal::new(&self, server.active_pid().await?)?;
+        {
             let existing = self.source.existing_package();
             let candidate = if existing { &release } else { &payload };
             let _locks = self
                 .lock_and_verify(&server, &candidate.join("bin/codex"))
                 .await?;
             ensure!(
-                !worker.is_starting_or_running().await?,
-                "A successor daemon already exists"
+                !pending(self.daemon)? && !worker.is_starting_or_running().await?,
+                "Another handoff needs recovery before a new update can start"
             );
-            // [ag] The CLI already verified the complete package under the installation locks.
             if existing {
                 ensure!(
                     release.symlink_metadata()?.is_dir(),
@@ -111,124 +144,435 @@ impl Handoff<'_> {
                     !release.try_exists()?,
                     "The successor release already exists"
                 );
+            }
+            journal.persist(self.daemon)?;
+            if !existing {
                 fs::rename(&payload, &release)?;
             }
             match worker.start_successor(&successor.socket_path).await {
-                Ok(pid) => pid,
+                Ok(pid) => {
+                    journal.successor_pid = pid;
+                    journal.advance(self.daemon, Phase::Starting)?;
+                }
                 Err(error) => {
+                    journal.failure(self.daemon, "start_successor", &error)?;
                     if !existing {
                         fs::rename(&release, &payload)?;
                     }
+                    journal.finish(self.daemon, "launch_failed")?;
                     return Err(error).context("Cannot start the successor daemon");
                 }
             }
-        };
-
-        let mut phase = Phase::Starting;
-        let mut stopped = false;
-        let update = async {
-            successor.wait_until_ready().await?;
-            let expected = executable_identity(&successor.managed_codex_bin).await?;
-            ensure!(
-                expected.same_contents(&self.target)
-                    && worker.running_executable_identity().await?.as_ref() == Some(&expected),
-                "The successor did not start the verified release"
-            );
-            self.check_policy().await?;
-
-            // Do not block other clients on a lifecycle lock or impose a deadline on live turns.
-            phase = Phase::Routing;
-            let handoff = server.wait_for_handoff(&self.daemon.socket_path, version);
-            tokio::pin!(handoff);
-            let permit = loop {
-                tokio::select! {
-                    biased;
-                    _ = terminate.recv() => {
-                        stopped = true;
-                        anyhow::bail!("The updater stopped during the handoff");
-                    }
-                    _ = tokio::signal::ctrl_c(), if matches!(self.source, Source::Cli { .. }) => {
-                        stopped = true;
-                        anyhow::bail!("The CLI canceled the handoff");
-                    }
-                    result = &mut handoff => break result?,
-                    _ = tokio::time::sleep(Duration::from_secs(5)) => {
-                        self.check_policy().await?;
-                        ensure!(worker.running_executable_identity().await?.as_ref() == Some(&expected), "The successor exited during the handoff");
-                    }
-                }
-            };
-            // The predecessor allows ten seconds to confirm after releasing its last chat.
-            let _locks = timeout(Duration::from_secs(8), async {
-                let locks = self.lock_and_verify(&server, &successor.managed_codex_bin).await?;
-                ensure!(worker.running_executable_identity().await?.as_ref() == Some(&expected), "The successor changed before promotion");
-                crate::client::probe(&successor.socket_path).await?;
-                anyhow::Ok(locks)
-            }).await.context("The updater could not verify the handoff before the confirmation deadline")??;
-            phase = Phase::Restarting;
-            permit.confirm().await?;
-            UpdateRequest::promote(&successor.socket_path, pid).await?;
-            phase = Phase::Promoted;
-            crate::client::probe(&self.daemon.socket_path).await?;
-            ensure!(worker.running_executable_identity().await?.as_ref() == Some(&expected), "The successor exited after promotion");
-            fs::rename(&successor.pid_file, &self.daemon.pid_file)?;
-            if let Err(error) = super::select(self.root, self.previous, self.stage, self.name) {
-                fs::rename(&self.daemon.pid_file, &successor.pid_file)?;
-                return Err(error);
-            }
-            super::selected(self.daemon, self.root, self.name, &self.settings, self.source).await;
-            anyhow::Ok(())
-        }.await;
-
-        let Err(error) = update else {
-            return Ok((
-                UpdateLoopControl::Continue,
-                Some(RestartIfRunningOutcome::Restarted),
-            ));
-        };
-        let rollback = async {
-            if worker.is_starting_or_running().await? {
-                if phase == Phase::Starting {
-                    worker.stop_with_grace(2).await?;
-                } else {
-                    // Once routing starts, the successor might own turns even after a lost reply.
-                    // Ask it to finish them before restoring the previous selection.
-                    let socket = if phase == Phase::Promoted {
-                        &self.daemon.socket_path
-                    } else {
-                        &successor.socket_path
-                    };
-                    let permit = match worker.wait_for_update(socket).await {
-                        Err(error) if phase == Phase::Restarting => {
-                            tracing::warn!(%error, "The successor stopped listening on its private socket. Checking the public socket after promotion");
-                            worker.wait_for_update(&self.daemon.socket_path).await?
-                        }
-                        result => result?,
-                    };
-                    permit.confirm().await?;
-                }
-            }
-            let _operation = self.daemon.acquire_operation_lock().await?;
-            let _install = crate::install_lock::acquire_install_lock(self.root).await?;
-            check_selection(self.daemon, self.root, self.previous)?;
-            if matches!(phase, Phase::Restarting | Phase::Promoted)
-                && !server.is_starting_or_running().await? {
-                self.daemon
-                    .launch_replacement(&self.settings, &self.previous.join("bin/codex"))
-                    .await?;
-            }
-            if !self.source.existing_package() {
-                fs::rename(&release, &payload)?;
-            }
-            anyhow::Ok(())
         }
-        .await;
-        rollback.with_context(|| {
-            format!("Cannot restore the previous daemon after handoff failure: {error:#}")
-        })?;
+        self.drive(terminate, journal).await
+    }
+
+    // [ag] Re-read the published PID and executable before any destructive action.
+    async fn verify_worker(&self, worker: &PidBackend, journal: &Journal) -> Result<()> {
+        let expected = executable_identity(&self.successor().managed_codex_bin).await?;
+        ensure!(
+            expected.same_contents(&self.target)
+                && worker.running_executable_identity().await?.as_ref() == Some(&expected)
+                && (journal.successor_pid == 0
+                    || worker.active_pid().await? == journal.successor_pid),
+            "The successor changed during the handoff"
+        );
+        Ok(())
+    }
+
+    async fn drive(
+        &self,
+        terminate: &mut Signal,
+        mut journal: Journal,
+    ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
+        let version = self
+            .name
+            .strip_suffix(&format!("-{TARGET}"))
+            .context("Invalid successor release name")?;
+        let successor = self.successor();
+        let server = pid_backend(self.daemon.backend_paths(&self.settings));
+        let worker = pid_backend(successor.backend_paths(&self.settings));
+        let mut stopped = false;
+        let mut operation = "start_successor";
+        let mut attempts = 0;
+        let (error, recovery) = loop {
+            let update = async {
+                match journal.phase {
+                    Phase::Starting => {
+                        operation = "successor_readiness";
+                        successor.wait_until_ready().await?;
+                        operation = "verify_successor";
+                        self.verify_worker(&worker, &journal).await?;
+                        journal.successor_pid = worker.active_pid().await?;
+                        operation = "check_policy";
+                        self.check_policy().await?;
+                        // Older servers can reject a new transfer command by closing the socket.
+                        operation = "negotiate_recovery";
+                        journal.recoverable = supports_recovery(&successor.socket_path, journal.successor_pid).await?
+                            && supports_recovery(&self.daemon.socket_path, journal.source_pid).await?;
+                        journal.advance(self.daemon, Phase::Routing)?;
+                    }
+                    Phase::Reverted | Phase::Reverting => {
+                        operation = "resume_rollback";
+                        anyhow::bail!("Resuming an interrupted rollback");
+                    }
+                    _ => {}
+                }
+                if journal.phase == Phase::Routing && journal.recoverable
+                    && !server.is_starting_or_running().await? {
+                    // The original process exited before the confirmation arrived.
+                    // Its remaining persistent chats can reopen on the verified successor.
+                    operation = "verify_surviving_owner";
+                    self.verify_worker(&worker, &journal).await?;
+                    journal.advance(self.daemon, Phase::Restarting)?;
+                }
+                if journal.phase == Phase::Routing {
+                    operation = "verify_predecessor";
+                    ensure!(server.active_pid().await? == journal.source_pid
+                        && server.running_executable_identity().await?.as_ref() == Some(&self.identity),
+                        "The previous daemon changed during the handoff");
+                    operation = "check_policy";
+                    self.check_policy().await?;
+                    operation = "verify_successor";
+                    self.verify_worker(&worker, &journal).await?;
+                    operation = "transfer_chats";
+                    let handoff = server.wait_for_handoff(&self.daemon.socket_path, version);
+                    tokio::pin!(handoff);
+                    let permit = loop {
+                        tokio::select! {
+                            biased;
+                            _ = terminate.recv() => {
+                                stopped = true;
+                                operation = "updater_terminated";
+                                anyhow::bail!("The updater stopped during the handoff");
+                            }
+                            _ = tokio::signal::ctrl_c(), if matches!(self.source, Source::Cli { .. }) => {
+                                stopped = true;
+                                operation = "cli_interrupted";
+                                anyhow::bail!("The CLI canceled the handoff");
+                            }
+                            result = &mut handoff => break result?,
+                            _ = tokio::time::sleep(Duration::from_secs(5)) => {
+                                operation = "check_policy";
+                                self.check_policy().await?;
+                                operation = "verify_successor";
+                                ensure!(worker.active_pid().await? == journal.successor_pid
+                                    && worker.running_executable_identity().await?
+                                        .is_some_and(|id| id.same_contents(&self.target)),
+                                    "The successor exited during the handoff");
+                                operation = "transfer_chats";
+                            }
+                        }
+                    };
+                    operation = "verify_before_promotion";
+                    let _locks = timeout(Duration::from_secs(8), async {
+                        let locks = self.lock_and_verify(&server, &successor.managed_codex_bin).await?;
+                        self.verify_worker(&worker, &journal).await?;
+                        crate::client::probe(&successor.socket_path).await?;
+                        anyhow::Ok(locks)
+                    }).await.context("The updater could not verify the handoff before the confirmation deadline")??;
+                    journal.advance(self.daemon, Phase::Restarting)?;
+                    operation = "confirm_release";
+                    permit.confirm().await?;
+                    operation = "promote_successor";
+                    self.promote(&mut journal, &worker).await?;
+                } else {
+                    let _operation = self.daemon.acquire_operation_lock().await?;
+                    let _install = crate::install_lock::acquire_install_lock(self.root).await?;
+                    operation = "reconcile_promotion";
+                    if journal.phase == Phase::Restarting && server.is_starting_or_running().await? {
+                        ensure!(server.active_pid().await? == journal.source_pid,
+                            "Another daemon claimed the public socket");
+                        journal.advance(self.daemon, Phase::Routing)?;
+                        anyhow::bail!("The previous daemon still owns the public socket");
+                    }
+                    check_selection(self.daemon, self.root, self.previous)?;
+                    self.promote(&mut journal, &worker).await?;
+                }
+                anyhow::Ok(())
+            }.await;
+            match update {
+                Ok(()) => {
+                    journal.finish(self.daemon, "completed")?;
+                    super::selected(
+                        self.daemon,
+                        self.root,
+                        self.name,
+                        &self.settings,
+                        self.source,
+                    )
+                    .await;
+                    return Ok((
+                        UpdateLoopControl::Continue,
+                        Some(RestartIfRunningOutcome::Restarted),
+                    ));
+                }
+                Err(error) => {
+                    journal.failure(self.daemon, operation, &error)?;
+                    let recovery = journal.phase.recovery(
+                        journal.recoverable,
+                        stopped || operation == "check_policy",
+                        attempts,
+                    );
+                    if recovery != Recovery::RetryForward {
+                        break (error, recovery);
+                    }
+                    attempts += 1;
+                    journal.record("retry_forward");
+                    tokio::time::sleep(Duration::from_millis(250 * attempts)).await;
+                }
+            }
+        };
+        // Never retire a successor with committed work, even when a promotion reply
+        // is lost. A new updater can finish publishing the same process.
+        if recovery == Recovery::ResumePromotion && worker.is_starting_or_running().await? {
+            journal.record("pending_promotion");
+            return Err(error).context("The successor is running. Retry promotion.");
+        }
+        if let Err(rollback) = self.rollback(&mut journal, &server, &worker).await {
+            journal.failure(self.daemon, "rollback", &rollback)?;
+            return Err(rollback).with_context(|| {
+                format!("Cannot restore the previous daemon after handoff failure: {error:#}")
+            });
+        }
         if stopped {
             return Ok((UpdateLoopControl::Stop, None));
         }
         Err(error).context("Daemon handoff failed. The previous release remains selected")
+    }
+
+    async fn promote(&self, journal: &mut Journal, worker: &PidBackend) -> Result<()> {
+        let successor = self.successor();
+        self.verify_worker(worker, journal).await?;
+        if journal.phase == Phase::Restarting {
+            // The successor can accept promotion before its acknowledgment arrives.
+            // Only retry a command on the private socket if it still exists.
+            if crate::client::probe(&self.daemon.socket_path)
+                .await
+                .is_err()
+            {
+                UpdateRequest::promote(&successor.socket_path, journal.successor_pid).await?;
+            }
+            journal.advance(self.daemon, Phase::Promoted)?;
+        }
+        crate::client::probe(&self.daemon.socket_path).await?;
+        ensure!(
+            crate::client::probe(&successor.socket_path).await.is_err()
+                && (!journal.recoverable
+                    || UpdateRequest::transfer_query(&self.daemon.socket_path, "identity").await?
+                        == journal.successor_pid.to_string()),
+            "The successor did not take ownership of the public socket"
+        );
+        self.verify_worker(worker, journal).await?;
+        fs::rename(&successor.pid_file, &self.daemon.pid_file)?;
+        // A failed selection may leave staged symlinks. Use a fresh directory for each attempt.
+        if let Err(error) = self.select() {
+            fs::rename(&self.daemon.pid_file, &successor.pid_file)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn select(&self) -> Result<()> {
+        let stage = tempfile::tempdir_in(self.root)?;
+        super::select(self.root, self.previous, stage.path(), self.name)
+    }
+
+    async fn rollback(
+        &self,
+        journal: &mut Journal,
+        server: &PidBackend,
+        worker: &PidBackend,
+    ) -> Result<()> {
+        let successor = self.successor();
+        if worker.is_starting_or_running().await? {
+            self.verify_worker(worker, journal).await?;
+            if journal.phase == Phase::Starting {
+                worker.stop_with_grace(2).await?;
+            } else {
+                if journal.recoverable && journal.phase != Phase::Reverted {
+                    journal.advance(self.daemon, Phase::Reverting)?;
+                    loop {
+                        ensure!(
+                            server.active_pid().await? == journal.source_pid,
+                            "The original daemon changed during rollback"
+                        );
+                        if UpdateRequest::revert(&self.daemon.socket_path).await? {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    journal.advance(self.daemon, Phase::Reverted)?;
+                    self.verify_worker(worker, journal).await?;
+                }
+                // A live/v2 successor releases every conversation before shutdown.
+                // Earlier versions still require the compatibility drain.
+                let socket = if journal.phase == Phase::Promoted {
+                    &self.daemon.socket_path
+                } else {
+                    &successor.socket_path
+                };
+                let permit = match worker.wait_for_update(socket).await {
+                    Err(error) if journal.phase == Phase::Restarting => {
+                        tracing::warn!(%error, "Checking the public socket after promotion");
+                        worker.wait_for_update(&self.daemon.socket_path).await?
+                    }
+                    result => result?,
+                };
+                permit.confirm().await?;
+            }
+        }
+        let _operation = self.daemon.acquire_operation_lock().await?;
+        let _install = crate::install_lock::acquire_install_lock(self.root).await?;
+        check_selection(self.daemon, self.root, self.previous)?;
+        if !server.is_starting_or_running().await? {
+            self.daemon
+                .launch_replacement(&self.settings, &self.previous.join("bin/codex"))
+                .await?;
+        }
+        let release = self.root.join("releases").join(self.name);
+        if !self.source.existing_package() && release.try_exists()? {
+            ensure!(
+                !worker.is_starting_or_running().await?
+                    && server.running_executable_identity().await?.as_ref() == Some(&self.identity)
+                    && executable_identity(&successor.managed_codex_bin)
+                        .await?
+                        .same_contents(&self.target),
+                "The daemon changed before retiring the failed release"
+            );
+            fs::rename(&release, self.stage.join("payload"))?;
+        }
+        journal.finish(self.daemon, "restored")
+    }
+}
+
+async fn supports_recovery(socket: &Path, pid: u32) -> Result<bool> {
+    use tokio_tungstenite::tungstenite::Error;
+    use tokio_tungstenite::tungstenite::error::ProtocolError;
+
+    match UpdateRequest::transfer_query(socket, "recovery").await {
+        Ok(reply) if reply == "live/v2" => {
+            ensure!(
+                UpdateRequest::transfer_query(socket, "identity").await? == pid.to_string(),
+                "The recovery socket does not match the managed daemon"
+            );
+            Ok(true)
+        }
+        Ok(reply) if reply == "failed" => Ok(false),
+        Ok(_) => anyhow::bail!("Unexpected recovery protocol version"),
+        // Older public daemons close the socket without replying to unsupported commands.
+        Err(error)
+            if matches!(
+                error.downcast_ref::<Error>(),
+                Some(Error::Protocol(ProtocolError::ResetWithoutClosingHandshake))
+            ) =>
+        {
+            crate::diagnostics::event("legacy_handoff", serde_json::json!({"pid": pid}));
+            Ok(false)
+        }
+        Err(error) => Err(error).context("Unable to verify the recovery protocol"),
+    }
+}
+
+// [ag] A returning updater acquires the update reservation before reading this record.
+// Validate package names and executable identities before reusing a detached process.
+pub(crate) async fn recover(daemon: &Daemon, root: &Path, terminate: &mut Signal) -> Result<bool> {
+    let Some(journal) = Journal::read(daemon)? else {
+        return Ok(false);
+    };
+    journal.record("recover");
+    ensure!(
+        super::supports_handoff(&journal.original) && super::supports_handoff(&journal.release),
+        "Unexpected release name in the interrupted daemon update"
+    );
+    let releases = root.join("releases").canonicalize()?;
+    let previous = releases.join(&journal.original);
+    let release = releases.join(&journal.release);
+    let current = root.join("current").canonicalize()?;
+    ensure!(
+        current == previous || current == release,
+        "The daemon selection changed during recovery"
+    );
+    let stage = tempfile::tempdir_in(root)?;
+    let name = journal.release.clone();
+    let plan = Handoff {
+        daemon,
+        root,
+        previous: &previous,
+        stage: stage.path(),
+        name: &name,
+        identity: journal.identity.clone(),
+        target: journal.target.clone(),
+        settings: journal.settings.clone(),
+        source: journal.source,
+    };
+    let server = pid_backend(daemon.backend_paths(&plan.settings));
+    let successor = plan.successor();
+    let worker = pid_backend(successor.backend_paths(&plan.settings));
+    if journal.phase == Phase::Promoted
+        && !worker.is_starting_or_running().await?
+        && server.is_starting_or_running().await?
+    {
+        let _operation = daemon.acquire_operation_lock().await?;
+        let _install = crate::install_lock::acquire_install_lock(root).await?;
+        // The updater exited after the PID rename but before recording completion.
+        plan.verify_worker(&server, &journal).await?;
+        crate::client::probe(&daemon.socket_path).await?;
+        ensure!(
+            root.join("current").canonicalize()? == current,
+            "The selected release changed during recovery"
+        );
+        if current == previous {
+            plan.select()?;
+        } else if fs::read_to_string(root.join("auto-update-version"))? != name {
+            fs::write(stage.path().join("auto-update-version"), &name)?;
+            fs::rename(
+                stage.path().join("auto-update-version"),
+                root.join("auto-update-version"),
+            )?;
+        }
+        journal.finish(daemon, "reconciled")?;
+        super::selected(daemon, root, &name, &plan.settings, plan.source).await;
+        return Ok(true);
+    }
+    ensure!(
+        current == previous,
+        "The selected release no longer matches the interrupted update"
+    );
+    let (control, _) = plan.drive(terminate, journal).await?;
+    ensure!(
+        matches!(control, UpdateLoopControl::Continue),
+        "Interrupted daemon recovery"
+    );
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Phase;
+    use super::Recovery;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn ag_failed_promotion_keeps_the_successor_available_after_retries() {
+        for phase in [Phase::Restarting, Phase::Promoted] {
+            assert_eq!(phase.recovery(true, false, 0), Recovery::RetryForward);
+            assert_eq!(phase.recovery(true, false, 2), Recovery::ResumePromotion);
+            assert_eq!(phase.recovery(true, true, 0), Recovery::ResumePromotion);
+        }
+    }
+
+    #[test]
+    fn ag_partial_handoff_retries_before_reversing_without_restart_loops() {
+        assert_eq!(
+            Phase::Routing.recovery(true, false, 0),
+            Recovery::RetryForward
+        );
+        assert_eq!(Phase::Routing.recovery(true, false, 2), Recovery::Rollback);
+        assert_eq!(Phase::Routing.recovery(true, true, 0), Recovery::Rollback);
+        assert_eq!(Phase::Routing.recovery(false, false, 0), Recovery::Rollback);
+        for phase in [Phase::Starting, Phase::Reverting, Phase::Reverted] {
+            assert_eq!(phase.recovery(true, false, 0), Recovery::Rollback);
+        }
     }
 }

@@ -152,6 +152,21 @@ async fn prepare_from_package(
         managed_install::package_root(home) == previous_root,
         "daemon package location changed; retry the command"
     );
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if mode == InstallMode::Replace
+        && crate::APPLE_SILICON
+        && crate::update_loop::fork::pending(daemon)?
+    {
+        let _claim = crate::update_loop::fork::claim_update(&root)?;
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        Box::pin(crate::update_loop::fork::recover(
+            daemon,
+            &root,
+            &mut terminate,
+        ))
+        .await?;
+    }
     let backend = daemon.running_backend_instance(settings).await?;
     anyhow::ensure!(
         backend.is_some() || crate::client::probe(&daemon.socket_path).await.is_err(),
@@ -269,6 +284,13 @@ async fn prepare_from_package(
     let _update = (mode == InstallMode::Replace && crate::APPLE_SILICON)
         .then(|| crate::update_loop::fork::claim_update(&root))
         .transpose()?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if _update.is_some() {
+        anyhow::ensure!(
+            !crate::update_loop::fork::pending(daemon)?,
+            "The daemon is recovering a previous handoff"
+        );
+    }
     // Confirmation must not block lifecycle commands. Recheck the approved
     // selection and running state once this operation owns both locks.
     let _operation_lock = if mode == InstallMode::Replace {

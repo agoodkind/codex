@@ -172,7 +172,44 @@ async fn run_with_http(
             INITIAL_UPDATE_DELAY
         };
     let mut manual_handoff_pending = needs_managed_handoff;
+    // [ag] Recover interrupted foreground updates even when the next scheduled
+    // update is hours away. The same reservation excludes a still-running CLI.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let mut recovery_check = Instant::now();
     loop {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if crate::APPLE_SILICON && recovery_check <= Instant::now() {
+            recovery_check = Instant::now() + Duration::from_secs(5);
+            if fork::pending(daemon)? {
+                let (root, _, _) = selected_release(daemon)?;
+                if let Ok(_claim) = fork::claim_update(&root) {
+                    let started = std::time::Instant::now();
+                    match fork::recover(daemon, &root, &mut terminate).await {
+                        Ok(true) => {
+                            manual_handoff_pending = true;
+                            next_check = Instant::now();
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            let _ = crate::diagnostics::result::<()>(
+                                "handoff_recovery",
+                                started,
+                                Err(error),
+                            );
+                            recovery_check = Instant::now() + Duration::from_secs(5);
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let wake = if crate::APPLE_SILICON {
+            next_check.min(recovery_check)
+        } else {
+            next_check
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let wake = next_check;
         tokio::select! {
             biased;
             _ = terminate.recv() => return Ok(()),
@@ -201,7 +238,15 @@ async fn run_with_http(
                 manual_handoff_pending = true;
                 next_check = Instant::now();
             }
-            _ = sleep_until(next_check) => {
+            _ = sleep_until(wake) => {
+                if Instant::now() < next_check {
+                    continue;
+                }
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                if crate::APPLE_SILICON && fork::pending(daemon)? {
+                    next_check = recovery_check;
+                    continue;
+                }
                 // The authorizing CLI may have exited before sending its request.
                 if restore_release.is_some() {
                     return Ok(());
@@ -383,6 +428,10 @@ async fn update_once(
             return Ok((UpdateLoopControl::Stop, None));
         }
         let _update = fork::claim_update(&package_root)?;
+        anyhow::ensure!(
+            !fork::pending(daemon)?,
+            "The daemon is recovering a previous handoff"
+        );
         let staged = tokio::select! {
             result = fork::download(&package_root, version) => result?,
             _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
