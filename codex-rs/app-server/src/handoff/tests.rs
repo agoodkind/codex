@@ -47,11 +47,80 @@ fn ag_handoff_buffers_only_the_chat_changing_servers() {
     assert_eq!(routes.destination(client, &queue), Destination::Buffered);
     assert_eq!(routes.destination(client, &other), Destination::Successor);
     assert_eq!(
-        routes.transferring.remove(&first).unwrap(),
+        routes
+            .transferring
+            .remove(&first)
+            .unwrap()
+            .into_iter()
+            .map(|entry| (entry.client, entry.message()))
+            .collect::<Vec<_>>(),
         vec![(client, resume), (client, queue)]
     );
     routes.local = Some(Default::default());
     assert_eq!(routes.destination(client, &steer), Destination::Successor);
+}
+
+#[tokio::test]
+async fn ag_pending_requests_share_capacity_and_release_it_on_disconnect() {
+    let (tx, _rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
+    let router = super::Router::new("unused".into(), tx);
+    let first = ThreadId::new();
+    let second = ThreadId::new();
+    let request = |id, text: &str| {
+        JSONRPCMessage::Request(JSONRPCRequest {
+            id: RequestId::Integer(1),
+            method: "turn/start".into(),
+            params: Some(json!({"threadId":id,"text":text})),
+            trace: None,
+        })
+    };
+    let small = request(first, "small");
+    let large = request(second, &"x".repeat(256));
+    let limit = serde_json::to_vec(&large).unwrap().len();
+    let mut routes = router.routes.lock().await;
+    routes.local = Some([first, second].into());
+    routes.transferring.insert(first, Vec::new());
+    routes.transferring.insert(second, Vec::new());
+    routes.budget = super::pending::Budget::new(2, limit);
+    let one = ConnectionId(1);
+    let two = ConnectionId(2);
+    assert_eq!(routes.destination(one, &small), Destination::Buffered);
+    assert_eq!(routes.destination(two, &large), Destination::Full);
+    assert_eq!(routes.destination(two, &small), Destination::Buffered);
+    assert_eq!(routes.destination(one, &small), Destination::Full);
+    drop(routes);
+    router.close(one).await;
+    let routes = router.routes.lock().await;
+    assert_eq!(routes.transferring[&first].len(), 1);
+    assert_eq!(routes.transferring[&first][0].client, two);
+    drop(routes);
+    router.close(two).await;
+    let mut routes = router.routes.lock().await;
+    assert_eq!(routes.destination(two, &large), Destination::Buffered);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ag_unconfirmed_ownership_stops_without_replaying_the_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
+    let mut router = super::Router::new(home.path().join("absent.sock"), tx);
+    router.live = true;
+    router.epoch = Some(super::Epoch {
+        source: 1,
+        target: 2,
+        generation: 1,
+    });
+    let start = tokio::time::Instant::now();
+    let error = router
+        .resolve_release(ThreadId::new(), true)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Cannot confirm handoff ownership")
+    );
+    assert_eq!(start.elapsed(), std::time::Duration::from_millis(1750));
 }
 
 // [ag] Simulate the successor recording a decision before the connection closes.
@@ -65,7 +134,7 @@ async fn ag_rollback_checks_ownership_after_losing_a_receipt() -> anyhow::Result
     let home = tempfile::tempdir()?;
     let path = home.path().join("successor.sock");
     let mut listener = codex_uds::UnixListener::bind(&path).await?;
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, _rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
     let mut router = super::Router::new(path, tx);
     router.live = true;
     let running = ThreadId::new();
@@ -105,7 +174,7 @@ async fn ag_rollback_checks_ownership_after_losing_a_receipt() -> anyhow::Result
 async fn ag_rollback_keeps_the_private_writer_until_exit() {
     use tokio_util::sync::CancellationToken;
 
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, _rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
     let router = super::Router::new("unused".into(), tx);
     let local = ThreadId::new();
     let root = ThreadId::new();
@@ -168,9 +237,8 @@ fn ag_reverse_handoff_commits_only_the_acknowledged_tree() {
     routes.recovery.returning = true;
     routes
         .recovery
-        .returning_trees
-        .insert(parent, vec![parent, child]);
-    routes.recovery.returning_trees.insert(other, vec![other]);
+        .begin_return(parent, [parent, child].into_iter());
+    routes.recovery.begin_return(other, [other].into_iter());
     routes.return_result(parent, "running");
     let client = ConnectionId(1);
     assert_eq!(routes.destination(client, &turn(child)), Destination::Local);
@@ -190,7 +258,7 @@ fn ag_reverse_handoff_commits_only_the_acknowledged_tree() {
 #[tokio::test]
 async fn ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request() {
     use codex_app_server_transport::OutgoingMessage;
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, _rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
     let router = super::Router::new("unused".into(), tx);
     let id = ThreadId::new();
     let client = ConnectionId(4);
@@ -236,7 +304,7 @@ async fn ag_handoff_accepts_idle_input_before_release() {
     use codex_app_server_transport::TransportEvent;
     use codex_extension_api::TurnStartAdmission;
 
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
     let router = super::Router::new("unused".into(), tx);
     let id = ThreadId::new();
     let client = ConnectionId(4);
@@ -275,7 +343,7 @@ async fn ag_handoff_accepts_idle_input_before_release() {
         let TransportEvent::IncomingMessage {
             connection_id,
             message,
-        } = rx.try_recv().unwrap()
+        } = rx.try_recv().unwrap().into_event()
         else {
             panic!("expected a buffered message");
         };

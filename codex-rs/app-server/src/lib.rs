@@ -1122,9 +1122,8 @@ pub async fn run_main_with_transport_options(
         let transport_shutdown_token = transport_shutdown_token.clone();
         async move {
             // [ag] A successor loads only the conversations its predecessor releases.
-            let (replay_tx, mut replay_rx) = mpsc::unbounded_channel();
-            let router = handoff::Router::new(private_socket, replay_tx);
-            let successor = handoff::Successor::default();
+            let (replay_tx, mut replay_rx) = mpsc::channel(handoff::MAX_REQUESTS);
+            let mut router = handoff::Router::new(private_socket, replay_tx);
             if managed_daemon {
                 initialize_notification_sender.set_retiring(false);
             }
@@ -1251,7 +1250,7 @@ pub async fn run_main_with_transport_options(
                     event = async {
                         tokio::select! {
                             biased;
-                            Some(event) = replay_rx.recv() => Some(event),
+                            Some(entry) = replay_rx.recv() => Some(entry.into_event()),
                             event = transport_event_rx.recv() => event,
                         }
                     } => {
@@ -1300,7 +1299,7 @@ pub async fn run_main_with_transport_options(
                                 if !managed_daemon {continue;}
                                 if command.starts_with("promote:") {
                                     if !standby {continue;}
-                                    if successor.resume_loaded(&processor).await.is_err() {
+                                    if router.incoming.resume_loaded(&processor).await.is_err() {
                                         tracing::error!("Cannot promote the daemon while a transferred chat is suspended");
                                         continue;
                                     }
@@ -1308,6 +1307,8 @@ pub async fn run_main_with_transport_options(
                                     match start_control_socket_acceptor(public_socket.clone(), events, transport_shutdown_token.clone(), DaemonShutdownAccess::IdleOnly, websocket_compression).await {
                                         Ok(listener) => {
                                             drop(listener);
+                                            // [ag] Retire the previous process's transfer receipts at promotion.
+                                            router.incoming = handoff::Successor::default();
                                             standby = false;
                                             snapshot_finished = false;
                                             initial_listener.cancel();
@@ -1325,11 +1326,11 @@ pub async fn run_main_with_transport_options(
                                         let _ = reply.send("busy".into());
                                         continue;
                                     }
-                                    let successor = successor.clone();
+
                                     let router = router.clone();
                                     let public = public_socket.as_path().to_path_buf();
                                     thread_listener_tasks.spawn(async move {
-                                        let response = router.control(&processor,standby,public,&successor,&command).await;
+                                        let response = router.control(&processor, standby, public, &command).await;
                                         let _ = reply.send(response);
                                     });
                                 }

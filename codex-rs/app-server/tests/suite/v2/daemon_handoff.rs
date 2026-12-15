@@ -23,6 +23,7 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::Path;
 use tempfile::TempDir;
+use tokio::process::Child;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
@@ -54,6 +55,37 @@ async fn handoff(path: &Path, command: &str) -> Result<Socket> {
     Ok(socket)
 }
 
+async fn start_successor(
+    root: &Path,
+    private: &Path,
+    source: &Child,
+) -> Result<(Child, Socket, String)> {
+    let successor = daemon_command(root, private)?
+        .env("CODEX_HANDOFF_SUCCESSOR", "1")
+        .spawn()?;
+    let observer = connect_default_daemon_client(private).await?;
+    let version = reply(&mut control(private, "transfer:version").await?).await?;
+    let command = format!("handoff:{}:{version}", source.id().context("source PID")?);
+    Ok((successor, observer, command))
+}
+
+async fn promote(
+    mut updater: Socket,
+    source: &mut Child,
+    successor: &Child,
+    private: &Path,
+) -> Result<()> {
+    updater.send(Message::Text("restart".into())).await?;
+    assert_eq!(reply(&mut updater).await?, "restarting");
+    wait_success(source).await?;
+    let promote = format!("promote:{}", successor.id().context("successor PID")?);
+    assert_eq!(
+        reply(&mut control(private, &promote).await?).await?,
+        "promoted"
+    );
+    Ok(())
+}
+
 async fn completion(client: &mut Socket) -> Result<Value> {
     timeout(DEFAULT_READ_TIMEOUT, async {
         loop {
@@ -71,10 +103,12 @@ async fn completion(client: &mut Socket) -> Result<Value> {
 enum Recovery {
     Promote,
     Revert,
+    RevertAfterPromotion,
 }
 
 #[test_case::test_case(Recovery::Promote)]
 #[test_case::test_case(Recovery::Revert)]
+#[test_case::test_case(Recovery::RevertAfterPromotion)]
 #[tokio::test]
 async fn ag_handoff_reconnects_after_updater_disconnect(recovery: Recovery) -> Result<()> {
     let home = TempDir::new()?;
@@ -96,12 +130,20 @@ async fn ag_handoff_reconnects_after_updater_disconnect(recovery: Recovery) -> R
     start_turn(&mut client, 3, &id).await?;
     let initial = completion(&mut client).await?;
 
-    let mut successor = daemon_command(&root, &private)?
-        .env("CODEX_HANDOFF_SUCCESSOR", "1")
-        .spawn()?;
-    let mut observer = connect_default_daemon_client(&private).await?;
-    let version = reply(&mut control(&private, "transfer:version").await?).await?;
-    let command = format!("handoff:{}:{version}", source.id().context("source PID")?);
+    if matches!(recovery, Recovery::RevertAfterPromotion) {
+        // The promoted daemon must accept this chat back from its own successor.
+        let (next, mut observer, command) = start_successor(&root, &private, &source).await?;
+        let updater = handoff(public, &command).await?;
+        let loaded = request(&mut observer, 2, "thread/loaded/list", json!({})).await?;
+        assert_eq!(loaded["data"], json!([id]));
+        promote(updater, &mut source, &next, &private).await?;
+        source = next;
+        client = connect_default_daemon_client(public).await?;
+        let resumed = request(&mut client, 2, "thread/resume", json!({"threadId":id})).await?;
+        assert_eq!(resumed["thread"]["id"], id);
+    }
+
+    let (mut successor, mut observer, command) = start_successor(&root, &private, &source).await?;
     let mut updater = handoff(public, &command).await?;
     let turn = request(
         &mut client,
@@ -161,27 +203,22 @@ async fn ag_handoff_reconnects_after_updater_disconnect(recovery: Recovery) -> R
         Recovery::Promote => {
             start_turn(&mut first, 4, &id).await?;
             let follow_up = completion(&mut first).await?;
-            let mut retry = handoff(public, &command).await?;
-            retry.send(Message::Text("restart".into())).await?;
-            assert_eq!(reply(&mut retry).await?, "restarting");
-            wait_success(&mut source).await?;
-            let promote = format!("promote:{}", successor.id().context("successor PID")?);
-            assert_eq!(
-                reply(&mut control(&private, &promote).await?).await?,
-                "promoted"
-            );
+            let retry = handoff(public, &command).await?;
+            promote(retry, &mut source, &successor, &private).await?;
             follow_up
         }
-        Recovery::Revert => {
+        Recovery::Revert | Recovery::RevertAfterPromotion => {
             let mut revert = control(public, "transfer:revert").await?;
             assert_eq!(reply(&mut revert).await?, "reverted");
             let released = request(&mut observer, 3, "thread/loaded/list", json!({})).await?;
             assert_eq!(released["data"], json!([]));
             let mut restored = connect_default_daemon_client(public).await?;
+            let loaded = request(&mut restored, 2, "thread/loaded/list", json!({})).await?;
+            assert_eq!(loaded["data"], json!([id]));
             let resumed =
-                request(&mut restored, 2, "thread/resume", json!({"threadId":id})).await?;
+                request(&mut restored, 3, "thread/resume", json!({"threadId":id})).await?;
             assert_eq!(resumed["thread"]["id"], id);
-            start_turn(&mut restored, 3, &id).await?;
+            start_turn(&mut restored, 4, &id).await?;
             completion(&mut restored).await?
         }
     };

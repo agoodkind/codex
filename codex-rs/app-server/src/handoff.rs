@@ -2,6 +2,8 @@
 
 mod bridge;
 mod coordination;
+mod pending;
+pub(super) use pending::MAX_REQUESTS;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod recovery;
 mod successor;
@@ -19,14 +21,16 @@ use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadServerChangedNotification;
 use codex_app_server_transport::ConnectionId;
 use codex_app_server_transport::QueuedOutgoingMessage;
-use codex_app_server_transport::TransportEvent;
 use codex_protocol::ThreadId;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
+use pending::Buffered;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use successor::Command;
 use successor::Epoch;
@@ -56,7 +60,7 @@ struct Peer {
     owns_successor_chat: bool,
 }
 
-type Pending = Vec<(ConnectionId, JSONRPCMessage)>;
+type Pending = Vec<Buffered>;
 
 #[derive(Default)]
 struct Routes {
@@ -68,6 +72,7 @@ struct Routes {
     recovery: coordination::Recovery,
     restore: Vec<(transfer::Transfer, Vec<ConnectionId>)>,
     transferring: HashMap<ThreadId, Pending>,
+    budget: pending::Budget,
 }
 
 #[derive(Clone)]
@@ -78,7 +83,9 @@ pub(super) struct Router {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     peer: Option<Arc<codex_app_server_daemon::SuccessorProcess>>,
     reverse: bool,
-    replay: mpsc::UnboundedSender<TransportEvent>,
+    replay: mpsc::Sender<Buffered>,
+    active: Arc<AtomicBool>,
+    pub(super) incoming: Successor,
     routes: Arc<Mutex<Routes>>,
 }
 
@@ -93,6 +100,7 @@ enum Destination {
     Local,
     Successor,
     Buffered,
+    Full,
     Queue,
 }
 
@@ -110,7 +118,7 @@ impl Routes {
     // A reply for one tree cannot commit other trees that have only loaded.
     fn return_result(&mut self, root: ThreadId, reply: &str) {
         if matches!(reply, "running" | "released")
-            && let Some(members) = self.recovery.returning_trees.remove(&root)
+            && let Some(members) = self.recovery.end_return(root)
             && reply == "running"
         {
             for id in members {
@@ -129,7 +137,10 @@ impl Routes {
         };
         if let Some(id) = thread_id(request) {
             if let Some(pending) = self.transferring.get_mut(&id) {
-                pending.push((client, message.clone()));
+                let Some(entry) = self.budget.reserve(client, message) else {
+                    return Destination::Full;
+                };
+                pending.push(entry);
                 return Destination::Buffered;
             }
             if let Some(returning) = &self.returning {
@@ -168,7 +179,7 @@ impl Routes {
 }
 
 impl Router {
-    pub(super) fn new(path: PathBuf, replay: mpsc::UnboundedSender<TransportEvent>) -> Self {
+    pub(super) fn new(path: PathBuf, replay: mpsc::Sender<Buffered>) -> Self {
         Self {
             path,
             live: false,
@@ -177,6 +188,8 @@ impl Router {
             peer: None,
             reverse: false,
             replay,
+            active: Arc::default(),
+            incoming: Successor::default(),
             routes: Arc::default(),
         }
     }
@@ -200,7 +213,11 @@ impl Router {
     }
 
     pub(super) async fn close(&self, id: ConnectionId) {
-        self.routes.lock().await.peers.remove(&id);
+        let mut routes = self.routes.lock().await;
+        routes.peers.remove(&id);
+        for batch in routes.transferring.values_mut() {
+            batch.retain(|entry| entry.client != id);
+        }
     }
 
     pub(super) async fn initialize(&self, id: ConnectionId, message: &JSONRPCMessage) {
@@ -269,6 +286,9 @@ impl Router {
         id: ConnectionId,
         message: &JSONRPCMessage,
     ) -> bool {
+        if !self.active.load(Ordering::Acquire) {
+            return false;
+        }
         // An active local turn can start another agent while the updater reconnects.
         if let JSONRPCMessage::Request(request) = message
             && let Some(thread) = thread_id(request)
@@ -351,16 +371,21 @@ impl Router {
                 true
             }
             Destination::Buffered => true,
+            Destination::Full => {
+                if let JSONRPCMessage::Request(request) = message
+                    && let Some(thread) = thread_id(request)
+                    && !self.updating(id, request.id.clone(), thread, false).await
+                {
+                    self.disconnect(id).await;
+                }
+                true
+            }
         }
     }
 
     async fn command(&self, command: Command) -> Result<String> {
         let encoded = self.encode(&command)?;
-        let result = if self.live && matches!(command, Command::Discard(_) | Command::Status(_)) {
-            bridge::ownership(&self.path, encoded).await
-        } else {
-            bridge::command(&self.path, encoded).await
-        };
+        let result = bridge::command(&self.path, encoded).await;
         if !self.live || result.is_ok() {
             return result;
         }
@@ -371,11 +396,11 @@ impl Router {
             _ => return result,
         };
         let query = self.encode(&Command::Status(id))?;
-        let state = bridge::ownership(&self.path, query).await?;
+        let state = bridge::command(&self.path, query).await?;
         if matches!(command, Command::Discard(_)) && matches!(state.as_str(), "waiting" | "loaded")
         {
             let discard = self.encode(&command)?;
-            return bridge::ownership(&self.path, discard).await;
+            return bridge::command(&self.path, discard).await;
         }
         Ok(state)
     }
@@ -430,7 +455,9 @@ impl Router {
                 };
                 if pending.is_empty() {
                     routes.transferring.remove(&id);
-                    routes.recovery.moved.insert(id);
+                    if routes.recovery.reverse {
+                        routes.recovery.moved.insert(id);
+                    }
                     if let Some(local) = &mut routes.local {
                         local.remove(&id);
                     }
@@ -438,8 +465,8 @@ impl Router {
                 }
                 std::mem::take(pending)
             };
-            for (client, message) in batch {
-                self.send(client, message).await;
+            for entry in batch {
+                self.send(entry.client, entry.message()).await;
             }
         }
     }
@@ -501,15 +528,9 @@ impl Router {
     }
 
     fn replay_local(&self, pending: Pending) {
-        for (connection_id, message) in pending {
-            if self
-                .replay
-                .send(TransportEvent::IncomingMessage {
-                    connection_id,
-                    message,
-                })
-                .is_err()
-            {
+        for entry in pending {
+            // Each entry reserves a slot until the transport dequeues it.
+            if self.replay.try_send(entry).is_err() {
                 tracing::warn!("The local dispatcher closed during handoff");
                 return;
             }
@@ -626,6 +647,7 @@ impl Router {
             let mut routes = self.routes.lock().await;
             routes.live = self.live;
             routes.local = Some(ids.iter().copied().collect());
+            self.active.store(true, Ordering::Release);
         }
         self.record("routing", None, None).await;
         processor.thread_processor.outgoing.set_retiring(true);
@@ -720,7 +742,7 @@ impl Router {
         transfer::resume(processor, transfer).await
     }
 
-    async fn rollback(&self, processor: &MessageProcessor) {
+    async fn rollback(&self, processor: &Arc<MessageProcessor>) {
         let restore = std::mem::take(&mut self.routes.lock().await.restore);
         for (transfer, clients) in restore {
             match Self::restore(processor, &transfer, clients).await {
@@ -755,7 +777,7 @@ impl Router {
         };
         self.record("recovering", None, None).await;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        self.monitor_owner();
+        self.monitor_owner(Arc::downgrade(processor)).await;
         for id in local {
             let clients = processor
                 .thread_processor
@@ -773,6 +795,7 @@ impl Router {
         let mut routes = self.routes.lock().await;
         routes.local = None;
         routes.returning = None;
+        self.active.store(false, Ordering::Release);
         routes.recovery = coordination::Recovery::default();
         for peer in routes.peers.values_mut() {
             // [ag] Reattach only clients that used a private writer.

@@ -14,6 +14,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::oneshot;
 
@@ -24,12 +25,16 @@ pub(super) struct Recovery {
     pub(super) reverse: bool,
     pub(super) reverse_target: Option<std::path::PathBuf>,
     pub(super) returning: bool,
-    pub(super) returning_trees: std::collections::HashMap<ThreadId, Vec<ThreadId>>,
+    returning_trees: std::collections::HashMap<ThreadId, Vec<ThreadId>>,
+    loading: HashSet<ThreadId>,
+    reconnects: u64,
     pub(super) epoch: Option<Epoch>,
     started: Option<tokio::time::Instant>,
     failure: Option<String>,
     first_failure: Option<String>,
     stages: std::collections::HashMap<ThreadId, String>,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    monitor: Option<tokio_util::task::AbortOnDropHandle<()>>,
     busy: bool,
     #[cfg(unix)]
     mirror: Option<codex_app_server_transport::LaunchEnvironmentMirror>,
@@ -37,7 +42,23 @@ pub(super) struct Recovery {
 
 impl Recovery {
     pub(super) fn loading(&self, id: ThreadId) -> bool {
-        self.returning_trees.values().any(|tree| tree.contains(&id))
+        self.loading.contains(&id)
+    }
+
+    pub(super) fn begin_return(&mut self, root: ThreadId, ids: impl Iterator<Item = ThreadId>) {
+        self.returning_trees.entry(root).or_insert_with(|| {
+            let members: Vec<_> = ids.collect();
+            self.loading.extend(members.iter().copied());
+            members
+        });
+    }
+
+    pub(super) fn end_return(&mut self, root: ThreadId) -> Option<Vec<ThreadId>> {
+        let members = self.returning_trees.remove(&root)?;
+        for member in &members {
+            self.loading.remove(member);
+        }
+        Some(members)
     }
 
     fn update_id(&self) -> Option<String> {
@@ -93,7 +114,7 @@ impl Router {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(super) fn monitor_owner(&self) {
+    pub(super) async fn monitor_owner(&self, processor: std::sync::Weak<MessageProcessor>) {
         let Some(process) = self.peer.clone() else {
             return;
         };
@@ -101,14 +122,16 @@ impl Router {
             return;
         };
         let routes = Arc::downgrade(&self.routes);
-        tokio::spawn(async move {
+        let active = self.active.clone();
+        let incoming = self.incoming.clone();
+        let monitor = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let exited = matches!(process.running().await, Ok(false));
-                let Some(routes) = routes.upgrade() else {
+                let Some(shared) = routes.upgrade() else {
                     return;
                 };
-                let mut routes = routes.lock().await;
+                let mut routes = shared.lock().await;
                 if routes.recovery.epoch != Some(epoch) || !routes.recovery.recovering {
                     return;
                 }
@@ -119,6 +142,21 @@ impl Router {
                     owner = epoch.target,
                     "The daemon exited while serving transferred conversations"
                 );
+                routes.recovery.returning = false;
+                drop(routes);
+                let Some(processor) = processor.upgrade() else {
+                    return;
+                };
+                // A peer can exit after loading a returning tree but before resuming it.
+                if incoming.resume_loaded(&processor).await.is_err() {
+                    tracing::error!("Cannot resume a suspended chat after peer exit");
+                }
+                incoming.finish_return().await;
+                let mut routes = shared.lock().await;
+                if routes.recovery.epoch != Some(epoch) {
+                    return;
+                }
+                active.store(false, Ordering::Release);
                 routes.local = None;
                 routes.live = false;
                 routes.recovery = Recovery::default();
@@ -134,6 +172,8 @@ impl Router {
                 return;
             }
         });
+        self.routes.lock().await.recovery.monitor =
+            Some(tokio_util::task::AbortOnDropHandle::new(monitor));
     }
 
     pub(super) async fn negotiate(&mut self) -> Result<()> {
@@ -156,6 +196,12 @@ impl Router {
             generation: state.epoch.map_or(1, |epoch| epoch.generation + 1),
         };
         state.started.get_or_insert_with(tokio::time::Instant::now);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            state.monitor = None;
+        }
+        state.stages.clear();
+        state.reconnects = 0;
         state.epoch = Some(epoch);
         state.reverse = self.reverse;
         state.reverse_target = self.reverse.then(|| self.path.clone());
@@ -196,12 +242,31 @@ impl Router {
     ) {
         let mut routes = self.routes.lock().await;
         let state = &mut routes.recovery;
-        let previous = id.and_then(|id| state.stages.insert(id, phase.to_owned()));
+        let mut count = 1;
+        let previous = if phase == "reconnecting" {
+            state.reconnects = state.reconnects.saturating_add(1);
+            count = state.reconnects;
+            if !count.is_power_of_two() {
+                return;
+            }
+            None
+        } else if let Some(id) = id {
+            if matches!(
+                phase,
+                "preparing" | "released" | "loaded" | "checkingOwnership"
+            ) {
+                state.stages.insert(id, phase.to_owned())
+            } else {
+                state.stages.remove(&id)
+            }
+        } else {
+            None
+        };
         let event = json!({
             "timestampMs": chrono::Utc::now().timestamp_millis(), "elapsedMs": state.elapsed(),
             "updateId":state.update_id(), "generation":state.epoch.map(|e|e.generation),
             "processPid":std::process::id(), "release":super::version(), "reverse":state.reverse,
-            "previousStage":previous, "stage":phase, "threadId":id, "turnId":turn, "failure":failure,
+            "previousStage":previous, "stage":phase, "occurrences":count, "threadId":id, "turnId":turn, "failure":failure,
         });
         drop(routes);
         if let Err(error) =
@@ -237,6 +302,9 @@ impl Router {
             }
         };
         let mut routes = self.routes.lock().await;
+        if routes.recovery.failure.as_ref() == Some(&reason) {
+            return;
+        }
         routes
             .recovery
             .first_failure
@@ -297,12 +365,14 @@ impl Router {
         resume_attempted: bool,
     ) -> Result<String> {
         let mut delay = Duration::from_millis(250);
-        loop {
+        for attempt in 1..=4 {
             match self.command(Command::Discard(id)).await {
                 Ok(reply) if reply == "running" || reply == "released" => return Ok(reply),
                 result if self.epoch.is_none() => return result,
                 _ => {
-                    self.record_chat("checkingOwnership", id, None).await;
+                    if attempt == 1 {
+                        self.record_chat("checkingOwnership", id, None).await;
+                    }
                     #[cfg(any(target_os = "macos", target_os = "linux"))]
                     if let Some(process) = &self.peer
                         && matches!(process.running().await, Ok(false))
@@ -313,11 +383,15 @@ impl Router {
                         self.record_chat("interruptedAfterResume", id, None).await;
                         anyhow::bail!("The writer exited before confirming ownership of {id}");
                     }
-                    tokio::time::sleep(delay).await;
-                    delay = (delay * 2).min(Duration::from_secs(5));
+                    if attempt < 4 {
+                        tokio::time::sleep(delay).await;
+                        delay *= 2;
+                    }
                 }
             }
         }
+        self.record_chat("ownershipUnconfirmed", id, None).await;
+        anyhow::bail!("Cannot confirm handoff ownership after four attempts")
     }
 
     #[cfg(unix)]
@@ -352,9 +426,7 @@ impl Router {
             if let Command::Load(transfer) = &operation {
                 routes
                     .recovery
-                    .returning_trees
-                    .entry(transfer.id)
-                    .or_insert_with(|| transfer.members().map(|t| t.id).collect());
+                    .begin_return(transfer.id, transfer.members().map(|t| t.id));
             }
         }
         let root = match &operation {
@@ -391,7 +463,7 @@ impl Router {
 
     async fn reverse(
         mut self,
-        processor: &MessageProcessor,
+        processor: &Arc<MessageProcessor>,
         public: std::path::PathBuf,
     ) -> Result<()> {
         self.path = public;
@@ -449,6 +521,7 @@ impl Router {
 
     pub(super) async fn clear_routes(&self) {
         let mut routes = self.routes.lock().await;
+        self.active.store(false, Ordering::Release);
         routes.local = None;
         routes.live = false;
         routes.recovery = Recovery::default();
@@ -460,12 +533,12 @@ impl Router {
 
     pub(crate) async fn control(
         &self,
-        processor: &MessageProcessor,
+        processor: &Arc<MessageProcessor>,
         standby: bool,
         public: std::path::PathBuf,
-        successor: &Successor,
         command: &str,
     ) -> String {
+        let successor = &self.incoming;
         match command {
             "transfer:version" => super::version(),
             "transfer:identity" => std::process::id().to_string(),
@@ -490,7 +563,10 @@ impl Router {
                     routes.recovery.busy = true;
                 }
                 let result = if standby {
-                    self.clone().reverse(processor, public).await
+                    match successor.resume_loaded(processor).await {
+                        Ok(()) => self.clone().reverse(processor, public).await,
+                        Err(error) => Err(error),
+                    }
                 } else {
                     let result = self.revert().await;
                     if result.is_ok() {
