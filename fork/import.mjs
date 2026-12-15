@@ -31,20 +31,43 @@ export function importRelease(previous, version, source) {
   return snapshot;
 }
 
-// Keep the vendor snapshot exact. Only the PR branch replaces upstream workflows.
+// [ag] A squash merge preserves the tree but does not preserve the snapshot parent.
+const marker = "fork/upstream.txt";
+
+export function recordsSnapshot(ref, snapshot) {
+  return git("ls-tree", "--name-only", ref, "--", marker) === marker &&
+    git("show", ref + ":" + marker) === snapshot;
+}
+
+export function includesSnapshot(ref, snapshot) {
+  return recordsSnapshot(ref, snapshot) || git("merge-base", snapshot, ref) === snapshot;
+}
+
+export function squashArguments(url, pr) {
+  if (pr.state !== "OPEN" || pr.isDraft || pr.mergeable !== "MERGEABLE" || pr.autoMergeRequest) return [];
+  return ["pr", "merge", url, "--squash", "--auto", "--match-head-commit", pr.headRefOid];
+}
+
+// Use the previous upstream tree as the base even after GitHub squashes an import.
 export function prepareCandidate(snapshot, main) {
   git("read-tree", snapshot);
   git("restore", "--source=" + main, "--staged", "--", ".github/workflows");
   const tree = git("write-tree");
-  const candidate = git("commit-tree", tree, "-p", snapshot, "-m", "Retain fork workflows for Codex " + versionOf(snapshot));
+  const version = versionOf(snapshot);
+  const candidate = git("commit-tree", tree, "-p", snapshot, "-m", "Retain fork workflows for Codex " + version);
   let merged;
   try {
-    merged = git("merge-tree", "--write-tree", main, candidate);
+    merged = git("merge-tree", "--write-tree", "--merge-base=" + snapshot + "^", main, candidate);
   } catch (error) {
     if (error.status !== 1) throw error;
-    // Leave the conflict visible on the PR for manual resolution.
+    // Do not publish conflict markers or enable automatic merging for this candidate.
     console.error(error.stdout);
     return candidate;
   }
-  return git("commit-tree", merged, "-p", main, "-p", candidate, "-m", "Merge Codex " + versionOf(snapshot));
+  git("read-tree", merged);
+  const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+    input: snapshot + "\n", encoding: "utf8"
+  }).trim();
+  git("update-index", "--add", "--cacheinfo", "100644," + blob + "," + marker);
+  return git("commit-tree", git("write-tree"), "-p", main, "-m", "Import OpenAI Codex " + version);
 }

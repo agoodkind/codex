@@ -35,6 +35,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - Forked conversations and side chats request a prompt suggestion from inherited history before their first local message, while new conversations with an empty history wait for the first reply.
 - Automated tests verify that reopened, forked, and side chats display a prompt suggestion before their first local message.
 - On `integrate/*` branches, the **Fork tests** job blocks automatic merging if the pull request omits or ignores any `ag_` Rust test that passed on `main`.
+- The importer requests squash merges and tracks the upstream snapshot across releases. Tests cover consecutive imports, workflow preservation, and conflicts that require manual resolution.
 
 ## [0.177.4+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.1) · December 13, 2026
 
