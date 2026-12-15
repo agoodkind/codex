@@ -4,9 +4,19 @@ name: Release Codex for Apple Silicon
 on:
   push:
     branches: [main]
+  # Pull requests that change the release build only cross-compile the CLI.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/actions/fork-rust-cache/**
+      - .github/workflows/fork-release.yml
+      - fork/cross/**
 
+# Each pull request builds in its own group and never waits for a release.
 concurrency:
-  group: fork-release
+  group: >-
+    ${{ github.event_name == 'pull_request' &&
+        format('fork-release-pr-{0}', github.event.pull_request.number) || 'fork-release' }}
   queue: max
 
 permissions:
@@ -20,6 +30,7 @@ env:
 
 jobs:
   prepare:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -38,11 +49,16 @@ jobs:
 
   cli:
     needs: prepare
+    if: >-
+      ${{ !cancelled() &&
+          (github.event_name == 'pull_request' || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
       CARGO_INCREMENTAL: "0"
-      CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+      # Pull request builds do not publish, and fork tests also build revision 1.
+      CODEX_FORK_REVISION: >-
+        ${{ github.event_name == 'pull_request' && '1' || needs.prepare.outputs.revision }}
       RUSTC_WRAPPER: sccache
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
@@ -133,7 +149,7 @@ jobs:
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
 
   status:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name == 'push' }}
     needs: [prepare, cli, sign, publish]
     runs-on: ubuntu-latest
     permissions:
