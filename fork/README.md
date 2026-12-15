@@ -111,7 +111,7 @@ On `integrate/*` branches, the **Fork tests** job compares the passing Rust test
 
 The [Apple Silicon release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
-Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables.
+Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time, peak process memory, and CPU use of each phase.
 
 The [release tests](release/release_test.rb) verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
 

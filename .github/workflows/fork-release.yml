@@ -52,11 +52,11 @@ jobs:
       - name: Cross-compile the Apple Silicon CLI
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
-        run: /usr/bin/time -v bash fork/cross/build.sh
+        run: bash fork/cross/build.sh
       - uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-${{ github.job }}
-          path: codex-rs/target/cargo-timings/cargo-timing.html
+          path: codex-rs/target/cargo-timings/cargo-timing-*.html
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@v7

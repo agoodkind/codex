@@ -6,6 +6,7 @@ set -euo pipefail
 : "${CODEX_FORK_REVISION:?Set CODEX_FORK_REVISION to the release revision}"
 : "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory}"
 : "${V8_PATCH:?Run fork/cross/refresh.sh in an earlier workflow step}"
+: "${GITHUB_STEP_SUMMARY:?Set GITHUB_STEP_SUMMARY to the job summary file}"
 
 readonly OSXCROSS_REVISION=b33c43447090a204d16faa54b0cbeccd063b8c5c
 readonly OSXCROSS="$RUNNER_TEMP/osxcross"
@@ -45,13 +46,37 @@ export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$CC_aarch64_apple_darwin"
 
 cd codex-rs
 rustup target add "$TARGET"
-# Four concurrent Rust compilers exhausted 16 GB while compiling the CLI.
 # Cargo reads CARGO_LOG before it starts sccache, which hashes the variable.
 # The release binary stores only a debug map to runner object files that the job
 # discards. Skip line tables to lower ThinLTO memory and time.
-cargo build --jobs 2 --config "$V8_PATCH" --locked --release --timings \
-    --config 'env.CARGO_LOG.value=""' --config env.CARGO_LOG.force=true \
-    --config 'profile.release.debug="none"' \
-    --target "$TARGET" --package codex-cli --bin codex
+readonly BUILD_ARGS=(
+    --config "$V8_PATCH" --locked --release --timings
+    --config 'env.CARGO_LOG.value=""' --config env.CARGO_LOG.force=true
+    --config 'profile.release.debug="none"'
+    --target "$TARGET" --package codex-cli
+)
+readonly METRICS="$RUNNER_TEMP/build-metrics.md"
+read -r _ MEMORY_KIB _ < <(grep MemTotal /proc/meminfo)
+{
+    echo "Runner: $(nproc) CPUs, $MEMORY_KIB KiB memory"
+    echo
+    echo "| Phase | Wall time | Peak process memory | CPU use |"
+    echo "| --- | --- | --- | --- |"
+} > "$METRICS"
+
+measure() {
+    local phase=$1
+    shift
+    /usr/bin/time --append --output "$METRICS" \
+        --format "| $phase | %e s | %M KiB | %P |" "$@"
+}
+
+# Four concurrent Rust compilers exhausted 16 GB while compiling the CLI.
+measure "Dependencies (2 jobs)" cargo build --jobs 2 "${BUILD_ARGS[@]}" --lib
+# Rustc runs one ThinLTO job per Cargo job token for the codex binary, the only
+# remaining unit, so give it every runner core.
+measure "codex binary ($(nproc) jobs)" \
+    cargo build --jobs "$(nproc)" "${BUILD_ARGS[@]}" --bin codex
+tee -a "$GITHUB_STEP_SUMMARY" < "$METRICS"
 llvm-lipo "target/$TARGET/release/codex" -verify_arch arm64
 install -Dm755 "target/$TARGET/release/codex" ../cli/bin/codex
