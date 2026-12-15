@@ -261,6 +261,16 @@ impl ThreadManager {
         &self,
         thread: Arc<crate::CodexThread>,
     ) -> CodexResult<crate::ThreadEvictionOutcome> {
+        self.try_evict_v2_thread_with_policy(thread, crate::ThreadEvictionPolicy::Standard)
+            .await
+    }
+
+    /// As for `try_evict_v2_thread`, with additional safeguards for observed sessions.
+    pub async fn try_evict_v2_thread_with_policy(
+        &self,
+        thread: Arc<crate::CodexThread>,
+        policy: crate::ThreadEvictionPolicy,
+    ) -> CodexResult<crate::ThreadEvictionOutcome> {
         // Backend selection is fixed before the manager is shared or starts any threads.
         if self.state.agent_control_factory.is_some() {
             return Err(CodexErr::InvalidRequest(
@@ -270,7 +280,9 @@ impl ThreadManager {
         let Ok(membership) = thread.session.services.local_agent_runtime.admit_start() else {
             return Ok(crate::ThreadEvictionOutcome::Busy);
         };
-        self.state.try_evict_v2_thread(thread, &membership).await
+        self.state
+            .try_evict_v2_thread(thread, &membership, policy)
+            .await
     }
 
     /// [ag] Preserve an idle child's queued results until its root transfers.
@@ -294,7 +306,12 @@ impl ThreadManager {
             return Ok(Some(crate::ThreadEvictionOutcome::Busy));
         };
         self.state
-            .evict_v2_thread(thread, &membership, /*for_update*/ true)
+            .evict_v2_thread(
+                thread,
+                &membership,
+                crate::ThreadEvictionPolicy::PreserveSessionState,
+                /*for_update*/ true,
+            )
             .await
             .map(Some)
     }

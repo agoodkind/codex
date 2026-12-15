@@ -12,13 +12,14 @@ use rmcp::RoleServer;
 use rmcp::ServerHandler;
 use rmcp::ServiceExt;
 use rmcp::model::ClientCapabilities;
-use rmcp::model::CustomRequest;
-use rmcp::model::CustomResult;
 use rmcp::model::GetPromptRequestParams;
 use rmcp::model::GetPromptResponse;
+use rmcp::model::GetSkillRequestParams;
+use rmcp::model::GetSkillResult;
 use rmcp::model::Implementation;
 use rmcp::model::InitializeRequestParams;
 use rmcp::model::ListPromptsResult;
+use rmcp::model::ListSkillsResult;
 use rmcp::model::PaginatedRequestParams;
 use rmcp::model::PromptArgument;
 use rmcp::model::PromptMessage;
@@ -28,6 +29,10 @@ use rmcp::model::ReadResourceResult;
 use rmcp::model::Role;
 use rmcp::model::ServerCapabilities;
 use rmcp::model::ServerConfig;
+use rmcp::model::Skill;
+use rmcp::model::SkillFrontmatter;
+use rmcp::model::SkillResource;
+use rmcp::model::SkillResources;
 use rmcp::service::RequestContext;
 use sha2::Digest;
 use sha2::Sha256;
@@ -39,6 +44,21 @@ const EXAMPLE: &str = "skill://docs/pdf/example.md";
 const SKILL: &str = "---\nname: pdf\ndescription: Read PDFs\n---\nRead example.md";
 
 struct Server;
+
+fn pdf_skill() -> Skill {
+    let file = |uri: &str, text: &str| {
+        SkillResource::new(
+            uri,
+            format!("sha256:{:x}", Sha256::digest(text.as_bytes())),
+            text.len() as u64,
+        )
+    };
+    Skill::new(
+        URI,
+        SkillFrontmatter::new("pdf", "Read PDFs"),
+        SkillResources::Files(vec![file(URI, SKILL), file(EXAMPLE, "original")]),
+    )
+}
 
 impl InProcessTransportFactory for Server {
     fn open(&self) -> BoxFuture<'static, std::io::Result<DuplexStream>> {
@@ -55,13 +75,11 @@ impl InProcessTransportFactory for Server {
 
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        let mut caps = ServerCapabilities::builder()
+        let caps = ServerCapabilities::builder()
             .enable_prompts()
             .enable_resources()
+            .enable_skills()
             .build();
-        caps.extensions
-            .get_or_insert_default()
-            .insert(SKILLS_EXTENSION.into(), Default::default());
         ServerConfig::new(caps)
     }
 
@@ -99,27 +117,27 @@ impl ServerHandler for Server {
         .into())
     }
 
-    async fn on_custom_request(
+    async fn list_skills(
         &self,
-        req: CustomRequest,
+        params: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
-    ) -> Result<CustomResult, McpError> {
-        let file = |uri: &str, text: &str| json!({"uri":uri, "size":text.len(), "digest":format!("sha256:{:x}", Sha256::digest(text.as_bytes()))});
-        let entry = json!({
-            "uri": URI, "frontmatter": {"name":"pdf","description":"Read PDFs"},
-            "resources": [file(URI, SKILL), file(EXAMPLE, "original")]
-        });
-        match req.method.as_str() {
-            "skills/list" if req.params.as_ref().and_then(|p| p.get("cursor")).is_none() => {
-                Ok(CustomResult::new(json!({"skills":[], "nextCursor":"next"})))
-            }
-            "skills/list" => Ok(CustomResult::new(json!({"skills":[entry]}))),
-            "skills/get" => {
-                assert_eq!(req.params.unwrap()["uri"], URI);
-                Ok(CustomResult::new(json!({"skill":entry})))
-            }
-            method => panic!("Unexpected request: {method}"),
+    ) -> Result<ListSkillsResult, McpError> {
+        if let Some(cursor) = params.and_then(|params| params.cursor) {
+            assert_eq!(cursor, "next");
+            return Ok(ListSkillsResult::with_all_items(vec![pdf_skill()]));
         }
+        let mut first = ListSkillsResult::with_all_items(Vec::new());
+        first.next_cursor = Some("next".into());
+        Ok(first)
+    }
+
+    async fn get_skill(
+        &self,
+        params: GetSkillRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, McpError> {
+        assert_eq!(params.uri, URI);
+        Ok(GetSkillResult::new(pdf_skill()))
     }
 
     async fn read_resource(

@@ -8,7 +8,7 @@ Typing `$` lists prompts and skills from connected MCP servers alongside local s
 
 Submitting the message loads the instructions from the selected server. Prompts accept arguments in the order the server specifies. Quotes group words into a single argument. If a required argument is missing or the server cannot load the instructions, Codex displays the error and restores the draft.
 
-Codex discovers prompts with `prompts/list` and skills through the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview). Codex checks skill metadata and verifies files against the server’s manifest when the server supplies one.
+Codex discovers prompts with `prompts/list`. For servers that advertise the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview), Codex lists skills with `skills/list` and retrieves the selected skill with `skills/get`. Codex checks skill metadata and verifies files against the server’s manifest when the server supplies one.
 
 ## ChatGPT for Chrome on macOS
 
@@ -118,7 +118,7 @@ Both updaters check each executable and library against its signing requirement.
 
 The [sync workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
 
-GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in `fork/upstream.txt` in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
+GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
 
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
 

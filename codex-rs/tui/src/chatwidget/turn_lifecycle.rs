@@ -23,6 +23,9 @@ pub(super) struct TurnLifecycleState {
     pub(super) received_live_answer: bool,
     pub(super) suggestion_requested: bool,
     pub(super) suggestion_summary: Option<codex_protocol::config_types::ReasoningSummary>,
+    /// Pin the running turn's behavior even if the next turn's settings change.
+    pub(super) persistent_turn: bool,
+    pub(super) sleep_item_id: Option<String>,
     pub(super) running_from_history: bool,
     pub(super) elapsed_at_idle: Option<(String, std::time::Duration)>,
     pub(super) last_turn_id: Option<String>,
@@ -47,6 +50,8 @@ impl TurnLifecycleState {
             received_live_answer: false,
             suggestion_requested: false,
             suggestion_summary: None,
+            persistent_turn: false,
+            sleep_item_id: None,
             running_from_history: false,
             elapsed_at_idle: None,
             last_turn_id: None,
@@ -63,6 +68,7 @@ impl TurnLifecycleState {
     pub(super) fn start(&mut self, now: Instant) {
         self.steer_hint = SteerHint::Hidden;
         self.agent_turn_running = true;
+        self.sleep_item_id = None;
         self.running_from_history = false;
         self.goal_status_active_turn_started_at = Some(now);
         self.sleep_inhibitor.set_turn_running(/*turn_running*/ true);
@@ -73,10 +79,16 @@ impl TurnLifecycleState {
         self.agent_turn_running = false;
         // [ag] Forget the live answer when its turn ends.
         self.received_live_answer = false;
+        self.persistent_turn = false;
+        self.sleep_item_id = None;
         self.running_from_history = false;
         self.goal_status_active_turn_started_at = None;
         self.sleep_inhibitor
             .set_turn_running(/*turn_running*/ false);
+    }
+
+    pub(super) fn is_persistent_turn(&self) -> bool {
+        self.agent_turn_running && self.persistent_turn
     }
 
     pub(super) fn is_running_or_admitted(&self) -> bool {
