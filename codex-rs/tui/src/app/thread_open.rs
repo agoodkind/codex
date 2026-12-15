@@ -23,6 +23,16 @@ pub(super) fn resume_blocked_by_update(error: &color_eyre::Report) -> bool {
         .is_some_and(crate::app_server_session::resume_blocked_by_update)
 }
 
+// [ag] A daemon-wide update does not identify the writer of this conversation.
+pub(super) fn handoff_in_progress(
+    events: &AppEventSender,
+    key: crate::backend_id::ThreadKey,
+) -> bool {
+    events
+        .thread_server(key)
+        .is_some_and(|server| server.updating || server.retiring)
+}
+
 #[derive(Default)]
 pub(super) struct ThreadOpenState {
     restriction: Option<Restriction>,
@@ -54,7 +64,7 @@ impl ThreadOpenState {
         if server.thread_params_mode() == crate::ThreadParamsMode::Embedded
             && !server.uses_embedded_app_server()
             && (resume_blocked_by_update(error)
-                || (events.header_update_status(key).in_progress()
+                || (handoff_in_progress(events, key)
                     && crate::app_server_session::is_active_writer_error(error)))
         {
             Some(Self {

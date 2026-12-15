@@ -755,17 +755,22 @@ pub async fn run_main_with_transport_options(
     // SQLx enters the caller's span for each command. Skip enter/exit records
     // that can block its worker on stderr while holding a write transaction.
     // Preserve span boundaries, busy/idle timings, and explicit events.
+    // [ag] Keep update failures and ownership changes in the managed daemon log.
+    let mut stderr_filter = EnvFilter::from_default_env();
+    if managed_daemon && std::env::var_os("RUST_LOG").is_none() {
+        stderr_filter = EnvFilter::new("error,codex_app_server::handoff=info");
+    }
     let stderr_fmt: StderrLogLayer = match log_format_from_env() {
         LogFormat::Json => tracing_subscriber::fmt::layer()
             .json()
             .with_writer(codex_app_server_daemon::stderr_writer)
             .with_span_events(stderr_span_events())
-            .with_filter(EnvFilter::from_default_env())
+            .with_filter(stderr_filter)
             .boxed(),
         LogFormat::Default => tracing_subscriber::fmt::layer()
             .with_writer(codex_app_server_daemon::stderr_writer)
             .with_span_events(stderr_span_events())
-            .with_filter(EnvFilter::from_default_env())
+            .with_filter(stderr_filter)
             .boxed(),
     };
 
@@ -1201,6 +1206,9 @@ pub async fn run_main_with_transport_options(
                         }
                     } => {
                         update = None;
+                        if standby && global_pause && !confirmed {
+                            initialize_notification_sender.set_retiring(false);
+                        }
                         // [ag] The successor already owns every released conversation.
                         snapshot_finished |= confirmed && rolling;
                         rolling = false;
@@ -1320,6 +1328,19 @@ pub async fn run_main_with_transport_options(
                                 if update.is_none() && !shutdown_state.requested() {
                                     let clients = connections.iter().filter_map(|(id, session)| session.initialized().then_some(*id)).collect();
                                     global_pause = true;
+                                    if standby {
+                                        initialize_notification_sender.set_retiring(true);
+                                        update = Some(Box::pin(daemon_update::return_chats(
+                                            processor.turn_admission.clone(),
+                                            running_turn_count_rx.clone(),
+                                            Arc::clone(&initialize_notification_sender),
+                                            clients,
+                                            Arc::clone(&processor).wait_for_active_turns(),
+                                            ready,
+                                            acknowledged,
+                                        )));
+                                        continue;
+                                    }
                                     update = daemon_update::start(
                                         &processor.turn_admission,
                                         running_turn_count_rx.clone(),
@@ -1333,6 +1354,10 @@ pub async fn run_main_with_transport_options(
                             }
                             // [ag] Earlier fork updaters can still request an idle restart.
                             TransportEvent::DaemonShutdownIfIdle { reply, acknowledged } => {
+                                if update.is_some() {
+                                    let _ = reply.send(false);
+                                    continue;
+                                }
                                 let check = processor.turn_admission.pause_if_idle(
                                     &running_turn_count_rx, processor.idle_for_update(),
                                 );

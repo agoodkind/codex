@@ -557,6 +557,42 @@ impl PidBackend {
     }
 }
 
+// [ag] A lost control connection does not prove that the successor released its writers.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub struct SuccessorProcess {
+    pid: u32,
+    identity: identity::ProcessIdentity,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl SuccessorProcess {
+    pub async fn capture(socket: &codex_uds::UnixStream) -> Result<Self> {
+        socket.ensure_same_user()?;
+        let pid = socket.peer_pid()?;
+        let (zombie, identity) = identity::read_process_details(pid).await?;
+        anyhow::ensure!(!zombie, "The successor exited before migration");
+        Ok(Self { pid, identity })
+    }
+
+    pub async fn running(&self) -> Result<bool> {
+        if !process_exists(self.pid) {
+            return Ok(false);
+        }
+        match self.identity.matches_process(self.pid).await {
+            Ok((zombie, same)) => Ok(same && !zombie),
+            Err(_) if !process_exists(self.pid) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn stop_if_idle(&self, path: &Path) -> Result<bool> {
+        if !self.running().await? {
+            return Ok(false);
+        }
+        crate::client::request_idle_shutdown(path, self.pid).await
+    }
+}
+
 /// Wait for a published process to exit without modifying its PID reservation.
 pub(crate) async fn wait_for_process_exit(pid_file: &Path) {
     loop {

@@ -78,6 +78,28 @@ pub(super) async fn ownership(path: &Path, command: String) -> Result<String> {
     read(&mut socket).await
 }
 
+// [ag] Capture the identity from the same socket that answers the version check.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) async fn verify(
+    path: &Path,
+    target: &str,
+) -> Result<codex_app_server_daemon::SuccessorProcess> {
+    timeout(IO_TIMEOUT, async {
+        let mut socket = open(path, "ws://localhost/daemon/shutdown").await?;
+        let process = codex_app_server_daemon::SuccessorProcess::capture(socket.get_ref()).await?;
+        socket
+            .send(Message::Text("transfer:version".into()))
+            .await?;
+        anyhow::ensure!(
+            read(&mut socket).await? == target,
+            "The successor did not confirm {target}"
+        );
+        Ok(process)
+    })
+    .await
+    .context("The successor did not answer the version check")?
+}
+
 pub(super) async fn command(path: &Path, command: String) -> Result<String> {
     timeout(IO_TIMEOUT, async {
         let mut socket = open(path, "ws://localhost/daemon/shutdown").await?;
@@ -167,7 +189,8 @@ async fn forward(
     match &mut message {
         JSONRPCMessage::Request(request) => request.id = wrap(&request.id)?,
         JSONRPCMessage::Notification(notification)
-            if notification.method == "remoteControl/status/changed" =>
+            // The private daemon's drain only affects its own conversations.
+            if matches!(notification.method.as_str(), "remoteControl/status/changed" | "daemon/update/status/changed") =>
         {
             return Ok(());
         }

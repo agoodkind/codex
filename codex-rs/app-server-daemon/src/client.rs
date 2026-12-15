@@ -170,9 +170,9 @@ pub(crate) async fn wait_for_update(socket_path: &Path, pid: u32) -> Result<Upda
     }
 }
 
-// [ag] Exercise the idle request that older updaters still send.
-#[cfg(all(test, unix))]
-async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Result<bool> {
+// [ag] A predecessor can finish rollback if the updater exits during migration.
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+pub(crate) async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Result<bool> {
     timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
         let mut websocket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
         websocket
