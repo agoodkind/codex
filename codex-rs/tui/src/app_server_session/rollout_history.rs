@@ -388,7 +388,9 @@ impl AppServerSession {
                     && metadata
                         .as_ref()
                         .is_some_and(|thread| thread.history_mode == ThreadHistoryMode::Legacy)));
-        params.exclude_turns = paginated && !known_legacy;
+        // [ag] A temporary thread can only report the current turn during attachment.
+        params.exclude_turns =
+            paginated && !known_legacy && !metadata.as_ref().is_some_and(|thread| thread.ephemeral);
         if params.exclude_turns {
             rollout_maintenance_guard = None;
         }
@@ -500,17 +502,24 @@ impl AppServerSession {
         scope: HistoryHydrationScope<'_>,
     ) -> Result<AppServerStartedThread> {
         Self::validate_thread_response(&response.thread, thread_id)?;
-        self.hydrate_initial_thread_history(
-            &mut response.thread,
-            response.turns_backwards_cursor.clone(),
-            response.items_backwards_cursor.clone(),
-            Some(config),
-            Some(local_settings),
-            scope,
-        )
-        .await?;
-        self.restore_saved_chat_title(config.codex_home.as_path(), thread_id, &mut response.thread)
+        // [ag] Only the terminal has the earlier transcript of a temporary side chat.
+        if !response.thread.ephemeral {
+            self.hydrate_initial_thread_history(
+                &mut response.thread,
+                response.turns_backwards_cursor.clone(),
+                response.items_backwards_cursor.clone(),
+                Some(config),
+                Some(local_settings),
+                scope,
+            )
+            .await?;
+            self.restore_saved_chat_title(
+                config.codex_home.as_path(),
+                thread_id,
+                &mut response.thread,
+            )
             .await;
+        }
         let fork_parent_title = self
             .fork_parent_title_from_app_server(response.thread.forked_from_id.as_deref())
             .await;

@@ -22,8 +22,19 @@ impl ChatWidget {
         self.submit_user_message_with_shell_escape_policy(user_message, ShellEscapePolicy::Disallow)
     }
 
+    #[cfg(test)]
     pub(crate) fn set_side_conversation_active(&mut self, active: bool) {
-        self.active_side_conversation = active;
+        self.set_side_storage(
+            active.then_some(crate::app_server_session::SideChatStorage::Attached),
+        );
+    }
+
+    pub(crate) fn set_side_storage(
+        &mut self,
+        storage: Option<crate::app_server_session::SideChatStorage>,
+    ) {
+        self.side_storage = storage;
+        let active = storage.is_some();
         let placeholder = if active {
             self.side_placeholder_text.clone()
         } else {
@@ -37,7 +48,15 @@ impl ChatWidget {
     }
 
     pub(crate) fn side_conversation_active(&self) -> bool {
-        self.active_side_conversation
+        self.side_storage.is_some()
+    }
+
+    // [ag] A temporary side chat can inherit a persistent parent's configuration.
+    pub(super) fn queues_locally(&self) -> bool {
+        match self.side_storage {
+            Some(storage) => storage == crate::app_server_session::SideChatStorage::Temporary,
+            None => self.config.ephemeral,
+        }
     }
 
     pub(crate) fn set_side_conversation_context_label(&mut self, label: Option<String>) {

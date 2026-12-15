@@ -90,7 +90,7 @@ impl ChatWidget {
     }
 
     pub(super) fn handle_service_tier_command_dispatch(&mut self, command: ServiceTierCommand) {
-        if self.active_side_conversation {
+        if self.side_conversation_active() {
             self.add_error_message(format!(
                 "'/{}' is unavailable in side conversations. {SIDE_SLASH_COMMAND_UNAVAILABLE_HINT}",
                 command.name
@@ -340,7 +340,7 @@ impl ChatWidget {
                 self.show_session_checkout_picker(ManagedWorktreeMode::New, /*name*/ None);
             }
             SlashCommand::Archive => {
-                if self.active_side_conversation {
+                if self.side_conversation_active() {
                     if let Some(target) = self.thread_id {
                         self.app_event_tx.send(AppEvent::RequestSideArchive(target));
                     }
@@ -1372,7 +1372,7 @@ impl ChatWidget {
             voice_command_enabled: self.realtime_conversation_available_for_thread,
             worktrees_enabled: self.local_worktree_operations,
             allow_elevate_sandbox,
-            side_conversation_active: self.active_side_conversation,
+            side_conversation_active: self.side_conversation_active(),
         }
     }
 
@@ -1472,7 +1472,7 @@ impl ChatWidget {
     }
 
     fn ensure_slash_command_allowed_in_side_conversation(&mut self, cmd: SlashCommand) -> bool {
-        if !self.active_side_conversation || cmd.available_in_side_conversation() {
+        if !self.side_conversation_active() || cmd.available_in_side_conversation() {
             return true;
         }
         self.add_error_message(format!(

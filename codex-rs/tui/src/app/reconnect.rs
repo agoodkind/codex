@@ -812,7 +812,30 @@ impl App {
             channel.backend_id = Some(app_server.backend_id());
             {
                 let mut store = channel.store.lock().await;
-                store.set_session(started.session, started.turns);
+                // [ag] Temporary conversations only have a live transcript.
+                if self.threads.side_threads.get(&id).is_some_and(|side| {
+                    side.storage == crate::app_server_session::SideChatStorage::Temporary
+                }) && let Some(previous) = self.threads.thread_event_channels.get(&id)
+                {
+                    let mut cached = previous.store.lock().await;
+                    *store = std::mem::replace(
+                        &mut *cached,
+                        ThreadEventStore::new(THREAD_EVENT_CHANNEL_CAPACITY),
+                    );
+                    store.session = Some(started.session);
+                    if let Some(active) = started
+                        .turns
+                        .into_iter()
+                        .find(|turn| turn.status == TurnStatus::InProgress)
+                    {
+                        store.active_turn_id = Some(active.id.clone());
+                        if !store.turns.iter().any(|turn| turn.id == active.id) {
+                            store.evicted_active_turn = Some(Box::new(active));
+                        }
+                    }
+                } else {
+                    store.set_session(started.session, started.turns);
+                }
                 store.input_state = input.clone();
             }
             self.threads.thread_event_channels.insert(id, channel);

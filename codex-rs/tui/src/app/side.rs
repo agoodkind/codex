@@ -218,7 +218,7 @@ impl App {
         }
         let clear_side_ui = |chat_widget: &mut crate::chatwidget::ChatWidget| {
             chat_widget.set_side_conversation_context_label(/*label*/ None);
-            chat_widget.set_side_conversation_active(/*active*/ false);
+            chat_widget.set_side_storage(None);
             chat_widget.clear_thread_rename_block();
             chat_widget.set_interrupted_turn_notice_mode(InterruptedTurnNoticeMode::Default);
         };
@@ -272,8 +272,7 @@ impl App {
                 .chat_widget
                 .set_thread_rename_block_message(SIDE_RENAME_BLOCK_MESSAGE),
         }
-        self.chat_widget
-            .set_side_conversation_active(/*active*/ true);
+        self.chat_widget.set_side_storage(Some(storage));
         self.chat_widget
             .set_interrupted_turn_notice_mode(InterruptedTurnNoticeMode::Suppress);
         let mut label_parts = Vec::new();

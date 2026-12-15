@@ -733,7 +733,7 @@ pub(crate) struct ChatWidget {
     thread_id: Option<ThreadId>,
     thread_name: Option<String>,
     thread_rename_block_message: Option<String>,
-    active_side_conversation: bool,
+    side_storage: Option<crate::app_server_session::SideChatStorage>,
     pub(crate) opening_dot: Option<crate::dot::Opening>,
     pub(crate) dot_room: Option<String>,
     dot_typing: Option<crate::dot::cell::TypingIndicator>,
