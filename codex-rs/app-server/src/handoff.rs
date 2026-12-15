@@ -229,9 +229,11 @@ impl Router {
                     .unwrap_or_else(|| self.path.clone()),
             )
         };
-        cell.get_or_try_init(|| bridge::connect(&path, initialize, writer))
-            .await
-            .cloned()
+        cell.get_or_try_init(|| {
+            bridge::connect(&path, initialize, writer, Arc::downgrade(&self.routes))
+        })
+        .await
+        .cloned()
     }
 
     async fn send(&self, id: ConnectionId, message: JSONRPCMessage) {

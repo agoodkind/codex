@@ -124,6 +124,7 @@ pub(super) async fn connect(
     path: &Path,
     initialize: JSONRPCRequest,
     writer: mpsc::Sender<QueuedOutgoingMessage>,
+    routes: std::sync::Weak<tokio::sync::Mutex<super::Routes>>,
 ) -> Result<Bridge> {
     let socket = timeout(IO_TIMEOUT, async {
         let mut socket = open(path, "ws://localhost/").await?;
@@ -156,7 +157,7 @@ pub(super) async fn connect(
     let subscriptions = Subscriptions::default();
     let subscribed = subscriptions.clone();
     tokio::spawn(async move {
-        if let Err(error) = relay(socket, writer, rx, subscribed).await {
+        if let Err(error) = relay(socket, writer, rx, subscribed, routes).await {
             tracing::warn!(%error, "The client lost its connection to the successor");
         }
     });
@@ -217,15 +218,47 @@ async fn forward(
         .map_err(|_| anyhow::anyhow!("The client disconnected"))
 }
 
+// A resume reply can arrive after another connection finished returning that chat.
+fn classify_writer(
+    routes: &super::Routes,
+    id: ThreadId,
+    error: &mut codex_app_server_protocol::JSONRPCErrorError,
+) {
+    let Some(epoch) = routes.recovery.epoch else {
+        return;
+    };
+    let local = routes
+        .local
+        .as_ref()
+        .is_some_and(|local| local.contains(&id));
+    let changing = routes.transferring.contains_key(&id) || routes.recovery.loading(id);
+    let classification = if changing {
+        "transferring"
+    } else if local {
+        "returned"
+    } else {
+        "unverified"
+    };
+    let detected = local.then_some(epoch.source);
+    tracing::warn!(thread_id = %id, expected_pid = epoch.target, detected_pid = ?detected,
+        generation = epoch.generation, classification, "Writer conflict during daemon handoff");
+    if local || changing {
+        *error = crate::error_code::invalid_request("Codex is reconnecting to this conversation.");
+        error.data = Some(serde_json::json!({"reason":"serverUpdating","threadId":id}));
+    }
+}
+
 async fn relay(
     mut socket: Socket,
     writer: mpsc::Sender<QueuedOutgoingMessage>,
     mut rx: mpsc::Receiver<Submission>,
     subscribed: Subscriptions,
+    routes: std::sync::Weak<tokio::sync::Mutex<super::Routes>>,
 ) -> Result<()> {
     let mut resumes = HashMap::<RequestId, Completion>::new();
     let mut queued = HashSet::new();
     let mut subscriptions = HashMap::new();
+    let mut opening = HashMap::new();
     let mut closing = None;
     loop {
         tokio::select! {
@@ -255,6 +288,9 @@ async fn relay(
                 if let JSONRPCMessage::Request(request) = &message {
                     match request.method.as_str() {
                         "thread/start" | "thread/fork" | "thread/resume" => {
+                            if request.method == "thread/resume" && let Some(id) = super::thread_id(request) {
+                                opening.insert(request.id.clone(), id);
+                            }
                             subscriptions.insert(request.id.clone(), None);
                         }
                         "thread/unsubscribe" => {
@@ -274,7 +310,18 @@ async fn relay(
                 }
             }
             result = read(&mut socket) => {
-                let message = serde_json::from_str(&result?)?;
+                let mut message = serde_json::from_str(&result?)?;
+                match &mut message {
+                    JSONRPCMessage::Response(reply) => { opening.remove(&reply.id); }
+                    JSONRPCMessage::Error(reply) => {
+                        if let Some(thread) = opening.remove(&reply.id)
+                            && reply.error.message.contains("already has an active writer")
+                            && let Some(routes) = routes.upgrade() {
+                            classify_writer(&*routes.lock().await, thread, &mut reply.error);
+                        }
+                    }
+                    _ => {}
+                }
                 // [ag] Restore each client's subscriptions after a reverse migration.
                 let thread = match &message {
                     JSONRPCMessage::Response(reply) => match subscriptions.remove(&reply.id) {
@@ -376,6 +423,24 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
+    #[test]
+    fn ag_writer_conflicts_require_evidence_for_the_specific_chat() {
+        let mut routes = super::super::Routes::default();
+        routes.recovery.epoch = Some(super::super::Epoch {
+            source: 1,
+            target: 2,
+            generation: 1,
+        });
+        let id = ThreadId::new();
+        let mut error = crate::error_code::invalid_request("thread already has an active writer");
+        routes.local = Some([ThreadId::new()].into());
+        classify_writer(&routes, id, &mut error);
+        assert_eq!(error.data, None);
+        routes.local.as_mut().unwrap().insert(id);
+        classify_writer(&routes, id, &mut error);
+        assert_eq!(error.data.unwrap()["reason"], "serverUpdating");
+    }
+
     #[tokio::test]
     async fn ag_successor_hides_resume_and_routes_approval_replies_to_the_correct_server()
     -> Result<()> {
@@ -452,7 +517,7 @@ mod tests {
         };
         let client = async {
             let (writer, mut messages) = mpsc::channel(1);
-            let bridge = connect(&path, initialize, writer).await?;
+            let bridge = connect(&path, initialize, writer, std::sync::Weak::new()).await?;
             bridge.attach(thread).await?;
             for _ in 0..2 {
                 let OutgoingMessage::Forwarded(request) = messages.recv().await.unwrap().message
