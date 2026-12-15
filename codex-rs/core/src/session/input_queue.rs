@@ -316,6 +316,16 @@ impl InputQueue {
             .all(PendingMailboxCommunication::can_save_for_update)
     }
 
+    // [ag] Defer instead of waiting for a delivery while the tree excludes new starts.
+    pub(super) fn queued_results_for_update(&self) -> Option<usize> {
+        let mut pending = self.mailbox_pending_mails.try_lock().ok()?;
+        self.read_mailbox(&mut pending);
+        pending
+            .iter()
+            .all(PendingMailboxCommunication::can_save_for_update)
+            .then_some(pending.len())
+    }
+
     pub(super) async fn close_root_for_update(
         &self,
         runtime: &LocalAgentRuntime,

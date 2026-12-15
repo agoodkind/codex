@@ -52,6 +52,7 @@ use crate::unified_exec::MIN_EMPTY_YIELD_TIME_MS;
 use crate::unified_exec::MIN_YIELD_TIME_MS;
 use crate::unified_exec::ProcessEntry;
 use crate::unified_exec::ProcessStore;
+use crate::unified_exec::TerminalProcess;
 use crate::unified_exec::TerminalSession;
 use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
@@ -1035,7 +1036,12 @@ impl UnifiedExecProcessManager {
         request: WriteStdinRequest<'_>,
     ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
         let process_id = request.terminal.process_id;
-        let locked_process = &request.terminal.process;
+        let locked_process = match &request.terminal.process {
+            TerminalProcess::Live(process) => process,
+            TerminalProcess::Completed(result) => {
+                return self.collect_completed(context, request, result).await;
+            }
+        };
         if let Some(call_id) = trace_id(&request.terminal.call_id) {
             tracing::Span::current().record("original_exec_call_id", call_id);
         }
@@ -1044,7 +1050,11 @@ impl UnifiedExecProcessManager {
         // A queued write must observe strict review enabled while it was waiting.
         let strict_auto_review = context.step_context.turn.strict_auto_review_enabled();
         let approval = {
-            let store = self.process_store.lock().await;
+            let mut store = self.process_store.lock().await;
+            if store.transferred {
+                return Err(UnifiedExecError::Cancelled);
+            }
+            store.captured = false;
             let entry = store
                 .processes
                 .get(&process_id)
@@ -1397,6 +1407,7 @@ impl UnifiedExecProcessManager {
         let stopped = store.is_none();
         let pruned_entry = store.and_then(|mut store| {
             let pruned_entry = Self::prune_processes_if_needed(&mut store);
+            store.captured = false;
             store.processes.insert(process_id, entry);
             process.mark_managed();
             pruned_entry
@@ -1850,8 +1861,11 @@ impl UnifiedExecProcessManager {
     }
 
     fn prune_processes_if_needed(store: &mut ProcessStore) -> Option<ProcessEntry> {
-        if store.processes.len() < MAX_UNIFIED_EXEC_PROCESSES {
+        if store.processes.len() + store.completed.len() < MAX_UNIFIED_EXEC_PROCESSES {
             return None;
+        }
+        if let Some(id) = store.completed.keys().next().copied() {
+            return store.remove(id);
         }
 
         let mut meta: Vec<(i32, Instant, bool)> = store
@@ -1930,6 +1944,8 @@ impl UnifiedExecProcessManager {
                 .drain()
                 .map(|(_, entry)| entry)
                 .collect();
+            processes.completed.clear();
+            processes.captured = false;
             processes.reserved_process_ids.clear();
             entries
         };
@@ -1950,13 +1966,21 @@ impl UnifiedExecProcessManager {
         process_id: i32,
     ) -> Result<TerminalSession, UnifiedExecError> {
         let store = self.process_store.lock().await;
+        if let Some(result) = store.completed.get(&process_id) {
+            return Ok(TerminalSession {
+                process_id,
+                process: TerminalProcess::Completed(Arc::clone(result)),
+                call_id: result.call_id.clone(),
+                environment_id: result.environment_id.clone(),
+            });
+        }
         let entry = store
             .processes
             .get(&process_id)
             .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
         Ok(TerminalSession {
             process_id,
-            process: Arc::clone(&entry.process),
+            process: TerminalProcess::Live(Arc::clone(&entry.process)),
             call_id: entry.call_id.clone(),
             environment_id: entry.environment_id.clone(),
         })
@@ -1964,7 +1988,8 @@ impl UnifiedExecProcessManager {
 
     // [ag] A running turn may still need output from a command that already exited.
     pub(crate) async fn has_uncollected_commands(&self) -> bool {
-        !self.process_store.lock().await.processes.is_empty()
+        let store = self.process_store.lock().await;
+        !store.processes.is_empty() || !store.completed.is_empty()
     }
 
     pub(crate) async fn list_processes(&self) -> Vec<BackgroundTerminalInfo> {

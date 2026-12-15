@@ -751,7 +751,6 @@ pub(crate) async fn run_turn(
                 // every tool finished before the next request starts.
                 if completed_for_update
                     && model_needs_follow_up
-                    && !has_pending_input
                     && !mailbox_preempted
                     && unfinished_plan_id.is_none()
                     && super::turn_suspension::pause_for_update(&turn_context, &cancellation_token)

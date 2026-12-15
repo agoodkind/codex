@@ -378,9 +378,17 @@ impl std::fmt::Debug for TurnEnvironment {
     }
 }
 
+// [ag] This private attachment belongs to one recovery request.
+pub(crate) struct RecoveryEnvironment {
+    pub(crate) environment: codex_protocol::launch_environment::EnvironmentSnapshot,
+    pub(crate) decision: tokio::sync::watch::Receiver<bool>,
+    pub(crate) _pending: tokio_util::task::task_tracker::TaskTrackerToken,
+}
+
 /// Request options for one turn, separate from persistent thread settings.
 #[derive(Default)]
 pub(crate) struct NewTurnContextOptions {
+    pub(crate) recovery_environment: Option<Arc<RecoveryEnvironment>>,
     pub(crate) client_turn_id: Option<String>,
     pub(crate) direct_only_tool_namespaces: Option<Vec<String>>,
     pub(crate) final_output_json_schema: Option<Value>,
@@ -1448,7 +1456,10 @@ impl Session {
         git_enrichment_policy: GitEnrichmentPolicy,
     ) -> Arc<TurnContext> {
         // [ag] Select one environment revision before asynchronous startup work.
-        let launch_environment = codex_protocol::launch_environment::EnvironmentSnapshot::current();
+        let launch_environment = match &options.recovery_environment {
+            Some(recovery) => recovery.environment.clone(),
+            None => codex_protocol::launch_environment::EnvironmentSnapshot::current(),
+        };
         let default_turn_environment = turn_environments.resolve_env(/*target*/ None).ok();
         let mut per_turn_config = Self::build_per_turn_config(
             &session_configuration,
@@ -1587,6 +1598,9 @@ impl Session {
                 .unwrap_or_else(|| HostSkillsSnapshot::new(Arc::new(SkillLoadOutcome::default()))),
         );
         turn_context.launch_environment = launch_environment;
+        if let Some(recovery) = options.recovery_environment {
+            turn_context.extension_data.insert_arc(recovery);
+        }
         if let Some(discovery) = skill_discovery {
             turn_context.extension_data.insert(discovery);
         }

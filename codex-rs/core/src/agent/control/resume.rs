@@ -102,6 +102,94 @@ impl LocalAgentControl {
         })
     }
 
+    // [ag] Reopen only this transferred V1 child and its actual ancestors. The
+    // ordinary recursive resume would also start watchers for unrelated siblings.
+    pub(crate) async fn load_legacy_child_for_update(
+        &self,
+        root: &Arc<CodexThread>,
+        child_id: ThreadId,
+    ) -> CodexResult<LoadedSuspendedAgent> {
+        let state = self.runtime.upgrade()?;
+        let root_id = root.startup_metadata().thread_id;
+        let mut id = child_id;
+        let mut visited = HashSet::new();
+        let mut chain = Vec::new();
+        while id != root_id {
+            if !visited.insert(id) {
+                return Err(CodexErr::InvalidRequest(
+                    "cycle in V1 agent ancestry".into(),
+                ));
+            }
+            let stored = state
+                .read_stored_thread(ReadThreadParams {
+                    thread_id: id,
+                    include_archived: false,
+                    include_history: false,
+                })
+                .await?;
+            let SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+                parent_thread_id, ..
+            }) = &stored.source
+            else {
+                return Err(CodexErr::InvalidRequest(format!(
+                    "thread {id} is not a child of {root_id}"
+                )));
+            };
+            if stored
+                .parent_thread_id
+                .is_some_and(|parent| parent != *parent_thread_id)
+            {
+                return Err(CodexErr::InvalidRequest(format!(
+                    "inconsistent stored parent of {id}"
+                )));
+            }
+            id = *parent_thread_id;
+            chain.push(stored);
+        }
+        if chain.is_empty() {
+            return Err(CodexErr::InvalidRequest("expected a V1 child".into()));
+        }
+        let mut thread = Arc::clone(root);
+        for stored in chain.into_iter().rev() {
+            let id = stored.thread_id;
+            let parent = thread.startup_metadata().thread_id;
+            thread = if let Ok(loaded) = state.get_thread(id).await {
+                loaded
+            } else {
+                let mut config = thread.session.get_config().await.as_ref().clone();
+                if config.model_provider_id != stored.model_provider {
+                    return Err(CodexErr::InvalidRequest(format!(
+                        "V1 provider changed for {id}"
+                    )));
+                }
+                if let Some(model) = stored.model {
+                    config.model = Some(model);
+                }
+                config.model_reasoning_effort = stored.reasoning_effort;
+                Box::pin(self.resume_single_agent_from_rollout(
+                    config,
+                    id,
+                    stored.source,
+                    root.session.session_id(),
+                ))
+                .await?
+                .0
+            };
+            if thread.agent_tree_id() != root.agent_tree_id()
+                || thread.multi_agent_version() != Some(MultiAgentVersion::V1)
+                || thread.session_source().parent_thread_id() != Some(parent)
+            {
+                return Err(CodexErr::InvalidRequest(format!(
+                    "V1 child {id} changed owner"
+                )));
+            }
+        }
+        Ok(LoadedSuspendedAgent {
+            thread,
+            _residency: None,
+        })
+    }
+
     pub(crate) async fn resume_agent(
         &self,
         config: Config,

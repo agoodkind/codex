@@ -1202,7 +1202,7 @@ impl LocalAgentControl {
         Ok(resumed)
     }
 
-    async fn resume_single_agent_from_rollout(
+    pub(super) async fn resume_single_agent_from_rollout(
         &self,
         config: Config,
         thread_id: ThreadId,

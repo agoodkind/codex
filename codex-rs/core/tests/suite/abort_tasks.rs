@@ -537,6 +537,419 @@ fn child_reports(history: &[RolloutItem], sender: &str) -> Vec<String> {
         .collect()
 }
 
+// [ag] Hold each model step after its real tool runs and before Core saves its result.
+struct StepGate(
+    tokio::sync::mpsc::UnboundedSender<(String, String, tokio::sync::oneshot::Sender<()>)>,
+);
+
+impl codex_extension_api::ToolLifecycleContributor for StepGate {
+    fn on_tool_finish<'a>(
+        &'a self,
+        input: codex_extension_api::ToolFinishInput<'a>,
+    ) -> codex_extension_api::ToolLifecycleFuture<'a> {
+        Box::pin(async move {
+            if matches!(input.tool_name.name.as_str(), "list_agents" | "update_plan") {
+                let (release, wait) = tokio::sync::oneshot::channel();
+                self.0
+                    .send((
+                        input.thread_store.level_id().to_owned(),
+                        input.turn_id.to_owned(),
+                        release,
+                    ))
+                    .expect("test should receive the completed tool");
+                let _ = wait.await;
+            }
+        })
+    }
+}
+
+// [ag] A recovered turn uses the sender's snapshot. A new turn selects current exports.
+#[tokio::test]
+async fn ag_live_update_resumes_original_environment() -> anyhow::Result<()> {
+    use codex_protocol::launch_environment::EnvironmentSnapshot;
+
+    let server = start_mock_server().await;
+    let (sender, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
+    extensions.tool_lifecycle_contributor(Arc::new(StepGate(sender)));
+    extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
+    let extensions = Arc::new(extensions.build());
+    let builder = || {
+        test_codex()
+            .with_extensions(Arc::clone(&extensions))
+            .with_model("gpt-5.6-sol")
+            .with_config(|config| {
+                config
+                    .features
+                    .enable(Feature::Collab)
+                    .expect("enable collaboration");
+                config
+                    .features
+                    .enable(Feature::MultiAgentV2)
+                    .expect("enable V2");
+            })
+    };
+    let list = |id| {
+        sse(vec![
+            ev_response_created(id),
+            ev_function_call_with_namespace(id, "collaboration", "list_agents", "{}"),
+            ev_completed(id),
+        ])
+    };
+    mount_sse_once(&server, list("source")).await;
+    let source = builder().build_with_auto_env(&server).await?;
+    let input = || {
+        TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "List workers".into(),
+            text_elements: Vec::new(),
+        }])
+    };
+    source.codex.start_or_steer_turn(input()).await?;
+    let (_, turn_id, release) = tokio::time::timeout(Duration::from_secs(10), steps.recv())
+        .await?
+        .expect("started turn");
+    let token = tokio_util::sync::CancellationToken::new();
+    let update =
+        source
+            .thread_manager
+            .suspend_agent_tree_for_update(&source.codex, &token, async |_| true);
+    tokio::pin!(update);
+    assert!(futures::poll!(update.as_mut()).is_pending());
+    release.send(()).expect("allow source tool result");
+    let saved = update.await?.expect("suspended tree");
+    assert_eq!(saved.root_turn_id.as_ref(), Some(&turn_id));
+
+    let replacement = start_mock_server().await;
+    let requests = mount_sse_sequence(
+        &replacement,
+        vec![
+            list("recovered"),
+            sse_completed("done"),
+            list("later"),
+            sse_completed("complete"),
+        ],
+    )
+    .await;
+    let target = builder()
+        .restart_with_auto_env(&replacement, &source)
+        .await?;
+    let marker = "CODEX_TEST_LIVE_TURN";
+    let snapshot =
+        EnvironmentSnapshot::from_vars(HashMap::from([(marker.into(), "original".into())]));
+    let request = || RecoverTurnRequest {
+        turn_id: turn_id.clone(),
+        thread_settings: Default::default(),
+        trace: None,
+        prompt_cache_ttl: None,
+        cyber_access_program: None,
+    };
+    let abandoned = codex_core::UpdateBarrier::new();
+    assert_matches!(
+        target
+            .codex
+            .recover_turn_for_update(request(), snapshot.clone(), &abandoned)
+            .await?,
+        codex_core::StartIfIdleSubmission::Started { .. }
+    );
+    abandoned.abort().await;
+    assert!(!target.codex.has_active_turn().await);
+    assert!(requests.requests().is_empty());
+    let barrier = codex_core::UpdateBarrier::new();
+    assert_matches!(
+        target
+            .codex
+            .recover_turn_for_update(request(), snapshot, &barrier)
+            .await?,
+        codex_core::StartIfIdleSubmission::Started { .. }
+    );
+    assert!(requests.requests().is_empty());
+    barrier.commit();
+    for recovered in [true, false] {
+        if !recovered {
+            target.codex.start_or_steer_turn(input()).await?;
+        }
+        let (_, current, release) = tokio::time::timeout(Duration::from_secs(10), steps.recv())
+            .await?
+            .expect("next tool call");
+        let environment = target
+            .codex
+            .active_turn_launch_environment(&current)
+            .await
+            .expect("current exports");
+        assert_eq!(turn_id == current, recovered);
+        assert_eq!(environment.vars().contains_key(marker), recovered);
+        release.send(()).expect("finish tool");
+        ThreadIdle::wait(&target.codex).await;
+    }
+    let requests = requests.requests();
+    assert_eq!(requests[0].inputs_of_type("function_call_output").len(), 1);
+    Ok(())
+}
+
+// [ag] Legacy agents use their persisted thread IDs instead of V2 paths.
+#[tokio::test]
+async fn ag_live_update_restores_legacy_child() -> anyhow::Result<()> {
+    use codex_protocol::protocol::MultiAgentVersion;
+    let server = start_mock_server().await;
+    let (sender, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
+    extensions.tool_lifecycle_contributor(Arc::new(StepGate(sender)));
+    let extensions = Arc::new(extensions.build());
+    let builder = || {
+        test_codex()
+            .with_extensions(Arc::clone(&extensions))
+            .with_model_info_override("gpt-5.5", |model| {
+                model.multi_agent_version = Some(MultiAgentVersion::V1);
+            })
+            .with_config(|config| {
+                config
+                    .features
+                    .enable(Feature::Collab)
+                    .expect("enable collaboration");
+                config
+                    .features
+                    .set_enabled(Feature::MultiAgentV2, false)
+                    .expect("enable V1");
+                config.update_plan_enabled = true;
+            })
+    };
+    let source = builder().build_with_auto_env(&server).await?;
+    mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("spawn"),
+            ev_function_call_with_namespace(
+                "worker",
+                "multi_agent_v1",
+                "spawn_agent",
+                &json!({"message":"Check the file"}).to_string(),
+            ),
+            ev_completed("spawn"),
+        ]),
+    )
+    .await;
+    mount_response_handler(&server, |request| {
+        let metadata = request.body_json();
+        let id = metadata["client_metadata"]["thread_id"]
+            .as_str()
+            .expect("thread id");
+        sse_response(sse(vec![
+            ev_response_created("step"),
+            ev_function_call(
+                id,
+                "update_plan",
+                &json!({"plan":[{"step":"Check the file","status":"in_progress"}]}).to_string(),
+            ),
+            ev_completed("step"),
+        ]))
+    })
+    .await;
+    let root_id = source.session_configured.thread_id;
+    source
+        .codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Inspect the file".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let mut gates = Vec::new();
+    let mut turns = HashMap::new();
+    for _ in 0..2 {
+        let (id, turn, release) = tokio::time::timeout(Duration::from_secs(10), steps.recv())
+            .await?
+            .expect("running legacy turn");
+        assert!(
+            turns
+                .insert(codex_protocol::ThreadId::from_string(&id)?, turn)
+                .is_none()
+        );
+        gates.push(release);
+    }
+    assert_eq!(
+        source.codex.multi_agent_version(),
+        Some(MultiAgentVersion::V1)
+    );
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let update =
+        source
+            .thread_manager
+            .suspend_agent_tree_for_update(&source.codex, &cancel, async |ids| ids.len() == 2);
+    tokio::pin!(update);
+    assert!(futures::poll!(update.as_mut()).is_pending());
+    for gate in gates {
+        gate.send(()).expect("finish legacy tool");
+    }
+    let tree = tokio::time::timeout(Duration::from_secs(10), update)
+        .await??
+        .expect("suspended legacy tree");
+    assert_eq!(tree.root_turn_id, turns.remove(&root_id));
+    assert_eq!(tree.child_turns, turns);
+    let (&child_id, _) = turns.iter().next().expect("original child");
+    let target_server = start_mock_server().await;
+    let target = builder()
+        .restart_with_auto_env(&target_server, &source)
+        .await?;
+    let child = target
+        .thread_manager
+        .load_update_agent(&target.codex, child_id)
+        .await?;
+    assert_eq!(child.thread.agent_tree_id(), target.codex.agent_tree_id());
+    assert_eq!(child.thread.startup_metadata().thread_id, child_id);
+    assert_eq!(
+        child.thread.session_source().parent_thread_id(),
+        Some(root_id)
+    );
+    assert!(!child.thread.has_active_turn().await);
+    Ok(())
+}
+
+#[test_case(true; "live siblings and a nested agent")]
+#[test_case(false; "finished children with unread errors")]
+#[tokio::test]
+async fn ag_live_update_retries_the_same_tree(live: bool) -> anyhow::Result<()> {
+    let server = start_mock_server().await;
+    let (sender, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
+    extensions.tool_lifecycle_contributor(Arc::new(StepGate(sender)));
+    extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
+    let source = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .with_model("gpt-5.6-sol")
+        .with_config(|config| {
+            config.multi_agent_v2.max_concurrent_threads_per_session = 5;
+            config
+                .features
+                .enable(Feature::Collab)
+                .expect("enable collaboration");
+            config
+                .features
+                .enable(Feature::MultiAgentV2)
+                .expect("enable V2");
+            config
+                .features
+                .set_enabled(Feature::WakeOnAgentMessages, false)
+                .expect("leave results unread");
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let spawn = |name: &str| {
+        ev_function_call_with_namespace(
+            name,
+            "collaboration",
+            "spawn_agent",
+            &json!({
+                "message": name, "task_name": name, "fork_turns": "none"
+            })
+            .to_string(),
+        )
+    };
+    let mut initial = vec![ev_response_created("start"), spawn("alpha"), spawn("beta")];
+    if !live {
+        initial.push(spawn("gamma"));
+    }
+    initial.push(ev_completed("start"));
+    mount_sse_once(&server, sse(initial)).await;
+    let root_id = source.session_configured.thread_id;
+    let requests = std::sync::atomic::AtomicUsize::new(0);
+    let spawned_leaf = std::sync::atomic::AtomicBool::new(false);
+    mount_response_handler(&server, move |request| {
+        let body = request.body_json();
+        let parent = body["client_metadata"]["x-codex-parent-thread-id"].as_str();
+        if parent.is_some() && !live {
+            return sse_response(sse_failed("child", "insufficient_quota", "quota exceeded"));
+        }
+        if parent == Some(root_id.to_string().as_str())
+            && request.inputs_of_type("function_call_output").is_empty()
+            && !spawned_leaf.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return sse_response(sse(vec![
+                ev_response_created("nested"),
+                spawn("leaf"),
+                ev_completed("nested"),
+            ]));
+        }
+        let index = requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = format!("list-{index}");
+        sse_response(sse(vec![
+            ev_response_created(&id),
+            ev_function_call_with_namespace(&id, "collaboration", "list_agents", "{}"),
+            ev_completed(&id),
+        ]))
+    })
+    .await;
+    let manager = &source.thread_manager;
+    let mut created = manager.subscribe_thread_created();
+    let codex_core::TurnInputSubmission::Started { turn_id, .. } = source
+        .codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "test parent".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?
+    else {
+        panic!("expected a running root");
+    };
+    for _ in 0..3 {
+        let child = tokio::time::timeout(Duration::from_secs(10), created.recv())
+            .await
+            .expect("worker creation")?;
+        if !live {
+            ThreadIdle::wait(&*manager.get_thread(child).await?).await;
+        }
+    }
+    let mut expected = codex_core::SuspendedAgentTree {
+        root_turn_id: Some(turn_id.clone()),
+        ..Default::default()
+    };
+    for allow in [false, true] {
+        let mut releases = Vec::new();
+        let count = if live { 4 } else { 1 };
+        for _ in 0..count {
+            let (id, turn, release) = tokio::time::timeout(Duration::from_secs(10), steps.recv())
+                .await
+                .expect("worker step")
+                .expect("tool result");
+            let id = codex_protocol::ThreadId::from_string(&id)?;
+            if id == root_id {
+                assert_eq!(turn, turn_id);
+            } else if !allow {
+                assert_eq!(expected.child_turns.insert(id, turn), None);
+            } else {
+                assert_eq!(expected.child_turns.get(&id), Some(&turn));
+            }
+            releases.push(release);
+        }
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let update = manager.suspend_agent_tree_for_update(&source.codex, &cancel, async |ids| {
+            assert_eq!(ids.len(), 4);
+            allow
+        });
+        tokio::pin!(update);
+        assert!(futures::poll!(update.as_mut()).is_pending());
+        for release in releases {
+            release
+                .send(())
+                .expect("tool must finish on its current host");
+        }
+        let outcome = tokio::time::timeout(Duration::from_secs(10), update).await??;
+        if allow {
+            assert_eq!(outcome.as_ref(), Some(&expected));
+        } else {
+            assert_eq!(outcome, None);
+        }
+    }
+    if !live {
+        let (history, _, _) = codex_rollout::RolloutRecorder::load_rollout_items(
+            &source.codex.rollout_path().expect("parent history"),
+        )
+        .await?;
+        for name in ["alpha", "beta", "gamma"] {
+            assert_eq!(child_reports(&history, &format!("/root/{name}")).len(), 1);
+        }
+    }
+    Ok(())
+}
+
 // [ag] The child can finish before or after the updater unloads its parent.
 #[test_case(true; "parent already evicted")]
 #[test_case(false; "parent still loaded")]

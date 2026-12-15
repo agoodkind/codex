@@ -66,6 +66,7 @@ impl Handler {
             .services
             .local_agent_runtime
             .control(session.session_id());
+        let _waiting = session.services.local_agent_runtime.begin_agent_wait();
         let mut threads = Vec::with_capacity(receiver_thread_ids.len());
         let mut receiver_agents = Vec::with_capacity(receiver_thread_ids.len());
         let mut target_by_thread_id = HashMap::with_capacity(receiver_thread_ids.len());

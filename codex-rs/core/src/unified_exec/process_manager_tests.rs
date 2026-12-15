@@ -697,7 +697,7 @@ async fn accepted_terminal_input_starts_the_output_window_immediately() {
     // The mock acknowledges immediately. Output can arrive anywhere in the yield window.
     let started = Instant::now();
     assert!(futures::poll!(&mut write).is_pending());
-    let output = terminal.process.output_handles();
+    let output = terminal.process.live().output_handles();
     output
         .output_buffer
         .lock()
@@ -712,6 +712,81 @@ async fn accepted_terminal_input_starts_the_output_window_immediately() {
     manager.release_process_id(terminal.process_id).await;
 }
 
+// [ag] A command result survives repeated updates until a single terminal poll claims it.
+#[tokio::test(start_paused = true)]
+async fn ag_live_update_collects_completed_output_once() {
+    let (context, terminal, _cleanup) = remote_terminal(
+        codex_exec_server::WriteStatus::StdinClosed,
+        /*tty*/ false,
+    )
+    .await;
+    let manager = &context.session.services.unified_exec_manager;
+    let process = terminal.process.live();
+    assert!(!manager.begin_command_transfer().await);
+    process
+        .output_handles()
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"last command output");
+    assert!(matches!(
+        process.write(b"input").await,
+        Err(UnifiedExecError::WriteToStdin)
+    ));
+    process.output_handles().output_closed.cancel();
+    tokio::time::timeout(Duration::from_secs(10), process.exit_published.cancelled())
+        .await
+        .expect("command event");
+    assert!(manager.begin_command_transfer().await);
+    let snapshot = manager.capture_completed().await.expect("saved result");
+    assert_eq!(snapshot.len(), 1);
+    assert!(!format!("{snapshot:?}").contains("last command output"));
+    let encoded = serde_json::to_vec(&snapshot).unwrap();
+    manager
+        .reserve_completed_commands()
+        .unwrap()
+        .commit_transfer();
+    let next = UnifiedExecProcessManager::default();
+    next.restore_completed(serde_json::from_slice(&encoded).unwrap())
+        .await
+        .unwrap();
+    assert!(next.begin_command_transfer().await);
+    let snapshot = next.capture_completed().await.unwrap();
+    next.reserve_completed_commands().unwrap().commit_transfer();
+    let last = UnifiedExecProcessManager::default();
+    last.restore_completed(snapshot).await.unwrap();
+    let terminal = last.resolve_terminal(terminal.process_id).await.unwrap();
+    let request = |input| WriteStdinRequest {
+        terminal: &terminal,
+        input,
+        yield_time_ms: MIN_YIELD_TIME_MS,
+        max_output_tokens: None,
+        truncation_policy: context
+            .step_context
+            .turn
+            .model_info()
+            .truncation_policy
+            .into(),
+        interaction_event: None,
+    };
+    assert_ne!(last.allocate_process_id().await, terminal.process_id);
+    assert!(matches!(
+        last.write_stdin(&context, request("stale")).await,
+        Err(UnifiedExecError::StdinClosed)
+    ));
+    assert!(last.begin_command_transfer().await);
+    assert!(last.capture_completed().await.is_some());
+    let poll = last.write_stdin(&context, request("")).await.unwrap();
+    assert_eq!(poll.raw_output, CapturedStream::from("last command output"));
+    assert_eq!(poll.event_call_id, "call");
+    assert_eq!(poll.process_id, None);
+    assert!(last.reserve_completed_commands().is_none());
+    assert!(matches!(
+        last.write_stdin(&context, request("")).await,
+        Err(UnifiedExecError::UnknownProcessId { .. })
+    ));
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancelled_write_after_remote_exit_preserves_output_and_normal_cleanup() {
     let (context, terminal, mut observed) = remote_terminal(
@@ -721,7 +796,7 @@ async fn cancelled_write_after_remote_exit_preserves_output_and_normal_cleanup()
     .await;
     let manager = &context.session.services.unified_exec_manager;
     let process_id = terminal.process_id;
-    let process = &terminal.process;
+    let process = terminal.process.live();
 
     // A rejected write ends collection without an exit report from the executor.
     assert!(matches!(

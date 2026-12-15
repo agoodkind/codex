@@ -23,6 +23,7 @@ use super::session::SessionConfiguration;
 use super::session::SessionSettingsUpdate;
 use super::thread_settings;
 use super::turn_context::NewTurnContextOptions;
+use super::turn_context::RecoveryEnvironment;
 use super::turn_context::TurnContext;
 use crate::WithTurnExtensionData;
 use crate::agent::helper_daybreak::goal::GoalDaybreakAdmission;
@@ -109,6 +110,7 @@ impl TurnStartKind {
 /// Thread settings are validated up front but only applied after Core accepts
 /// the input. Start-only options are only consumed by `apply_started`.
 struct PreparedTurnInputSettings {
+    recovery_environment: Option<Arc<RecoveryEnvironment>>,
     thread_settings_update: Option<SessionSettingsUpdate>,
     start_options: TurnStartOptions,
     goal_daybreak: Option<Arc<GoalDaybreakAdmission>>,
@@ -122,7 +124,15 @@ impl PreparedTurnInputSettings {
         thread_settings: impl Into<WithTurnExtensionData<ThreadSettingsOverrides>>,
         start_options: TurnStartOptions,
     ) -> CodexResult<Self> {
-        let thread_settings = thread_settings.into();
+        let mut thread_settings = thread_settings.into();
+        let recovery_environment = thread_settings
+            .turn_extension_init
+            .as_mut()
+            .and_then(codex_extension_api::ExtensionDataInit::remove::<RecoveryEnvironment>);
+        if recovery_environment.is_some() {
+            // A migration supplies only this attachment. Never replace thread defaults.
+            thread_settings.turn_extension_init = None;
+        }
         let thread_settings_update = if thread_settings.request
             == ThreadSettingsOverrides::default()
             && thread_settings.turn_extension_init.is_none()
@@ -142,6 +152,7 @@ impl PreparedTurnInputSettings {
         Ok(Self {
             thread_settings_update,
             start_options,
+            recovery_environment,
             goal_daybreak: None,
         })
     }
@@ -189,6 +200,7 @@ impl PreparedTurnInputSettings {
         updates.service_tier_for_turn = service_tier;
 
         let options = NewTurnContextOptions {
+            recovery_environment: self.recovery_environment,
             client_turn_id,
             direct_only_tool_namespaces,
             final_output_json_schema,
