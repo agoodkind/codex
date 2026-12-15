@@ -61,7 +61,7 @@ async fn ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft()
         )
         .await;
         let frame = render_bottom_popup(&app.chat_widget, 80);
-        assert_eq!(frame.contains("Update in progress, please wait."), locked);
+        assert_eq!(frame.contains("Updating Codex"), locked);
         assert_eq!(frame.contains("unsent work"), !locked);
         let closed =
             ServerNotification::ThreadClosed(codex_app_server_protocol::ThreadClosedNotification {
@@ -106,7 +106,7 @@ async fn ag_handoff_keeps_the_live_editor_and_ignores_the_source_close() {
     app.chat_widget.handle_paste("during migration".into());
     let frame = render_bottom_popup(&app.chat_widget, 80);
     assert!(frame.contains("during migration"), "{frame}");
-    assert!(!frame.contains("Update in progress"));
+    assert!(!frame.contains("Updating Codex"));
     server.retiring = false;
     server.version = "1.0.0+ag.16".into();
     app.update_thread_server(owner, &server);
@@ -149,11 +149,7 @@ async fn ag_handoff_shows_the_update_notice_only_for_the_affected_writer() {
             },
         );
         let frame = render_bottom_popup(&app.chat_widget, 80);
-        assert_eq!(
-            frame.contains("Update in progress, please wait."),
-            expected,
-            "{frame}"
-        );
+        assert_eq!(frame.contains("Updating Codex"), expected, "{frame}");
         assert_eq!(frame.contains("open in another app"), !expected, "{frame}");
     }
 }
@@ -244,7 +240,7 @@ async fn ag_update_notice_tracks_daemon_events() {
             )
             .await;
             let frame = render_bottom_popup(&app.chat_widget, 80);
-            assert_eq!(frame.contains("Update in progress, please wait."), updating);
+            assert_eq!(frame.contains("Updating Codex"), updating);
             assert_eq!(frame.contains("unsent work"), !updating);
         }
     }

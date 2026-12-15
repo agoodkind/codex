@@ -220,6 +220,11 @@ impl PidBackend {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) async fn active_pid(&self) -> Result<u32> {
+        Ok(self.active_record().await?.pid)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) async fn prepare_update(
         &self,
         socket_path: &Path,

@@ -356,6 +356,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             session.thread_tool_transport(),
             // [ag] The app retains the resume options until the new connection succeeds.
             app.reconnect.presentation.clone(),
+            Arc::clone(&app.reconnect.retry_now),
         )
         .await?;
         let old_event_tx = app.app_event_tx.channel();

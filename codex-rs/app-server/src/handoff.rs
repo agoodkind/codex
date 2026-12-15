@@ -1,6 +1,9 @@
 //! [ag] Keep the public connection while each conversation changes servers.
 
 mod bridge;
+mod coordination;
+mod pending;
+pub(super) use pending::MAX_REQUESTS;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod recovery;
 mod successor;
@@ -18,16 +21,19 @@ use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadServerChangedNotification;
 use codex_app_server_transport::ConnectionId;
 use codex_app_server_transport::QueuedOutgoingMessage;
-use codex_app_server_transport::TransportEvent;
 use codex_protocol::ThreadId;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
+use pending::Buffered;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use successor::Command;
+use successor::Epoch;
 pub(super) use successor::Successor;
 use tokio::sync::Mutex;
 use tokio::sync::OnceCell;
@@ -54,7 +60,7 @@ struct Peer {
     owns_successor_chat: bool,
 }
 
-type Pending = Vec<(ConnectionId, JSONRPCMessage)>;
+type Pending = Vec<Buffered>;
 
 #[derive(Default)]
 struct Routes {
@@ -63,15 +69,23 @@ struct Routes {
     // [ag] During rollback, start new chats here and keep serving existing writers.
     returning: Option<HashSet<ThreadId>>,
     live: bool,
+    recovery: coordination::Recovery,
     restore: Vec<(transfer::Transfer, Vec<ConnectionId>)>,
     transferring: HashMap<ThreadId, Pending>,
+    budget: pending::Budget,
 }
 
 #[derive(Clone)]
 pub(super) struct Router {
     path: PathBuf,
     live: bool,
-    replay: mpsc::UnboundedSender<TransportEvent>,
+    epoch: Option<Epoch>,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    peer: Option<Arc<codex_app_server_daemon::SuccessorProcess>>,
+    reverse: bool,
+    replay: mpsc::Sender<Buffered>,
+    active: Arc<AtomicBool>,
+    pub(super) incoming: Successor,
     routes: Arc<Mutex<Routes>>,
 }
 
@@ -86,6 +100,7 @@ enum Destination {
     Local,
     Successor,
     Buffered,
+    Full,
     Queue,
 }
 
@@ -100,6 +115,19 @@ impl From<bool> for Destination {
 }
 
 impl Routes {
+    // A reply for one tree cannot commit other trees that have only loaded.
+    fn return_result(&mut self, root: ThreadId, reply: &str) {
+        if matches!(reply, "running" | "released")
+            && let Some(members) = self.recovery.end_return(root)
+            && reply == "running"
+        {
+            for id in members {
+                self.local.get_or_insert_default().insert(id);
+                self.recovery.moved.remove(&id);
+            }
+        }
+    }
+
     fn destination(&mut self, client: ConnectionId, message: &JSONRPCMessage) -> Destination {
         let Some(local) = self.local.as_ref() else {
             return Destination::Local;
@@ -109,7 +137,10 @@ impl Routes {
         };
         if let Some(id) = thread_id(request) {
             if let Some(pending) = self.transferring.get_mut(&id) {
-                pending.push((client, message.clone()));
+                let Some(entry) = self.budget.reserve(client, message) else {
+                    return Destination::Full;
+                };
+                pending.push(entry);
                 return Destination::Buffered;
             }
             if let Some(returning) = &self.returning {
@@ -118,6 +149,8 @@ impl Routes {
             // [ag] The successor can persist follow-ups before the old writer
             // finishes. Steering and answers still target the running operation.
             if self.live
+                && !self.recovery.returning
+                && !self.recovery.reverse
                 && matches!(
                     request.method.as_str(),
                     "thread/queue/add"
@@ -129,9 +162,12 @@ impl Routes {
             {
                 return Destination::Queue;
             }
+            if self.recovery.reverse {
+                return self.recovery.moved.contains(&id).into();
+            }
             return (!local.contains(&id)).into();
         }
-        if self.returning.is_some() {
+        if self.returning.is_some() || self.recovery.returning || self.recovery.reverse {
             return Destination::Local;
         }
         matches!(
@@ -143,11 +179,17 @@ impl Routes {
 }
 
 impl Router {
-    pub(super) fn new(path: PathBuf, replay: mpsc::UnboundedSender<TransportEvent>) -> Self {
+    pub(super) fn new(path: PathBuf, replay: mpsc::Sender<Buffered>) -> Self {
         Self {
             path,
             live: false,
+            epoch: None,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            peer: None,
+            reverse: false,
             replay,
+            active: Arc::default(),
+            incoming: Successor::default(),
             routes: Arc::default(),
         }
     }
@@ -171,7 +213,11 @@ impl Router {
     }
 
     pub(super) async fn close(&self, id: ConnectionId) {
-        self.routes.lock().await.peers.remove(&id);
+        let mut routes = self.routes.lock().await;
+        routes.peers.remove(&id);
+        for batch in routes.transferring.values_mut() {
+            batch.retain(|entry| entry.client != id);
+        }
     }
 
     pub(super) async fn initialize(&self, id: ConnectionId, message: &JSONRPCMessage) {
@@ -184,7 +230,7 @@ impl Router {
     }
 
     async fn bridge(&self, id: ConnectionId) -> Result<bridge::Bridge> {
-        let (cell, initialize, writer) = {
+        let (cell, initialize, writer, path) = {
             let routes = self.routes.lock().await;
             let peer = routes.peers.get(&id).context("The client disconnected")?;
             (
@@ -193,17 +239,35 @@ impl Router {
                     .clone()
                     .context("The client did not initialize")?,
                 peer.writer.clone(),
+                routes
+                    .recovery
+                    .reverse_target
+                    .clone()
+                    .unwrap_or_else(|| self.path.clone()),
             )
         };
-        cell.get_or_try_init(|| bridge::connect(&self.path, initialize, writer))
-            .await
-            .cloned()
+        cell.get_or_try_init(|| {
+            bridge::connect(&path, initialize, writer, Arc::downgrade(&self.routes))
+        })
+        .await
+        .cloned()
     }
 
     async fn send(&self, id: ConnectionId, message: JSONRPCMessage) {
+        let resume = match &message {
+            JSONRPCMessage::Request(request) if request.method == "thread/resume" => {
+                thread_id(request).map(|thread| (request.id.clone(), thread))
+            }
+            _ => None,
+        };
         let result = async { self.bridge(id).await?.send(message).await }.await;
-        if let Err(error) = result {
-            tracing::warn!("Cannot forward the client request: {error:#}");
+        if result.is_err() {
+            if let Some((request, thread)) = resume
+                && self.updating(id, request, thread, true).await
+            {
+                return;
+            }
+            tracing::warn!("Cannot forward the client request to the current owner");
             self.disconnect(id).await;
         }
     }
@@ -214,6 +278,52 @@ impl Router {
         {
             token.cancel();
         }
+    }
+
+    pub(super) async fn route_request(
+        &self,
+        processor: &MessageProcessor,
+        id: ConnectionId,
+        message: &JSONRPCMessage,
+    ) -> bool {
+        if !self.active.load(Ordering::Acquire) {
+            return false;
+        }
+        // An active local turn can start another agent while the updater reconnects.
+        if let JSONRPCMessage::Request(request) = message
+            && let Some(thread) = thread_id(request)
+        {
+            let unknown = {
+                let routes = self.routes.lock().await;
+                !routes.recovery.loading(thread)
+                    && !routes.recovery.reverse
+                    && routes
+                        .local
+                        .as_ref()
+                        .is_some_and(|local| !local.contains(&thread))
+                    && !routes.transferring.contains_key(&thread)
+            };
+            if unknown
+                && processor
+                    .thread_processor
+                    .thread_manager
+                    .get_thread(thread)
+                    .await
+                    .is_ok()
+            {
+                let mut routes = self.routes.lock().await;
+                if !routes.recovery.loading(thread)
+                    && !routes.transferring.contains_key(&thread)
+                    && let Some(local) = &mut routes.local
+                {
+                    local.insert(thread);
+                    if processor.turn_admission.rolling() {
+                        processor.turn_admission.allow_local([thread]);
+                    }
+                }
+            }
+        }
+        self.route(id, message).await
     }
 
     pub(super) async fn route(&self, id: ConnectionId, message: &JSONRPCMessage) -> bool {
@@ -232,6 +342,19 @@ impl Router {
         }
         let choice = {
             let mut routes = self.routes.lock().await;
+            if let JSONRPCMessage::Request(request) = message
+                && request.method == "thread/resume"
+                && let Some(thread) = thread_id(request)
+                && routes.transferring.contains_key(&thread)
+                && routes.live
+                && !routes.recovery.reverse
+            {
+                drop(routes);
+                if self.updating(id, request.id.clone(), thread, false).await {
+                    return true;
+                }
+                routes = self.routes.lock().await;
+            }
             routes.destination(id, message)
         };
         match choice {
@@ -248,16 +371,21 @@ impl Router {
                 true
             }
             Destination::Buffered => true,
+            Destination::Full => {
+                if let JSONRPCMessage::Request(request) = message
+                    && let Some(thread) = thread_id(request)
+                    && !self.updating(id, request.id.clone(), thread, false).await
+                {
+                    self.disconnect(id).await;
+                }
+                true
+            }
         }
     }
 
     async fn command(&self, command: Command) -> Result<String> {
-        let encoded = format!("transfer:{}", serde_json::to_string(&command)?);
-        let result = if self.live && matches!(command, Command::Discard(_) | Command::Status(_)) {
-            bridge::ownership(&self.path, encoded).await
-        } else {
-            bridge::command(&self.path, encoded).await
-        };
+        let encoded = self.encode(&command)?;
+        let result = bridge::command(&self.path, encoded).await;
         if !self.live || result.is_ok() {
             return result;
         }
@@ -267,17 +395,22 @@ impl Router {
             Command::Resume(id) | Command::Discard(id) => *id,
             _ => return result,
         };
-        let query = format!("transfer:{}", serde_json::to_string(&Command::Status(id))?);
-        let state = bridge::ownership(&self.path, query).await?;
+        let query = self.encode(&Command::Status(id))?;
+        let state = bridge::command(&self.path, query).await?;
         if matches!(command, Command::Discard(_)) && matches!(state.as_str(), "waiting" | "loaded")
         {
-            let discard = format!("transfer:{}", serde_json::to_string(&command)?);
-            return bridge::ownership(&self.path, discard).await;
+            let discard = self.encode(&command)?;
+            return bridge::command(&self.path, discard).await;
         }
         Ok(state)
     }
 
-    async fn adopt(&self, transfer: &transfer::Transfer, clients: &[ConnectionId]) -> Result<()> {
+    async fn adopt(
+        &self,
+        transfer: &transfer::Transfer,
+        clients: &[ConnectionId],
+        resume_attempted: &mut bool,
+    ) -> Result<()> {
         let id = transfer.id;
         #[cfg(unix)]
         transfer.send_snapshots(&self.path).await?;
@@ -287,7 +420,11 @@ impl Router {
                 == "loaded",
             "Cannot load conversation {id}"
         );
+        self.record("loaded", Some(transfer), None).await;
         for member in transfer.members() {
+            if self.reverse {
+                break;
+            }
             let attached = if member.id == id {
                 clients
             } else {
@@ -300,6 +437,7 @@ impl Router {
                 }
             }
         }
+        *resume_attempted = true;
         ensure!(
             self.command(Command::Resume(id)).await? == "running",
             "Cannot continue conversation {id}"
@@ -317,6 +455,9 @@ impl Router {
                 };
                 if pending.is_empty() {
                     routes.transferring.remove(&id);
+                    if routes.recovery.reverse {
+                        routes.recovery.moved.insert(id);
+                    }
                     if let Some(local) = &mut routes.local {
                         local.remove(&id);
                     }
@@ -324,8 +465,8 @@ impl Router {
                 }
                 std::mem::take(pending)
             };
-            for (client, message) in batch {
-                self.send(client, message).await;
+            for entry in batch {
+                self.send(entry.client, entry.message()).await;
             }
         }
     }
@@ -387,15 +528,9 @@ impl Router {
     }
 
     fn replay_local(&self, pending: Pending) {
-        for (connection_id, message) in pending {
-            if self
-                .replay
-                .send(TransportEvent::IncomingMessage {
-                    connection_id,
-                    message,
-                })
-                .is_err()
-            {
+        for entry in pending {
+            // Each entry reserves a slot until the transport dequeues it.
+            if self.replay.try_send(entry).is_err() {
                 tracing::warn!("The local dispatcher closed during handoff");
                 return;
             }
@@ -411,6 +546,7 @@ impl Router {
     ) -> Result<()> {
         let subscribers = &processor.thread_processor.thread_state_manager;
         let mut clients = subscribers.subscribed_connection_ids(id).await;
+        self.record_chat("preparing", id, None).await;
         Self::notice(processor, &clients, id, version(), true, false).await;
         let started = tokio::time::Instant::now();
         let mut status = processor
@@ -430,14 +566,19 @@ impl Router {
                 transfer::Release::Deferred(reason) => reason,
                 transfer::Release::Gone => {
                     self.routes.lock().await.transferring.entry(id).or_default();
+                    self.record_chat("closed", id, None).await;
                     self.finish(id).await;
                     tracing::info!(%id, elapsed_ms = started.elapsed().as_millis(), "Released closed chat");
                     return Ok(());
                 }
                 transfer::Release::Ready(transfer) => {
-                    if let Err(error) = self.adopt(&transfer, &clients).await {
+                    self.record("released", Some(&transfer), None).await;
+                    let mut resume_attempted = false;
+                    if let Err(error) = self.adopt(&transfer, &clients, &mut resume_attempted).await
+                    {
+                        self.failure(&error).await;
                         // A lost commit reply does not grant permission to repeat the turn.
-                        match self.command(Command::Discard(id)).await?.as_str() {
+                        match self.resolve_release(id, resume_attempted).await?.as_str() {
                             "running" => {}
                             "released" => {
                                 self.routes.lock().await.restore.push((*transfer, clients));
@@ -466,6 +607,7 @@ impl Router {
                         .await;
                         self.finish(member.id).await;
                     }
+                    self.record("running", Some(&transfer), None).await;
                     tracing::info!(%id, owner = target, elapsed_ms = started.elapsed().as_millis(), "Transferred chat");
                     return Ok(());
                 }
@@ -505,7 +647,9 @@ impl Router {
             let mut routes = self.routes.lock().await;
             routes.live = self.live;
             routes.local = Some(ids.iter().copied().collect());
+            self.active.store(true, Ordering::Release);
         }
+        self.record("routing", None, None).await;
         processor.thread_processor.outgoing.set_retiring(true);
         started
             .send(())
@@ -533,6 +677,7 @@ impl Router {
                 Some(result) = transfers.next() => result,
             };
             if let Err(error) = result {
+                self.failure(&error).await;
                 cancel.cancel();
                 failure.get_or_insert(error);
             }
@@ -567,10 +712,13 @@ impl Router {
             manager.list_thread_ids().await.is_empty(),
             "A conversation opened on the retiring server"
         );
+        self.record("ready", None, None).await;
         ready
             .send(())
             .map_err(|_| anyhow::anyhow!("The updater disconnected before promotion"))?;
-        confirm.await?;
+        confirm
+            .await
+            .context("The updater disconnected before confirmation")?;
         Ok(())
     }
 
@@ -594,25 +742,43 @@ impl Router {
         transfer::resume(processor, transfer).await
     }
 
-    async fn restore_local(&self, processor: &MessageProcessor) {
+    async fn rollback(&self, processor: &Arc<MessageProcessor>) {
         let restore = std::mem::take(&mut self.routes.lock().await.restore);
         for (transfer, clients) in restore {
-            if let Err(error) = Self::restore(processor, &transfer, clients).await {
-                tracing::error!(id=%transfer.id,"Cannot restore the released conversation: {error:#}");
+            match Self::restore(processor, &transfer, clients).await {
+                Ok(()) => self.record("restored", Some(&transfer), None).await,
+                Err(error) => {
+                    self.record(
+                        "restoreFailed",
+                        Some(&transfer),
+                        Some("Could not reopen the released conversation"),
+                    )
+                    .await;
+                    tracing::error!(id=%transfer.id,"Cannot restore the released conversation: {error:#}");
+                }
             }
         }
         processor.thread_processor.outgoing.set_retiring(false);
-        let pending = {
-            let mut routes = self.routes.lock().await;
-            routes.live = false;
-            std::mem::take(&mut routes.transferring)
-        };
-        for id in processor
+        let local = processor
             .thread_processor
             .thread_manager
             .list_thread_ids()
-            .await
-        {
+            .await;
+        let pending = {
+            let mut routes = self.routes.lock().await;
+            if self.epoch.is_some() {
+                // [ag] An updater disconnect does not revoke an accepted writer.
+                routes.local = Some(local.iter().copied().collect());
+                routes.recovery.recovering = true;
+            } else {
+                routes.live = false;
+            }
+            std::mem::take(&mut routes.transferring)
+        };
+        self.record("recovering", None, None).await;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.monitor_owner(Arc::downgrade(processor)).await;
+        for id in local {
             let clients = processor
                 .thread_processor
                 .thread_state_manager
@@ -629,6 +795,8 @@ impl Router {
         let mut routes = self.routes.lock().await;
         routes.local = None;
         routes.returning = None;
+        self.active.store(false, Ordering::Release);
+        routes.recovery = coordination::Recovery::default();
         for peer in routes.peers.values_mut() {
             // [ag] Reattach only clients that used a private writer.
             if peer.owns_successor_chat
@@ -652,7 +820,11 @@ impl Router {
     ) -> bool {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let successor = match bridge::verify(&self.path, &target).await {
-            Ok(process) => process,
+            Ok(process) => {
+                let process = Arc::new(process);
+                self.peer = Some(process.clone());
+                process
+            }
             Err(error) => {
                 tracing::warn!(%target, "Cannot verify the successor: {error:#}");
                 return false;
@@ -668,16 +840,6 @@ impl Router {
             tracing::warn!("The private server did not confirm the expected release {target}");
             return false;
         }
-        #[cfg(unix)]
-        let _environment = match codex_app_server_transport::mirror_launch_environment(&self.path)
-            .await
-        {
-            Ok(guard) => guard,
-            Err(error) => {
-                tracing::warn!("Cannot share the launch environment with the successor: {error}");
-                return false;
-            }
-        };
         // [ag] Older successors only understand one root per transfer.
         #[cfg(unix)]
         {
@@ -692,24 +854,41 @@ impl Router {
                 }
             }
         }
+        if self.live
+            && let Err(error) = self.negotiate().await
+        {
+            self.failure(&error).await;
+            return false;
+        }
         let Some(pause) = processor.turn_admission.pause_for_handoff() else {
             return false;
         };
+        #[cfg(unix)]
+        if let Err(error) = self.mirror().await {
+            self.failure(&error).await;
+            if self.routes.lock().await.local.is_none() {
+                self.finish_rollback().await;
+            }
+            return false;
+        }
         match self
             .transfer_chats(&processor, &target, started, ready, confirm)
             .await
         {
             Ok(()) => {
+                self.record("confirmed", None, None).await;
                 processor.turn_admission.begin_drain();
                 true
             }
             Err(error) => {
-                tracing::warn!(source = %version(), %target, "Cannot finish the daemon update: {error:#}");
+                self.failure(&error).await;
                 drop(pause);
-                self.restore_local(&processor).await;
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
-                self.wait_for_release(&successor, &target).await;
-                self.finish_rollback().await;
+                self.rollback(&processor).await;
+                if self.epoch.is_none() {
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    self.wait_for_release(&successor, &target).await;
+                    self.finish_rollback().await;
+                }
                 false
             }
         }

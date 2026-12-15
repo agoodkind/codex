@@ -94,6 +94,28 @@ impl UpdateRequest {
         .context("Timed out waiting for the daemon to acknowledge the update request")?
     }
 
+    // [ag] A reverse handoff can wait on an active approval. Only the connection
+    // and request write have deadlines, as in a forward handoff.
+    pub(crate) async fn revert(socket_path: &Path) -> Result<bool> {
+        let mut request = timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
+            let mut socket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
+            socket.send(Message::Text("transfer:revert".into())).await?;
+            anyhow::Ok(Self(socket))
+        })
+        .await
+        .context("The daemon did not accept a reverse handoff request")??;
+        match request.read_reply().await?.as_str() {
+            "reverted" => Ok(true),
+            "busy" => Ok(false),
+            _ => anyhow::bail!("The daemon could not restore all conversations"),
+        }
+    }
+
+    pub(crate) async fn transfer_query(socket_path: &Path, query: &str) -> Result<String> {
+        let (_, reply) = Self::begin(socket_path, format!("transfer:{query}")).await?;
+        Ok(reply)
+    }
+
     async fn read_reply(&mut self) -> Result<String> {
         match self
             .0
@@ -448,6 +470,30 @@ mod tests {
             };
             let (confirmed, ()) = tokio::join!(server, updater);
             assert_eq!(confirmed, available);
+        }
+        acceptor.abort();
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[tokio::test]
+    async fn ag_reverse_handoff_requires_explicit_release() {
+        use codex_app_server_transport::TransportEvent;
+        let home = tempfile::tempdir().unwrap();
+        let (socket, mut events, acceptor) = control_socket(home.path()).await;
+        for (response, expected) in [
+            ("busy", Some(false)),
+            ("failed", None),
+            ("reverted", Some(true)),
+        ] {
+            let server = async {
+                let Some(TransportEvent::Successor { command, reply }) = events.recv().await else {
+                    panic!("Expected a reverse handoff request");
+                };
+                assert_eq!(command, "transfer:revert");
+                reply.send(response.to_owned()).unwrap();
+            };
+            let ((), result) = tokio::join!(server, super::UpdateRequest::revert(&socket));
+            assert_eq!(result.ok(), expected);
         }
         acceptor.abort();
     }

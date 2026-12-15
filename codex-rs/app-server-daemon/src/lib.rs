@@ -122,6 +122,9 @@ pub struct LifecycleOutput {
     pub cli_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_server_version: Option<String>,
+    /// [ag] Show the in-progress handoff, including recovery after a lost updater.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -756,15 +759,25 @@ impl Daemon {
 
     async fn version(&self) -> Result<LifecycleOutput> {
         let settings = self.load_settings().await?;
-        let info = client::probe(&self.socket_path).await?;
-        Ok(self
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let handoff = update_loop::fork::diagnostics(self).await?;
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let handoff = None;
+        let (status, version) = match client::probe(&self.socket_path).await {
+            Ok(info) => (LifecycleStatus::Running, Some(info.app_server_version)),
+            Err(_) if handoff.is_some() => (LifecycleStatus::NotRunning, None),
+            Err(error) => return Err(error),
+        };
+        let mut output = self
             .output(
-                LifecycleStatus::Running,
+                status,
                 self.running_backend(&settings).await?,
                 /*pid*/ None,
-                Some(info.app_server_version),
+                version,
             )
-            .await)
+            .await;
+        output.handoff = handoff;
+        Ok(output)
     }
 
     async fn wait_until_ready(&self) -> Result<client::ProbeInfo> {
@@ -1262,6 +1275,7 @@ impl Daemon {
             socket_path: self.socket_path.clone(),
             cli_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             app_server_version,
+            handoff: None,
         }
     }
 
@@ -1411,6 +1425,7 @@ mod tests {
             socket_path: "codex.sock".into(),
             cli_version: Some("1.2.3".to_string()),
             app_server_version: Some("1.2.4".to_string()),
+            handoff: None,
         };
         let output = RemoteControlStartOutput::Start(lifecycle_output.clone());
 

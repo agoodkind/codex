@@ -29,6 +29,10 @@ const TARGET: &str = "aarch64-apple-darwin";
 #[path = "rolling.rs"]
 mod rolling;
 
+pub(crate) use rolling::diagnostics;
+pub(crate) use rolling::pending;
+pub(crate) use rolling::recover;
+
 // [ag] Exclude competing updates across CLI and updater processes without
 // blocking ordinary daemon operations while a turn finishes.
 pub(crate) fn claim_update(root: &Path) -> Result<fs::File> {
@@ -44,7 +48,7 @@ pub(crate) fn claim_update(root: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Source {
     Scheduled,
     Manual,

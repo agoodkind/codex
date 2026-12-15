@@ -38,7 +38,7 @@ impl ReadOnlyThread {
 }
 
 impl ChatWidget {
-    pub(crate) const DAEMON_UPDATE_NOTICE: &'static str = "Update in progress, please wait.";
+    pub(crate) const DAEMON_UPDATE_NOTICE: &'static str = "Updating Codex";
 
     // [ag] The same client can display conversations on different server versions.
     pub(crate) fn thread_server(
@@ -71,6 +71,8 @@ impl ChatWidget {
 
     pub(crate) fn update_blocks_composer(&self) -> bool {
         self.daemon_updating()
+            // [ag] Offline input uses the draft-only composer until the owner replies.
+            && !self.statusline_disconnected
             && !self.bottom_pane.has_active_view()
             && !self
                 .bottom_pane

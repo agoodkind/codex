@@ -611,6 +611,7 @@ mod tests {
                 socket_path: PathBuf::from("/tmp/app-server-control.sock"),
                 cli_version: Some("1.0.0".to_string()),
                 app_server_version: Some("2.0.0".to_string()),
+                handoff: None,
             }),
             remote_control: AppServerRemoteControlReadyStatus {
                 status,

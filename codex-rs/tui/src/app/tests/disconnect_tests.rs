@@ -627,7 +627,6 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
                 crate::chatwidget::ClipboardPasteContext::Composer,
             );
         }
-        let draft = app.chat_widget.composer_draft_snapshot();
         app.enqueue_primary_thread_session(started.session, started.turns)
             .await?;
         view.apply(&mut app, id);
@@ -640,11 +639,20 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
         assert_eq!(app.reconnect_thread_id(), Some(id));
         let notice = render_bottom_popup(&app.chat_widget, 80);
         if refusal != ResumeRefusal::ExternalWriter {
-            assert!(
-                notice.contains("Update in progress, please wait."),
-                "{notice}"
-            );
+            assert!(notice.contains("Updating Codex"), "{notice}");
             assert!(!notice.contains("open in another app"));
+            app.handle_tui_event(
+                &mut tui,
+                &mut session,
+                TuiEvent::Paste(" while offline".into()),
+            )
+            .await?;
+            app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Enter.into()))
+                .await?;
+        }
+        let draft = app.chat_widget.composer_draft_snapshot();
+        if refusal != ResumeRefusal::ExternalWriter {
+            assert!(draft.text.contains(" while offline"), "{}", draft.text);
         }
         let connected = reconnect(
             owner,
@@ -655,6 +663,7 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
             None,
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
             app.reconnect.presentation.clone(),
+            Arc::clone(&app.reconnect.retry_now),
         )
         .await?;
         app.finish_reconnect(
@@ -700,6 +709,68 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
         result = servers => result,
         result = tokio::time::timeout(Duration::from_secs(5), Box::pin(client)) => result?,
     }
+}
+
+#[tokio::test]
+async fn ag_handoff_timeout_keeps_retrying_and_preserves_the_draft() -> Result<()> {
+    let (mut app, _, mut ops) = make_test_app_with_channels().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let owner = crate::backend_id::BackendId::new();
+    let id = ThreadId::new();
+    app.app_server_target = AppServerTarget::LocalDaemon {
+        endpoint: crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?,
+        allow_embedded_fallback: false,
+    };
+    drop(listener);
+    app.bind_test_backend(owner);
+    app.configure_test_thread_quiet(id);
+    app.bind_thread_view(Some(id));
+    let sender = app.app_event_tx.clone();
+    app.chat_widget
+        .rebind_parked_view(&sender, owner.thread(id));
+    app.chat_widget.view_id().set_parked_key(None);
+    app.chat_widget.handle_paste("keep editing".into());
+    app.update_thread_server(
+        owner,
+        &codex_app_server_protocol::ThreadServerChangedNotification {
+            thread_id: id.to_string(),
+            version: "1.0.0+ag.15".into(),
+            retiring: true,
+            updating: true,
+        },
+    );
+    assert!(app.begin_reconnect());
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let error = reconnect(
+        owner,
+        app.app_server_target.clone(),
+        app.config.clone(),
+        app.local_settings.clone(),
+        Some(id),
+        /*remote_cwd*/ None,
+        crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
+        app.reconnect.presentation.clone(),
+        Arc::clone(&app.reconnect.retry_now),
+    )
+    .await
+    .err()
+    .expect("expected an update timeout");
+    assert_eq!(start.elapsed().as_secs(), 120);
+    assert!(app.continue_daemon_recovery(&error));
+    assert!(app.is_offline());
+    assert!(!app.reconnect.failed);
+    assert!(app.can_retry_reconnect());
+    let frame = render_bottom_popup(&app.chat_widget, 120);
+    assert!(frame.contains("Reconnecting to Codex"), "{frame}");
+    assert!(frame.contains(&id.to_string()), "{frame}");
+    assert!(frame.contains("keep editing"), "{frame}");
+    app.retry_reconnect();
+    assert!(futures::FutureExt::now_or_never(app.reconnect.retry_now.notified()).is_some());
+    assert!(
+        !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))
+    );
+    Ok(())
 }
 
 #[test]
@@ -908,6 +979,7 @@ async fn rejected_initial_thread_start_reconnects_and_submits_prompt_once() -> R
             /*remote_cwd*/ None,
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
             app.reconnect.presentation.clone(),
+            Arc::clone(&app.reconnect.retry_now),
         )
         .await?;
         app.finish_reconnect(

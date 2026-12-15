@@ -35,6 +35,9 @@ pub(super) struct ReconnectState {
     >,
     pub(super) offline: bool,
     pub(super) failed: bool,
+    // [ag] A timeout changes the notice while the same chat continues to reconnect.
+    pub(super) recovering: Option<crate::backend_id::ThreadKey>,
+    pub(super) retry_now: Arc<tokio::sync::Notify>,
     pub(super) presentation: ReconnectPresentation,
     pub(super) seen_version_notice: Option<String>,
     pub(super) cloud_resume: Option<super::resume_preparation::CloudResume>,
@@ -45,6 +48,33 @@ pub(super) struct Reconnected {
     bootstrap: AppServerBootstrap,
     thread: Option<AppServerStartedThread>,
     read_only: Option<(ThreadId, ReadOnlyThread)>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Codex could not reconnect to the conversation during the update.")]
+struct UpdateTimeout(crate::backend_id::ThreadKey);
+
+// [ag] A rejected resume can still receive the notification that ends the update.
+async fn wait_for_owner(refused: Option<(Box<AppServerSession>, ThreadId)>) {
+    let Some((mut session, id)) = refused else {
+        return std::future::pending().await;
+    };
+    let id = id.to_string();
+    while let Some(event) = session.next_event().await {
+        if let codex_app_server_client::AppServerEvent::ServerNotification(notice) = event.event {
+            match notice.as_ref() {
+                ServerNotification::DaemonUpdateStatusChanged(status) if !status.updating => return,
+                ServerNotification::ThreadServerChanged(status)
+                    if status.thread_id == id && !status.updating && !status.retiring =>
+                {
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+    // Respect backoff when a server closes the socket without announcing an owner.
+    std::future::pending::<()>().await;
 }
 
 #[expect(
@@ -60,6 +90,7 @@ pub(super) async fn reconnect(
     remote_cwd: Option<PathBuf>,
     task_tools: ThreadToolTransport,
     presentation: ReconnectPresentation,
+    retry_now: Arc<tokio::sync::Notify>,
 ) -> Result<Reconnected> {
     if matches!(target, AppServerTarget::Cloud) {
         color_eyre::eyre::bail!("Reopen Codex to reconnect the cloud backend.");
@@ -79,7 +110,7 @@ pub(super) async fn reconnect(
     // Connecting already has transport deadlines. Give healthy history/inventory hydration one
     // shared budget instead of repeatedly discarding its progress on a short per-attempt timer.
     let retry_budget = Duration::from_secs(120);
-    let mut deadline = match presentation {
+    let deadline = match presentation {
         ReconnectPresentation::Startup(deadline) => deadline,
         ReconnectPresentation::Conversation
         | ReconnectPresentation::Handoff(_)
@@ -96,10 +127,21 @@ pub(super) async fn reconnect(
     };
     // Track only the stage. Transport errors can contain endpoint credentials.
     let mut stage = "connecting to the server";
-    for delay in [0, 1, 2, 4].into_iter().chain(std::iter::repeat(/*elt*/ 8)) {
-        let attempt_deadline = deadline;
+    let mut refused = None;
+    let max_delay = Duration::from_secs(8);
+    for delay in [0, 1, 2, 4]
+        .into_iter()
+        .map(Duration::from_secs)
+        .chain(std::iter::repeat(max_delay))
+    {
         let attempt = async {
-            tokio::time::sleep(Duration::from_secs(delay)).await;
+            if !delay.is_zero() {
+                tokio::select! {
+                    () = tokio::time::sleep(delay) => {},
+                    () = retry_now.notified() => {},
+                    () = wait_for_owner(refused.take()) => {},
+                }
+            }
             stage = "connecting to the server";
             let client = crate::app_server_connection::connect(&target).await?;
             let mut session = AppServerSession::new(backend_id, client, mode)
@@ -143,13 +185,13 @@ pub(super) async fn reconnect(
                     {
                         return Err(error);
                     }
-                    // [ag] Renew the retry budget only on an explicit local update refusal.
+                    // [ag] Report a stalled update even if the daemon keeps refusing resumes.
                     Err(error)
                         if matches!(target, AppServerTarget::LocalDaemon { .. })
                             && thread_open::resume_blocked_by_update(&error) =>
                     {
                         handoff = true;
-                        deadline = tokio::time::Instant::now() + retry_budget;
+                        refused = Some((Box::new(session), thread_id));
                         return Err(error);
                     }
                     // A writer conflict alone must never renew the reconnect deadline.
@@ -157,7 +199,10 @@ pub(super) async fn reconnect(
                         if matches!(target, AppServerTarget::LocalDaemon { .. })
                             && crate::app_server_session::is_active_writer_error(&error) =>
                     {
-                        if handoff {
+                        if handoff
+                            && deadline.saturating_duration_since(tokio::time::Instant::now())
+                                > max_delay
+                        {
                             return Err(error);
                         }
                         (None, Some((thread_id, ReadOnlyThread::ExternalWriter)))
@@ -204,12 +249,19 @@ pub(super) async fn reconnect(
                 read_only,
             })
         };
-        let result = tokio::time::timeout_at(attempt_deadline, attempt).await;
+        let result = tokio::time::timeout_at(deadline, attempt).await;
         match result {
             Ok(Ok(connected)) => return Ok(connected),
             Ok(Err(_)) => {}
             Err(_) => break,
         }
+    }
+    if handoff
+        && matches!(target, AppServerTarget::LocalDaemon { .. })
+        && let Some(id) = thread_id
+    {
+        tracing::warn!(stage, thread_id = %id, "Continuing daemon recovery after a timeout");
+        return Err(UpdateTimeout(backend_id.thread(id)).into());
     }
     tracing::warn!(stage, "automatic reconnect timed out");
     color_eyre::eyre::bail!("Automatic reconnect timed out while {stage}.");
@@ -292,8 +344,36 @@ impl App {
         self.begin_reconnect_inner(/*preserve_startup_input*/ true)
     }
 
+    // [ag] Keep launch overrides and input intact across retry windows.
+    pub(super) fn continue_daemon_recovery(&mut self, error: &color_eyre::Report) -> bool {
+        let Some(&UpdateTimeout(key)) = error.downcast_ref::<UpdateTimeout>() else {
+            return false;
+        };
+        if self.app_server_backend_id != Some(key.backend_id)
+            || self.reconnect_thread_id() != Some(key.thread_id)
+        {
+            return false;
+        }
+        if self.reconnect.recovering != Some(key) {
+            self.reconnect.recovering = Some(key);
+            if !matches!(
+                self.reconnect.presentation,
+                ReconnectPresentation::Resume(_)
+            ) {
+                self.reconnect.presentation = ReconnectPresentation::Handoff(key);
+            }
+            self.chat_widget.show_daemon_recovery(key.thread_id);
+            if let Ok(mut state) = self.agents_overview.view_state.lock() {
+                state.connection_notice = Some(self.offline_overview_notice());
+            }
+        }
+        true
+    }
+
     pub(super) fn offline_overview_notice(&self) -> &'static str {
-        if self.can_retry_reconnect() {
+        if self.reconnect.recovering.is_some() {
+            "Reconnecting to Codex"
+        } else if self.can_retry_reconnect() {
             "Reconnect failed — return to the conversation and press Ctrl+R to retry"
         } else if self.chat_widget.daemon_updating() && !self.reconnect.failed {
             ChatWidget::DAEMON_UPDATE_NOTICE
@@ -306,7 +386,7 @@ impl App {
 
     pub(super) fn can_retry_reconnect(&self) -> bool {
         self.reconnect.offline
-            && self.reconnect.failed
+            && (self.reconnect.failed || self.reconnect.recovering.is_some())
             && !matches!(
                 self.app_server_target,
                 AppServerTarget::Embedded | AppServerTarget::Cloud
@@ -320,9 +400,13 @@ impl App {
 
     // Let the event loop start a fresh bounded attempt without pausing input again.
     pub(super) fn retry_reconnect(&mut self) {
+        if self.reconnect.recovering.is_some() {
+            self.reconnect.retry_now.notify_one();
+            return;
+        }
         if !matches!(
             self.reconnect.presentation,
-            ReconnectPresentation::Resume(_)
+            ReconnectPresentation::Resume(_) | ReconnectPresentation::Handoff(_)
         ) {
             self.reconnect.presentation = ReconnectPresentation::Conversation;
         }
@@ -922,6 +1006,8 @@ impl App {
         self.app_event_tx
             .set_daemon_updating(app_server.backend_id(), false);
         self.reconnect.offline = false;
+        self.reconnect.recovering = None;
+        self.reconnect.retry_now = Arc::default();
         if matches!(
             self.reconnect.presentation,
             ReconnectPresentation::Resume(_) | ReconnectPresentation::Handoff(_)

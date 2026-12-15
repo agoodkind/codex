@@ -1,0 +1,245 @@
+//! [ag] Exercise the public socket while the successor still owns a running turn.
+
+use super::DEFAULT_READ_TIMEOUT;
+use super::connect_default_daemon_client;
+use super::create_config_toml;
+use super::daemon_command;
+use super::request;
+use super::spawn_server;
+use super::start_thread;
+use super::start_turn;
+use super::stream_chunk;
+use super::wait_for_requests;
+use super::wait_success;
+use anyhow::Context;
+use anyhow::Result;
+use codex_app_server_transport::app_server_control_socket_path;
+use codex_uds::UnixStream;
+use core_test_support::streaming_sse::start_streaming_sse_server;
+use futures::SinkExt;
+use futures::StreamExt;
+use pretty_assertions::assert_eq;
+use serde_json::Value;
+use serde_json::json;
+use std::path::Path;
+use tempfile::TempDir;
+use tokio::process::Child;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::client_async;
+use tokio_tungstenite::tungstenite::Message;
+
+type Socket = WebSocketStream<UnixStream>;
+
+async fn control(path: &Path, command: &str) -> Result<Socket> {
+    let stream = UnixStream::connect(path).await?;
+    let (mut socket, _) = client_async("ws://localhost/daemon/shutdown", stream).await?;
+    socket
+        .send(Message::Text(command.to_string().into()))
+        .await?;
+    Ok(socket)
+}
+
+async fn reply(socket: &mut Socket) -> Result<String> {
+    let message = timeout(DEFAULT_READ_TIMEOUT, socket.next())
+        .await?
+        .context("daemon closed the connection")??;
+    Ok(message.into_text()?.to_string())
+}
+
+async fn handoff(path: &Path, command: &str) -> Result<Socket> {
+    let mut socket = control(path, command).await?;
+    assert_eq!(reply(&mut socket).await?, "routing");
+    assert_eq!(reply(&mut socket).await?, "ready");
+    Ok(socket)
+}
+
+async fn start_successor(
+    root: &Path,
+    private: &Path,
+    source: &Child,
+) -> Result<(Child, Socket, String)> {
+    let successor = daemon_command(root, private)?
+        .env("CODEX_HANDOFF_SUCCESSOR", "1")
+        .spawn()?;
+    let observer = connect_default_daemon_client(private).await?;
+    let version = reply(&mut control(private, "transfer:version").await?).await?;
+    let command = format!("handoff:{}:{version}", source.id().context("source PID")?);
+    Ok((successor, observer, command))
+}
+
+async fn promote(
+    mut updater: Socket,
+    source: &mut Child,
+    successor: &Child,
+    private: &Path,
+) -> Result<()> {
+    updater.send(Message::Text("restart".into())).await?;
+    assert_eq!(reply(&mut updater).await?, "restarting");
+    wait_success(source).await?;
+    let promote = format!("promote:{}", successor.id().context("successor PID")?);
+    assert_eq!(
+        reply(&mut control(private, &promote).await?).await?,
+        "promoted"
+    );
+    Ok(())
+}
+
+async fn completion(client: &mut Socket) -> Result<Value> {
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let event: Value = serde_json::from_str(&reply(client).await?)?;
+            if event["method"] == "turn/completed" {
+                let turn = &event["params"]["turn"];
+                assert_eq!(turn["status"], "completed");
+                return Ok(turn["id"].clone());
+            }
+        }
+    })
+    .await?
+}
+
+enum Recovery {
+    Promote,
+    Revert,
+    RevertAfterPromotion,
+}
+
+#[test_case::test_case(Recovery::Promote)]
+#[test_case::test_case(Recovery::Revert)]
+#[test_case::test_case(Recovery::RevertAfterPromotion)]
+#[tokio::test]
+async fn ag_handoff_reconnects_after_updater_disconnect(recovery: Recovery) -> Result<()> {
+    let home = TempDir::new()?;
+    let root = home.path().canonicalize()?;
+    let (finish, gate) = oneshot::channel();
+    let (mock, _completions) = start_streaming_sse_server(vec![
+        vec![stream_chunk(None, "Initial reply")?],
+        vec![stream_chunk(Some(gate), "Pending reply")?],
+        vec![stream_chunk(None, "Follow-up reply")?],
+    ])
+    .await;
+    create_config_toml(&root, mock.uri(), "never")?;
+    let public = app_server_control_socket_path(&root)?;
+    let public = public.as_path();
+    let private = public.with_file_name("successor.sock");
+    let mut source = spawn_server(&root, public)?;
+    let mut client = connect_default_daemon_client(public).await?;
+    let id = start_thread(&mut client, 2, json!({})).await?.thread.id;
+    start_turn(&mut client, 3, &id).await?;
+    let initial = completion(&mut client).await?;
+
+    if matches!(recovery, Recovery::RevertAfterPromotion) {
+        // The promoted daemon must accept this chat back from its own successor.
+        let (next, mut observer, command) = start_successor(&root, &private, &source).await?;
+        let updater = handoff(public, &command).await?;
+        let loaded = request(&mut observer, 2, "thread/loaded/list", json!({})).await?;
+        assert_eq!(loaded["data"], json!([id]));
+        promote(updater, &mut source, &next, &private).await?;
+        source = next;
+        client = connect_default_daemon_client(public).await?;
+        let resumed = request(&mut client, 2, "thread/resume", json!({"threadId":id})).await?;
+        assert_eq!(resumed["thread"]["id"], id);
+    }
+
+    let (mut successor, mut observer, command) = start_successor(&root, &private, &source).await?;
+    let mut updater = handoff(public, &command).await?;
+    let turn = request(
+        &mut client,
+        4,
+        "turn/start",
+        json!({"threadId":id,"input":[{"type":"text","text":"Keep working"}]}),
+    )
+    .await?;
+    let running = &turn["turn"]["id"];
+    wait_for_requests(&mock, 2).await?;
+    let loaded = request(&mut observer, 2, "thread/loaded/list", json!({})).await?;
+    assert_eq!(loaded["data"], json!([id]));
+
+    // Wait until the source handles cancellation before opening either client.
+    updater.close(None).await?;
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let mut status = control(public, "transfer:diagnostics").await?;
+            let state: Value = serde_json::from_str(&reply(&mut status).await?)?;
+            if state["phase"] == "recovering" {
+                assert!(
+                    !state["lastFailure"]
+                        .as_str()
+                        .context("handoff failure")?
+                        .is_empty()
+                );
+                return anyhow::Ok(());
+            }
+        }
+    })
+    .await??;
+    let mut first = connect_default_daemon_client(public).await?;
+    let mut second = connect_default_daemon_client(public).await?;
+    for fresh in [&mut first, &mut second] {
+        let resumed = request(fresh, 2, "thread/resume", json!({"threadId":id})).await?;
+        assert_eq!(resumed["thread"]["id"], id);
+        let read = request(
+            fresh,
+            3,
+            "thread/read",
+            json!({"threadId":id,"includeTurns":true}),
+        )
+        .await?;
+        let turns = read["thread"]["turns"].as_array().context("active chat")?;
+        assert_eq!(turns.len(), 2);
+        assert_eq!(&turns[1]["id"], running);
+        assert_eq!(turns[1]["status"], "inProgress");
+    }
+
+    finish
+        .send(())
+        .expect("successor still awaits the response");
+    for subscriber in [&mut client, &mut first, &mut second] {
+        assert_eq!(&completion(subscriber).await?, running);
+    }
+    let follow_up = match recovery {
+        Recovery::Promote => {
+            start_turn(&mut first, 4, &id).await?;
+            let follow_up = completion(&mut first).await?;
+            let retry = handoff(public, &command).await?;
+            promote(retry, &mut source, &successor, &private).await?;
+            follow_up
+        }
+        Recovery::Revert | Recovery::RevertAfterPromotion => {
+            let mut revert = control(public, "transfer:revert").await?;
+            assert_eq!(reply(&mut revert).await?, "reverted");
+            let released = request(&mut observer, 3, "thread/loaded/list", json!({})).await?;
+            assert_eq!(released["data"], json!([]));
+            let mut restored = connect_default_daemon_client(public).await?;
+            let loaded = request(&mut restored, 2, "thread/loaded/list", json!({})).await?;
+            assert_eq!(loaded["data"], json!([id]));
+            let resumed =
+                request(&mut restored, 3, "thread/resume", json!({"threadId":id})).await?;
+            assert_eq!(resumed["thread"]["id"], id);
+            start_turn(&mut restored, 4, &id).await?;
+            completion(&mut restored).await?
+        }
+    };
+    let mut final_client = connect_default_daemon_client(public).await?;
+    let resumed = request(
+        &mut final_client,
+        2,
+        "thread/resume",
+        json!({"threadId":id}),
+    )
+    .await?;
+    assert_eq!(resumed["thread"]["id"], id);
+    let turns = resumed["thread"]["turns"]
+        .as_array()
+        .context("recovered chat")?;
+    let ids: Vec<_> = turns.iter().map(|turn| &turn["id"]).collect();
+    assert_eq!(ids, [&initial, running, &follow_up]);
+    assert_eq!(mock.requests().await.len(), 3);
+    successor.kill().await?;
+    if source.try_wait()?.is_none() {
+        source.kill().await?;
+    }
+    Ok(())
+}
