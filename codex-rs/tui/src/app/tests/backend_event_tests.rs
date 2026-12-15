@@ -52,8 +52,6 @@ async fn ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft()
             });
         app.handle_polled_backend_event(
             &server,
-            owner,
-            &mut HashMap::new(),
             AppServerSessionEvent {
                 backend_id: owner,
                 event: AppServerEvent::ServerNotification(Box::new(notification)),
@@ -219,20 +217,19 @@ async fn ag_update_notice_tracks_daemon_events() {
         crate::ThreadParamsMode::Remote,
     );
     let sender = app.app_event_tx.clone();
-    app.app_server_backend_id = Some(owner);
+    app.bind_test_backend(owner);
     app.chat_widget
         .rebind_parked_view(&sender, owner.thread(ThreadId::new()));
     app.chat_widget.view_id().set_parked_key(None);
     app.chat_widget.handle_paste("unsent work".into());
     for displayed in [owner, other] {
+        app.bind_test_backend(displayed);
         for updating in [true, false] {
             let notification = ServerNotification::DaemonUpdateStatusChanged(
                 DaemonUpdateStatusChangedNotification { updating },
             );
             app.handle_polled_backend_event(
                 &server,
-                displayed,
-                &mut HashMap::new(),
                 AppServerSessionEvent {
                     backend_id: owner,
                     event: AppServerEvent::ServerNotification(Box::new(notification)),
@@ -252,7 +249,7 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
     let (server, _, proxy) =
         session_lifecycle_requests::start_recording_remote_app_server(&app.config).await?;
     let owner = server.backend_id();
-    let displayed = BackendId::new();
+    let displayed = app.selected_backend_id();
     let collision = ThreadId::new();
     assert!(app.backend_registry.observe(displayed, collision));
     let collision_row = overview_thread(
@@ -290,8 +287,6 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
             };
             app.handle_polled_backend_event(
                 &server,
-                displayed,
-                &mut HashMap::new(),
                 AppServerSessionEvent {
                     backend_id: owner,
                     event: AppServerEvent::ServerNotification(Box::new(notification)),
@@ -327,8 +322,6 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
             )?);
             app.handle_polled_backend_event(
                 &server,
-                displayed,
-                &mut HashMap::new(),
                 AppServerSessionEvent {
                     backend_id: owner,
                     event: AppServerEvent::ServerNotification(Box::new(notification)),
@@ -359,8 +352,6 @@ async fn background_archive_and_delete_remove_only_owned_rows() -> Result<()> {
         app.threads.thread_event_channels.insert(target, channel);
         app.handle_polled_backend_event(
             &server,
-            displayed,
-            &mut HashMap::new(),
             AppServerSessionEvent {
                 backend_id: owner,
                 event: AppServerEvent::ServerNotification(Box::new(
@@ -415,7 +406,7 @@ async fn foreign_backend_events_leave_thread_cache_and_connection_untouched() ->
     let (mut server, requests, proxy) =
         session_lifecycle_requests::start_recording_remote_app_server(&app.config).await?;
     let id = ThreadId::new();
-    app.primary_thread_id = Some(id);
+    app.bind_task_root(id);
     set_test_initial_prompt(&mut app, String::new());
     app.configure_test_thread(id);
     app.chat_widget
@@ -452,6 +443,7 @@ async fn foreign_backend_events_leave_thread_cache_and_connection_untouched() ->
         .await;
     }
     let owner = server.backend_id();
+    app.bind_test_backend(foreign);
     for event in [
         AppServerEvent::Lagged { skipped: 1 },
         AppServerEvent::Disconnected {
@@ -486,8 +478,6 @@ async fn foreign_backend_events_leave_thread_cache_and_connection_untouched() ->
         }
         app.handle_polled_backend_event(
             &server,
-            foreign,
-            &mut HashMap::new(),
             AppServerSessionEvent {
                 backend_id: server.backend_id(),
                 event,

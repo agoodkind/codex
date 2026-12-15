@@ -4,6 +4,8 @@ use super::*;
 #[cfg(unix)]
 use crate::app::tests::test_thread_session;
 #[cfg(unix)]
+use futures::FutureExt;
+#[cfg(unix)]
 use pretty_assertions::assert_eq;
 
 const TOKEN: &str = "test-pane-token-0123456789";
@@ -84,13 +86,13 @@ async fn ag_osc_7577_reports_saved_threads_per_full_access_pane() -> color_eyre:
     let mut right = Reporter::new(client);
     let first = full_access_chat(project.path()).await?;
     let second = full_access_chat(project.path()).await?;
-    let mut third = full_access_chat(project.path()).await?;
+    let third = full_access_chat(project.path()).await?;
     for (pane, app) in [(&mut *left, &first), (&mut *right, &second)] {
         let mut output = Vec::new();
-        pane.update_from_app(app, &mut output);
+        pane.update_from_app(app, &mut output).await;
         assert!(output.is_empty());
         pane.check_save().await.unwrap();
-        pane.update_from_app(app, &mut output);
+        pane.update_from_app(app, &mut output).await;
         let id = app.current_displayed_thread_id().unwrap().to_string();
         let argv = ["codex", "resume", &id]
             .map(|arg| STANDARD.encode(arg))
@@ -98,28 +100,29 @@ async fn ag_osc_7577_reports_saved_threads_per_full_access_pane() -> color_eyre:
         assert!(std::str::from_utf8(&output)?.contains(&format!(":argv={argv}:cwd=")));
     }
     let mut output = Vec::new();
-    left.update_from_app(&third, &mut output);
+    left.update_from_app(&third, &mut output).await;
     assert!(std::str::from_utf8(&output)?.contains(":clear=1:"));
     output.clear();
-    right.update_from_app(&second, &mut output);
+    right.update_from_app(&second, &mut output).await;
     assert!(output.is_empty());
     left.check_save().await.unwrap();
-    left.update_from_app(&third, &mut output);
+    left.update_from_app(&third, &mut output).await;
     let id = third.current_displayed_thread_id().unwrap().to_string();
     assert!(std::str::from_utf8(&output)?.contains(&STANDARD.encode(id)));
 
     // A pending permission change must withdraw the full-access exception.
     third
-        .primary_session_configured
-        .as_mut()
+        .terminal_resume_candidate()
+        .await
         .unwrap()
+        .0
         .permission_profile = PermissionProfile::read_only();
     output.clear();
-    left.update_from_app(&third, &mut output);
+    left.update_from_app(&third, &mut output).await;
     assert!(std::str::from_utf8(&output)?.contains(":clear=1:"));
     output.clear();
     left.check_save().await.unwrap();
-    left.update_from_app(&third, &mut output);
+    left.update_from_app(&third, &mut output).await;
     assert!(output.is_empty());
     Ok(())
 }
@@ -129,21 +132,23 @@ async fn ag_osc_7577_reports_saved_threads_per_full_access_pane() -> color_eyre:
 async fn ag_full_access_excludes_project_and_workspace_installations() -> color_eyre::Result<()> {
     let project = tempfile::tempdir()?;
     let workspace = tempfile::tempdir()?;
-    let mut app = full_access_chat(project.path()).await?;
-    let chat = app.primary_session_configured.as_mut().unwrap();
-    chat.runtime_workspace_roots
-        .push(PathUri::from_host_native_path(
-            workspace.path().canonicalize()?,
-        )?);
-    Arc::make_mut(chat.confirmed_permissions.as_mut().unwrap()).roots =
-        chat.runtime_workspace_roots.clone();
+    let app = full_access_chat(project.path()).await?;
+    {
+        let (mut chat, _) = app.terminal_resume_candidate().await.unwrap();
+        chat.runtime_workspace_roots
+            .push(PathUri::from_host_native_path(
+                workspace.path().canonicalize()?,
+            )?);
+        let roots = chat.runtime_workspace_roots.clone();
+        Arc::make_mut(chat.confirmed_permissions.as_mut().unwrap()).roots = roots;
+    }
     for dir in [project.path(), workspace.path()] {
         let client = launch(TOKEN.into(), &dir.canonicalize()?.join("codex")).unwrap();
         let mut pane = Reporter::new(client);
         let mut output = Vec::new();
-        pane.update_from_app(&app, &mut output);
+        pane.update_from_app(&app, &mut output).await;
         pane.check_save().await.unwrap();
-        pane.update_from_app(&app, &mut output);
+        pane.update_from_app(&app, &mut output).await;
         assert!(output.is_empty());
     }
     Ok(())
@@ -263,9 +268,18 @@ async fn background_side_grants_withdraw_and_recheck_the_parent_record() -> colo
             .clone_from(server);
         store.lock().await.session = Some(side.clone());
         let mut output = Vec::new();
-        reporter.update_from_app(&app, &mut output);
+        if local == &read && server == &read {
+            for thread in [id, child] {
+                let channel = app.ensure_thread_channel(thread).store.clone();
+                channel.lock().await.set_active_turn_id("running".into());
+                reporter.update_from_app(&app, &mut output).await;
+                assert_eq!(reporter.check_save().await, None);
+                channel.lock().await.clear_active_turn_id();
+            }
+        }
+        reporter.update_from_app(&app, &mut output).await;
         reporter.check_save().await.unwrap();
-        reporter.update_from_app(&app, &mut output);
+        reporter.update_from_app(&app, &mut output).await;
         let frame = std::str::from_utf8(&output)?;
         if action.is_empty() {
             assert!(frame.is_empty());
@@ -276,8 +290,16 @@ async fn background_side_grants_withdraw_and_recheck_the_parent_record() -> colo
     }
     assert_eq!(app.current_displayed_thread_id(), Some(id));
     let mut output = Vec::new();
+    let mut update = Box::pin(reporter.update_from_app(&app, &mut output));
+    {
+        let _busy = app.root_channel().unwrap().store.try_lock().unwrap();
+        assert!(update.as_mut().now_or_never().is_none());
+    }
+    update.await;
+    assert!(output.is_empty());
+
     app.ensure_thread_channel(child).mark_replay_only();
-    reporter.update_from_app(&app, &mut output);
+    reporter.update_from_app(&app, &mut output).await;
     assert!(std::str::from_utf8(&output)?.contains(":clear=1:"));
     assert_eq!(reporter.check_save().await, None);
     Ok(())

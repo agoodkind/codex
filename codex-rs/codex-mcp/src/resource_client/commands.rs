@@ -14,6 +14,7 @@ use rmcp::model::ContentBlock;
 use rmcp::model::GetPromptResult;
 use rmcp::model::Prompt;
 use rmcp::model::ResourceContents;
+use rmcp::model::SKILLS_EXTENSION_ID;
 use rmcp::model::ServerResult;
 use serde_json::Value;
 use serde_json::json;
@@ -23,11 +24,9 @@ use super::McpResourceClient;
 use crate::pagination::collect_paginated;
 use crate::rmcp_client::ManagedClient;
 
-const SKILLS_EXTENSION: &str = "io.modelcontextprotocol/skills";
-
 fn supports_skills(capabilities: &Value) -> bool {
     capabilities["resources"].is_object()
-        && capabilities["extensions"][SKILLS_EXTENSION].is_object()
+        && capabilities["extensions"][SKILLS_EXTENSION_ID].is_object()
 }
 
 impl McpResourceClient {
@@ -163,8 +162,8 @@ async fn list_entries(
                     .collect(),
                 result.next_cursor,
             )),
-            ServerResult::CustomResult(result) if method == "skills/list" => {
-                skills::entries(server, result.result_as()?)
+            ServerResult::ListSkillsResult(result) if method == "skills/list" => {
+                skills::entries(server, result)
             }
             _ => bail!("{method} returned an unexpected response"),
         }
