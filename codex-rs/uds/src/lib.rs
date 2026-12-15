@@ -79,6 +79,17 @@ impl UnixStream {
         self.inner.ensure_non_elevated_peer()
     }
 
+    // [ag] Identify the process on this connection before a socket path can change.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn peer_pid(&self) -> IoResult<u32> {
+        self.inner
+            .peer_cred()?
+            .pid()
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid > 0)
+            .ok_or_else(|| std::io::Error::other("The control socket did not report a peer PID"))
+    }
+
     /// Connects to `socket_path`.
     pub async fn connect(socket_path: impl AsRef<Path>) -> IoResult<Self> {
         platform::connect_stream(socket_path.as_ref())

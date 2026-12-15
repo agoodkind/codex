@@ -5,6 +5,7 @@
 use super::*;
 use crate::app_server_session::ResumeModelSettings;
 use crate::app_server_session::is_server_shutting_down_error;
+use crate::chatwidget::ReadOnlyThread;
 use crate::dynamic_tools_mcp::ThreadToolTransport;
 
 // [ag] The daemon refused the first resume before it could apply launch overrides.
@@ -43,7 +44,7 @@ pub(super) struct Reconnected {
     pub(super) session: AppServerSession,
     bootstrap: AppServerBootstrap,
     thread: Option<AppServerStartedThread>,
-    archived_thread: Option<ThreadId>,
+    read_only: Option<(ThreadId, ReadOnlyThread)>,
 }
 
 #[expect(
@@ -117,7 +118,7 @@ pub(super) async fn reconnect(
             };
             stage = "loading session settings";
             let bootstrap = session.bootstrap(&config).await?;
-            let (thread, archived_thread) = if let Some(thread_id) = thread_id {
+            let (thread, read_only) = if let Some(thread_id) = thread_id {
                 stage = "resuming the conversation";
                 let (model, permissions) = match deferred {
                     Some(resume) => (resume.model.clone(), resume.permissions),
@@ -153,11 +154,13 @@ pub(super) async fn reconnect(
                     }
                     // A writer conflict alone must never renew the reconnect deadline.
                     Err(error)
-                        if handoff
-                            && matches!(target, AppServerTarget::LocalDaemon { .. })
+                        if matches!(target, AppServerTarget::LocalDaemon { .. })
                             && crate::app_server_session::is_active_writer_error(&error) =>
                     {
-                        return Err(error);
+                        if handoff {
+                            return Err(error);
+                        }
+                        (None, Some((thread_id, ReadOnlyThread::ExternalWriter)))
                     }
                     // Draining servers and unloading threads both reject resume temporarily.
                     Err(error)
@@ -179,7 +182,7 @@ pub(super) async fn reconnect(
                                     && source.message.starts_with(&format!("session {thread_id} is archived. "))
                         ) =>
                     {
-                        (None, Some(thread_id))
+                        (None, Some((thread_id, ReadOnlyThread::Archived)))
                     }
                     Err(error)
                         if matches!(
@@ -198,7 +201,7 @@ pub(super) async fn reconnect(
                 session,
                 bootstrap,
                 thread,
-                archived_thread,
+                read_only,
             })
         };
         let result = tokio::time::timeout_at(attempt_deadline, attempt).await;
@@ -445,10 +448,7 @@ impl App {
                 }
                 if let Some(id) = self.reconnect_thread_id()
                     && matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
-                    && self
-                        .app_event_tx
-                        .header_update_status(backend_id.thread(id))
-                        .in_progress()
+                    && thread_open::handoff_in_progress(&self.app_event_tx, backend_id.thread(id))
                     && !self.chat_widget.is_external_writer_view()
                 {
                     ReconnectPresentation::Handoff(backend_id.thread(id))
@@ -564,7 +564,7 @@ impl App {
             mut session,
             bootstrap,
             thread,
-            archived_thread,
+            read_only,
         } = connected;
         session.model_provider_override = self.harness_overrides.model_provider.clone();
         let selected = self.overview_selected_thread_id();
@@ -748,10 +748,12 @@ impl App {
                 continue;
             }
             let mut replacement = ThreadEventChannel::new(THREAD_EVENT_CHANNEL_CAPACITY);
-            replacement.archived = channel.archived || archived_thread == Some(thread_id);
+            replacement.archived =
+                channel.archived || read_only == Some((thread_id, ReadOnlyThread::Archived));
             replacement.backend_id = channel.backend_id;
             if !replacement.archived
-                && channel.attachment() == ThreadEventAttachment::ExternalWriter
+                && (channel.attachment() == ThreadEventAttachment::ExternalWriter
+                    || read_only == Some((thread_id, ReadOnlyThread::ExternalWriter)))
             {
                 replacement.mark_external_writer();
             } else {

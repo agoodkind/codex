@@ -58,6 +58,15 @@ impl Successor {
         if request == "transfer:version" {
             return super::version();
         }
+        // [ag] Include chats opened directly on the successor after migration began.
+        if request == "transfer:owners" {
+            let ids = processor
+                .thread_processor
+                .thread_manager
+                .list_thread_ids()
+                .await;
+            return serde_json::to_string(&ids).expect("Thread IDs serialize as strings");
+        }
         match self.apply(processor, request).await {
             Ok(response) => response.to_owned(),
             Err(error) => {

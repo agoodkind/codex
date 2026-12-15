@@ -1,6 +1,8 @@
 //! [ag] Keep the public connection while each conversation changes servers.
 
 mod bridge;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod recovery;
 mod successor;
 #[cfg(test)]
 mod tests;
@@ -58,6 +60,8 @@ type Pending = Vec<(ConnectionId, JSONRPCMessage)>;
 struct Routes {
     peers: HashMap<ConnectionId, Peer>,
     local: Option<HashSet<ThreadId>>,
+    // [ag] During rollback, start new chats here and keep serving existing writers.
+    returning: Option<HashSet<ThreadId>>,
     live: bool,
     restore: Vec<(transfer::Transfer, Vec<ConnectionId>)>,
     transferring: HashMap<ThreadId, Pending>,
@@ -108,6 +112,9 @@ impl Routes {
                 pending.push((client, message.clone()));
                 return Destination::Buffered;
             }
+            if let Some(returning) = &self.returning {
+                return returning.contains(&id).into();
+            }
             // [ag] The successor can persist follow-ups before the old writer
             // finishes. Steering and answers still target the running operation.
             if self.live
@@ -123,6 +130,9 @@ impl Routes {
                 return Destination::Queue;
             }
             return (!local.contains(&id)).into();
+        }
+        if self.returning.is_some() {
+            return Destination::Local;
         }
         matches!(
             request.method.as_str(),
@@ -194,15 +204,32 @@ impl Router {
         let result = async { self.bridge(id).await?.send(message).await }.await;
         if let Err(error) = result {
             tracing::warn!("Cannot forward the client request: {error:#}");
-            if let Some(peer) = self.routes.lock().await.peers.get(&id)
-                && let Some(token) = &peer.disconnect
-            {
-                token.cancel();
-            }
+            self.disconnect(id).await;
+        }
+    }
+
+    async fn disconnect(&self, id: ConnectionId) {
+        if let Some(peer) = self.routes.lock().await.peers.get(&id)
+            && let Some(token) = &peer.disconnect
+        {
+            token.cancel();
         }
     }
 
     pub(super) async fn route(&self, id: ConnectionId, message: &JSONRPCMessage) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let JSONRPCMessage::Request(request) = message
+            && request.method == "thread/resume"
+            && let Some(thread) = thread_id(request)
+            && self.needs_owner_check(thread).await
+        {
+            // A running turn can spawn another agent after rollback begins.
+            if let Err(error) = self.refresh_owners().await {
+                tracing::warn!(%thread, "Cannot verify the private writer: {error:#}");
+                self.disconnect(id).await;
+                return true;
+            }
+        }
         let choice = {
             let mut routes = self.routes.lock().await;
             routes.destination(id, message)
@@ -226,20 +253,28 @@ impl Router {
 
     async fn command(&self, command: Command) -> Result<String> {
         let encoded = format!("transfer:{}", serde_json::to_string(&command)?);
-        if self.live && matches!(command, Command::Discard(_) | Command::Status(_)) {
-            return bridge::ownership(&self.path, encoded).await;
+        let result = if self.live && matches!(command, Command::Discard(_) | Command::Status(_)) {
+            bridge::ownership(&self.path, encoded).await
+        } else {
+            bridge::command(&self.path, encoded).await
+        };
+        if !self.live || result.is_ok() {
+            return result;
         }
-        let result = bridge::command(&self.path, encoded).await;
-        if self.live && result.is_err() {
-            let id = match command {
-                Command::Load(transfer) => transfer.id,
-                Command::Resume(id) => id,
-                _ => return result,
-            };
-            let query = format!("transfer:{}", serde_json::to_string(&Command::Status(id))?);
-            return bridge::ownership(&self.path, query).await;
+        // [ag] A missing receipt cannot authorize a second turn or a second writer.
+        let id = match &command {
+            Command::Load(transfer) => transfer.id,
+            Command::Resume(id) | Command::Discard(id) => *id,
+            _ => return result,
+        };
+        let query = format!("transfer:{}", serde_json::to_string(&Command::Status(id))?);
+        let state = bridge::ownership(&self.path, query).await?;
+        if matches!(command, Command::Discard(_)) && matches!(state.as_str(), "waiting" | "loaded")
+        {
+            let discard = format!("transfer:{}", serde_json::to_string(&command)?);
+            return bridge::ownership(&self.path, discard).await;
         }
-        result
+        Ok(state)
     }
 
     async fn adopt(&self, transfer: &transfer::Transfer, clients: &[ConnectionId]) -> Result<()> {
@@ -431,7 +466,7 @@ impl Router {
                         .await;
                         self.finish(member.id).await;
                     }
-                    tracing::info!(%id, elapsed_ms = started.elapsed().as_millis(), "Transferred chat");
+                    tracing::info!(%id, owner = target, elapsed_ms = started.elapsed().as_millis(), "Transferred chat");
                     return Ok(());
                 }
             };
@@ -559,7 +594,7 @@ impl Router {
         transfer::resume(processor, transfer).await
     }
 
-    async fn rollback(&self, processor: &MessageProcessor) {
+    async fn restore_local(&self, processor: &MessageProcessor) {
         let restore = std::mem::take(&mut self.routes.lock().await.restore);
         for (transfer, clients) in restore {
             if let Err(error) = Self::restore(processor, &transfer, clients).await {
@@ -569,18 +604,7 @@ impl Router {
         processor.thread_processor.outgoing.set_retiring(false);
         let pending = {
             let mut routes = self.routes.lock().await;
-            routes.local = None;
             routes.live = false;
-            for peer in routes.peers.values_mut() {
-                // [ag] A shared queue write alone does not change ownership.
-                if peer.owns_successor_chat
-                    && let Some(token) = &peer.disconnect
-                {
-                    token.cancel();
-                }
-                peer.owns_successor_chat = false;
-                peer.bridge = Arc::default();
-            }
             std::mem::take(&mut routes.transferring)
         };
         for id in processor
@@ -601,6 +625,23 @@ impl Router {
         }
     }
 
+    async fn finish_rollback(&self) {
+        let mut routes = self.routes.lock().await;
+        routes.local = None;
+        routes.returning = None;
+        for peer in routes.peers.values_mut() {
+            // [ag] Reattach only clients that used a private writer.
+            if peer.owns_successor_chat
+                && let Some(token) = &peer.disconnect
+            {
+                token.cancel();
+            }
+            peer.owns_successor_chat = false;
+            peer.bridge = Arc::default();
+        }
+        tracing::info!(owner = %version(), "Finished daemon rollback");
+    }
+
     pub(super) async fn run(
         mut self,
         processor: Arc<MessageProcessor>,
@@ -609,8 +650,21 @@ impl Router {
         ready: oneshot::Sender<()>,
         confirm: oneshot::Receiver<()>,
     ) -> bool {
-        let verified = bridge::command(&self.path, "transfer:version".to_owned()).await;
-        if verified.as_ref().ok() != Some(&target) {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let successor = match bridge::verify(&self.path, &target).await {
+            Ok(process) => process,
+            Err(error) => {
+                tracing::warn!(%target, "Cannot verify the successor: {error:#}");
+                return false;
+            }
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        if bridge::command(&self.path, "transfer:version".to_owned())
+            .await
+            .as_ref()
+            .ok()
+            != Some(&target)
+        {
             tracing::warn!("The private server did not confirm the expected release {target}");
             return false;
         }
@@ -650,9 +704,12 @@ impl Router {
                 true
             }
             Err(error) => {
-                tracing::warn!("Cannot finish the daemon update: {error:#}");
+                tracing::warn!(source = %version(), %target, "Cannot finish the daemon update: {error:#}");
                 drop(pause);
-                self.rollback(&processor).await;
+                self.restore_local(&processor).await;
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                self.wait_for_release(&successor, &target).await;
+                self.finish_rollback().await;
                 false
             }
         }

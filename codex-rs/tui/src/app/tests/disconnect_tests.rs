@@ -475,16 +475,34 @@ where
 // [ag] A local daemon can still serve saved history after closing turn admission.
 #[tokio::test]
 async fn ag_resume_during_update_replays_history_and_restores_the_draft() -> Result<()> {
-    resume_during_update(false, false).await?;
-    resume_during_update(true, false).await
+    resume_during_update(false, ResumeRefusal::Draining).await?;
+    resume_during_update(true, ResumeRefusal::Draining).await
 }
 
 #[tokio::test]
 async fn ag_handoff_retries_the_previous_writer_and_preserves_an_unsent_image() -> Result<()> {
-    resume_during_update(false, true).await
+    resume_during_update(false, ResumeRefusal::PreviousWriter).await
 }
 
-async fn resume_during_update(disconnect_during_read: bool, writer_conflict: bool) -> Result<()> {
+#[tokio::test]
+async fn ag_resume_retries_server_updating_without_a_prior_notice() -> Result<()> {
+    resume_during_update(false, ResumeRefusal::Updating).await
+}
+
+#[tokio::test]
+async fn ag_daemon_update_does_not_hide_an_independent_writer() -> Result<()> {
+    resume_during_update(false, ResumeRefusal::ExternalWriter).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResumeRefusal {
+    Draining,
+    Updating,
+    PreviousWriter,
+    ExternalWriter,
+}
+
+async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefusal) -> Result<()> {
     use crate::app_server_session::ResumeModelSettings;
     use crate::backend_id::BackendId;
 
@@ -499,7 +517,9 @@ async fn resume_during_update(disconnect_during_read: bool, writer_conflict: boo
         allow_embedded_fallback: false,
     };
     app.app_server_backend_id = Some(owner);
-    if writer_conflict {
+    if refusal == ResumeRefusal::ExternalWriter {
+        app.set_daemon_updating(owner, true);
+    } else if refusal == ResumeRefusal::PreviousWriter {
         app.configure_test_thread_quiet(id);
         app.update_thread_server(
             owner,
@@ -541,8 +561,12 @@ async fn resume_during_update(disconnect_during_read: bool, writer_conflict: boo
                         Some(json!({"result":{"thread":metadata}}))
                     }
                     "thread/read" => Some(json!({"result":{"thread":thread}})),
-                    "thread/resume" if draining && writer_conflict => Some(json!({"error":{
+                    "thread/resume" if refusal == ResumeRefusal::ExternalWriter
+                        || (draining && refusal == ResumeRefusal::PreviousWriter) => Some(json!({"error":{
                         "code": -32600, "message": "thread already has an active writer"
+                    }})),
+                    "thread/resume" if draining && refusal == ResumeRefusal::Updating => Some(json!({"error":{
+                        "code": -32600, "message": "Try again later", "data":{"reason":"serverUpdating"}
                     }})),
                     "thread/resume" if draining => Some(json!({"error":{
                         "code": -32600, "message": "Try again later", "data":{"reason":"serverShuttingDown"}
@@ -597,7 +621,7 @@ async fn resume_during_update(disconnect_during_read: bool, writer_conflict: boo
         }
         app.chat_widget.initial_user_message = Some("Unsent prompt".into());
         view.prepare_widget(&mut app.chat_widget);
-        if writer_conflict {
+        if refusal != ResumeRefusal::Draining {
             app.chat_widget.attach_images(
                 [PathBuf::from("diagram.png")],
                 crate::chatwidget::ClipboardPasteContext::Composer,
@@ -607,14 +631,21 @@ async fn resume_during_update(disconnect_during_read: bool, writer_conflict: boo
         app.enqueue_primary_thread_session(started.session, started.turns)
             .await?;
         view.apply(&mut app, id);
+        if refusal == ResumeRefusal::ExternalWriter {
+            assert!(!app.reconnect.offline);
+            assert!(app.chat_widget.is_external_writer_view());
+            assert!(app.begin_reconnect());
+        }
         assert!(app.reconnect.offline);
         assert_eq!(app.reconnect_thread_id(), Some(id));
         let notice = render_bottom_popup(&app.chat_widget, 80);
-        assert!(
-            notice.contains("Update in progress, please wait."),
-            "{notice}"
-        );
-        assert!(!notice.contains("open in another app"));
+        if refusal != ResumeRefusal::ExternalWriter {
+            assert!(
+                notice.contains("Update in progress, please wait."),
+                "{notice}"
+            );
+            assert!(!notice.contains("open in another app"));
+        }
         let connected = reconnect(
             owner,
             app.app_server_target.clone(),
@@ -636,11 +667,22 @@ async fn resume_during_update(disconnect_during_read: bool, writer_conflict: boo
         .await?;
         assert!(!app.reconnect.offline);
         assert!(!app.chat_widget.daemon_updating());
+        assert_eq!(
+            app.chat_widget.is_external_writer_view(),
+            refusal == ResumeRefusal::ExternalWriter
+        );
+        assert_eq!(
+            app.thread_unavailable(id),
+            refusal == ResumeRefusal::ExternalWriter
+        );
         assert_eq!(app.current_displayed_thread_id(), Some(id));
         let restored = app.chat_widget.composer_draft_snapshot();
         assert!(restored.text.contains("Unsent prompt"));
         assert_eq!(restored.text, draft.text);
-        assert_eq!(restored.local_images.len(), usize::from(writer_conflict));
+        assert_eq!(
+            restored.local_images.len(),
+            usize::from(refusal != ResumeRefusal::Draining)
+        );
         assert_eq!(restored.local_images, draft.local_images);
         assert!(
             !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))

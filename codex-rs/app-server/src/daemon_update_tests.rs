@@ -99,6 +99,42 @@ async fn ag_update_waits_for_turns_and_replies_before_restart() {
 }
 
 #[tokio::test]
+async fn ag_rollback_accepts_input_until_the_private_daemon_is_idle() {
+    let (tx, _messages) = mpsc::channel(1);
+    let admission = TurnAdmission::default();
+    let (turns, running) = watch::channel(1);
+    let (ready, mut drained) = oneshot::channel();
+    let (confirm, acknowledged) = oneshot::channel();
+    let update = return_chats(
+        admission.clone(),
+        running,
+        Arc::new(OutgoingMessageSender::new(
+            tx,
+            codex_analytics::AnalyticsEventsClient::disabled(),
+        )),
+        Vec::new(),
+        async {},
+        ready,
+        acknowledged,
+    );
+    tokio::pin!(update);
+    assert!(futures::poll!(&mut update).is_pending());
+    let permit = admission.admit_user_turn_start(ThreadId::new()).unwrap();
+    turns.send_replace(0);
+    assert!(futures::poll!(&mut update).is_pending());
+    assert!(matches!(
+        drained.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    drop(permit);
+    assert!(futures::poll!(&mut update).is_pending());
+    drained.try_recv().unwrap();
+    assert!(admission.admit_during_update().is_err());
+    confirm.send(()).unwrap();
+    assert!(update.await);
+}
+
+#[tokio::test]
 async fn ag_update_cancellation_restores_admission_and_clears_the_notice() {
     for active_turns in [0, 1] {
         let (tx, mut messages) = mpsc::channel(1);

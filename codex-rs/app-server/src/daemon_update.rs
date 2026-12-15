@@ -58,6 +58,40 @@ async fn drain(
     }
 }
 
+// [ag] A private daemon still owns editable chats during rollback. Keep accepting
+// their requests until the last active turn finishes, then seal normal admission.
+pub(crate) async fn return_chats(
+    admission: TurnAdmission,
+    mut running: watch::Receiver<usize>,
+    outgoing: Arc<OutgoingMessageSender>,
+    clients: Vec<ConnectionId>,
+    check_threads: impl Future<Output = ()> + Send + 'static,
+    mut ready: oneshot::Sender<()>,
+    mut acknowledged: oneshot::Receiver<()>,
+) -> bool {
+    notify(&outgoing, clients).await;
+    let idle = tokio::select! {
+        _ = ready.closed() => false,
+        _ = &mut acknowledged => false,
+        state = running.wait_for(|count| *count == 0) => state.is_ok(),
+    };
+    if idle
+        && let Some(update) = start(
+            &admission,
+            running,
+            Arc::clone(&outgoing),
+            Vec::new(),
+            check_threads,
+            ready,
+            acknowledged,
+        )
+    {
+        return update.await;
+    }
+    outgoing.send_server_notification(status(false)).await;
+    false
+}
+
 pub(crate) fn start(
     admission: &TurnAdmission,
     running: watch::Receiver<usize>,

@@ -54,6 +54,100 @@ fn ag_handoff_buffers_only_the_chat_changing_servers() {
     assert_eq!(routes.destination(client, &steer), Destination::Successor);
 }
 
+// [ag] Simulate the successor recording a decision before the connection closes.
+#[tokio::test]
+async fn ag_rollback_checks_ownership_after_losing_a_receipt() -> anyhow::Result<()> {
+    use super::Command;
+    use futures::SinkExt;
+    use futures::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let home = tempfile::tempdir()?;
+    let path = home.path().join("successor.sock");
+    let mut listener = codex_uds::UnixListener::bind(&path).await?;
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut router = super::Router::new(path, tx);
+    router.live = true;
+    let running = ThreadId::new();
+    let released = ThreadId::new();
+    let server = async {
+        for (command, reply) in [
+            (Command::Resume(running), None),
+            (Command::Status(running), Some("running")),
+            (Command::Discard(released), None),
+            (Command::Status(released), Some("released")),
+        ] {
+            let mut socket = tokio_tungstenite::accept_async(listener.accept().await?).await?;
+            let request = socket.next().await.unwrap()?.into_text()?;
+            assert_eq!(
+                request.as_str(),
+                format!("transfer:{}", serde_json::to_string(&command)?)
+            );
+            if let Some(reply) = reply {
+                socket.send(Message::Text(reply.into())).await?;
+            }
+        }
+        anyhow::Ok(())
+    };
+    let client = async {
+        assert_eq!(router.command(Command::Resume(running)).await?, "running");
+        assert_eq!(
+            router.command(Command::Discard(released)).await?,
+            "released"
+        );
+        anyhow::Ok(())
+    };
+    tokio::try_join!(server, client)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn ag_rollback_keeps_the_private_writer_until_exit() {
+    use tokio_util::sync::CancellationToken;
+
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let router = super::Router::new("unused".into(), tx);
+    let local = ThreadId::new();
+    let root = ThreadId::new();
+    let child = ThreadId::new();
+    let resume = |id: ThreadId| {
+        JSONRPCMessage::Request(JSONRPCRequest {
+            id: RequestId::Integer(1),
+            method: "thread/resume".into(),
+            params: Some(json!({"threadId": id})),
+            trace: None,
+        })
+    };
+    let public = ConnectionId(1);
+    let private = ConnectionId(2);
+    let keep = CancellationToken::new();
+    let reconnect = CancellationToken::new();
+    for (client, token) in [(public, &keep), (private, &reconnect)] {
+        let (writer, _messages) = tokio::sync::mpsc::channel(1);
+        router.open(client, writer, Some(token.clone())).await;
+    }
+    {
+        let mut routes = router.routes.lock().await;
+        routes.local = Some([local].into());
+        routes.returning = Some([root, child].into());
+        routes.peers.get_mut(&private).unwrap().owns_successor_chat = true;
+        for id in [root, child] {
+            assert_eq!(
+                routes.destination(private, &resume(id)),
+                Destination::Successor
+            );
+        }
+        for id in [local, ThreadId::new()] {
+            assert_eq!(routes.destination(public, &resume(id)), Destination::Local);
+        }
+        assert!(!reconnect.is_cancelled());
+    }
+    router.finish_rollback().await;
+    assert!(reconnect.is_cancelled());
+    assert!(!keep.is_cancelled());
+    assert!(!router.route(public, &resume(root)).await);
+}
+
 // [ag] A turn can win the race before release or arrive while Core checks the mailbox.
 #[tokio::test]
 async fn ag_handoff_accepts_idle_input_before_release() {
