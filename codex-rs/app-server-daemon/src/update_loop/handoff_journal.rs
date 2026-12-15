@@ -34,6 +34,8 @@ pub(super) struct Journal {
     started_ms: u64,
     first_failure: Option<String>,
     last_failure: Option<String>,
+    #[serde(default)]
+    repeated_failures: u64,
 }
 
 fn timestamp() -> u64 {
@@ -86,6 +88,7 @@ impl Journal {
             started_ms: timestamp(),
             first_failure: None,
             last_failure: None,
+            repeated_failures: 0,
         })
     }
 
@@ -111,6 +114,7 @@ impl Journal {
             "elapsedMs": timestamp().saturating_sub(self.started_ms),
             "firstFailure": self.first_failure,
             "lastFailure": self.last_failure,
+            "repeatedFailures": self.repeated_failures,
         })
     }
 
@@ -151,10 +155,16 @@ impl Journal {
         let kind = error
             .downcast_ref::<std::io::Error>()
             .map(|io| format!("{:?}", io.kind()));
-        self.last_failure = Some(match kind {
+        let reason = match kind {
             Some(kind) => format!("{operation} ({kind})"),
             None => operation.to_owned(),
-        });
+        };
+        if self.last_failure.as_ref() == Some(&reason) {
+            // The next phase or final outcome includes the count. Avoid a duplicate fsync.
+            self.repeated_failures = self.repeated_failures.saturating_add(1);
+            return Ok(());
+        }
+        self.last_failure = Some(reason);
         if self.first_failure.is_none() {
             self.first_failure.clone_from(&self.last_failure);
         }
@@ -221,13 +231,17 @@ mod tests {
         journal.advance(&daemon, Phase::Routing)?;
         let error = anyhow::anyhow!("sensitive child output");
         journal.failure(&daemon, "transfer_chats", &error)?;
+        for _ in 0..3 {
+            journal.failure(&daemon, "transfer_chats", &error)?;
+        }
+        journal.advance(&daemon, Phase::Reverting)?;
         let mut restarted = Journal::read(&daemon)?.unwrap();
-        restarted.advance(&daemon, Phase::Reverting)?;
         restarted.failure(&daemon, "rollback", &error)?;
         let status = daemon.version().await?.handoff.unwrap();
         assert_eq!(status["updateId"], "10-20");
         assert_eq!(status["firstFailure"], "transfer_chats");
         assert_eq!(status["lastFailure"], "rollback");
+        assert_eq!(status["repeatedFailures"], 3);
         assert_eq!(status["phase"], "reverting");
         assert!(!fs::read_to_string(path(&daemon))?.contains("sensitive"));
         restarted.finish(&daemon, "restored")?;
@@ -236,6 +250,7 @@ mod tests {
             daemon.pid_file.with_extension("handoff.last.json"),
         )?)?;
         assert_eq!(saved["firstFailure"], "transfer_chats");
+        assert_eq!(saved["repeatedFailures"], 3);
         assert_eq!(saved["outcome"], "restored");
         assert!(daemon.version().await.is_err());
         Ok(())

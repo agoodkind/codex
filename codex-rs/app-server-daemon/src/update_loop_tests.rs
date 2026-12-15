@@ -25,6 +25,15 @@ use crate::managed_install::executable_identity;
 #[cfg(unix)]
 use crate::managed_install::executable_identity_from_reader;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn ag_recovery_backs_off_after_repeated_failures() {
+    assert_eq!(
+        [0, 1, 2, 3, 4, u32::MAX].map(|attempt| super::recovery_delay(attempt).as_secs()),
+        [5, 10, 20, 40, 60, 60]
+    );
+}
+
 #[tokio::test]
 async fn installer_fetch_uses_exact_url_and_preserves_bytes() {
     let script = b"#!/bin/sh\nprintf 'update bytes'\n".to_vec();

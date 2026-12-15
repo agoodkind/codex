@@ -24,7 +24,9 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::signal::unix::Signal;
 use tokio::time::timeout;
@@ -75,6 +77,58 @@ pub(super) struct Handoff<'a> {
     pub(super) source: Source,
 }
 
+// [ag] Reuse a digest only within one attempt. Check the file and process again
+// after every acknowledgment, including when the updater still owns both locks.
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl FileStamp {
+    async fn read(path: &Path) -> Result<Self> {
+        let path = tokio::fs::canonicalize(path).await?;
+        let file = tokio::fs::metadata(&path).await?;
+        Ok(Self {
+            path,
+            device: file.dev(),
+            inode: file.ino(),
+            size: file.len(),
+            modified: (file.mtime(), file.mtime_nsec()),
+            changed: (file.ctime(), file.ctime_nsec()),
+        })
+    }
+}
+
+struct VerifiedExecutable {
+    identity: ExecutableIdentity,
+    stamp: FileStamp,
+}
+
+impl VerifiedExecutable {
+    async fn read(path: &Path, target: &ExecutableIdentity) -> Result<Self> {
+        let stamp = FileStamp::read(path).await?;
+        let identity = executable_identity(&stamp.path).await?;
+        ensure!(
+            identity.same_contents(target) && FileStamp::read(path).await? == stamp,
+            "The successor executable changed during verification"
+        );
+        Ok(Self { identity, stamp })
+    }
+
+    async fn check_file(&self, path: &Path) -> Result<()> {
+        ensure!(
+            FileStamp::read(path).await? == self.stamp,
+            "The verified successor executable changed"
+        );
+        Ok(())
+    }
+}
+
 impl Handoff<'_> {
     async fn check_policy(&self) -> Result<()> {
         check_selection(self.daemon, self.root, self.previous)?;
@@ -90,19 +144,17 @@ impl Handoff<'_> {
         &self,
         server: &PidBackend,
         candidate: &Path,
-    ) -> Result<(tokio::fs::File, InstallLock)> {
+    ) -> Result<((tokio::fs::File, InstallLock), VerifiedExecutable)> {
         let operation = self.daemon.acquire_operation_lock().await?;
         let install = crate::install_lock::acquire_install_lock(self.root).await?;
         self.check_policy().await?;
         ensure!(
             server.running_executable_identity().await?.as_ref() == Some(&self.identity)
-                && executable_identity(&self.previous.join("bin/codex")).await? == self.identity
-                && executable_identity(candidate)
-                    .await?
-                    .same_contents(&self.target),
+                && executable_identity(&self.previous.join("bin/codex")).await? == self.identity,
             "The daemon executables changed during the handoff"
         );
-        Ok((operation, install))
+        let verified = VerifiedExecutable::read(candidate, &self.target).await?;
+        Ok(((operation, install), verified))
     }
 
     fn successor(&self) -> Daemon {
@@ -167,12 +219,28 @@ impl Handoff<'_> {
         self.drive(terminate, journal).await
     }
 
-    // [ag] Re-read the published PID and executable before any destructive action.
-    async fn verify_worker(&self, worker: &PidBackend, journal: &Journal) -> Result<()> {
-        let expected = executable_identity(&self.successor().managed_codex_bin).await?;
+    async fn verify_worker(
+        &self,
+        worker: &PidBackend,
+        journal: &Journal,
+    ) -> Result<VerifiedExecutable> {
+        let verified =
+            VerifiedExecutable::read(&self.successor().managed_codex_bin, &self.target).await?;
+        self.check_worker(worker, journal, &verified).await?;
+        Ok(verified)
+    }
+
+    async fn check_worker(
+        &self,
+        worker: &PidBackend,
+        journal: &Journal,
+        verified: &VerifiedExecutable,
+    ) -> Result<()> {
+        verified
+            .check_file(&self.successor().managed_codex_bin)
+            .await?;
         ensure!(
-            expected.same_contents(&self.target)
-                && worker.running_executable_identity().await?.as_ref() == Some(&expected)
+            worker.running_executable_identity().await?.as_ref() == Some(&verified.identity)
                 && (journal.successor_pid == 0
                     || worker.active_pid().await? == journal.successor_pid),
             "The successor changed during the handoff"
@@ -197,33 +265,33 @@ impl Handoff<'_> {
         let mut attempts = 0;
         let (error, recovery) = loop {
             let update = async {
-                match journal.phase {
-                    Phase::Starting => {
-                        operation = "successor_readiness";
-                        successor.wait_until_ready().await?;
-                        operation = "verify_successor";
-                        self.verify_worker(&worker, &journal).await?;
-                        journal.successor_pid = worker.active_pid().await?;
-                        operation = "check_policy";
-                        self.check_policy().await?;
-                        // Older servers can reject a new transfer command by closing the socket.
-                        operation = "negotiate_recovery";
-                        journal.recoverable = supports_recovery(&successor.socket_path, journal.successor_pid).await?
-                            && supports_recovery(&self.daemon.socket_path, journal.source_pid).await?;
-                        journal.advance(self.daemon, Phase::Routing)?;
-                    }
-                    Phase::Reverted | Phase::Reverting => {
-                        operation = "resume_rollback";
-                        anyhow::bail!("Resuming an interrupted rollback");
-                    }
-                    _ => {}
+                let starting = journal.phase == Phase::Starting;
+                if starting {
+                    operation = "successor_readiness";
+                    successor.wait_until_ready().await?;
+                }
+                if matches!(journal.phase, Phase::Reverted | Phase::Reverting) {
+                    operation = "resume_rollback";
+                    anyhow::bail!("Resuming an interrupted rollback");
+                }
+                operation = "verify_successor";
+                let expected = self.verify_worker(&worker, &journal).await?;
+                if starting {
+                    journal.successor_pid = worker.active_pid().await?;
+                    operation = "check_policy";
+                    self.check_policy().await?;
+                    // Older servers can reject a new transfer command by closing the socket.
+                    operation = "negotiate_recovery";
+                    journal.recoverable = supports_recovery(&successor.socket_path, journal.successor_pid).await?
+                        && supports_recovery(&self.daemon.socket_path, journal.source_pid).await?;
+                    journal.advance(self.daemon, Phase::Routing)?;
                 }
                 if journal.phase == Phase::Routing && journal.recoverable
                     && !server.is_starting_or_running().await? {
                     // The original process exited before the confirmation arrived.
                     // Its remaining persistent chats can reopen on the verified successor.
                     operation = "verify_surviving_owner";
-                    self.verify_worker(&worker, &journal).await?;
+                    self.check_worker(&worker, &journal, &expected).await?;
                     journal.advance(self.daemon, Phase::Restarting)?;
                 }
                 if journal.phase == Phase::Routing {
@@ -234,7 +302,7 @@ impl Handoff<'_> {
                     operation = "check_policy";
                     self.check_policy().await?;
                     operation = "verify_successor";
-                    self.verify_worker(&worker, &journal).await?;
+                    self.check_worker(&worker, &journal, &expected).await?;
                     operation = "transfer_chats";
                     let handoff = server.wait_for_handoff(&self.daemon.socket_path, version);
                     tokio::pin!(handoff);
@@ -256,26 +324,24 @@ impl Handoff<'_> {
                                 operation = "check_policy";
                                 self.check_policy().await?;
                                 operation = "verify_successor";
-                                ensure!(worker.active_pid().await? == journal.successor_pid
-                                    && worker.running_executable_identity().await?
-                                        .is_some_and(|id| id.same_contents(&self.target)),
-                                    "The successor exited during the handoff");
+                                self.check_worker(&worker, &journal, &expected).await?;
                                 operation = "transfer_chats";
                             }
                         }
                     };
                     operation = "verify_before_promotion";
-                    let _locks = timeout(Duration::from_secs(8), async {
-                        let locks = self.lock_and_verify(&server, &successor.managed_codex_bin).await?;
-                        self.verify_worker(&worker, &journal).await?;
+                    let (_locks, verified) = timeout(Duration::from_secs(8), async {
+                        let (locks, verified) = self.lock_and_verify(&server, &successor.managed_codex_bin).await?;
+                        ensure!(verified.identity == expected.identity, "The successor path changed before promotion");
+                        self.check_worker(&worker, &journal, &verified).await?;
                         crate::client::probe(&successor.socket_path).await?;
-                        anyhow::Ok(locks)
+                        anyhow::Ok((locks, verified))
                     }).await.context("The updater could not verify the handoff before the confirmation deadline")??;
                     journal.advance(self.daemon, Phase::Restarting)?;
                     operation = "confirm_release";
                     permit.confirm().await?;
                     operation = "promote_successor";
-                    self.promote(&mut journal, &worker).await?;
+                    self.promote(&mut journal, &worker, &verified).await?;
                 } else {
                     let _operation = self.daemon.acquire_operation_lock().await?;
                     let _install = crate::install_lock::acquire_install_lock(self.root).await?;
@@ -287,7 +353,7 @@ impl Handoff<'_> {
                         anyhow::bail!("The previous daemon still owns the public socket");
                     }
                     check_selection(self.daemon, self.root, self.previous)?;
-                    self.promote(&mut journal, &worker).await?;
+                    self.promote(&mut journal, &worker, &expected).await?;
                 }
                 anyhow::Ok(())
             }.await;
@@ -341,9 +407,14 @@ impl Handoff<'_> {
         Err(error).context("Daemon handoff failed. The previous release remains selected")
     }
 
-    async fn promote(&self, journal: &mut Journal, worker: &PidBackend) -> Result<()> {
+    async fn promote(
+        &self,
+        journal: &mut Journal,
+        worker: &PidBackend,
+        verified: &VerifiedExecutable,
+    ) -> Result<()> {
         let successor = self.successor();
-        self.verify_worker(worker, journal).await?;
+        self.check_worker(worker, journal, verified).await?;
         if journal.phase == Phase::Restarting {
             // The successor can accept promotion before its acknowledgment arrives.
             // Only retry a command on the private socket if it still exists.
@@ -363,7 +434,7 @@ impl Handoff<'_> {
                         == journal.successor_pid.to_string()),
             "The successor did not take ownership of the public socket"
         );
-        self.verify_worker(worker, journal).await?;
+        self.check_worker(worker, journal, verified).await?;
         fs::rename(&successor.pid_file, &self.daemon.pid_file)?;
         // A failed selection may leave staged symlinks. Use a fresh directory for each attempt.
         if let Err(error) = self.select() {
@@ -551,7 +622,27 @@ pub(crate) async fn recover(daemon: &Daemon, root: &Path, terminate: &mut Signal
 mod tests {
     use super::Phase;
     use super::Recovery;
+    use super::VerifiedExecutable;
+    use super::executable_identity;
     use pretty_assertions::assert_eq;
+    use std::fs;
+
+    #[tokio::test]
+    async fn ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest()
+    -> anyhow::Result<()> {
+        let home = tempfile::tempdir()?;
+        let binary = home.path().join("codex");
+        let other = home.path().join("replacement");
+        fs::write(&binary, b"first")?;
+        let target = executable_identity(&binary).await?;
+        let verified = VerifiedExecutable::read(&binary, &target).await?;
+        verified.check_file(&binary).await?;
+        fs::write(&other, b"other")?;
+        fs::rename(&other, &binary)?;
+        assert!(verified.check_file(&binary).await.is_err());
+        assert!(VerifiedExecutable::read(&binary, &target).await.is_err());
+        Ok(())
+    }
 
     #[test]
     fn ag_failed_promotion_keeps_the_successor_available_after_retries() {
