@@ -15,6 +15,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - The CLI releases its update lock when the check finishes, even if a child process still has the file open.
 - Temporary chats transfer in memory without saving a transcript. The terminal accepts edits during migration. It restores unsent drafts and attachments and retries a temporary writer conflict during a confirmed update.
 - Compatible daemons keep chats accessible after the updater disconnects. A replacement updater can finish the update or return conversations to the original daemon. The daemon version command reports the update phase, ownership, and failures.
+- Codex releases obsolete ownership records after promotion, limits pending requests and retries, and combines repeated handoff diagnostics. Tests cover a second rollback, disconnected clients, late replies, and executable replacement.
 - Tests cover overlapping approvals, agent recovery, concurrent installers, cancellation, steering, queued messages, reconnecting during an active turn, and reversing a partial update.
 - The `$` picker lists prompts and skills from connected MCP servers. Codex loads the selected instructions on submission and restores the draft if loading fails.
 - Fork tests cover MCP discovery, picker selection, history recall, argument handling, and skill file verification.

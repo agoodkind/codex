@@ -101,6 +101,10 @@ The terminal displays **Updating Codex** during a transfer. After two minutes of
 
 During a managed update, `codex app-server daemon version` includes a `handoff` object. It reports both versions, process IDs, elapsed time, update phase, and the first and latest failures. When both servers support recovery, `ownership` reports the conversation counts and pending transfers. The update ID matches the records in the daemon logs.
 
+During a transfer, the daemon buffers up to 128 requests and 16 MiB across all chats. It releases pending requests when the client disconnects. Each connection tracks up to 128 outstanding handoff receipts within 256 KiB. Codex rejects excess requests before forwarding them. If a reply times out, Codex reports the uncertain outcome and does not repeat the operation.
+
+Codex stops an ownership check after four unsuccessful attempts. The updater increases the delay between failed recovery attempts and counts repeated failures in the journal. It reuses an executable digest within one update attempt only while the file and process identities still match.
+
 Both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
 
 ## Upstream integration
@@ -152,7 +156,8 @@ Fork Rust tests:
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
 | [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures` |
 | [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag`, `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update`, `ag_manual_updates_use_handoff_without_enabling_scheduled_updates`, `ag_daemon_updates_exclude_a_second_installer_until_release` |
-| [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_failed_promotion_keeps_the_successor_available_after_retries`, `ag_partial_handoff_retries_before_reversing_without_restart_loops` |
+| [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_failed_promotion_keeps_the_successor_available_after_retries`, `ag_partial_handoff_retries_before_reversing_without_restart_loops`, `ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest` |
+| [Recovery delays](../codex-rs/app-server-daemon/src/update_loop_tests.rs) | `ag_recovery_backs_off_after_repeated_failures` |
 | [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update` |
 | [CLI installation confirmation](../codex-rs/cli/src/daemon_install_tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_handoff_requires_release_and_confirmation_before_promotion`, `ag_reverse_handoff_requires_explicit_release` |
@@ -162,9 +167,9 @@ Fork Rust tests:
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
 | [Private server startup](../codex-rs/app-server-daemon/src/backend/pid_tests.rs) | `ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings` |
-| [Conversation routing](../codex-rs/app-server/src/handoff/tests.rs) | `ag_handoff_buffers_only_the_chat_changing_servers`, `ag_handoff_accepts_idle_input_before_release`, `ag_rollback_keeps_the_private_writer_until_exit`, `ag_rollback_checks_ownership_after_losing_a_receipt`, `ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request`, `ag_reverse_handoff_commits_only_the_acknowledged_tree` |
+| [Conversation routing](../codex-rs/app-server/src/handoff/tests.rs) | `ag_handoff_buffers_only_the_chat_changing_servers`, `ag_handoff_accepts_idle_input_before_release`, `ag_rollback_keeps_the_private_writer_until_exit`, `ag_rollback_checks_ownership_after_losing_a_receipt`, `ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request`, `ag_reverse_handoff_commits_only_the_acknowledged_tree`, `ag_pending_requests_share_capacity_and_release_it_on_disconnect`, `ag_unconfirmed_ownership_stops_without_replaying_the_turn` |
 | [Independent chat transfers](../codex-rs/app-server/src/handoff/successor.rs) | `ag_live_transfer_reconciles_slow_writers_independently`, `ag_delayed_transfer_cannot_reclaim_a_released_writer` |
-| [Forwarded approvals and writer conflicts](../codex-rs/app-server/src/handoff/bridge.rs) | `ag_successor_hides_resume_and_routes_approval_replies_to_the_correct_server`, `ag_writer_conflicts_require_evidence_for_the_specific_chat` |
+| [Forwarded approvals and writer conflicts](../codex-rs/app-server/src/handoff/bridge.rs) | `ag_successor_hides_resume_and_routes_approval_replies_to_the_correct_server`, `ag_writer_conflicts_require_evidence_for_the_specific_chat`, `ag_handoff_limits_outstanding_receipts_and_reuses_capacity`, `ag_bridge_expires_receipts_without_replaying_or_forwarding_late_results` |
 | [Turn recovery](../codex-rs/app-server/src/handoff/transfer.rs) | `ag_update_recovers_only_the_latest_unfinished_turn`, `ag_handoff_restores_workspace_write_and_named_permissions` |
 | [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts`, `ag_idle_update_waits_for_the_result_receipt` |
 | [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
@@ -181,7 +186,7 @@ The [model instruction test](../codex-rs/core/tests/suite/base_instructions.rs) 
 
 The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_user_input.rs) `ag_blocking_questions_wait_in_both_modes` checks that both modes request a blocking answer and resolve the request before completing the turn.
 
-The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater while the replacement server runs a turn. Two fresh clients resume that turn through the public socket. The tests verify both promotion and rollback, including a follow-up and the exact number of model requests.
+The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests.
 
 The [Core integration tests](../codex-rs/core/tests/suite/abort_tasks.rs) cover turn recovery and unread subagent results.
 
