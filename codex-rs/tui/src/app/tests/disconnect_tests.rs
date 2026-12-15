@@ -475,15 +475,20 @@ where
 // [ag] A local daemon can still serve saved history after closing turn admission.
 #[tokio::test]
 async fn ag_resume_during_update_replays_history_and_restores_the_draft() -> Result<()> {
-    resume_during_update(false).await?;
-    resume_during_update(true).await
+    resume_during_update(false, false).await?;
+    resume_during_update(true, false).await
 }
 
-async fn resume_during_update(disconnect_during_read: bool) -> Result<()> {
+#[tokio::test]
+async fn ag_handoff_retries_the_previous_writer_and_preserves_an_unsent_image() -> Result<()> {
+    resume_during_update(false, true).await
+}
+
+async fn resume_during_update(disconnect_during_read: bool, writer_conflict: bool) -> Result<()> {
     use crate::app_server_session::ResumeModelSettings;
     use crate::backend_id::BackendId;
 
-    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let (mut app, mut events, mut ops) = make_test_app_with_channels().await;
     let id = ThreadId::new();
     let owner = BackendId::new();
     let cwd = app.config.cwd.clone();
@@ -494,6 +499,18 @@ async fn resume_during_update(disconnect_during_read: bool) -> Result<()> {
         allow_embedded_fallback: false,
     };
     app.app_server_backend_id = Some(owner);
+    if writer_conflict {
+        app.configure_test_thread_quiet(id);
+        app.update_thread_server(
+            owner,
+            &codex_app_server_protocol::ThreadServerChangedNotification {
+                thread_id: id.to_string(),
+                version: "1.0.0+ag.15".into(),
+                retiring: true,
+                updating: false,
+            },
+        );
+    }
     let sender = app.app_event_tx.clone();
     app.chat_widget
         .rebind_parked_view(&sender, owner.thread(id));
@@ -524,6 +541,9 @@ async fn resume_during_update(disconnect_during_read: bool) -> Result<()> {
                         Some(json!({"result":{"thread":metadata}}))
                     }
                     "thread/read" => Some(json!({"result":{"thread":thread}})),
+                    "thread/resume" if draining && writer_conflict => Some(json!({"error":{
+                        "code": -32600, "message": "thread already has an active writer"
+                    }})),
                     "thread/resume" if draining => Some(json!({"error":{
                         "code": -32600, "message": "Try again later", "data":{"reason":"serverShuttingDown"}
                     }})),
@@ -577,6 +597,13 @@ async fn resume_during_update(disconnect_during_read: bool) -> Result<()> {
         }
         app.chat_widget.initial_user_message = Some("Unsent prompt".into());
         view.prepare_widget(&mut app.chat_widget);
+        if writer_conflict {
+            app.chat_widget.attach_images(
+                [PathBuf::from("diagram.png")],
+                crate::chatwidget::ClipboardPasteContext::Composer,
+            );
+        }
+        let draft = app.chat_widget.composer_draft_snapshot();
         app.enqueue_primary_thread_session(started.session, started.turns)
             .await?;
         view.apply(&mut app, id);
@@ -610,9 +637,13 @@ async fn resume_during_update(disconnect_during_read: bool) -> Result<()> {
         assert!(!app.reconnect.offline);
         assert!(!app.chat_widget.daemon_updating());
         assert_eq!(app.current_displayed_thread_id(), Some(id));
-        assert_eq!(
-            app.chat_widget.composer_text_with_pending(),
-            "Unsent prompt"
+        let restored = app.chat_widget.composer_draft_snapshot();
+        assert!(restored.text.contains("Unsent prompt"));
+        assert_eq!(restored.text, draft.text);
+        assert_eq!(restored.local_images.len(), usize::from(writer_conflict));
+        assert_eq!(restored.local_images, draft.local_images);
+        assert!(
+            !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))
         );
         session.shutdown().await?;
         Ok::<_, color_eyre::Report>(())

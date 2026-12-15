@@ -45,16 +45,21 @@ impl ThreadOpenState {
         error: &color_eyre::Report,
         thread_id: ThreadId,
         server: &AppServerSession,
+        events: &AppEventSender,
         model: &crate::app_server_session::ResumeModelSettings,
         permissions: crate::resume_permissions::ResumePermissions,
     ) -> Option<Self> {
+        let key = server.backend_id().thread(thread_id);
+        // [ag] Only a local daemon that announced this handoff can still own the old writer.
         if server.thread_params_mode() == crate::ThreadParamsMode::Embedded
             && !server.uses_embedded_app_server()
-            && resume_blocked_by_update(error)
+            && (resume_blocked_by_update(error)
+                || (events.header_update_status(key).in_progress()
+                    && crate::app_server_session::is_active_writer_error(error)))
         {
             Some(Self {
                 restriction: Some(Restriction::Updating(reconnect::DeferredResume {
-                    key: server.backend_id().thread(thread_id),
+                    key,
                     model: model.clone(),
                     permissions,
                     provider: server.model_provider_override.clone(),
@@ -94,9 +99,13 @@ impl ThreadOpenState {
             }
             Some(Restriction::ReadOnly(reason)) => widget.show_read_only_thread(*reason),
             Some(Restriction::Updating(resume)) => {
-                widget
-                    .event_sender()
-                    .set_daemon_updating(resume.key.backend_id, true);
+                let sender = widget.event_sender();
+                if let Some(mut assignment) = sender.thread_server(resume.key) {
+                    assignment.updating = true;
+                    sender.set_thread_server(resume.key, assignment);
+                } else {
+                    sender.set_daemon_updating(resume.key.backend_id, true);
+                }
                 if let Some(message) = widget.initial_user_message.take() {
                     widget.restore_user_message_to_composer(message);
                 }
@@ -110,7 +119,12 @@ impl ThreadOpenState {
             archived_thread::show_read_only_thread(app, thread_id, reason);
         } else if let Some(Restriction::Updating(resume)) = &self.restriction {
             app.ensure_thread_channel(thread_id).mark_replay_only();
-            app.set_daemon_updating(resume.key.backend_id, true);
+            if let Some(mut assignment) = app.app_event_tx.thread_server(resume.key) {
+                assignment.updating = true;
+                app.update_thread_server(resume.key.backend_id, &assignment);
+            } else {
+                app.set_daemon_updating(resume.key.backend_id, true);
+            }
             app.begin_reconnect();
             app.reconnect.presentation = reconnect::ReconnectPresentation::Resume(resume.clone());
         } else {

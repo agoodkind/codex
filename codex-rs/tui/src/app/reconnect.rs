@@ -20,6 +20,7 @@ pub(super) struct DeferredResume {
 pub(super) enum ReconnectPresentation {
     #[default]
     Conversation,
+    Handoff(crate::backend_id::ThreadKey),
     Resume(DeferredResume),
     Overview,
     Startup(tokio::time::Instant),
@@ -80,8 +81,17 @@ pub(super) async fn reconnect(
     let mut deadline = match presentation {
         ReconnectPresentation::Startup(deadline) => deadline,
         ReconnectPresentation::Conversation
+        | ReconnectPresentation::Handoff(_)
         | ReconnectPresentation::Resume(_)
         | ReconnectPresentation::Overview => tokio::time::Instant::now() + retry_budget,
+    };
+    // [ag] A previous writer can still be closing while the new daemon accepts connections.
+    let mut handoff = match &presentation {
+        ReconnectPresentation::Handoff(key)
+        | ReconnectPresentation::Resume(DeferredResume { key, .. }) => {
+            key.backend_id == backend_id && Some(key.thread_id) == thread_id
+        }
+        _ => false,
     };
     // Track only the stage. Transport errors can contain endpoint credentials.
     let mut stage = "connecting to the server";
@@ -137,7 +147,16 @@ pub(super) async fn reconnect(
                         if matches!(target, AppServerTarget::LocalDaemon { .. })
                             && thread_open::resume_blocked_by_update(&error) =>
                     {
+                        handoff = true;
                         deadline = tokio::time::Instant::now() + retry_budget;
+                        return Err(error);
+                    }
+                    // A writer conflict alone must never renew the reconnect deadline.
+                    Err(error)
+                        if handoff
+                            && matches!(target, AppServerTarget::LocalDaemon { .. })
+                            && crate::app_server_session::is_active_writer_error(&error) =>
+                    {
                         return Err(error);
                     }
                     // Draining servers and unloading threads both reject resume temporarily.
@@ -424,7 +443,18 @@ impl App {
                         RestrictedInputMode::Disconnected,
                     );
                 }
-                ReconnectPresentation::Conversation
+                if let Some(id) = self.reconnect_thread_id()
+                    && matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
+                    && self
+                        .app_event_tx
+                        .header_update_status(backend_id.thread(id))
+                        .in_progress()
+                    && !self.chat_widget.is_external_writer_view()
+                {
+                    ReconnectPresentation::Handoff(backend_id.thread(id))
+                } else {
+                    ReconnectPresentation::Conversation
+                }
             };
             if self.chat_widget.dot_room.is_some() && self.threads.dots.origin.is_none() {
                 self.reconnect.presentation = ReconnectPresentation::Overview;
@@ -869,7 +899,7 @@ impl App {
         self.reconnect.offline = false;
         if matches!(
             self.reconnect.presentation,
-            ReconnectPresentation::Resume(_)
+            ReconnectPresentation::Resume(_) | ReconnectPresentation::Handoff(_)
         ) {
             self.reconnect.presentation = ReconnectPresentation::Conversation;
         }

@@ -76,6 +76,88 @@ async fn ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft()
     );
 }
 
+// [ag] A close from the source must not end a view that the successor will adopt.
+#[tokio::test]
+async fn ag_handoff_keeps_the_live_editor_and_ignores_the_source_close() {
+    use crate::chatwidget::tests::helpers::render_bottom_popup;
+    use codex_app_server_protocol::ThreadServerChangedNotification;
+
+    let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+    let owner = BackendId::new();
+    let id = ThreadId::new();
+    app.bind_test_backend(owner);
+    app.configure_test_thread_quiet(id);
+    let sender = app.app_event_tx.clone();
+    app.chat_widget
+        .rebind_parked_view(&sender, owner.thread(id));
+    app.chat_widget.view_id().set_parked_key(None);
+    let mut server = ThreadServerChangedNotification {
+        thread_id: id.to_string(),
+        version: "1.0.0+ag.15".into(),
+        retiring: true,
+        updating: false,
+    };
+    let close =
+        ServerNotification::ThreadClosed(codex_app_server_protocol::ThreadClosedNotification {
+            thread_id: id.to_string(),
+        });
+    app.update_thread_server(owner, &server);
+    assert!(app.handle_thread_server_event(owner, &close));
+    app.chat_widget.handle_paste("during migration".into());
+    let frame = render_bottom_popup(&app.chat_widget, 80);
+    assert!(frame.contains("during migration"), "{frame}");
+    assert!(!frame.contains("Update in progress"));
+    server.retiring = false;
+    server.version = "1.0.0+ag.16".into();
+    app.update_thread_server(owner, &server);
+    assert!(!app.handle_thread_server_event(owner, &close));
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "during migration"
+    );
+    assert!(
+        !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))
+    );
+}
+
+// [ag] A writer notice remains valid outside the affected conversation's update.
+#[tokio::test]
+async fn ag_handoff_shows_the_update_notice_only_for_the_affected_writer() {
+    use crate::chatwidget::tests::helpers::render_bottom_popup;
+    use codex_app_server_protocol::ThreadServerChangedNotification;
+
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let owner = BackendId::new();
+    let id = ThreadId::new();
+    app.bind_test_backend(owner);
+    app.configure_test_thread_quiet(id);
+    let sender = app.app_event_tx.clone();
+    app.chat_widget
+        .rebind_parked_view(&sender, owner.thread(id));
+    app.chat_widget.view_id().set_parked_key(None);
+    app.chat_widget.show_external_writer_thread();
+    let other = ThreadId::new();
+    for (thread, updating, expected) in [(other, true, false), (id, true, true), (id, false, false)]
+    {
+        app.update_thread_server(
+            owner,
+            &ThreadServerChangedNotification {
+                thread_id: thread.to_string(),
+                version: "1.0.0+ag.15".into(),
+                retiring: updating,
+                updating,
+            },
+        );
+        let frame = render_bottom_popup(&app.chat_widget, 80);
+        assert_eq!(
+            frame.contains("Update in progress, please wait."),
+            expected,
+            "{frame}"
+        );
+        assert_eq!(frame.contains("open in another app"), !expected, "{frame}");
+    }
+}
+
 // [ag] Exercise app-level key routing before the composer can consume a quit key.
 #[tokio::test]
 async fn ag_update_keeps_read_only_exit_keys_available() -> Result<()> {

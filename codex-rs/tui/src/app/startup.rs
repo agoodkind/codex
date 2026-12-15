@@ -850,6 +850,7 @@ impl App {
                                 &err,
                                 target_session.thread_id,
                                 &app_server,
+                                &app_event_tx,
                                 &model_settings,
                                 permissions,
                             )
