@@ -35,7 +35,9 @@ The `blocking_only` setting defaults to `false`. Enabling it removes both asynch
 
 ## Prompt suggestions
 
-Codex requests a prompt suggestion after a successful reply and when a conversation reopens with an empty composer. Forked conversations and side chats use inherited history to request a prompt suggestion before their first local message. A new conversation with an empty history waits until the first reply finishes. Starting a tool server can temporarily hide an active prompt suggestion without canceling it.
+Codex requests a prompt suggestion after a successful reply and when a conversation reopens with an empty composer. Forked conversations and side chats use inherited history to request a prompt suggestion before their first local message. A new conversation with an empty history waits until the first reply finishes. The empty composer shows **Generating suggestion…** until Codex finishes. Typing or pressing Escape cancels a pending request. A timeout or failure restores the usual placeholder. Starting a tool server can temporarily hide an active prompt suggestion without canceling it.
+
+For a saved conversation with a latest turn ID, Codex uses `thread/sample` to request a suggestion with the conversation’s model and history. Codex requests low reasoning effort for the suggestion when the provider and model support the change. The server preserves tool definitions for prompt cache reuse and prevents tool execution. Temporary side chats and conversations that inherit history without a turn ID use an isolated read-only fork.
 
 Composer controls determine how a user accepts, hides, or dismisses a prompt suggestion.
 
@@ -45,8 +47,7 @@ Prompt suggestion controls:
 | --- | --- |
 | Tab or tap | Copies the prompt suggestion into the composer for editing. |
 | Space | Copies the prompt suggestion into the composer when `tui.prompt_suggestion_key` is `space`, or when it is `auto` and a connected Rex mobile client owns the pane. |
-| Typing | Hides the active prompt suggestion. |
-| Clearing the draft | Restores the hidden prompt suggestion. |
+| Typing | Hides a completed suggestion until the draft is empty. |
 | Escape | Dismisses the prompt suggestion. |
 | Enter | Submits the edited draft. |
 
@@ -140,9 +141,9 @@ Fork Rust tests:
 | [MCP invocation](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
 | [Opening conversations](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn` |
-| [Suggestion generation and isolation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork` |
+| [Suggestion generation and isolation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_saved_side_chat_samples_after_a_reply`, `ag_prompt_sample_cancels_only_the_pending_request` |
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_only_follows_enabled_successful_live_turns` |
-| [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_escape_and_typing_discard_late_suggestions` |
+| [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_escape_and_typing_discard_late_suggestions`, `ag_progress_never_becomes_a_draft` |
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | `ag_osc_7577_reports_saved_threads_per_full_access_pane`, `ag_full_access_excludes_project_and_workspace_installations` |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |

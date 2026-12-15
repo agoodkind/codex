@@ -1,5 +1,5 @@
 // [ag] Check prompt suggestions for idle conversations and side chats.
-//! Tests hidden suggestion forks through the app-server API.
+//! Exercise sampling and isolated forks through the app-server API.
 
 use super::*;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
@@ -83,17 +83,78 @@ async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Resul
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn ag_prompt_sample_cancels_only_the_pending_request() {
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_client::CloudOperation;
+    use tokio_util::sync::CancellationToken;
+
+    for timeout in [false, true] {
+        let (client, mut commands, _events) = CloudClient::channel(2);
+        let handle = AppServerClient::Cloud(client).request_handle();
+        let request = SuggestionRequest {
+            keys: Default::default(),
+            thread_id: ThreadId::new(),
+            turn_id: Some("latest".into()),
+            summary: None,
+            id: uuid::Uuid::new_v4(),
+            cancellation: CancellationToken::new(),
+            generation_finished: CancellationToken::new(),
+        };
+        let cancellation = request.cancellation.clone();
+        let thread = request.thread_id;
+        let task =
+            tokio::spawn(async move { sample_suggestion(&handle, &request, "latest").await });
+        let pending = commands.recv().await.expect("sample request");
+        let CloudOperation::Request(sample) = pending.operation else {
+            panic!("expected a sample request");
+        };
+        let ClientRequest::ThreadSample { request_id, params } = *sample else {
+            panic!("expected thread/sample");
+        };
+        assert_eq!(params.thread_id, thread.to_string());
+        assert_eq!(params.expected_turn_id, "latest");
+        assert_eq!(params.effort, Some(ReasoningEffortConfig::Low));
+        assert_eq!(params.model, None);
+        if timeout {
+            tokio::time::advance(SUGGESTION_TIMEOUT).await;
+        } else {
+            cancellation.cancel();
+        }
+        assert_eq!(task.await.expect("sample task"), None);
+        let cancel = commands.recv().await.expect("cancel request");
+        let CloudOperation::Request(operation) = cancel.operation else {
+            panic!("expected a cancel request");
+        };
+        assert!(
+            matches!(*operation, ClientRequest::ThreadSampleCancel { params, .. }
+                if params.request_id == request_id)
+        );
+        cancel
+            .response
+            .send(Ok(Ok(json!({}))))
+            .expect("cancel response");
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Scenario {
     Success,
+    SavedSide,
     TemporarySide,
     Timeout,
 }
 
 #[tokio::test]
-async fn ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden() -> color_eyre::Result<()>
-{
+async fn ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden()
+-> color_eyre::Result<()> {
     check_suggestion(Scenario::Success).await
+}
+
+#[tokio::test]
+async fn ag_saved_side_chat_samples_after_a_reply() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::SavedSide).await
 }
 
 #[tokio::test]
@@ -156,8 +217,14 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
 
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut app_server = crate::start_embedded_app_server_for_picker(&app.config).await?;
-    let started = if scenario == Scenario::TemporarySide {
-        let parent = app_test_support::create_fake_rollout(
+    let uses_sample = matches!(scenario, Scenario::Success | Scenario::SavedSide);
+    let storage = if scenario == Scenario::SavedSide {
+        SideChatStorage::Attached
+    } else {
+        SideChatStorage::Temporary
+    };
+    let started = if scenario != Scenario::Success {
+        let parent = app_test_support::create_fake_paginated_rollout(
             codex_home.path(),
             "2025-01-05T12-00-00",
             "2025-01-05T12:00:00Z",
@@ -173,9 +240,10 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                 None,
                 ThreadId::from_string(&parent)?,
                 None,
-                SideChatStorage::Temporary,
+                storage,
             )
             .await?;
+        assert_eq!(side.storage, storage);
         side.boundary.expect("inject side chat instructions");
         let mut history = Vec::new();
         for i in 1..=9 {
@@ -205,11 +273,10 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     )
     .await?;
 
-    if scenario == Scenario::TemporarySide {
-        app.threads.side_threads.insert(
-            thread_id,
-            crate::app::side::SideThreadState::new(parent.expect("side chat parent")),
-        );
+    if scenario != Scenario::Success {
+        let mut side = crate::app::side::SideThreadState::new(parent.expect("side chat parent"));
+        side.storage = storage;
+        app.threads.side_threads.insert(thread_id, side);
         app.chat_widget.set_side_conversation_active(true);
     } else {
         app_server
@@ -247,9 +314,16 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                 match &event {
                     AppEvent::GeneratePromptSuggestion(request) => {
                         cancellation = request.cancellation.clone();
+                        let pending = crate::chatwidget::tests::helpers::render_bottom_popup(&app.chat_widget, 80);
+                        assert!(pending.contains("Generating suggestion…"), "{pending}");
+                        let text = if uses_sample {
+                            "Add a regression test"
+                        } else {
+                            r#"{"suggestion":"Add a regression test"}"#
+                        };
                         let response = responses::sse(vec![
                             responses::ev_response_created("prediction"),
-                            responses::ev_assistant_message("suggestion", r#"{"suggestion":"Add a regression test"}"#),
+                            responses::ev_assistant_message("suggestion", text),
                             responses::ev_completed("prediction"),
                         ]);
                         fork_response = Some(responses::mount_sse_once(&server, response).await);
@@ -277,25 +351,33 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             }
         }
     };
-    assert!(!app.threads.thread_event_channels.contains_key(&hidden_id));
     assert!(app.threads.prompt_requests.is_empty());
-    assert_eq!(app.backend_registry.owner(hidden_id), None);
-    let detached: codex_app_server_protocol::ThreadUnsubscribeResponse = app_server
-        .request_handle()
-        .request_typed(ClientRequest::ThreadUnsubscribe {
-            request_id: RequestId::String("verify-cleanup".into()),
-            params: codex_app_server_protocol::ThreadUnsubscribeParams {
-                thread_id: hidden_id.to_string(),
-            },
-        })
-        .await?;
-    assert!(matches!(
-        detached.status,
-        codex_app_server_protocol::ThreadUnsubscribeStatus::NotSubscribed
-            | codex_app_server_protocol::ThreadUnsubscribeStatus::NotLoaded
-    ));
+    assert_eq!(hidden_id.is_none(), uses_sample);
+    if let Some(hidden_id) = hidden_id {
+        assert!(!app.threads.thread_event_channels.contains_key(&hidden_id));
+        assert_eq!(app.backend_registry.owner(hidden_id), None);
+        let detached: codex_app_server_protocol::ThreadUnsubscribeResponse = app_server
+            .request_handle()
+            .request_typed(ClientRequest::ThreadUnsubscribe {
+                request_id: RequestId::String("verify-cleanup".into()),
+                params: codex_app_server_protocol::ThreadUnsubscribeParams {
+                    thread_id: hidden_id.to_string(),
+                },
+            })
+            .await?;
+        assert!(matches!(
+            detached.status,
+            codex_app_server_protocol::ThreadUnsubscribeStatus::NotSubscribed
+                | codex_app_server_protocol::ThreadUnsubscribeStatus::NotLoaded
+        ));
+    }
     if scenario == Scenario::Timeout {
-        assert!(fork_response.expect("pending request").requests().is_empty());
+        assert!(
+            fork_response
+                .expect("pending request")
+                .requests()
+                .is_empty()
+        );
         assert!(!app.chat_widget.has_prompt_suggestion());
         return Ok(());
     }
@@ -311,11 +393,17 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     assert_eq!(fork["service_tier"], parent["service_tier"]);
     assert_eq!(fork["reasoning"]["effort"], parent["reasoning"]["effort"]);
     assert!(parent["tools"].to_string().contains("spawn_agent"));
-    assert!(fork["tools"].as_array().is_none_or(Vec::is_empty));
+    if uses_sample {
+        assert_eq!(fork["tools"], parent["tools"]);
+        assert_eq!(fork["instructions"], parent["instructions"]);
+        assert_eq!(fork["prompt_cache_key"], parent["prompt_cache_key"]);
+    } else {
+        assert!(fork["tools"].as_array().is_none_or(Vec::is_empty));
+    }
     let input = fork["input"].to_string();
     assert!(input.contains("Fix the timeout"));
     assert!(input.contains("Fixed the timeout."));
-    if scenario == Scenario::TemporarySide {
+    if matches!(scenario, Scenario::TemporarySide | Scenario::SavedSide) {
         assert!(input.contains("Investigate service latency"));
         assert!(input.contains("<side_conversation>"));
         assert!(input.contains("Side conversation boundary."));

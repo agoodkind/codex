@@ -160,7 +160,11 @@ pub(crate) fn parse_suggestion(response: &str) -> Option<String> {
         suggestion: String,
     }
     let response = serde_json::from_str::<Response>(response).ok()?;
-    let text = response.suggestion.trim();
+    validate_suggestion(&response.suggestion)
+}
+
+pub(crate) fn validate_suggestion(text: &str) -> Option<String> {
+    let text = text.trim();
     (!text.is_empty()
         && text.chars().count() <= 240
         && !text

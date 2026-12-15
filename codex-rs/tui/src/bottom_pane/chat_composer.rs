@@ -1,6 +1,8 @@
 //! Numeric Vim prefixes stay in the textarea and keep counted operators in one undo transaction.
 //! Explicit paste and removing the shell prefix cancel bare counts before starting their edits.
 //! The chat composer is the bottom-pane text input state machine.
+//! [ag] The empty composer shows progress while Codex generates a suggestion.
+//! Only accepting a finished suggestion inserts text into the draft.
 //! Opening an editable Cloud mention query requests a background plugin catalog refresh.
 //! Rich registers retain original payloads across draft clears and composer replacement;
 //! only the live register transfers, not undo or repeat history. Copies receive fresh IDs and labels
@@ -5139,12 +5141,11 @@ impl ChatComposer {
                 textarea_is_empty = false;
             }
         }
-        // [ag] Draw the suggestion and record the text area for taps.
+        // [ag] Draw pending progress or the finished suggestion. Only completed text accepts taps.
         self.suggestion_rows.borrow_mut().clear();
         if let Some(lines) = self.prompt_suggestion_lines(textarea_rect.width, options) {
-            self.suggestion_rows
-                .borrow_mut()
-                .extend(
+            if self.visible_prompt_suggestion().is_some() {
+                self.suggestion_rows.borrow_mut().extend(
                     lines
                         .iter()
                         .zip(textarea_rect.rows())
@@ -5153,6 +5154,7 @@ impl ChatComposer {
                             row
                         }),
                 );
+            }
             Paragraph::new(lines).render(textarea_rect, buf);
         } else if !options.unfocused && (!self.draft.input_enabled || textarea_is_empty) {
             let text = if self.draft.input_enabled {
