@@ -33,7 +33,9 @@ type Socket = WebSocketStream<UnixStream>;
 type Completion = oneshot::Sender<Result<()>>;
 
 #[derive(Clone)]
-pub(super) struct Bridge(mpsc::Sender<Submission>);
+pub(super) struct Bridge(mpsc::Sender<Submission>, Subscriptions);
+
+type Subscriptions = std::sync::Arc<std::sync::Mutex<HashSet<ThreadId>>>;
 
 struct Submission {
     message: JSONRPCMessage,
@@ -151,12 +153,14 @@ pub(super) async fn connect(
     .await
     .context("The successor did not initialize in time")??;
     let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+    let subscriptions = Subscriptions::default();
+    let subscribed = subscriptions.clone();
     tokio::spawn(async move {
-        if let Err(error) = relay(socket, writer, rx).await {
+        if let Err(error) = relay(socket, writer, rx, subscribed).await {
             tracing::warn!(%error, "The client lost its connection to the successor");
         }
     });
-    Ok(Bridge(tx))
+    Ok(Bridge(tx, subscriptions))
 }
 
 // The two servers can issue the same approval ID. Keep integer and string IDs distinct.
@@ -217,9 +221,11 @@ async fn relay(
     mut socket: Socket,
     writer: mpsc::Sender<QueuedOutgoingMessage>,
     mut rx: mpsc::Receiver<Submission>,
+    subscribed: Subscriptions,
 ) -> Result<()> {
     let mut resumes = HashMap::<RequestId, Completion>::new();
     let mut queued = HashSet::new();
+    let mut subscriptions = HashMap::new();
     let mut closing = None;
     loop {
         tokio::select! {
@@ -246,9 +252,19 @@ async fn relay(
                     let _ = complete.send(Err(anyhow::anyhow!("Too many pending thread resumes")));
                     continue;
                 }
-                if let JSONRPCMessage::Request(request) = &message
-                    && request.method.starts_with("thread/queue/") {
-                    queued.insert(request.id.clone());
+                if let JSONRPCMessage::Request(request) = &message {
+                    match request.method.as_str() {
+                        "thread/start" | "thread/fork" | "thread/resume" => {
+                            subscriptions.insert(request.id.clone(), None);
+                        }
+                        "thread/unsubscribe" => {
+                            subscriptions.insert(request.id.clone(), super::thread_id(request));
+                        }
+                        method if method.starts_with("thread/queue/") => {
+                            queued.insert(request.id.clone());
+                        }
+                        _ => {}
+                    }
                 }
                 write(&mut socket, &message).await?;
                 if let Some(id) = resume {
@@ -259,6 +275,25 @@ async fn relay(
             }
             result = read(&mut socket) => {
                 let message = serde_json::from_str(&result?)?;
+                // [ag] Restore each client's subscriptions after a reverse migration.
+                let thread = match &message {
+                    JSONRPCMessage::Response(reply) => match subscriptions.remove(&reply.id) {
+                        Some(None) => reply.result.pointer("/thread/id"),
+                        Some(Some(id)) => {
+                            subscribed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
+                            None
+                        }
+                        None => None,
+                    },
+                    JSONRPCMessage::Error(reply) => {
+                        subscriptions.remove(&reply.id);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(id) = thread.and_then(|value| value.as_str()).and_then(|value| ThreadId::from_string(value).ok()) {
+                    subscribed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id);
+                }
                 match &message {
                     JSONRPCMessage::Response(reply) => { queued.remove(&reply.id); }
                     JSONRPCMessage::Error(reply) => { queued.remove(&reply.id); }
@@ -285,6 +320,12 @@ async fn relay(
 }
 
 impl Bridge {
+    pub(super) fn subscribed(&self, id: ThreadId) -> bool {
+        self.1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&id)
+    }
     async fn submit(&self, message: JSONRPCMessage, resume: Option<RequestId>) -> Result<()> {
         let (complete, result) = oneshot::channel();
         self.0

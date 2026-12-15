@@ -1297,8 +1297,13 @@ pub async fn run_main_with_transport_options(
                                 }));
                             }
                             TransportEvent::Successor { command, reply } => {
-                                if !standby {continue;}
+                                if !managed_daemon {continue;}
                                 if command.starts_with("promote:") {
+                                    if !standby {continue;}
+                                    if successor.resume_loaded(&processor).await.is_err() {
+                                        tracing::error!("Cannot promote the daemon while a transferred chat is suspended");
+                                        continue;
+                                    }
                                     let Some(events) = control_events.upgrade() else {continue};
                                     match start_control_socket_acceptor(public_socket.clone(), events, transport_shutdown_token.clone(), DaemonShutdownAccess::IdleOnly, websocket_compression).await {
                                         Ok(listener) => {
@@ -1316,9 +1321,15 @@ pub async fn run_main_with_transport_options(
                                     }
                                 } else {
                                     let processor = Arc::clone(&processor);
+                                    if command == "transfer:revert" && update.is_some() {
+                                        let _ = reply.send("busy".into());
+                                        continue;
+                                    }
                                     let successor = successor.clone();
+                                    let router = router.clone();
+                                    let public = public_socket.as_path().to_path_buf();
                                     thread_listener_tasks.spawn(async move {
-                                        let response = successor.command(&processor, &command).await;
+                                        let response = router.control(&processor,standby,public,&successor,&command).await;
                                         let _ = reply.send(response);
                                     });
                                 }
@@ -1440,7 +1451,7 @@ pub async fn run_main_with_transport_options(
                                 if managed_daemon {
                                     if !session.initialized() {
                                         router.initialize(connection_id, &message).await;
-                                    } else if rolling && router.route(connection_id, &message).await {
+                                    } else if router.route_request(&processor, connection_id, &message).await {
                                         continue;
                                     }
                                 }

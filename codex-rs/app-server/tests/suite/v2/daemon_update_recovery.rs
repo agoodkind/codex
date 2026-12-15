@@ -1,5 +1,9 @@
 //! Best-effort loaded-thread snapshots during managed app-server shutdown.
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[path = "daemon_handoff.rs"]
+mod handoff;
+
 use super::connection_handling_websocket::DEFAULT_READ_TIMEOUT;
 use super::connection_handling_websocket::create_config_toml;
 use anyhow::Context;
@@ -1025,8 +1029,13 @@ pub(super) async fn connect_daemon_client(
 }
 
 pub(super) fn spawn_server(home: &Path, socket_path: &Path) -> Result<Child> {
+    Ok(daemon_command(home, socket_path)?.spawn()?)
+}
+
+fn daemon_command(home: &Path, socket_path: &Path) -> Result<Command> {
     let binary = codex_utils_cargo_bin::cargo_bin("codex-app-server")?;
-    Ok(Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .args(["--listen", &format!("unix://{}", socket_path.display())])
         .args(DEFAULT_APP_SERVER_TEST_ARGS)
         .env("CODEX_HOME", home)
@@ -1044,8 +1053,8 @@ pub(super) fn spawn_server(home: &Path, socket_path: &Path) -> Result<Child> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?)
+        .kill_on_drop(true);
+    Ok(command)
 }
 
 #[cfg(unix)]

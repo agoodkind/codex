@@ -148,6 +148,86 @@ async fn ag_rollback_keeps_the_private_writer_until_exit() {
     assert!(!router.route(public, &resume(root)).await);
 }
 
+#[test]
+fn ag_reverse_handoff_commits_only_the_acknowledged_tree() {
+    let mut routes = Routes {
+        local: Some(Default::default()),
+        ..Default::default()
+    };
+    let parent = ThreadId::new();
+    let child = ThreadId::new();
+    let other = ThreadId::new();
+    let turn = |id: ThreadId| {
+        JSONRPCMessage::Request(JSONRPCRequest {
+            id: RequestId::Integer(1),
+            method: "turn/start".into(),
+            params: Some(json!({"threadId":id})),
+            trace: None,
+        })
+    };
+    routes.recovery.returning = true;
+    routes
+        .recovery
+        .returning_trees
+        .insert(parent, vec![parent, child]);
+    routes.recovery.returning_trees.insert(other, vec![other]);
+    routes.return_result(parent, "running");
+    let client = ConnectionId(1);
+    assert_eq!(routes.destination(client, &turn(child)), Destination::Local);
+    assert!(routes.recovery.loading(other));
+    assert_eq!(
+        routes.destination(client, &turn(other)),
+        Destination::Successor
+    );
+    routes.return_result(other, "released");
+    assert!(!routes.recovery.loading(other));
+    assert_eq!(
+        routes.destination(client, &turn(other)),
+        Destination::Successor
+    );
+}
+
+#[tokio::test]
+async fn ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request() {
+    use codex_app_server_transport::OutgoingMessage;
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let router = super::Router::new("unused".into(), tx);
+    let id = ThreadId::new();
+    let client = ConnectionId(4);
+    let (writer, mut replies) = tokio::sync::mpsc::channel(1);
+    router.open(client, writer, None).await;
+    {
+        let mut routes = router.routes.lock().await;
+        routes.live = true;
+        routes.local = Some([id].into());
+        routes.transferring.insert(id, Vec::new());
+        routes.recovery.epoch = Some(super::Epoch {
+            source: 1,
+            target: 2,
+            generation: 1,
+        });
+    }
+    let resume = JSONRPCMessage::Request(JSONRPCRequest {
+        id: RequestId::Integer(6),
+        method: "thread/resume".into(),
+        params: Some(json!({"threadId":id})),
+        trace: None,
+    });
+    assert!(router.route(client, &resume).await);
+    let OutgoingMessage::Forwarded(message) = replies.try_recv().unwrap().message else {
+        panic!("Expected a resume refusal");
+    };
+    let JSONRPCMessage::Error(error) = *message else {
+        panic!("Expected a temporary update error");
+    };
+    assert_eq!(error.id, RequestId::Integer(6));
+    assert_eq!(
+        error.error.data,
+        Some(json!({"reason":"serverUpdating","updateId":"1-2","threadId":id}))
+    );
+    assert!(router.routes.lock().await.transferring[&id].is_empty());
+}
+
 // [ag] A turn can win the race before release or arrive while Core checks the mailbox.
 #[tokio::test]
 async fn ag_handoff_accepts_idle_input_before_release() {
