@@ -1636,6 +1636,7 @@ See the Codex keymap documentation for supported actions and examples."
                             .session_at(displayed_session)
                             .thread_tool_transport(),
                         app.reconnect.presentation.clone(),
+                        Arc::clone(&app.reconnect.retry_now),
                     );
                     let future = Box::pin(async move {
                         if let Some(deadline) = wait_for_drain {
@@ -2031,6 +2032,7 @@ See the Codex keymap documentation for supported actions and examples."
                                     );
                                 }
                             }
+                            Err(error) if app.continue_daemon_recovery(&error) => {}
                             Err(error) => {
                                 if app.pending_startup_thread_start {
                                     app.pending_startup_thread_start = false;

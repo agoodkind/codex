@@ -80,9 +80,7 @@ async fn ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_dr
         assert!(try_submit_user_turn(&mut app, &mut server, id, &op).await?);
         worker.await?;
         assert_eq!(sender.daemon_updating(owner), assignment.is_none());
-        assert!(
-            render_bottom_popup(&app.chat_widget, 80).contains("Update in progress, please wait.")
-        );
+        assert!(render_bottom_popup(&app.chat_widget, 80).contains("Updating Codex"));
         assert!(
             !std::iter::from_fn(|| events.try_recv().ok())
                 .any(|event| matches!(event, AppEvent::InsertHistoryCell(_)))

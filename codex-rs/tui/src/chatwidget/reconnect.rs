@@ -67,8 +67,28 @@ impl ChatWidget {
         self.bottom_pane.ensure_status_indicator();
         self.bottom_pane
             .set_interrupt_hint_visible(/*visible*/ false);
-        self.set_status_header("Reconnecting to server…".to_string());
+        let title = if self.daemon_updating() {
+            Self::DAEMON_UPDATE_NOTICE
+        } else if self.server_retiring() {
+            "Reconnecting to Codex"
+        } else {
+            "Reconnecting to server…"
+        };
+        self.set_status_header(title.to_string());
         self.set_disconnected_footer(/*can_retry*/ false);
+    }
+
+    // [ag] Keep the draft visible while the app continues reconnecting.
+    pub(crate) fn show_daemon_recovery(&mut self, id: ThreadId) {
+        self.bottom_pane.ensure_status_indicator();
+        self.set_status(
+            "Reconnecting to Codex".to_string(),
+            Some(format!("The update timed out for chat {id}. Codex will keep trying. Press Ctrl+R to retry now.")),
+            StatusDetailsCapitalization::Preserve,
+            STATUS_DETAILS_DEFAULT_MAX_LINES,
+        );
+        self.set_disconnected_footer(/*can_retry*/ true);
+        self.request_redraw();
     }
 
     fn set_disconnected_footer(&mut self, can_retry: bool) {
