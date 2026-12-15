@@ -112,6 +112,10 @@ Both updaters check each executable and library against its signing requirement.
 
 The [sync workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
 
+GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in `fork/upstream.txt` in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
+
+When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
+
 The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release tests and all `ag_` Rust unit tests on Linux. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
 
 On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. A missing test or an unavailable base run fails the check and blocks automatic merging.

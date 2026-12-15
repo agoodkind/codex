@@ -1,6 +1,9 @@
 // [ag] Open and monitor the next upstream integration PR.
 import { execFileSync } from "node:child_process";
-import { git, importRelease, nextRelease, prepareCandidate, versionOf } from "./import.mjs";
+import {
+  git, importRelease, includesSnapshot, nextRelease, prepareCandidate, recordsSnapshot,
+  squashArguments, versionOf
+} from "./import.mjs";
 import { readStatus, updateStatus } from "./status.mjs";
 
 const repo = "agoodkind/codex";
@@ -26,7 +29,9 @@ function openRequest(version, snapshot) {
     git("push", "--atomic", "origin", snapshot + ":refs/heads/upstream", candidate + ":" + remote);
   } else {
     git("fetch", "origin", remote);
-    git("merge-base", "--is-ancestor", snapshot, "FETCH_HEAD");
+    if (!includesSnapshot("FETCH_HEAD", snapshot)) {
+      throw new Error("The integration branch does not include the expected upstream snapshot");
+    }
   }
   const args = ["--repo", repo, "--base", "main", "--head", branch];
   const [pull] = JSON.parse(gh("pr", "list", ...args, "--state", "all", "--json", "url,state"));
@@ -35,11 +40,12 @@ function openRequest(version, snapshot) {
     "--body", "Merge the verified upstream release snapshot and retain the fork workflows.");
 }
 
-function monitor(version, url) {
-  const pr = JSON.parse(gh("pr", "view", url, "--json", "mergeable,mergeStateStatus,headRefOid,autoMergeRequest,state"));
+function monitor(version, url, snapshot) {
+  const pr = JSON.parse(gh("pr", "view", url, "--json", "mergeable,mergeStateStatus,headRefOid,autoMergeRequest,state,isDraft"));
   if (pr.state === "MERGED") return;
-  if (pr.mergeStateStatus === "BEHIND" && pr.mergeable === "MERGEABLE") {
-    gh("pr", "update-branch", url);
+  const resolved = recordsSnapshot(pr.headRefOid, snapshot);
+  if (resolved && pr.mergeStateStatus === "BEHIND" && pr.mergeable === "MERGEABLE") {
+    gh("pr", "update-branch", url, "--rebase");
     updateStatus(version, "integrating", "Checking the updated branch", url);
     return;
   }
@@ -53,7 +59,7 @@ function monitor(version, url) {
     ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(item.conclusion ?? item.state));
   let state = "integrating";
   let detail = "Checking the update";
-  if (pr.mergeable === "CONFLICTING" || failed) {
+  if (!resolved || pr.mergeable === "CONFLICTING" || failed) {
     state = "blocked";
     detail = failed ? "A required check failed" : "Git found a merge conflict";
   }
@@ -61,9 +67,8 @@ function monitor(version, url) {
   if (previous.state !== state || previous.detail !== detail || previous.url !== url) {
     updateStatus(version, state, detail, url);
   }
-  if (state === "integrating" && !pr.autoMergeRequest) {
-    gh("pr", "merge", url, "--merge", "--auto", "--match-head-commit", pr.headRefOid);
-  }
+  const args = squashArguments(url, pr);
+  if (state === "integrating" && args.length) gh(...args);
 }
 
 if (process.env.GITHUB_REF !== "refs/heads/main") {
@@ -72,7 +77,7 @@ if (process.env.GITHUB_REF !== "refs/heads/main") {
 const previous = git("rev-parse", "origin/upstream");
 let version = versionOf(previous);
 try {
-  const integrated = git("merge-base", previous, "origin/main") === previous;
+  const integrated = includesSnapshot("origin/main", previous);
   let snapshot = previous;
   if (integrated) {
     const next = upcoming(version);
@@ -88,7 +93,7 @@ try {
     git("fetch", "--no-tags", "--depth=1", "https://github.com/openai/codex.git", "refs/tags/rust-v" + version);
     snapshot = importRelease(previous, version, "FETCH_HEAD");
   }
-  monitor(version, openRequest(version, snapshot));
+  monitor(version, openRequest(version, snapshot), snapshot);
 } catch (error) {
   updateStatus(version, "blocked", "Import failed. Check the synchronization run", runUrl);
   throw error;
