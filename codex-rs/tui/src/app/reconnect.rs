@@ -29,6 +29,10 @@ pub(super) enum ReconnectPresentation {
 
 #[derive(Default)]
 pub(super) struct ReconnectState {
+    pub(super) pending_forms: Option<(
+        crate::backend_id::ThreadKey,
+        Vec<crate::bottom_pane::RestartForm>,
+    )>,
     pub(super) startup_cloud_losses: HashMap<
         (crate::backend_id::BackendId, ThreadId),
         Box<codex_app_server_protocol::ErrorNotification>,
@@ -479,6 +483,14 @@ impl App {
                 self.chat_widget.restore_user_message_to_composer(message);
             }
             let backend_id = self.selected_backend_id();
+            if matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
+                && let Some(id) = self.current_displayed_thread_id()
+            {
+                let forms = self.chat_widget.reconnect_forms();
+                if !forms.is_empty() {
+                    self.reconnect.pending_forms = Some((backend_id.thread(id), forms));
+                }
+            }
             if self
                 .voice_owner_thread_id()
                 .is_some_and(|thread| self.thread_view_key(thread).backend_id == backend_id)
@@ -1012,6 +1024,12 @@ impl App {
             );
             self.replace_chat_widget(ChatWidget::new_with_app_event(init));
             self.chat_widget.restore_reconnected_input(input, &[]);
+        }
+        if let Some((key, forms)) = self.reconnect.pending_forms.take()
+            && displayed.is_some_and(|id| reconnecting.thread(id) == key)
+            && !self.chat_widget.is_read_only_view()
+        {
+            self.chat_widget.restore_reconnect_forms(forms);
         }
         self.refresh_pending_thread_approvals().await;
         // Discover tasks whose notifications were missed, without clearing retained rows.
