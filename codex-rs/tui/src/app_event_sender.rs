@@ -44,17 +44,14 @@ enum ViewRouting {
 #[derive(Debug)]
 pub(crate) struct HeaderUpdateStatus {
     thread: ThreadKey,
-    servers: Arc<Mutex<HashSet<BackendId>>>,
-    threads: Arc<Mutex<HashMap<ThreadKey, ThreadServerChangedNotification>>>,
+    status: RequestStatus,
 }
 
 impl HeaderUpdateStatus {
     pub(crate) fn in_progress(&self) -> bool {
-        self.servers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&self.thread.backend_id)
+        self.status.updating(self.thread.backend_id)
             || self
+                .status
                 .threads
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -63,15 +60,61 @@ impl HeaderUpdateStatus {
     }
 }
 
+// [ag] A request view can outlive the active pane. Do not retain its event channel.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RequestStatus {
+    servers: Arc<Mutex<HashSet<BackendId>>>,
+    threads: Arc<Mutex<HashMap<ThreadKey, ThreadServerChangedNotification>>>,
+    refusals: Arc<Mutex<HashMap<ThreadKey, String>>>,
+    pub(crate) connection: Option<String>,
+}
+
+impl RequestStatus {
+    pub(crate) fn set_refusal(&self, key: ThreadKey, details: String) {
+        self.refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, details);
+    }
+
+    pub(crate) fn refusal(&self, key: ThreadKey) -> Option<String> {
+        self.refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+    }
+
+    fn clear_refusals(&self, owner: BackendId) {
+        self.refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|key, _| key.backend_id != owner);
+    }
+
+    pub(crate) fn assignment(&self, key: ThreadKey) -> Option<ThreadServerChangedNotification> {
+        self.threads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+    }
+
+    pub(crate) fn updating(&self, owner: BackendId) -> bool {
+        self.servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&owner)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct AppEventSender {
     channel: Arc<Mutex<UnboundedSender<AppEvent>>>,
     pub(crate) pasted_images: Arc<crate::clipboard_paste::PastedImages>,
     pub(crate) voice_only: Arc<AtomicBool>,
-    // [ag] Parked and newly opened views share the update state of their server.
-    updating_servers: Arc<Mutex<HashSet<BackendId>>>,
-    // [ag] All views of the same conversation share its server assignment.
-    thread_servers: Arc<Mutex<HashMap<ThreadKey, ThreadServerChangedNotification>>>,
+    // [ag] Parked views and request handlers share server assignments and update notices.
+    pub(crate) request_status: RequestStatus,
     pub(crate) backend_id: Option<crate::backend_id::BackendId>,
     generation: Option<uuid::Uuid>,
     view_routing: ViewRouting,
@@ -104,8 +147,7 @@ impl AppEventSender {
             channel: Arc::new(Mutex::new(app_event_tx)),
             voice_only: Arc::default(),
             pasted_images: Arc::default(),
-            updating_servers: Arc::default(),
-            thread_servers: Arc::default(),
+            request_status: RequestStatus::default(),
             backend_id: None,
             generation: None,
             view_routing: ViewRouting::Direct,
@@ -116,19 +158,20 @@ impl AppEventSender {
     pub(crate) fn header_update_status(&self, thread: ThreadKey) -> HeaderUpdateStatus {
         HeaderUpdateStatus {
             thread,
-            servers: Arc::clone(&self.updating_servers),
-            threads: Arc::clone(&self.thread_servers),
+            status: self.request_status.clone(),
         }
     }
 
     pub(crate) fn set_daemon_updating(&self, owner: BackendId, updating: bool) -> bool {
         let mut servers = self
-            .updating_servers
+            .request_status
+            .servers
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if updating {
             servers.insert(owner)
         } else {
+            self.request_status.clear_refusals(owner);
             servers.remove(&owner)
         }
     }
@@ -138,25 +181,31 @@ impl AppEventSender {
         key: ThreadKey,
         server: ThreadServerChangedNotification,
     ) {
-        self.thread_servers
+        if !server.updating {
+            self.request_status
+                .refusals
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&key);
+        }
+        self.request_status
+            .threads
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key, server);
     }
 
     pub(crate) fn clear_thread_servers(&self, owner: BackendId) {
-        self.thread_servers
+        self.request_status.clear_refusals(owner);
+        self.request_status
+            .threads
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|key, _| key.backend_id != owner);
     }
 
     pub(crate) fn thread_server(&self, key: ThreadKey) -> Option<ThreadServerChangedNotification> {
-        self.thread_servers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-            .cloned()
+        self.request_status.assignment(key)
     }
 
     // [ag] A replacement can serve one chat before the daemon changes its selected package.
@@ -170,7 +219,8 @@ impl AppEventSender {
         let packages = installed
             .iter()
             .flat_map(|(current, next)| std::iter::once(current).chain(next));
-        self.thread_servers
+        self.request_status
+            .threads
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
@@ -187,17 +237,15 @@ impl AppEventSender {
 
     pub(crate) fn any_daemon_updating(&self) -> bool {
         !self
-            .updating_servers
+            .request_status
+            .servers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_empty()
     }
 
     pub(crate) fn daemon_updating(&self, owner: BackendId) -> bool {
-        self.updating_servers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&owner)
+        self.request_status.updating(owner)
     }
 
     pub(crate) fn channel(&self) -> UnboundedSender<AppEvent> {
@@ -284,8 +332,7 @@ impl AppEventSender {
             channel: Arc::new(Mutex::new(app_event_tx)),
             voice_only: Arc::default(),
             pasted_images: self.pasted_images.clone(),
-            updating_servers: Arc::clone(&self.updating_servers),
-            thread_servers: Arc::clone(&self.thread_servers),
+            request_status: self.request_status.clone(),
             backend_id: None,
             generation: None,
             view_routing: self.view_routing,

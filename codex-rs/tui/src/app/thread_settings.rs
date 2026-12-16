@@ -283,9 +283,8 @@ impl App {
                 settings_updated
             }
             Err(err) => {
-                tracing::warn!("failed to update app-server thread settings from TUI: {err}");
                 self.chat_widget
-                    .add_error_message(format!("Failed to update thread settings: {err}"));
+                    .add_error_message(format!("Failed to update thread settings. {err}"));
                 false
             }
         }

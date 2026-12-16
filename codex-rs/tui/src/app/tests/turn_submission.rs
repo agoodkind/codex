@@ -62,6 +62,7 @@ async fn ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_dr
             AppServerClient::Cloud(client),
             crate::ThreadParamsMode::Remote,
         );
+        server.request_status = sender.request_status.clone();
         let worker = tokio::spawn(async move {
             let command = commands.recv().await.unwrap();
             let CloudOperation::Request(request) = command.operation else {
@@ -80,7 +81,10 @@ async fn ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_dr
         assert!(try_submit_user_turn(&mut app, &mut server, id, &op).await?);
         worker.await?;
         assert_eq!(sender.daemon_updating(owner), assignment.is_none());
-        assert!(render_bottom_popup(&app.chat_widget, 80).contains("Updating Codex"));
+        let notice = render_bottom_popup(&app.chat_widget, 80);
+        assert!(notice.contains("Updating Codex"));
+        assert!(notice.contains("Method: turn/start"), "{notice}");
+        assert!(notice.contains("serverUpdating"), "{notice}");
         assert!(
             !std::iter::from_fn(|| events.try_recv().ok())
                 .any(|event| matches!(event, AppEvent::InsertHistoryCell(_)))
@@ -92,6 +96,7 @@ async fn ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_dr
             app.set_daemon_updating(owner, false);
         }
         assert!(!app.chat_widget.daemon_updating());
+        assert!(sender.request_status.refusal(owner.thread(id)).is_none());
         assert_eq!(app.chat_widget.composer_text_with_pending(), "unsent draft");
         assert!(
             !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))

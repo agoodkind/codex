@@ -108,12 +108,12 @@ mod tests {
     #[test]
     fn side_start_error_message_explains_missing_first_prompt() {
         let err = color_eyre::eyre::eyre!(
-            "thread/fork failed during TUI bootstrap: thread/fork failed: no rollout found for thread id 019da1a1-bed9-7a43-88a2-b49d43915021"
+            "no rollout found for thread id 019da1a1-bed9-7a43-88a2-b49d43915021"
         );
 
         assert_eq!(
             App::side_start_error_message(&err),
-            "'/side' is unavailable until the current conversation has started. Send a message first, then try /side again."
+            "'/side' is unavailable until the current conversation has started. Send a message first, then try /side again.\nno rollout found for thread id 019da1a1-bed9-7a43-88a2-b49d43915021"
         );
     }
 
@@ -123,7 +123,7 @@ mod tests {
 
         assert_eq!(
             App::side_start_error_message(&err),
-            "Failed to start side conversation: transport disconnected"
+            "Could not open the side conversation.\ntransport disconnected"
         );
     }
 
@@ -835,9 +835,9 @@ impl App {
             message.contains("no rollout found for thread id")
                 || message.contains("includeTurns is unavailable before first user message")
         }) {
-            SIDE_NO_STARTED_CONVERSATION_MESSAGE.to_string()
+            format!("{SIDE_NO_STARTED_CONVERSATION_MESSAGE}\n{err}")
         } else {
-            format!("Failed to start side conversation: {err}")
+            format!("Could not open the side conversation.\n{err}")
         }
     }
 

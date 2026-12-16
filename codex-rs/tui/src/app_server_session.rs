@@ -20,6 +20,7 @@ pub(crate) mod provider_selection;
 mod provider_selection_tests;
 mod read_state;
 mod realtime;
+mod request_failure;
 mod rollout_history;
 pub(crate) use read_state::unread_revision;
 pub(crate) use rollout_history::PreparedNavigation;
@@ -411,6 +412,8 @@ pub(crate) struct AttachmentMetadata {
 
 pub(crate) struct AppServerSession {
     backend_id: crate::backend_id::BackendId,
+    // [ag] Request-only views need the same server assignment as their owner.
+    pub(crate) request_status: crate::app_event_sender::RequestStatus,
     /// Owns events and the connection lifetime for live sessions. Request-only views share the
     /// request handle below and have no connection owner.
     connection_owner: Option<AppServerClient>,
@@ -736,6 +739,7 @@ impl AppServerSession {
     ) -> Self {
         Self {
             backend_id,
+            request_status: crate::app_event_sender::RequestStatus::default(),
             connection_owner,
             request_handle,
             request_id_namespace: None,
@@ -841,6 +845,10 @@ impl AppServerSession {
             self.thread_params_mode,
         );
         view.request_id_namespace = Some(Uuid::new_v4());
+        view.request_status = self.request_status.clone();
+        if let Some(version) = self.server_version() {
+            view.request_status.connection = Some(version.to_owned());
+        }
         view.cloud_layout_slots = Arc::clone(&self.cloud_layout_slots);
         view.remote_cwd_override = self.remote_cwd_override.clone();
         view.model_provider_override = self.model_provider_override.clone();
@@ -1958,7 +1966,7 @@ impl AppServerSession {
         let response: ThreadForkResponse = match self
             .request_handle
             .request_typed(ClientRequest::ThreadFork {
-                request_id,
+                request_id: request_id.clone(),
                 params: params.clone(),
             })
             .await
@@ -1973,17 +1981,15 @@ impl AppServerSession {
                 params.exclude_turns = false;
                 let request_id = self.next_request_id();
                 self.request_handle
-                    .request_typed(ClientRequest::ThreadFork { request_id, params })
+                    .request_typed(ClientRequest::ThreadFork {
+                        request_id: request_id.clone(),
+                        params,
+                    })
                     .await
-                    .map_err(|err| {
-                        bootstrap_request_error("thread/fork failed during TUI bootstrap", err)
-                    })?
+                    .map_err(|err| self.request_failure(Some(thread_id), request_id, err))?
             }
             Err(err) => {
-                return Err(bootstrap_request_error(
-                    "thread/fork failed during TUI bootstrap",
-                    err,
-                ));
+                return Err(self.request_failure(Some(thread_id), request_id, err));
             }
         };
         let cwd = decode_thread_cwd(&response.cwd, self.path_convention());
@@ -2213,7 +2219,7 @@ impl AppServerSession {
         let response = self
             .request_handle
             .request_typed::<ThreadReadResponse>(ClientRequest::ThreadRead {
-                request_id,
+                request_id: request_id.clone(),
                 params: ThreadReadParams {
                     thread_id: thread_id.to_string(),
                     include_turns,
@@ -2245,6 +2251,9 @@ impl AppServerSession {
                     })
                     .await
                     .wrap_err("thread/read failed during TUI session lookup")?
+            }
+            Err(err) if user_message_submission::server_updating(&err) => {
+                return Err(self.request_failure(Some(thread_id), request_id, err));
             }
             Err(err) => return Err(err).wrap_err("thread/read failed during TUI session lookup"),
         };
@@ -2352,11 +2361,12 @@ impl AppServerSession {
         if !self.thread_settings_update_supported {
             return Ok(false);
         }
+        let thread = ThreadId::from_string(&params.thread_id).ok();
         let request_id = self.next_request_id();
         match self
             .request_handle
             .request_typed::<ThreadSettingsUpdateResponse>(ClientRequest::ThreadSettingsUpdate {
-                request_id,
+                request_id: request_id.clone(),
                 params,
             })
             .await
@@ -2373,7 +2383,7 @@ impl AppServerSession {
                 self.thread_settings_update_supported = false;
                 Ok(false)
             }
-            Err(err) => Err(err).wrap_err("thread/settings/update failed in TUI"),
+            Err(err) => Err(self.request_failure(thread, request_id, err)),
         }
     }
 
@@ -2390,14 +2400,14 @@ impl AppServerSession {
         let request_id = self.next_request_id();
         self.request_handle
             .request_typed(ClientRequest::ThreadInjectItems {
-                request_id,
+                request_id: request_id.clone(),
                 params: ThreadInjectItemsParams {
                     thread_id: thread_id.to_string(),
                     items,
                 },
             })
             .await
-            .wrap_err("thread/inject_items failed during TUI side conversation setup")
+            .map_err(|err| self.request_failure(Some(thread_id), request_id, err))
     }
 
     pub(crate) async fn thread_prepare_approved_plan(
@@ -2460,8 +2470,12 @@ impl AppServerSession {
         }
         let request_id = self.next_request_id();
         self.request_handle
-            .request_typed(ClientRequest::TurnStart { request_id, params })
+            .request_typed(ClientRequest::TurnStart {
+                request_id: request_id.clone(),
+                params,
+            })
             .await
+            .map_err(|err| self.log_update_refusal(thread_id, request_id, err))
             .wrap_err("turn/start failed in TUI")
     }
 
@@ -2501,7 +2515,7 @@ impl AppServerSession {
         let request_id = self.next_request_id();
         self.request_handle
             .request_typed(ClientRequest::TurnSteer {
-                request_id,
+                request_id: request_id.clone(),
                 params: TurnSteerParams {
                     thread_id: thread_id.to_string(),
                     client_user_message_id: Some(client_user_message_id),
@@ -2513,6 +2527,7 @@ impl AppServerSession {
                 },
             })
             .await
+            .map_err(|err| self.log_update_refusal(thread_id, request_id, err))
     }
 
     pub(crate) fn automatic_thread_name_writer(

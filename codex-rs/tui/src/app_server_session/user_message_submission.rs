@@ -255,8 +255,9 @@ impl AppServerSession {
                     use codex_app_server_protocol::ThreadQueueAddParams;
                     use codex_app_server_protocol::ThreadQueueAddResponse;
 
+                    let request_id = self.next_request_id();
                     let request = ClientRequest::ThreadQueueAdd {
-                        request_id: self.next_request_id(),
+                        request_id: request_id.clone(),
                         params: ThreadQueueAddParams {
                             thread_id: thread_id.to_string(),
                             input: items.clone(),
@@ -268,6 +269,7 @@ impl AppServerSession {
                         .request_handle()
                         .request_typed::<ThreadQueueAddResponse>(request)
                         .await
+                        .map_err(|err| self.log_update_refusal(thread_id, request_id, err))
                         .map_err(handoff_failure)?;
                     if response.queued_submission.client_user_message_id != *client_user_message_id
                     {

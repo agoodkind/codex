@@ -116,7 +116,28 @@ impl BlockedThreadNotice<'_> {
                 ));
                 lines
             }
-            BlockedThreadView::ReadOnly(reason) => Self::read_only_card_lines(reason, width),
+            BlockedThreadView::ReadOnly(reason) => {
+                let mut lines = Self::read_only_card_lines(reason, width);
+                if reason == ReadOnlyThread::Updating
+                    && let Some(owner) = self.widget.view_id().backend_id
+                    && let Some(thread) = self.widget.thread_id()
+                    && let Some(details) = self
+                        .widget
+                        .app_event_tx
+                        .request_status
+                        .refusal(owner.thread(thread))
+                {
+                    for detail in details.lines() {
+                        lines.extend(word_wrap_lines(
+                            &[Line::from(detail.to_owned().dim())],
+                            RtOptions::new(usize::from(width))
+                                .initial_indent("    ".into())
+                                .subsequent_indent("    ".into()),
+                        ));
+                    }
+                }
+                lines
+            }
         }
     }
 

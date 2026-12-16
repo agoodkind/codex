@@ -136,6 +136,8 @@ During migration the editor remains available. **Enter** starts a turn in an idl
 
 If the updater disconnects, compatible servers continue serving each chat from its current owner. The next updater checks both processes and resumes the update. If Codex must cancel the update, the original server accepts each chat back before the replacement exits. With an older replacement server, Codex keeps forwarding requests until the replacement finishes its work and exits.
 
+If the server rejects a fork, a side conversation, or a settings change, Codex displays the reason and the server’s error details. When the server reports `serverUpdating`, Codex explains when to retry. For a refused turn, the **Updating Codex** notice shows the details until the update ends. The CLI shows the version of the server handling the chat when it knows that version. Otherwise, it labels the connection version separately. The diagnostic log includes the request ID, chat ID, and available update state.
+
 The terminal displays **Updating Codex** during a transfer. After two minutes of unsuccessful retries, **Reconnecting to Codex** displays the chat ID. Codex keeps retrying automatically. Press **Ctrl+R** to retry immediately. A separate process that owns the chat outside an update still triggers the read-only notice. Press **Esc** for the command center, **Ctrl+T** for the transcript, or **Q** or **Ctrl+C** to exit that view.
 
 During a managed update, `codex app-server daemon version` includes a `handoff` object. It reports both versions, process IDs, elapsed time, update phase, and the first and latest failures. When both servers support recovery, `ownership` reports the conversation counts and pending transfers. The update ID matches the records in the daemon logs. The `ownership.waiting` entries show the chat ID, current activity, and any terminal IDs still waiting for transfer.
@@ -178,6 +180,7 @@ Fork Rust tests:
 | [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) | `ag_blocking_picker_waits_past_the_answer_timeout`, `ag_restart_restores_only_the_pending_answer_without_submitting` |
 | [Asynchronous answers](../codex-rs/tui/src/bottom_pane/questions_tests.rs) | `ag_cli_restart_keeps_the_open_async_answer` |
 | [Tool form drafts](../codex-rs/tui/src/bottom_pane/mcp_server_elicitation.rs) | `ag_cli_restart_restores_the_matching_mcp_form` |
+| [Request diagnostics](../codex-rs/tui/src/app/tests/request_failure_tests.rs) | `ag_request_failure_shows_and_logs_side_chat_owner_and_server_details`, `ag_request_failure_reports_settings_cause_without_guessing_from_update_state` |
 | [Chrome tool host](../codex-rs/codex-mcp/src/connection_manager/browser_host_tests.rs) | `ag_only_chatgpt_local_chrome_registration_uses_host`, `ag_browser_host_reuses_chat_and_routes_approvals`, `ag_browser_host_streams_bytes_and_reports_disconnects` |
 | [MCP discovery and file verification](../codex-rs/codex-mcp/src/resource_client/commands/tests.rs) | `ag_prompt_pages_preserve_parameters_and_assistant_messages`, `ag_mcp_skill_rejects_modified_supporting_files` |
 | [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
