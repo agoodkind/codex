@@ -102,6 +102,15 @@ impl App {
         }
         let turn_id = store.latest_turn_id.clone();
         drop(store);
+        if let Some(request) = self
+            .threads
+            .suggestions
+            .get(&self.thread_view_key(thread_id))
+            .and_then(|saved| saved.pending_for(turn_id.as_deref()))
+        {
+            self.chat_widget.attach_prompt_suggestion(request);
+            return;
+        }
         self.chat_widget.suggest_next_prompt(turn_id);
     }
 
@@ -117,6 +126,10 @@ impl App {
             return false;
         };
         let key = backend.thread(id);
+        // A new turn supersedes a pending suggestion even when another chat has focus.
+        if matches!(notification, ServerNotification::TurnStarted(_)) {
+            self.threads.suggestions.remove(&key);
+        }
         if let ServerNotification::ThreadStarted(started) = notification
             && started.thread.ephemeral
             && matches!(started.thread.thread_source.as_ref(),
@@ -150,7 +163,6 @@ impl App {
         if !self.local_settings.tui.prompt_suggestions_enabled()
             || request.cancellation.is_cancelled()
             || self.chat_widget.thread_id() != Some(request.thread_id)
-            || !self.chat_widget.composer_is_empty()
         {
             request.cancellation.cancel();
             return;

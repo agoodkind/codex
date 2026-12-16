@@ -1,5 +1,5 @@
 // [ag] The chat widget checks when to request a follow-up.
-//! The composer cancels pending requests and rejects stale replies.
+//! A returning chat can display its original request while generation continues.
 
 use super::*;
 use crate::prompt_suggestions::SuggestionRequest;
@@ -13,6 +13,16 @@ impl ChatWidget {
     pub(crate) fn clear_prompt_suggestion(&mut self) {
         self.bottom_pane.clear_prompt_suggestion();
         self.turn_lifecycle.suggestion_requested = false;
+    }
+
+    pub(crate) fn detach_prompt_suggestion(&mut self) {
+        self.bottom_pane.detach_prompt_suggestion();
+        self.turn_lifecycle.suggestion_requested = false;
+    }
+
+    pub(crate) fn attach_prompt_suggestion(&mut self, request: SuggestionRequest) {
+        self.turn_lifecycle.suggestion_requested = true;
+        self.bottom_pane.set_prompt_suggestion(request);
     }
 
     fn has_inherited_prompt_context(&self) -> bool {
@@ -65,8 +75,7 @@ impl ChatWidget {
             cancellation,
             generation_finished: CancellationToken::new(),
         };
-        self.turn_lifecycle.suggestion_requested = true;
-        self.bottom_pane.set_prompt_suggestion(request.clone());
+        self.attach_prompt_suggestion(request.clone());
         self.app_event_tx
             .send(AppEvent::GeneratePromptSuggestion(request));
     }

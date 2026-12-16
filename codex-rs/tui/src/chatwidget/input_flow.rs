@@ -32,8 +32,11 @@ impl ChatWidget {
         input_result: InputResult,
         had_modal_or_popup: bool,
     ) {
-        // [ag] Clear the suggestion when the composer produces an action.
-        if !matches!(input_result, InputResult::None) {
+        // [ag] Commands such as /side can switch views without starting a new turn.
+        if matches!(
+            input_result,
+            InputResult::Submitted { .. } | InputResult::Queued { .. }
+        ) {
             self.clear_prompt_suggestion();
         }
         if let Some(room) = &self.dot_room {

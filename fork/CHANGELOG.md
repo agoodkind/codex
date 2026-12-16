@@ -4,7 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
-- Codex reuses each chat’s prompt suggestion after draft edits, side chat switches, and restarts. Escape dismisses it until the next turn ends. Tests check the displayed text and count generation requests.
+- Codex finishes prompt suggestions in the background during draft edits and chat switches. Saved chats restore the result after a restart. Escape dismisses the suggestion for that turn. Tests count requests while the model response is pending and check that Codex preserves drafts and displays each result in the correct chat.
 
 - Codex 0.178.0 uses the MCP client’s native skill types for discovery and file verification. Tests cover paginated results and altered supporting files.
 

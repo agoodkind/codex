@@ -125,13 +125,31 @@ fn ag_progress_never_becomes_a_draft() {
 
 #[test]
 fn ag_escape_and_typing_discard_late_suggestions() {
-    for key in [KeyCode::Esc, KeyCode::Char('a')] {
-        let (mut composer, _rx) = new_test_composer();
-        let pending = request();
-        composer.set_prompt_suggestion(pending.clone());
-        composer.handle_key_event(key.into());
-        assert!(pending.cancellation.is_cancelled());
-        composer.apply_prompt_suggestion(&pending, Some("Late".into()));
-        assert_eq!(composer.visible_prompt_suggestion(), None);
-    }
+    let (mut composer, _rx) = new_test_composer();
+    composer.set_disable_paste_burst(true);
+    let pending = request();
+    composer.set_prompt_suggestion(pending.clone());
+    composer.handle_key_event(KeyCode::Esc.into());
+    assert!(pending.cancellation.is_cancelled());
+    composer.handle_key_event(KeyCode::Char('a').into());
+    composer.apply_prompt_suggestion(&pending, Some("Late".into()));
+    assert_eq!(composer.current_text(), "a");
+    composer.handle_key_event(KeyCode::Backspace.into());
+    assert_eq!(composer.visible_prompt_suggestion(), None);
+}
+
+#[test]
+fn ag_pending_suggestion_finishes_behind_typed_and_pasted_text() {
+    let (mut composer, _rx) = new_test_composer();
+    composer.set_disable_paste_burst(true);
+    let pending = request();
+    composer.set_prompt_suggestion(pending.clone());
+    composer.handle_key_event(KeyCode::Char('a').into());
+    composer.handle_paste("b".into());
+    composer.apply_prompt_suggestion(&pending, Some("Run tests".into()));
+    assert_eq!(composer.current_text(), "ab");
+    assert_eq!(composer.visible_prompt_suggestion(), None);
+    composer.handle_key_event(KeyCode::Backspace.into());
+    composer.handle_key_event(KeyCode::Backspace.into());
+    assert_eq!(composer.visible_prompt_suggestion(), Some("Run tests"));
 }

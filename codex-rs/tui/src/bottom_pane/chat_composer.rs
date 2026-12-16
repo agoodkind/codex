@@ -2141,16 +2141,6 @@ impl ChatComposer {
         if is_char && !self.draft.paste_burst.is_active() {
             self.draft.skill_completion_space = None;
         }
-        // [ag] Typing cancels pending requests and hides completed suggestions.
-        if !matches!(result.0, InputResult::None)
-            || ((!self.is_empty() || self.is_in_paste_burst())
-                && self
-                    .prompt_suggestion
-                    .as_ref()
-                    .is_some_and(|suggestion| suggestion.text.is_none()))
-        {
-            self.clear_prompt_suggestion();
-        }
         self.after_sparkle_key(before, &result.0);
         result
     }
