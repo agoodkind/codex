@@ -709,6 +709,7 @@ impl ThreadRequestProcessor {
 
     pub(crate) async fn thread_fork(
         &self,
+        admission: &crate::turn_admission::TurnAdmission,
         request_id: ConnectionRequestId,
         params: ThreadForkParams,
         app_server_client_name: Option<String>,
@@ -717,6 +718,7 @@ impl ThreadRequestProcessor {
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         // Keep the large fork future out of the shared request dispatcher's stack frame.
         Box::pin(self.thread_fork_inner(
+            admission,
             request_id,
             params,
             app_server_client_name,
@@ -5640,6 +5642,7 @@ impl ThreadRequestProcessor {
 
     async fn thread_fork_inner(
         &self,
+        admission: &crate::turn_admission::TurnAdmission,
         request_id: ConnectionRequestId,
         params: ThreadForkParams,
         app_server_client_name: Option<String>,
@@ -6139,11 +6142,17 @@ impl ThreadRequestProcessor {
             .await?
         };
 
+        // [ag] A new fork can appear in the handoff inventory before its creator
+        // subscribes. Reserve its ID through the response and listener setup.
+        let child_id =
+            reserved_thread_id.unwrap_or_else(|| self.thread_manager.reserve_thread_id());
+        let _child_permit =
+            admission.admit_routed(child_id, crate::turn_admission::ChatRequest::Continue);
         let fork_options = StartThreadOptions {
             attached_thread: attach_to_source,
             thread_source,
             parent_trace,
-            reserved_thread_id,
+            reserved_thread_id: Some(child_id),
             ..options
         };
         let new_thread = if let Some(prepared_fork) = prepared_fork {

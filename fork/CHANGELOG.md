@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Codex accepts side conversations and ordinary forks during a rolling daemon update. Tests cover requests during transfer, rollback, and the first turn in a fork while the parent waits for a reply.
+
 - On Macs with Apple silicon, the CLI restarts after five seconds without typing while the daemon continues the turn. F6 postpones the restart for 15 minutes. Tests cover draft and attachment restoration, queued prompts, approvals, new chat persistence, and the restart countdown.
 
 - Open terminals share CLI release checks and refresh stale results after a server update. Tests cover concurrent checks, numeric revisions, package verification, rollback, and installation during the next build.

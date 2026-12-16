@@ -12,6 +12,9 @@ mod tests;
 mod transfer;
 
 use crate::message_processor::MessageProcessor;
+use crate::turn_admission::ChatRequest;
+use crate::turn_admission::TurnAdmission;
+use crate::turn_admission::TurnPermit;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
@@ -62,6 +65,12 @@ struct Peer {
 
 type Pending = Vec<Buffered>;
 
+// [ag] A local request owns the chat until its queued handler completes.
+pub(super) enum Dispatch {
+    Local(Option<TurnPermit>),
+    Handled,
+}
+
 #[derive(Default)]
 struct Routes {
     peers: HashMap<ConnectionId, Peer>,
@@ -91,6 +100,15 @@ pub(super) struct Router {
 
 fn thread_id(request: &JSONRPCRequest) -> Option<ThreadId> {
     let params = request.params.as_ref()?;
+    // [ag] A fork by path ignores the supplied parent ID.
+    if request.method == "thread/fork"
+        && params
+            .get("path")
+            .and_then(|path| path.as_str())
+            .is_some_and(|path| !path.is_empty())
+    {
+        return None;
+    }
     let value = params.get("threadId").or_else(|| params.get("thread_id"))?;
     ThreadId::from_string(value.as_str()?).ok()
 }
@@ -285,9 +303,9 @@ impl Router {
         processor: &MessageProcessor,
         id: ConnectionId,
         message: &JSONRPCMessage,
-    ) -> bool {
-        if !self.active.load(Ordering::Acquire) {
-            return false;
+    ) -> Dispatch {
+        if !self.active.load(Ordering::Acquire) && !processor.turn_admission.rolling() {
+            return Dispatch::Local(None);
         }
         // An active local turn can start another agent while the updater reconnects.
         if let JSONRPCMessage::Request(request) = message
@@ -323,10 +341,15 @@ impl Router {
                 }
             }
         }
-        self.route(id, message).await
+        self.route(&processor.turn_admission, id, message).await
     }
 
-    pub(super) async fn route(&self, id: ConnectionId, message: &JSONRPCMessage) -> bool {
+    async fn route(
+        &self,
+        admission: &TurnAdmission,
+        id: ConnectionId,
+        message: &JSONRPCMessage,
+    ) -> Dispatch {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let JSONRPCMessage::Request(request) = message
             && request.method == "thread/resume"
@@ -337,40 +360,44 @@ impl Router {
             if let Err(error) = self.refresh_owners().await {
                 tracing::warn!(%thread, "Cannot verify the private writer: {error:#}");
                 self.disconnect(id).await;
-                return true;
+                return Dispatch::Handled;
             }
         }
         let choice = {
             let mut routes = self.routes.lock().await;
-            if let JSONRPCMessage::Request(request) = message
-                && request.method == "thread/resume"
-                && let Some(thread) = thread_id(request)
-                && routes.transferring.contains_key(&thread)
-                && routes.live
-                && !routes.recovery.reverse
-            {
-                drop(routes);
-                if self.updating(id, request.id.clone(), thread, false).await {
-                    return true;
-                }
-                routes = self.routes.lock().await;
+            let choice = routes.destination(id, message);
+            if choice == Destination::Local {
+                // [ag] Reserve the writer under the same lock as reserve_tree. A request
+                // that loses this race already belongs in the transfer buffer.
+                let permit = match message {
+                    JSONRPCMessage::Request(request) => thread_id(request).and_then(|thread| {
+                        let kind = if request.method == "turn/start" {
+                            ChatRequest::Start
+                        } else {
+                            ChatRequest::Continue
+                        };
+                        admission.admit_routed(thread, kind)
+                    }),
+                    _ => None,
+                };
+                return Dispatch::Local(permit);
             }
-            routes.destination(id, message)
+            choice
         };
         match choice {
-            Destination::Local => false,
+            Destination::Local => unreachable!(),
             Destination::Successor => {
                 if let Some(peer) = self.routes.lock().await.peers.get_mut(&id) {
                     peer.owns_successor_chat = true;
                 }
                 self.send(id, message.clone()).await;
-                true
+                Dispatch::Handled
             }
             Destination::Queue => {
                 self.send(id, message.clone()).await;
-                true
+                Dispatch::Handled
             }
-            Destination::Buffered => true,
+            Destination::Buffered => Dispatch::Handled,
             Destination::Full => {
                 if let JSONRPCMessage::Request(request) = message
                     && let Some(thread) = thread_id(request)
@@ -378,7 +405,7 @@ impl Router {
                 {
                     self.disconnect(id).await;
                 }
-                true
+                Dispatch::Handled
             }
         }
     }
