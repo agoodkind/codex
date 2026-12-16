@@ -688,8 +688,29 @@ impl CodexThread {
                 "This session policy does not support delegated reviews. Use turn/start.".into(),
             ));
         }
-        // Use the same admission guard as MAv2 sends, retaining it through dispatch.
-        let residency_guard = if matches!(op, Op::InterAgentCommunication { .. }) {
+        // [ag] Dispatch removes the request from the queue before voice negotiation
+        // begins. Keep the reservation until Core publishes the call or reports failure.
+        let residency_guard = if matches!(
+            op,
+            Op::RealtimeConversationStart(_)
+                | Op::RealtimeConversationAttach { .. }
+                | Op::RealtimeConversationAttachStream { .. }
+                | Op::RealtimeConversationClose
+                | Op::RealtimeConversationEnd { .. }
+                | Op::RealtimeConversationDetach { .. }
+        ) {
+            let guard = self.session.conversation.reserve_lifecycle().await;
+            if self
+                .session
+                .services
+                .local_agent_runtime
+                .suspension_root()
+                .is_some()
+            {
+                return Err(CodexErr::InternalAgentDied);
+            }
+            Some(guard)
+        } else if matches!(op, Op::InterAgentCommunication { .. }) {
             self.session
                 .services
                 .local_agent_runtime
