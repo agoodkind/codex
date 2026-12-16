@@ -9,7 +9,6 @@ use crate::style::StatusTone;
 use crate::style::accent_color;
 use crate::style::status_style;
 use crate::version::CODEX_CLI_VERSION;
-use codex_app_server_daemon::fork_release::fork_version;
 use ratatui::style::Stylize;
 use ratatui::text::Span;
 
@@ -83,11 +82,9 @@ pub(super) fn tab(
 ) -> StatusTab {
     let connection = versions.connection.as_ref();
     let server = connection.and_then(|c| c.version.as_deref());
-    let outdated = status
-        .latest
-        .as_deref()
-        .and_then(fork_version)
-        .is_some_and(|latest| {
+    let outdated = matches!(status.notice, crate::history_cell::ForkNotice::Outdated)
+        || crate::fork_update::release_outdated(
+            status.latest.as_deref(),
             [
                 Some(running),
                 server,
@@ -96,10 +93,8 @@ pub(super) fn tab(
                 versions.cli.as_deref(),
             ]
             .into_iter()
-            .flatten()
-            .filter_map(fork_version)
-            .any(|version| version > latest)
-        });
+            .flatten(),
+        );
     let width = usize::from(width);
     let formatter = FieldFormatter::from_labels(["Background server"], width / 3, "  ");
     let heading = |title: &'static str| ReportRow {
@@ -177,16 +172,19 @@ pub(super) fn tab(
         heading("Integration"),
         formatter.row(
             "Status",
-            vec![
-                if outdated && !matches!(status.notice, crate::history_cell::ForkNotice::Checking) {
-                    crate::history_cell::ForkNotice::Outdated.message()
-                } else {
-                    status.notice.message()
-                },
-            ],
+            vec![if outdated
+                && !matches!(
+                    status.notice,
+                    crate::history_cell::ForkNotice::Checking
+                        | crate::history_cell::ForkNotice::CheckFailed(_)
+                ) {
+                crate::history_cell::ForkNotice::Outdated.message()
+            } else {
+                status.notice.message()
+            }],
         ),
     ];
-    if let Some((label, url)) = &status.link {
+    if let Some((label, url)) = status.link.as_ref().filter(|_| !outdated) {
         rows.push(linked("Pull request", label, url.clone()));
     }
     if let Some(url) = status.workflow.as_ref().filter(|_| !outdated) {

@@ -54,7 +54,7 @@ async fn ag_manifest_timeout_backs_off_and_recovers_once() {
         ureq::Error::Timeout(ureq::Timeout::Global),
     );
     let mut last = None;
-    for (index, seconds) in [15, 30, 60, 120, 300, 300].into_iter().enumerate() {
+    for (index, seconds) in [60, 60, 60, 120, 300, 300].into_iter().enumerate() {
         let attempt = Attempt::start(VERSION);
         advance(Duration::from_secs(15)).await;
         let (report, delay) =
@@ -64,7 +64,8 @@ async fn ag_manifest_timeout_backs_off_and_recovers_once() {
         assert_eq!(report.timeout_ms, Some(15000));
         assert_eq!(delay, Duration::from_secs(seconds));
         assert_eq!(report.next_check_at_ms, Some(1000 + seconds * 1000));
-        let longest = retry_delay(index as u32 + 1, INTERVAL, 1.0);
+        let longest =
+            retry_delay(index as u32 + 1, INTERVAL, 1.0).max(crate::fork_release::INTERVAL);
         assert!(longest >= delay && longest <= delay.mul_f64(1.1) && longest <= INTERVAL);
         last = Some(report);
     }
@@ -81,21 +82,21 @@ async fn ag_manifest_timeout_backs_off_and_recovers_once() {
     let (failed, delay) =
         Attempt::start(VERSION).finish(Some(&recovered), Some(&error), false, INTERVAL, 3000, 0.0);
     assert_eq!(failed.last_success_at_ms, Some(2000));
-    assert_eq!(delay, Duration::from_secs(15));
+    assert_eq!(delay, Duration::from_secs(60));
 }
 
 #[test]
 fn ag_only_transient_manifest_failures_schedule_early_checks() -> Result<()> {
     for (operation, error, expected) in [
-        (Operation::Manifest, ureq::Error::HostNotFound, 15),
+        (Operation::Manifest, ureq::Error::HostNotFound, 60),
         (
             Operation::Manifest,
             ureq::Error::Timeout(ureq::Timeout::Connect),
-            15,
+            60,
         ),
-        (Operation::Manifest, ureq::Error::StatusCode(408), 15),
-        (Operation::Manifest, ureq::Error::StatusCode(429), 15),
-        (Operation::Manifest, ureq::Error::StatusCode(503), 15),
+        (Operation::Manifest, ureq::Error::StatusCode(408), 60),
+        (Operation::Manifest, ureq::Error::StatusCode(429), 60),
+        (Operation::Manifest, ureq::Error::StatusCode(503), 60),
         (Operation::Manifest, ureq::Error::StatusCode(404), 300),
         (
             Operation::Manifest,
@@ -185,9 +186,9 @@ async fn ag_release_retry_survives_restart_and_manual_failure() -> Result<()> {
     let (report, delay) =
         Attempt::start(VERSION).finish(Some(&previous), Some(&timeout), false, INTERVAL, 1000, 0.0);
     assert_eq!(report.consecutive_failures, 2);
-    assert_eq!(delay, Duration::from_secs(15));
+    assert_eq!(delay, Duration::from_secs(60));
     let schedule = Schedule { last: Some(report) };
-    assert_eq!(schedule.remaining(INTERVAL, 6000), Duration::from_secs(10));
+    assert_eq!(schedule.remaining(INTERVAL, 6000), Duration::from_secs(55));
     let mut manual = Attempt::start(VERSION);
     manual.keep_deadline(tokio::time::Instant::now() + Duration::from_secs(10));
     advance(Duration::from_secs(3)).await;

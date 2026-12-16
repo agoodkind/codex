@@ -178,7 +178,9 @@ impl Attempt {
                 if operation == Operation::Manifest && request.transient {
                     report.transient_manifest_failures =
                         previous.map_or(1, |p| p.transient_manifest_failures.saturating_add(1));
-                    delay = retry_delay(report.transient_manifest_failures, interval, jitter);
+                    // [ag] The CLI and daemon share the same manifest reservation.
+                    delay = retry_delay(report.transient_manifest_failures, interval, jitter)
+                        .max(crate::fork_release::INTERVAL);
                 }
                 if let Some(after_delay) = request.retry_after {
                     report.retry_after_until_ms = report

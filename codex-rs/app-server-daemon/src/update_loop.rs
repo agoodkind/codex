@@ -511,7 +511,7 @@ async fn run_update(
         );
         *attempt = Some(check::Attempt::start(version));
         let staged = tokio::select! {
-            result = fork::download(http, &package_root, version) => result?,
+            result = fork::download(http, &package_root, version, trigger != UpdateTrigger::Scheduled) => result?,
             _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
         };
         if let Some((stage, name)) = staged {
@@ -981,11 +981,14 @@ enum InstallerResponse {
 /// successful status, and report a non-success status without buffering its response body.
 trait InstallerHttp: Send + Sync {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn manifest(&self) -> impl std::future::Future<Output = Result<Vec<u8>>> + Send {
-        async {
-            tokio::task::spawn_blocking(|| {
+    fn manifest(&self, manual: bool) -> impl std::future::Future<Output = Result<Vec<u8>>> + Send {
+        async move {
+            tokio::task::spawn_blocking(move || {
                 let releases = crate::fork_release::RELEASES;
-                crate::fork_release::metadata(&format!("{releases}/latest/download/manifest.json"))
+                crate::fork_release::metadata(
+                    &format!("{releases}/latest/download/manifest.json"),
+                    manual,
+                )
             })
             .await?
         }

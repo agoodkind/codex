@@ -164,18 +164,7 @@ fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>>
     let current = release_version(installed).context("Invalid installed daemon version")?;
     let version = format!("{}+ag.{}", manifest.upstream, manifest.revision);
     let target = release_version(&version).context("Invalid fork release version")?;
-    ensure!(
-        manifest.tag == format!("v{version}"),
-        "Fork release tag does not match its manifest"
-    );
-    ensure!(
-        manifest.sha256.len() == 64
-            && manifest
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')),
-        "Invalid SHA-256 in the release manifest"
-    );
+    manifest.validate()?;
     Ok((target > current).then_some(version))
 }
 
@@ -210,8 +199,9 @@ pub(super) async fn download(
     http: &impl super::InstallerHttp,
     root: &Path,
     installed: &str,
+    manual: bool,
 ) -> Result<Option<(tempfile::TempDir, String)>> {
-    let bytes = http.manifest().await.context(Operation::Manifest)?;
+    let bytes = http.manifest(manual).await.context(Operation::Manifest)?;
     let manifest: Manifest = serde_json::from_slice(&bytes).context(Operation::ValidateManifest)?;
     let Some(version) = newer_release(installed, &manifest).context(Operation::ValidateManifest)?
     else {

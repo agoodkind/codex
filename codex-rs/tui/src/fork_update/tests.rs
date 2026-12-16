@@ -220,51 +220,119 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
     Ok(())
 }
 
-#[test]
-fn ag_running_cli_installs_the_published_revision_during_the_next_build() -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    let root = temp.path();
-    let bin = root.join("v0.177.3+ag.9/bin");
+fn select_running_cli(root: &Path, release: &str) -> Result<()> {
+    let bin = root.join(release).join("bin");
     fs::create_dir_all(&bin)?;
     symlink(std::env::current_exe()?, bin.join("codex"))?;
-    symlink("v0.177.3+ag.9", root.join("current"))?;
+    symlink(release, root.join("current"))?;
+    Ok(())
+}
+
+#[test]
+fn ag_running_cli_installs_the_published_revision_during_the_next_build() -> Result<()> {
     let payload = package(None);
-    let health = check(
-        root,
-        Mode::Startup,
-        ("0.177.3", 9),
-        now(),
-        |url| metadata_for(url, "integrating", &payload),
-        |url| download_bytes(url, &payload),
-        |_| Ok(()),
-    )?;
-    assert_eq!(fs::read(root.join("current/bin/codex"))?, b"new".to_vec());
-    assert_eq!(health.latest.as_deref(), Some("v0.177.3+ag.10"));
+    for mode in [Mode::Startup, Mode::Install] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        select_running_cli(root, "v0.177.3+ag.9")?;
+        let health = check(
+            root,
+            mode,
+            ("0.177.3", 9),
+            now(),
+            |url| metadata_for(url, "integrating", &payload),
+            |url| download_bytes(url, &payload),
+            |_| Ok(()),
+        )?;
+        assert_eq!(fs::read(root.join("current/bin/codex"))?, b"new".to_vec());
+        assert_eq!(health.latest.as_deref(), Some("v0.177.3+ag.10"));
+        assert_eq!(
+            health.banner(now(), "v0.177.3+ag.9", mode).notice,
+            ForkNotice::Ready("v0.177.3+ag.10".into())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn ag_published_forks_override_older_build_reports() -> Result<()> {
+    let version = |revision| format!("0.178.0+ag.{revision}");
+    let running = version(5);
+    let mut health = Health {
+        checked: now(),
+        status: serde_json::from_slice(&metadata_for(STATUS, "integrating", &[])?)?,
+        latest: None,
+        waiting_for: None,
+        published_at: None,
+        fork_published_at: None,
+    };
+    health.status.upstream = "0.178.0".into();
+    let ready = || ForkNotice::Ready(format!("v{}", version(6)));
+    for (published, building, expected, manual) in [
+        (5, 5, ForkNotice::Current, "is current"),
+        (5, 4, ForkNotice::Current, "is current"),
+        (
+            5,
+            6,
+            ForkNotice::BuildingRevision(Some(version(6))),
+            "building 0.178.0+ag.6",
+        ),
+        (6, 6, ready(), "ready for the next launch"),
+        (6, 7, ready(), "ready for the next launch"),
+        (
+            4,
+            5,
+            ForkNotice::Outdated,
+            "Release information is out of date",
+        ),
+    ] {
+        health.latest = Some(format!("v{}", version(published)));
+        health.status.detail = format!("Building {}", version(building));
+        let status = health.banner(now(), &running, Mode::Startup);
+        assert_eq!(status.notice, expected);
+        let output = health.display(now(), &running, Mode::Install);
+        assert!(output.contains(manual), "{output}");
+        if published == 6 {
+            assert_eq!(
+                health.banner(now(), &running, Mode::Inspect).notice,
+                ForkNotice::Available(format!("v{}", version(6)))
+            );
+        }
+    }
+
+    health.latest = Some(format!("v{}", version(9)));
+    health.status.detail = format!("Building {}", version(10));
     assert_eq!(
-        health.banner(now(), "v0.177.3+ag.9", Mode::Startup).notice,
-        ForkNotice::BuildingRevision(None)
+        health.banner(now(), &version(9), Mode::Inspect).notice,
+        ForkNotice::BuildingRevision(Some(version(10)))
     );
+    health.latest = Some(format!("v{}", version(10)));
+    health.status.detail = format!("Building {}", version(9));
+    let complete = health.banner(now() + Duration::hours(7), &version(10), Mode::Inspect);
+    assert_eq!(complete.notice, ForkNotice::Current);
+    assert_eq!(complete.workflow, None);
     Ok(())
 }
 
 #[test]
 fn ag_reports_integration_and_blocked_stages_without_downloading() -> Result<()> {
     let temp = tempfile::tempdir()?;
+    select_running_cli(temp.path(), "v0.177.3+ag.10")?;
     for state in ["integrating", "blocked"] {
         let health = check(
             temp.path(),
             Mode::Install,
-            ("0.177.2", 1),
+            ("0.177.3", 10),
             now(),
             |url| metadata_for(url, state, &[]),
             |_| panic!("unexpected download"),
             |_| unreachable!(),
         )?;
-        let message = health.display(now(), "v0.177.2+ag.1", Mode::Install);
-        assert!(message.contains("v0.177.2+ag.1"));
+        let message = health.display(now(), "v0.177.3+ag.10", Mode::Install);
+        assert!(message.contains("v0.177.3+ag.10"));
         assert!(message.contains(state));
         assert!(message.contains("/actions/runs/10"));
-        let later = health.display(now() + Duration::hours(7), "v0.177.2+ag.1", Mode::Inspect);
+        let later = health.display(now() + Duration::hours(7), "v0.177.3+ag.10", Mode::Inspect);
         if state == "blocked" {
             assert!(message.contains("Signing failed."));
             assert_eq!(message, later);
@@ -328,12 +396,13 @@ fn ag_releases_the_update_lock_with_an_inherited_file_open() -> Result<()> {
 #[test]
 fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Result<()> {
     let temp = tempfile::tempdir()?;
+    select_running_cli(temp.path(), "v0.177.3+ag.10")?;
     let lock = UpdateLock::acquire(temp.path())?;
     let run = || {
         check(
             temp.path(),
             Mode::Install,
-            ("0.177.3", 1),
+            ("0.177.3", 10),
             now(),
             |url| {
                 if url == UPSTREAM {
@@ -351,7 +420,7 @@ fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Res
     assert!(busy.to_string().contains("Another fork update"));
     drop(lock);
     let health = run()?;
-    let status = health.banner(now(), "v0.177.3+ag.1", Mode::Startup);
+    let status = health.banner(now(), "v0.177.3+ag.10", Mode::Startup);
     assert_eq!(status.upstream.as_deref(), Some("0.177.4"));
     assert_eq!(status.latest.as_deref(), Some("v0.177.3+ag.10"));
     assert_eq!(
@@ -364,7 +433,7 @@ fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Res
     let offline = failure_banner(&busy, &status);
     assert_eq!(
         offline.notice.message().content,
-        "Could not check for the next update · See /status"
+        "Could not check for updates. Another fork update may be running"
     );
     assert_eq!(offline.checked, status.checked);
     assert_eq!(offline.latest, status.latest);
@@ -372,12 +441,12 @@ fn ag_excludes_parallel_installs_and_reports_waiting_before_integration() -> Res
         String::new(),
         None,
         PathBuf::new(),
-        "0.177.3+ag.1",
+        "0.177.3+ag.10",
     );
     title.fork_status = Some(Arc::new(RwLock::new(status)));
     use crate::history_cell::HistoryCell;
     let lines = title.display_lines(110);
-    assert_eq!(lines[1].to_string(), "  >_ OpenAI Codex (v0.177.3+ag.1)");
+    assert_eq!(lines[1].to_string(), "  >_ OpenAI Codex (v0.177.3+ag.10)");
     assert_eq!(
         lines[2].to_string(),
         "     The next update (v0.177.4) is waiting for automatic integration"
@@ -601,6 +670,6 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     );
     assert!(ready[2].hyperlinks.is_empty());
     let older = health.banner(now(), "v0.178.0+ag.2", Mode::Inspect);
-    assert_eq!(older.notice.message().content, "Checking for updates…");
+    assert_eq!(older.notice, ForkNotice::Outdated);
     Ok(())
 }

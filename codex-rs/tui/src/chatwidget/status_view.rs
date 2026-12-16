@@ -258,6 +258,8 @@ impl BottomPaneView for StatusView {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let previous = self.tab;
         let count = StatusReport::TAB_TITLES.len();
         match self.keys.action_for(key) {
             Some(ListAction::MoveLeft) => {
@@ -298,6 +300,16 @@ impl BottomPaneView for StatusView {
                 {
                     self.tx.send(AppEvent::OpenUrlInBrowser { url: url.into() });
                 }
+            }
+        }
+        // [ag] Refresh on entry, not on every redraw.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if self.tab != previous && StatusReport::TAB_TITLES[self.tab] == "Updates" {
+            let tx = self.tx.clone();
+            if let Err(error) =
+                crate::fork_update::inspect(move || tx.send(AppEvent::ForkStatusChanged))
+            {
+                tracing::warn!("Cannot start release check. {error:#}");
             }
         }
     }

@@ -13,7 +13,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 - On Macs with Apple silicon, the CLI waits five quiet seconds to restart in a focused terminal and skips that wait in the background. F6 postpones either restart for 15 minutes. Tests cover consecutive updates during an active turn, focus changes, drafts, pasted input, the external editor, and transcript search.
 
-- Open terminals share CLI release checks and refresh stale results after a server update. Tests cover concurrent checks, numeric revisions, package verification, rollback, and installation during the next build.
+- Open terminals check GitHub every minute and share manifest requests with the daemon. The CLI prioritizes published releases over outdated build notices and reports failed refreshes. Tests cover concurrent checks, interrupted requests, conditional responses, retry delays, and version ordering.
 
 - The Updates tab separates session and installed versions and shows both servers during a handoff. Tests cover server selection, rollback, stale release links, and distinct publication times for OpenAI and the fork.
 
