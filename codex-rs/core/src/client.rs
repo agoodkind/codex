@@ -2280,6 +2280,12 @@ impl ResponsesHttpExecutor<'_> {
             );
             tracing::Span::current().record("api.path", "/responses");
             let transport = client_setup.http_transport("/responses")?;
+            #[cfg(unix)]
+            let transport = crate::unified_exec::host::response::Transport::new(
+                transport,
+                &client_setup,
+                responses_metadata.turn_id.clone(),
+            );
             let request_auth_context = AuthRequestTelemetryContext::new(
                 client_setup.auth.as_ref().map(CodexAuth::auth_mode),
                 client_setup.api_auth.as_ref(),
@@ -3023,9 +3029,15 @@ impl ModelClientSession {
         inference_trace: &InferenceTraceContext,
     ) -> Result<OpenedModelResponse> {
         let wire_api = self.client.state.provider.info().wire_api;
+        #[cfg(unix)]
+        let resuming_http = crate::unified_exec::host::response::recovering();
+        #[cfg(not(unix))]
+        let resuming_http = false;
         match wire_api {
             WireApi::Responses => {
-                if let Some(generation) = self.client.active_websocket_generation() {
+                if !resuming_http
+                    && let Some(generation) = self.client.active_websocket_generation()
+                {
                     if self.websocket_generation != generation {
                         self.websocket_session.reset(Some("other"));
                         self.websocket_generation = generation;

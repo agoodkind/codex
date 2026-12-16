@@ -3477,10 +3477,29 @@ async fn try_run_sampling_request(
             )
             .await
     };
-    let mut stream = match stream_request(prompt)
-        .or_cancel(&cancellation_token)
-        .await?
-    {
+    #[cfg(unix)]
+    let response = sess
+        .services
+        .thread_extension_data
+        .remove::<crate::unified_exec::host::response::Sampling>()
+        .unwrap_or_default();
+    #[cfg(unix)]
+    let wake = turn_context
+        .extension_data
+        .get_or_init(crate::unified_exec::host::response::Wake::default);
+    #[cfg(unix)]
+    response.managed.store(
+        turn_context.launch_environment.is_managed(),
+        Ordering::Release,
+    );
+    #[cfg(unix)]
+    let mut replay_deltas = response.delivered.load(Ordering::Acquire);
+    #[cfg(unix)]
+    let open = crate::unified_exec::host::response::ACTIVE
+        .scope(Arc::clone(&response), stream_request(prompt));
+    #[cfg(not(unix))]
+    let open = stream_request(prompt);
+    let mut stream = match open.or_cancel(&cancellation_token).await? {
         Ok(stream) => stream,
         Err(error) => {
             if interrupt_at_boundary {
@@ -3538,6 +3557,9 @@ async fn try_run_sampling_request(
     let mut stopping_tools = false;
     let mut pending_question = None;
     let mut completed_tools = Vec::new();
+    // [ag] A tool or a completed item has effects beyond the stream parser.
+    #[cfg(unix)]
+    let mut can_checkpoint = turn_context.launch_environment.is_managed() && !plan_mode;
     let outcome: CodexResult<SamplingRequestResult> = loop {
         if response_completed && resampling.accepted_output.is_empty() {
             if resampling.update_usage_boundary {
@@ -3580,8 +3602,29 @@ async fn try_run_sampling_request(
             .instrument(trace_span!(parent: &handle_responses, "receiving"))
             .or_cancel(&preempt)
             .or_cancel(&cancellation_token);
+        let requested = async {
+            #[cfg(unix)]
+            if can_checkpoint && response.resumable.load(Ordering::Acquire) {
+                wake.0.notified().await;
+                return;
+            }
+            std::future::pending::<()>().await
+        };
         let event = tokio::select! {
             biased;
+            () = requested => {
+                #[cfg(unix)]
+                if super::turn_suspension::stream_pause_requested(&turn_context) && response.resumable.load(Ordering::Acquire) {
+                    turn_context.extension_data.insert_arc(Arc::clone(&response));
+                    response.detached.store(true,Ordering::Release);
+                    if super::turn_suspension::pause_for_update(&turn_context,&cancellation_token).await {
+                        return Err(CodexErr::TurnAborted);
+                    }
+                    response.detached.store(false,Ordering::Release);
+                    turn_context.extension_data.remove::<crate::unified_exec::host::response::Sampling>();
+                }
+                continue;
+            }
             () = tool_cancellation.cancelled(), if interrupt_at_boundary && between_items => break Err(CodexErr::TurnAborted),
             () = tool_cancellation.cancelled(), if interrupt_at_boundary && !stopping_tools => {
                 stopping_tools = true;
@@ -3681,6 +3724,19 @@ async fn try_run_sampling_request(
             continue;
         }
 
+        #[cfg(unix)]
+        if !matches!(
+            &event,
+            ResponseEvent::Created { .. }
+                | ResponseEvent::ServerModel(_)
+                | ResponseEvent::ServerReasoningIncluded(_)
+                | ResponseEvent::ModelsEtag(_)
+                | ResponseEvent::RateLimits(_)
+                | ResponseEvent::OutputItemAdded(ResponseItem::Message { .. })
+                | ResponseEvent::OutputTextDelta(_)
+        ) {
+            can_checkpoint = false;
+        }
         let Some(event) = resampling.filter(event, &step_context.tool_router) else {
             continue;
         };
@@ -4157,6 +4213,15 @@ async fn try_run_sampling_request(
                     let item_id = active.id();
                     if matches!(active, TurnItem::AgentMessage(_)) {
                         let parsed = assistant_message_stream_parsers.parse_delta(&item_id, &delta);
+                        #[cfg(unix)]
+                        {
+                            // Rebuild the parser with earlier text without publishing it twice.
+                            if replay_deltas > 0 {
+                                replay_deltas -= 1;
+                                continue;
+                            }
+                            response.delivered.fetch_add(1, Ordering::Release);
+                        }
                         emit_streamed_assistant_text_delta(
                             &sess,
                             &turn_context,

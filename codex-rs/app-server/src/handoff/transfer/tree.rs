@@ -114,6 +114,13 @@ impl Transfer {
             let bytes = serde_json::to_vec(chat).ok()?;
             history_ids.extend(bytes.chunks(HISTORY_CHUNK).map(|_| uuid::Uuid::now_v7()));
         }
+        #[cfg(unix)]
+        let response = match &turn_id {
+            Some(turn) => thread.active_response_snapshot(turn).await.ok()?,
+            None => None,
+        };
+        #[cfg(not(unix))]
+        let response: Option<Vec<u8>> = None;
         let commands = thread.completed_commands_for_update().await?;
         let snapshot_id = snapshot.as_ref().map(|_| uuid::Uuid::now_v7());
         let command_ids = commands.iter().map(|_| uuid::Uuid::now_v7()).collect();
@@ -123,6 +130,8 @@ impl Transfer {
             cache_ttl,
             program,
             snapshot_id,
+            response_id: response.as_ref().map(|_| uuid::Uuid::now_v7()),
+            response,
             command_ids,
             history_ids,
             question_id: None,
@@ -147,6 +156,9 @@ impl Transfer {
     #[cfg(unix)]
     pub(in crate::handoff) async fn send_snapshots(&self, path: &std::path::Path) -> Result<()> {
         for member in self.members() {
+            if let (Some(id), Some(response)) = (member.response_id, &member.response) {
+                codex_app_server_transport::send_turn_snapshot(path, id, response).await?;
+            }
             if let Some(chat) = &member.temporary {
                 let payload = serde_json::to_vec(chat)?;
                 ensure!(
@@ -175,6 +187,9 @@ impl Transfer {
 
     #[cfg(unix)]
     pub(in crate::handoff) fn receive_snapshots(&mut self) -> Result<()> {
+        if let Some(id) = self.response_id {
+            self.response = Some(codex_app_server_transport::take_turn_snapshot(id)?.to_vec());
+        }
         if !self.history_ids.is_empty() {
             let mut payload = Vec::new();
             for &id in &self.history_ids {
@@ -310,6 +325,9 @@ pub(super) async fn release(
                 let Some(mut info) = Transfer::capture(thread).await else {
                     return false;
                 };
+                if info.response_id.is_some() && !router.live_responses {
+                    return false;
+                }
                 if !router.live_terminals
                     && info
                         .commands
@@ -446,6 +464,11 @@ pub(in crate::handoff) async fn load(
         // Confirm every saved turn before starting the first one.
         for member in transfer.members() {
             let thread = manager.get_thread(member.id).await?;
+            #[cfg(unix)]
+            if let Some(response) = &member.response {
+                let turn = member.turn_id.as_deref().context("Missing model turn")?;
+                thread.restore_response_snapshot(turn, response)?;
+            }
             if !member.commands.is_empty() {
                 thread
                     .restore_completed_commands(member.commands.clone())

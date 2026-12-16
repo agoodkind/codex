@@ -55,6 +55,10 @@ pub(super) struct Transfer {
     pub(super) clients: Vec<ConnectionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     snapshot_id: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response_id: Option<uuid::Uuid>,
+    #[serde(skip)]
+    response: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     command_ids: Vec<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -352,6 +356,8 @@ pub(super) async fn release(
         cache_ttl,
         program,
         _launch: launch,
+        response_id: None,
+        response: None,
     };
     retire(processor, id, &thread).await?;
     Ok(Release::Ready(Box::new(transfer)))

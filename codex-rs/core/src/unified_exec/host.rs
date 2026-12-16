@@ -14,6 +14,7 @@ pub(crate) mod guard;
 mod ownership;
 pub(crate) mod proxy;
 mod remote;
+pub(crate) mod response;
 pub(super) use remote::start as start_remote;
 #[cfg(test)]
 mod tests;
@@ -59,6 +60,7 @@ enum Backend {
     Local(Launch),
     Proxy(Box<proxy::Plan>),
     Remote(Box<remote::Launch>),
+    Response(Box<response::Launch>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -253,6 +255,7 @@ async fn serve(mut link: Link) -> Result<()> {
             (launch, Some(runtime))
         }
         Backend::Remote(launch) => return remote::serve(link, *launch).await,
+        Backend::Response(launch) => return response::serve(link, *launch).await,
     };
     let dir = tempfile::Builder::new()
         .prefix("cx-")
