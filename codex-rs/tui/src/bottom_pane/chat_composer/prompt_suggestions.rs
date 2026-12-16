@@ -46,7 +46,7 @@ impl ChatComposer {
             && self.draft.input_enabled
             && !self.draft.is_bash_mode
             && !self.blocks_direct_input
-            && !self.is_task_running
+            && (!self.is_task_running || self.mcp_startup_only)
             && !self.queue_submissions
             && self.is_empty()
             && !self.popup_active()
@@ -68,11 +68,18 @@ impl ChatComposer {
             return None;
         }
         // Only the renderer sees the pending label. Keys and taps require actual text.
-        let text = self
-            .visible_suggestion_state()?
-            .text
-            .as_deref()
-            .unwrap_or("Generating suggestion…");
+        let suggestion = self.visible_suggestion_state()?;
+        let text = match suggestion.text.as_deref() {
+            Some(text) => text,
+            None if suggestion
+                .request
+                .generating
+                .load(std::sync::atomic::Ordering::Relaxed) =>
+            {
+                "Generating suggestion…"
+            }
+            None => return None,
+        };
         Some(
             textwrap::wrap(text, usize::from(width.max(1)))
                 .into_iter()
@@ -85,7 +92,13 @@ impl ChatComposer {
         if key.modifiers != KeyModifiers::NONE {
             return false;
         }
-        if key.code == KeyCode::Esc && self.has_prompt_suggestion() {
+        if key.code == KeyCode::Esc
+            && self.has_prompt_suggestion()
+            && let Some(suggestion) = &self.prompt_suggestion
+        {
+            self.app_event_tx.send(AppEvent::DismissPromptSuggestion(
+                suggestion.request.clone(),
+            ));
             self.clear_prompt_suggestion();
             return true;
         }
@@ -120,7 +133,6 @@ impl ChatComposer {
         let Some(text) = self.visible_prompt_suggestion().map(str::to_owned) else {
             return false;
         };
-        self.clear_prompt_suggestion();
         self.insert_str(&text);
         true
     }

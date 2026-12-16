@@ -99,6 +99,7 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
             turn_id: Some("latest".into()),
             summary: None,
             id: uuid::Uuid::new_v4(),
+            generating: Default::default(),
             cancellation: CancellationToken::new(),
             generation_finished: CancellationToken::new(),
         };
@@ -314,8 +315,6 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                 match &event {
                     AppEvent::GeneratePromptSuggestion(request) => {
                         cancellation = request.cancellation.clone();
-                        let pending = crate::chatwidget::tests::helpers::render_bottom_popup(&app.chat_widget, 80);
-                        assert!(pending.contains("Generating suggestion…"), "{pending}");
                         let text = if uses_sample {
                             "Add a regression test"
                         } else {
@@ -343,7 +342,12 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                     }
                     _ => {}
                 }
+                let starting = matches!(event, AppEvent::GeneratePromptSuggestion(_));
                 app.handle_event(&mut tui, &mut app_server, event).await?;
+                if starting {
+                    let pending = crate::chatwidget::tests::helpers::render_bottom_popup(&app.chat_widget, 80);
+                    assert!(pending.contains("Generating suggestion…"), "{pending}");
+                }
             }
             Some(event) = app_server.next_event() => {
                 app.handle_backend_event(&app_server, event).await;

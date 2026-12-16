@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Codex reuses each chat’s prompt suggestion after draft edits, side chat switches, and restarts. Escape dismisses it until the next turn ends. Tests check the displayed text and count generation requests.
+
 - Codex 0.178.0 uses the MCP client’s native skill types for discovery and file verification. Tests cover paginated results and altered supporting files.
 
 - On Apple silicon, the managed daemon checks for fork releases every five minutes by default. It retries temporary manifest failures and respects GitHub’s retry delay. The daemon version command reports the latest check and next attempt. Tests cover timeouts, rate limits, manual updates during retries, and log growth across 1,000 failures.
@@ -33,7 +35,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - Fork tests check local socket access, turn isolation, variable removal, hooks, and MCP authentication and connection reuse.
 - In the header, **update** opens the release runs during a build and the specific workflow run for a failed or stalled update. Codex hides this message while the server updates the conversation.
 - At startup, Codex shows update progress below the running version and links the version to an active integration pull request when one exists.
-- Starting a tool server does not cancel a pending prompt suggestion when a conversation reopens.
+- Codex requests a suggestion as soon as a new side chat opens with an empty composer. A fullscreen test checks that the composer shows **Generating suggestion…** while tool servers start.
 - Forked conversations and side chats request a prompt suggestion from inherited history before their first local message, while new conversations with an empty history wait for the first reply.
 - Automated tests verify that reopened, forked, and side chats display a prompt suggestion before their first local message.
 - On `integrate/*` branches, the **Fork tests** job blocks automatic merging if the pull request omits or ignores any `ag_` Rust test that passed on `main`.

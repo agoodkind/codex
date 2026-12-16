@@ -734,6 +734,8 @@ impl App {
         let key = self.thread_view_key(thread_id);
         self.thread_views.remove(key);
         self.threads.retire_parked_subscription(key);
+        // [ag] Remove in-memory suggestions when a side chat closes.
+        self.threads.suggestions.remove(&key);
         self.threads.thread_event_channels.remove(&thread_id);
         self.threads
             .overview
@@ -1225,6 +1227,9 @@ impl App {
                         let _ = self
                             .chat_widget
                             .submit_user_message_as_plain_user_turn(user_message);
+                    } else if tui.is_terminal_focused() && self.overlay.is_none() {
+                        // [ag] Request the first suggestion as soon as the empty side chat opens.
+                        self.suggest_when_idle(child_thread_id).await;
                     }
                 } else {
                     self.discard_side_thread_or_keep_visible(tui, app_server, child_thread_id)

@@ -287,6 +287,7 @@ pub(super) struct BackendThreads {
     /// Ignore late notifications after the server detaches an ephemeral suggestion fork.
     pub(super) hidden_prompt_threads: VecDeque<ThreadKey>,
     pub(super) prompt_requests: HashMap<ThreadKey, mpsc::UnboundedSender<ServerNotification>>,
+    pub(super) suggestions: HashMap<ThreadKey, super::prompt_suggestions::TurnSuggestion>,
     pub(super) temporary_structured_requests: HashMap<
         ThreadId,
         (

@@ -22,6 +22,8 @@ pub(crate) struct SuggestionRequest {
     pub(crate) turn_id: Option<String>,
     pub(crate) summary: Option<codex_protocol::config_types::ReasoningSummary>,
     pub(crate) id: Uuid,
+    // The composer must not show progress while the app checks for a saved result.
+    pub(crate) generating: Arc<AtomicBool>,
     pub(crate) cancellation: CancellationToken,
     pub(crate) generation_finished: CancellationToken,
     pub(crate) keys: SuggestionKeys,

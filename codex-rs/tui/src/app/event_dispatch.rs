@@ -204,6 +204,7 @@ impl App {
                     | AppEvent::DynamicToolThreadStarted { .. }
                     | AppEvent::TaskToolsAvailable { .. }
                     // [ag] Handle pending suggestion events while offline.
+                    | AppEvent::DismissPromptSuggestion(_)
                     | AppEvent::PromptSuggestionStarted { .. }
                     | AppEvent::PromptSuggestionFinished { .. }
                     | AppEvent::ThreadTitleStarted { .. }
@@ -3769,7 +3770,10 @@ impl App {
             }
             // [ag] Start and track suggestions until the composer receives a result.
             AppEvent::GeneratePromptSuggestion(request) => {
-                self.generate_prompt_suggestion(app_server, request, tui.frame_requester());
+                Box::pin(self.generate_prompt_suggestion(app_server, request, tui.frame_requester())).await;
+            }
+            AppEvent::DismissPromptSuggestion(request) => {
+                Box::pin(self.dismiss_prompt_suggestion(app_server.backend_id(), &request)).await;
             }
             AppEvent::PromptSuggestionStarted {
                 backend_id,
@@ -3790,7 +3794,7 @@ impl App {
                 if let Some(id) = temporary_thread_id {
                     self.threads.prompt_requests.remove(&backend_id.thread(id));
                 }
-                self.chat_widget.apply_prompt_suggestion(&request, text);
+                Box::pin(self.finish_prompt_suggestion(backend_id, &request, text)).await;
             }
             AppEvent::ThreadTitleStarted {
                 backend_id: _,

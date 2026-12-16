@@ -63,6 +63,10 @@ impl ChatWidget {
             && !self.turn_lifecycle.agent_turn_running
             && !self.review.is_review_mode
         {
+            // [ag] Keep suggestions visible when only tool startup marks the task as running.
+            if !self.is_user_turn_pending_or_running() {
+                self.bottom_pane.set_mcp_startup_only();
+            }
             self.bottom_pane.hide_status_indicator();
         }
         self.refresh_status_surfaces();
