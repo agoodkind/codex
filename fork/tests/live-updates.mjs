@@ -7,16 +7,19 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
 import { managedTest } from "./managed.mjs";
+import { pendingApprovals } from "./decisions.mjs";
 import pty from "node-pty";
 import xterm from "@xterm/headless";
 
 const args = process.argv.slice(2);
 const daemonOnly = args.includes("--daemon-only");
 if (daemonOnly) args.splice(args.indexOf("--daemon-only"), 1);
+const decisions = args.includes("--decisions");
+if (decisions) args.splice(args.indexOf("--decisions"), 1);
 assert(
   args.length <= 1 &&
     ["--smoke", "--foreground", "--background", undefined].includes(args[0]),
-  "Use [--smoke|--foreground|--background]",
+  "Use [--decisions] [--daemon-only] [--smoke|--foreground|--background]",
 );
 const smoke = args[0] === "--smoke";
 const modes =
@@ -215,7 +218,8 @@ async function verifyRestart(terminal, next) {
   });
 }
 
-const fixture = createModel({ names, runDocker, signal, fail, trace });
+const approvals = decisions ? pendingApprovals(runtime) : undefined;
+const fixture = createModel({ names, runDocker, signal, fail, trace, approvals });
 const { model, counts, sessions } = fixture;
 let foreground, background, dockerThread, inFlight;
 async function ptySide(phase) {
@@ -293,6 +297,7 @@ async function dockerTurn(prompt) {
 let baseline;
 async function check(phase) {
   assert(fixture.active, "The model did not keep the stream open");
+  if (approvals) await approvals.check(observer, counts, phase);
   assert.equal(counts.get("probe-hold"), 1);
   const active = (await observer.turns(thread)).at(-1);
   assert.equal(active.id, inFlight);
@@ -406,6 +411,7 @@ async function upgrade(index) {
   observer = await connect();
   for (const threadId of [thread, dockerThread])
     await observer.rpc("thread/resume", { threadId });
+  if (approvals) await approvals.resume(observer);
   await check("daemon" + index);
   if (daemonOnly) {
     const marker = fixture.delta();
@@ -442,6 +448,8 @@ async function main() {
   activeBuild = builds[0];
   trace("manual test", {
     modes,
+    decisions,
+    daemonOnly,
     versions: builds.map((build) => build.ver),
     smoke,
   });
@@ -467,6 +475,7 @@ async function main() {
   dockerThread = (await observer.rpc("thread/start", { cwd })).thread.id;
   await dockerTurn("probe-start");
   await dockerTurn("probe-send-0");
+  if (approvals) await approvals.start(observer);
   inFlight = await observer.start(thread, "probe-hold");
   await until("original HTTP response", () => fixture.active);
   if (foreground)
@@ -476,6 +485,11 @@ async function main() {
   await ptySide("before");
   if (!smoke) for (const index of [1, 2]) await upgrade(index);
   await check("before release");
+  if (approvals) {
+    assert.equal(activeBuild.ver, builds.at(-1).ver);
+    await approvals.answer(observer, counts);
+    assert(fixture.active, "The model stream closed during approval");
+  }
   trace("release stream", { thread, inFlight });
   fixture.release();
   await observer.finish(inFlight);
@@ -505,6 +519,7 @@ async function main() {
     assert.equal(result.terminated, true);
   }
   if (runtime.failure) throw runtime.failure;
+  if (approvals) approvals.verifyLaunch();
 }
 async function stopTerminal(terminal) {
   const { client, screen } = terminal;

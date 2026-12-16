@@ -5,7 +5,14 @@ import { zstdDecompressSync } from "node:zlib";
 export const question = "Choose the destination";
 export const answer = "Custom destination";
 
-export function createModel({ names, runDocker, signal, fail, trace }) {
+export function createModel({
+  names,
+  runDocker,
+  signal,
+  fail,
+  trace,
+  approvals,
+}) {
   const sessions = [];
   const counts = new Map();
   const release = Promise.withResolvers();
@@ -39,7 +46,7 @@ export function createModel({ names, runDocker, signal, fail, trace }) {
       const prompt = title
         ? "title"
         : JSON.stringify(lastUser)?.match(
-            /probe-(?:start|send-[0-2]|side-[a-z0-9]+|hold|question)/i,
+            /probe-(?:start|send-[0-2]|side-[a-z0-9]+|hold|question|command|permission)/i,
           )?.[0];
       assert(prompt, "Unexpected model request");
       const index = counts.get(prompt) ?? 0;
@@ -76,7 +83,10 @@ export function createModel({ names, runDocker, signal, fail, trace }) {
           },
         });
       if (title) reply();
-      else if (prompt === "probe-start" || prompt.startsWith("probe-send-")) {
+      else if (prompt === "probe-command" || prompt === "probe-permission") {
+        assert(approvals, "Unexpected approval request outside --decisions");
+        approvals.model(prompt, index, payload.input, call, reply);
+      } else if (prompt === "probe-start" || prompt.startsWith("probe-send-")) {
         assert(index < 3, "Repeated model request");
         if (index) {
           const last = payload.input
