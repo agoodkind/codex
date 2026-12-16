@@ -1,0 +1,447 @@
+//! [ag] Share release checks between clients, then watch the selected package locally.
+
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::mpsc;
+use std::time::Duration as Wait;
+
+const CHECK_TIME: &str = "last-update-check.json";
+const INTERVAL: Duration = Duration::hours(1);
+const FAILED_RELEASE: &str = "failed-restart-version";
+const POLL: Wait = Wait::from_secs(2);
+
+#[cfg(test)]
+#[path = "monitor_tests.rs"]
+mod tests;
+
+/// Dropping this guard wakes the worker without making shutdown wait for a download.
+pub(crate) struct Monitor {
+    _stop: mpsc::Sender<()>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LastCheck {
+    at: DateTime<Utc>,
+    server: Option<String>,
+}
+
+pub(super) fn record_check(root: &Path, now: DateTime<Utc>, server: Option<&str>) -> Result<()> {
+    let stamp = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(
+        stamp.as_file(),
+        &LastCheck {
+            at: now,
+            server: server.map(str::to_owned),
+        },
+    )?;
+    stamp.persist(root.join(CHECK_TIME))?;
+    Ok(())
+}
+
+fn due(root: &Path, now: DateTime<Utc>, server: Option<&str>) -> Result<bool> {
+    match fs::read(root.join(CHECK_TIME)) {
+        Ok(bytes) => {
+            let checked: LastCheck = serde_json::from_slice(&bytes)?;
+            let newer = server.and_then(install::fork_version)
+                > checked.server.as_deref().and_then(install::fork_version);
+            Ok(newer || checked.at - now > INTERVAL || now - checked.at >= INTERVAL)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn scheduled<T>(
+    root: &Path,
+    now: DateTime<Utc>,
+    server: Option<&str>,
+    run: impl FnOnce() -> Result<T>,
+) -> Result<Option<T>> {
+    if !due(root, now, server)? {
+        return Ok(None);
+    }
+    let Some(_lock) = UpdateLock::try_acquire(root)? else {
+        return Ok(None);
+    };
+    // A different client may have completed its check before this lock acquisition.
+    if !due(root, now, server)? {
+        return Ok(None);
+    }
+    record_check(root, now, server)?;
+    run().map(Some)
+}
+
+fn version(value: &str) -> Result<(semver::Version, u64)> {
+    install::fork_version(value).context("Invalid fork version")
+}
+
+fn package_version<'a>(root: &Path, executable: &'a Path) -> Result<&'a str> {
+    let package = executable
+        .parent()
+        .and_then(Path::parent)
+        .context("Invalid fork executable path")?;
+    ensure!(
+        package.join("bin/codex") == executable,
+        "Invalid fork entrypoint"
+    );
+    let container = package.parent().context("Missing package container")?;
+    let suffix = container
+        .file_name()
+        .and_then(|value| value.to_str())
+        .and_then(|value| value.strip_prefix("package-"))
+        .context("Invalid fork package directory")?;
+    ensure!(
+        container.parent() == Some(root)
+            && !suffix.is_empty()
+            && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+        "Unmanaged fork package"
+    );
+    package
+        .file_name()
+        .and_then(|value| value.to_str())
+        .and_then(|tag| tag.strip_prefix('v'))
+        .context("Missing fork package version")
+}
+
+fn selected(root: &Path) -> Result<PathBuf> {
+    Ok(root.join("current").canonicalize()?.join("bin/codex"))
+}
+
+pub(super) fn verify_metadata(cli: &Path, expected: &str) -> Result<()> {
+    let package = cli
+        .parent()
+        .and_then(Path::parent)
+        .context("Missing fork package")?;
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(package.join("codex-package.json"))?)?;
+    ensure!(
+        manifest["version"] == expected
+            && manifest["target"] == "aarch64-apple-darwin"
+            && manifest["entrypoint"] == "bin/codex",
+        "Invalid fork package metadata"
+    );
+    Ok(())
+}
+
+fn verify_package(
+    cli: &Path,
+    expected: &str,
+    verify: impl Fn(install::Check<'_>) -> Result<()>,
+) -> Result<()> {
+    let package = cli
+        .parent()
+        .and_then(Path::parent)
+        .context("Missing fork package")?;
+    for relative in install::REQUIRED {
+        let metadata = fs::symlink_metadata(package.join(relative))?;
+        ensure!(
+            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
+            "Missing executable {relative}"
+        );
+    }
+    for entry in walkdir::WalkDir::new(package) {
+        let entry = entry?;
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        ensure!(
+            entry.file_type().is_file(),
+            "Unexpected link or special file in fork package"
+        );
+        let file = entry.path();
+        let library = file
+            .extension()
+            .is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"dylib"));
+        if library || entry.metadata()?.permissions().mode() & 0o111 != 0 {
+            let signer = install::Signer::for_path(file.strip_prefix(package)?)?;
+            verify(install::Check::Signature(file, signer))?;
+        }
+    }
+    verify_metadata(cli, expected)?;
+    verify(install::Check::Version(cli, expected))
+}
+
+fn verify_selected(
+    root: &Path,
+    candidate: &Path,
+    running_version: &str,
+    verify: impl FnOnce(&Path, &str) -> Result<()>,
+) -> Result<()> {
+    ensure!(
+        selected(root)? == candidate && candidate.canonicalize()? == candidate,
+        "The selected CLI changed"
+    );
+    let metadata = fs::metadata(candidate)?;
+    ensure!(
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
+        "The selected CLI is not executable"
+    );
+    let expected = package_version(root, candidate)?;
+    ensure!(
+        version(expected)? > version(running_version)?,
+        "The selected CLI is not newer"
+    );
+    verify(candidate, expected)?;
+    ensure!(
+        selected(root)? == candidate && candidate.canonicalize()? == candidate,
+        "The selected CLI changed during verification"
+    );
+    Ok(())
+}
+
+// An explicit update may retry a failed release. Automatic checks wait for a newer one.
+pub(super) fn failed_release(root: &Path, tag: &str) -> Result<bool> {
+    match fs::read_to_string(root.join(FAILED_RELEASE)) {
+        Ok(failed) => Ok(failed == tag),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn rollback(previous: &Path, candidate: &Path) -> Result<()> {
+    let root = location()?.canonicalize()?;
+    restore_selection(&root, previous, candidate, |cli, expected| {
+        verify_package(cli, expected, install::verify)
+    })
+}
+
+fn restore_selection(
+    root: &Path,
+    previous: &Path,
+    candidate: &Path,
+    verify: impl FnOnce(&Path, &str) -> Result<()>,
+) -> Result<()> {
+    let _lock = UpdateLock::acquire(root)?;
+    if selected(root)? != candidate {
+        return Ok(());
+    }
+    let source = package_version(root, previous)?;
+    let failed = package_version(root, candidate)?;
+    ensure!(
+        previous.canonicalize()? == previous && version(source)? < version(failed)?,
+        "Invalid previous CLI release"
+    );
+    verify(previous, source)?;
+    let package = previous
+        .parent()
+        .and_then(Path::parent)
+        .context("Missing previous CLI package")?;
+    let stage = tempfile::tempdir_in(root)?;
+    std::os::unix::fs::symlink(package.strip_prefix(root)?, stage.path().join("current"))?;
+    fs::write(stage.path().join(FAILED_RELEASE), format!("v{failed}"))?;
+    fs::rename(stage.path().join(FAILED_RELEASE), root.join(FAILED_RELEASE))?;
+    fs::rename(stage.path().join("current"), root.join("current"))?;
+    Ok(())
+}
+
+/// Recheck the current selection just before replacing the running CLI.
+pub fn revalidate(candidate: &Path) -> Result<()> {
+    revalidate_for(candidate, crate::cli_version())
+}
+
+/// A supervisor may have already launched a newer CLI than its own executable.
+pub fn revalidate_for(candidate: &Path, running_version: &str) -> Result<()> {
+    let root = location()?.canonicalize()?;
+    verify_selected(&root, candidate, running_version, |cli, expected| {
+        verify_package(cli, expected, install::verify)
+    })
+}
+
+#[derive(Default)]
+struct Selection {
+    inspected: Option<PathBuf>,
+}
+
+impl Selection {
+    fn changed(
+        &mut self,
+        root: &Path,
+        executable: &Path,
+        verify: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<Option<PathBuf>> {
+        let path = selected(root)?;
+        if self.inspected.as_ref() == Some(&path) {
+            return Ok(None);
+        }
+        self.inspected = Some(path.clone());
+        if path == executable {
+            return Ok(None);
+        }
+        verify(&path)?;
+        Ok(Some(path))
+    }
+}
+
+fn change_notice(notice: ForkNotice, notify: &impl Fn()) {
+    let mut current = BANNER
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if current.notice != notice {
+        current.notice = notice;
+        drop(current);
+        notify();
+    }
+}
+
+fn replace_status(next: ForkStatus, notify: &impl Fn()) {
+    let mut current = BANNER
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *current != next {
+        *current = next;
+        drop(current);
+        notify();
+    }
+}
+
+fn automatic(
+    root: &Path,
+    mode: Mode,
+    now: DateTime<Utc>,
+    server: Option<&str>,
+    notify: &impl Fn(),
+) -> Result<Option<Health>> {
+    scheduled(root, now, server, || {
+        change_notice(ForkNotice::Checking, notify);
+        check_locked(
+            root,
+            mode,
+            running()?,
+            now,
+            metadata,
+            |url| {
+                if set_restart_notice(Some("Downloading update…".into())) {
+                    notify();
+                }
+                let result = download(url);
+                if set_restart_notice(None) {
+                    notify();
+                }
+                result
+            },
+            install::verify,
+        )
+    })
+}
+
+fn poll_health(
+    root: &Path,
+    executable: &Path,
+    server: Option<&str>,
+    cache_time: &mut Option<std::time::SystemTime>,
+    notify: &impl Fn(),
+) -> Result<Option<Health>> {
+    let mode = if selected(root)? == executable {
+        Mode::Startup
+    } else {
+        Mode::Inspect
+    };
+    let result = automatic(root, mode, Utc::now(), server, notify);
+    let modified = match fs::metadata(root.join(CACHE)) {
+        Ok(metadata) => Some(metadata.modified()?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    // Record the old cache time even on failure. A stale success must not hide the error.
+    let changed = std::mem::replace(cache_time, modified) != modified;
+    match result {
+        Ok(None) if changed && modified.is_some() => Health::read(root).map(Some),
+        other => other,
+    }
+}
+
+pub(crate) fn monitor(
+    notify: impl Fn() + Send + 'static,
+    server_release: impl Fn() -> Option<String> + Send + 'static,
+    ready: impl Fn(PathBuf) + Send + 'static,
+) -> Result<Monitor> {
+    let (stop, stopped) = mpsc::channel();
+    let guard = Monitor { _stop: stop };
+    let root = location()?;
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let running_version = crate::cli_version();
+    if !root.is_dir()
+        || version(running_version).is_err()
+        || package_version(&root.canonicalize()?, &executable).ok() != Some(running_version)
+    {
+        startup(notify)?;
+        return Ok(guard);
+    }
+    let root = root.canonicalize()?;
+    std::thread::Builder::new()
+        .name("fork-update".into())
+        .spawn(move || {
+            let mut selection = Selection::default();
+            let mut cache_time = None;
+            let running = format!("v{running_version}");
+            while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
+                match selection.changed(&root, &executable, revalidate) {
+                    Ok(Some(path)) if stopped.try_recv() == Err(mpsc::TryRecvError::Empty) => {
+                        ready(path)
+                    }
+                    Ok(Some(_)) => break,
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!("Cannot restart with the selected CLI. {error:#}"),
+                }
+                let observed = server_release();
+                let chosen = selection
+                    .inspected
+                    .as_deref()
+                    .and_then(|path| package_version(&root, path).ok());
+                let latest = BANNER
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .latest
+                    .as_deref()
+                    .and_then(install::fork_version);
+                let newer = [observed.as_deref(), chosen, Some(running_version)]
+                    .into_iter()
+                    .flatten()
+                    .filter(|version| {
+                        install::fork_version(version) > latest
+                            && (latest.is_some() || *version != running_version)
+                    })
+                    .max_by_key(|version| install::fork_version(version));
+                let result = poll_health(&root, &executable, newer, &mut cache_time, &notify);
+                if stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
+                    break;
+                }
+                match result {
+                    Err(error) => {
+                        tracing::warn!("Cannot refresh fork status. {error:#}");
+                        let next = failure_banner(
+                            &error,
+                            &BANNER
+                                .read()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        );
+                        replace_status(next, &notify);
+                    }
+                    Ok(Some(health)) => {
+                        let mode = if selected(&root).ok().as_deref() == Some(&executable) {
+                            Mode::Inspect
+                        } else {
+                            Mode::Startup
+                        };
+                        replace_status(health.banner(Utc::now(), &running, mode), &notify)
+                    }
+                    Ok(None) => {}
+                }
+                let cached = BANNER
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let stale = newer.and_then(install::fork_version)
+                    > cached.latest.as_deref().and_then(install::fork_version)
+                    && !matches!(cached.notice, ForkNotice::InstallFailed(_));
+                drop(cached);
+                if stale {
+                    change_notice(ForkNotice::Outdated, &notify);
+                }
+                if stopped.recv_timeout(POLL) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    break;
+                }
+            }
+        })?;
+    Ok(guard)
+}

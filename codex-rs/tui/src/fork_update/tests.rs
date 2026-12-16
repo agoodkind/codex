@@ -62,10 +62,15 @@ fn package(malicious: Option<tar::EntryType>) -> Vec<u8> {
         } else {
             0o755
         });
-        header.set_size(3);
+        let contents: &[u8] = if path == "codex-package.json" {
+            br#"{"version":"0.177.3+ag.10","target":"aarch64-apple-darwin","entrypoint":"bin/codex"}"#
+        } else {
+            b"new"
+        };
+        header.set_size(contents.len() as u64);
         header.set_path(path).unwrap();
         header.set_cksum();
-        builder.append(&header, &b"new"[..]).unwrap();
+        builder.append(&header, contents).unwrap();
     }
     if let Some(kind) = malicious {
         let mut header = tar::Header::new_gnu();
@@ -212,6 +217,33 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
             Path::new("v0.177.3+ag.9")
         );
     }
+    Ok(())
+}
+
+#[test]
+fn ag_running_cli_installs_the_published_revision_during_the_next_build() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let bin = root.join("v0.177.3+ag.9/bin");
+    fs::create_dir_all(&bin)?;
+    symlink(std::env::current_exe()?, bin.join("codex"))?;
+    symlink("v0.177.3+ag.9", root.join("current"))?;
+    let payload = package(None);
+    let health = check(
+        root,
+        Mode::Startup,
+        ("0.177.3", 9),
+        now(),
+        |url| metadata_for(url, "integrating", &payload),
+        |url| download_bytes(url, &payload),
+        |_| Ok(()),
+    )?;
+    assert_eq!(fs::read(root.join("current/bin/codex"))?, b"new".to_vec());
+    assert_eq!(health.latest.as_deref(), Some("v0.177.3+ag.10"));
+    assert_eq!(
+        health.banner(now(), "v0.177.3+ag.9", Mode::Startup).notice,
+        ForkNotice::BuildingRevision(None)
+    );
     Ok(())
 }
 
@@ -428,7 +460,22 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     let owner = crate::backend_id::BackendId::new();
     let thread = owner.thread(codex_protocol::ThreadId::new());
     header.update_status = Some(sender.header_update_status(thread));
+    // [ag] A restart notice replaces the build links until the client clears it.
+    let notice = "Codex will restart after this turn.";
+    assert!(set_restart_notice(Some(notice.into())));
+    assert!(!set_restart_notice(Some(notice.into())));
+    let temporary = &header.display_hyperlink_lines(100)[2];
+    assert_eq!(temporary.line.to_string().trim(), notice);
+    assert!(temporary.hyperlinks.is_empty());
     sender.set_daemon_updating(owner, true);
+    assert!(
+        !header
+            .transcript_hyperlink_lines(100)
+            .iter()
+            .any(|line| line.line.to_string().contains(notice))
+    );
+    assert!(set_restart_notice(None));
+    assert!(!set_restart_notice(None));
     assert!(
         !header
             .display_lines(100)
@@ -554,9 +601,6 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     );
     assert!(ready[2].hyperlinks.is_empty());
     let older = health.banner(now(), "v0.178.0+ag.2", Mode::Inspect);
-    assert_eq!(
-        older.notice.message().content,
-        "Checking for the next update…"
-    );
+    assert_eq!(older.notice.message().content, "Checking for updates…");
     Ok(())
 }
