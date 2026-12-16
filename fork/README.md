@@ -120,6 +120,8 @@ When a server has open chats, Codex starts its replacement alongside it. The new
 
 During a managed handoff, the server that owns the parent chat accepts `/side` and `/fork` while the parent is working. If the parent changes servers during the request, Codex buffers the request until the new server takes over. Saved and temporary side chats can receive their initial context and start their own turns before the parent finishes.
 
+When the replacement server resumes a chat, it restores the model, reasoning effort, and collaboration mode that the original server last accepted.
+
 Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments.
 
 For local commands on a managed server, a separate worker owns the terminal. During an update, the replacement reconnects to that worker with the same Codex session ID. A running command keeps its operating system process ID. The new server can read unread output, send input, and stop the command. Only one server can acknowledge output at a time.
@@ -244,6 +246,8 @@ The [model instruction test](../codex-rs/core/tests/suite/base_instructions.rs) 
 The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_user_input.rs) `ag_blocking_questions_wait_in_both_modes` checks that both modes request a blocking answer and resolve the request before completing the turn.
 
 The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests. In `ag_fork_works_during_a_running_parent_handoff`, the server creates an ordinary fork, a saved side chat, or a temporary side chat while the parent waits for a model response. Each case checks that the fork inherits the conversation, uses the side context once, and completes its own turn before the parent receives its reply.
+
+The fork cases also reconnect a client during the transfer, change the parent’s model, reasoning effort, and collaboration mode, and verify the settings after the new server takes over. On Apple silicon, `CODEX_TEST_HANDOFF_SOURCE_CLI` and `CODEX_TEST_HANDOFF_SUCCESSOR_CLI` each accept an absolute path to a release’s `codex` executable. For each variable that the test runner omits, the test uses the workspace build of `codex-app-server`.
 
 The [Core integration tests](../codex-rs/core/tests/suite/abort_tasks.rs) cover turn recovery and unread subagent results.
 

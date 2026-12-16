@@ -444,6 +444,7 @@ async fn load_root(processor: &MessageProcessor, transfer: &Transfer) -> Result<
                         .temporary
                         .as_ref()
                         .map(|chat| Arc::clone(&chat.history)),
+                    settings.reasoning_effort.clone(),
                 ),
                 ThreadResumeParams {
                     thread_id: id.to_string(),

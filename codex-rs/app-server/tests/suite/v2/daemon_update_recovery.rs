@@ -1035,9 +1035,13 @@ pub(super) fn spawn_server(home: &Path, socket_path: &Path) -> Result<Child> {
 fn daemon_command(home: &Path, socket_path: &Path) -> Result<Command> {
     let binary = codex_utils_cargo_bin::cargo_bin("codex-app-server")?;
     let mut command = Command::new(binary);
+    command.args(DEFAULT_APP_SERVER_TEST_ARGS);
+    Ok(configure_daemon(command, home, socket_path))
+}
+
+fn configure_daemon(mut command: Command, home: &Path, socket_path: &Path) -> Command {
     command
         .args(["--listen", &format!("unix://{}", socket_path.display())])
-        .args(DEFAULT_APP_SERVER_TEST_ARGS)
         .env("CODEX_HOME", home)
         // Match TestAppServer's isolation from the host's managed configuration.
         .env(
@@ -1054,7 +1058,7 @@ fn daemon_command(home: &Path, socket_path: &Path) -> Result<Command> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    Ok(command)
+    command
 }
 
 #[cfg(unix)]

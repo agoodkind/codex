@@ -24,6 +24,7 @@ use serde_json::json;
 use std::path::Path;
 use tempfile::TempDir;
 use tokio::process::Child;
+use tokio::process::Command;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
@@ -60,9 +61,15 @@ async fn start_successor(
     private: &Path,
     source: &Child,
 ) -> Result<(Child, Socket, String)> {
-    let successor = daemon_command(root, private)?
-        .env("CODEX_HANDOFF_SUCCESSOR", "1")
-        .spawn()?;
+    launch_successor(daemon_command(root, private)?, private, source).await
+}
+
+async fn launch_successor(
+    mut server: Command,
+    private: &Path,
+    source: &Child,
+) -> Result<(Child, Socket, String)> {
+    let successor = server.env("CODEX_HANDOFF_SUCCESSOR", "1").spawn()?;
     let observer = connect_default_daemon_client(private).await?;
     let version = reply(&mut control(private, "transfer:version").await?).await?;
     let command = format!("handoff:{}:{version}", source.id().context("source PID")?);
@@ -100,6 +107,36 @@ async fn completion(client: &mut Socket) -> Result<Value> {
     .await?
 }
 
+// [ag] Released CLIs expose app-server as a subcommand and omit test-only flags.
+fn handoff_command(variable: &str, root: &Path, socket: &Path) -> Result<Command> {
+    let Some(binary) = std::env::var_os(variable) else {
+        return daemon_command(root, socket);
+    };
+    let path = Path::new(&binary);
+    anyhow::ensure!(
+        path.is_absolute() && path.is_file(),
+        "Set {variable} to an absolute path to a Codex executable: {}",
+        path.display()
+    );
+    let mut command = Command::new(path);
+    command
+        .arg("app-server")
+        .env("HOME", root)
+        .env("CODEX_SQLITE_HOME", root);
+    Ok(super::configure_daemon(command, root, socket))
+}
+
+async fn experimental_client(public: &Path) -> Result<Socket> {
+    super::connect_daemon_client(
+        public,
+        codex_app_server_protocol::InitializeCapabilities {
+            experimental_api: true,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
 // [ag] A side chat must open and accept input before the parent finishes.
 #[test_case::test_case(false, true; "temporary side chat")]
 #[test_case::test_case(true, false; "saved side chat")]
@@ -122,15 +159,10 @@ async fn ag_fork_works_during_a_running_parent_handoff(
     let public = app_server_control_socket_path(&root)?;
     let public = public.as_path();
     let private = public.with_file_name("successor.sock");
-    let mut source = spawn_server(&root, public)?;
-    let mut client = super::connect_daemon_client(
-        public,
-        codex_app_server_protocol::InitializeCapabilities {
-            experimental_api: true,
-            ..Default::default()
-        },
-    )
-    .await?;
+    let mut original = handoff_command("CODEX_TEST_HANDOFF_SOURCE_CLI", &root, public)?;
+    let replacement = handoff_command("CODEX_TEST_HANDOFF_SUCCESSOR_CLI", &root, &private)?;
+    let mut source = original.spawn()?;
+    let mut client = experimental_client(public).await?;
     let parent = start_thread(&mut client, 2, json!({"historyMode":"paginated"}))
         .await?
         .thread
@@ -147,9 +179,43 @@ async fn ag_fork_works_during_a_running_parent_handoff(
     )
     .await?;
     wait_for_requests(&mock, 2).await?;
-    let (mut successor, mut observer, command) = start_successor(&root, &private, &source).await?;
+    let (mut successor, mut observer, command) =
+        launch_successor(replacement, &private, &source).await?;
     let mut updater = control(public, &command).await?;
     assert_eq!(reply(&mut updater).await?, "routing");
+
+    // [ag] A replacement client must be able to change the running parent's settings.
+    let mut resumed = experimental_client(public).await?;
+    let active = request(
+        &mut resumed,
+        2,
+        "thread/resume",
+        json!({"threadId": parent}),
+    )
+    .await?;
+    assert_eq!(active["thread"]["id"], parent);
+    request(
+        &mut resumed,
+        3,
+        "thread/settings/update",
+        json!({
+            "threadId": parent, "model": "gpt-5.2", "effort": "high",
+            "collaborationMode": {"mode": "plan", "settings": {
+                "model": "gpt-5.2", "reasoning_effort": "high", "developer_instructions": null
+            }}
+        }),
+    )
+    .await?;
+    let settings = request(
+        &mut resumed,
+        4,
+        "thread/resume",
+        json!({"threadId": parent}),
+    )
+    .await?;
+    assert_eq!(settings["model"], "gpt-5.2");
+    assert_eq!(settings["reasoningEffort"], "high");
+    assert_eq!(settings["collaborationMode"]["mode"], "plan");
 
     let fork = request(
         &mut client,
@@ -195,6 +261,17 @@ async fn ag_fork_works_during_a_running_parent_handoff(
     assert!(loaded.iter().any(|id| id == &parent));
     assert!(loaded.iter().any(|id| id == child));
     promote(updater, &mut source, &successor, &private).await?;
+    let mut promoted = experimental_client(public).await?;
+    let restored = request(
+        &mut promoted,
+        2,
+        "thread/resume",
+        json!({"threadId": parent}),
+    )
+    .await?;
+    assert_eq!(restored["model"], settings["model"]);
+    assert_eq!(restored["reasoningEffort"], settings["reasoningEffort"]);
+    assert_eq!(restored["collaborationMode"]["mode"], "plan");
     assert_eq!(mock.requests().await.len(), 3);
     successor.kill().await?;
     Ok(())
