@@ -165,6 +165,9 @@ async function launch(mode) {
     await until("question", () => panel().includes(question));
     client.write("\x1b[200~" + answer + "\x1b[201~");
     await until("typed answer", () => panel().includes(answer));
+    const pending = (await observer.turns(terminal.thread)).at(-1);
+    assert.equal(pending.status, "inProgress");
+    terminal.questionTurn = pending.id;
     // Send focus loss exactly once, before either upgrade.
     client.write("\x1b[O");
   } else client.write("\x1b[I");
@@ -175,21 +178,30 @@ async function verifyRestart(terminal, next) {
   const { client, panel, mode } = terminal;
   await terminal.waitExec();
   if (terminal.waitExit) await terminal.waitExit();
-  const preserved = mode === "background" ? answer : terminal.draft;
-  await until(
-    "restored " + mode + " input",
-    () => panel().includes(preserved) && panel().includes(terminal.thread),
-  );
   const child = cliChild(client.pid);
   const launcher = inspect(client.pid);
   assert.equal(child.bin, next.bin);
   assert.equal(launcher.bin, next.bin);
   assert.equal(terminal.countdown, mode === "foreground", mode + " countdown");
   if (mode === "background") {
-    for (const label of [question, "Boston", "Dallas"])
-      assert(panel().includes(label), "Missing " + label);
+    // The picker replaces the status line that displays the thread ID.
+    execFileSync(observe, ["resume", String(child.pid), terminal.thread], opts);
+    await until("restored background input", () => {
+      const view = panel();
+      return [question, "Boston", "Dallas", answer].every((label) =>
+        view.includes(label),
+      );
+    });
+    const pending = (await observer.turns(terminal.thread)).at(-1);
+    assert.equal(pending.id, terminal.questionTurn);
+    assert.equal(pending.status, "inProgress");
     assert.equal(counts.get("probe-question"), 1);
   } else {
+    const preserved = terminal.draft;
+    await until(
+      "restored foreground input",
+      () => panel().includes(preserved) && panel().includes(terminal.thread),
+    );
     client.write("\x15");
     await until("cleared draft", () => !panel().includes(preserved));
   }
@@ -197,6 +209,8 @@ async function verifyRestart(terminal, next) {
     launcher,
     child,
     mode,
+    thread: terminal.thread,
+    questionTurn: terminal.questionTurn,
     countdown: terminal.countdown,
   });
 }
