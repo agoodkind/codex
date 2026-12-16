@@ -17,6 +17,16 @@ impl Drop for ExecutionScope {
 }
 
 impl NetworkProxy {
+    // [ag] A terminal worker cannot replace callbacks or attachment-specific policy.
+    pub fn static_execution_id(&self, environment_id: &str) -> Option<&str> {
+        let scope = self.execution_scope.as_ref()?;
+        (self.local_runtime.is_some()
+            && self.policy_decider.is_none()
+            && scope.environment_id == environment_id
+            && scope.environment_policy.is_none())
+        .then_some(scope.execution_id.as_str())
+    }
+
     /// Waits until every remote decision callback and in-flight request for this
     /// execution has been dropped. Call after the executor has started, when no
     /// further callbacks will be installed for this scope. An unscoped proxy

@@ -12,6 +12,7 @@ use std::os::unix::process::CommandExt;
 mod client;
 pub(crate) mod guard;
 mod ownership;
+pub(crate) mod proxy;
 mod remote;
 pub(super) use remote::start as start_remote;
 #[cfg(test)]
@@ -56,6 +57,7 @@ impl Ticket {
 #[derive(Serialize, Deserialize)]
 enum Backend {
     Local(Launch),
+    Proxy(Box<proxy::Plan>),
     Remote(Box<remote::Launch>),
 }
 
@@ -229,8 +231,27 @@ pub(super) async fn attach(ticket: &Ticket) -> Result<Link> {
 }
 
 async fn serve(mut link: Link) -> Result<()> {
-    let launch = match receive::<Backend>(&mut link.reader).await? {
-        Backend::Local(launch) => launch,
+    let (launch, mut proxy) = match receive::<Backend>(&mut link.reader).await? {
+        Backend::Local(launch) => (launch, None),
+        Backend::Proxy(plan) => {
+            let runtime = match proxy::prepare(&mut link, *plan).await {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    send(
+                        &mut link.writer,
+                        &std::result::Result::<(), _>::Err(error.to_string()),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
+            let launch: Launch = receive(&mut link.reader).await?;
+            ensure!(
+                launch.fds.is_empty(),
+                "Unexpected file descriptors after proxy setup"
+            );
+            (launch, Some(runtime))
+        }
         Backend::Remote(launch) => return remote::serve(link, *launch).await,
     };
     let dir = tempfile::Builder::new()
@@ -288,6 +309,7 @@ async fn serve(mut link: Link) -> Result<()> {
             &mut ticket.sequence,
             &mut pending,
             &mut exit,
+            &mut proxy,
         )
         .await
         {
@@ -296,7 +318,15 @@ async fn serve(mut link: Link) -> Result<()> {
         }
         // The sender retains a shared file lock until promotion or rollback.
         // Reap abandoned workers only when neither server owns a snapshot.
-        let Some(next) = reconnect(&listener, &lease, &mut ticket, &mut pending).await? else {
+        let connection = reconnect(&listener, &lease, &mut ticket, &mut pending);
+        tokio::pin!(connection);
+        let Some(next) = (tokio::select! {
+            result = &mut connection => result?,
+            () = proxy::denial(&mut proxy) => {
+                child.session.terminate();
+                connection.await?
+            }
+        }) else {
             return Ok(());
         };
         link = next;
@@ -333,9 +363,14 @@ async fn exchange(
     sequence: &mut u64,
     pending: &mut Option<Vec<u8>>,
     exit: &mut Option<i32>,
+    proxy: &mut Option<proxy::Runtime>,
 ) -> Result<()> {
     let mut sent = false;
     loop {
+        if let Some(reason) = proxy.as_ref().and_then(|runtime| runtime.denied.as_ref()) {
+            send(&mut link.writer, &Event::Failed(reason.clone())).await?;
+            return Ok(());
+        }
         if !sent && let Some(data) = pending.as_ref() {
             send(
                 &mut link.writer,
@@ -366,6 +401,8 @@ async fn exchange(
             return Ok(());
         }
         tokio::select! {
+            biased;
+            () = proxy::denial(proxy) => child.session.terminate(),
             result=receive::<Request>(&mut link.reader)=>{
                 let ok=match result? {
                     Request::Consumed(id)=>{

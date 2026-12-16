@@ -1715,7 +1715,20 @@ impl UnifiedExecProcessManager {
         let result = orchestrator
             .run(&mut runtime, &req, &tool_ctx)
             .await
-            .map(|result| (result.output, result.deferred_network_approval))
+            .and_then(|result| {
+                if result.output.permissions.worker_proxy {
+                    // The terminal worker now enforces denials. Retire the shell setup registration.
+                    if let Err(error) =
+                        finish_deferred_network_approval(result.deferred_network_approval)
+                    {
+                        result.output.process.abandon_start();
+                        return Err(error);
+                    }
+                    Ok((result.output, None))
+                } else {
+                    Ok((result.output, result.deferred_network_approval))
+                }
+            })
             .map_err(|err| match err {
                 ToolError::Codex(err) => match err.details() {
                     CodexErrorDetails::TurnAborted

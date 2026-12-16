@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 fn terminal_permissions(profile: &PermissionProfile) -> TerminalPermissions {
     TerminalPermissions {
+        worker_proxy: false,
         policy: TerminalPolicy {
             has_denied_reads: profile
                 .file_system_sandbox_policy()
