@@ -187,6 +187,7 @@ impl Router {
             == "commandReviews/v1";
         self.live_permissions =
             bridge::command(&self.path, "transfer:permissions".into()).await? == "permissions/v1";
+        self.live_voice = bridge::command(&self.path, "transfer:voice".into()).await? == "voice/v1";
         self.live_questions =
             bridge::command(&self.path, "transfer:questions".into()).await? == "question/v1";
         self.live_responses =
@@ -585,6 +586,7 @@ impl Router {
             "transfer:version" => super::version(),
             "transfer:identity" => std::process::id().to_string(),
             "transfer:terminals" => "terminal/v1".into(),
+            "transfer:voice" => "voice/v1".into(),
             "transfer:questions" => "question/v1".into(),
             "transfer:permissions" => "permissions/v1".into(),
             "transfer:commandReviews" => "commandReviews/v1".into(),

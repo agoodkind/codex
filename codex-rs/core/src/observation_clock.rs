@@ -2,7 +2,7 @@
 
 use codex_history::RolloutItem;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ObservationClock {
     last_assigned_ms: Option<i64>,
 }

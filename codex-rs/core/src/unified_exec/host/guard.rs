@@ -13,13 +13,13 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(in crate::unified_exec) struct Guard {
+pub(crate) struct Guard {
     path: PathBuf,
     key: Uuid,
 }
 
 impl Guard {
-    pub(in crate::unified_exec) async fn register(&self, permit: NetworkPermit) -> Result<()> {
+    pub(crate) async fn register(&self, permit: NetworkPermit) -> Result<()> {
         permit.check()?;
         let mut link = Link::new(UnixStream::connect(&self.path).await?);
         send(&mut link.writer, &self.key).await?;
@@ -42,7 +42,7 @@ impl Guard {
     }
 }
 
-pub(super) async fn authorize(link: &mut Link, permit: NetworkPermit) -> Result<()> {
+pub(crate) async fn authorize(link: &mut Link, permit: NetworkPermit) -> Result<()> {
     let guard = receive::<Guard>(&mut link.reader).await?;
     guard.register(permit).await
 }

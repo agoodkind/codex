@@ -145,6 +145,8 @@ impl Transfer {
             history_ids,
             question_id: None,
             question: None,
+            voice_id: None,
+            voice: None,
             temporary,
             commands,
             snapshot,
@@ -167,6 +169,9 @@ impl Transfer {
         for member in self.members() {
             if let (Some(id), Some(response)) = (member.response_id, &member.response) {
                 codex_app_server_transport::send_turn_snapshot(path, id, response).await?;
+            }
+            if let (Some(id), Some(voice)) = (member.voice_id, &member.voice) {
+                codex_app_server_transport::send_turn_snapshot(path, id, voice).await?;
             }
             if let Some(chat) = &member.temporary {
                 let payload = serde_json::to_vec(chat)?;
@@ -198,6 +203,9 @@ impl Transfer {
     pub(in crate::handoff) fn receive_snapshots(&mut self) -> Result<()> {
         if let Some(id) = self.response_id {
             self.response = Some(codex_app_server_transport::take_turn_snapshot(id)?.to_vec());
+        }
+        if let Some(id) = self.voice_id {
+            self.voice = Some(codex_app_server_transport::take_turn_snapshot(id)?);
         }
         if !self.history_ids.is_empty() {
             let mut payload = Vec::new();
@@ -277,6 +285,19 @@ pub(super) async fn release(
             registered.insert(member, thread);
         }
     }
+    #[cfg(unix)]
+    let voice = if router.live_voice
+        && registered.len() == 1
+        && !root.has_active_turn().await
+        && !root.config_snapshot().await.ephemeral
+    {
+        match root.reserve_voice_for_update().await {
+            Ok(voice) => voice,
+            Err(_) => return Ok(Release::Deferred(Blocker::ActiveTree)),
+        }
+    } else {
+        None
+    };
     let mut captured = Vec::new();
     let mut reserved = Vec::new();
     let mut blocker = Blocker::ActiveTree;
@@ -346,6 +367,14 @@ pub(super) async fn release(
                         .any(codex_core::CompletedCommand::is_live)
                 {
                     return false;
+                }
+                #[cfg(unix)]
+                if let Some((bytes, _)) = &voice {
+                    if member != id || info.turn_id.is_some() {
+                        return false;
+                    }
+                    info.voice_id = Some(uuid::Uuid::now_v7());
+                    info.voice = Some(bytes.clone());
                 }
                 if let Some(question) = question {
                     if info.turn_id.as_ref() != Some(&question.turn_id) {
@@ -450,6 +479,14 @@ pub(in crate::handoff) async fn load(
     let manager = &processor.thread_processor.thread_manager;
     let root = manager.get_thread(transfer.id).await?;
     let result = async {
+        #[cfg(unix)]
+        if let Some(voice) = &transfer.voice {
+            ensure!(
+                transfer.turn_id.is_none() && transfer.children.is_empty(),
+                "Voice requires an idle root"
+            );
+            root.register_voice_for_update(voice).await?;
+        }
         let mut loaded = Vec::new();
         for child in &transfer.children {
             let agent = if let Some(chat) = &child.temporary {
@@ -548,6 +585,18 @@ pub(in crate::handoff) async fn resume(
                 barrier.abort().await;
                 return Err(error);
             }
+        }
+    }
+    #[cfg(unix)]
+    if let Some(voice) = &transfer.voice {
+        let thread = processor
+            .thread_processor
+            .thread_manager
+            .get_thread(transfer.id)
+            .await?;
+        if let Err(error) = thread.resume_voice_for_update(voice).await {
+            barrier.abort().await;
+            return Err(error);
         }
     }
     for thread in terminals {

@@ -32,6 +32,7 @@ pub(crate) enum HandoffSettlement {
 
 // One transport utterance can span several frames when a promotion or typed input
 // seals speech midway through it. V3 drains complete utterances in capture order.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct V3Utterance {
     role: RealtimeTranscriptRole,
     pub(super) frames: Vec<String>,
