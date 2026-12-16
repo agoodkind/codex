@@ -13,7 +13,7 @@ use std::ops::DerefMut;
 #[cfg(target_os = "macos")]
 async fn voice_timeline(
     server: &mut AppServerSession,
-    saved: &crate::chatwidget::VoiceAttachment,
+    thread: ThreadId,
     cursor: Option<String>,
 ) -> Result<codex_app_server_protocol::ThreadTimelineListResponse> {
     use codex_app_server_protocol::ClientRequest;
@@ -24,7 +24,7 @@ async fn voice_timeline(
         .request_typed(ClientRequest::ThreadTimelineList {
             request_id,
             params: ThreadTimelineListParams {
-                thread_id: saved.thread.to_string(),
+                thread_id: thread.to_string(),
                 cursor,
                 limit: Some(32),
             },
@@ -108,6 +108,86 @@ fn ag_live_voice_rejects_the_previous_call_after_replacement() {
 
 #[cfg(target_os = "macos")]
 impl App {
+    pub(super) fn active_managed_voice(&mut self, key: ThreadKey) -> Option<String> {
+        if !matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
+            || self.voice_owner_thread_id() != Some(key.thread_id)
+            || self.thread_view_key(key.thread_id) != key
+        {
+            return None;
+        }
+        let owner = self.voice_widget_for_thread(key.thread_id)?;
+        if owner.is_read_only_view() {
+            return None;
+        }
+        owner.managed_voice_id().map(str::to_owned)
+    }
+
+    pub(super) fn retain_voice_during_handoff(
+        &mut self,
+        backend: crate::backend_id::BackendId,
+    ) -> bool {
+        let previous = self.reconnect.voice.take();
+        let Some(id) = self.voice_owner_thread_id() else {
+            return false;
+        };
+        let key = backend.thread(id);
+        let Some(call) = self.active_managed_voice(key) else {
+            return false;
+        };
+        let current = (key, call);
+        if previous.as_ref() != Some(&current)
+            && !super::thread_open::handoff_in_progress(&self.app_event_tx, key)
+        {
+            return false;
+        }
+        self.reconnect.voice = Some(current);
+        true
+    }
+
+    pub(super) fn stop_disconnected_voice(&mut self) {
+        if let Some((key, _)) = self.reconnect.voice.take()
+            && let Some(owner) = self.voice_widget_for_thread(key.thread_id)
+        {
+            owner.record_realtime_disconnect_failure();
+            owner.reset_realtime_conversation();
+            self.retire_background_voice();
+        }
+    }
+
+    pub(super) async fn verify_reconnected_voice(&mut self, server: &mut AppServerSession) {
+        let Some((key, call)) = self.reconnect.voice.clone() else {
+            return;
+        };
+        let matches = async {
+            if server.backend_id() != key.backend_id
+                || self.active_managed_voice(key).as_ref() != Some(&call)
+            {
+                return Ok(false);
+            }
+            if self.current_displayed_thread_id() != Some(key.thread_id)
+                && !self
+                    .attach_live_thread_for_selection(server, key.thread_id)
+                    .await?
+            {
+                return Ok(false);
+            }
+            if self.thread_unavailable(key.thread_id) {
+                return Ok(false);
+            }
+            let page = voice_timeline(server, key.thread_id, None).await?;
+            Ok::<_, color_eyre::Report>(matches_call(&page, &call))
+        }
+        .await;
+        if matches!(matches, Ok(true)) {
+            self.reconnect.voice = None;
+        } else {
+            self.stop_disconnected_voice();
+            self.chat_widget.add_warning_message(
+                "Voice stopped because the server could not confirm the original call.".into(),
+            );
+        }
+    }
+
     pub(super) async fn detach_restart_voice(
         &mut self,
         server: &mut AppServerSession,
@@ -116,7 +196,7 @@ impl App {
         let Some(saved) = restart.attachment.as_ref() else {
             return Ok(());
         };
-        let page = voice_timeline(server, saved, None).await?;
+        let page = voice_timeline(server, saved.thread, None).await?;
         color_eyre::eyre::ensure!(
             matches_call(&page, &saved.call_id),
             "The daemon cannot confirm the active voice call"
@@ -158,7 +238,7 @@ impl App {
                 && !self.chat_widget.is_read_only_view(),
             "Cannot subscribe to the original voice conversation"
         );
-        let mut page = voice_timeline(server, &saved, None).await?;
+        let mut page = voice_timeline(server, saved.thread, None).await?;
         color_eyre::eyre::ensure!(
             matches_call(&page, &saved.call_id),
             "The daemon cannot confirm the original voice call"
@@ -184,7 +264,7 @@ impl App {
             let Some(cursor) = page.next_cursor else {
                 break;
             };
-            page = voice_timeline(server, &saved, Some(cursor)).await?;
+            page = voice_timeline(server, saved.thread, Some(cursor)).await?;
         }
         self.chat_widget
             .attach_voice(saved)

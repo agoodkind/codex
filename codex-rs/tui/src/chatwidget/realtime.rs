@@ -223,6 +223,33 @@ pub(crate) struct VoiceAttachment {
 
 #[cfg(target_os = "macos")]
 impl ChatWidget {
+    pub(crate) fn managed_voice_id(&self) -> Option<&str> {
+        let voice = &self.realtime_conversation;
+        if voice.phase == RealtimeConversationPhase::Active
+            && voice.thread_id == self.thread_id()
+            && voice
+                .handle
+                .as_ref()
+                .is_some_and(|handle| handle.can_transfer_media())
+        {
+            return voice.call_id.as_deref();
+        }
+        None
+    }
+
+    #[cfg(test)]
+    pub(crate) fn install_managed_voice_for_test(
+        &mut self,
+        thread: ThreadId,
+        call: &str,
+        handle: codex_realtime_webrtc::RealtimeWebrtcSessionHandle,
+    ) {
+        super::activate_voice_for_thread(self, thread);
+        self.realtime_conversation.call_id = Some(call.into());
+        self.realtime_conversation.handle = Some(handle);
+        self.realtime_conversation.webrtc_connected = true;
+    }
+
     pub(crate) fn voice_attachment(&self) -> anyhow::Result<VoiceAttachment> {
         let voice = &self.realtime_conversation;
         anyhow::ensure!(self.can_restart_after_voice(), "Voice controls are busy");

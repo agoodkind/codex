@@ -93,14 +93,24 @@ impl ChatWidget {
     }
 
     pub(crate) fn pause_for_disconnect(&mut self) {
-        self.pause_for_disconnect_inner(/*preserve_startup_input*/ false);
+        self.pause_for_disconnect_inner(
+            /*preserve_startup_input*/ false, /*preserve_voice*/ false,
+        );
     }
 
     pub(crate) fn pause_for_rejected_startup(&mut self) {
-        self.pause_for_disconnect_inner(/*preserve_startup_input*/ true);
+        self.pause_for_disconnect_inner(
+            /*preserve_startup_input*/ true, /*preserve_voice*/ false,
+        );
     }
 
-    fn pause_for_disconnect_inner(&mut self, preserve_startup_input: bool) {
+    pub(crate) fn pause_for_voice_handoff(&mut self) {
+        self.pause_for_disconnect_inner(
+            /*preserve_startup_input*/ false, /*preserve_voice*/ true,
+        );
+    }
+
+    fn pause_for_disconnect_inner(&mut self, preserve_startup_input: bool, preserve_voice: bool) {
         // Local pickers can survive disconnect, but queued server prompts cannot.
         self.bottom_pane.clear_delayed_prompts();
         self.permission_discovery = None;
@@ -109,10 +119,11 @@ impl ChatWidget {
             self.cancel_startup_submission();
         }
         self.cancel_image_submission();
-        // The app-server transport can fail while the separate WebRTC helper
-        // still sends microphone audio. Retire local media before showing offline UI.
-        self.record_realtime_disconnect_failure();
-        let _ = self.reset_realtime_conversation();
+        // An unexpected disconnect must stop the independent microphone immediately.
+        if !preserve_voice {
+            self.record_realtime_disconnect_failure();
+            let _ = self.reset_realtime_conversation();
+        }
         if let Some(questions) = &mut self.bottom_pane.questions {
             questions.delivery_enabled = false;
         }
