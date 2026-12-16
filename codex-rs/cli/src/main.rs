@@ -1052,11 +1052,11 @@ fn main() -> anyhow::Result<()> {
     if codex_core::command_worker()? {
         return Ok(());
     }
-    // [ag] Claim the private restart channel before launching helpers or threads.
-    #[cfg(target_os = "macos")]
-    codex_tui::cli_restart::initialize()?;
     codex_build_info::initialize!();
     codex_tui::initialize_cli_version!();
+    // [ag] A launcher needs the new executable's version before supervising the next update.
+    #[cfg(target_os = "macos")]
+    codex_tui::cli_restart::initialize()?;
     // arg0_dispatch strips the credential before any helpers or threads start.
     let resume_token = std::env::var(codex_arg0::TERMINAL_RESUME_TOKEN_ENV).ok();
     let remote_control_disabled = codex_app_server::take_remote_control_disabled_env();

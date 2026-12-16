@@ -38,18 +38,45 @@ const OTHER_OPTION_LABEL: &str = "Other";
 pub(super) const TIP_SEPARATOR: &str = "   ";
 pub(super) const DESIRED_SPACERS_BETWEEN_SECTIONS: u16 = 2;
 
-#[derive(Debug, Clone, PartialEq)]
+// [ag] A monotonic timestamp cannot survive exec. Preserve the remaining duration.
+mod remaining {
+    use super::Duration;
+    use super::Instant;
+    use serde::Deserialize;
+    use serde::Deserializer;
+    use serde::Serialize;
+    use serde::Serializer;
+
+    pub(super) fn serialize<S: Serializer>(
+        deadline: &Option<Instant>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        deadline
+            .map(|at| at.saturating_duration_since(Instant::now()))
+            .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Instant>, D::Error> {
+        let duration = Option::<Duration>::deserialize(deserializer)?;
+        Ok(duration.and_then(|remaining| Instant::now().checked_add(remaining)))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct PendingQuestion {
     message_id: String,
     question_id: String,
     question: AsyncUserInputQuestion,
     options_state: ScrollState,
     draft: ComposerDraft,
+    #[serde(with = "remaining")]
     expires_at: Option<Instant>,
 }
 
 /// Locally retained async questions; replayed message IDs cannot resurrect handled answers.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct QuestionState {
     pending: Vec<PendingQuestion>,
     current_idx: usize,

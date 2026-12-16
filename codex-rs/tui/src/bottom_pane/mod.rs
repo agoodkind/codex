@@ -129,6 +129,13 @@ pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
 pub(crate) use request_user_input::RequestUserInputOverlay;
 pub(crate) use request_user_input::UserInputRequest;
+
+// [ag] Only the local terminal knows what the user has typed into an open form.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) enum RestartForm {
+    Questions(request_user_input::SavedForm),
+    Mcp(mcp_server_elicitation::SavedForm),
+}
 pub(crate) use status_line_style::StatusLineAccent;
 pub(crate) use status_line_style::status_line_from_segments;
 pub(crate) use voice_strip::VoiceStripPhase;
@@ -323,6 +330,7 @@ pub(crate) struct BottomPane {
 
     /// Stack of views displayed instead of the composer (e.g. popups/modals).
     view_stack: Vec<Box<dyn BottomPaneView>>,
+    restart_forms: Vec<RestartForm>,
     pub(crate) key_chord_reset_requested: bool,
     pub(crate) key_chord_pending: bool,
     warnings_view: Option<warnings_view::WarningsView>,
@@ -430,6 +438,7 @@ impl BottomPane {
         Self {
             composer,
             view_stack: Vec::new(),
+            restart_forms: Vec::new(),
             key_chord_reset_requested: false,
             key_chord_pending: false,
             warnings_view: None,
@@ -840,7 +849,9 @@ impl BottomPane {
             .find_map(|view| view.current_patch_approval())
     }
 
-    fn push_view(&mut self, view: Box<dyn BottomPaneView>) {
+    fn push_view(&mut self, mut view: Box<dyn BottomPaneView>) {
+        self.restart_forms
+            .retain(|form| !view.restore_restart_form(form));
         if self.key_chord_pending {
             self.cancel_vim_count();
         }
@@ -2104,11 +2115,32 @@ impl BottomPane {
         !self.view_stack.is_empty()
     }
 
-    // [ag] Approval choices can reopen, but a form may contain unsent answers.
+    pub(crate) fn restart_forms(&self) -> Vec<RestartForm> {
+        self.restart_forms
+            .iter()
+            .cloned()
+            .chain(
+                self.view_stack
+                    .iter()
+                    .filter_map(|view| view.restart_form()),
+            )
+            .collect()
+    }
+
+    pub(crate) fn restore_restart_forms(&mut self, mut forms: Vec<RestartForm>) {
+        for view in &mut self.view_stack {
+            forms.retain(|form| !view.restore_restart_form(form));
+        }
+        self.restart_forms = forms;
+    }
+
+    // [ag] Local edits stay in memory until a matching request reopens.
     pub(crate) fn can_restart_with_draft(&self) -> bool {
         self.warnings_view.is_none()
             && self.delayed_user_input.is_none()
-            && self.questions.is_none()
+            && self.questions.as_ref().is_none_or(|questions| {
+                questions.submission.is_none() && !questions.composer.is_in_paste_burst()
+            })
             && !self.key_chord_pending
             && !self.composer.query_active()
             && self
@@ -3145,7 +3177,8 @@ mod tests {
             }],
         });
         pane.handle_paste("partial answer".into());
-        assert!(!pane.can_restart_with_draft());
+        assert!(pane.can_restart_with_draft());
+        assert_eq!(pane.restart_forms().len(), 1);
     }
 
     #[test]

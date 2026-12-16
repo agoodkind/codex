@@ -208,7 +208,7 @@ impl ThreadComposerState {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ThreadInputState {
     pub(crate) provider_error: Option<codex_app_server_protocol::ModelProviderError>,
-    #[serde(skip)]
+    #[serde(default)]
     pub(crate) questions: Option<crate::bottom_pane::QuestionState>,
     pub(crate) pending_thread_settings:
         Option<codex_app_server_protocol::ThreadSettingsUpdatedNotification>,

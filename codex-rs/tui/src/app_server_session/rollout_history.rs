@@ -444,6 +444,16 @@ impl AppServerSession {
                     && metadata
                         .as_ref()
                         .is_some_and(|thread| thread.history_mode == ThreadHistoryMode::Legacy)));
+        // [ag] The local daemon validates the temporary chat reservation before reattachment.
+        #[cfg(target_os = "macos")]
+        if metadata.as_ref().is_some_and(|thread| thread.ephemeral)
+            && let Some(ticket) = crate::cli_restart::restart_ticket(thread_id)
+        {
+            params.config.get_or_insert_default().insert(
+                "__codex_temporary_restart".into(),
+                serde_json::Value::String(ticket.to_string()),
+            );
+        }
         // [ag] A temporary thread can only report the current turn during attachment.
         params.exclude_turns =
             paginated && !known_legacy && !metadata.as_ref().is_some_and(|thread| thread.ephemeral);

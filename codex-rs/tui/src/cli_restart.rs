@@ -9,8 +9,38 @@ use std::path::PathBuf;
 
 const MAX_TRANSFER: usize = 64 * 1024 * 1024;
 
+// [ag] Temporary chats have no disk history. Keep their visible turns in the private socket payload.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Temporary {
+    pub(crate) ticket: uuid::Uuid,
+    pub(crate) turns: Vec<codex_app_server_protocol::Turn>,
+    pub(crate) events: Vec<Box<codex_app_server_protocol::ServerNotification>>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Side {
+    pub(crate) id: ThreadId,
+    pub(crate) parent: ThreadId,
+    pub(crate) visible: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct VoiceReplay {
+    pub(crate) captions:
+        HashMap<ThreadId, std::collections::VecDeque<crate::chatwidget::RealtimeTranscriptRecord>>,
+    pub(crate) speech:
+        HashMap<ThreadId, Vec<(String, codex_app_server_protocol::ThreadItemPayload)>>,
+    pub(crate) order: std::collections::VecDeque<ThreadId>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Session {
+    #[serde(default)]
+    pub(crate) voice: VoiceReplay,
+    #[serde(default)]
+    pub(crate) temporary: HashMap<ThreadId, Temporary>,
+    #[serde(default)]
+    pub(crate) sides: Vec<Side>,
     pub(crate) thread: ThreadId,
     pub(crate) input: RestartInput,
     #[serde(default)]
@@ -19,6 +49,15 @@ pub(crate) struct Session {
     pub(crate) home: PathBuf,
     pub(crate) cwd: PathBuf,
     pub(crate) inline: bool,
+}
+
+impl Session {
+    pub(crate) fn root(&self) -> ThreadId {
+        self.sides
+            .iter()
+            .find(|side| side.id == self.thread)
+            .map_or(self.thread, |side| side.parent)
+    }
 }
 
 // The launcher retains opaque bytes until the new client acknowledges its first frame.
@@ -46,7 +85,8 @@ impl Restart {
         let input = serde_json::to_string(&session)?;
         let restart = Self {
             candidate,
-            thread: session.thread,
+            // Reopen a side chat through its parent, preserving their navigation relationship.
+            thread: session.root(),
             home: session.home,
             cwd: session.cwd,
             inline: session.inline,
@@ -78,11 +118,15 @@ pub(crate) use launcher::original_executable;
 #[cfg(target_os = "macos")]
 pub use launcher::request;
 #[cfg(target_os = "macos")]
+pub(crate) use launcher::restart_ticket;
+#[cfg(target_os = "macos")]
 pub(crate) use launcher::resuming;
 #[cfg(target_os = "macos")]
 pub(crate) use launcher::take_resume_token;
 #[cfg(target_os = "macos")]
 pub(crate) use launcher::take_session;
+#[cfg(target_os = "macos")]
+pub(crate) use launcher::take_voice;
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn resuming() -> bool {

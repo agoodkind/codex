@@ -273,7 +273,11 @@ async fn run_control_socket_acceptor(
 
 // [ag] Only the local daemon can save a session before its first prompt.
 #[cfg(unix)]
-pub async fn prepare_client_restart(home: &Path, id: codex_protocol::ThreadId) -> IoResult<bool> {
+pub async fn prepare_client_restart(
+    home: &Path,
+    id: codex_protocol::ThreadId,
+    temporary: Option<uuid::Uuid>,
+) -> IoResult<bool> {
     tokio::time::timeout(Duration::from_secs(2), async {
         let alias = super::app_server_control_socket_path(home)?;
         let socket = verified_local_daemon_socket(alias.as_path())?
@@ -283,7 +287,11 @@ pub async fn prepare_client_restart(home: &Path, id: codex_protocol::ThreadId) -
         let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/daemon/shutdown", stream)
             .await
             .map_err(std::io::Error::other)?;
-        ws.send(Message::Text(format!("save-chat:{id}").into()))
+        let request = match temporary {
+            None => format!("save-chat:{id}"),
+            Some(ticket) => format!("save-chat:{id}:{ticket}"),
+        };
+        ws.send(Message::Text(request.into()))
             .await
             .map_err(std::io::Error::other)?;
         Ok(matches!(ws.next().await,Some(Ok(Message::Text(value))) if value=="saved"))
@@ -309,12 +317,25 @@ async fn run_daemon_shutdown<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + U
     };
     if matches!(access, DaemonShutdownAccess::IdleOnly) {
         if let Some(value) = request.strip_prefix("save-chat:") {
+            let (value, temporary) = match value.split_once(':') {
+                None => (value, None),
+                Some((id, token)) => {
+                    let Ok(ticket) = uuid::Uuid::parse_str(token) else {
+                        return;
+                    };
+                    (id, Some(ticket))
+                }
+            };
             let Ok(id) = codex_protocol::ThreadId::from_string(value) else {
                 return;
             };
             let (ready, reply) = tokio::sync::oneshot::channel();
             if transport_event_tx
-                .send(TransportEvent::PrepareClientRestart { id, ready })
+                .send(TransportEvent::PrepareClientRestart {
+                    id,
+                    temporary,
+                    ready,
+                })
                 .await
                 .is_ok()
             {

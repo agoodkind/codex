@@ -186,6 +186,7 @@ pub enum TransportEvent {
     // [ag] Only the managed local socket accepts these requests.
     PrepareClientRestart {
         id: codex_protocol::ThreadId,
+        temporary: Option<uuid::Uuid>,
         ready: tokio::sync::oneshot::Sender<bool>,
     },
     PrepareUpdate {

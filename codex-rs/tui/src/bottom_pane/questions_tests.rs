@@ -3,6 +3,30 @@ use super::*;
 use pretty_assertions::assert_eq;
 use tokio::sync::mpsc::unbounded_channel;
 
+// [ag] Restore async answers across CLI replacement without triggering submission.
+#[test]
+fn ag_cli_restart_keeps_the_open_async_answer() {
+    let (tx, _rx) = unbounded_channel();
+    let tx = AppEventSender::new(tx);
+    let mut pane = super::tests::test_pane(tx.clone());
+    let questions = [codex_protocol::items::AsyncUserInputQuestion {
+        title: "Which way?".into(),
+        options: None,
+    }];
+    pane.push_async_questions("question", &questions);
+    pane.question_editor().set_expanded(true);
+    pane.handle_paste("north".into());
+    let encoded = serde_json::to_vec(&pane.question_editor().capture()).unwrap();
+    let mut resumed = super::tests::test_pane(tx);
+    resumed.push_async_questions("question", &questions);
+    resumed.restore_questions(Some(serde_json::from_slice(&encoded).unwrap()));
+    let editor = resumed.question_editor();
+    assert!(editor.expanded);
+    assert_eq!(editor.composer.current_text(), "north");
+    assert!(editor.submission.is_none());
+    assert_eq!(editor.unanswered_count(), 1);
+}
+
 #[test]
 fn questions_flush_buffered_typing_and_record_activity() {
     let (tx, _rx) = unbounded_channel();

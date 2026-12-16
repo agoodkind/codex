@@ -45,7 +45,8 @@ pub(crate) fn scroll_offset(top: usize, limit: usize, height: usize, action: Lis
 /// knowing about their data model. Passing a stale length after filtering would
 /// leave selection pointing at the wrong row, so callers should clamp or move
 /// through this type immediately after changing their visible row set.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+// [ag] Restore the selected option and scroll offset after a client restart.
+#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ScrollState {
     pub selected_idx: Option<usize>,
     pub scroll_top: usize,

@@ -77,16 +77,22 @@ async fn ag_cli_restart_requires_confirmation_for_the_selected_chat() -> IoResul
     .await?;
     for saved in [false, true] {
         let expected = codex_protocol::ThreadId::new();
+        let ticket = saved.then(uuid::Uuid::now_v7);
         let respond = async {
-            let Some(TransportEvent::PrepareClientRestart { id, ready }) = events.recv().await
+            let Some(TransportEvent::PrepareClientRestart {
+                id,
+                temporary,
+                ready,
+            }) = events.recv().await
             else {
                 panic!("expected a chat persistence request")
             };
             assert_eq!(id, expected);
+            assert_eq!(temporary, ticket);
             ready.send(saved).unwrap();
         };
         let (reply, ()) = tokio::join!(
-            super::prepare_client_restart(home.path(), expected),
+            super::prepare_client_restart(home.path(), expected, ticket),
             respond
         );
         assert_eq!(reply?, saved);

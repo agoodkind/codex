@@ -87,6 +87,9 @@ pub(super) struct Updates {
     countdown: Option<Countdown>,
     #[cfg(unix)]
     last_save: Option<(codex_protocol::ThreadId, Instant)>,
+    temporary: HashMap<codex_protocol::ThreadId, (uuid::Uuid, Instant)>,
+    #[cfg(unix)]
+    reservation: Option<tokio::sync::oneshot::Receiver<(codex_protocol::ThreadId, uuid::Uuid)>>,
     wake: Option<Instant>,
 }
 
@@ -135,6 +138,9 @@ impl Updates {
             countdown: None,
             #[cfg(unix)]
             last_save: None,
+            temporary: HashMap::new(),
+            #[cfg(unix)]
+            reservation: None,
             wake: None,
         }
     }
@@ -181,7 +187,7 @@ impl Updates {
             || app
                 .background_voice
                 .as_ref()
-                .is_some_and(|voice| voice.has_realtime_handoff())
+                .is_some_and(|voice| !voice.can_restart_after_voice())
             || app.daemon_restart.is_some()
             || app.chat_widget.is_read_only_view()
             || app.chat_widget.dot_room.is_some()
@@ -194,11 +200,30 @@ impl Updates {
             notice(app, None);
             return None;
         }
+        #[cfg(unix)]
+        if let Some(reservation) = &mut self.reservation {
+            match reservation.try_recv() {
+                Ok((id, ticket)) => {
+                    self.temporary
+                        .insert(id, (ticket, now + Duration::from_secs(45)));
+                    self.reservation = None;
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return None,
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    self.reservation = None;
+                }
+            }
+        }
+        self.temporary.retain(|_, (_, until)| now < *until);
         // A new thread can have an ID before the daemon writes its history.
         // Keep the editor usable if an older server cannot save it yet.
         #[cfg(unix)]
+        let waiting = temporary_threads(app)
+            .find(|id| !self.temporary.contains_key(id))
+            .or_else(|| needs_persistence(app));
+        #[cfg(unix)]
         if !countdown.postponed
-            && let Some(id) = needs_persistence(app)
+            && let Some(id) = waiting
         {
             if self
                 .last_save
@@ -206,9 +231,20 @@ impl Updates {
             {
                 self.last_save = Some((id, now));
                 let home = app.config.codex_home.to_path_buf();
+                let temporary = temporary_threads(app)
+                    .any(|thread| thread == id)
+                    .then(uuid::Uuid::new_v4);
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                self.reservation = Some(receiver);
                 tokio::spawn(async move {
-                    match codex_app_server_transport::prepare_client_restart(&home, id).await {
-                        Ok(true) => {}
+                    match codex_app_server_transport::prepare_client_restart(&home, id, temporary)
+                        .await
+                    {
+                        Ok(true) => {
+                            if let Some(ticket) = temporary {
+                                let _ = sender.send((id, ticket));
+                            }
+                        }
                         Ok(false) => {
                             tracing::info!(%id,"Waiting for the server to save this chat before restarting")
                         }
@@ -219,10 +255,7 @@ impl Updates {
                 });
             }
             countdown.deadline = now + QUIET;
-            notice(
-                app,
-                Some("Update ready · Waiting for this chat to be saved".into()),
-            );
+            notice(app, Some("Update ready · Preparing open chats".into()));
             return None;
         }
         let remaining = countdown.remaining(now);
@@ -251,7 +284,13 @@ impl Updates {
                 self.wake = Some(now + crate::tui::TARGET_FRAME_INTERVAL);
                 return None;
             }
-            match snapshot(app, countdown.path.clone(), inline, reporter) {
+            match snapshot(
+                app,
+                countdown.path.clone(),
+                inline,
+                reporter,
+                &self.temporary,
+            ) {
                 Ok(Some(restart)) => return Some(restart),
                 Ok(None) => {
                     countdown.deadline = now + QUIET;
@@ -283,15 +322,29 @@ fn notice(app: &mut App, text: Option<String>) {
     let _ = (app, text);
 }
 
+fn temporary_threads(app: &App) -> impl Iterator<Item = codex_protocol::ThreadId> + '_ {
+    app.threads
+        .side_threads
+        .iter()
+        .filter_map(|(&id, side)| {
+            (side.storage == crate::app_server_session::SideChatStorage::Temporary).then_some(id)
+        })
+        .chain(
+            app.current_displayed_thread_id()
+                .filter(|_| app.chat_widget.config_ref().ephemeral),
+        )
+}
+
 // [ag] Dropping the last subscriber can discard a blank chat even after switching away.
 #[cfg(unix)]
 fn needs_persistence(app: &App) -> Option<codex_protocol::ThreadId> {
     let active = app.current_displayed_thread_id()?;
-    if !app
-        .chat_widget
-        .rollout_path()
-        .as_deref()
-        .is_some_and(super::rollout_path_is_resumable)
+    if !temporary_threads(app).any(|id| id == active)
+        && !app
+            .chat_widget
+            .rollout_path()
+            .as_deref()
+            .is_some_and(super::rollout_path_is_resumable)
     {
         return Some(active);
     }
@@ -339,12 +392,84 @@ fn snapshot(
     path: PathBuf,
     inline: bool,
     reporter: Option<&super::terminal_resume::Reporter>,
+    tickets: &HashMap<codex_protocol::ThreadId, (uuid::Uuid, Instant)>,
 ) -> anyhow::Result<Option<Restart>> {
     let Some(thread) = app.current_displayed_thread_id() else {
         return Ok(None);
     };
+    let mut temporary = HashMap::new();
+    for id in temporary_threads(app) {
+        let Some((ticket, _)) = tickets.get(&id) else {
+            return Ok(None);
+        };
+        let Some(channel) = app.threads.thread_event_channels.get(&id) else {
+            return Ok(None);
+        };
+        let Ok(store) = channel.store.try_lock() else {
+            return Ok(None);
+        };
+        let snapshot = store.snapshot();
+        let events = snapshot
+            .events
+            .into_iter()
+            .filter_map(|event| match event {
+                super::thread_events::ThreadBufferedEvent::Notification(n) => Some(n),
+                _ => None,
+            })
+            .collect();
+        temporary.insert(
+            id,
+            crate::cli_restart::Temporary {
+                ticket: *ticket,
+                turns: snapshot.turns,
+                events,
+            },
+        );
+    }
+    if app
+        .threads
+        .sidebars
+        .values()
+        .any(|pane| pane.creation.is_some() || pane.opening.is_some() || pane.close.is_some())
+    {
+        return Ok(None);
+    }
+    let mut sides = Vec::new();
+    for (&id, state) in &app.threads.side_threads {
+        if state.opening_message.is_some() || state.close_request.is_some() {
+            return Ok(None);
+        }
+        let parent = state.parent_thread_id;
+        let visible = app
+            .threads
+            .sidebars
+            .get(&Some(parent))
+            .and_then(|pane| pane.visible_content())
+            == Some(super::sidebar::SidebarContent::Chat(id));
+        sides.push(crate::cli_restart::Side {
+            id,
+            parent,
+            visible,
+        });
+    }
+    sides.sort_by_key(|side| {
+        app.threads
+            .sidebars
+            .get(&Some(side.parent))
+            .and_then(|pane| {
+                pane.chat_tabs()
+                    .ids
+                    .iter()
+                    .position(|tab| *tab == crate::sidebar_tab_strip::SidebarTab::Chat(side.id))
+            })
+    });
     let Some(input) = app.chat_widget.capture_restart_input()? else {
         return Ok(None);
+    };
+    let mut voice = crate::cli_restart::VoiceReplay {
+        captions: app.threads.pending_realtime_transcript_replay.clone(),
+        speech: app.threads.pending_realtime_speech_replay.clone(),
+        order: app.threads.realtime_replay_order.clone(),
     };
     let mut parked = HashMap::new();
     let owner = app.thread_views.selected_backend_id();
@@ -380,14 +505,27 @@ fn snapshot(
         };
         parked.insert(key.thread_id, saved);
     }
-    for (key, view) in app.thread_views.iter_mut() {
+    for (key, view) in app
+        .thread_views
+        .iter_including_voice_mut(&mut app.background_voice)
+    {
         let Some(key) = key else {
             continue;
         };
+        let captions = view.chat_widget.realtime_transcript_cells_for_replay();
+        if !captions.is_empty() {
+            if key.backend_id != owner || captions.iter().any(|record| !record.complete) {
+                return Ok(None);
+            }
+            voice.captions.insert(key.thread_id, captions);
+            if !voice.order.contains(&key.thread_id) {
+                voice.order.push_back(key.thread_id);
+            }
+        }
         if key == owner.thread(thread) {
             continue;
         }
-        if !view.chat_widget.can_capture_restart_input() {
+        if !view.chat_widget.can_capture_parked_input() {
             return Ok(None);
         }
         if let Some(state) = view.chat_widget.capture_thread_input_state()
@@ -403,6 +541,9 @@ fn snapshot(
         }
     }
     let session = Session {
+        voice,
+        temporary,
+        sides,
         resume_token: reporter.map(|reporter| reporter.restart_token()),
         thread,
         input,
@@ -415,21 +556,92 @@ fn snapshot(
 }
 
 #[cfg(target_os = "macos")]
-pub(super) async fn restore(app: &mut App) -> color_eyre::Result<()> {
-    let Some(session) = crate::cli_restart::take_session() else {
+pub(super) async fn restore(
+    app: &mut App,
+    tui: &mut crate::tui::Tui,
+    server: &mut crate::app_server_session::AppServerSession,
+) -> color_eyre::Result<()> {
+    let Some(mut session) = crate::cli_restart::take_session() else {
         return Ok(());
     };
+    let root = session.root();
     color_eyre::eyre::ensure!(
         matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
             && app.config.codex_home.as_path() == session.home
-            && app.current_displayed_thread_id() == Some(session.thread),
+            && app.current_displayed_thread_id() == Some(root),
         "Cannot restore the original daemon conversation"
     );
-    for (id, input) in session.parked {
-        let state = app.chat_widget.restore_parked(input)?;
-        let key = app.thread_view_key(id);
-        app.threads.input_states.insert(key, state);
+    if let Some(memory) = session.temporary.remove(&root) {
+        let channel = app.ensure_thread_channel(root);
+        {
+            let mut store = channel.store.lock().await;
+            restore_temporary(&mut store, memory);
+        }
+        if let Some(snapshot) = app.snapshot_for_replay(root).await {
+            app.render_thread_snapshot(tui, server, root, snapshot, false)
+                .await?;
+        }
     }
+    for side in session.sides {
+        let mut started = server
+            .resume_thread(
+                &app.local_settings,
+                app.config.clone(),
+                side.id,
+                crate::app_server_session::ResumeModelSettings::PreserveSideConversation,
+            )
+            .await?;
+        app.claim_started_thread(server, side.id).await?;
+        let mut state = super::side::SideThreadState::new(side.parent);
+        started.session.forked_from_id = None;
+        {
+            let channel = app.ensure_thread_channel(side.id);
+            channel.backend_id = Some(server.backend_id());
+            let mut store = channel.store.lock().await;
+            store.set_session(started.session, started.turns);
+            if let Some(memory) = session.temporary.remove(&side.id) {
+                restore_temporary(&mut store, memory);
+            } else {
+                state.storage = crate::app_server_session::SideChatStorage::Attached;
+            }
+        }
+        app.threads.side_threads.insert(side.id, state);
+        app.upsert_agent_picker_thread(side.id, None, None, false);
+        app.sync_agent_picker_thread(side.id);
+        let pane = app.threads.sidebars.entry(Some(side.parent)).or_default();
+        pane.chat_ready(side.id);
+        if side.visible {
+            pane.show(
+                super::sidebar::SidebarContent::Chat(side.id),
+                super::sidebar::PaneFocus::Main,
+            );
+        }
+    }
+    for (id, input) in session.parked {
+        let mut state = app.chat_widget.restore_parked(input)?;
+        app.reconcile_saved_session_input(id, &mut state).await;
+        if id == root {
+            app.chat_widget.restore_thread_input_state(
+                Some(state),
+                crate::chatwidget::ThreadInputStateRestoreMode {
+                    preserve_in_flight_turn: true,
+                },
+            );
+        } else if let Some(channel) = app.threads.thread_event_channels.get(&id) {
+            channel.store.lock().await.input_state = Some(state);
+        } else {
+            let key = app.thread_view_key(id);
+            app.threads.input_states.insert(key, state);
+        }
+    }
+    if session.thread != root {
+        app.select_agent_thread(tui, server, session.thread).await?;
+        color_eyre::eyre::ensure!(
+            app.current_displayed_thread_id() == Some(session.thread),
+            "Cannot restore the active side chat"
+        );
+    }
+    app.sync_side_thread_ui();
     let mut active = session.input;
     app.reconcile_saved_session_input(session.thread, &mut active.state)
         .await;
@@ -441,6 +653,25 @@ pub(super) async fn restore(app: &mut App) -> color_eyre::Result<()> {
         );
     }
     Ok(())
+}
+
+// Temporary history belongs to the terminal. The server replies with its live turn.
+#[cfg(target_os = "macos")]
+fn restore_temporary(
+    store: &mut super::thread_events::ThreadEventStore,
+    mut memory: crate::cli_restart::Temporary,
+) {
+    let live = std::mem::take(&mut store.turns);
+    for turn in live {
+        memory.turns.retain(|previous| previous.id != turn.id);
+        memory.turns.push(turn);
+    }
+    store.set_turns(memory.turns);
+    for mut notification in memory.events {
+        if !store.repeats_cloud_history(&mut notification) {
+            store.push_notification(*notification);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -465,7 +696,8 @@ mod tests {
             .input_states
             .insert(owner.thread(parked), saved.clone());
         app.chat_widget.apply_external_edit("active draft".into());
-        let restart = snapshot(&mut app, "candidate".into(), false, None)?.unwrap();
+        let restart =
+            snapshot(&mut app, "candidate".into(), false, None, &HashMap::new())?.unwrap();
         let envelope = serde_json::to_value(restart)?;
         let session: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
         assert_eq!(session.thread, active);
@@ -482,7 +714,66 @@ mod tests {
         app.threads
             .input_states
             .insert(BackendId::new().thread(parked), saved);
-        assert!(snapshot(&mut app, "candidate".into(), false, None)?.is_none());
+        assert!(snapshot(&mut app, "candidate".into(), false, None, &HashMap::new())?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ag_restart_preserves_completed_captions_after_voice_closes() -> anyhow::Result<()> {
+        let (mut app, _events, _ops) = crate::app::tests::make_test_app_with_channels().await;
+        let active = codex_protocol::ThreadId::new();
+        app.configure_test_thread_quiet(active);
+        crate::chatwidget::activate_voice_for_thread(&mut app.chat_widget, active);
+        let attempt =
+            |app: &mut App| snapshot(app, "candidate".into(), false, None, &HashMap::new());
+        assert!(attempt(&mut app)?.is_none());
+        app.chat_widget.reset_realtime_conversation();
+        app.chat_widget
+            .restore_realtime_transcript_cells(std::collections::VecDeque::from([
+                crate::chatwidget::RealtimeTranscriptRecord {
+                    role: "user".into(),
+                    text: "retained caption".into(),
+                    complete: true,
+                    before_turn_id: None,
+                },
+            ]));
+        let restart = attempt(&mut app)?.unwrap();
+        let envelope = serde_json::to_value(restart)?;
+        let session: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
+        assert_eq!(session.voice.captions[&active].len(), 1);
+        assert_eq!(session.voice.captions[&active][0].text, "retained caption");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ag_restart_reopens_temporary_side_chat_through_its_parent() -> anyhow::Result<()> {
+        let (mut app, _events, _ops) = crate::app::tests::make_test_app_with_channels().await;
+        let parent = codex_protocol::ThreadId::new();
+        let side = codex_protocol::ThreadId::new();
+        app.configure_test_thread_quiet(side);
+        app.ensure_thread_channel(side);
+        app.threads
+            .side_threads
+            .insert(side, super::super::side::SideThreadState::new(parent));
+        app.chat_widget.apply_external_edit("side draft".into());
+        let attempt = |app: &mut App, tickets: &HashMap<_, _>| {
+            snapshot(app, "candidate".into(), false, None, tickets)
+        };
+        assert!(attempt(&mut app, &HashMap::new())?.is_none());
+        let ticket = uuid::Uuid::new_v4();
+        let tickets = HashMap::from([(side, (ticket, Instant::now() + QUIET))]);
+        let restart = attempt(&mut app, &tickets)?.unwrap();
+        let envelope = serde_json::to_value(restart)?;
+        assert_eq!(envelope["thread"], serde_json::to_value(parent)?);
+        let session: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
+        assert_eq!(session.thread, side);
+        assert_eq!(session.temporary[&side].ticket, ticket);
+        let (mut resumed, _events, _ops) = crate::app::tests::make_test_app_with_channels().await;
+        resumed.chat_widget.restore_restart_input(session.input)?;
+        assert_eq!(
+            resumed.chat_widget.composer_draft_snapshot().text,
+            "side draft"
+        );
         Ok(())
     }
 

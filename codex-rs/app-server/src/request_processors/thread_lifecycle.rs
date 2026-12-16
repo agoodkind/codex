@@ -698,6 +698,15 @@ async fn start_listener(
                         let Some(policy) = unloading_state.due_policy() else {
                             continue;
                         };
+                        // [ag] An updating CLI has disconnected but still needs this live session.
+                        if let Some(until) = conversation.thread_extension_data()
+                            .get::<super::thread_processor::TemporaryRestart>()
+                            .filter(|lease| lease.active())
+                            .map(|lease| lease.until)
+                        {
+                            unloading_state.is_active.1 = until;
+                            continue;
+                        }
                         pending_thread_unloads.insert(conversation_id, watch::channel(()).0);
                         policy
                     };
