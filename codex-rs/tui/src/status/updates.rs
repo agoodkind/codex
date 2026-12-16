@@ -1,6 +1,7 @@
 // [ag] Show CLI, server, and release details in the Updates tab.
 use super::format::FieldFormatter;
 use super::format::ReportRow;
+use super::format::StatusFieldId;
 use super::format::StatusTab;
 use super::remote_connection::RemoteConnectionStatus;
 use crate::history_cell::ForkStatus;
@@ -8,8 +9,52 @@ use crate::style::StatusTone;
 use crate::style::accent_color;
 use crate::style::status_style;
 use crate::version::CODEX_CLI_VERSION;
+use codex_app_server_daemon::fork_release::fork_version;
 use ratatui::style::Stylize;
 use ratatui::text::Span;
+
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Versions {
+    pub(super) connection: Option<RemoteConnectionStatus>,
+    server: Option<String>,
+    successor: Option<String>,
+    cli: Option<String>,
+}
+
+impl Versions {
+    pub(super) fn read(home: &std::path::Path, connection: Option<RemoteConnectionStatus>) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let (server, successor) =
+                match codex_app_server_daemon::fork_release::installed_daemon_versions(home) {
+                    Ok((selected, next)) => (Some(selected), next),
+                    Err(error) => {
+                        tracing::debug!(%error, "Cannot read installed daemon versions");
+                        (None, None)
+                    }
+                };
+            let cli = crate::fork_update::installed_cli_version()
+                .inspect_err(|error| {
+                    tracing::debug!(%error, "Cannot read installed CLI version");
+                })
+                .ok();
+            Self {
+                connection,
+                server,
+                successor,
+                cli,
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = home;
+            Self {
+                connection,
+                ..Default::default()
+            }
+        }
+    }
+}
 
 fn server_version(connection: Option<&RemoteConnectionStatus>) -> Span<'static> {
     let Some(connection) = connection else {
@@ -33,8 +78,28 @@ fn server_version(connection: Option<&RemoteConnectionStatus>) -> Span<'static> 
 pub(super) fn tab(
     width: u16,
     status: &ForkStatus,
-    connection: Option<&RemoteConnectionStatus>,
+    versions: &Versions,
+    running: &str,
 ) -> StatusTab {
+    let connection = versions.connection.as_ref();
+    let server = connection.and_then(|c| c.version.as_deref());
+    let outdated = status
+        .latest
+        .as_deref()
+        .and_then(fork_version)
+        .is_some_and(|latest| {
+            [
+                Some(running),
+                server,
+                versions.server.as_deref(),
+                versions.successor.as_deref(),
+                versions.cli.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(fork_version)
+            .any(|version| version > latest)
+        });
     let width = usize::from(width);
     let formatter = FieldFormatter::from_labels(["Background server"], width / 3, "  ");
     let heading = |title: &'static str| ReportRow {
@@ -55,11 +120,36 @@ pub(super) fn tab(
         row
     };
 
+    let mut installed = text("Background server", versions.server.as_deref());
+    if let Some(field) = &mut installed.field {
+        field.id = StatusFieldId::Named("Installed server");
+        if let (Some(current), Some(next)) = (&versions.server, &versions.successor) {
+            let current = format!("{current} (current)");
+            let next = format!("{next} (taking over)");
+            field.value = format!("{current}\n{next}");
+            installed.lines = vec![
+                formatter
+                    .full_spans("Background server", vec![current.into()])
+                    .into(),
+                formatter.continuation(vec![next.into()]),
+            ];
+        }
+    }
+    let mut installed_cli = text("CLI", versions.cli.as_deref());
+    if let Some(field) = &mut installed_cli.field {
+        field.id = StatusFieldId::Named("Installed CLI");
+    }
     let mut rows = vec![
-        heading("Installed"),
-        text("CLI", Some(crate::cli_version())),
-        text("Upstream base", Some(CODEX_CLI_VERSION)),
+        heading("Upstream"),
+        text("Base version", Some(CODEX_CLI_VERSION)),
+        ReportRow::spacer(),
+        heading("This session"),
         formatter.row("Background server", vec![server_version(connection)]),
+        text("CLI", Some(running)),
+        ReportRow::spacer(),
+        heading("Installed"),
+        installed,
+        installed_cli,
         ReportRow::spacer(),
         heading("Latest releases"),
         match &status.upstream {
@@ -70,8 +160,8 @@ pub(super) fn tab(
             ),
             None => text("OpenAI", None),
         },
-        text("Published", status.published.as_deref()),
-        match &status.latest {
+        text("OpenAI published", status.published.as_deref()),
+        match status.latest.as_ref().filter(|_| !outdated) {
             Some(tag) => linked(
                 "Fork",
                 tag.strip_prefix('v').unwrap_or(tag),
@@ -79,14 +169,28 @@ pub(super) fn tab(
             ),
             None => text("Fork", None),
         },
+        text(
+            "Fork published",
+            status.fork_published.as_deref().filter(|_| !outdated),
+        ),
         ReportRow::spacer(),
         heading("Integration"),
-        formatter.row("Status", vec![status.notice.message()]),
+        formatter.row(
+            "Status",
+            vec![if outdated {
+                Span::styled(
+                    "Release information is out of date",
+                    status_style(StatusTone::Attention),
+                )
+            } else {
+                status.notice.message()
+            }],
+        ),
     ];
     if let Some((label, url)) = &status.link {
         rows.push(linked("Pull request", label, url.clone()));
     }
-    if let Some(url) = &status.workflow {
+    if let Some(url) = status.workflow.as_ref().filter(|_| !outdated) {
         rows.push(linked("Workflow", "View run", url.clone()));
     }
     rows.push(text("Last checked", status.checked.as_deref()));
@@ -99,8 +203,65 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
+    fn ag_updates_distinguishes_running_and_installed_versions() {
+        let version = |revision| format!("{CODEX_CLI_VERSION}+ag.{revision}");
+        let mut versions = Versions {
+            connection: Some(RemoteConnectionStatus {
+                address: "unix:///tmp/server.sock".into(),
+                version: Some(version(10)),
+                is_local_daemon: true,
+                is_managed_daemon: true,
+            }),
+            server: Some(version(9)),
+            successor: Some(version(10)),
+            cli: Some(version(8)),
+        };
+        let mut status = ForkStatus {
+            latest: Some(format!("v{}", version(9))),
+            notice: crate::history_cell::ForkNotice::Current,
+            ..Default::default()
+        };
+        let stale = tab(90, &status, &versions, &version(9));
+        let values: Vec<_> = stale
+            .fields
+            .iter()
+            .map(|(_, field)| field.value.clone())
+            .collect();
+        assert_eq!(
+            &values[..5],
+            &[
+                CODEX_CLI_VERSION.to_owned(),
+                version(10),
+                version(9),
+                format!("{} (current)\n{} (taking over)", version(9), version(10)),
+                version(8)
+            ]
+        );
+        assert_ne!(stale.fields[1].1.id, stale.fields[3].1.id);
+        assert_ne!(stale.fields[2].1.id, stale.fields[4].1.id);
+        assert!(
+            values
+                .iter()
+                .any(|s| s == "Release information is out of date")
+        );
+        assert!(!stale.fields.iter().any(|(_, f)| f.url.is_some()));
+        versions.server = versions.successor.take();
+        status.latest = Some(format!("v{}", version(10)));
+        status.fork_published = Some("Dec 15, 2026 at 8:03 PM PST".into());
+        status.notice = crate::history_cell::ForkNotice::Available(status.latest.clone().unwrap());
+        let refreshed = tab(42, &status, &versions, &version(9));
+        assert_eq!(refreshed.fields[3].1.value, version(10));
+        assert!(
+            refreshed
+                .fields
+                .iter()
+                .any(|(_, f)| f.label == "Fork published" && f.value.contains("8:03 PM"))
+        );
+    }
+
+    #[test]
     fn ag_updates_compares_upstream_versions_and_links_release_and_integration_fields() {
-        let mut server = RemoteConnectionStatus {
+        let server = RemoteConnectionStatus {
             address: "unix:///tmp/server.sock".into(),
             version: Some(format!("v{CODEX_CLI_VERSION}+ag.7")),
             is_local_daemon: true,
@@ -111,15 +272,20 @@ mod tests {
         let status = ForkStatus {
             notice: crate::history_cell::ForkNotice::Building("0.178.0".into()),
             upstream: Some("0.178.0".into()),
-            latest: Some("v0.177.3+ag.3".into()),
+            latest: Some(format!("v{CODEX_CLI_VERSION}+ag.8")),
+            fork_published: None,
             published: Some("Dec 12, 2026 at 10:04 AM PST".into()),
             checked: Some("Dec 12, 2026 at 10:06 AM PST".into()),
             link: Some(("PR #12".into(), pr.into())),
             workflow: Some(run.into()),
         };
-        let updates = tab(80, &status, Some(&server));
+        let mut versions = Versions {
+            connection: Some(server),
+            ..Default::default()
+        };
+        let updates = tab(80, &status, &versions, CODEX_CLI_VERSION);
         assert_eq!(
-            updates.fields[2].1.value,
+            updates.fields[1].1.value,
             format!("{CODEX_CLI_VERSION}+ag.7")
         );
         assert_eq!(
@@ -142,14 +308,16 @@ mod tests {
             links,
             [
                 "https://github.com/openai/codex/releases/tag/rust-v0.178.0",
-                "https://github.com/agoodkind/codex/releases/tag/v0.177.3+ag.3",
+                &format!(
+                    "https://github.com/agoodkind/codex/releases/tag/v{CODEX_CLI_VERSION}+ag.8"
+                ),
                 pr,
                 run,
             ]
         );
-        server.version = Some("v0.1.0".into());
+        versions.connection.as_mut().unwrap().version = Some("v0.1.0".into());
         assert!(
-            tab(40, &status, Some(&server)).fields[2]
+            tab(40, &status, &versions, CODEX_CLI_VERSION).fields[1]
                 .1
                 .value
                 .contains("differs")

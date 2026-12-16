@@ -67,6 +67,34 @@ pub(crate) async fn diagnostics(daemon: &Daemon) -> Result<Option<Value>> {
     Ok(Some(output))
 }
 
+// [ag] Read the same journal as daemon version without probing a socket from the terminal.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn replacement(home: &std::path::Path, selected: &str) -> Result<Option<String>> {
+    let path = home
+        .join(crate::STATE_DIR_NAME)
+        .join(crate::DAEMON_PID_FILE_NAME)
+        .with_extension("handoff.json");
+    let Some(journal) = Journal::read_path(&path)? else {
+        return Ok(None);
+    };
+    let suffix = format!("-{}", super::TARGET);
+    if journal.successor_pid == 0
+        || !matches!(
+            journal.phase,
+            Phase::Routing | Phase::Restarting | Phase::Promoted
+        )
+        || journal.original.strip_suffix(&suffix) != Some(selected)
+    {
+        return Ok(None);
+    }
+    let target = journal
+        .release
+        .strip_suffix(&suffix)
+        .context("Invalid daemon handoff target")?;
+    crate::managed_install::release_version(target).context("Invalid daemon handoff version")?;
+    Ok(Some(target.to_owned()))
+}
+
 impl Journal {
     pub(super) fn new(plan: &Handoff<'_>, source_pid: u32) -> Result<Self> {
         Ok(Self {
@@ -93,7 +121,11 @@ impl Journal {
     }
 
     pub(super) fn read(daemon: &Daemon) -> Result<Option<Self>> {
-        match fs::read(path(daemon)) {
+        Self::read_path(&path(daemon))
+    }
+
+    fn read_path(path: &std::path::Path) -> Result<Option<Self>> {
+        match fs::read(path) {
             Ok(bytes) => Ok(Some(
                 serde_json::from_slice(&bytes).context("Invalid daemon handoff journal")?,
             )),
@@ -209,7 +241,9 @@ mod tests {
     #[tokio::test]
     async fn ag_handoff_diagnostics_preserve_first_failure_and_recovery() -> Result<()> {
         let home = tempfile::tempdir()?;
-        let daemon = test_daemon(home.path());
+        let state = home.path().join(crate::STATE_DIR_NAME);
+        fs::create_dir(&state)?;
+        let daemon = test_daemon(&state);
         assert_eq!(diagnostics(&daemon).await?, None);
         let exe = ExecutableIdentity {
             digest: [1; 32],
@@ -229,12 +263,18 @@ mod tests {
         let mut journal = Journal::new(&plan, 10)?;
         journal.successor_pid = 20;
         journal.advance(&daemon, Phase::Routing)?;
+        assert_eq!(
+            replacement(home.path(), "0.177.4+ag.15")?.as_deref(),
+            Some("0.177.4+ag.16")
+        );
+        assert_eq!(replacement(home.path(), "0.177.4+ag.16")?, None);
         let error = anyhow::anyhow!("sensitive child output");
         journal.failure(&daemon, "transfer_chats", &error)?;
         for _ in 0..3 {
             journal.failure(&daemon, "transfer_chats", &error)?;
         }
         journal.advance(&daemon, Phase::Reverting)?;
+        assert_eq!(replacement(home.path(), "0.177.4+ag.15")?, None);
         let mut restarted = Journal::read(&daemon)?.unwrap();
         restarted.failure(&daemon, "rollback", &error)?;
         let status = daemon.version().await?.handoff.unwrap();

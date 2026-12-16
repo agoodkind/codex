@@ -37,6 +37,20 @@ pub struct Manifest {
     pub tag: String,
 }
 
+// [ag] Use the daemon's numeric revision ordering for CLI release checks as well.
+pub fn fork_version(value: &str) -> Option<(Version, u64)> {
+    let version =
+        crate::managed_install::release_version(value.strip_prefix('v').unwrap_or(value))?;
+    (version.1 > 0).then_some(version)
+}
+
+#[cfg(target_os = "macos")]
+pub fn installed_daemon_versions(home: &Path) -> Result<(String, Option<String>)> {
+    let current = executable_version(&crate::managed_install::managed_codex_bin(home))?;
+    let next = crate::update_loop::fork::replacement(home, &current)?;
+    Ok((current, next))
+}
+
 pub fn stable(value: &str) -> Result<Version> {
     let version = Version::parse(value)?;
     ensure!(

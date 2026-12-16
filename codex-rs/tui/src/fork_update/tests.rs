@@ -21,6 +21,11 @@ fn metadata_for(url: &str, state: &str, payload: &[u8]) -> Result<Vec<u8>> {
     if url.starts_with(TAG_PREFIX) {
         return Ok(br#"released this <relative-time datetime="2026-12-11T11:00:00Z">"#.to_vec());
     }
+    if url == "https://api.github.com/repos/agoodkind/codex/releases/tags/v0.177.3%2Bag.10" {
+        return Ok(serde_json::to_vec(
+            &json!({"tag_name":"v0.177.3+ag.10","published_at":now()}),
+        )?);
+    }
     if url == STATUS {
         return Ok(serde_json::to_vec(&json!({
             "upstream":"0.177.3",
@@ -240,6 +245,44 @@ fn ag_reports_integration_and_blocked_stages_without_downloading() -> Result<()>
 }
 
 #[test]
+fn ag_fork_publication_tracks_the_exact_tag_independently_of_openai() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let run = |revision| {
+        check(
+            temp.path(),
+            Mode::Inspect,
+            ("0.177.3", 1),
+            now(),
+            |url| {
+                if revision == 11 {
+                    assert!(!url.starts_with(TAG_PREFIX));
+                    if url.ends_with("manifest.json") {
+                        return Ok(serde_json::to_vec(
+                            &json!({"upstream":"0.177.3", "revision":11,"tag":"v0.177.3+ag.11","sha256":"unused"}),
+                        )?);
+                    }
+                    if url.ends_with("%2Bag.11") {
+                        return Ok(serde_json::to_vec(
+                            &json!({"tag_name":"v0.177.3+ag.11","published_at":now()+Duration::hours(1)}),
+                        )?);
+                    }
+                }
+                metadata_for(url, "published", &[])
+            },
+            |_| unreachable!(),
+            |_| unreachable!(),
+        )
+    };
+    let first = run(10)?;
+    let second = run(11)?;
+    assert_eq!(first.published_at, Some(now() - Duration::hours(1)));
+    assert_eq!(second.published_at, first.published_at);
+    assert_eq!(first.fork_published_at, Some(now()));
+    assert_eq!(second.fork_published_at, Some(now() + Duration::hours(1)));
+    Ok(())
+}
+
+#[test]
 fn ag_releases_the_update_lock_with_an_inherited_file_open() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let lock = UpdateLock::acquire(temp.path())?;
@@ -372,6 +415,7 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
         latest: None,
         waiting_for: None,
         published_at: None,
+        fork_published_at: None,
     };
     let running = "v0.177.3+ag.1";
     let banner = Arc::new(RwLock::new(health.banner(now(), running, Mode::Startup)));

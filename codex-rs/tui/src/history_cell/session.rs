@@ -358,7 +358,7 @@ pub(crate) enum ForkNotice {
     Waiting(String),
     Testing(String),
     Building(String),
-    BuildingRevision,
+    BuildingRevision(Option<String>),
     Available(String),
     Ready(String),
     Conflict(String),
@@ -382,7 +382,8 @@ impl ForkNotice {
             Self::Building(version) => {
                 format!("GitHub is building the next update (v{version})").dim()
             }
-            Self::BuildingRevision => "GitHub is building the next update".dim(),
+            Self::BuildingRevision(Some(version)) => format!("GitHub is building {version}").dim(),
+            Self::BuildingRevision(None) => "GitHub is building the next update".dim(),
             Self::Available(tag) => format!("↑ Next update available · {tag}").blue(),
             Self::Ready(tag) => Span::styled(
                 format!("✓ Next update installed ({tag}) · Applies on next launch"),
@@ -417,6 +418,7 @@ pub(crate) struct ForkStatus {
     pub(crate) upstream: Option<String>,
     pub(crate) latest: Option<String>,
     pub(crate) published: Option<String>,
+    pub(crate) fork_published: Option<String>,
     pub(crate) checked: Option<String>,
     pub(crate) workflow: Option<String>,
     pub(crate) notice: ForkNotice,
@@ -431,7 +433,7 @@ impl ForkStatus {
         let message = self.notice.message();
         // [ag] Link the update to its workflow and the version to its integration PR.
         let workflow = match self.notice {
-            ForkNotice::Building(_) | ForkNotice::BuildingRevision => Some(RELEASE_RUNS),
+            ForkNotice::Building(_) | ForkNotice::BuildingRevision(_) => Some(RELEASE_RUNS),
             ForkNotice::Blocked(_) | ForkNotice::Stale => self.workflow.as_deref(),
             _ => None,
         };
