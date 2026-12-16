@@ -118,8 +118,6 @@ When a server has open chats, Codex starts its replacement alongside it. The new
 
 During a managed handoff, the server that owns the parent chat accepts `/side` and `/fork` while the parent is working. If the parent changes servers during the request, Codex buffers the request until the new server takes over. Saved and temporary side chats can receive their initial context and start their own turns before the parent finishes.
 
-If the server rejects a fork, a side conversation, or a settings change, Codex displays the reason and the server’s error details. When the server reports `serverUpdating`, Codex explains when to retry. For a refused turn, the **Updating Codex** notice shows the details until the update ends. The CLI shows the version of the server handling the chat when it knows that version. Otherwise, it labels the connection version separately. The diagnostic log includes the request ID, chat ID, and available update state.
-
 Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments.
 
 For local commands on a managed server, a separate worker owns the terminal. During an update, the replacement reconnects to that worker with the same Codex session ID. A running command keeps its operating system process ID. The new server can read unread output, send input, and stop the command. Only one server can acknowledge output at a time.
@@ -131,6 +129,8 @@ Temporary chats and their subagents transfer their model context through a priva
 During migration the editor remains available. **Enter** starts a turn in an idle chat or steers the current turn. If the turn ends before Codex accepts the steer, Codex restores the draft and attachments. **Tab** queues a follow-up. The terminal reconnects automatically after the last chat transfers. Reconnection does not submit a draft. Run `/status` to see which server runs the current chat.
 
 If the updater disconnects, compatible servers continue serving each chat from its current owner. The next updater checks both processes and resumes the update. If Codex must cancel the update, the original server accepts each chat back before the replacement exits. With an older replacement server, Codex keeps forwarding requests until the replacement finishes its work and exits.
+
+If the server rejects a fork, a side conversation, or a settings change, Codex displays the reason and the server’s error details. When the server reports `serverUpdating`, Codex explains when to retry. For a refused turn, the **Updating Codex** notice shows the details until the update ends. The CLI shows the version of the server handling the chat when it knows that version. Otherwise, it labels the connection version separately. The diagnostic log includes the request ID, chat ID, and available update state.
 
 The terminal displays **Updating Codex** during a transfer. After two minutes of unsuccessful retries, **Reconnecting to Codex** displays the chat ID. Codex keeps retrying automatically. Press **Ctrl+R** to retry immediately. A separate process that owns the chat outside an update still triggers the read-only notice. Press **Esc** for the command center, **Ctrl+T** for the transcript, or **Q** or **Ctrl+C** to exit that view.
 
