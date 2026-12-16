@@ -81,6 +81,8 @@ pub(super) enum OutputDrainPolicy {
 /// Transport-specific process handle used by unified exec.
 enum ProcessHandle {
     Local(Box<ExecCommandSession>),
+    #[cfg(unix)]
+    Worker(super::host::Client),
     ExecServer(Arc<dyn ExecProcess>),
 }
 
@@ -161,6 +163,12 @@ impl UnifiedExecProcess {
 
     pub(super) async fn write(&self, data: &[u8]) -> Result<(), UnifiedExecError> {
         match &self.process_handle {
+            #[cfg(unix)]
+            ProcessHandle::Worker(worker) => {
+                worker
+                    .control(super::host::Request::Write(data.to_vec()))
+                    .await
+            }
             ProcessHandle::Local(process_handle) => process_handle
                 .writer_sender()
                 .send(data.to_vec())
@@ -207,6 +215,8 @@ impl UnifiedExecProcess {
         let has_exited = self.state_rx.borrow().has_exited;
         match &self.process_handle {
             ProcessHandle::Local(process_handle) => has_exited || process_handle.has_exited(),
+            #[cfg(unix)]
+            ProcessHandle::Worker(_) => has_exited,
             ProcessHandle::ExecServer(_) => has_exited,
         }
     }
@@ -225,12 +235,16 @@ impl UnifiedExecProcess {
             ProcessHandle::Local(process_handle) => {
                 exit_code.or_else(|| process_handle.exit_code())
             }
+            #[cfg(unix)]
+            ProcessHandle::Worker(_) => exit_code,
             ProcessHandle::ExecServer(_) => exit_code,
         }
     }
 
     pub(super) fn exit_reported(&self) -> bool {
         match &self.process_handle {
+            #[cfg(unix)]
+            ProcessHandle::Worker(_) => self.has_exited(),
             ProcessHandle::Local(handle) => handle.has_exited(),
             ProcessHandle::ExecServer(handle) => {
                 self.state_rx.borrow().exit_code.is_some() || handle.exit_reported()
@@ -256,6 +270,14 @@ impl UnifiedExecProcess {
 
     pub(super) async fn terminate_gracefully(self: &Arc<Self>) {
         match &self.process_handle {
+            #[cfg(unix)]
+            ProcessHandle::Worker(worker) => {
+                if !worker.activated.is_cancelled() {
+                    worker.detached.cancel();
+                } else if !worker.detached.is_cancelled() {
+                    let _ = worker.control(super::host::Request::Graceful).await;
+                }
+            }
             ProcessHandle::Local(handle) => {
                 handle.terminate_gracefully().await;
                 self.complete_termination(Ok(()));
@@ -282,6 +304,11 @@ impl UnifiedExecProcess {
 
     pub(super) fn terminate(&self) {
         match &self.process_handle {
+            #[cfg(unix)]
+            ProcessHandle::Worker(worker) => {
+                worker.stop();
+                return;
+            }
             ProcessHandle::Local(process_handle) => process_handle.terminate(),
             ProcessHandle::ExecServer(process_handle) => {
                 let process_handle = Arc::clone(process_handle);
@@ -302,6 +329,11 @@ impl UnifiedExecProcess {
             return;
         }
         match &self.process_handle {
+            #[cfg(unix)]
+            ProcessHandle::Worker(worker) => {
+                worker.stop();
+                return;
+            }
             ProcessHandle::Local(handle) => handle.terminate(),
             ProcessHandle::ExecServer(handle) => Arc::clone(handle).abandon_start(),
         }
@@ -310,6 +342,10 @@ impl UnifiedExecProcess {
 
     pub(super) async fn terminate_confirmed(&self) -> Result<(), UnifiedExecError> {
         match &self.process_handle {
+            #[cfg(unix)]
+            ProcessHandle::Worker(worker) => {
+                return worker.control(super::host::Request::Stop).await;
+            }
             ProcessHandle::Local(process_handle) => process_handle.terminate(),
             ProcessHandle::ExecServer(process_handle) => {
                 process_handle
@@ -336,6 +372,8 @@ impl UnifiedExecProcess {
 
     pub(super) async fn interrupt(&self) -> Result<(), UnifiedExecError> {
         match &self.process_handle {
+            #[cfg(unix)]
+            ProcessHandle::Worker(worker) => worker.control(super::host::Request::Interrupt).await,
             ProcessHandle::Local(process_handle) => process_handle
                 .signal(PtyProcessSignal::Interrupt)
                 .map_err(|err| UnifiedExecError::process_failed(err.to_string())),
@@ -423,6 +461,56 @@ impl UnifiedExecProcess {
             return Err(UnifiedExecError::sandbox_denied(message, exec_output));
         }
         Ok(())
+    }
+
+    // [ag] Restore the unread bytes before the worker sends more output.
+    #[cfg(unix)]
+    pub(super) async fn from_worker(
+        ticket: super::host::Ticket,
+        link: super::host::Link,
+        buffers: Option<OutputBuffers>,
+    ) -> Result<Self, UnifiedExecError> {
+        let sandbox = ticket.sandbox;
+        let (worker, actions) = super::host::Client::new(ticket);
+        let mut managed = Self::new(
+            ProcessHandle::Worker(worker),
+            Some(sandbox),
+            OutputDrainPolicy::WaitForOutputClosure,
+        );
+        let restored = buffers.is_some();
+        if !restored && let Some(worker) = managed.worker() {
+            worker.activated.cancel();
+        }
+        if let Some(buffers) = buffers {
+            managed.output.output_buffer = Arc::new(Mutex::new(buffers));
+            managed.output.collection_finished.cancel();
+        }
+        let ProcessHandle::Worker(worker) = &managed.process_handle else {
+            unreachable!()
+        };
+        managed.output_task = Some(worker.listen(
+            link,
+            actions,
+            managed.output.clone(),
+            managed.output_tx.clone(),
+            managed.state_tx.clone(),
+        ));
+        if !restored
+            && tokio::time::timeout(EARLY_EXIT_GRACE_PERIOD, managed.wait_for_exit())
+                .await
+                .is_ok()
+        {
+            managed.check_for_sandbox_denial().await?;
+        }
+        Ok(managed)
+    }
+
+    #[cfg(unix)]
+    pub(super) fn worker(&self) -> Option<&super::host::Client> {
+        match &self.process_handle {
+            ProcessHandle::Worker(worker) => Some(worker),
+            _ => None,
+        }
     }
 
     pub(super) async fn from_spawned(

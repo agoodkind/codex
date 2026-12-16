@@ -1591,7 +1591,7 @@ impl UnifiedExecProcessManager {
                     proxy_settings_mode: windows_sandbox_proxy_settings_mode,
                     filesystem_overrides: request.windows_sandbox_filesystem_overrides.as_ref(),
                 });
-        let spawn_result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
+        let spawn = codex_sandboxing::SpawnRequest {
             program,
             args,
             cwd: native_cwd.as_path(),
@@ -1602,8 +1602,19 @@ impl UnifiedExecProcessManager {
             tty,
             stdin_open: tty,
             inherited_fds: codex_utils_pty::ChildFds::Attached(request.attachments()),
-        })
-        .await;
+        };
+        // [ag] Start the already authorized, sandbox-transformed command only once.
+        #[cfg(unix)]
+        if super::host::enabled()
+            && let Some(ctx) = tool_ctx
+            && ctx.step_context.turn.launch_environment.is_managed()
+        {
+            let (ticket, link) = super::host::start(spawn, ctx.step_context.turn.sub_id.clone())
+                .await
+                .map_err(|e| UnifiedExecError::create_process(e.to_string()))?;
+            return UnifiedExecProcess::from_worker(ticket, link, None).await;
+        }
+        let spawn_result = codex_sandboxing::spawn_process(spawn).await;
         let spawned =
             spawn_result.map_err(|err| UnifiedExecError::create_process(err.to_string()))?;
         UnifiedExecProcess::from_spawned(spawned, request.sandbox()).await
