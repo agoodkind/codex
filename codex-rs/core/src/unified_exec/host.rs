@@ -129,10 +129,16 @@ pub(super) async fn receive<T: serde::de::DeserializeOwned>(
     serde_json::from_str(&line).context("Invalid terminal message")
 }
 
+// [ag] The standalone app server registers its own executable in managed mode.
+pub fn enable_managed_workers() -> Result<()> {
+    let _ = EXECUTABLE.set(std::env::current_exe()?.canonicalize()?);
+    Ok(())
+}
+
 pub fn command_worker() -> Result<bool> {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(FLAG)) {
         if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("app-server")) {
-            let _ = EXECUTABLE.set(std::env::current_exe()?.canonicalize()?);
+            enable_managed_workers()?;
         }
         return Ok(false);
     }

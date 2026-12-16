@@ -174,6 +174,8 @@ mod unified_exec;
 pub use unified_exec::CompletedCommand;
 #[cfg(unix)]
 pub use unified_exec::host::command_worker;
+#[cfg(unix)]
+pub use unified_exec::host::enable_managed_workers;
 pub mod windows_sandbox;
 #[cfg(windows)]
 mod windows_system_config;
