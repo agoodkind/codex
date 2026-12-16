@@ -427,6 +427,7 @@ pub(super) fn request_stream_pause_for_test(
     let owner = Arc::new(());
     let (ready, paused) = oneshot::channel();
     turn.extension_data.insert(UpdateRequest {
+        questions: false,
         owner: Arc::downgrade(&owner),
         allow_stream: true,
         ready: Mutex::new(Some(ready)),
