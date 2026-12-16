@@ -131,7 +131,7 @@ impl CodexThread {
     // [ag] Inspect delays without changing command reservations or pausing a turn.
     pub async fn update_activity(&self) -> Option<&'static str> {
         let session = &self.session;
-        if session.conversation.running_state().await.is_some() {
+        if session.conversation.reserve_idle_voice().is_none() {
             Some("voice")
         } else if super::async_compaction::running(session).await {
             Some("compaction")
@@ -341,7 +341,7 @@ async fn has_background_work(session: &Session) -> bool {
 }
 
 async fn has_other_work(session: &Session, reviewing_command: bool) -> bool {
-    session.conversation.running_state().await.is_some()
+    session.conversation.reserve_idle_voice().is_none()
         || super::async_compaction::running(session).await
         || session.services.code_mode_service.has_active_cells()
         || session

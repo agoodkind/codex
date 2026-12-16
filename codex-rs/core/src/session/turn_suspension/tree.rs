@@ -236,6 +236,7 @@ fn commit(
     root: &CodexThread,
     members: &mut [Member],
 ) -> CodexResult<Option<Arc<AgentTreeShutdownState>>> {
+    let mut voices = Vec::with_capacity(members.len());
     let mut stores = Vec::with_capacity(members.len());
     let mut active = Vec::with_capacity(members.len());
     let mut waiting_children = Vec::new();
@@ -244,6 +245,11 @@ fn commit(
     let mut pauses = Vec::with_capacity(members.len());
     for member in members.iter_mut() {
         let session = &member.thread.session;
+        // [ag] A voice request can start after the first check while clients prepare.
+        let Some(voice) = session.conversation.reserve_idle_voice() else {
+            return Ok(None);
+        };
+        voices.push(voice);
         let Ok(turn) = session.active_turn.try_lock() else {
             return Ok(None);
         };

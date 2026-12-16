@@ -20,7 +20,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - The replacement server now preserves the chat’s reasoning effort during a managed update. The daemon handoff tests can run different Codex releases and verify settings after the new server takes over.
 - Codex replaces the terminal launcher after a successful CLI update. It reopens side chats and reserves temporary chats in memory. Tests cover parent selection, the side draft, and the local daemon’s confirmation.
 - During CLI updates, Codex preserves partial answers to tool forms and questions. Tests verify that Codex restores the matching draft without submitting an answer.
-- Codex can restart after a voice call ends. A regression test checks that the active call delays restart and the terminal retains completed captions.
+- Compatible CLI updates reconnect to the existing voice helper when the daemon confirms the same call. The server waits for voice setup and the active call to finish. Tests cover two control transfers with a simulated audio helper, a failed replacement, unfinished captions and a server update during WebSocket negotiation.
 - The CLI explains fork and settings failures and logs the server’s response with the request and chat IDs. The update notice shows why the server refused a turn. Tests cover draft recovery, invalid settings, connection failures, unexpected server errors, and secret redaction.
 
 - On Macs with Apple silicon, the CLI waits five quiet seconds to restart in a focused terminal and skips that wait in the background. F6 postpones either restart for 15 minutes. Tests cover consecutive updates during an active turn, focus changes, drafts, pasted input, the external editor, and transcript search.

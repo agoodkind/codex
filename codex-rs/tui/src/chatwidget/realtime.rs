@@ -276,7 +276,10 @@ impl ChatWidget {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Missing voice worker"))?
             .detach_media(saved.media.clone())
-            .await
+            .await?;
+        // [ag] Dropping an attached widget requests a backend hangup.
+        self.realtime_conversation = RealtimeConversationUiState::default();
+        Ok(())
     }
 
     pub(crate) async fn attach_voice(

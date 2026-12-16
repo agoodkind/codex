@@ -266,6 +266,8 @@ impl RealtimeHandoffAdmission {
 }
 
 pub(crate) struct RealtimeConversationManager {
+    // [ag] Each queued lifecycle request reserves voice until dispatch finishes.
+    lifecycle: Arc<tokio::sync::RwLock<()>>,
     state: Mutex<RealtimeConversationManagerState>,
     recovery_required: AtomicBool,
 }
@@ -693,6 +695,7 @@ struct RealtimeStartOutput {
 impl RealtimeConversationManager {
     pub(crate) fn new() -> Self {
         Self {
+            lifecycle: Arc::default(),
             state: Mutex::new(RealtimeConversationManagerState {
                 conversation: None,
                 mode_instructions: None,
@@ -703,6 +706,20 @@ impl RealtimeConversationManager {
             }),
             recovery_required: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) async fn reserve_lifecycle(&self) -> tokio::sync::OwnedRwLockReadGuard<()> {
+        Arc::clone(&self.lifecycle).read_owned().await
+    }
+
+    // [ag] Keep publication and teardown outside the final update decision.
+    pub(crate) fn reserve_idle_voice(&self) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        let guard = Arc::clone(&self.lifecycle).try_write_owned().ok()?;
+        let state = self.state.try_lock().ok()?;
+        if state.closing || state.ending || state.conversation.is_some() {
+            return None;
+        }
+        Some(guard)
     }
 
     pub(crate) async fn snapshot(&self) -> RealtimeConversationSnapshot {
