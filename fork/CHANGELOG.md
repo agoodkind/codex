@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Terminal workers reject earlier reconnect tickets after each successful transfer. Tests cover two replacements and rollback before activation.
+
 - Compatible managed servers reconnect to running local commands during an update. The same terminal accepts input after the transfer. Tests cover unread output, receipt order, and exit status across two changes of owner.
 - Codex accepts side conversations and ordinary forks during a rolling daemon update. Tests cover requests during transfer, rollback, and the first turn in a fork while the parent waits for a reply.
 - The replacement server now preserves the chat’s reasoning effort during a managed update. The daemon handoff tests can run different Codex releases and verify settings after the new server takes over.

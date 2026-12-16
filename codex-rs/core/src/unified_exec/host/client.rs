@@ -14,6 +14,7 @@ pub(crate) struct Client {
     pub(crate) ticket: Arc<Mutex<Ticket>>,
     pub(crate) detached: CancellationToken,
     pub(crate) activated: CancellationToken,
+    pub(crate) ready: CancellationToken,
     actions: mpsc::UnboundedSender<Action>,
 }
 
@@ -25,6 +26,7 @@ impl Client {
                 actions,
                 ticket: Arc::new(Mutex::new(ticket)),
                 activated: CancellationToken::new(),
+                ready: CancellationToken::new(),
                 detached: CancellationToken::new(),
             },
             rx,
@@ -58,6 +60,7 @@ impl Client {
         let ticket = self.ticket.clone();
         let detached = self.detached.clone();
         let activated = self.activated.clone();
+        let ready = self.ready.clone();
         tokio::spawn(async move {
             let _close = output.output_closed.clone().drop_guard();
             tokio::select! {
@@ -65,7 +68,7 @@ impl Client {
                 ()=detached.cancelled()=>(),
                 result=async {
                     activated.cancelled().await;
-                    run(link,actions,ticket,&output,events,&state).await
+                    run(link,actions,ticket,&output,events,&state,ready).await
                 }=>{
                     if let Err(error)=result {state.send_modify(|s|s.failed(error.to_string()));}
                 }
@@ -82,7 +85,14 @@ async fn run(
     output: &OutputHandles,
     events: broadcast::Sender<Vec<u8>>,
     state: &watch::Sender<ProcessState>,
+    ready: CancellationToken,
 ) -> Result<()> {
+    if let Some(proposal) = link.proposal.take() {
+        let mut ticket = ticket.lock().await;
+        proposal.activate(&mut link, &mut ticket).await?;
+    }
+    // The next transfer must capture the new ticket even if the command stays silent.
+    ready.cancel();
     let mut reply: Option<oneshot::Sender<bool>> = None;
     loop {
         tokio::select! {

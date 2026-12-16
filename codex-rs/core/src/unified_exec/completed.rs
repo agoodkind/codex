@@ -103,6 +103,9 @@ impl ProcessEntry {
         let freeze = if let Some(client) = self.process.worker()
             && !self.process.has_exited()
         {
+            if !client.ready.is_cancelled() {
+                return None;
+            }
             let guard = Arc::clone(&client.ticket).try_lock_owned().ok()?;
             if self.process.has_exited() {
                 return None;

@@ -126,7 +126,7 @@ When the replacement server resumes a chat, it restores the model, reasoning eff
 
 Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments.
 
-For local commands on a managed server, a separate worker owns the terminal. During an update, the replacement reconnects to that worker with the same Codex session ID. A running command keeps its operating system process ID. The new server can read unread output, send input, and stop the command. Only one server can acknowledge output at a time.
+For local commands on a managed server, a separate worker owns the terminal. During an update, the replacement reconnects to that worker with the same Codex session ID. A running command keeps its operating system process ID. The new server can read unread output, send input, and stop the command. Only one server can acknowledge output at a time. The worker replaces the reconnect ticket when the new owner activates the terminal. If the replacement disconnects before activation, the previous owner can still reconnect.
 
 Both servers must support terminal transfer. Older commands, remote executors, commands that depend on a local network proxy, and outstanding approvals can delay the handoff. Codex waits for them instead of repeating the work.
 
@@ -210,7 +210,7 @@ Fork Rust tests:
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
 | [Local commands](../codex-rs/core/src/unified_exec/process_manager_tests.rs) | `ag_local_executor_uses_complete_turn_exports`, `ag_live_update_collects_completed_output_once` |
-| [Terminal ownership](../codex-rs/core/src/unified_exec/host/tests.rs) | `ag_terminal_transfer_defers_receipts_until_commit` |
+| [Terminal ownership](../codex-rs/core/src/unified_exec/host/tests.rs) | `ag_terminal_transfer_defers_receipts_until_commit`, `ag_live_owner_changes_twice` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
