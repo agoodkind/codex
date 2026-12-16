@@ -10,7 +10,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - During CLI updates, Codex preserves partial answers to tool forms and questions. Tests verify that Codex restores the matching draft without submitting an answer.
 - Codex can restart after a voice call ends. A regression test checks that the active call delays restart and the terminal retains completed captions.
 
-- On Macs with Apple silicon, the CLI restarts after five seconds without typing while the daemon continues the turn. F6 postpones the restart for 15 minutes. Tests cover draft and attachment restoration, queued prompts, approvals, new chat persistence, and the restart countdown.
+- On Macs with Apple silicon, the CLI waits five quiet seconds to restart in a focused terminal and skips that wait in the background. F6 postpones either restart for 15 minutes. Tests cover consecutive updates during an active turn, focus changes, drafts, pasted input, the external editor, and transcript search.
 
 - Open terminals share CLI release checks and refresh stale results after a server update. Tests cover concurrent checks, numeric revisions, package verification, rollback, and installation during the next build.
 

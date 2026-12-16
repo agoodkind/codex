@@ -537,6 +537,25 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
         }
     }
 
+    // [ag] Keep the next input for normal dispatch if it arrived during serialization.
+    pub(crate) fn restart_input_pending(&self) -> bool {
+        let mut state = self
+            .broker
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.drain_failed || !state.pending_input.is_empty() {
+            return true;
+        }
+        let Some((events, next)) = state.active() else {
+            return true;
+        };
+        if next.is_pending() {
+            *next = Pin::new(events).poll_next(&mut Context::from_waker(std::task::Waker::noop()));
+        }
+        next.is_ready()
+    }
+
     /// Await a frame without consuming input during a pending terminal handoff.
     pub(crate) async fn next_event(&mut self, draw_only: bool) -> Option<TerminalInput> {
         if draw_only {
@@ -873,6 +892,22 @@ mod tests {
         assert!(matches!(stream.next().await, Some(TuiEvent::Mouse(m)) if m == drag(14)));
         assert!(matches!(stream.next().await, Some(TuiEvent::Mouse(m)) if m == release));
         assert!(matches!(stream.next().await, Some(TuiEvent::Key(k)) if k.code == KeyCode::Enter));
+    }
+
+    #[tokio::test]
+    async fn ag_background_restart_defers_for_pending_paste_and_focus() {
+        let (broker, handle, _draw_tx, draw_rx, focused) = setup();
+        focused.store(false, Ordering::Relaxed);
+        let mut stream = make_stream(broker, draw_rx, focused.clone());
+        handle.send(Ok(Event::Paste("unsent".into())));
+        handle.send(Ok(Event::FocusGained));
+        assert!(stream.restart_input_pending());
+        assert!(stream.restart_input_pending());
+        assert!(matches!(stream.next().await, Some(TuiEvent::Paste(text)) if text == "unsent"));
+        assert!(stream.restart_input_pending());
+        assert!(matches!(stream.next().await, Some(TuiEvent::FocusGained)));
+        assert!(focused.load(Ordering::Relaxed));
+        assert!(!stream.restart_input_pending());
     }
 
     #[tokio::test(flavor = "current_thread")]

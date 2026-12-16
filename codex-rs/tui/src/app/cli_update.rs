@@ -1,4 +1,4 @@
-//! [ag] A verified release restarts each local terminal after five quiet seconds.
+//! [ag] Only a focused terminal waits for five quiet seconds before a CLI update.
 
 use super::App;
 use super::AppServerTarget;
@@ -23,7 +23,7 @@ struct Countdown {
     deadline: Instant,
     postponed: bool,
     typing: bool,
-    announced: bool,
+    unfocused: bool,
 }
 
 impl Countdown {
@@ -33,7 +33,7 @@ impl Countdown {
             deadline: now + QUIET,
             postponed: false,
             typing: false,
-            announced: false,
+            unfocused: false,
         }
     }
 
@@ -50,7 +50,6 @@ impl Countdown {
             }) => {
                 self.deadline = now + LATER;
                 self.typing = false;
-                self.announced = false;
                 self.postponed = true;
                 return true;
             }
@@ -61,11 +60,26 @@ impl Countdown {
             | TuiEvent::Paste(_) => {
                 self.deadline = now + QUIET;
                 self.typing = true;
-                self.announced = false;
             }
+            TuiEvent::FocusLost => self.unfocused = true,
+            TuiEvent::FocusGained => self.focus(now, true),
             _ => {}
         }
         false
+    }
+
+    fn focus(&mut self, now: Instant, focused: bool) {
+        if focused && self.unfocused && !self.postponed {
+            self.deadline = now + QUIET;
+            self.typing = false;
+        }
+        self.unfocused = !focused;
+    }
+
+    fn ready(&mut self, now: Instant, focused: bool) -> bool {
+        self.focus(now, focused);
+        let remaining = self.remaining(now);
+        !self.postponed && (!focused || remaining == 0)
     }
 
     fn remaining(&mut self, now: Instant) -> u64 {
@@ -88,8 +102,9 @@ pub(super) struct Updates {
     #[cfg(unix)]
     last_save: Option<(codex_protocol::ThreadId, Instant)>,
     temporary: HashMap<codex_protocol::ThreadId, (uuid::Uuid, Instant)>,
-    #[cfg(unix)]
-    reservation: Option<tokio::sync::oneshot::Receiver<(codex_protocol::ThreadId, uuid::Uuid)>>,
+    prepared: HashMap<codex_protocol::ThreadId, Instant>,
+    reservation:
+        Option<tokio::sync::oneshot::Receiver<(codex_protocol::ThreadId, Option<uuid::Uuid>)>>,
     wake: Option<Instant>,
 }
 
@@ -139,7 +154,7 @@ impl Updates {
             #[cfg(unix)]
             last_save: None,
             temporary: HashMap::new(),
-            #[cfg(unix)]
+            prepared: HashMap::new(),
             reservation: None,
             wake: None,
         }
@@ -148,8 +163,28 @@ impl Updates {
     pub(super) async fn tick(&mut self) {
         let wake = self.wake;
         tokio::select! {
+            result = async {
+                match &mut self.reservation {
+                    Some(receiver) => receiver.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                self.reservation = None;
+                if let Ok((id, ticket)) = result {
+                    let until = Instant::now() + Duration::from_secs(45);
+                    if let Some(ticket) = ticket {
+                        self.temporary.insert(id, (ticket, until));
+                    } else {
+                        self.prepared.insert(id, until);
+                    }
+                }
+            }
             Some(path) = self.receiver.recv() => {
-                self.countdown = Some(Countdown::start(path, Instant::now()));
+                if let Some(active) = &mut self.countdown {
+                    active.path = path;
+                } else {
+                    self.countdown = Some(Countdown::start(path, Instant::now()));
+                }
             }
             _ = async {
                 match wake {
@@ -165,7 +200,10 @@ impl Updates {
             return false;
         };
         let handled = countdown.input(event, Instant::now());
-        if handled || countdown.typing {
+        if handled
+            || countdown.typing
+            || matches!(event, TuiEvent::FocusLost | TuiEvent::FocusGained)
+        {
             self.wake = Some(Instant::now());
         }
         handled
@@ -176,14 +214,28 @@ impl Updates {
         app: &mut App,
         inline: bool,
         safe: bool,
+        focused: bool,
         reporter: Option<&super::terminal_resume::Reporter>,
     ) -> Option<Restart> {
         let countdown = self.countdown.as_mut()?;
         let now = Instant::now();
+        let ready = countdown.ready(now, focused);
         self.wake = Some(now + Duration::from_secs(1));
+        let updating = app.chat_widget.daemon_updating();
+        let waiting_for_tickets = updating && temporary_threads(app).next().is_some();
+        if waiting_for_tickets || app.reconnect.offline {
+            self.temporary.clear();
+            self.prepared.clear();
+            self.reservation = None;
+            #[cfg(unix)]
+            {
+                self.last_save = None;
+            }
+        }
         if !matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
             || app.reconnect.offline
-            || app.chat_widget.daemon_updating()
+            // Temporary restart tickets belong to the server that issued them.
+            || waiting_for_tickets
             || app
                 .background_voice
                 .as_ref()
@@ -191,8 +243,9 @@ impl Updates {
             || app.daemon_restart.is_some()
             || app.chat_widget.is_read_only_view()
             || app.chat_widget.dot_room.is_some()
-            || app.overlay.is_some()
-            || app.defer_input_for_editor()
+            || matches!(&app.overlay, Some(overlay) if overlay.input_transcript().is_none_or(|reader| reader.is_dot_exchange() || reader.is_select_mode()))
+            || app.transcript_view.is_select_mode()
+            || app.chat_widget.external_editor_state() != crate::chatwidget::ExternalEditorState::Closed
         {
             if !countdown.postponed {
                 countdown.deadline = now + QUIET;
@@ -200,27 +253,32 @@ impl Updates {
             notice(app, None);
             return None;
         }
-        #[cfg(unix)]
-        if let Some(reservation) = &mut self.reservation {
-            match reservation.try_recv() {
-                Ok((id, ticket)) => {
-                    self.temporary
-                        .insert(id, (ticket, now + Duration::from_secs(45)));
-                    self.reservation = None;
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return None,
-                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                    self.reservation = None;
-                }
-            }
+        if self.reservation.is_some() {
+            return None;
         }
+        self.prepared.retain(|_, until| updating && now < *until);
         self.temporary.retain(|_, (_, until)| now < *until);
         // A new thread can have an ID before the daemon writes its history.
         // Keep the editor usable if an older server cannot save it yet.
         #[cfg(unix)]
         let waiting = temporary_threads(app)
             .find(|id| !self.temporary.contains_key(id))
-            .or_else(|| needs_persistence(app));
+            .or_else(|| needs_persistence(app))
+            .or_else(|| {
+                if !updating {
+                    return None;
+                }
+                app.current_displayed_thread_id()
+                    .into_iter()
+                    .chain(app.threads.side_threads.keys().copied())
+                    .chain(
+                        app.threads
+                            .side_threads
+                            .values()
+                            .map(|side| side.parent_thread_id),
+                    )
+                    .find(|id| !self.prepared.contains_key(id))
+            });
         #[cfg(unix)]
         if !countdown.postponed
             && let Some(id) = waiting
@@ -241,9 +299,7 @@ impl Updates {
                         .await
                     {
                         Ok(true) => {
-                            if let Some(ticket) = temporary {
-                                let _ = sender.send((id, ticket));
-                            }
+                            let _ = sender.send((id, temporary));
                         }
                         Ok(false) => {
                             tracing::info!(%id,"Waiting for the server to save this chat before restarting")
@@ -254,12 +310,16 @@ impl Updates {
                     }
                 });
             }
-            countdown.deadline = now + QUIET;
-            notice(app, Some("Update ready · Preparing open chats".into()));
+            notice(
+                app,
+                focused.then(|| "Update ready · Preparing open chats".into()),
+            );
             return None;
         }
         let remaining = countdown.remaining(now);
-        if countdown.postponed {
+        if !focused {
+            notice(app, None);
+        } else if countdown.postponed {
             notice(
                 app,
                 Some(format!(
@@ -267,7 +327,7 @@ impl Updates {
                     remaining.div_ceil(60)
                 )),
             );
-        } else if std::mem::take(&mut countdown.typing) {
+        } else if !ready && std::mem::take(&mut countdown.typing) {
             notice(app, Some("Update ready · Waiting for a pause".into()));
         } else if remaining > 0 {
             self.wake = Some(countdown.deadline.min(now + Duration::from_secs(1)));
@@ -277,25 +337,29 @@ impl Updates {
                     "Update ready · Restarting in {remaining}s · F6 to postpone"
                 )),
             );
-        } else if safe {
-            if !countdown.announced && app.chat_widget.can_capture_restart_input() {
-                countdown.announced = true;
-                notice(app, Some("Restarting Codex…".into()));
-                self.wake = Some(now + crate::tui::TARGET_FRAME_INTERVAL);
+        }
+        if ready {
+            // Pending terminal or application events can still invalidate a snapshot.
+            self.wake = Some(now + crate::tui::TARGET_FRAME_INTERVAL);
+            if !safe {
                 return None;
             }
             match snapshot(
                 app,
                 countdown.path.clone(),
                 inline,
+                focused,
                 reporter,
                 &self.temporary,
             ) {
                 Ok(Some(restart)) => return Some(restart),
                 Ok(None) => {
+                    self.wake = Some(now + Duration::from_secs(1));
                     countdown.deadline = now + QUIET;
-                    countdown.announced = false;
-                    notice(app, Some("Update ready · Waiting for a pause".into()));
+                    notice(
+                        app,
+                        focused.then(|| "Update ready · Waiting for a pause".into()),
+                    );
                 }
                 Err(error) => {
                     tracing::warn!("Cannot save input for CLI restart: {error:#}");
@@ -391,6 +455,7 @@ fn snapshot(
     app: &mut App,
     path: PathBuf,
     inline: bool,
+    focused: bool,
     reporter: Option<&super::terminal_resume::Reporter>,
     tickets: &HashMap<codex_protocol::ThreadId, (uuid::Uuid, Instant)>,
 ) -> anyhow::Result<Option<Restart>> {
@@ -540,7 +605,35 @@ fn snapshot(
             parked.insert(key.thread_id, saved);
         }
     }
+    let chooser = if let Some(focus) = app.chooser_focus() {
+        let chat = match app
+            .sidebar()
+            .expect("chooser has a sidebar")
+            .input_state()
+            .choice
+        {
+            super::sidebar::ChooserSelection::New => None,
+            super::sidebar::ChooserSelection::Chat(id)
+                if app.threads.side_threads.contains_key(&id) =>
+            {
+                Some(id)
+            }
+            _ => return Ok(None),
+        };
+        Some((focus == super::sidebar::PaneFocus::Sidebar, chat))
+    } else {
+        None
+    };
+    let transcript = match &app.overlay {
+        Some(crate::pager_overlay::Overlay::Transcript(reader)) => reader.restart_transcript(),
+        _ => app
+            .transcript_view
+            .restart_transcript(&app.transcript_cells),
+    };
     let session = Session {
+        chooser,
+        transcript,
+        unfocused: !focused,
         voice,
         temporary,
         sides,
@@ -646,6 +739,29 @@ pub(super) async fn restore(
     app.reconcile_saved_session_input(session.thread, &mut active.state)
         .await;
     app.chat_widget.restore_restart_input(active)?;
+    if let Some((focused, chat)) = session.chooser {
+        let pane = app.threads.sidebars.entry(Some(root)).or_default();
+        let focus = if focused {
+            super::sidebar::PaneFocus::Sidebar
+        } else {
+            super::sidebar::PaneFocus::Main
+        };
+        pane.show(super::sidebar::SidebarContent::Chooser, focus);
+        pane.restore_choice(chat.map_or(
+            super::sidebar::ChooserSelection::New,
+            super::sidebar::ChooserSelection::Chat,
+        ));
+    }
+    if session.inline && session.transcript.detailed {
+        app.open_transcript_overlay(tui);
+    }
+    if let Some(crate::pager_overlay::Overlay::Transcript(reader)) = &mut app.overlay {
+        reader.restore_restart_transcript(session.transcript);
+    } else {
+        let view = app.thread_views.current_mut();
+        view.transcript_view
+            .restore_restart_transcript(&view.transcript_cells, session.transcript);
+    }
     if crate::cli_restart::failed_candidate().is_some() {
         notice(
             app,
@@ -679,6 +795,115 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
 
+    #[test]
+    fn ag_background_restart_respects_focus_return_and_postponement() {
+        let start = Instant::now();
+        let mut countdown = Countdown::start("candidate".into(), start);
+        let background_ready_at_zero = countdown.ready(start, false);
+        assert!(background_ready_at_zero);
+        let regained = start + QUIET;
+        assert!(!countdown.ready(regained, true));
+        let focused_ready_at_four_seconds =
+            countdown.ready(regained + Duration::from_secs(4), true);
+        assert!(!focused_ready_at_four_seconds);
+        assert!(countdown.ready(regained + QUIET, true));
+        let postpone = TuiEvent::Key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
+        let later = regained + QUIET;
+        assert!(countdown.input(&postpone, later));
+        countdown.input(&TuiEvent::FocusLost, later);
+        let postponed_ready_at_fourteen_minutes =
+            countdown.ready(later + Duration::from_secs(14 * 60), false);
+        assert!(!postponed_ready_at_fourteen_minutes);
+        assert!(countdown.ready(later + LATER, false));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ag_background_restart_preserves_focus_and_input_twice() -> anyhow::Result<()> {
+        use crate::app::tests::make_test_app_with_channels;
+        use crate::app::tests::test_thread_session;
+        use crate::app::tests::test_turn;
+        use crate::chatwidget::ExternalEditorState;
+        use codex_app_server_protocol::ServerNotification;
+        use codex_app_server_protocol::TurnStartedNotification;
+        use codex_app_server_protocol::TurnStatus;
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("saved");
+        std::fs::write(&file, b"saved")?;
+        let thread = codex_protocol::ThreadId::new();
+        let mut session = test_thread_session(thread, temp.path().to_owned());
+        session.rollout_path = Some(file);
+        let original_input = "unsent draft";
+        for initial_focus in [true, false] {
+            let mut focused = initial_focus;
+            let (mut app, _events, _ops) = make_test_app_with_channels().await;
+            app.configure_test_session_quiet(session.clone());
+            app.chat_widget.apply_external_edit(original_input.into());
+            for candidate in ["second", "third"] {
+                app.config.check_for_update_on_startup = false;
+                app.app_server_target = AppServerTarget::LocalDaemon {
+                    endpoint: crate::resolve_remote_addr("ws://127.0.0.1:9999").unwrap(),
+                    allow_embedded_fallback: false,
+                };
+                app.chat_widget.handle_server_notification(
+                    ServerNotification::TurnStarted(TurnStartedNotification {
+                        thread_id: thread.to_string(),
+                        turn: test_turn("busy", TurnStatus::InProgress, vec![]),
+                    }),
+                    None,
+                );
+                assert!(app.chat_widget.is_task_running_for_test());
+                let mut updates = Updates::new(&app);
+                let (sender, receiver) = mpsc::unbounded_channel();
+                updates.receiver = receiver;
+                sender.send(candidate.into())?;
+                updates.tick().await;
+                let start = Instant::now();
+                if focused {
+                    assert!(
+                        updates
+                            .update(&mut app, false, true, focused, None)
+                            .is_none()
+                    );
+                    tokio::time::advance(Duration::from_secs(4)).await;
+                    assert!(
+                        updates
+                            .update(&mut app, false, true, focused, None)
+                            .is_none()
+                    );
+                    tokio::time::advance(Duration::from_secs(1)).await;
+                } else {
+                    app.chat_widget
+                        .set_external_editor_state(ExternalEditorState::Active);
+                    assert!(
+                        updates
+                            .update(&mut app, false, true, focused, None)
+                            .is_none()
+                    );
+                    app.chat_widget
+                        .set_external_editor_state(ExternalEditorState::Closed);
+                }
+                let restart = updates
+                    .update(&mut app, false, true, focused, None)
+                    .unwrap();
+                assert_eq!(
+                    Instant::now() - start,
+                    if focused { QUIET } else { Duration::ZERO }
+                );
+                let envelope = serde_json::to_value(restart)?;
+                let saved: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
+                focused = !saved.unfocused;
+                assert_eq!(focused, initial_focus);
+                let (mut resumed, _events, _ops) = make_test_app_with_channels().await;
+                resumed.configure_test_session_quiet(session.clone());
+                resumed.chat_widget.restore_restart_input(saved.input)?;
+                let restored_input = resumed.chat_widget.composer_draft_snapshot().text;
+                assert_eq!(restored_input, original_input);
+                app = resumed;
+            }
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn ag_cli_restart_keeps_drafts_with_their_daemon() -> anyhow::Result<()> {
         use crate::app::tests::make_test_app_with_channels;
@@ -696,8 +921,15 @@ mod tests {
             .input_states
             .insert(owner.thread(parked), saved.clone());
         app.chat_widget.apply_external_edit("active draft".into());
-        let restart =
-            snapshot(&mut app, "candidate".into(), false, None, &HashMap::new())?.unwrap();
+        let restart = snapshot(
+            &mut app,
+            "candidate".into(),
+            false,
+            true,
+            None,
+            &HashMap::new(),
+        )?
+        .unwrap();
         let envelope = serde_json::to_value(restart)?;
         let session: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
         assert_eq!(session.thread, active);
@@ -714,7 +946,17 @@ mod tests {
         app.threads
             .input_states
             .insert(BackendId::new().thread(parked), saved);
-        assert!(snapshot(&mut app, "candidate".into(), false, None, &HashMap::new())?.is_none());
+        assert!(
+            snapshot(
+                &mut app,
+                "candidate".into(),
+                false,
+                true,
+                None,
+                &HashMap::new()
+            )?
+            .is_none()
+        );
         Ok(())
     }
 
@@ -725,7 +967,7 @@ mod tests {
         app.configure_test_thread_quiet(active);
         crate::chatwidget::activate_voice_for_thread(&mut app.chat_widget, active);
         let attempt =
-            |app: &mut App| snapshot(app, "candidate".into(), false, None, &HashMap::new());
+            |app: &mut App| snapshot(app, "candidate".into(), false, true, None, &HashMap::new());
         assert!(attempt(&mut app)?.is_none());
         app.chat_widget.reset_realtime_conversation();
         app.chat_widget
@@ -757,7 +999,7 @@ mod tests {
             .insert(side, super::super::side::SideThreadState::new(parent));
         app.chat_widget.apply_external_edit("side draft".into());
         let attempt = |app: &mut App, tickets: &HashMap<_, _>| {
-            snapshot(app, "candidate".into(), false, None, tickets)
+            snapshot(app, "candidate".into(), false, true, None, tickets)
         };
         assert!(attempt(&mut app, &HashMap::new())?.is_none());
         let ticket = uuid::Uuid::new_v4();

@@ -56,6 +56,14 @@ impl Overlay {
 }
 
 impl TranscriptOverlay {
+    pub(crate) fn restart_transcript(&self) -> crate::cli_restart::Transcript {
+        self.view.restart_transcript(&self.cells)
+    }
+
+    pub(crate) fn restore_restart_transcript(&mut self, saved: crate::cli_restart::Transcript) {
+        self.view.restore_restart_transcript(&self.cells, saved);
+    }
+
     pub(crate) fn bookmark(&mut self) -> TranscriptBookmark {
         self.view.bookmark(&self.cells)
     }

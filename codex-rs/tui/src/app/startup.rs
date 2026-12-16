@@ -1853,7 +1853,12 @@ See the Codex keymap documentation for supported actions and examples."
                         let safe = can_read_terminal && !has_pending_app_events && !has_queued_thread_events
                             && !waiting_for_initial_session_configured && pending_startup_draft.is_none()
                             && !app.pending_startup_thread_start && app.pending_input_drain.is_none();
-                        if let Some(restart) = updates.update(&mut app, !tui.is_owned_screen(), safe, tui.terminal_resume.as_deref()) {
+                        let focused = tui.is_terminal_focused();
+                        if let Some(restart) = updates.update(&mut app, !tui.is_owned_screen(), safe, focused, tui.terminal_resume.as_deref())
+                            && app_event_rx.is_empty()
+                            && !tui_events.restart_input_pending()
+                            && focused == tui.is_terminal_focused()
+                        {
                             cli_restart = Some(restart);
                             break Ok(ExitReason::UserRequested);
                         }

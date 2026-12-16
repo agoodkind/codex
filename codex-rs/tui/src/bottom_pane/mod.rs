@@ -2142,11 +2142,12 @@ impl BottomPane {
                 questions.submission.is_none() && !questions.composer.is_in_paste_burst()
             })
             && !self.key_chord_pending
+            && !self.composer.is_in_paste_burst()
             && !self.composer.query_active()
             && self
                 .view_stack
                 .iter()
-                .all(|view| view.can_replay_after_restart())
+                .all(|view| !view.is_in_paste_burst() && view.can_replay_after_restart())
     }
 
     pub(crate) fn queued_prompt_needs_draw(&self) -> bool {
