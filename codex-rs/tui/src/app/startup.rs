@@ -424,6 +424,9 @@ impl App {
         let (app_event_tx, mut app_event_rx) = unbounded_channel();
         let saved_openings = super::sidebar_loading::Openings::default();
         let app_event_tx = AppEventSender::for_app(app_event_tx);
+        for server in std::iter::once(&mut app_server).chain(&mut other_backends) {
+            server.request_status = app_event_tx.request_status.clone();
+        }
         if let Some(message) = project_config_warning(&config) {
             app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
                 history_cell::StartupWarningsCell::new(vec![message]),

@@ -9472,9 +9472,11 @@ async fn change_directory_scenario() -> Result<()> {
             vec![json!({"threadId": original.to_string(), "cursor": null, "limit": 1})],
         );
         let output = history().join("");
-        insta::allow_duplicates! {
-            assert_snapshot!(output, @"■ Failed to change: thread/fork failed during TUI bootstrap: thread/fork failed: forced thread/name/set failure (code -32603)");
-        }
+        assert!(output.contains("Failed to change: The server rejected the request."));
+        assert!(output.contains("Method: thread/fork"));
+        assert!(output.contains(&format!("CLI: {}", crate::cli_version())));
+        assert!(output.contains("Error: forced thread/name/set failure"));
+        assert!(output.contains("Code: -32603"));
     }
     app.agents_mut().upsert(
         child, /*agent_nickname*/ None, /*agent_role*/ None, /*is_closed*/ false,

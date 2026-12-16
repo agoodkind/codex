@@ -118,6 +118,8 @@ When a server has open chats, Codex starts its replacement alongside it. The new
 
 During a managed handoff, the server that owns the parent chat accepts `/side` and `/fork` while the parent is working. If the parent changes servers during the request, Codex buffers the request until the new server takes over. Saved and temporary side chats can receive their initial context and start their own turns before the parent finishes.
 
+If the server rejects a fork, a side conversation, or a settings change, Codex displays the reason and the server’s error details. When the server reports `serverUpdating`, Codex explains when to retry. For a refused turn, the **Updating Codex** notice shows the details until the update ends. The CLI shows the version of the server handling the chat when it knows that version. Otherwise, it labels the connection version separately. The diagnostic log includes the request ID, chat ID, and available update state.
+
 Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments.
 
 For local commands on a managed server, a separate worker owns the terminal. During an update, the replacement reconnects to that worker with the same Codex session ID. A running command keeps its operating system process ID. The new server can read unread output, send input, and stop the command. Only one server can acknowledge output at a time.
@@ -172,6 +174,7 @@ Fork Rust tests:
 | [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) | `ag_blocking_picker_waits_past_the_answer_timeout`, `ag_restart_restores_only_the_pending_answer_without_submitting` |
 | [Asynchronous answers](../codex-rs/tui/src/bottom_pane/questions_tests.rs) | `ag_cli_restart_keeps_the_open_async_answer` |
 | [Tool form drafts](../codex-rs/tui/src/bottom_pane/mcp_server_elicitation.rs) | `ag_cli_restart_restores_the_matching_mcp_form` |
+| [Request diagnostics](../codex-rs/tui/src/app/tests/request_failure_tests.rs) | `ag_request_failure_shows_and_logs_side_chat_owner_and_server_details`, `ag_request_failure_reports_settings_cause_without_guessing_from_update_state` |
 | [Chrome tool host](../codex-rs/codex-mcp/src/connection_manager/browser_host_tests.rs) | `ag_only_chatgpt_local_chrome_registration_uses_host`, `ag_browser_host_reuses_chat_and_routes_approvals`, `ag_browser_host_streams_bytes_and_reports_disconnects` |
 | [MCP discovery and file verification](../codex-rs/codex-mcp/src/resource_client/commands/tests.rs) | `ag_prompt_pages_preserve_parameters_and_assistant_messages`, `ag_mcp_skill_rejects_modified_supporting_files` |
 | [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |

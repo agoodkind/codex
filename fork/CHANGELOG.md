@@ -9,6 +9,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - Codex replaces the terminal launcher after a successful CLI update. It reopens side chats and reserves temporary chats in memory. Tests cover parent selection, the side draft, and the local daemon’s confirmation.
 - During CLI updates, Codex preserves partial answers to tool forms and questions. Tests verify that Codex restores the matching draft without submitting an answer.
 - Codex can restart after a voice call ends. A regression test checks that the active call delays restart and the terminal retains completed captions.
+- The CLI explains fork and settings failures and logs the server’s response with the request and chat IDs. The update notice shows why the server refused a turn. Tests cover draft recovery, invalid settings, connection failures, unexpected server errors, and secret redaction.
 
 - On Macs with Apple silicon, the CLI restarts after five seconds without typing while the daemon continues the turn. F6 postpones the restart for 15 minutes. Tests cover draft and attachment restoration, queued prompts, approvals, new chat persistence, and the restart countdown.
 

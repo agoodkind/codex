@@ -465,7 +465,7 @@ impl AppServerSession {
         let resume_response = self
             .request_handle
             .request_typed(ClientRequest::ThreadResume {
-                request_id,
+                request_id: request_id.clone(),
                 params: params.clone(),
             })
             .await;
@@ -486,11 +486,13 @@ impl AppServerSession {
                     })?
             }
             Err(err) => {
-                if self.thread_params_mode() == ThreadParamsMode::Embedded
-                    && !self.uses_embedded_app_server()
-                    && super::resume_blocked_by_update(&err)
-                {
-                    self.update_preview = metadata.map(Box::new);
+                if super::resume_blocked_by_update(&err) {
+                    if self.thread_params_mode() == ThreadParamsMode::Embedded
+                        && !self.uses_embedded_app_server()
+                    {
+                        self.update_preview = metadata.map(Box::new);
+                    }
+                    return Err(self.request_failure(Some(thread_id), request_id, err));
                 }
                 return Err(bootstrap_request_error(
                     "thread/resume failed during TUI bootstrap",

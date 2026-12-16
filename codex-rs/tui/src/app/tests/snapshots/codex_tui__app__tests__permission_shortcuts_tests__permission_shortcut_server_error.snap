@@ -1,6 +1,10 @@
 ---
 source: tui/src/app/tests/permission_shortcuts_tests.rs
-assertion_line: 65
-expression: "next_history_message(&mut\nevents).replace(&thread_id.to_string(), \"<THREAD_ID>\")"
+assertion_line: 59
+expression: "next_history_message(&mut\nevents).replace(&thread_id.to_string(),\n\"<THREAD_ID>\").replace(crate::cli_version(), \"<CLI>\")"
 ---
-■ Failed to select permissions: thread/settings/update failed in TUI: thread/settings/update failed: thread not found: <THREAD_ID> (code -32600)
+■ Failed to select permissions. The server rejected the request.
+Method: thread/settings/update
+CLI: <CLI>
+Error: thread not found: <THREAD_ID>
+Code: -32600
