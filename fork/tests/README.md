@@ -14,6 +14,8 @@ Run `node fork/tests/remote-command.mjs` to start the exec-server from package A
 1. Run `docker pull alpine:latest` on a local Docker context.
 2. Run `node fork/tests/live-updates.mjs`. Save standard output to capture the JSON event log.
 
+Add `--daemon-only` to exercise both server replacements without selecting a new CLI package. This mode cannot verify a CLI update.
+
 The test copies the packages into a temporary home. It runs `app-server daemon update --from-cli --yes` and selects each CLI package locally. It skips scheduled release discovery and uses a local HTTP server as the model. The test keeps a model response, two Docker commands and an unfinished question open until both updates finish.
 
 Use `--foreground` to run the focused terminal without the question. Use `--background` to run the unfocused terminal and start the model turn through the app-server socket. Use `--smoke` to check both terminals and finish the operations on package A without starting an update.

@@ -11,6 +11,8 @@ import pty from "node-pty";
 import xterm from "@xterm/headless";
 
 const args = process.argv.slice(2);
+const daemonOnly = args.includes("--daemon-only");
+if (daemonOnly) args.splice(args.indexOf("--daemon-only"), 1);
 assert(
   args.length <= 1 &&
     ["--smoke", "--foreground", "--background", undefined].includes(args[0]),
@@ -316,7 +318,7 @@ async function upgrade(index) {
   const previous = inspect(pid());
   assert.equal(previous.bin, fs.realpathSync(managed));
   const exited = await watchProcess(previous, "exit");
-  for (const terminal of terminals) {
+  for (const terminal of daemonOnly ? [] : terminals) {
     // The initial CLI becomes the launcher during the first restart.
     terminal.waitExec = await watchProcess(
       inspect(terminal.client.pid),
@@ -391,6 +393,15 @@ async function upgrade(index) {
   for (const threadId of [thread, dockerThread])
     await observer.rpc("thread/resume", { threadId });
   await check("daemon" + index);
+  if (daemonOnly) {
+    const marker = fixture.delta();
+    if (foreground) await until("continued response", () => foreground.panel().includes(marker));
+    await dockerTurn("probe-send-" + index);
+    await side("after" + index);
+    await ptySide("after" + index);
+    await check("after" + index);
+    return;
+  }
   if (foreground) {
     foreground.draft = "preserved-draft-" + index;
     foreground.client.write(foreground.draft);
@@ -528,7 +539,7 @@ try {
 } finally {
   await cleanup();
 }
-trace(smoke ? "SMOKE PASS" : "PASS", {
+trace(smoke ? "SMOKE PASS" : daemonOnly ? "DAEMON ONLY PASS" : "PASS", {
   updates: builds.length - 1,
   counts: Object.fromEntries(counts),
 });
