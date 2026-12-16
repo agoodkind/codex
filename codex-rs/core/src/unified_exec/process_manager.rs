@@ -1520,6 +1520,30 @@ impl UnifiedExecProcessManager {
                 unified_exec_process_id = process_id,
                 process.id = params.process_id.as_str(),
             );
+            #[cfg(unix)]
+            if super::host::enabled()
+                && let Some(ctx) = tool_ctx
+                && ctx.step_context.turn.launch_environment.is_managed()
+                && start_options.network_policy_decider.is_none()
+                && let Some(connection) = environment.terminal_connection()
+            {
+                let cancel = start_options.cancel_before_start;
+                let (ticket, link) = super::host::start_remote(
+                    connection,
+                    params,
+                    ctx.step_context.turn.sub_id.clone(),
+                    cancel.clone(),
+                )
+                .await
+                .map_err(|err| {
+                    if cancel.is_some_and(|token| token.is_cancelled()) {
+                        UnifiedExecError::Cancelled
+                    } else {
+                        UnifiedExecError::create_process(err.to_string())
+                    }
+                })?;
+                return UnifiedExecProcess::from_worker(ticket, link, None).await;
+            }
             let started = backend
                 .start_with_options(params, start_options)
                 .await

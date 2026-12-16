@@ -118,6 +118,8 @@ async fn run(
                     Event::Reply(ok)=>{
                         if let Some(tx)=reply.take(){let _=tx.send(ok);}
                     }
+                    Event::Failed(message)=>anyhow::bail!("{message}"),
+                    Event::Denied=>state.send_modify(|s|s.sandbox_denied=true),
                     Event::Exit(code)=>{
                         let _guard=ticket.lock().await;
                         state.send_modify(|s|s.exited(Some(code)));

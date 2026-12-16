@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Managed servers can reconnect to a default WebSocket executor through a terminal worker. A regression test checks the final output and exit status across two changes of owner.
+
 - Terminal workers reject earlier reconnect tickets after each successful transfer. Tests cover two replacements and rollback before activation.
 
 - Compatible managed servers reconnect to running local commands during an update. The same terminal accepts input after the transfer. Tests cover unread output, receipt order, and exit status across two changes of owner.

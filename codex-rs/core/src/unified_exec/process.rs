@@ -474,7 +474,7 @@ impl UnifiedExecProcess {
         let (worker, actions) = super::host::Client::new(ticket);
         let mut managed = Self::new(
             ProcessHandle::Worker(worker),
-            Some(sandbox),
+            sandbox,
             OutputDrainPolicy::WaitForOutputClosure,
         );
         let restored = buffers.is_some();

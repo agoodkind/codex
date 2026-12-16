@@ -111,7 +111,7 @@ mod tests {
             sequence: 0,
             turn: "turn".into(),
             started_ms: 0,
-            sandbox: SandboxType::None,
+            sandbox: Some(SandboxType::None),
         };
         let mut pending = Some(vec![42]);
         let mut current = worker.clone();

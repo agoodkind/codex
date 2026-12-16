@@ -12,7 +12,7 @@ async fn ag_terminal_transfer_defers_receipts_until_commit() -> Result<()> {
         generation: Some(0),
         sequence: 0,
         turn: "turn".into(),
-        sandbox: SandboxType::None,
+        sandbox: Some(SandboxType::None),
         started_ms: 0,
     };
     let mut saved = OutputBuffers::default();
