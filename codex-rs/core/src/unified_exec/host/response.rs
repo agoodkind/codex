@@ -22,7 +22,9 @@ use uuid::Uuid;
 
 const MAX_PREFIX: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Serialize, Deserialize)]
+pub(crate) mod websocket;
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Route {
     system: bool,
     sensitive: bool,
@@ -53,6 +55,8 @@ pub(crate) struct Ticket {
     nonce: Uuid,
     pub(crate) turn: String,
     delivered: usize,
+    #[serde(default)]
+    websocket: bool,
     guard: Option<super::guard::Guard>,
 }
 
@@ -80,8 +84,7 @@ impl crate::CodexThread {
             sampling.detached.load(Ordering::Acquire) && sampling.resumable.load(Ordering::Acquire),
             "Response changed during capture"
         );
-        let mut ticket = sampling.snapshot().context("Missing response worker")?;
-        ticket.delivered = sampling.delivered.load(Ordering::Acquire);
+        let ticket = sampling.snapshot().context("Missing response worker")?;
         ensure!(ticket.turn == turn, "Response belongs to another turn");
         Ok(Some(serde_json::to_vec(&ticket)?))
     }
@@ -128,10 +131,13 @@ impl Sampling {
     }
 
     pub(crate) fn snapshot(&self) -> Option<Ticket> {
-        self.ticket
+        let mut ticket = self
+            .ticket
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .clone()?;
+        ticket.delivered = self.delivered.load(Ordering::Acquire);
+        Some(ticket)
     }
 
     pub(crate) fn restore(ticket: Ticket) -> Self {
@@ -148,6 +154,10 @@ pub(crate) fn recovering() -> bool {
     ACTIVE
         .try_with(|s| s.recovering.load(Ordering::Acquire))
         .unwrap_or(false)
+}
+
+pub(crate) fn recovering_websocket() -> bool {
+    recovering() && ACTIVE.with(|s| s.snapshot().is_some_and(|ticket| ticket.websocket))
 }
 
 pub(crate) type Headers = Vec<(String, Vec<u8>, bool)>;
@@ -258,7 +268,8 @@ impl HttpTransport for Transport {
             let ticket = state
                 .snapshot()
                 .ok_or_else(|| TransportError::Build("Missing response ticket".into()))?;
-            if self.turn.as_ref() != Some(&ticket.turn) || self.route.is_none() {
+            if ticket.websocket || self.turn.as_ref() != Some(&ticket.turn) || self.route.is_none()
+            {
                 return Err(TransportError::Build(
                     "Response owner or route changed".into(),
                 ));
@@ -443,6 +454,7 @@ async fn pump(
         turn,
         nonce: Uuid::new_v4(),
         delivered: 0,
+        websocket: false,
         guard,
     };
     let mut prefix = Vec::<u8>::new();

@@ -720,6 +720,7 @@ impl ResponsesWebsocketConnection {
 }
 
 mod connector;
+pub mod managed;
 
 /// Client for connecting to the Responses WebSocket endpoint for one provider.
 pub struct ResponsesWebsocketClient {

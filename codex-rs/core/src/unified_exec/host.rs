@@ -62,6 +62,7 @@ enum Backend {
     Remote(Box<remote::Launch>),
     Response(Box<response::Launch>),
     Voice(Box<crate::realtime_conversation::worker::Launch>),
+    Websocket(Box<response::websocket::Launch>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -287,6 +288,7 @@ async fn serve(mut link: Link) -> Result<()> {
         Backend::Remote(launch) => return remote::serve(link, *launch).await,
         Backend::Response(launch) => return response::serve(link, *launch).await,
         Backend::Voice(launch) => return serve_voice(link, *launch).await,
+        Backend::Websocket(launch) => return response::websocket::serve(link, *launch).await,
     };
     let dir = tempfile::Builder::new()
         .prefix("cx-")

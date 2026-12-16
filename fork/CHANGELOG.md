@@ -12,6 +12,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 - Compatible managed servers can transfer a single blocking question after the model finishes its response. Tests cover repeated updates, competing answers, disconnects and compatibility with older servers.
 - A managed server can resume an open HTTP response during an update. The worker test checks two reconnects and a final response on the original stream.
+- Managed servers that support `responses/v2` can resume the first response on a new model WebSocket. A local WebSocket test checks a single request and the displayed text across two changes of owner.
 
 - During an update, a running terminal can report its current output before the poll deadline. Tests verify that Codex waits for input acknowledgment, preserves later output, and keeps the original deadline for commands without a transferable worker.
 

@@ -191,7 +191,7 @@ impl Router {
         self.live_questions =
             bridge::command(&self.path, "transfer:questions".into()).await? == "question/v1";
         self.live_responses =
-            bridge::command(&self.path, "transfer:responses".into()).await? == "responses/v1";
+            bridge::command(&self.path, "transfer:responses".into()).await? == "responses/v2";
         self.live_compaction = self.live_responses
             && bridge::command(&self.path, "transfer:compaction".into()).await? == "compaction/v1";
         self.live_terminals =
@@ -590,7 +590,7 @@ impl Router {
             "transfer:questions" => "question/v1".into(),
             "transfer:permissions" => "permissions/v1".into(),
             "transfer:commandReviews" => "commandReviews/v1".into(),
-            "transfer:responses" => "responses/v1".into(),
+            "transfer:responses" => "responses/v2".into(),
             "transfer:compaction" => "compaction/v1".into(),
             "transfer:remote" => {
                 super::transfer::remote_identity(processor).unwrap_or_else(|| "unsupported".into())
