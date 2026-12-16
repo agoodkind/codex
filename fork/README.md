@@ -114,7 +114,11 @@ When a server has open chats, Codex starts its replacement alongside it. The new
 
 During a managed handoff, the server that owns the parent chat accepts `/side` and `/fork` while the parent is working. If the parent changes servers during the request, Codex buffers the request until the new server takes over. Saved and temporary side chats can receive their initial context and start their own turns before the parent finishes.
 
-Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments. A completed background command retains its process ID until the next poll collects its unread output. Codex waits for live commands and outstanding approvals instead of repeating the work.
+Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments.
+
+For local commands on a managed server, a separate worker owns the terminal. During an update, the replacement reconnects to that worker with the same Codex session ID. A running command keeps its operating system process ID. The new server can read unread output, send input, and stop the command. Only one server can acknowledge output at a time.
+
+Both servers must support terminal transfer. Older commands, remote executors, commands that depend on a local network proxy, and outstanding approvals can delay the handoff. Codex waits for them instead of repeating the work.
 
 Temporary chats and their subagents transfer their model context through a private local socket. The terminal retains their transcript and queued messages in memory. Codex does not create a saved conversation for them.
 
@@ -124,7 +128,7 @@ If the updater disconnects, compatible servers continue serving each chat from i
 
 The terminal displays **Updating Codex** during a transfer. After two minutes of unsuccessful retries, **Reconnecting to Codex** displays the chat ID. Codex keeps retrying automatically. Press **Ctrl+R** to retry immediately. A separate process that owns the chat outside an update still triggers the read-only notice. Press **Esc** for the command center, **Ctrl+T** for the transcript, or **Q** or **Ctrl+C** to exit that view.
 
-During a managed update, `codex app-server daemon version` includes a `handoff` object. It reports both versions, process IDs, elapsed time, update phase, and the first and latest failures. When both servers support recovery, `ownership` reports the conversation counts and pending transfers. The update ID matches the records in the daemon logs.
+During a managed update, `codex app-server daemon version` includes a `handoff` object. It reports both versions, process IDs, elapsed time, update phase, and the first and latest failures. When both servers support recovery, `ownership` reports the conversation counts and pending transfers. The update ID matches the records in the daemon logs. The `ownership.waiting` entries show the chat ID, current activity, and any terminal IDs still waiting for transfer.
 
 During a transfer, the daemon buffers up to 128 requests and 16 MiB across all chats. It releases pending requests when the client disconnects. Each connection tracks up to 128 outstanding handoff receipts within 256 KiB. Codex rejects excess requests before forwarding them. If a reply times out, Codex reports the uncertain outcome and does not repeat the operation.
 
@@ -188,6 +192,7 @@ Fork Rust tests:
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
 | [Local commands](../codex-rs/core/src/unified_exec/process_manager_tests.rs) | `ag_local_executor_uses_complete_turn_exports`, `ag_live_update_collects_completed_output_once` |
+| [Terminal ownership](../codex-rs/core/src/unified_exec/host/tests.rs) | `ag_terminal_transfer_defers_receipts_until_commit` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |

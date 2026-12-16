@@ -1,4 +1,4 @@
-//! [ag] Preserve the final unread poll of a command without starting a new process.
+//! [ag] Retain completed output and reconnect running terminals across daemon updates.
 use super::MAX_UNIFIED_EXEC_PROCESSES;
 use super::ProcessEntry;
 use super::ProcessStore;
@@ -37,6 +37,9 @@ pub struct CompletedCommand {
     hook_command: String,
     tool_cwd: Option<PathUri>,
     failure: Option<String>,
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker: Option<WorkerSnapshot>,
 }
 
 impl std::fmt::Debug for CompletedCommand {
@@ -48,8 +51,42 @@ impl std::fmt::Debug for CompletedCommand {
     }
 }
 
+#[cfg(unix)]
+#[derive(Clone, Serialize, Deserialize)]
+struct WorkerSnapshot {
+    ticket: super::host::Ticket,
+    permissions: super::TerminalPermissions,
+    tty: bool,
+    pending: String,
+    transcript: String,
+    // Freeze the output cursor until Core commits or abandons this snapshot.
+    #[serde(skip)]
+    _freeze: Option<Arc<tokio::sync::OwnedMutexGuard<super::host::Ticket>>>,
+    #[serde(skip)]
+    _lease: Option<Arc<std::fs::File>>,
+}
+
+impl CompletedCommand {
+    pub fn is_live(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.worker.is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+}
+
 impl ProcessEntry {
     fn can_transfer(&self) -> bool {
+        #[cfg(unix)]
+        if self.process.worker().is_some() && !self.process.has_exited() {
+            return self.permissions.transferable()
+                && self.network_approval.is_none()
+                && !self.initial_exec_command_active.load(Ordering::Acquire);
+        }
         self.process.has_exited()
             && self.process.exit_published.is_cancelled()
             && self.process.output_handles().output_closed.is_cancelled()
@@ -62,12 +99,44 @@ impl ProcessEntry {
             return None;
         }
         let _interaction = self.process.interaction_lock().try_lock_owned().ok()?;
+        #[cfg(unix)]
+        let freeze = if let Some(client) = self.process.worker()
+            && !self.process.has_exited()
+        {
+            let guard = Arc::clone(&client.ticket).try_lock_owned().ok()?;
+            if self.process.has_exited() {
+                return None;
+            }
+            Some(guard)
+        } else {
+            None
+        };
         let buffer = self
             .process
             .output_handles()
             .output_buffer
             .try_lock()
             .ok()?;
+        #[cfg(unix)]
+        let worker = if let Some(guard) = freeze {
+            use base64::Engine;
+            let encoder = base64::engine::general_purpose::STANDARD;
+            let lease = guard
+                .reserve()
+                .inspect_err(|error| tracing::warn!(%error,"Cannot reserve terminal during update"))
+                .ok()?;
+            Some(WorkerSnapshot {
+                ticket: guard.clone(),
+                _lease: Some(Arc::new(lease)),
+                permissions: self.permissions.clone(),
+                tty: self.tty,
+                pending: encoder.encode(buffer.pending.to_bytes_with_omission_marker()),
+                transcript: encoder.encode(buffer.transcript.to_bytes_with_omission_marker()),
+                _freeze: Some(Arc::new(guard)),
+            })
+        } else {
+            None
+        };
         let output = CapturedStream::from(&buffer.pending);
         Some(CompletedCommand {
             process_id: self.process_id,
@@ -84,6 +153,8 @@ impl ProcessEntry {
             tool_cwd: (self.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID)
                 .then(|| self.cwd.clone()),
             failure: self.process.failure_message(),
+            #[cfg(unix)]
+            worker,
         })
     }
 }
@@ -91,6 +162,12 @@ impl ProcessEntry {
 impl ProcessStore {
     pub(crate) fn commit_transfer(&mut self) {
         self.transferred = true;
+        #[cfg(unix)]
+        for entry in self.processes.values() {
+            if let Some(worker) = entry.process.worker() {
+                worker.detached.cancel();
+            }
+        }
     }
 
     fn empty(&self) -> bool {
@@ -99,8 +176,7 @@ impl ProcessStore {
 }
 
 impl CodexThread {
-    /// Copy only completed commands that have published their final events.
-    /// A busy terminal or an outstanding approval requires the original owner.
+    /// Capture terminal receipts only after each active interaction completes.
     pub async fn completed_commands_for_update(&self) -> Option<Vec<CompletedCommand>> {
         self.session
             .services
@@ -109,7 +185,40 @@ impl CodexThread {
             .await
     }
 
-    /// Restore read-only terminal results before allowing another model request.
+    /// [ag] Report terminal IDs without command text, output, or host credentials.
+    pub async fn pending_update_terminals(&self) -> Vec<i32> {
+        let manager = &self.session.services.unified_exec_manager;
+        let store = manager.process_store.lock().await;
+        let mut ids = store
+            .processes
+            .values()
+            .filter(|entry| !entry.can_transfer())
+            .map(|entry| entry.process_id)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// [ag] Only acknowledge new output after every worker and turn can resume.
+    pub async fn activate_transferred_commands(&self) {
+        #[cfg(unix)]
+        for entry in self
+            .session
+            .services
+            .unified_exec_manager
+            .process_store
+            .lock()
+            .await
+            .processes
+            .values()
+        {
+            if let Some(worker) = entry.process.worker() {
+                worker.activated.cancel();
+            }
+        }
+    }
+
+    /// Restore commands before allowing another model request.
     pub async fn restore_completed_commands(
         &self,
         commands: Vec<CompletedCommand>,
@@ -117,10 +226,14 @@ impl CodexThread {
         self.session
             .services
             .unified_exec_manager
-            .restore_completed(commands)
+            .restore_commands(commands, Some(&self.session))
             .await
     }
 }
+
+#[cfg(unix)]
+#[path = "restore.rs"]
+mod restore;
 
 impl UnifiedExecProcessManager {
     pub(crate) async fn begin_command_transfer(&self) -> bool {
@@ -164,9 +277,18 @@ impl UnifiedExecProcessManager {
         Some(captured)
     }
 
+    #[cfg(test)]
     pub(super) async fn restore_completed(
         &self,
         commands: Vec<CompletedCommand>,
+    ) -> CodexResult<()> {
+        self.restore_commands(commands, None).await
+    }
+
+    async fn restore_commands(
+        &self,
+        commands: Vec<CompletedCommand>,
+        _session: Option<&Arc<crate::session::session::Session>>,
     ) -> CodexResult<()> {
         if commands.len() > MAX_UNIFIED_EXEC_PROCESSES
             || commands.iter().any(|command| {
@@ -192,9 +314,40 @@ impl UnifiedExecProcessManager {
                 "Invalid or duplicate terminal ID in update".into(),
             ));
         }
+        #[cfg(unix)]
+        let mut staged = Vec::new();
+        #[cfg(unix)]
+        let mut workers = Vec::new();
+        #[cfg(unix)]
+        for command in &commands {
+            if let Some(worker) = &command.worker {
+                let session = _session
+                    .ok_or_else(|| CodexErr::InvalidRequest("Missing terminal session".into()))?;
+                let entry = worker
+                    .restore(command, session)
+                    .await
+                    .map_err(|err| CodexErr::Fatal(format!("Cannot restore terminal: {err}")))?;
+                if let Some(client) = entry.process.worker() {
+                    staged.push(client.detached.clone().drop_guard());
+                }
+                workers.push(entry);
+            }
+        }
         store.captured = false;
         store.reserved_process_ids.extend(ids);
+        // A failed attachment leaves the previous receipt available for rollback.
+        #[cfg(unix)]
+        for guard in staged {
+            guard.disarm();
+        }
+        #[cfg(unix)]
+        for entry in workers {
+            store.processes.insert(entry.process_id, entry);
+        }
         for command in commands {
+            if command.is_live() {
+                continue;
+            }
             store
                 .completed
                 .insert(command.process_id, Arc::new(command));

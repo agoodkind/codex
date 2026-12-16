@@ -1047,6 +1047,11 @@ fn stage_str(stage: Stage) -> &'static str {
 }
 
 fn main() -> anyhow::Result<()> {
+    // [ag] A terminal worker reads its prepared launch only from the inherited socket.
+    #[cfg(unix)]
+    if codex_core::command_worker()? {
+        return Ok(());
+    }
     // [ag] Claim the private restart channel before launching helpers or threads.
     #[cfg(target_os = "macos")]
     codex_tui::cli_restart::initialize()?;

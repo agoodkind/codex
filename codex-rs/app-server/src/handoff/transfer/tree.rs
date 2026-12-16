@@ -269,6 +269,14 @@ pub(super) async fn release(
                 let Some(info) = Transfer::capture(thread).await else {
                     return false;
                 };
+                if !router.live_terminals
+                    && info
+                        .commands
+                        .iter()
+                        .any(codex_core::CompletedCommand::is_live)
+                {
+                    return false;
+                }
                 captured.push(info);
             }
             let legacy = root.multi_agent_version() == Some(MultiAgentVersion::V1);
@@ -417,12 +425,29 @@ pub(in crate::handoff) async fn resume(
     processor: &MessageProcessor,
     transfer: &Transfer,
 ) -> Result<()> {
+    // [ag] Keep worker output unacknowledged while rollback can still reclaim the snapshot.
+    let mut terminals = Vec::new();
+    for member in transfer
+        .members()
+        .filter(|m| m.commands.iter().any(codex_core::CompletedCommand::is_live))
+    {
+        terminals.push(
+            processor
+                .thread_processor
+                .thread_manager
+                .get_thread(member.id)
+                .await?,
+        );
+    }
     let barrier = codex_core::UpdateBarrier::new();
     for member in transfer.children.iter().chain(std::iter::once(transfer)) {
         if let Err(error) = resume_member(processor, member, &barrier).await {
             barrier.abort().await;
             return Err(error);
         }
+    }
+    for thread in terminals {
+        thread.activate_transferred_commands().await;
     }
     barrier.commit();
     Ok(())

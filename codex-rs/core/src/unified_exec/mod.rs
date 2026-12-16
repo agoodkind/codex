@@ -47,6 +47,9 @@ use codex_core_plugins::PluginMetricsSidecar;
 mod async_watcher;
 mod command_sessions;
 mod completed;
+// [ag] The worker keeps the original terminal open across daemon replacements.
+#[cfg(unix)]
+pub(crate) mod host;
 pub use completed::CompletedCommand;
 mod errors;
 mod oneshot;

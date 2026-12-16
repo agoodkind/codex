@@ -30,7 +30,8 @@ use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+// [ag] Preserve the launch policy for stdin review across a private daemon handoff.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NetworkProxySpec {
     base_config: NetworkProxyConfig,
     requirements: Option<NetworkConstraints>,

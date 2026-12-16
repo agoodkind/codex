@@ -105,6 +105,33 @@ pub(crate) enum IdleUpdateDecision {
 }
 
 impl CodexThread {
+    // [ag] Inspect delays without changing command reservations or pausing a turn.
+    pub async fn update_activity(&self) -> Option<&'static str> {
+        let session = &self.session;
+        if session.conversation.running_state().await.is_some() {
+            Some("voice")
+        } else if super::async_compaction::running(session).await {
+            Some("compaction")
+        } else if session.services.code_mode_service.has_active_cells() {
+            Some("tool")
+        } else if !session
+            .services
+            .unified_exec_manager
+            .startup_publications
+            .is_empty()
+        {
+            Some("terminalStart")
+        } else if !session.approval_publications.is_empty()
+            || *session.subscribe_elicitation_pause_state().borrow()
+        {
+            Some("approval")
+        } else if self.has_active_turn().await {
+            Some("activeTurn")
+        } else {
+            None
+        }
+    }
+
     // [ag] The residency guard excludes new deliveries while a worker unloads.
     pub(crate) async fn can_evict_for_update(&self) -> bool {
         !has_background_work(&self.session).await

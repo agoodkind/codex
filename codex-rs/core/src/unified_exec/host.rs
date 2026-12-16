@@ -1,0 +1,371 @@
+//! [ag] One private worker owns each local terminal. A daemon can detach and give
+//! its successor the last accepted output sequence without restarting the command.
+
+use anyhow::{Context, Result, ensure};
+use codex_sandboxing::SandboxType;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+
+mod client;
+#[cfg(test)]
+mod tests;
+pub(super) use client::Client;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::OnceLock;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+const FLAG: &str = "--codex-managed-terminal";
+static EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
+const ATTACH_WINDOW: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Ticket {
+    path: PathBuf,
+    nonce: Uuid,
+    pub(super) sequence: u64,
+    pub(super) turn: String,
+    pub(super) started_ms: i64,
+    pub(super) sandbox: SandboxType,
+}
+
+impl Ticket {
+    pub(super) fn reserve(&self) -> std::io::Result<std::fs::File> {
+        let lease = std::fs::File::open(self.path.with_file_name("lease"))?;
+        lease.lock_shared()?;
+        Ok(lease)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Launch {
+    program: std::ffi::OsString,
+    args: Vec<String>,
+    cwd: PathBuf,
+    env: HashMap<String, String>,
+    arg0: Option<String>,
+    tty: bool,
+    sandbox: SandboxType,
+    fds: Vec<i32>,
+    turn: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) enum Request {
+    Consumed(u64),
+    Write(Vec<u8>),
+    Interrupt,
+    Stop,
+    Graceful,
+    ExitReceipt,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) enum Event {
+    Output { sequence: u64, data: Vec<u8> },
+    Reply(bool),
+    Exit(i32),
+}
+
+pub(super) struct Link {
+    pub(super) reader: Lines<BufReader<OwnedReadHalf>>,
+    pub(super) writer: OwnedWriteHalf,
+}
+
+impl Link {
+    fn new(socket: UnixStream) -> Self {
+        let (reader, writer) = socket.into_split();
+        Self {
+            reader: BufReader::new(reader).lines(),
+            writer,
+        }
+    }
+}
+
+pub(super) async fn send(writer: &mut OwnedWriteHalf, value: &impl Serialize) -> Result<()> {
+    let mut bytes = serde_json::to_vec(value)?;
+    bytes.push(b'\n');
+    writer.write_all(&bytes).await?;
+    Ok(())
+}
+
+pub(super) async fn receive<T: serde::de::DeserializeOwned>(
+    reader: &mut Lines<BufReader<OwnedReadHalf>>,
+) -> Result<T> {
+    let line = reader
+        .next_line()
+        .await?
+        .context("Terminal connection closed")?;
+    serde_json::from_str(&line).context("Invalid terminal message")
+}
+
+pub fn command_worker() -> Result<bool> {
+    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(FLAG)) {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("app-server")) {
+            let _ = EXECUTABLE.set(std::env::current_exe()?.canonicalize()?);
+        }
+        return Ok(false);
+    }
+    // SAFETY: fcntl duplicates the inherited socket and prevents inheritance by the command.
+    let fd = unsafe { libc::fcntl(0, libc::F_DUPFD_CLOEXEC, 3) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    // SAFETY: This worker owns the duplicate exclusively.
+    let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
+    stream
+        .peer_addr()
+        .context("Terminal worker requires its private socket")?;
+    stream.set_nonblocking(true)?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async move { serve(Link::new(UnixStream::from_std(stream)?)).await })?;
+    Ok(true)
+}
+
+pub(super) fn enabled() -> bool {
+    EXECUTABLE.get().is_some()
+}
+
+pub(super) async fn start(
+    request: codex_sandboxing::SpawnRequest<'_>,
+    turn: String,
+) -> Result<(Ticket, Link)> {
+    let (parent, child) = std::os::unix::net::UnixStream::pair()?;
+    parent.set_nonblocking(true)?;
+    let mut link = Link::new(UnixStream::from_std(parent)?);
+    let fds = request.inherited_fds.as_slice().to_vec();
+    ensure!(fds.iter().all(|fd| *fd > 2), "Invalid launch descriptor");
+    let mut command = tokio::process::Command::new(
+        EXECUTABLE
+            .get()
+            .context("Missing managed terminal executable")?,
+    );
+    command
+        .arg(FLAG)
+        .stdin(Stdio::from(OwnedFd::from(child)))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(false);
+    command.as_std_mut().process_group(0);
+    let inherited = fds.clone();
+    // SAFETY: only async-signal-safe operations run in the child before exec.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in &inherited {
+                if libc::fcntl(*fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut worker = command.spawn().context("Cannot start terminal worker")?;
+    drop(command);
+    tokio::spawn(async move {
+        let _ = worker.wait().await;
+    });
+    let launch = Launch {
+        program: request.program.to_owned(),
+        args: request.args.to_vec(),
+        cwd: request.cwd.to_owned(),
+        env: request.env.clone(),
+        arg0: request.arg0.clone(),
+        tty: request.tty,
+        sandbox: request.sandbox,
+        fds,
+        turn,
+    };
+    send(&mut link.writer, &launch).await?;
+    let result: std::result::Result<Ticket, String> = receive(&mut link.reader).await?;
+    Ok((result.map_err(anyhow::Error::msg)?, link))
+}
+
+pub(super) async fn attach(ticket: &Ticket) -> Result<Link> {
+    let socket = UnixStream::connect(&ticket.path)
+        .await
+        .context("Cannot reconnect to the terminal worker")?;
+    let mut link = Link::new(socket);
+    send(&mut link.writer, &(ticket.nonce, ticket.sequence)).await?;
+    ensure!(
+        timeout(Duration::from_secs(10), receive::<bool>(&mut link.reader)).await??,
+        "Terminal worker rejected attachment"
+    );
+    Ok(link)
+}
+
+async fn serve(mut link: Link) -> Result<()> {
+    let launch: Launch = receive(&mut link.reader).await?;
+    let dir = tempfile::Builder::new()
+        .prefix("cx-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let lease = std::fs::File::create_new(dir.path().join("lease"))?;
+    let path = dir.path().join("io");
+    let listener = UnixListener::bind(&path)?;
+    let mut ticket = Ticket {
+        path,
+        nonce: Uuid::new_v4(),
+        sequence: 0,
+        turn: launch.turn,
+        sandbox: launch.sandbox,
+        started_ms: chrono::Utc::now().timestamp_millis(),
+    };
+    let result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
+        program: &launch.program,
+        args: &launch.args,
+        cwd: &launch.cwd,
+        env: &launch.env,
+        arg0: &launch.arg0,
+        tty: launch.tty,
+        stdin_open: launch.tty,
+        sandbox: launch.sandbox,
+        windows_sandbox: None,
+        inherited_fds: codex_utils_pty::ChildFds::Attached(&launch.fds),
+    })
+    .await;
+    let mut child = match result {
+        Ok(child) => child,
+        Err(error) => {
+            send(
+                &mut link.writer,
+                &std::result::Result::<Ticket, _>::Err(error.to_string()),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    send(
+        &mut link.writer,
+        &std::result::Result::<_, String>::Ok(&ticket),
+    )
+    .await?;
+    let mut pending = None;
+    let mut exit = None;
+    loop {
+        match exchange(
+            &mut link,
+            &mut child,
+            &mut ticket.sequence,
+            &mut pending,
+            &mut exit,
+        )
+        .await
+        {
+            Ok(()) => return Ok(()),
+            Err(_) => drop(link),
+        }
+        // The sender retains a shared file lock until promotion or rollback.
+        // Reap abandoned workers only when neither server owns a snapshot.
+        link = loop {
+            match timeout(ATTACH_WINDOW, async {
+                loop {
+                    let (socket, _) = listener.accept().await?;
+                    let mut next = Link::new(socket);
+                    let Ok(Ok((nonce, last))) = timeout(
+                        Duration::from_secs(3),
+                        receive::<(Uuid, u64)>(&mut next.reader),
+                    )
+                    .await
+                    else {
+                        continue;
+                    };
+                    if nonce != ticket.nonce
+                        || last < ticket.sequence
+                        || last > ticket.sequence + u64::from(pending.is_some())
+                    {
+                        continue;
+                    }
+                    if last > ticket.sequence {
+                        ticket.sequence = last;
+                        pending = None;
+                    }
+                    if send(&mut next.writer, &true).await.is_ok() {
+                        return Ok::<_, anyhow::Error>(next);
+                    }
+                }
+            })
+            .await
+            {
+                Ok(result) => break result?,
+                Err(_) => match lease.try_lock() {
+                    Ok(()) => return Ok(()),
+                    Err(std::fs::TryLockError::WouldBlock) => continue,
+                    Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+                },
+            }
+        };
+    }
+}
+
+async fn exchange(
+    link: &mut Link,
+    child: &mut codex_utils_pty::SpawnedProcess,
+    sequence: &mut u64,
+    pending: &mut Option<Vec<u8>>,
+    exit: &mut Option<i32>,
+) -> Result<()> {
+    let mut sent = false;
+    loop {
+        if !sent && let Some(data) = pending.as_ref() {
+            send(
+                &mut link.writer,
+                &Event::Output {
+                    sequence: *sequence + 1,
+                    data: data.clone(),
+                },
+            )
+            .await?;
+            sent = true;
+        }
+        let closed = child.stdout_rx.is_closed()
+            && child.stdout_rx.is_empty()
+            && child.stderr_rx.is_closed()
+            && child.stderr_rx.is_empty();
+        if !sent
+            && closed
+            && let Some(code) = exit
+        {
+            send(&mut link.writer, &Event::Exit(*code)).await?;
+            loop {
+                match receive::<Request>(&mut link.reader).await? {
+                    Request::ExitReceipt => break,
+                    Request::Stop | Request::Graceful => return Ok(()),
+                    _ => send(&mut link.writer, &Event::Reply(false)).await?,
+                }
+            }
+            return Ok(());
+        }
+        tokio::select! {
+            result=receive::<Request>(&mut link.reader)=>{
+                let ok=match result? {
+                    Request::Consumed(id)=>{
+                        ensure!(sent && id==*sequence+1,"Unexpected terminal receipt");
+                        *sequence=id;
+                        *pending=None;
+                        sent=false;
+                        continue
+                    }
+                    Request::Write(data)=>child.session.writer_sender().try_send(data).is_ok(),
+                    Request::Interrupt=>child.session.signal(codex_utils_pty::ProcessSignal::Interrupt).is_ok(),
+                    Request::Stop=>{child.session.terminate();true}
+                    Request::Graceful=>{child.session.terminate_gracefully().await;true}
+                    Request::ExitReceipt=>anyhow::bail!("Premature exit receipt"),
+                };
+                send(&mut link.writer,&Event::Reply(ok)).await?;
+            }
+            chunk=child.stdout_rx.recv(),if !sent && (!child.stdout_rx.is_closed()||!child.stdout_rx.is_empty())=>{*pending=chunk;}
+            chunk=child.stderr_rx.recv(),if !sent && (!child.stderr_rx.is_closed()||!child.stderr_rx.is_empty())=>{*pending=chunk;}
+            code=&mut child.exit_rx,if exit.is_none()=>{*exit=Some(code.unwrap_or(-1));}
+        }
+    }
+}
