@@ -3770,7 +3770,7 @@ impl App {
             }
             // [ag] Start and track suggestions until the composer receives a result.
             AppEvent::GeneratePromptSuggestion(request) => {
-                Box::pin(self.generate_prompt_suggestion(app_server, request, tui.frame_requester())).await;
+                Box::pin(self.generate_prompt_suggestion(app_server, request, tui.frame_requester(), /*background_backend*/ None)).await;
             }
             AppEvent::DismissPromptSuggestion(request) => {
                 Box::pin(self.dismiss_prompt_suggestion(app_server.backend_id(), &request)).await;

@@ -218,6 +218,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
 
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut app_server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    app.bind_test_backend(app_server.backend_id());
     let uses_sample = matches!(scenario, Scenario::Success | Scenario::SavedSide);
     let storage = if scenario == Scenario::SavedSide {
         SideChatStorage::Attached

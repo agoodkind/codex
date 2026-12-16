@@ -40,7 +40,6 @@ impl ChatWidget {
         (self.turn_lifecycle.has_turn_history || self.has_inherited_prompt_context())
             && !self.turn_lifecycle.suggestion_requested
             && self.local_settings.tui.prompt_suggestions_enabled()
-            && self.app_event_tx.view_focused()
             && self.bottom_pane.composer_input_enabled()
             && !self.is_user_turn_pending_or_running()
             && !self.is_read_only_view()

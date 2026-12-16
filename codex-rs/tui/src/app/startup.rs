@@ -1976,6 +1976,23 @@ See the Codex keymap documentation for supported actions and examples."
                                 if cell.as_any().is::<history_cell::SessionInfoCell>()
                         );
                         let event_session = match &event {
+                            // [ag] Use the original server and cache when its chat finishes in the background.
+                            AppEvent::GeneratePromptSuggestion(request)
+                                if app.thread_view_key(request.thread_id).backend_id != displayed_owner =>
+                            {
+                                let owner = app.thread_view_key(request.thread_id).backend_id;
+                                let (Some(slot), Some(settings)) = (backends.slot(owner), backends.settings.get(&owner)) else {
+                                    request.cancellation.cancel();
+                                    continue;
+                                };
+                                Box::pin(app.generate_prompt_suggestion(
+                                    backends.session_at(slot),
+                                    request.clone(),
+                                    tui.frame_requester(),
+                                    Some(settings),
+                                )).await;
+                                continue;
+                            }
                             AppEvent::SideCreated { backend_id, .. } if *backend_id != displayed_owner => {
                                 parked_side_completions.entry(*backend_id).or_default().push(event);
                                 continue;

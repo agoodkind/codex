@@ -159,12 +159,9 @@ impl App {
         app_server: &AppServerSession,
         request: SuggestionRequest,
         frame_requester: crate::tui::FrameRequester,
+        background_backend: Option<&super::resume_preparation::BackendSettings>,
     ) {
-        if !self.local_settings.tui.prompt_suggestions_enabled()
-            || request.cancellation.is_cancelled()
-            || self.chat_widget.thread_id() != Some(request.thread_id)
-        {
-            request.cancellation.cancel();
+        if request.cancellation.is_cancelled() {
             return;
         }
 
@@ -176,17 +173,17 @@ impl App {
             .is_some_and(|side| side.storage == SideChatStorage::Temporary);
         let handle = app_server.request_handle();
         let backend_id = app_server.backend_id();
-        if !self
-            .begin_suggestion(backend_id, &request, temporary_side)
+        let events = self.backend_completion_sender(backend_id);
+        let Some(widget) = self
+            .begin_suggestion(backend_id, &request, temporary_side, background_backend)
             .await
-        {
+        else {
             return;
-        }
+        };
         request
             .generating
             .store(true, std::sync::atomic::Ordering::Relaxed);
         frame_requester.schedule_frame();
-        let events = self.backend_completion_sender(backend_id);
         if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
             tokio::spawn(async move {
                 let text = sample_suggestion(&handle, &request, &turn_id).await;
@@ -200,7 +197,8 @@ impl App {
             return;
         }
 
-        let config = self.chat_widget.config_ref();
+        // [ag] Fork the original chat with its own model and workspace.
+        let config = widget.config_ref();
         let cwd = if app_server.uses_remote_workspace() {
             app_server
                 .remote_cwd_override()
@@ -211,9 +209,9 @@ impl App {
         };
         let mut params = ThreadForkParams {
             thread_id: request.thread_id.to_string(),
-            model: Some(self.chat_widget.current_model().to_string()),
+            model: Some(widget.current_model().to_string()),
             model_provider: Some(config.model_provider_id.clone()),
-            service_tier: Some(self.chat_widget.current_service_tier().map(str::to_owned)),
+            service_tier: Some(widget.current_service_tier().map(str::to_owned)),
             cwd: Some(cwd.clone()),
             runtime_workspace_roots: Some(Vec::new()),
             permissions: Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
@@ -223,7 +221,7 @@ impl App {
             thread_source: Some(ThreadSource::Feature("prompt_suggestion".to_string())),
             ..Default::default()
         };
-        let effort = self.chat_widget.current_reasoning_effort();
+        let effort = widget.current_reasoning_effort();
         let cancellation = request.cancellation.clone();
         let finished = request.generation_finished.clone();
         tokio::spawn(async move {
