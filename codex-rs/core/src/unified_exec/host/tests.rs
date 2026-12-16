@@ -9,6 +9,7 @@ async fn ag_terminal_transfer_defers_receipts_until_commit() -> Result<()> {
     let mut ticket = Ticket {
         path: PathBuf::new(),
         nonce: Uuid::new_v4(),
+        generation: Some(0),
         sequence: 0,
         turn: "turn".into(),
         sandbox: SandboxType::None,

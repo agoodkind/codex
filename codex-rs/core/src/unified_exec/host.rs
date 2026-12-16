@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 
 mod client;
+mod ownership;
 #[cfg(test)]
 mod tests;
 pub(super) use client::Client;
@@ -31,6 +32,8 @@ const ATTACH_WINDOW: Duration = Duration::from_secs(120);
 pub(super) struct Ticket {
     path: PathBuf,
     nonce: Uuid,
+    #[serde(default)]
+    generation: Option<u64>,
     pub(super) sequence: u64,
     pub(super) turn: String,
     pub(super) started_ms: i64,
@@ -76,6 +79,7 @@ pub(super) enum Event {
 }
 
 pub(super) struct Link {
+    proposal: Option<ownership::Proposal>,
     pub(super) reader: Lines<BufReader<OwnedReadHalf>>,
     pub(super) writer: OwnedWriteHalf,
 }
@@ -84,6 +88,7 @@ impl Link {
     fn new(socket: UnixStream) -> Self {
         let (reader, writer) = socket.into_split();
         Self {
+            proposal: None,
             reader: BufReader::new(reader).lines(),
             writer,
         }
@@ -195,7 +200,9 @@ pub(super) async fn attach(ticket: &Ticket) -> Result<Link> {
         .await
         .context("Cannot reconnect to the terminal worker")?;
     let mut link = Link::new(socket);
-    send(&mut link.writer, &(ticket.nonce, ticket.sequence)).await?;
+    let proposal = ownership::Proposal::for_ticket(ticket)?;
+    send(&mut link.writer, &proposal).await?;
+    link.proposal = Some(proposal);
     ensure!(
         timeout(Duration::from_secs(10), receive::<bool>(&mut link.reader)).await??,
         "Terminal worker rejected attachment"
@@ -215,6 +222,7 @@ async fn serve(mut link: Link) -> Result<()> {
     let mut ticket = Ticket {
         path,
         nonce: Uuid::new_v4(),
+        generation: Some(0),
         sequence: 0,
         turn: launch.turn,
         sandbox: launch.sandbox,
@@ -267,36 +275,17 @@ async fn serve(mut link: Link) -> Result<()> {
         // The sender retains a shared file lock until promotion or rollback.
         // Reap abandoned workers only when neither server owns a snapshot.
         link = loop {
-            match timeout(ATTACH_WINDOW, async {
-                loop {
-                    let (socket, _) = listener.accept().await?;
+            match timeout(ATTACH_WINDOW, listener.accept()).await {
+                Ok(stream) => {
+                    let (socket, _) = stream?;
                     let mut next = Link::new(socket);
-                    let Ok(Ok((nonce, last))) = timeout(
-                        Duration::from_secs(3),
-                        receive::<(Uuid, u64)>(&mut next.reader),
-                    )
-                    .await
-                    else {
-                        continue;
-                    };
-                    if nonce != ticket.nonce
-                        || last < ticket.sequence
-                        || last > ticket.sequence + u64::from(pending.is_some())
+                    if ownership::accept(&mut next, &mut ticket, &mut pending)
+                        .await
+                        .is_ok()
                     {
-                        continue;
-                    }
-                    if last > ticket.sequence {
-                        ticket.sequence = last;
-                        pending = None;
-                    }
-                    if send(&mut next.writer, &true).await.is_ok() {
-                        return Ok::<_, anyhow::Error>(next);
+                        break next;
                     }
                 }
-            })
-            .await
-            {
-                Ok(result) => break result?,
                 Err(_) => match lease.try_lock() {
                     Ok(()) => return Ok(()),
                     Err(std::fs::TryLockError::WouldBlock) => continue,
