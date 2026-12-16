@@ -164,7 +164,10 @@ pub(crate) async fn apply_bespoke_event_handling(
     let assessment_starts_command = msg.guardian_command_start().is_some();
     match msg {
         EventMsg::TurnStarted(payload) => {
-            outgoing.abort_pending_server_requests().await;
+            // [ag] The successor registers this turn's question before starting its task.
+            if !crate::handoff::question::restoring(&conversation, &payload.turn_id) {
+                outgoing.abort_pending_server_requests().await;
+            }
             thread_watch_manager
                 .note_turn_started(&conversation_id.to_string())
                 .await;
@@ -826,37 +829,19 @@ pub(crate) async fn apply_bespoke_event_handling(
             let user_input_guard = thread_watch_manager
                 .note_user_input_requested(&conversation_id.to_string())
                 .await;
-            let questions = request
-                .questions
-                .into_iter()
-                .map(|question| ToolRequestUserInputQuestion {
-                    id: question.id,
-                    header: question.header,
-                    question: question.question,
-                    is_other: question.is_other,
-                    is_secret: question.is_secret,
-                    options: question.options.map(|options| {
-                        options
-                            .into_iter()
-                            .map(|option| ToolRequestUserInputOption {
-                                label: option.label,
-                                description: option.description,
-                            })
-                            .collect()
-                    }),
-                })
-                .collect();
-            let params = ToolRequestUserInputParams {
-                thread_id: conversation_id.to_string(),
-                turn_id: request.turn_id,
-                item_id: request.call_id,
-                questions,
-                is_blocking: request.is_blocking,
-                auto_resolution_ms: request.auto_resolution_ms,
+            let Some(id) = request.reply_id else {
+                return;
             };
-            let (pending_request_id, rx) = outgoing
-                .send_request(ServerRequestPayload::ToolRequestUserInput(params))
-                .await;
+            let request_id = crate::handoff::question::id(conversation_id, id);
+            let (pending_request_id, rx) = if let Some(receiver) =
+                crate::handoff::question::take(&conversation, &request_id)
+            {
+                (request_id, receiver)
+            } else {
+                outgoing
+                    .send_question(question_payload(conversation_id, request), request_id)
+                    .await
+            };
             let responses = thread_state.lock().await.response_tasks.clone();
             responses.spawn(async move {
                 on_request_user_input_response(
@@ -1730,6 +1715,52 @@ async fn handle_error_notification(
     .await;
 }
 
+pub(crate) fn question_payload(
+    conversation_id: ThreadId,
+    request: codex_protocol::request_user_input::RequestUserInputEvent,
+) -> ServerRequestPayload {
+    let questions = request
+        .questions
+        .into_iter()
+        .map(|entry| {
+            let codex_protocol::request_user_input::RequestUserInputQuestion {
+                id,
+                header,
+                question,
+                is_other,
+                is_secret,
+                options,
+            } = entry;
+            ToolRequestUserInputQuestion {
+                id,
+                header,
+                question,
+                is_other,
+                is_secret,
+                options: options.map(|options| {
+                    options
+                        .into_iter()
+                        .map(|option| ToolRequestUserInputOption {
+                            label: option.label,
+                            description: option.description,
+                        })
+                        .collect()
+                }),
+            }
+        })
+        .collect();
+    let params = ToolRequestUserInputParams {
+        thread_id: conversation_id.to_string(),
+        turn_id: request.turn_id,
+        item_id: request.call_id,
+        questions,
+        is_blocking: request.is_blocking,
+        auto_resolution_ms: request.auto_resolution_ms,
+    };
+
+    ServerRequestPayload::ToolRequestUserInput(params)
+}
+
 async fn on_request_user_input_response(
     outgoing: ThreadScopedOutgoingMessageSender,
     reply: codex_core::ReplyTo<CoreRequestUserInputResponse>,
@@ -1741,6 +1772,7 @@ async fn on_request_user_input_response(
     let Some(response) = finish_prompt(
         &outgoing,
         reply.closed(),
+        || reply.transferred(),
         pending_request_id,
         receiver,
         &thread_state,
@@ -1895,6 +1927,7 @@ async fn on_request_permissions_response(
     let Some(response) = finish_prompt(
         &outgoing,
         reply.closed(),
+        || false,
         pending_request_id.clone(),
         receiver,
         &thread_state,

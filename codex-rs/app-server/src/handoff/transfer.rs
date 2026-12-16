@@ -59,6 +59,10 @@ pub(super) struct Transfer {
     command_ids: Vec<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     history_ids: Vec<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question_id: Option<uuid::Uuid>,
+    #[serde(skip)]
+    question: Option<codex_core::PendingQuestion>,
     #[serde(skip)]
     temporary: Option<Arc<tree::TemporaryChat>>,
     #[serde(skip)]
@@ -126,6 +130,11 @@ async fn requests_resolved(processor: &MessageProcessor, id: ThreadId) -> bool {
     {
         return false;
     }
+    without_interrupts(processor, id).await
+}
+
+async fn without_interrupts(processor: &MessageProcessor, id: ThreadId) -> bool {
+    let threads = &processor.thread_processor;
     let state = threads.thread_state_manager.thread_state(id).await;
     let state = state.lock().await;
     state.pending_interrupts.is_empty() && state.network_approvals.is_empty()
@@ -327,6 +336,8 @@ pub(super) async fn release(
         snapshot_id: None,
         command_ids: Vec::new(),
         history_ids: Vec::new(),
+        question_id: None,
+        question: None,
         temporary: None,
         snapshot: None,
         commands: Vec::new(),

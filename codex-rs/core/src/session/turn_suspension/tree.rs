@@ -1,8 +1,9 @@
 //! [ag] Pause the entire local tree before any member gives up its writer.
 
 use super::CommittedUpdate;
+use super::PendingQuestion;
 use super::UpdatePause;
-use super::has_background_work;
+use super::has_other_work;
 use crate::CodexThread;
 use crate::SuspendedAgentTree;
 use crate::ThreadManager;
@@ -24,7 +25,11 @@ struct Member {
 }
 
 impl Member {
-    async fn prepare(thread: Arc<CodexThread>, cancel: &CancellationToken) -> Option<Self> {
+    async fn prepare(
+        thread: Arc<CodexThread>,
+        cancel: &CancellationToken,
+        questions: bool,
+    ) -> Option<Self> {
         if thread.has_shutdown_status()
             || thread.session.is_hosted_worker()
             || (thread.session.live_thread().is_none() && !thread.config_snapshot().await.ephemeral)
@@ -43,7 +48,7 @@ impl Member {
                 return None;
             }
             let (id, _, _) = thread.interrupted_turn().await?;
-            match thread.request_update_pause(&id, cancel).await {
+            match thread.request_update_pause(&id, cancel, questions).await {
                 Ok(pause) => Some(pause),
                 Err(SuspendTurnOutcome::NotActive) if !thread.has_active_turn().await => None,
                 Err(_) => return None,
@@ -56,7 +61,7 @@ impl Member {
 
     async fn ready(&self) -> CodexResult<bool> {
         let session = &self.thread.session;
-        if has_background_work(session).await {
+        if has_other_work(session).await {
             return Ok(false);
         }
         let commands = &session.services.unified_exec_manager;
@@ -86,6 +91,20 @@ impl ThreadManager {
         cancel: &CancellationToken,
         can_release: impl AsyncFnOnce(Vec<ThreadId>) -> bool + Send,
     ) -> CodexResult<Option<SuspendedAgentTree>> {
+        self.suspend_agent_tree_with_questions(root, cancel, false, async |members| {
+            can_release(members.into_iter().map(|(id, _)| id).collect()).await
+        })
+        .await
+    }
+
+    /// [ag] Allow one waiting question only when the host can transfer its callback.
+    pub async fn suspend_agent_tree_with_questions(
+        &self,
+        root: &Arc<CodexThread>,
+        cancel: &CancellationToken,
+        questions: bool,
+        can_release: impl AsyncFnOnce(Vec<(ThreadId, Option<PendingQuestion>)>) -> bool + Send,
+    ) -> CodexResult<Option<SuspendedAgentTree>> {
         self.check_local_agent_root(root).await?;
         let mut waits = root
             .session
@@ -105,7 +124,7 @@ impl ThreadManager {
             if let Ok(thread) = self.get_thread(id).await
                 && thread.agent_tree_id() == tree
             {
-                pending.push(Member::prepare(thread, cancel));
+                pending.push(Member::prepare(thread, cancel, questions));
             }
         }
         let mut members = Vec::new();
@@ -165,7 +184,13 @@ impl ThreadManager {
             if !member.ready().await? {
                 return Ok(None);
             }
-            ids.push(member.thread.session.thread_id);
+            ids.push((
+                member.thread.session.thread_id,
+                member
+                    .pause
+                    .as_ref()
+                    .and_then(|pause| pause.question.clone()),
+            ));
         }
         if cancel.is_cancelled() || !can_release(ids).await || cancel.is_cancelled() {
             return Ok(None);
@@ -217,7 +242,16 @@ fn commit(
         };
         if !member.thread.io.tx_sub.is_empty()
             || !session.approval_publications.is_empty()
-            || *session.subscribe_elicitation_pause_state().borrow()
+            || if member
+                .pause
+                .as_ref()
+                .is_some_and(|pause| pause.question.is_some())
+            {
+                !session.services.elicitations.tool_results.exactly_one()
+                    || !session.services.elicitations.command_timeouts.exactly_one()
+            } else {
+                *session.subscribe_elicitation_pause_state().borrow()
+            }
         {
             return Ok(None);
         }
@@ -287,6 +321,9 @@ fn commit(
         store.commit_transfer();
     }
     for (context, pause) in pauses {
+        if pause.question.is_some() {
+            super::question::mark_transferred(&context);
+        }
         context
             .extension_data
             .insert(CommittedUpdate { _pause: pause });

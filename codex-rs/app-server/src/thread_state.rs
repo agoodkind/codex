@@ -340,6 +340,7 @@ impl ThreadState {
 pub(crate) async fn finish_prompt(
     outgoing: &ThreadScopedOutgoingMessageSender,
     withdrawn: impl Future<Output = ()>,
+    transferred: impl FnOnce() -> bool,
     request_id: RequestId,
     receiver: oneshot::Receiver<ClientRequestResult>,
     thread_state: &Arc<Mutex<ThreadState>>,
@@ -351,6 +352,9 @@ pub(crate) async fn finish_prompt(
             // Retire replay even if the listener went away. A client response
             // already removes the callback before it reaches the receiver.
             outgoing.withdraw_prompt(&request_id).await;
+            if transferred() {
+                return None;
+            }
             None
         }
         result = receiver => Some(result),
@@ -478,6 +482,7 @@ mod tests {
         let mut finish = Box::pin(finish_prompt(
             &scoped,
             std::future::ready(()),
+            || false,
             id.clone(),
             receiver,
             &state,

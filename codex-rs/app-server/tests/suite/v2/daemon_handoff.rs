@@ -137,6 +137,93 @@ async fn experimental_client(public: &Path) -> Result<Socket> {
     .await
 }
 
+// [ag] Each promotion must finish before the next owner receives an answer.
+#[tokio::test]
+async fn ag_blocking_question_survives_two_daemon_exits() -> Result<()> {
+    use core_test_support::responses;
+    use core_test_support::streaming_sse::StreamingSseChunk;
+    let home = TempDir::new()?;
+    let root = home.path().canonicalize()?;
+    let question = json!({"questions":[{
+        "id":"color", "header":"Color", "question":"Choose a color",
+        "options":[{"label":"Blue","description":"Use blue."},{"label":"Green","description":"Use green."}]
+    }]});
+    let (mock, _events) = start_streaming_sse_server(vec![
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_response_created("question"),
+                responses::ev_function_call("choice", "request_user_input", &question.to_string()),
+                responses::ev_completed("question"),
+            ]),
+        }],
+        vec![stream_chunk(None, "Blue")?],
+    ])
+    .await;
+    create_config_toml(&root, mock.uri(), "never")?;
+    let public = app_server_control_socket_path(&root)?;
+    let public = public.as_path();
+    let mut source = spawn_server(&root, public)?;
+    let mut client = connect_default_daemon_client(public).await?;
+    let thread = start_thread(
+        &mut client,
+        2,
+        json!({"config":{
+            "features.default_mode_request_user_input":true,
+            "tools.experimental_request_user_input.blocking_only":true
+        }}),
+    )
+    .await?
+    .thread
+    .id;
+    start_turn(&mut client, 3, &thread).await?;
+    let mut original = None;
+    for round in 0..=2 {
+        let current = timeout(DEFAULT_READ_TIMEOUT, async {
+            loop {
+                let message: Value = serde_json::from_str(&reply(&mut client).await?)?;
+                if message["method"] == "item/tool/requestUserInput" {
+                    return anyhow::Ok(message);
+                }
+            }
+        })
+        .await
+        .with_context(|| format!("Owner {round} did not publish the pending question"))??;
+        assert_eq!(current["params"]["itemId"], "choice");
+        assert_eq!(current["params"]["isBlocking"], true);
+        assert_eq!(&current, original.get_or_insert_with(|| current.clone()));
+        assert_eq!(mock.requests().await.len(), 1);
+        if round == 2 {
+            let answer =
+                json!({"id":current["id"],"result":{"answers":{"color":{"answers":["Blue"]}}}});
+            client
+                .send(Message::Text(answer.to_string().into()))
+                .await?;
+            assert_eq!(completion(&mut client).await?, current["params"]["turnId"]);
+            break;
+        }
+        let private = public.with_file_name("successor.sock");
+        let (successor, _observer, command) = start_successor(&root, &private, &source).await?;
+        let updater = handoff(public, &command).await?;
+        promote(updater, &mut source, &successor, &private).await?;
+        source = successor;
+        client = connect_default_daemon_client(public).await?;
+        request(&mut client, 2, "thread/resume", json!({"threadId":thread})).await?;
+    }
+    let requests = mock.requests().await;
+    assert_eq!(requests.len(), 2);
+    let body: Value = serde_json::from_slice(&requests[1])?;
+    let input = body["input"].as_array().context("model input")?;
+    let outputs: Vec<_> = input
+        .iter()
+        .filter(|item| item["type"] == "function_call_output" && item["call_id"] == "choice")
+        .collect();
+    assert_eq!(outputs.len(), 1);
+    assert!(outputs[0]["output"].to_string().contains("Blue"));
+    source.kill().await?;
+    Ok(())
+}
+
 // [ag] A side chat must open and accept input before the parent finishes.
 #[test_case::test_case(false, true; "temporary side chat")]
 #[test_case::test_case(true, false; "saved side chat")]

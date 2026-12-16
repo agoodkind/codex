@@ -227,6 +227,143 @@ async fn ag_update_waits_for_question_and_recovers_its_result_once() -> anyhow::
     Ok(())
 }
 
+// [ag] Only the third owner may deliver a result for the original call.
+#[tokio::test]
+async fn ag_live_decision_after_two_updates() -> anyhow::Result<()> {
+    let server = start_mock_server().await;
+    let requests = mount_sse_sequence(&server, vec![
+        sse(vec![
+            ev_response_created("question"),
+            ev_function_call("choice", "request_user_input", &json!({
+                "questions": [{
+                    "id": "color", "header": "Color", "question": "Which color?",
+                    "options": [{"label":"Blue","description":"Use blue."},{"label":"Green","description":"Use green."}]
+                }]
+            }).to_string()),
+            ev_completed("question")
+        ]),
+        sse_completed("done")
+    ]).await;
+    let mut builder = test_codex().with_config(|config| {
+        config
+            .features
+            .enable(Feature::DefaultModeRequestUserInput)
+            .expect("enable questions");
+        config.request_user_input_blocking_only = true;
+    });
+    let mut owner = builder.build(&server).await?;
+    let codex_core::TurnInputSubmission::Started { turn_id, .. } = owner
+        .codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Choose a color".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?
+    else {
+        panic!("expected a started turn")
+    };
+    let mut original = None;
+    for _ in 0..2 {
+        let question = wait_for_event_match(&owner.codex, |event| match event {
+            EventMsg::RequestUserInput(request) => Some(request.clone()),
+            _ => None,
+        })
+        .await;
+        assert_eq!(question.turn_id, turn_id);
+        assert_eq!(&question, original.get_or_insert_with(|| question.clone()));
+        let reply = owner
+            .codex
+            .question_reply(&question)
+            .await
+            .expect("one callback");
+        assert!(owner.codex.question_reply(&question).await.is_none());
+        let mut snapshot = None;
+        let environment = owner
+            .codex
+            .active_turn_launch_environment(&turn_id)
+            .await
+            .expect("environment");
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let paused = tokio::time::timeout(
+            Duration::from_secs(15),
+            owner.thread_manager.suspend_agent_tree_with_questions(
+                &owner.codex,
+                &cancel,
+                true,
+                async |mut members| {
+                    snapshot = members.pop().and_then(|(_, question)| question);
+                    snapshot.is_some()
+                },
+            ),
+        )
+        .await??
+        .expect("suspended question");
+        assert_eq!(paused.root_turn_id.as_ref(), Some(&turn_id));
+        assert!(reply.transferred());
+        reply.closed().await;
+        let snapshot: codex_core::PendingQuestion =
+            serde_json::from_slice(&serde_json::to_vec(&snapshot.expect("private question"))?)?;
+        let rollout = owner.codex.rollout_path().expect("rollout");
+        owner = builder
+            .resume(&server, Arc::clone(&owner.home), rollout)
+            .await?;
+        let barrier = codex_core::UpdateBarrier::new();
+        let started = owner
+            .codex
+            .recover_turn_for_update(
+                RecoverTurnRequest {
+                    turn_id: turn_id.clone(),
+                    thread_settings: Default::default(),
+                    trace: None,
+                    prompt_cache_ttl: None,
+                    cyber_access_program: None,
+                },
+                environment,
+                &barrier,
+            )
+            .await?;
+        assert_matches!(started, codex_core::StartIfIdleSubmission::Started { .. });
+        owner.codex.thread_extension_data().insert(snapshot);
+        barrier.commit();
+    }
+    let question = wait_for_event_match(&owner.codex, |event| match event {
+        EventMsg::RequestUserInput(request) => Some(request.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(Some(&question), original.as_ref());
+    assert_eq!(requests.requests().len(), 1);
+    owner
+        .codex
+        .answer_question(
+            &question,
+            RequestUserInputResponse {
+                answers: HashMap::from([(
+                    "color".into(),
+                    RequestUserInputAnswer {
+                        answers: vec!["Blue".into()],
+                    },
+                )]),
+            },
+        )
+        .await?;
+    wait_for_event(
+        &owner.codex,
+        |event| matches!(event,EventMsg::TurnComplete(done) if done.turn_id == turn_id),
+    )
+    .await;
+    let requests = requests.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].inputs_of_type("function_call_output").len(), 1);
+    assert!(
+        requests[1]
+            .function_call_output("choice")
+            .to_string()
+            .contains("Blue")
+    );
+    Ok(())
+}
+
 const CHILD_RESULT: &str = "the original worker found the issue";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

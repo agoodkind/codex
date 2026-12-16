@@ -163,6 +163,15 @@ impl Pause {
         }
     }
 
+    pub(crate) fn exactly_one(&self) -> bool {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .outstanding
+            == 1
+    }
+
     pub(crate) fn subscribe(&self) -> watch::Receiver<bool> {
         self.inner.paused.subscribe()
     }

@@ -352,6 +352,7 @@ use self::turn::realtime_text_for_event;
 use self::turn_context::TurnContext;
 pub use self::turn_suspension::IdleUpdateBlocker;
 pub use self::turn_suspension::IdleUpdateOutcome;
+pub use self::turn_suspension::question::PendingQuestion;
 #[cfg(test)]
 mod rollout_reconstruction_tests;
 
@@ -4025,6 +4026,31 @@ impl Session {
         args: RequestUserInputArgs,
         verify: bool,
     ) -> Option<RequestUserInputResponse> {
+        self.ask_question(
+            turn_context,
+            PendingQuestion {
+                id: Uuid::new_v4(),
+                turn_id: turn_context.sub_id.clone(),
+                call_id,
+                args,
+                verify,
+            },
+        )
+        .await
+    }
+
+    async fn ask_question(
+        &self,
+        turn_context: &TurnContext,
+        question: PendingQuestion,
+    ) -> Option<RequestUserInputResponse> {
+        let PendingQuestion {
+            id,
+            call_id,
+            args,
+            verify,
+            ..
+        } = question.clone();
         let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&call_id));
         let elicitation = self.services.elicitations.register();
         let mut prompt = RequestUserInputEvent {
@@ -4045,7 +4071,7 @@ impl Session {
             .as_ref()?
             .prompts
             .questions
-            .register(|tx_response| PendingUserInput {
+            .register_with_id(id, |tx_response| PendingUserInput {
                 tx_response,
                 verify_on_accept,
             });
@@ -4057,6 +4083,7 @@ impl Session {
         prompt.reply_id = Some(registration.id);
         self.send_event(turn_context, EventMsg::RequestUserInput(prompt))
             .await;
+        turn_suspension::question::publish(turn_context, question);
         let mut accepted = registration.recv(self, |p| &p.questions).await?;
         drop(user_wait);
         drop(elicitation);

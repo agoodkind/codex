@@ -239,6 +239,7 @@ pub(crate) async fn run_turn(
     prewarmed_client_session: Option<ModelClientSession>,
     cancellation_token: CancellationToken,
 ) -> CodexResult<Option<String>> {
+    super::turn_suspension::question::restore(&sess, &turn_context, &cancellation_token).await?;
     let model_info = turn_context.capture_current_model_info();
     if !model_info.input_modalities.contains(&InputModality::Audio)
         && input.iter().any(turn_input_has_uploaded_audio_file)
@@ -3535,6 +3536,7 @@ async fn try_run_sampling_request(
     // Sending the request starts the first item, even before the first stream event arrives.
     let mut between_items = false;
     let mut stopping_tools = false;
+    let mut pending_question = None;
     let mut completed_tools = Vec::new();
     let outcome: CodexResult<SamplingRequestResult> = loop {
         if response_completed && resampling.accepted_output.is_empty() {
@@ -3817,6 +3819,13 @@ async fn try_run_sampling_request(
                     | ResponseItem::Other => false,
                 };
 
+                if let ResponseItem::FunctionCall {
+                    name, call_id: id, ..
+                } = &item
+                    && name == "request_user_input"
+                {
+                    pending_question = Some(id.clone());
+                }
                 let output_result = match handle_output_item_done(
                     &mut ctx,
                     item,
@@ -4306,14 +4315,29 @@ async fn try_run_sampling_request(
             conversation.id = %sess.thread_id,
             turn.id = %turn_context.sub_id,
         );
+        // [ag] Only the final waiting question can replace this tool drain.
+        let question = pending_question.filter(|_| {
+            response_completed
+                && outcome.is_ok()
+                && in_flight.len() == 1
+                && completed_tools.is_empty()
+        });
         let mut outputs = futures::stream::iter(completed_tools).chain(in_flight);
-        drain_in_flight(
+        let drain = drain_in_flight(
             &mut outputs,
             Arc::clone(&sess),
             &step_context,
             tool_cancellation,
-        )
-        .await;
+        );
+        if let Some(id) = question {
+            tokio::select! {
+                biased;
+                () = super::turn_suspension::question::pause(&turn_context, &cancellation_token, &id) => {}
+                () = drain => {}
+            }
+        } else {
+            drain.await;
+        }
     }
 
     if should_emit_token_count {
