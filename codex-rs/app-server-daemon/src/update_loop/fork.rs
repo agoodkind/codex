@@ -164,18 +164,7 @@ fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>>
     let current = release_version(installed).context("Invalid installed daemon version")?;
     let version = format!("{}+ag.{}", manifest.upstream, manifest.revision);
     let target = release_version(&version).context("Invalid fork release version")?;
-    ensure!(
-        manifest.tag == format!("v{version}"),
-        "Fork release tag does not match its manifest"
-    );
-    ensure!(
-        manifest.sha256.len() == 64
-            && manifest
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')),
-        "Invalid SHA-256 in the release manifest"
-    );
+    manifest.validate()?;
     Ok((target > current).then_some(version))
 }
 

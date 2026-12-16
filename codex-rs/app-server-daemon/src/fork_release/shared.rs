@@ -128,6 +128,19 @@ pub fn metadata(url: &str, manual: bool) -> Result<Vec<u8>> {
             .map(|value| value.to_str().map(str::to_owned))
             .transpose()?;
         let body = String::from_utf8(read_metadata(url, response)?)?;
+        if url.ends_with("/manifest.json") {
+            let manifest: super::Manifest =
+                serde_json::from_str(&body).context("Invalid fork manifest")?;
+            manifest.validate()?;
+        } else if url == super::UPSTREAM {
+            super::stable(
+                body.strip_prefix(super::TAG_PREFIX)
+                    .context("Invalid OpenAI release redirect")?,
+            )?;
+        } else if url.ends_with("/status.json") {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&body)
+                .context("Invalid integration status")?;
+        }
         Ok(Response::Fresh { body, etag })
     })
 }
@@ -143,6 +156,13 @@ fn shared(
     fs::create_dir_all(root)?;
     let key = blake3::hash(url.as_bytes()).to_hex();
     let path = root.join(format!("{key}.json"));
+    // Readers can reuse an atomic success while another source refreshes.
+    let previous = Record::load(&path)?;
+    if previous.failure.is_none()
+        && let Some(body) = previous.cached(clock(), manual)?
+    {
+        return Ok(body);
+    }
     let lock = fs::OpenOptions::new()
         .write(true)
         .create(true)

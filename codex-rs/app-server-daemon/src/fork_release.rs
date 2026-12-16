@@ -41,6 +41,25 @@ pub struct Manifest {
     pub tag: String,
 }
 
+impl Manifest {
+    pub(crate) fn validate(&self) -> Result<()> {
+        let version = stable(&self.upstream)?;
+        ensure!(
+            self.revision > 0 && self.tag == format!("v{version}+ag.{}", self.revision),
+            "Fork release tag does not match its manifest"
+        );
+        ensure!(
+            self.sha256.len() == 64
+                && self
+                    .sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')),
+            "Invalid SHA-256 in the release manifest"
+        );
+        Ok(())
+    }
+}
+
 // [ag] Use the daemon's numeric revision ordering for CLI release checks as well.
 pub fn fork_version(value: &str) -> Option<(Version, u64)> {
     let version =
