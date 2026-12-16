@@ -283,6 +283,16 @@ impl ChatWidget {
         ));
         self.dismiss_status_view();
         self.active_status = Arc::downgrade(&report);
+        // [ag] The server serving this conversation can change while the tab is open.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        report.watch_versions(
+            self.config.codex_home.to_path_buf(),
+            self.app_event_tx.clone(),
+            self.view_id()
+                .backend_id
+                .zip(self.thread_id)
+                .map(|(owner, id)| owner.thread(id)),
+        );
         if let Some(request_id) = quota_request {
             self.pending_status_quota
                 .insert(request_id, self.active_status.clone());

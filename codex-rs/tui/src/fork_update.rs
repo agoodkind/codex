@@ -45,11 +45,15 @@ fn failure_banner(error: &anyhow::Error, previous: &ForkStatus) -> ForkStatus {
         latest: previous.latest.clone(),
         upstream: previous.upstream.clone(),
         published: previous.published.clone(),
+        fork_published: previous.fork_published.clone(),
         checked: previous.checked.clone(),
         ..Default::default()
     };
     if let Some(InstallFailed(tag)) = error.downcast_ref::<InstallFailed>() {
         status.notice = ForkNotice::InstallFailed(tag.clone());
+        if status.latest.as_ref() != Some(tag) {
+            status.fork_published = None;
+        }
         status.latest = Some(tag.clone());
         status.upstream = tag
             .strip_prefix('v')
@@ -88,6 +92,7 @@ struct Health {
     latest: Option<String>,
     waiting_for: Option<String>,
     published_at: Option<DateTime<Utc>>,
+    fork_published_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -112,6 +117,7 @@ impl Health {
             upstream: Some(self.upstream().to_owned()),
             latest: self.latest.clone(),
             published: self.published_at.map(publication::local_time),
+            fork_published: self.fork_published_at.map(publication::local_time),
             checked: Some(publication::local_time(self.checked)),
             ..Default::default()
         };
@@ -130,7 +136,12 @@ impl Health {
                 ForkNotice::Testing(status.upstream.clone())
             }
             State::Integrating if base == Some(status.upstream.as_str()) => {
-                ForkNotice::BuildingRevision
+                let build = status
+                    .detail
+                    .strip_prefix("Building ")
+                    .filter(|version| install::fork_version(version).is_some())
+                    .map(str::to_owned);
+                ForkNotice::BuildingRevision(build)
             }
             State::Integrating => ForkNotice::Building(status.upstream.clone()),
             State::Published => match &self.latest {
@@ -278,6 +289,7 @@ fn check(
         latest: None,
         waiting_for,
         published_at: None,
+        fork_published_at: None,
     };
     let manifest = || -> Result<Manifest> {
         let manifest: Manifest = serde_json::from_slice(&fetch(&format!(
@@ -337,10 +349,21 @@ fn check(
             Err(error) => tracing::warn!("Cannot read the latest fork version. {error:#}"),
         }
     }
-    if let Ok(cached) = Health::read(root)
-        && cached.upstream() == health.upstream()
+    if let Ok(cached) = Health::read(root) {
+        if cached.upstream() == health.upstream() {
+            health.published_at = cached.published_at;
+        }
+        if cached.latest == health.latest {
+            health.fork_published_at = cached.fork_published_at;
+        }
+    }
+    if health.fork_published_at.is_none()
+        && let Some(tag) = health.latest.as_deref()
     {
-        health.published_at = cached.published_at;
+        match publication::fork_published_at(tag, &fetch) {
+            Ok(timestamp) => health.fork_published_at = Some(timestamp),
+            Err(error) => tracing::warn!("Cannot read the fork publication time. {error:#}"),
+        }
     }
     if health.published_at.is_none() {
         match fetch(&redirect).and_then(|html| publication::published_at(&html)) {
@@ -352,6 +375,11 @@ fn check(
     serde_json::to_writer(cache.as_file(), &health)?;
     cache.persist(root.join(CACHE))?;
     Ok(health)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn installed_cli_version() -> Result<String> {
+    install::executable_version(&location()?.join("current/bin/codex"))
 }
 
 fn location() -> Result<PathBuf> {

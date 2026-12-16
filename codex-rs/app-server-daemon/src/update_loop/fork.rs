@@ -33,6 +33,8 @@ mod rolling;
 pub(crate) use rolling::diagnostics;
 pub(crate) use rolling::pending;
 pub(crate) use rolling::recover;
+#[cfg(target_os = "macos")]
+pub(crate) use rolling::replacement;
 
 // [ag] Exclude competing updates across CLI and updater processes without
 // blocking ordinary daemon operations while a turn finishes.

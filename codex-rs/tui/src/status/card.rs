@@ -151,6 +151,9 @@ pub(crate) struct StatusReport {
     collaboration_mode: Option<String>,
     model_provider: Option<String>,
     remote_connection: Option<RemoteConnectionStatus>,
+    // [ag] Keep disk access outside rendering and copy operations.
+    #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+    versions: RwLock<super::updates::Versions>,
     show_chatgpt_usage_link: bool,
     thread_name: Option<String>,
     session_id: Option<String>,
@@ -374,6 +377,11 @@ impl StatusReport {
             collaboration_mode: collaboration_mode.map(ToString::to_string),
             model_provider,
             remote_connection: remote_connection.cloned(),
+            #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+            versions: RwLock::new(super::updates::Versions::read(
+                config.codex_home.as_path(),
+                remote_connection.cloned(),
+            )),
             show_chatgpt_usage_link,
             thread_name,
             session_id,
@@ -738,6 +746,48 @@ impl StatusReport {
         tabs
     }
 
+    // [ag] Follow a handoff while the status panel stays open.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn watch_versions(
+        self: &std::sync::Arc<Self>,
+        home: PathBuf,
+        sender: crate::app_event_sender::AppEventSender,
+        key: Option<crate::backend_id::ThreadKey>,
+    ) {
+        let report = std::sync::Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let Some(report) = report.upgrade() else {
+                    break;
+                };
+                let mut connection = report.remote_connection.clone();
+                if let (Some(conn), Some(server)) = (
+                    &mut connection,
+                    key.and_then(|key| sender.thread_server(key)),
+                ) {
+                    conn.version = Some(server.version);
+                }
+                let path = home.clone();
+                let Ok(next) = tokio::task::spawn_blocking(move || {
+                    super::updates::Versions::read(&path, connection)
+                })
+                .await
+                else {
+                    break;
+                };
+                let mut versions = report
+                    .versions
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *versions != next {
+                    *versions = next;
+                    sender.send(crate::app_event::AppEvent::ForkStatusChanged);
+                }
+            }
+        });
+    }
+
     fn updates(&self, width: u16) -> Option<StatusTab> {
         if width == 0 {
             return Self::SHOW_UPDATES.then(StatusTab::default);
@@ -751,7 +801,11 @@ impl StatusReport {
             return Some(super::updates::tab(
                 width,
                 &status,
-                self.remote_connection.as_ref(),
+                &self
+                    .versions
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                crate::cli_version(),
             ));
         }
         None
