@@ -1,22 +1,15 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { createModel, question, answer } from "./model.mjs";
 import { randomBytes } from "node:crypto";
-import { EventEmitter, once } from "node:events";
-import { execFile, execFileSync, spawn } from "node:child_process";
-import { promisify } from "node:util";
-import { createInterface } from "node:readline";
-import WebSocket from "ws";
+import { once } from "node:events";
+import { execFileSync } from "node:child_process";
+import { managedTest } from "./managed.mjs";
 import pty from "node-pty";
 import xterm from "@xterm/headless";
 
-const runFile = promisify(execFile);
-
-assert.equal(process.platform, "darwin");
-assert.equal(process.arch, "arm64");
 const args = process.argv.slice(2);
 assert(
   args.length <= 1 &&
@@ -26,11 +19,6 @@ assert(
 const smoke = args[0] === "--smoke";
 const modes =
   args.length && !smoke ? [args[0].slice(2)] : ["foreground", "background"];
-const sources = (smoke ? ["A"] : ["A", "B", "C"]).map((suffix) => {
-  const name = "CODEX_BUILD_" + suffix;
-  assert(process.env[name], "Set " + name + " to the package directory");
-  return fs.realpathSync(process.env[name]);
-});
 const host = execFileSync(
   "docker",
   ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
@@ -39,54 +27,35 @@ const host = execFileSync(
 assert.match(host, /^unix:\/\/\//, "Select a local Docker context");
 const key = randomBytes(8).toString("hex");
 const names = ["192", "64"].map((size) => "codex-" + key + "-" + size);
-const root = import.meta.dirname;
-process.umask(0o077);
-const scratch = "/Volumes/Scratch/tmp";
-const home = fs.mkdtempSync(
-  path.join(fs.existsSync(scratch) ? scratch : os.tmpdir(), "live-"),
-);
-const cwd = path.join(home, "work");
-const codex = path.join(home, ".codex");
-const pkg = path.join(codex, "packages/agoodkind");
-const daemon = path.join(codex, "app-server-daemon");
-const socket = path.join(codex, "app-server-control/app-server-control.sock");
-const selectLink = path.join(pkg, "current");
-const managed = path.join(
+const runtime = managedTest(smoke);
+const {
+  cwd,
+  env,
+  opts,
+  home,
   codex,
-  "packages/app-server-daemon/current/bin/codex",
-);
-assert(Buffer.byteLength(socket) < 104);
-const env = {
-  HOME: home,
-  CODEX_HOME: codex,
-  CODEX_SQLITE_HOME: codex,
-  TMPDIR: path.join(home, "tmp"),
-  USER: os.userInfo().username,
-  PATH: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
-  SHELL: "/bin/zsh",
-  TERM: "xterm-256color",
-  LANG: "en_US.UTF-8",
-  CODEX_APP_SERVER_MANAGED_CONFIG_PATH: path.join(codex, "managed_config.toml"),
-  HTTP_PROXY: "http://127.0.0.1:9",
-  HTTPS_PROXY: "http://127.0.0.1:9",
-  NO_PROXY: "127.0.0.1,localhost",
-  DOCKER_HOST: host,
-  RUST_MIN_STACK: "16777216",
-};
-for (const dir of [cwd, env.TMPDIR, pkg, daemon, path.dirname(socket)])
-  fs.mkdirSync(dir, { recursive: true });
-const opts = { cwd, env, encoding: "utf8", timeout: 105000 };
+  daemon,
+  socket,
+  managed,
+  root,
+  read,
+  pid,
+  trace,
+  observe,
+  builds,
+  select,
+  signal,
+  fail,
+  until,
+  identity,
+  inspect,
+  watchProcess,
+  connect,
+  daemonRun,
+} = runtime;
+env.DOCKER_HOST = host;
 const runDocker = (...args) =>
   execFileSync("docker", ["--host", host, ...args], opts).trim();
-const write = (file, data) => fs.writeFileSync(file, JSON.stringify(data));
-const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
-const pid = () => read(path.join(daemon, "daemon.pid")).pid;
-const elapsed = () => new Date().toISOString();
-const trace = (event, detail = {}) =>
-  console.log(JSON.stringify({ at: elapsed(), event, ...detail }));
-
-const observe = path.join(home, "observe");
-const builds = [];
 function prepare() {
   // The node-pty tarball omits the execute bit on the macOS helper.
   fs.chmodSync(
@@ -96,106 +65,19 @@ function prepare() {
     ),
     0o700,
   );
-  execFileSync(
-    "clang",
-    ["-Wall", "-Werror", path.join(root, "observe.c"), "-o", observe],
-    opts,
-  );
   runDocker("image", "inspect", "alpine:latest");
   fs.copyFileSync(
     path.join(root, "container.sh"),
     path.join(cwd, "container.sh"),
   );
-  for (const source of sources) {
-    const {
-      version: ver,
-      target,
-      entrypoint,
-    } = read(path.join(source, "codex-package.json"));
-    assert.equal(entrypoint, "bin/codex");
-    assert.equal(target, "aarch64-apple-darwin");
-    assert.match(ver, /^\d+\.\d+\.\d+\+ag\.\d+$/);
-    assert(
-      !builds.some((build) => build.ver === ver),
-      "Provide packages with distinct versions",
-    );
-    const dir = path.join(pkg, "package-" + builds.length, "v" + ver);
-    fs.cpSync(source, dir, {
-      recursive: true,
-      mode: fs.constants.COPYFILE_FICLONE,
-      verbatimSymlinks: true,
-    });
-    const bin = path.join(dir, entrypoint);
-    assert.equal(fs.realpathSync(bin), bin);
-    assert.equal(
-      execFileSync(bin, ["--version"], opts).trim(),
-      "codex-cli " + ver,
-    );
-    builds.push({ dir, ver, bin });
-  }
-  select(builds[0]);
-  // Use the local package selection and skip scheduled release checks.
-  write(path.join(pkg, "last-update-check.json"), {
-    at: elapsed(),
-    server: builds.at(-1).ver,
-  });
-  write(path.join(daemon, "settings.json"), {
-    shutdownGraceSeconds: 0,
-    updater: { autoUpdateEnabled: false },
-  });
-  write(path.join(codex, "auth.json"), {
-    OPENAI_API_KEY: randomBytes(16).toString("hex"),
-    tokens: null,
-    last_refresh: null,
-  });
-  write(path.join(codex, "version.json"), {
-    latest_version: builds[0].ver.split("+")[0],
-    last_checked_at: elapsed(),
-    dismissed_version: null,
-  });
+  runtime.prepare();
 }
-function select(build) {
-  fs.symlinkSync(path.relative(pkg, build.dir), selectLink + ".next");
-  fs.renameSync(selectLink + ".next", selectLink);
-}
-const events = new EventEmitter();
-const signal = () => events.emit("change");
-let failure,
-  done = false,
+let done = false,
   started = false,
   thread,
   observer,
   activeBuild,
   pendingUpdate;
-function fail(err) {
-  if (!done && !failure) {
-    failure = err;
-    signal();
-  }
-}
-async function until(label, predicate, timeout = 105000) {
-  const deadline = AbortSignal.timeout(timeout);
-  while (true) {
-    if (failure) throw failure;
-    const val = predicate();
-    if (val) return val;
-    try {
-      await once(events, "change", { signal: deadline });
-    } catch {
-      throw Error("Timed out waiting for " + label);
-    }
-  }
-}
-
-const watchers = new Set();
-function identity(row) {
-  const [pid, start, bin] = row.split("\t");
-  assert(start && bin, "Missing process identity");
-  return { pid: Number(pid), start, bin };
-}
-function inspect(pid) {
-  return identity(execFileSync(observe, ["process", String(pid)], opts).trim());
-}
 function cliChild(pid) {
   const rows = execFileSync(observe, ["children", String(pid)], opts)
     .trim()
@@ -203,34 +85,6 @@ function cliChild(pid) {
   const ids = rows.filter((line) => line.endsWith("/bin/codex")).map(identity);
   assert.equal(ids.length, 1, "Expected one CLI child");
   return ids[0];
-}
-async function watchProcess(previous, event) {
-  const proc = spawn(observe, [event, String(previous.pid)], {
-    cwd,
-    env,
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  watchers.add(proc);
-  let observed = false;
-  proc.on("error", fail);
-  proc.on("exit", (code) => {
-    watchers.delete(proc);
-    if (code !== 0) fail(Error("Cannot observe PID " + previous.pid));
-    else {
-      observed = true;
-      trace(event, previous);
-      signal();
-    }
-  });
-  const lines = createInterface({ input: proc.stdout });
-  let armed;
-  lines.once("line", (line) => {
-    armed = line;
-    signal();
-  });
-  await until(event + " notification registration", () => armed);
-  assert.deepEqual(identity(armed), previous);
-  return () => until(event + " of " + previous.pid, () => observed);
 }
 const terminals = [];
 async function launch(mode) {
@@ -348,60 +202,6 @@ async function verifyRestart(terminal, next) {
 const fixture = createModel({ names, runDocker, signal, fail, trace });
 const { model, counts, sessions } = fixture;
 let foreground, background, dockerThread, inFlight;
-let sequence = 0;
-async function connect() {
-  const ws = new WebSocket("ws+unix://" + socket + ":/", {
-    handshakeTimeout: 5000,
-  });
-  const replies = new Map(),
-    completed = new Map();
-  ws.on("error", (err) => {
-    replies.set("error", err);
-    signal();
-  });
-  ws.on("close", signal);
-  ws.on("message", (raw) => {
-    const m = JSON.parse(raw);
-    if (m.id !== undefined) replies.set(m.id, m);
-    if (m.method === "turn/completed")
-      completed.set(m.params.turn.id, m.params.turn);
-    signal();
-  });
-  await once(ws, "open", { signal: AbortSignal.timeout(6000) });
-  const rpc = async (method, params) => {
-    const id = ++sequence;
-    ws.send(JSON.stringify({ method, id, params }));
-    const m = await until(method, () => {
-      if (replies.has(id)) return replies.get(id);
-      if (replies.has("error")) throw replies.get("error");
-      if (ws.readyState !== WebSocket.OPEN)
-        throw Error("Connection closed during " + method);
-    });
-    if (m.error) throw Error(method + " failed: " + m.error.message);
-    return m.result;
-  };
-  await rpc("initialize", {
-    clientInfo: { name: "continuity_observer", version: "0.1.0" },
-    capabilities: { experimentalApi: true },
-  });
-  ws.send(JSON.stringify({ method: "initialized" }));
-  const start = async (id, prompt) =>
-    (
-      await rpc("turn/start", {
-        threadId: id,
-        input: [{ type: "text", text: prompt }],
-      })
-    ).turn.id;
-  const finish = async (id) => {
-    const t = await until("model completion", () => completed.get(id));
-    assert.equal(t.status, "completed", JSON.stringify(t.error));
-    return t;
-  };
-  const turns = async (id) =>
-    (await rpc("thread/read", { threadId: id, includeTurns: true })).thread
-      .turns;
-  return { ws, rpc, start, finish, turns };
-}
 async function ptySide(phase) {
   if (!foreground) return;
   const { client, panel } = foreground;
@@ -511,18 +311,6 @@ async function check(phase) {
   else baseline = jobs;
   trace("live operations", { phase, thread, inFlight, jobs });
 }
-async function daemonRun(build, action, ...args) {
-  const { stdout } = await runFile(
-    build.bin,
-    ["app-server", "daemon", action, ...args],
-    { ...opts, timeout: 240000 },
-  );
-  const status = JSON.parse(stdout);
-  const executable = status.managedCodexPath;
-  if (executable) assert(executable.startsWith(codex + "/"));
-  return status;
-}
-
 async function upgrade(index) {
   const next = builds[index];
   const previous = inspect(pid());
@@ -691,7 +479,7 @@ async function main() {
     });
     assert.equal(result.terminated, true);
   }
-  if (failure) throw failure;
+  if (runtime.failure) throw runtime.failure;
 }
 async function stopTerminal(terminal) {
   const { client, screen } = terminal;
@@ -708,7 +496,7 @@ async function stopTerminal(terminal) {
 }
 async function cleanup() {
   done = true;
-  for (const watcher of watchers) watcher.kill();
+  runtime.stopWatching();
   observer?.ws.terminate();
   model.close();
   model.closeAllConnections();

@@ -1,0 +1,7 @@
+default = "test-remote"
+include_local = false
+
+[[environments]]
+id = "test-remote"
+url = "WEBSOCKET_URL"
+auth_bearer_token = "EXEC_SERVER_TOKEN"
