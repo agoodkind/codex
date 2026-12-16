@@ -186,6 +186,34 @@ impl ProcessStore {
     }
 }
 
+// [ag] A single turn can have several concurrent terminal polls. A withdrawn offer
+// must not shorten the next poll, including when registration finishes after withdrawal.
+pub(crate) struct CommandUpdates(tokio::sync::watch::Sender<Weak<()>>);
+
+impl Default for CommandUpdates {
+    fn default() -> Self {
+        Self(tokio::sync::watch::Sender::new(Weak::new()))
+    }
+}
+
+impl CommandUpdates {
+    pub(crate) fn request(&self, owner: &Arc<()>) {
+        self.0.send_replace(Arc::downgrade(owner));
+    }
+
+    fn active(&self) -> bool {
+        self.0.borrow().upgrade().is_some()
+    }
+
+    async fn wait(this: Option<&Self>) {
+        let Some(this) = this else {
+            return std::future::pending().await;
+        };
+        let mut updates = this.0.subscribe();
+        let _ = updates.wait_for(|owner| owner.upgrade().is_some()).await;
+    }
+}
+
 pub(crate) struct UnifiedExecProcessManager {
     pub(crate) startup_publications: TaskTracker,
     process_store: Mutex<ProcessStore>,

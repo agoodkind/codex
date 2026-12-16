@@ -271,6 +271,10 @@ impl CodexThread {
             if allow_stream {
                 context
                     .extension_data
+                    .get_or_init(crate::unified_exec::CommandUpdates::default)
+                    .request(&owner);
+                context
+                    .extension_data
                     .get_or_init(crate::unified_exec::host::response::Wake::default)
                     .0
                     .notify_one();
