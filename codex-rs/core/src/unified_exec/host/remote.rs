@@ -19,6 +19,7 @@ pub(super) struct Launch {
 
 pub(in crate::unified_exec) async fn start(
     connection: TerminalConnection,
+    permit: codex_http_client::NetworkPermit,
     params: ExecParams,
     turn: String,
     cancel: Option<CancellationToken>,
@@ -33,6 +34,7 @@ pub(in crate::unified_exec) async fn start(
         anyhow::bail!("Remote launch canceled");
     }
     send(&mut link.writer, &Backend::Remote(Box::new(launch))).await?;
+    super::guard::authorize(&mut link, permit).await?;
     let result = tokio::select! {
         biased;
         () = async { if let Some(token) = cancel { token.cancelled().await } else { std::future::pending().await } } => {
@@ -53,6 +55,10 @@ pub(super) async fn serve(mut link: Link, launch: Launch) -> Result<()> {
     let lease = std::fs::File::create_new(dir.path().join("lease"))?;
     let path = dir.path().join("io");
     let listener = UnixListener::bind(&path)?;
+    let watch = super::guard::Watch::start(&mut link).await?;
+    let guard = watch.guard.clone();
+    let revoked = watch.revoked();
+    tokio::pin!(revoked);
     let backend = launch.connection.backend()?;
     let cancel = CancellationToken::new();
     let options = ExecStartOptions {
@@ -63,6 +69,13 @@ pub(super) async fn serve(mut link: Link, launch: Launch) -> Result<()> {
     tokio::pin!(start);
     let started = tokio::select! {
         biased;
+        _ = &mut revoked => {
+            cancel.cancel();
+            if let Ok(started) = start.await {
+                started.process.abandon_start();
+            }
+            return Ok(())
+        }
         _ = link.reader.next_line() => {
             cancel.cancel();
             if let Ok(started) = start.await {
@@ -83,6 +96,7 @@ pub(super) async fn serve(mut link: Link, launch: Launch) -> Result<()> {
         path,
         nonce: Uuid::new_v4(),
         generation: Some(0),
+        guard: Some(guard),
         sequence: 0,
         turn: launch.turn,
         sandbox: started.sandbox_type,
@@ -99,26 +113,36 @@ pub(super) async fn serve(mut link: Link, launch: Launch) -> Result<()> {
         process.abandon_start();
         return Ok(());
     }
-    let mut output = Output::default();
-    loop {
-        match exchange(
-            &mut link,
-            process.as_ref(),
-            &mut ticket.sequence,
-            &mut output,
-        )
-        .await
-        {
-            Ok(()) => return Ok(()),
-            Err(_) => drop(link),
+    let attached = async {
+        let mut output = Output::default();
+        loop {
+            match exchange(
+                &mut link,
+                process.as_ref(),
+                &mut ticket.sequence,
+                &mut output,
+            )
+            .await
+            {
+                Ok(()) => return Ok(()),
+                Err(_) => drop(link),
+            }
+            let Some(next) =
+                super::reconnect(&listener, &lease, &mut ticket, &mut output.pending).await?
+            else {
+                process.terminate().await?;
+                return Ok(());
+            };
+            link = next;
         }
-        let Some(next) =
-            super::reconnect(&listener, &lease, &mut ticket, &mut output.pending).await?
-        else {
+    };
+    tokio::select! {
+        biased;
+        _ = &mut revoked => {
             process.terminate().await?;
-            return Ok(());
-        };
-        link = next;
+            anyhow::bail!("Network permission expired")
+        }
+        result = attached => result,
     }
 }
 

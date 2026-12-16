@@ -30,6 +30,16 @@ impl WorkerSnapshot {
         buffers
             .transcript
             .push_chunk(&decoder.decode(&self.transcript)?);
+        if let Some(guard) = &self.ticket.guard {
+            let config = session.get_config().await;
+            guard
+                .register(
+                    config
+                        .application_network_policy
+                        .acquire_for_unsupported_sdk()?,
+                )
+                .await?;
+        }
         let link = host::attach(&self.ticket).await?;
         let process = Arc::new(
             UnifiedExecProcess::from_worker(self.ticket.clone(), link, Some(buffers)).await?,

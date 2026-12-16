@@ -10,6 +10,7 @@ async fn ag_terminal_transfer_defers_receipts_until_commit() -> Result<()> {
         path: PathBuf::new(),
         nonce: Uuid::new_v4(),
         generation: Some(0),
+        guard: None,
         sequence: 0,
         turn: "turn".into(),
         sandbox: Some(SandboxType::None),

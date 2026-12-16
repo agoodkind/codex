@@ -459,7 +459,18 @@ impl LazyRemoteExecServerClient {
             sensitive_headers: factory.protects_sensitive_headers(),
             proxy_fallback: factory.allows_system_proxy_fallback(),
         };
-        (connection.factory() == *factory).then_some(connection)
+        if factory
+            .network_policy()
+            .acquire_for_unsupported_sdk()
+            .is_err()
+        {
+            return None;
+        }
+        (connection
+            .factory()
+            .with_network_policy(factory.network_policy().clone())
+            == *factory)
+            .then_some(connection)
     }
 
     pub(crate) fn new(

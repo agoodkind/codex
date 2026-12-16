@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 
 mod client;
+pub(crate) mod guard;
 mod ownership;
 mod remote;
 pub(super) use remote::start as start_remote;
@@ -36,6 +37,8 @@ pub(super) struct Ticket {
     nonce: Uuid,
     #[serde(default)]
     generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) guard: Option<guard::Guard>,
     pub(super) sequence: u64,
     pub(super) turn: String,
     pub(super) started_ms: i64,
@@ -241,6 +244,7 @@ async fn serve(mut link: Link) -> Result<()> {
         path,
         nonce: Uuid::new_v4(),
         generation: Some(0),
+        guard: None,
         sequence: 0,
         turn: launch.turn,
         sandbox: Some(launch.sandbox),

@@ -108,6 +108,7 @@ mod tests {
             path: Default::default(),
             nonce: Uuid::new_v4(),
             generation: Some(0),
+            guard: None,
             sequence: 0,
             turn: "turn".into(),
             started_ms: 0,

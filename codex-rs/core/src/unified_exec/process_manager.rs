@@ -1530,6 +1530,12 @@ impl UnifiedExecProcessManager {
                 let cancel = start_options.cancel_before_start;
                 let (ticket, link) = super::host::start_remote(
                     connection,
+                    ctx.step_context
+                        .turn
+                        .config
+                        .application_network_policy
+                        .acquire_for_unsupported_sdk()
+                        .map_err(|err| UnifiedExecError::create_process(err.to_string()))?,
                     params,
                     ctx.step_context.turn.sub_id.clone(),
                     cancel.clone(),
