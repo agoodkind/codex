@@ -239,6 +239,24 @@ async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<(
     Ok(())
 }
 
+// [ag] The CLI must be able to rejoin a blank thread before submitting a prompt.
+#[tokio::test]
+async fn ag_cli_restart_saves_a_chat_before_its_first_prompt() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let test = test_codex().build_with_auto_env(&server).await?;
+    let thread_id = test.session_configured.thread_id;
+    let (processor, _outgoing) = test_processor(&test).await?;
+    assert!(
+        !processor
+            .save_for_client_restart(codex_protocol::ThreadId::new())
+            .await
+    );
+    assert!(processor.save_for_client_restart(thread_id).await);
+    assert!(test.codex.rollout_path().unwrap().is_file());
+    assert!(!test.codex.has_active_turn().await);
+    Ok(())
+}
+
 #[tokio::test]
 async fn only_canonical_id_resumes_share_list_state() -> Result<()> {
     let server = wiremock::MockServer::start().await;

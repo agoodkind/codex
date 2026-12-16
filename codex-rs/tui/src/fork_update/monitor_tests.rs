@@ -88,6 +88,15 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
         None
     );
     select(&root, &candidate)?;
+    assert!(
+        poll_health(&root, &source, None, &mut None, &|| panic!(
+            "unexpected refresh"
+        ))?
+        .is_none()
+    );
+    assert!(!root.join(CHECK_TIME).exists());
+    assert!(banner_mode(&root, Some("v0.177.3+ag.10")) == Mode::Startup);
+    assert!(banner_mode(&root, Some("v0.177.3+ag.11")) == Mode::Inspect);
     let signatures = Cell::new(0);
     let versions = Cell::new(0);
     let validate = |path: &Path| {

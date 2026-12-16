@@ -484,6 +484,7 @@ fn transport_event_name(event: &TransportEvent) -> &'static str {
         TransportEvent::ConnectionClosed { .. } => "connection_closed",
         TransportEvent::IncomingMessage { .. } => "incoming_message",
         // [ag] Only the local control socket accepts daemon update requests.
+        TransportEvent::PrepareClientRestart { .. } => "prepare_client_restart",
         TransportEvent::PrepareUpdate { .. }
         | TransportEvent::Handoff { .. }
         | TransportEvent::Successor { .. } => "daemon_handoff",

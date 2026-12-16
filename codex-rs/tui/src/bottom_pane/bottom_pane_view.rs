@@ -105,6 +105,11 @@ pub(crate) trait BottomPaneView: Renderable {
         None
     }
 
+    /// [ag] Return true only when the daemon can reopen the view without losing edits.
+    fn can_replay_after_restart(&self) -> bool {
+        false
+    }
+
     /// Actual item index for list-based views that want to preserve selection
     /// across external refreshes.
     fn selected_index(&self) -> Option<usize> {

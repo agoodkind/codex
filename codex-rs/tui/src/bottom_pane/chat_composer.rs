@@ -615,7 +615,8 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
         )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// [ag] Keep literal prompts distinct from queued commands across CLI restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum QueuedInputAction {
     Plain,
     /// Keep command prefixes literal when submitting and recalling a model prompt.
@@ -774,7 +775,7 @@ pub(crate) struct ComposerDraft {
     cursor: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ComposerDraftSnapshot {
     pub(crate) vim_normal_mode: bool,
     pub(crate) text: String,
@@ -786,7 +787,10 @@ pub(crate) struct ComposerDraftSnapshot {
     pub(crate) mention_bindings: Vec<MentionBinding>,
     pub(crate) pending_pastes: Vec<(String, String)>,
     pub(crate) startup_local_history: Vec<HistoryEntry>,
+    // [ag] A new process starts its own idle timer and animation.
+    #[serde(skip)]
     pub(crate) last_composer_activity_at: Option<Instant>,
+    #[serde(skip)]
     pub(crate) sparkle_draft: sparkle::SparkleDraft,
 }
 

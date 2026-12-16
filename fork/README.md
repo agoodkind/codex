@@ -94,6 +94,12 @@ On Macs with Apple silicon, terminals that use the local background server share
 
 Codex can install a published revision while GitHub builds the next one. It verifies each package before selecting it and removes older packages after processes stop using them. Set `check_for_update_on_startup = false` to disable automatic CLI checks.
 
+Each terminal using the managed local daemon shows **Update ready · Restarting in 5s · F6 to postpone**. Typing or pasting resets the countdown. **F6** postpones that terminal’s restart for 15 minutes. **Esc** still interrupts a running turn. With `--no-daemon`, the new CLI starts on the next launch.
+
+The daemon continues the active turn while the replacement CLI reopens the same chat. The terminal restores drafts, cursor positions, pasted images, queued messages, and pending approvals. Codex waits for a saved chat, completed forms, and outstanding submission confirmations before restarting. It leaves temporary chats open until it can resume a saved chat.
+
+If the replacement fails to reopen the chat, Codex tries the previous CLI and skips the failed package during automatic checks. Run `codex update` to retry the release.
+
 Switching the managed background server from OpenAI releases to the fork requires a manual update.
 
 After the manual switch, the background server checks for fork releases every five minutes by default. The updater respects an explicit `updater.updateIntervalMinutes` value and skips scheduled checks when `updater.autoUpdateEnabled` is false.
@@ -169,6 +175,11 @@ Fork Rust tests:
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
 | [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_hourly_check_even_after_a_failure`, `ag_newer_chat_server_triggers_one_shared_early_check`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification` |
+| [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting` |
+| [Drafts and queues](../codex-rs/tui/src/chatwidget/cli_restart.rs) | `ag_cli_restart_preserves_draft_and_recreates_pasted_images`, `ag_cli_restart_keeps_command_order_and_unconfirmed_receipts`, `ag_cli_restart_restores_a_parked_threads_draft_and_queue`, `ag_cli_restart_defers_in_flight_work_and_oversized_pastes` |
+| [Pending approvals](../codex-rs/tui/src/bottom_pane/mod.rs) | `ag_cli_restart_allows_replayed_approval_choices` |
+| [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |
+| [Client restart confirmation](../codex-rs/app-server-transport/src/transport/unix_socket_tests.rs) | `ag_cli_restart_requires_confirmation_for_the_selected_chat` |
 | [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open`, `ag_fork_publication_tracks_the_exact_tag_independently_of_openai`, `ag_running_cli_installs_the_published_revision_during_the_next_build` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields`, `ag_updates_distinguishes_running_and_installed_versions` |
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |

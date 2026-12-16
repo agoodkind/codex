@@ -1275,6 +1275,14 @@ pub async fn run_main_with_transport_options(
                             continue;
                         }
                         match event {
+                            // [ag] Before its first message a new chat may exist only in memory.
+                            TransportEvent::PrepareClientRestart { id, ready } => {
+                                let processor = Arc::clone(&processor);
+                                thread_listener_tasks.spawn(async move {
+                                    let saved = processor.thread_processor.save_for_client_restart(id).await;
+                                    let _ = ready.send(saved);
+                                });
+                            }
                             // [ag] An idle chat can still own a draft, a terminal or unread agent mail.
                             TransportEvent::PrepareUpdate { idle, confirm } => {
                                 if standby || update.is_some() || shutdown_state.requested() { continue; }

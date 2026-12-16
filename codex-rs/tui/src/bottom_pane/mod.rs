@@ -140,13 +140,14 @@ mod view_stack;
 pub(crate) use view_stack::CenteredView;
 pub(crate) use view_stack::DialogOverlay;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+// [ag] A CLI restart restores image placeholders and mention targets with the draft.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalImageAttachment {
     pub(crate) placeholder: String,
     pub(crate) path: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MentionBinding {
     /// Visible mention sigil (`$` or `@`).
     pub(crate) sigil: char,
@@ -2103,6 +2104,19 @@ impl BottomPane {
         !self.view_stack.is_empty()
     }
 
+    // [ag] Approval choices can reopen, but a form may contain unsent answers.
+    pub(crate) fn can_restart_with_draft(&self) -> bool {
+        self.warnings_view.is_none()
+            && self.delayed_user_input.is_none()
+            && self.questions.is_none()
+            && !self.key_chord_pending
+            && !self.composer.query_active()
+            && self
+                .view_stack
+                .iter()
+                .all(|view| view.can_replay_after_restart())
+    }
+
     pub(crate) fn queued_prompt_needs_draw(&self) -> bool {
         self.active_view()
             .is_some_and(BottomPaneView::queued_prompt_needs_draw)
@@ -3108,6 +3122,30 @@ mod tests {
             network_approval_context: None,
             additional_permissions: None,
         })
+    }
+
+    #[test]
+    fn ag_cli_restart_allows_replayed_approval_choices() {
+        let (tx, _rx) = unbounded_channel();
+        let mut pane = test_pane(AppEventSender::new(tx));
+        pane.push_approval_request(exec_request(), &Features::default());
+        assert!(pane.has_active_modal());
+        assert!(pane.can_restart_with_draft());
+        pane.push_user_input_request(UserInputRequest {
+            request_id: codex_app_server_protocol::RequestId::String("question".into()),
+            thread_id: codex_protocol::ThreadId::new(),
+            is_blocking: true,
+            questions: vec![codex_app_server_protocol::ToolRequestUserInputQuestion {
+                id: "answer".into(),
+                header: "Destination".into(),
+                question: "Where should I save the report?".into(),
+                is_other: false,
+                is_secret: false,
+                options: None,
+            }],
+        });
+        pane.handle_paste("partial answer".into());
+        assert!(!pane.can_restart_with_draft());
     }
 
     #[test]

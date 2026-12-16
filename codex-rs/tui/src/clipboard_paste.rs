@@ -23,6 +23,27 @@ pub(crate) const MAX_PASTED_IMAGE_BYTES: u64 = 1024 * 1024 * 1024;
 pub(crate) struct PastedImages(Mutex<HashMap<PathBuf, (tempfile::TempPath, std::ffi::OsString)>>);
 
 impl PastedImages {
+    // [ag] Snapshot only files that the registry will delete at shutdown.
+    pub(crate) fn restart_filename(&self, path: &Path) -> Option<std::ffi::OsString> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(path)
+            .map(|(_, name)| name.clone())
+    }
+
+    // [ag] A failed restore drops its staged files before the original CLI retries.
+    pub(crate) fn adopt_restart_images(&self, staged: Self) {
+        let staged = staged
+            .0
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(staged);
+    }
+
     pub(crate) fn copy(
         &self,
         source: impl std::io::Read,

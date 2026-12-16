@@ -37,7 +37,8 @@ mod search_batch_tests;
 const MAX_BATCH_READ_RETRIES: u8 = 2;
 
 /// A composer history entry that can rehydrate draft state.
-#[derive(Debug, Clone, PartialEq)]
+// [ag] Retain local command recall across a CLI restart.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HistoryEntry {
     /// Raw text stored in history (may include placeholder strings).
     pub(crate) text: String,

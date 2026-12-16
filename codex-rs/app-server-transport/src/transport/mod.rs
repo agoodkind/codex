@@ -46,6 +46,9 @@ pub use unix_socket::DaemonShutdownAccess;
 pub use unix_socket::DaemonSocketFileGuard;
 pub use unix_socket::acquire_app_server_startup_lock;
 pub use unix_socket::bind_private_daemon_socket;
+// [ag] A blank chat needs a saved session before the last client disconnects.
+#[cfg(unix)]
+pub use unix_socket::prepare_client_restart;
 pub use unix_socket::start_control_socket_acceptor;
 pub use unix_socket::verified_local_daemon_socket;
 pub use websocket::start_websocket_acceptor;
@@ -181,6 +184,10 @@ impl FromStr for AppServerTransport {
 pub enum TransportEvent {
     /// Accepted on the managed local control socket, outside JSON-RPC.
     // [ag] Only the managed local socket accepts these requests.
+    PrepareClientRestart {
+        id: codex_protocol::ThreadId,
+        ready: tokio::sync::oneshot::Sender<bool>,
+    },
     PrepareUpdate {
         idle: tokio::sync::oneshot::Sender<bool>,
         confirm: tokio::sync::oneshot::Receiver<()>,

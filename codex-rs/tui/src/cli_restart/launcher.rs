@@ -1,0 +1,246 @@
+//! [ag] A single launcher supervises consecutive client updates on the same terminal.
+//! The daemon continues running while each replacement reconnects. Drafts stay in memory.
+
+use super::MAX_TRANSFER;
+use super::Restart;
+use super::Session;
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::ensure;
+use std::io::Read;
+use std::io::Write;
+use std::os::fd::AsRawFd;
+use std::os::fd::FromRawFd;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Child;
+use std::process::Command;
+use std::sync::Mutex;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+const CHANNEL: &str = "CODEX_CLI_RESTART_FD";
+const READY: u8 = 1;
+const START_TIMEOUT: Duration = Duration::from_secs(120);
+// Resolve the launch symlink before an installer can select the next release.
+static EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
+static PARENT: OnceLock<UnixStream> = OnceLock::new();
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+static FAILED: OnceLock<PathBuf> = OnceLock::new();
+static NEXT: Mutex<Option<Restart>> = Mutex::new(None);
+
+pub(crate) fn original_executable() -> Option<&'static Path> {
+    EXECUTABLE.get().map(|path| path.as_path())
+}
+
+pub(crate) fn enabled() -> bool {
+    EXECUTABLE.get().is_some()
+}
+pub(crate) fn resuming() -> bool {
+    PARENT.get().is_some()
+}
+pub(crate) fn failed_candidate() -> Option<&'static Path> {
+    FAILED.get().map(|path| path.as_path())
+}
+
+fn write_frame(mut socket: &UnixStream, data: &[u8]) -> Result<()> {
+    ensure!(data.len() <= MAX_TRANSFER, "CLI restart data is too large");
+    socket.write_all(&(data.len() as u64).to_be_bytes())?;
+    socket.write_all(data)?;
+    Ok(())
+}
+
+fn read_frame(mut socket: &UnixStream) -> Result<Vec<u8>> {
+    let mut bytes = [0u8; 8];
+    socket.read_exact(&mut bytes)?;
+    let size = usize::try_from(u64::from_be_bytes(bytes))?;
+    ensure!(size <= MAX_TRANSFER, "Invalid CLI restart data size");
+    let mut data = vec![0; size];
+    socket.read_exact(&mut data)?;
+    Ok(data)
+}
+
+/// Call once at the start of the interactive executable before starting threads.
+pub fn initialize() -> Result<()> {
+    let _ = EXECUTABLE.set(std::env::current_exe()?.canonicalize()?);
+    let Some(value) = std::env::var_os(CHANNEL) else {
+        return Ok(());
+    };
+    // SAFETY: main initializes the channel before spawning threads or helpers.
+    unsafe {
+        std::env::remove_var(CHANNEL);
+    }
+    let fd: i32 = value
+        .to_str()
+        .context("Invalid CLI restart descriptor")?
+        .parse()?;
+    ensure!(fd > 2, "Invalid CLI restart descriptor");
+    // SAFETY: fcntl checks the descriptor and returns a fresh owned copy on success.
+    let owned = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+    if owned < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    // SAFETY: the duplicate belongs exclusively to this stream.
+    let socket = unsafe { UnixStream::from_raw_fd(owned) };
+    socket
+        .peer_addr()
+        .context("Expected a local CLI restart socket")?;
+    // SAFETY: the launcher passes a dedicated endpoint for this process.
+    unsafe {
+        libc::close(fd);
+    }
+    socket.set_read_timeout(Some(START_TIMEOUT))?;
+    let failed: Option<PathBuf> = serde_json::from_slice(&read_frame(&socket)?)?;
+    if let Some(path) = failed {
+        let _ = FAILED.set(path);
+    }
+    let session: Session = serde_json::from_slice(&read_frame(&socket)?)?;
+    *SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session);
+    PARENT
+        .set(socket)
+        .map_err(|_| anyhow::anyhow!("CLI restart channel already initialized"))?;
+    Ok(())
+}
+
+pub(crate) fn take_resume_token() -> Option<String> {
+    SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()?
+        .resume_token
+        .take()
+}
+
+pub(crate) fn take_session() -> Option<Session> {
+    SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
+pub(crate) fn acknowledge() -> Result<()> {
+    if let Some(mut socket) = PARENT.get() {
+        socket.write_all(&[READY])?;
+    }
+    Ok(())
+}
+
+pub fn request(next: Restart) -> Result<()> {
+    *NEXT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(next);
+    Ok(())
+}
+
+fn launch(
+    executable: &Path,
+    restart: &Restart,
+    failed: Option<&Path>,
+) -> Result<(Child, UnixStream)> {
+    let (mut socket, endpoint) = UnixStream::pair()?;
+    socket.set_read_timeout(Some(START_TIMEOUT))?;
+    socket.set_write_timeout(Some(START_TIMEOUT))?;
+    let fd = endpoint.as_raw_fd();
+    let alias = codex_app_server_client::app_server_control_socket_path(&restart.home)?;
+    let mut command = Command::new(executable);
+    command
+        .current_dir(&restart.cwd)
+        .env(CHANNEL, fd.to_string())
+        .arg("--remote")
+        .arg(format!("unix://{}", alias.as_path().display()));
+    if restart.inline {
+        command.arg("--no-alt-screen");
+    }
+    command.arg("resume").arg(restart.thread.to_string());
+    // SAFETY: only the child inherits the dedicated socket. fcntl is async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
+        .spawn()
+        .context("Cannot start the replacement CLI")?;
+    drop(endpoint);
+    let started = (|| -> Result<()> {
+        write_frame(&socket, &serde_json::to_vec(&failed)?)?;
+        write_frame(&socket, restart.input.as_bytes())?;
+        let mut reply = [0];
+        socket.read_exact(&mut reply)?;
+        ensure!(
+            reply == [READY],
+            "The replacement CLI did not confirm startup"
+        );
+        socket.set_read_timeout(None)?;
+        Ok(())
+    })();
+    if let Err(error) = started {
+        if child.try_wait()?.is_none() {
+            child.kill()?;
+        }
+        child.wait()?;
+        return Err(error);
+    }
+    Ok((child, socket))
+}
+
+/// Run after the old client releases its terminal and app-server connection.
+pub fn finish() -> Result<()> {
+    let Some(first) = NEXT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    else {
+        return Ok(());
+    };
+    if let Some(socket) = PARENT.get() {
+        return write_frame(socket, &serde_json::to_vec(&first)?);
+    }
+    let mut previous = EXECUTABLE
+        .get()
+        .context("Missing original CLI path")?
+        .clone();
+    let mut version = crate::cli_version().to_owned();
+    let mut next = first;
+    loop {
+        let attempt =
+            crate::fork_update::revalidate_for(&next.candidate, &version).and_then(|()| {
+                let new_version =
+                    codex_app_server_daemon::fork_release::executable_version(&next.candidate)?;
+                let started = launch(&next.candidate, &next, None)?;
+                Ok((new_version, started))
+            });
+        let (mut child, socket) = match attempt {
+            Ok((new_version, started)) => {
+                previous = next.candidate.clone();
+                version = new_version;
+                started
+            }
+            Err(error) => {
+                tracing::warn!(%error,"The replacement CLI failed to start. Reopening the previous CLI.");
+                if let Err(rollback) = crate::fork_update::rollback(&previous, &next.candidate) {
+                    tracing::error!(%rollback,"Could not select the previous CLI for future launches");
+                }
+                launch(&previous, &next, Some(&next.candidate))
+                    .context("Cannot restore the previous CLI")?
+            }
+        };
+        drop(next);
+        // Wait for either a normal terminal exit or the next upgrade request.
+        let incoming = read_frame(&socket);
+        let exit = child.wait()?;
+        match incoming {
+            Ok(data) if exit.success() => {
+                next = serde_json::from_slice(&data)?;
+            }
+            _ => std::process::exit(exit.code().unwrap_or(1)),
+        }
+    }
+}
