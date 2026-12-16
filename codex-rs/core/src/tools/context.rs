@@ -625,7 +625,7 @@ impl ExecCommandToolOutput {
         sections.join("\n")
     }
 
-    fn response_text(&self) -> String {
+    pub(crate) fn response_text(&self) -> String {
         let header = self.response_header();
         let output_budget = with_serialization_allowance(self.truncation_policy)
             .byte_budget()

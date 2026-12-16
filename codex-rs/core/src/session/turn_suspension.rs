@@ -21,6 +21,7 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+pub(crate) mod command;
 mod ephemeral;
 pub(super) mod question;
 use question::PendingQuestion;
@@ -69,6 +70,11 @@ impl UpdatePause {
                 {
                     active.prompts.permissions.contains_only(question.id)
                         && active.prompts.questions.is_empty()
+                }
+                Some(question)
+                    if matches!(question.action, question::PendingAction::Command { .. }) =>
+                {
+                    active.prompts.questions.is_empty() && active.prompts.permissions.is_empty()
                 }
                 Some(question) => {
                     active.prompts.questions.contains_only(question.id)
@@ -331,19 +337,20 @@ impl CodexThread {
 }
 
 async fn has_background_work(session: &Session) -> bool {
-    has_other_work(session).await || *session.subscribe_elicitation_pause_state().borrow()
+    has_other_work(session, false).await || *session.subscribe_elicitation_pause_state().borrow()
 }
 
-async fn has_other_work(session: &Session) -> bool {
+async fn has_other_work(session: &Session, reviewing_command: bool) -> bool {
     session.conversation.running_state().await.is_some()
         || super::async_compaction::running(session).await
         || session.services.code_mode_service.has_active_cells()
-        || !session
+        || session
             .services
             .unified_exec_manager
             .startup_publications
-            .is_empty()
-        || !session.approval_publications.is_empty()
+            .len()
+            != usize::from(reviewing_command)
+        || session.approval_publications.len() != usize::from(reviewing_command)
 }
 
 // [ag] A turn submitted before this operation wins the race with shutdown.

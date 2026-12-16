@@ -36,6 +36,11 @@ pub struct PendingQuestion {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PendingAction {
+    Command {
+        command: Box<codex_protocol::approvals::ExecApprovalRequestEvent>,
+        policy: Box<ReviewPolicy>,
+        launch: Box<super::command::Launch>,
+    },
     Input {
         args: RequestUserInputArgs,
         verify: bool,
@@ -102,6 +107,17 @@ impl ReviewPolicy {
 impl PendingQuestion {
     pub fn transferable(&self) -> bool {
         match &self.action {
+            PendingAction::Command {
+                command, policy, ..
+            } => {
+                command.call_id == self.call_id
+                    && command.turn_id == self.turn_id
+                    && command.environment_id.as_ref() == Some(&policy.id)
+                    && command.cwd == policy.cwd.clone().into()
+                    && command.approval_id.is_none()
+                    && command.network_approval_context.is_none()
+                    && command.additional_permissions.is_none()
+            }
             PendingAction::Input { args, .. } => {
                 args.is_blocking && args.auto_resolution_ms.is_none()
             }
@@ -124,7 +140,9 @@ impl PendingQuestion {
     ) -> bool {
         match &self.action {
             PendingAction::Input { .. } => true,
-            PendingAction::Permissions { policy, .. } => policy.current(session, context),
+            PendingAction::Permissions { policy, .. } | PendingAction::Command { policy, .. } => {
+                policy.current(session, context)
+            }
         }
     }
 }
@@ -146,6 +164,9 @@ pub(in crate::session) fn transferred(context: &TurnContext) -> Arc<AtomicBool> 
 
 pub(super) fn mark_transferred(context: &TurnContext) {
     transferred(context).store(true, Ordering::Release);
+    if let Some(retired) = context.extension_data.get::<super::command::Retired>() {
+        retired.0.cancel();
+    }
 }
 
 pub(super) fn wake(context: &TurnContext) {
@@ -182,7 +203,7 @@ pub(in crate::session) async fn pause(
 }
 
 pub(in crate::session) async fn restore(
-    session: &Session,
+    session: &Arc<Session>,
     context: &Arc<TurnContext>,
     cancellation: &CancellationToken,
 ) -> CodexResult<()> {
@@ -206,6 +227,10 @@ pub(in crate::session) async fn restore(
     }
     let answer = async {
         match &question.action {
+            PendingAction::Command { launch, .. } => {
+                return super::command::restore(session, context, cancellation, &question, launch)
+                    .await;
+            }
             PendingAction::Input { .. } => {
                 let answer = session
                     .ask_question(context, (*question).clone())

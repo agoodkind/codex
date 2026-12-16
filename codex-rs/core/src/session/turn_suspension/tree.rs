@@ -25,6 +25,13 @@ struct Member {
 }
 
 impl Member {
+    fn command(&self) -> Option<&PendingQuestion> {
+        self.pause
+            .as_ref()?
+            .question
+            .as_ref()
+            .filter(|q| matches!(q.action, super::question::PendingAction::Command { .. }))
+    }
     async fn prepare(
         thread: Arc<CodexThread>,
         cancel: &CancellationToken,
@@ -61,7 +68,7 @@ impl Member {
 
     async fn ready(&self) -> CodexResult<bool> {
         let session = &self.thread.session;
-        if has_other_work(session).await {
+        if has_other_work(session, self.command().is_some()).await {
             return Ok(false);
         }
         let commands = &session.services.unified_exec_manager;
@@ -241,7 +248,13 @@ fn commit(
             return Ok(None);
         };
         if !member.thread.io.tx_sub.is_empty()
-            || !session.approval_publications.is_empty()
+            || session.approval_publications.len() != usize::from(member.command().is_some())
+            || session
+                .services
+                .unified_exec_manager
+                .startup_publications
+                .len()
+                != usize::from(member.command().is_some())
             || if member
                 .pause
                 .as_ref()
@@ -268,7 +281,18 @@ fn commit(
                 let Ok(state) = turn.turn_state.try_lock() else {
                     return Ok(None);
                 };
-                if !state.can_suspend_for_update() {
+                let ready = match &pause.question {
+                    Some(question)
+                        if matches!(
+                            question.action,
+                            super::question::PendingAction::Command { .. }
+                        ) =>
+                    {
+                        state.can_suspend_command(&question.call_id, &question.turn_id)
+                    }
+                    _ => state.can_suspend_for_update(),
+                };
+                if !ready {
                     return Ok(None);
                 }
                 let Some(task) = &turn.task else {

@@ -224,6 +224,53 @@ async fn ag_blocking_question_survives_two_daemon_exits() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test_case::test_case("accept")]
+#[test_case::test_case("decline")]
+#[tokio::test]
+async fn ag_command_review_survives_two_daemon_exits(decision: &str) -> Result<()> {
+    use core_test_support::responses;
+    let home = TempDir::new()?;
+    let root = home.path().canonicalize()?;
+    std::fs::write(
+        root.join("approval-effect.sh"),
+        include_str!("approval-effect.sh"),
+    )?;
+    let args = json!({
+        "cmd":"bash approval-effect.sh",
+        "login":false,
+        "tty":false,
+        "sandbox_permissions":"require_escalated",
+        "justification":"Record one test launch outside the read-only workspace."
+    });
+    let body = responses::sse(vec![
+        responses::ev_response_created("command"),
+        responses::ev_function_call("launch", "exec_command", &args.to_string()),
+        responses::ev_completed("command"),
+    ]);
+    let output = review_after_two_updates(
+        &root,
+        body,
+        "item/commandExecution/requestApproval",
+        "launch",
+        json!({"decision":decision}),
+    )
+    .await?;
+    if decision == "accept" {
+        assert!(output.contains("Process exited with code 0"), "{output}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("effect"))?
+                .lines()
+                .count(),
+            1
+        );
+    } else {
+        assert!(output.contains("rejected by user"), "{output}");
+        assert!(!root.join("effect").exists());
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn ag_permission_approval_survives_two_daemon_exits() -> Result<()> {
     use core_test_support::responses;

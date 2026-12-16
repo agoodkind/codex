@@ -314,6 +314,7 @@ pub(crate) mod turn;
 pub(crate) mod turn_context;
 mod turn_input;
 mod turn_suspension;
+pub(crate) use turn_suspension::command as pending_command;
 mod world_state;
 use self::code_mode_warning::unsupported_code_mode_warning;
 use self::compaction_replacement::CompactedHistoryReplacement;
@@ -3690,7 +3691,7 @@ impl Session {
             .as_ref()
             .map(PluginCommandAttribution::serialized_fields)
             .unzip();
-        let request = ExecApprovalRequestEvent {
+        let mut request = ExecApprovalRequestEvent {
             model_context: Some(model_context),
             kind,
             call_id,
@@ -3716,6 +3717,14 @@ impl Session {
             .as_deref_mut()
             .map(std::mem::take)
             .unwrap_or_default();
+        let review = if proposing_command && request.starts_command() {
+            match pending_command::bind(turn_context, &mut request) {
+                Ok(review) => review,
+                Err(()) => return ReviewDecision::Abort,
+            }
+        } else {
+            None
+        };
         let serving_turn = if proposing_command && request.starts_command() {
             let Some(state) = self
                 .active_turn
@@ -3791,11 +3800,22 @@ impl Session {
         }
 
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
+        if let Some(review) = review {
+            turn_suspension::question::publish(turn_context, review);
+        }
         self.send_event(turn_context, EventMsg::ExecApprovalRequest(request))
             .await;
         let Ok((decision, command)) = (&mut prompt.reply).await else {
             return ReviewDecision::Abort;
         };
+        if matches!(
+            decision,
+            ReviewDecision::Approved
+                | ReviewDecision::ApprovedForSession
+                | ReviewDecision::ApprovedExecpolicyAmendment { .. }
+        ) {
+            pending_command::accepted(turn_context, &effective_approval_id);
+        }
         if let Some(owner) = command_approval {
             *owner = command;
         }

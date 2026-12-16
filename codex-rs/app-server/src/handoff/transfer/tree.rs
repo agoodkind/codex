@@ -289,6 +289,11 @@ pub(super) async fn release(
                                     question.action,
                                     codex_core::PendingAction::Permissions { .. }
                                 ))
+                                || (!router.live_command_reviews
+                                    && matches!(
+                                        question.action,
+                                        codex_core::PendingAction::Command { .. }
+                                    ))
                                 || !without_interrupts(processor, member).await
                                 || !crate::handoff::question::pending(
                                     &threads.outgoing,

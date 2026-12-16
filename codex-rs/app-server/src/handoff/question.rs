@@ -64,6 +64,17 @@ pub(super) async fn pending(
                 && params.started_at_ms == permissions.started_at_ms
                 && params.permissions == permissions.permissions.clone().into()
         }
+        (
+            [ServerRequest::CommandExecutionRequestApproval { request_id, params }],
+            PendingAction::Command { command, .. },
+        ) => {
+            *request_id == id(thread, question.id)
+                && params.item_id == question.call_id
+                && params.turn_id == question.turn_id
+                && params.started_at_ms == command.started_at_ms
+                && params.approval_id.is_none()
+                && params.network_approval_context.is_none()
+        }
         _ => false,
     }
 }
@@ -81,6 +92,11 @@ pub(super) async fn stage(
 ) -> anyhow::Result<()> {
     let thread = chat.startup_metadata().thread_id;
     let payload = match &question.action {
+        PendingAction::Command { command, .. } => crate::bespoke_event_handling::command_payload(
+            thread,
+            (**command).clone(),
+            command.cwd.clone().try_into()?,
+        ),
         PendingAction::Input { args, .. } => crate::bespoke_event_handling::question_payload(
             thread,
             RequestUserInputEvent {

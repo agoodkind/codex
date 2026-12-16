@@ -232,6 +232,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         ctx: &ToolCtx,
     ) -> Result<UnifiedExecAttempt, ToolError> {
         let prepared = req.prepared;
+        crate::session::pending_command::before_launch(req, ctx).await?;
         let base_command = &prepared.resolved.command;
         let requested_shell = &prepared.resolved.shell.shell;
         let windows_sandbox_proxy_settings_mode = ctx.session.windows_sandbox_proxy_settings_mode;

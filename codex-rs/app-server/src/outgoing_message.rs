@@ -269,6 +269,7 @@ impl ThreadScopedOutgoingMessageSender {
             || !matches!(
                 &request,
                 ServerRequestPayload::PermissionsRequestApproval(_)
+                    | ServerRequestPayload::CommandExecutionRequestApproval(_)
             ) && !matches!(&request, ServerRequestPayload::ToolRequestUserInput(params)
                     if params.is_blocking && params.auto_resolution_ms.is_none())
         {
