@@ -122,6 +122,24 @@ impl TurnAdmission {
         true
     }
 
+    // [ag] The router checks ownership under its lock. Include chats that
+    // opened before the initial inventory or after its most recent refresh.
+    pub(crate) fn admit_routed(&self, id: ThreadId, kind: ChatRequest) -> Option<TurnPermit> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.closed || state.pause != Some(Pause::Rolling) {
+            return None;
+        }
+        let requests = state.local.entry(id).or_default();
+        requests.active += 1;
+        requests.starts += usize::from(kind == ChatRequest::Start);
+        state.active += 1;
+        self.active_tx.send_replace(state.active);
+        Some(TurnPermit(self.clone(), Some((id, kind))))
+    }
+
     pub(crate) fn admit_local(
         &self,
         id: ThreadId,
@@ -264,7 +282,9 @@ impl Drop for TurnAdmissionPause {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.local.clear();
+        // [ag] Rollback can overlap queued requests. Keep their permits valid
+        // until they finish, even if another update starts first.
+        state.local.retain(|_, requests| requests.active != 0);
         state.pause = None;
         if !state.closed {
             self.0.resumed_tx.send_replace(());
@@ -302,6 +322,9 @@ impl Drop for TurnPermit {
         {
             requests.active -= 1;
             requests.starts -= usize::from(kind == ChatRequest::Start);
+            if requests.active == 0 && state.pause != Some(Pause::Rolling) {
+                state.local.remove(&id);
+            }
         }
         state.active -= 1;
         self.0.active_tx.send_replace(state.active);

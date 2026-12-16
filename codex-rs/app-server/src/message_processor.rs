@@ -123,6 +123,7 @@ use tracing::Instrument;
 use crate::models_refresh_worker::ModelsRefreshWorker;
 use crate::turn_admission::ChatRequest;
 use crate::turn_admission::TurnAdmission;
+use crate::turn_admission::TurnPermit;
 
 const CONNECTION_RPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
 
@@ -724,12 +725,26 @@ impl MessageProcessor {
         self.skills_watcher.shutdown();
     }
 
+    #[cfg(test)]
     pub(crate) async fn process_request(
         self: &Arc<Self>,
         connection_id: ConnectionId,
         request: JSONRPCRequest,
         transport: &AppServerTransport,
         session: Arc<ConnectionSessionState>,
+    ) -> Option<ConnectionActivation> {
+        self.process_routed_request(connection_id, request, transport, session, None)
+            .await
+    }
+
+    // [ag] Keep the per-chat permit through request serialization and execution.
+    pub(crate) async fn process_routed_request(
+        self: &Arc<Self>,
+        connection_id: ConnectionId,
+        request: JSONRPCRequest,
+        transport: &AppServerTransport,
+        session: Arc<ConnectionSessionState>,
+        owner_permit: Option<TurnPermit>,
     ) -> Option<ConnectionActivation> {
         let request_method = request.method.as_str();
         tracing::trace!(
@@ -759,6 +774,7 @@ impl MessageProcessor {
                 deserialize_client_request(request),
                 session,
                 request_context,
+                owner_permit,
             )
             .await
         })
@@ -797,7 +813,7 @@ impl MessageProcessor {
         let initialized = self
             .run_request_with_context(request_context.clone(), async {
                 let Some(activation) = self
-                    .handle_client_request(request_id, Ok(request), session, request_context)
+                    .handle_client_request(request_id, Ok(request), session, request_context, None)
                     .await
                 else {
                     return false;
@@ -1042,6 +1058,7 @@ impl MessageProcessor {
         request: Result<ClientRequest, JSONRPCErrorError>,
         session: Arc<ConnectionSessionState>,
         context: RequestContext,
+        owner_permit: Option<TurnPermit>,
     ) -> Option<ConnectionActivation> {
         let result = match request {
             Ok(ClientRequest::Initialize { request_id, params }) => self
@@ -1050,7 +1067,13 @@ impl MessageProcessor {
                 .await
                 .map(|()| session.activate(id.connection_id)),
             Ok(request) => self
-                .dispatch_initialized_client_request(id.clone(), request, session, context)
+                .dispatch_initialized_client_request(
+                    id.clone(),
+                    request,
+                    session,
+                    context,
+                    owner_permit,
+                )
                 .await
                 .map(|()| None),
             Err(error) => Err(error),
@@ -1080,6 +1103,7 @@ impl MessageProcessor {
         codex_request: ClientRequest,
         session: Arc<ConnectionSessionState>,
         request_context: RequestContext,
+        owner_permit: Option<TurnPermit>,
     ) -> Result<(), JSONRPCErrorError> {
         if !session.initialized() {
             return Err(invalid_request("Not initialized"));
@@ -1098,6 +1122,9 @@ impl MessageProcessor {
         );
 
         let (turn_admission, recheck_turn_admission) = match &codex_request {
+            // [ag] A rolling update already admitted this request at its writer.
+            // A second global check would reject forks and other local operations.
+            _ if owner_permit.is_some() => (owner_permit, false),
             // [ag] Clients can attach and answer questions during an update.
             ClientRequest::ThreadStart { .. } => (Some(self.turn_admission.admit_during_update()?), false),
             ClientRequest::ThreadResume { params, .. } => {
@@ -1538,6 +1565,7 @@ impl MessageProcessor {
             ClientRequest::ThreadFork { params, .. } => {
                 self.thread_processor
                     .thread_fork(
+                        &self.turn_admission,
                         request_id.clone(),
                         params,
                         app_server_client_name.clone(),

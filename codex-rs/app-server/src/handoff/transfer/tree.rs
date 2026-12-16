@@ -242,7 +242,14 @@ pub(super) async fn release(
             if ids.len() != registered.len() || cancel.is_cancelled() {
                 return false;
             }
-            for &member in &ids {
+            // [ag] Finish admitted forks, settings edits and side context writes
+            // before taking any member's snapshot. Buffer later requests.
+            if !router.reserve_tree(&processor.turn_admission, &ids).await {
+                blocker = Blocker::ClientRequest;
+                return false;
+            }
+            reserved = ids;
+            for &member in &reserved {
                 let Some(thread) = registered.get(&member) else {
                     return false;
                 };
@@ -299,11 +306,9 @@ pub(super) async fn release(
                 }
                 captured.sort_by_key(|member| depths[&member.id]);
             }
-            if cancel.is_cancelled() || !router.reserve_tree(&processor.turn_admission, &ids).await
-            {
+            if cancel.is_cancelled() {
                 return false;
             }
-            reserved = ids;
             // Snapshot subscriptions only after resume and unsubscribe have drained.
             for info in &mut captured {
                 info.clients = threads

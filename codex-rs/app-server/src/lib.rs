@@ -1469,21 +1469,26 @@ pub async fn run_main_with_transport_options(
                                     continue;
                                 }
                                 // [ag] Authenticate each client locally before forwarding requests.
-                                if managed_daemon {
-                                    if !session.initialized() {
-                                        router.initialize(connection_id, &message).await;
-                                    } else if router.route_request(&processor, connection_id, &message).await {
-                                        continue;
+                                let owner_permit = if managed_daemon && session.initialized() {
+                                    match router.route_request(&processor, connection_id, &message).await {
+                                        handoff::Dispatch::Handled => continue,
+                                        handoff::Dispatch::Local(permit) => permit,
                                     }
-                                }
+                                } else {
+                                    if managed_daemon {
+                                        router.initialize(connection_id, &message).await;
+                                    }
+                                    None
+                                };
                                 match message {
                                     JSONRPCMessage::Request(request) => {
                                         if let Some(activation) = processor
-                                            .process_request(
+                                            .process_routed_request(
                                                 connection_id,
                                                 request,
                                                 &transport,
                                                 Arc::clone(session),
+                                                owner_permit,
                                             )
                                             .await
                                         {

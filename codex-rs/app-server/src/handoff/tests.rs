@@ -1,6 +1,8 @@
 //! [ag] A server update changes ownership one conversation at a time.
 use super::Destination;
+use super::Dispatch;
 use super::Routes;
+use crate::turn_admission::TurnAdmission;
 use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::JSONRPCRequest;
 use codex_app_server_protocol::RequestId;
@@ -214,7 +216,12 @@ async fn ag_rollback_keeps_the_private_writer_until_exit() {
     router.finish_rollback().await;
     assert!(reconnect.is_cancelled());
     assert!(!keep.is_cancelled());
-    assert!(!router.route(public, &resume(root)).await);
+    assert!(matches!(
+        router
+            .route(&TurnAdmission::default(), public, &resume(root))
+            .await,
+        Dispatch::Local(None)
+    ));
 }
 
 #[test]
@@ -281,7 +288,26 @@ async fn ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request
         params: Some(json!({"threadId":id})),
         trace: None,
     });
-    assert!(router.route(client, &resume).await);
+    let admission = TurnAdmission::default();
+    // An available slot lets cold resume wait for the new writer like any other
+    // operation. An exhausted buffer must still give a retryable error.
+    assert!(matches!(
+        router.route(&admission, client, &resume).await,
+        Dispatch::Handled
+    ));
+    assert!(replies.try_recv().is_err());
+    {
+        let mut routes = router.routes.lock().await;
+        let pending = routes.transferring.get_mut(&id).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].message(), resume);
+        pending.clear();
+        routes.budget = super::pending::Budget::new(0, 0);
+    }
+    assert!(matches!(
+        router.route(&admission, client, &resume).await,
+        Dispatch::Handled
+    ));
     let OutgoingMessage::Forwarded(message) = replies.try_recv().unwrap().message else {
         panic!("Expected a resume refusal");
     };
@@ -296,11 +322,54 @@ async fn ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request
     assert!(router.routes.lock().await.transferring[&id].is_empty());
 }
 
+#[tokio::test]
+async fn ag_handoff_keeps_fork_and_side_context_on_one_writer() {
+    let (tx, _rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
+    let router = super::Router::new("unused".into(), tx);
+    let admission = TurnAdmission::default();
+    let parent = ThreadId::new();
+    let side = ThreadId::new();
+    let client = ConnectionId(7);
+    let request = |method: &str, id: ThreadId| {
+        JSONRPCMessage::Request(JSONRPCRequest {
+            id: RequestId::Integer(1),
+            method: method.to_string(),
+            params: Some(json!({"threadId":id})),
+            trace: None,
+        })
+    };
+    let pause = admission.pause_for_handoff().unwrap();
+    admission.allow_local([parent, side]);
+    router.routes.lock().await.local = Some([parent, side].into());
+    let fork = request("thread/fork", parent);
+    let inject = request("thread/inject_items", side);
+    let Dispatch::Local(Some(fork_request)) = router.route(&admission, client, &fork).await else {
+        panic!("expected the parent owner to accept a fork");
+    };
+    assert!(!router.reserve(&admission, parent).await);
+    let Dispatch::Local(Some(context)) = router.route(&admission, client, &inject).await else {
+        panic!("expected the side chat owner to accept its context");
+    };
+    drop(fork_request);
+    assert!(router.reserve(&admission, parent).await);
+    assert!(matches!(
+        router.route(&admission, client, &fork).await,
+        Dispatch::Handled
+    ));
+    assert_eq!(router.routes.lock().await.transferring[&parent].len(), 1);
+    // A second update cannot release a chat with a request from the previous one.
+    drop(pause);
+    let _retry = admission.pause_for_handoff().unwrap();
+    admission.allow_local([side]);
+    assert!(!router.reserve(&admission, side).await);
+    drop(context);
+    assert!(router.reserve(&admission, side).await);
+}
+
 // [ag] A turn can win the race before release or arrive while Core checks the mailbox.
 #[tokio::test]
 async fn ag_handoff_accepts_idle_input_before_release() {
     use crate::turn_admission::ChatRequest;
-    use crate::turn_admission::TurnAdmission;
     use codex_app_server_transport::TransportEvent;
     use codex_extension_api::TurnStartAdmission;
 
@@ -336,7 +405,10 @@ async fn ag_handoff_accepts_idle_input_before_release() {
     assert!(router.reserve(&admission, id).await);
     assert!(admission.admit_local(id, ChatRequest::Start).is_err());
     for n in 1..=2 {
-        assert!(router.route(client, &start(n)).await);
+        assert!(matches!(
+            router.route(&admission, client, &start(n)).await,
+            Dispatch::Handled
+        ));
     }
     router.defer(&admission, id).await;
     for n in 1..=2 {
@@ -349,8 +421,10 @@ async fn ag_handoff_accepts_idle_input_before_release() {
         };
         assert_eq!(connection_id, client);
         assert_eq!(message, start(n));
-        assert!(!router.route(client, &message).await);
-        let _permit = admission.admit_local(id, ChatRequest::Start).unwrap();
+        let Dispatch::Local(Some(_permit)) = router.route(&admission, client, &message).await
+        else {
+            panic!("expected local dispatch");
+        };
         assert!(admission.admit_user_turn_start(id).is_some());
     }
     assert!(rx.try_recv().is_err());

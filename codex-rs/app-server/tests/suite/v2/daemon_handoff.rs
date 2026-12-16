@@ -100,6 +100,106 @@ async fn completion(client: &mut Socket) -> Result<Value> {
     .await?
 }
 
+// [ag] A side chat must open and accept input before the parent finishes.
+#[test_case::test_case(false, true; "temporary side chat")]
+#[test_case::test_case(true, false; "saved side chat")]
+#[test_case::test_case(false, false; "regular fork")]
+#[tokio::test]
+async fn ag_fork_works_during_a_running_parent_handoff(
+    attached: bool,
+    ephemeral: bool,
+) -> Result<()> {
+    let home = TempDir::new()?;
+    let root = home.path().canonicalize()?;
+    let (finish, gate) = oneshot::channel();
+    let (mock, _completions) = start_streaming_sse_server(vec![
+        vec![stream_chunk(None, "History from the parent")?],
+        vec![stream_chunk(Some(gate), "Pending parent reply")?],
+        vec![stream_chunk(None, "Reply from the fork")?],
+    ])
+    .await;
+    create_config_toml(&root, mock.uri(), "never")?;
+    let public = app_server_control_socket_path(&root)?;
+    let public = public.as_path();
+    let private = public.with_file_name("successor.sock");
+    let mut source = spawn_server(&root, public)?;
+    let mut client = super::connect_daemon_client(
+        public,
+        codex_app_server_protocol::InitializeCapabilities {
+            experimental_api: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    let parent = start_thread(&mut client, 2, json!({"historyMode":"paginated"}))
+        .await?
+        .thread
+        .id;
+    start_turn(&mut client, 3, &parent).await?;
+    completion(&mut client).await?;
+    let pending = request(
+        &mut client,
+        4,
+        "turn/start",
+        json!({
+            "threadId":parent,"input":[{"type":"text","text":"Keep working"}]
+        }),
+    )
+    .await?;
+    wait_for_requests(&mock, 2).await?;
+    let (mut successor, mut observer, command) = start_successor(&root, &private, &source).await?;
+    let mut updater = control(public, &command).await?;
+    assert_eq!(reply(&mut updater).await?, "routing");
+
+    let fork = request(
+        &mut client,
+        5,
+        "thread/fork",
+        json!({
+            "threadId":parent,"ephemeral":ephemeral,"attachToSource":attached,"excludeTurns":true
+        }),
+    )
+    .await?;
+    let child = fork["thread"]["id"].as_str().context("missing fork ID")?;
+    assert_ne!(child, parent);
+    assert_eq!(fork["thread"]["ephemeral"], ephemeral);
+    if attached {
+        assert_eq!(fork["thread"]["attachedToThreadId"], parent);
+    }
+    request(&mut client, 6, "thread/inject_items", json!({
+        "threadId":child,
+        "items":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"Unique side boundary"}]}]
+    })).await?;
+    let side = request(
+        &mut client,
+        7,
+        "turn/start",
+        json!({
+            "threadId":child,"input":[{"type":"text","text":"Answer here"}]
+        }),
+    )
+    .await?;
+    assert_eq!(completion(&mut client).await?, side["turn"]["id"]);
+    let requests = mock.requests().await;
+    assert_eq!(requests.len(), 3);
+    let body: Value = serde_json::from_slice(&requests[2])?;
+    let input = body["input"].to_string();
+    assert!(input.contains("History from the parent"));
+    assert_eq!(input.matches("Unique side boundary").count(), 1);
+
+    finish.send(()).expect("the parent must still be running");
+    assert_eq!(completion(&mut client).await?, pending["turn"]["id"]);
+    assert_eq!(reply(&mut updater).await?, "ready");
+    let loaded = request(&mut observer, 2, "thread/loaded/list", json!({})).await?;
+    let loaded = loaded["data"].as_array().context("successor inventory")?;
+    assert!(loaded.iter().any(|id| id == &parent));
+    assert!(loaded.iter().any(|id| id == child));
+    promote(updater, &mut source, &successor, &private).await?;
+    assert_eq!(mock.requests().await.len(), 3);
+    successor.kill().await?;
+    Ok(())
+}
+
 enum Recovery {
     Promote,
     Revert,
