@@ -5,11 +5,14 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 ## Unreleased
 
 - Managed servers can transfer a local command awaiting its first approval before launch. Tests check the original command and count launches after approval and denial across two daemon exits.
+- Managed servers can resume a foreground HTTP summary during a turn. Tests verify that only one owner records usage and installs the original summary.
 
 - Managed servers can transfer a pending local permission request. A regression test checks the grant after two daemon exits.
 
 - Compatible managed servers can transfer a single blocking question after the model finishes its response. Tests cover repeated updates, competing answers, disconnects and compatibility with older servers.
 - A managed server can resume an open HTTP response during an update. The worker test checks two reconnects and a final response on the original stream.
+
+- During an update, a running terminal can report its current output before the poll deadline. Tests verify that Codex waits for input acknowledgment, preserves later output, and keeps the original deadline for commands without a transferable worker.
 
 - Managed servers can reconnect to a default WebSocket executor through a terminal worker. A regression test checks the final output and exit status across two changes of owner.
 - On macOS, terminal workers keep proxy connections open for native commands with a fixed network policy. Tests check bidirectional traffic on one connection across two changes of owner, denial after the second change, and exclusion of interactive approvals.

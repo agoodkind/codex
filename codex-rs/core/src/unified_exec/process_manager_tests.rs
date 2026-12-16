@@ -673,6 +673,42 @@ async fn remote_terminal(
 }
 
 #[tokio::test(start_paused = true)]
+async fn ag_live_launch_keeps_poll_deadline_without_a_worker() {
+    let (context, terminal, _cleanup) =
+        remote_terminal(codex_exec_server::WriteStatus::Accepted, true).await;
+    let manager = &context.session.services.unified_exec_manager;
+    let owner = Arc::new(());
+    context
+        .step_context
+        .turn
+        .extension_data
+        .get_or_init(CommandUpdates::default)
+        .request(&owner);
+    let response = manager
+        .write_stdin(
+            &context,
+            WriteStdinRequest {
+                terminal: &terminal,
+                input: "",
+                yield_time_ms: 30_000,
+                max_output_tokens: None,
+                truncation_policy: context
+                    .step_context
+                    .turn
+                    .model_info()
+                    .truncation_policy
+                    .into(),
+                interaction_event: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.wall_time, Duration::from_secs(30));
+    assert_eq!(response.process_id, Some(terminal.process_id));
+    manager.release_process_id(terminal.process_id).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn accepted_terminal_input_starts_the_output_window_immediately() {
     let (context, terminal, _cleanup) =
         remote_terminal(codex_exec_server::WriteStatus::Accepted, /*tty*/ true).await;

@@ -59,6 +59,7 @@ pub(crate) struct Ticket {
 #[derive(Default)]
 pub(crate) struct Sampling {
     ticket: Mutex<Option<Ticket>>,
+    settlement: tokio::sync::Mutex<()>,
 
     pub(crate) resumable: AtomicBool,
     pub(crate) detached: AtomicBool,
@@ -113,6 +114,19 @@ impl Sampling {
             .context("Missing worker permission")?;
         guard.register(policy.acquire_for_unsupported_sdk()?).await
     }
+
+    // [ag] The mapper can receive response.completed while the turn awaits a handoff.
+    pub(crate) fn reserve_pause(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let guard = self.settlement.try_lock().ok()?;
+        self.resumable.load(Ordering::Acquire).then_some(guard)
+    }
+
+    pub(crate) async fn begin_settlement(&self) -> bool {
+        let _guard = self.settlement.lock().await;
+        self.resumable.store(false, Ordering::Release);
+        !self.detached.load(Ordering::Acquire)
+    }
+
     pub(crate) fn snapshot(&self) -> Option<Ticket> {
         self.ticket
             .lock()
@@ -253,7 +267,7 @@ impl HttpTransport for Transport {
             reconnect(&ticket).await.map_err(failed)?
         } else {
             let (true, Some(route), Some(turn)) =
-                (super::enabled(), self.route.clone(), self.turn.clone())
+                (worker_enabled(), self.route.clone(), self.turn.clone())
             else {
                 return self.inner.stream(req).await;
             };
@@ -272,7 +286,7 @@ impl HttpTransport for Transport {
                 timeout: req.timeout,
                 limit: req.response_body_limit_bytes,
             };
-            let mut link = spawn_worker(&[]).map_err(failed)?;
+            let mut link = start_response_worker().map_err(failed)?;
             send(&mut link.writer, &Backend::Response(Box::new(launch)))
                 .await
                 .map_err(failed)?;
@@ -507,6 +521,29 @@ async fn pump(
         .context("Response owner disconnected")??;
         ticket.nonce = Uuid::new_v4();
     }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_WORKER: ();
+}
+
+fn worker_enabled() -> bool {
+    #[cfg(test)]
+    if TEST_WORKER.try_with(|_| ()).is_ok() {
+        return true;
+    }
+    super::enabled()
+}
+
+fn start_response_worker() -> Result<Link> {
+    #[cfg(test)]
+    if TEST_WORKER.try_with(|_| ()).is_ok() {
+        let (worker, caller) = UnixStream::pair()?;
+        tokio::spawn(super::serve(Link::new(worker)));
+        return Ok(Link::new(caller));
+    }
+    spawn_worker(&[])
 }
 
 #[cfg(test)]

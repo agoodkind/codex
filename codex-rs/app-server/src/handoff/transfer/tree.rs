@@ -115,12 +115,20 @@ impl Transfer {
             history_ids.extend(bytes.chunks(HISTORY_CHUNK).map(|_| uuid::Uuid::now_v7()));
         }
         #[cfg(unix)]
-        let response = match &turn_id {
-            Some(turn) => thread.active_response_snapshot(turn).await.ok()?,
-            None => None,
+        let (response, compaction) = match &turn_id {
+            Some(turn) => {
+                let compact = thread.active_compaction_snapshot(turn).await.ok()?;
+                let sample = thread.active_response_snapshot(turn).await.ok()?;
+                match (compact, sample) {
+                    (Some(_), Some(_)) => return None,
+                    (Some(bytes), None) => (Some(bytes), true),
+                    (None, sample) => (sample, false),
+                }
+            }
+            None => (None, false),
         };
         #[cfg(not(unix))]
-        let response: Option<Vec<u8>> = None;
+        let (response, compaction): (Option<Vec<u8>>, bool) = (None, false);
         let commands = thread.completed_commands_for_update().await?;
         let snapshot_id = snapshot.as_ref().map(|_| uuid::Uuid::now_v7());
         let command_ids = commands.iter().map(|_| uuid::Uuid::now_v7()).collect();
@@ -132,6 +140,7 @@ impl Transfer {
             snapshot_id,
             response_id: response.as_ref().map(|_| uuid::Uuid::now_v7()),
             response,
+            compaction,
             command_ids,
             history_ids,
             question_id: None,
@@ -325,7 +334,9 @@ pub(super) async fn release(
                 let Some(mut info) = Transfer::capture(thread).await else {
                     return false;
                 };
-                if info.response_id.is_some() && !router.live_responses {
+                if (info.response_id.is_some() && !router.live_responses)
+                    || (info.compaction && !router.live_compaction)
+                {
                     return false;
                 }
                 if !router.live_terminals
@@ -464,10 +475,18 @@ pub(in crate::handoff) async fn load(
         // Confirm every saved turn before starting the first one.
         for member in transfer.members() {
             let thread = manager.get_thread(member.id).await?;
+            ensure!(
+                !member.compaction || member.response.is_some(),
+                "Missing private compaction ticket"
+            );
             #[cfg(unix)]
             if let Some(response) = &member.response {
                 let turn = member.turn_id.as_deref().context("Missing model turn")?;
-                thread.restore_response_snapshot(turn, response).await?;
+                if member.compaction {
+                    thread.restore_compaction_snapshot(turn, response).await?;
+                } else {
+                    thread.restore_response_snapshot(turn, response).await?;
+                }
             }
             if !member.commands.is_empty() {
                 thread

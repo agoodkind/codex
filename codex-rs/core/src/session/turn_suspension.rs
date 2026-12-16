@@ -271,6 +271,10 @@ impl CodexThread {
             if allow_stream {
                 context
                     .extension_data
+                    .get_or_init(crate::unified_exec::CommandUpdates::default)
+                    .request(&owner);
+                context
+                    .extension_data
                     .get_or_init(crate::unified_exec::host::response::Wake::default)
                     .0
                     .notify_one();
@@ -414,6 +418,25 @@ pub(super) async fn close_idle_for_update(
     }
     runtime.request_shutdown();
     Ok(IdleUpdateDecision::Shutdown)
+}
+
+#[cfg(all(unix, test))]
+pub(super) fn request_stream_pause_for_test(
+    turn: &TurnContext,
+) -> (Arc<()>, oneshot::Receiver<UpdatePause>) {
+    let owner = Arc::new(());
+    let (ready, paused) = oneshot::channel();
+    turn.extension_data.insert(UpdateRequest {
+        questions: false,
+        owner: Arc::downgrade(&owner),
+        allow_stream: true,
+        ready: Mutex::new(Some(ready)),
+    });
+    turn.extension_data
+        .get_or_init(crate::unified_exec::host::response::Wake::default)
+        .0
+        .notify_one();
+    (owner, paused)
 }
 
 // [ag] The session loop can still process steering, answers and interrupts

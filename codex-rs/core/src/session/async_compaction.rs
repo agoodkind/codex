@@ -235,6 +235,248 @@ pub(crate) async fn wait_for_background_compaction_for_test(sess: &Session) {
     tasks.wait().await;
 }
 
+// [ag] A recovered regular turn must finish its pending summary before sampling again.
+#[cfg(unix)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CompactionCheckpoint {
+    pub(crate) item: String,
+    thread: codex_protocol::ThreadId,
+    model: String,
+    compaction_hash: Option<String>,
+    prefix: [u8; 20],
+    account: Option<(String, Option<String>)>,
+    ticket: crate::unified_exec::host::response::Ticket,
+}
+
+#[cfg(unix)]
+impl CompactionCheckpoint {
+    pub(super) fn bind_to_turn(
+        sess: &Session,
+        turn: &TurnContext,
+    ) -> codex_protocol::error::Result<()> {
+        let Some(saved) = sess.services.thread_extension_data.remove::<Self>() else {
+            return Ok(());
+        };
+        if saved.ticket.turn != turn.sub_id
+            || saved.thread != sess.thread_id()
+            || !sess.allows_auto_compaction()
+            || !matches!(
+                turn.provider.capabilities().remote_compaction,
+                RemoteCompactionSupport::V2
+            )
+            || turn.config.features.enabled(Feature::TokenBudget)
+        {
+            return Err(codex_protocol::error::CodexErr::Fatal(
+                "The recovered turn cannot resume its compaction".into(),
+            ));
+        }
+        turn.extension_data.insert_arc(saved);
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+struct PausedCompaction {
+    saved: CompactionCheckpoint,
+    worker: Arc<crate::unified_exec::host::response::Sampling>,
+}
+
+#[cfg(unix)]
+impl crate::CodexThread {
+    pub async fn active_compaction_snapshot(&self, turn: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        let Some(paused) = self
+            .current_turn_extension_data::<PausedCompaction>(turn)
+            .await
+        else {
+            return Ok(None);
+        };
+        use std::sync::atomic::Ordering;
+        let saved = &paused.saved;
+        anyhow::ensure!(
+            paused.worker.detached.load(Ordering::Acquire)
+                && paused.worker.resumable.load(Ordering::Acquire)
+                && saved.ticket.turn == turn
+                && saved.thread == self.session.thread_id(),
+            "Compaction owner changed"
+        );
+        Ok(Some(serde_json::to_vec(saved)?))
+    }
+
+    pub async fn restore_compaction_snapshot(
+        &self,
+        turn: &str,
+        bytes: &[u8],
+    ) -> anyhow::Result<()> {
+        let saved: CompactionCheckpoint = serde_json::from_slice(bytes)?;
+        anyhow::ensure!(
+            saved.ticket.turn == turn && saved.thread == self.session.thread_id(),
+            "Compaction belongs to another turn"
+        );
+        let sampling = crate::unified_exec::host::response::Sampling::restore(saved.ticket.clone());
+        sampling
+            .register(&self.config().await.application_network_policy)
+            .await?;
+        anyhow::ensure!(
+            self.thread_extension_data()
+                .insert_if(saved, |old| old.is_none()),
+            "Duplicate compaction worker"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+pub(crate) struct Foreground {
+    worker: Arc<crate::unified_exec::host::response::Sampling>,
+    item: String,
+    original: Option<Arc<CompactionCheckpoint>>,
+    owner: Option<AuthOwner>,
+}
+
+#[cfg(unix)]
+tokio::task_local! {
+    pub(crate) static FOREGROUND: Foreground;
+}
+
+#[cfg(unix)]
+impl Foreground {
+    pub(crate) fn resuming() -> bool {
+        FOREGROUND
+            .try_with(|pending| pending.original.is_some())
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn new(
+        item: String,
+        original: Option<Arc<CompactionCheckpoint>>,
+        owner: Option<AuthOwner>,
+    ) -> Self {
+        use crate::unified_exec::host::response::Sampling;
+        let worker = original.as_ref().map_or_else(Sampling::default, |saved| {
+            Sampling::restore(saved.ticket.clone())
+        });
+        worker
+            .managed
+            .store(true, std::sync::atomic::Ordering::Release);
+        Self {
+            worker: Arc::new(worker),
+            item,
+            original,
+            owner,
+        }
+    }
+
+    pub(crate) async fn send<T>(
+        sess: &Session,
+        turn: &TurnContext,
+        prompt: &crate::Prompt,
+        open: impl Future<Output = codex_protocol::error::Result<T>>,
+    ) -> codex_protocol::error::Result<T> {
+        use crate::unified_exec::host::response::ACTIVE;
+        use codex_protocol::error::CodexErr;
+        let Ok((worker, original)) =
+            FOREGROUND.try_with(|pending| (Arc::clone(&pending.worker), pending.original.clone()))
+        else {
+            return open.await;
+        };
+        if let Some(saved) = original {
+            let model = turn.model_info();
+            if saved.ticket.turn != turn.sub_id
+                || saved.thread != sess.thread_id()
+                || saved.model != model.slug
+                || saved.compaction_hash != model.comp_hash
+                || Some(saved.prefix) != prefix(prompt)
+                || Some(&saved.account) != account(sess).as_ref()
+            {
+                return Err(CodexErr::Fatal(
+                    "The original compaction input, model or account changed".into(),
+                ));
+            }
+        }
+        ACTIVE.scope(worker, open).await
+    }
+
+    pub(crate) async fn collect<T>(
+        sess: &Session,
+        turn: &TurnContext,
+        prompt: &crate::Prompt,
+        cancellation: &CancellationToken,
+        collect: impl Future<Output = codex_protocol::error::Result<T>>,
+    ) -> codex_protocol::error::Result<T> {
+        use crate::unified_exec::host::response::Wake;
+        use std::sync::atomic::Ordering;
+        let Ok(worker) = FOREGROUND.try_with(|pending| Arc::clone(&pending.worker)) else {
+            return collect.await;
+        };
+        if !worker.resumable.load(Ordering::Acquire) {
+            return collect.await;
+        }
+        let wake = turn.extension_data.get_or_init(Wake::default);
+        tokio::pin!(collect);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut collect => return result,
+                () = wake.0.notified() => {}
+            }
+            if !super::turn_suspension::stream_pause_requested(turn) {
+                continue;
+            }
+            if !FOREGROUND.with(|pending| pending.owner == sess.services.model_client.auth_owner())
+            {
+                return collect.await;
+            }
+            let Some(_guard) = worker.reserve_pause() else {
+                return collect.await;
+            };
+            let Some(ticket) = worker.snapshot() else {
+                drop(_guard);
+                return collect.await;
+            };
+            let (Some(account), Some(prefix)) = (account(sess), prefix(prompt)) else {
+                drop(_guard);
+                return collect.await;
+            };
+            let checkpoint = CompactionCheckpoint {
+                ticket,
+                item: FOREGROUND.with(|pending| pending.item.clone()),
+                thread: sess.thread_id(),
+                model: turn.model_info().slug.clone(),
+                compaction_hash: turn.model_info().comp_hash.clone(),
+                prefix,
+                account,
+            };
+            turn.extension_data.insert(PausedCompaction {
+                saved: checkpoint,
+                worker: Arc::clone(&worker),
+            });
+            worker.detached.store(true, Ordering::Release);
+            if super::turn_suspension::pause_for_update(turn, cancellation).await {
+                return Err(codex_protocol::error::CodexErr::TurnAborted);
+            }
+            worker.detached.store(false, Ordering::Release);
+            turn.extension_data.remove::<PausedCompaction>();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn prefix(prompt: &crate::Prompt) -> Option<[u8; 20]> {
+    use sha1::Digest;
+    let mut bytes = sha1::Sha1::new();
+    serde_json::to_writer(&mut bytes, &prompt.input).ok()?;
+    Some(bytes.finalize().into())
+}
+
+#[cfg(unix)]
+fn account(sess: &Session) -> Option<Option<(String, Option<String>)>> {
+    let Some(manager) = sess.services.model_client.auth_manager() else {
+        return Some(None);
+    };
+    let auth = manager.auth_cached()?;
+    Some(Some((auth.get_account_id()?, auth.get_chatgpt_user_id())))
+}
+
 #[cfg(test)]
 #[path = "async_compaction_tests.rs"]
 mod tests;
