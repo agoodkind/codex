@@ -592,7 +592,7 @@ pub(crate) enum ThreadResumeTarget {
     Client(ConnectionRequestId),
     DaemonRecovery(Option<codex_app_server_transport::daemon_recovery::InterruptedTurn>),
     // [ag] Continue a released turn before starting queued prompts.
-    Update(Option<Arc<Vec<RolloutItem>>>),
+    Update(Option<Arc<Vec<RolloutItem>>>, Option<ReasoningEffort>),
 }
 
 /// Outcome of trying to satisfy a resume request from an already loaded thread.
@@ -4270,7 +4270,7 @@ impl ThreadRequestProcessor {
                     return Ok(ControlFlow::Continue(()));
                 }
             },
-            ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update(_) => {
+            ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update(..) => {
                 let thread_id = ThreadId::from_string(&params.thread_id)
                     .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
                 // Recheck under the same permit as client resume, including after config loading.
@@ -4314,9 +4314,9 @@ impl ThreadRequestProcessor {
             .and_then(|prepared| prepared.model_context.take());
         // [ag] A temporary chat does not write a rollout. Only the private updater supplies
         // this checkpoint, and the replacement must never open a persistent writer.
-        let temporary = matches!(target, ThreadResumeTarget::Update(Some(_)));
+        let temporary = matches!(target, ThreadResumeTarget::Update(Some(_), _));
         let (thread_history, resume_source_thread) =
-            if let ThreadResumeTarget::Update(Some(items)) = target {
+            if let ThreadResumeTarget::Update(Some(items), _) = target {
                 let conversation_id = ThreadId::from_string(&thread_id)
                     .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
                 (
@@ -4662,7 +4662,11 @@ impl ThreadRequestProcessor {
                 return Ok(ControlFlow::Continue(()));
             }
         };
-        if clear_reasoning_effort {
+        // [ag] A handoff supplies the model explicitly, which skips persisted effort.
+        // Restore the live selection even when the chat cleared a configured default.
+        if let ThreadResumeTarget::Update(_, reasoning_effort) = target {
+            config.model_reasoning_effort.clone_from(reasoning_effort);
+        } else if clear_reasoning_effort {
             config.model_reasoning_effort = None;
         }
         if let Some(settings) = persisted_model_settings {
@@ -4698,7 +4702,7 @@ impl ThreadRequestProcessor {
                     ThreadResumeTarget::Client(request_id) => {
                         self.request_trace_context(request_id).await
                     }
-                    ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update(_) => None,
+                    ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update(..) => None,
                 },
                 client_mcp_extensions,
                 ..StartThreadOptions::new(config)
@@ -4722,7 +4726,7 @@ impl ThreadRequestProcessor {
                         .upsert_thread(&thread_id.to_string())
                         .await;
                     // [ag] A successor must attach clients before starting work.
-                    if !matches!(target, ThreadResumeTarget::Update(_)) {
+                    if !matches!(target, ThreadResumeTarget::Update(..)) {
                         codex_thread
                             .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
                             .await;
