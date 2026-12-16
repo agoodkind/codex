@@ -359,8 +359,8 @@ impl App {
     /// Transfer the state shared by all editors in this terminal, including
     /// the yank register, key guard, account notices and last-written OSC title.
     fn select_widget(&mut self, next: WidgetSelection, session: Option<&ThreadSessionState>) {
-        // [ag] Clear suggestions before switching conversations.
-        self.chat_widget.clear_prompt_suggestion();
+        // [ag] Switching views hides the suggestion while its conversation keeps generating it.
+        self.chat_widget.detach_prompt_suggestion();
         self.conversation_frame = Default::default();
         self.statusline_picker = None;
         self.pending_right_click_paste = None;

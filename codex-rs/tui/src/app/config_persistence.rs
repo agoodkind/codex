@@ -522,6 +522,7 @@ impl App {
             self.local_settings.tui.prompt_suggestions;
         if !self.local_settings.tui.prompt_suggestions_enabled() {
             self.chat_widget.clear_prompt_suggestion();
+            self.threads.suggestions.clear();
         }
         self.chat_widget.local_settings.tui.status_line_provider =
             self.local_settings.tui.status_line_provider.clone();

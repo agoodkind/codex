@@ -1,5 +1,5 @@
 // [ag] The composer accepts suggestions by key or tap.
-//! Typing cancels a pending request and hides an existing suggestion until the draft is empty.
+//! Drafts hide both progress and completed suggestions until the composer is empty.
 
 use super::*;
 use crate::prompt_suggestions::PromptSuggestion;
@@ -20,6 +20,12 @@ impl ChatComposer {
     }
 
     pub(crate) fn clear_prompt_suggestion(&mut self) {
+        if let Some(suggestion) = self.prompt_suggestion.take() {
+            suggestion.request.cancellation.cancel();
+        }
+    }
+
+    pub(crate) fn detach_prompt_suggestion(&mut self) {
         self.prompt_suggestion = None;
     }
 

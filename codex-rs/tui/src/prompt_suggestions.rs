@@ -1,6 +1,6 @@
 // [ag] Check the Rex pane owner for automatic Space acceptance.
 //! A suggestion belongs to one live completed turn and never becomes draft text implicitly.
-//! The composer owns cancellation; dropping it also cancels requests during thread switches.
+//! The app owns generation. A composer can detach while the request continues.
 
 use codex_config::types::TuiPromptSuggestionKey;
 use codex_protocol::ThreadId;
@@ -147,12 +147,6 @@ fn ag_auto_accepts_space_only_for_the_connected_mobile_owner() {
 pub(crate) struct PromptSuggestion {
     pub(crate) request: SuggestionRequest,
     pub(crate) text: Option<String>,
-}
-
-impl Drop for PromptSuggestion {
-    fn drop(&mut self) {
-        self.request.cancellation.cancel();
-    }
 }
 
 pub(crate) fn parse_suggestion(response: &str) -> Option<String> {

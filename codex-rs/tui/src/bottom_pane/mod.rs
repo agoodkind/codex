@@ -1573,6 +1573,10 @@ impl BottomPane {
         self.composer.clear_prompt_suggestion();
     }
 
+    pub(crate) fn detach_prompt_suggestion(&mut self) {
+        self.composer.detach_prompt_suggestion();
+    }
+
     pub(crate) fn apply_prompt_suggestion(
         &mut self,
         request: &crate::prompt_suggestions::SuggestionRequest,

@@ -11,8 +11,6 @@ use sha2::Sha256;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 #[derive(Serialize, Deserialize)]
 pub(in crate::app) struct TurnSuggestion {
@@ -25,7 +23,7 @@ pub(in crate::app) struct TurnSuggestion {
 #[derive(Serialize, Deserialize)]
 enum SuggestionResult {
     #[serde(skip)]
-    Pending(Uuid, CancellationToken),
+    Pending(SuggestionRequest),
     Ready(String),
     Dismissed,
 }
@@ -49,7 +47,26 @@ fn namespace(target: &AppServerTarget) -> String {
     }
 }
 
+impl Drop for TurnSuggestion {
+    fn drop(&mut self) {
+        if let SuggestionResult::Pending(request) = &self.result {
+            request.cancellation.cancel();
+        }
+    }
+}
+
 impl TurnSuggestion {
+    pub(super) fn pending_for(&self, turn_id: Option<&str>) -> Option<SuggestionRequest> {
+        match &self.result {
+            SuggestionResult::Pending(request)
+                if self.turn_id.as_deref() == turn_id && !request.cancellation.is_cancelled() =>
+            {
+                Some(request.clone())
+            }
+            _ => None,
+        }
+    }
+
     async fn read(path: &Path) -> io::Result<Option<Self>> {
         match tokio::fs::read(path).await {
             Ok(bytes) => {
@@ -135,15 +152,19 @@ impl App {
                     self.chat_widget.apply_prompt_suggestion(request, None);
                     return false;
                 }
-                SuggestionResult::Pending(_, cancel) if !cancel.is_cancelled() => return false,
-                SuggestionResult::Pending(..) => {}
+                SuggestionResult::Pending(pending) if !pending.cancellation.is_cancelled() => {
+                    let pending = pending.clone();
+                    self.chat_widget.attach_prompt_suggestion(pending);
+                    return false;
+                }
+                SuggestionResult::Pending(_) => {}
             }
         }
         self.threads.suggestions.insert(
             key,
             TurnSuggestion {
                 turn_id: request.turn_id.clone(),
-                result: SuggestionResult::Pending(request.id, request.cancellation.clone()),
+                result: SuggestionResult::Pending(request.clone()),
                 path,
             },
         );
@@ -177,7 +198,7 @@ impl App {
             return;
         };
         if request.cancellation.is_cancelled()
-            || !matches!(saved.result, SuggestionResult::Pending(id, _) if id == request.id)
+            || !matches!(&saved.result, SuggestionResult::Pending(pending) if pending.id == request.id)
         {
             return;
         }

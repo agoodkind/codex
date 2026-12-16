@@ -168,14 +168,6 @@ impl ChatComposer {
 
     /// Classify an explicit paste before integrating text shared with the buffered key path.
     pub fn handle_paste(&mut self, pasted: String) -> bool {
-        // [ag] Pasting cancels a pending suggestion request.
-        if self
-            .prompt_suggestion
-            .as_ref()
-            .is_some_and(|suggestion| suggestion.text.is_none())
-        {
-            self.clear_prompt_suggestion();
-        }
         self.flush_pending_paste_burst();
         if self.draft.textarea.keymap_context() == crate::keymap::KeymapContext::VimNormal {
             self.cancel_vim_count();

@@ -122,6 +122,46 @@ async fn ag_reuse_suggestions_across_side_chats_until_the_next_turn() -> Result<
             assert!(pending.contains("Generating suggestion…"), "{pending}");
             let (params, response) = requests.recv().await.expect("sample request");
             assert_eq!(params.thread_id, id.to_string());
+            if id == parent {
+                // Clear the draft while the original sample is still waiting for its reply.
+                for code in [KeyCode::Char('x'), KeyCode::Backspace] {
+                    boxed_future!(app.handle_tui_event(
+                        &mut tui,
+                        &mut server,
+                        TuiEvent::Key(code.into())
+                    ))
+                    .await?;
+                    boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw))
+                        .await?;
+                    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                }
+                assert!(
+                    render_bottom_popup(&app.chat_widget, 80).contains("Generating suggestion…")
+                );
+            }
+            let background = id != parent && params.expected_turn_id == "turn-1";
+            if background {
+                // Revisit the pending request, then let it finish while the parent has focus.
+                for target in [parent, id, parent] {
+                    Box::pin(app.select_agent_thread(&mut tui, &mut server, target)).await?;
+                    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                    boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw))
+                        .await?;
+                    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                    let composer = render_bottom_popup(&app.chat_widget, 80);
+                    let label = if target == parent {
+                        "Main suggestion"
+                    } else {
+                        "Generating suggestion…"
+                    };
+                    assert!(composer.contains(label), "{composer}");
+                }
+            }
+            assert!(!response.is_closed(), "the original sample was canceled");
+            assert!(
+                requests.try_recv().is_err(),
+                "the composer requested a second sample"
+            );
             response.send(Ok(Ok(serde_json::json!({
                 "sourceTurnId": params.expected_turn_id, "responseId": "response", "text": expected
             })))).expect("sample response");
@@ -132,6 +172,13 @@ async fn ag_reuse_suggestions_across_side_chats_until_the_next_turn() -> Result<
                 if done {
                     break;
                 }
+            }
+            if background {
+                assert!(render_bottom_popup(&app.chat_widget, 80).contains("Main suggestion"));
+                Box::pin(app.select_agent_thread(&mut tui, &mut server, id)).await?;
+                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
             }
         }
         let composer = render_bottom_popup(&app.chat_widget, 80);
