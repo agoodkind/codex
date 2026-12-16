@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Managed servers can transfer a pending local permission request. A regression test checks the grant after two daemon exits.
+
 - Compatible managed servers can transfer a single blocking question after the model finishes its response. Tests cover repeated updates, competing answers, disconnects and compatibility with older servers.
 
 - Managed servers can reconnect to a default WebSocket executor through a terminal worker. A regression test checks the final output and exit status across two changes of owner.

@@ -266,8 +266,11 @@ impl ThreadScopedOutgoingMessageSender {
         id: RequestId,
     ) -> (RequestId, oneshot::Receiver<ClientRequestResult>) {
         if self.outgoing.retiring.get().is_none()
-            || !matches!(&request, ServerRequestPayload::ToolRequestUserInput(params)
-                if params.is_blocking && params.auto_resolution_ms.is_none())
+            || !matches!(
+                &request,
+                ServerRequestPayload::PermissionsRequestApproval(_)
+            ) && !matches!(&request, ServerRequestPayload::ToolRequestUserInput(params)
+                    if params.is_blocking && params.auto_resolution_ms.is_none())
         {
             return self.send_request(request).await;
         }

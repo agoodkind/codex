@@ -182,6 +182,8 @@ impl Router {
             return Ok(());
         }
         let target = reply.parse::<u32>()?;
+        self.live_permissions =
+            bridge::command(&self.path, "transfer:permissions".into()).await? == "permissions/v1";
         self.live_questions =
             bridge::command(&self.path, "transfer:questions".into()).await? == "question/v1";
         self.live_terminals =
@@ -577,6 +579,7 @@ impl Router {
             "transfer:identity" => std::process::id().to_string(),
             "transfer:terminals" => "terminal/v1".into(),
             "transfer:questions" => "question/v1".into(),
+            "transfer:permissions" => "permissions/v1".into(),
             "transfer:remote" => {
                 super::transfer::remote_identity(processor).unwrap_or_else(|| "unsupported".into())
             }

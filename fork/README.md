@@ -122,6 +122,8 @@ When a server has open chats, Codex starts its replacement alongside it. The new
 
 When the model finishes its response and only one blocking `request_user_input` call remains, compatible servers can transfer the unanswered question. The terminal keeps the draft. The new server accepts one answer for the original request ID. Older servers wait for the answer before transferring the chat.
 
+Compatible servers can also transfer one pending local `request_permissions` call. The new server checks the original workspace, permission profile and review settings before accepting the reply. It limits the grant to the requested permissions.
+
 During a managed handoff, the server that owns the parent chat accepts `/side` and `/fork` while the parent is working. If the parent changes servers during the request, Codex buffers the request until the new server takes over. Saved and temporary side chats can receive their initial context and start their own turns before the parent finishes.
 
 When the replacement server resumes a chat, it restores the model, reasoning effort, and collaboration mode that the original server last accepted.
@@ -134,7 +136,7 @@ For a default remote environment with a direct WebSocket connection, a worker st
 
 For native macOS commands with a fixed network policy, the terminal worker starts a dedicated proxy before Codex prepares the sandbox. The worker keeps the listener and open connections across daemon updates. It stops the command if the proxy denies a request.
 
-Both servers must support terminal transfer. Codex waits for commands that depend on the daemon for network approvals, credential masking, TLS interception, or environment-specific network policy. Older commands, custom executor authentication and pending approvals can also delay the handoff. Codex waits for these operations without repeating them.
+Both servers must support terminal transfer. Codex waits for commands that depend on the daemon for network approvals, credential masking, TLS interception, or environment-specific network policy. Older commands, custom executor authentication and other pending approvals can also delay the handoff. Codex waits for these operations without repeating them.
 
 Temporary chats and their subagents transfer their model context through a private local socket. The terminal retains their transcript and queued messages in memory. Codex does not create a saved conversation for them.
 
@@ -258,7 +260,7 @@ The [model instruction test](../codex-rs/core/tests/suite/base_instructions.rs) 
 
 The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_user_input.rs) `ag_blocking_questions_wait_in_both_modes` checks that both modes request a blocking answer and resolve the request before completing the turn.
 
-The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests. In `ag_fork_works_during_a_running_parent_handoff`, the server creates an ordinary fork, a saved side chat, or a temporary side chat while the parent waits for a model response. Each case checks that the fork inherits the conversation, uses the side context once, and completes its own turn before the parent receives its reply. In `ag_blocking_question_survives_two_daemon_exits`, the client reconnects after each promotion and answers the original question once.
+The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests. In `ag_fork_works_during_a_running_parent_handoff`, the server creates an ordinary fork, a saved side chat, or a temporary side chat while the parent waits for a model response. Each case checks that the fork inherits the conversation, uses the side context once, and completes its own turn before the parent receives its reply. In `ag_blocking_question_survives_two_daemon_exits`, the client reconnects after each promotion and answers the original question once. In `ag_permission_approval_survives_two_daemon_exits`, the third server excludes an unrequested write path from the grant.
 
 The fork cases also reconnect a client during the transfer, change the parent’s model, reasoning effort, and collaboration mode, and verify the settings after the new server takes over. On Apple silicon, `CODEX_TEST_HANDOFF_SOURCE_CLI` and `CODEX_TEST_HANDOFF_SUCCESSOR_CLI` each accept an absolute path to a release’s `codex` executable. For each variable that the test runner omits, the test uses the workspace build of `codex-app-server`.
 

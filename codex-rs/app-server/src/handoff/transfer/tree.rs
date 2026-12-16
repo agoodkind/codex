@@ -206,8 +206,7 @@ impl Transfer {
             ensure!(
                 self.id == thread
                     && self.turn_id.as_ref() == Some(&question.turn_id)
-                    && question.args.is_blocking
-                    && question.args.auto_resolution_ms.is_none(),
+                    && question.transferable(),
                 "Question does not match the transferred turn"
             );
             self.question = Some(question);
@@ -285,7 +284,12 @@ pub(super) async fn release(
                         .contains_key(&member)
                     || match &question {
                         Some(question) => {
-                            !without_interrupts(processor, member).await
+                            (!router.live_permissions
+                                && matches!(
+                                    question.action,
+                                    codex_core::PendingAction::Permissions { .. }
+                                ))
+                                || !without_interrupts(processor, member).await
                                 || !crate::handoff::question::pending(
                                     &threads.outgoing,
                                     member,
@@ -491,7 +495,12 @@ pub(in crate::handoff) async fn resume(
         if let Some(question) = &member.question {
             let threads = &processor.thread_processor;
             let thread = threads.thread_manager.get_thread(member.id).await?;
-            crate::handoff::question::stage(&threads.outgoing, &thread, question).await;
+            if let Err(error) =
+                crate::handoff::question::stage(&threads.outgoing, &thread, question).await
+            {
+                barrier.abort().await;
+                return Err(error);
+            }
         }
     }
     for thread in terminals {

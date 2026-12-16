@@ -951,9 +951,22 @@ pub(crate) async fn apply_bespoke_event_handling(
                 reason: request.reason,
                 permissions: request.permissions.into(),
             };
-            let (pending_request_id, rx) = outgoing
-                .send_request(ServerRequestPayload::PermissionsRequestApproval(params))
-                .await;
+            let Some(id) = request.reply_id else {
+                return;
+            };
+            let request_id = crate::handoff::question::id(conversation_id, id);
+            let (pending_request_id, rx) = if let Some(receiver) =
+                crate::handoff::question::take(&conversation, &request_id)
+            {
+                (request_id, receiver)
+            } else {
+                outgoing
+                    .send_question(
+                        ServerRequestPayload::PermissionsRequestApproval(params),
+                        request_id,
+                    )
+                    .await
+            };
             let pending_response = PendingRequestPermissionsResponse {
                 reply,
                 pending_request_id,
@@ -1927,7 +1940,7 @@ async fn on_request_permissions_response(
     let Some(response) = finish_prompt(
         &outgoing,
         reply.closed(),
-        || false,
+        || reply.transferred(),
         pending_request_id.clone(),
         receiver,
         &thread_state,

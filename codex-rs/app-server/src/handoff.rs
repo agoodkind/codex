@@ -92,6 +92,7 @@ pub(super) struct Router {
     // [ag] Old receivers only understand completed terminal results.
     live_terminals: bool,
     live_questions: bool,
+    live_permissions: bool,
     epoch: Option<Epoch>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     peer: Option<Arc<codex_app_server_daemon::SuccessorProcess>>,
@@ -212,6 +213,7 @@ impl Router {
             live: false,
             live_terminals: false,
             live_questions: false,
+            live_permissions: false,
             epoch: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             peer: None,

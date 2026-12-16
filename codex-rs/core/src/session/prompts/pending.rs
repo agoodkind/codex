@@ -47,13 +47,6 @@ impl<T> Pending<T> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(in crate::session) fn register<R>(
-        self: &Arc<Self>,
-        build: impl FnOnce(oneshot::Sender<R>) -> T,
-    ) -> Wait<T, R> {
-        self.register_with_id(Uuid::new_v4(), build)
-    }
-
     pub(in crate::session) fn register_with_id<R>(
         self: &Arc<Self>,
         id: Uuid,

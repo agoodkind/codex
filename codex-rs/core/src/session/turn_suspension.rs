@@ -64,10 +64,20 @@ impl UpdatePause {
                 .as_ref()
                 .is_some_and(super::SamplingInterrupt::is_requested)
             && match &self.question {
-                Some(question) => active.prompts.questions.contains_only(question.id),
-                None => active.prompts.questions.is_empty(),
+                Some(question)
+                    if matches!(question.action, question::PendingAction::Permissions { .. }) =>
+                {
+                    active.prompts.permissions.contains_only(question.id)
+                        && active.prompts.questions.is_empty()
+                }
+                Some(question) => {
+                    active.prompts.questions.contains_only(question.id)
+                        && active.prompts.permissions.is_empty()
+                }
+                None => {
+                    active.prompts.questions.is_empty() && active.prompts.permissions.is_empty()
+                }
             }
-            && active.prompts.permissions.is_empty()
     }
 }
 

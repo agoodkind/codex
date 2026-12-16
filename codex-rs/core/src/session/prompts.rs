@@ -30,6 +30,7 @@ use tokio_util::sync::DropGuard;
 use uuid::Uuid;
 
 pub(super) struct PendingRequestPermissions {
+    pub(super) restored_policy: Option<super::turn_suspension::question::ReviewPolicy>,
     pub(super) cancellation: CancellationToken,
     pub(super) tx_response: oneshot::Sender<RequestPermissionsResponse>,
     pub(super) requested_permissions: RequestPermissionProfile,
@@ -67,7 +68,13 @@ impl CodexThread {
         let id = request.reply_id?;
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.permissions.bind(id)?;
-        Some(ReplyTo::new(self, id, closed, Answer::Permissions))
+        let mut reply = ReplyTo::new(self, id, closed, Answer::Permissions);
+        if let Some(task) = active.as_ref()?.task.as_ref() {
+            reply.transferred = Some(super::turn_suspension::question::transferred(
+                &task.turn_context,
+            ));
+        }
+        Some(reply)
     }
 
     /// Bind once, while the original question is still pending.

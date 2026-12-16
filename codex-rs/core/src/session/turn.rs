@@ -3822,7 +3822,7 @@ async fn try_run_sampling_request(
                 if let ResponseItem::FunctionCall {
                     name, call_id: id, ..
                 } = &item
-                    && name == "request_user_input"
+                    && matches!(name.as_str(), "request_user_input" | "request_permissions")
                 {
                     pending_question = Some(id.clone());
                 }

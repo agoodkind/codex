@@ -3,9 +3,12 @@
 use crate::outgoing_message::ClientRequestResult;
 use crate::outgoing_message::OutgoingMessageSender;
 use codex_app_server_protocol::JSONRPCMessage;
+use codex_app_server_protocol::PermissionsRequestApprovalParams;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ServerRequest;
+use codex_app_server_protocol::ServerRequestPayload;
 use codex_core::CodexThread;
+use codex_core::PendingAction;
 use codex_core::PendingQuestion;
 use codex_protocol::ThreadId;
 use codex_protocol::request_user_input::RequestUserInputEvent;
@@ -41,9 +44,28 @@ pub(super) async fn pending(
     question: &PendingQuestion,
 ) -> bool {
     let requests = outgoing.pending_requests_for_thread(thread).await;
-    matches!(requests.as_slice(), [ServerRequest::ToolRequestUserInput { request_id, params }]
-        if *request_id == id(thread, question.id)
-        && params.is_blocking && params.turn_id == question.turn_id && params.item_id == question.call_id)
+    match (requests.as_slice(), &question.action) {
+        (
+            [ServerRequest::ToolRequestUserInput { request_id, params }],
+            PendingAction::Input { .. },
+        ) => {
+            *request_id == id(thread, question.id)
+                && params.is_blocking
+                && params.turn_id == question.turn_id
+                && params.item_id == question.call_id
+        }
+        (
+            [ServerRequest::PermissionsRequestApproval { request_id, params }],
+            PendingAction::Permissions { permissions, .. },
+        ) => {
+            *request_id == id(thread, question.id)
+                && params.turn_id == question.turn_id
+                && params.item_id == question.call_id
+                && params.started_at_ms == permissions.started_at_ms
+                && params.permissions == permissions.permissions.clone().into()
+        }
+        _ => false,
+    }
 }
 
 struct Restored {
@@ -56,19 +78,36 @@ pub(super) async fn stage(
     outgoing: &OutgoingMessageSender,
     chat: &CodexThread,
     question: &PendingQuestion,
-) {
+) -> anyhow::Result<()> {
     let thread = chat.startup_metadata().thread_id;
-    let payload = crate::bespoke_event_handling::question_payload(
-        thread,
-        RequestUserInputEvent {
-            reply_id: Some(question.id),
-            turn_id: question.turn_id.clone(),
-            call_id: question.call_id.clone(),
-            questions: question.args.questions.clone(),
-            is_blocking: question.args.is_blocking,
-            auto_resolution_ms: question.args.auto_resolution_ms,
-        },
-    );
+    let payload = match &question.action {
+        PendingAction::Input { args, .. } => crate::bespoke_event_handling::question_payload(
+            thread,
+            RequestUserInputEvent {
+                reply_id: Some(question.id),
+                turn_id: question.turn_id.clone(),
+                call_id: question.call_id.clone(),
+                questions: args.questions.clone(),
+                is_blocking: args.is_blocking,
+                auto_resolution_ms: args.auto_resolution_ms,
+            },
+        ),
+        PendingAction::Permissions { permissions, .. } => {
+            ServerRequestPayload::PermissionsRequestApproval(PermissionsRequestApprovalParams {
+                thread_id: thread.to_string(),
+                turn_id: question.turn_id.clone(),
+                item_id: question.call_id.clone(),
+                environment_id: permissions.environment_id.clone(),
+                started_at_ms: permissions.started_at_ms,
+                cwd: permissions
+                    .cwd
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("Missing permission workspace"))?,
+                reason: permissions.reason.clone(),
+                permissions: permissions.permissions.clone().into(),
+            })
+        }
+    };
     // Existing clients still display this request. Reconnecting clients use normal replay.
     let (id, receiver) = outgoing
         .send_with_id(Some(&[]), payload, Some(thread), id(thread, question.id))
@@ -79,6 +118,7 @@ pub(super) async fn stage(
         receiver: Mutex::new(Some(receiver)),
     });
     chat.thread_extension_data().insert(question.clone());
+    Ok(())
 }
 
 pub(crate) fn restoring(chat: &CodexThread, turn: &str) -> bool {

@@ -274,6 +274,13 @@ fn commit(
                 let Some(task) = &turn.task else {
                     return Ok(None);
                 };
+                if pause
+                    .question
+                    .as_ref()
+                    .is_some_and(|question| !question.check_policy(session, &task.turn_context))
+                {
+                    return Ok(None);
+                }
                 pauses.push((Arc::clone(&task.turn_context), pause));
             }
             _ => return Ok(None),
