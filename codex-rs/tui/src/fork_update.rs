@@ -1,4 +1,4 @@
-// [ag] Check fork releases and refresh the update status at startup.
+// [ag] Check fork releases at startup and while managed clients are running.
 use crate::history_cell::ForkNotice;
 use crate::history_cell::ForkStatus;
 use anyhow::Context;
@@ -25,6 +25,13 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::RwLock;
 
+mod monitor;
+pub(crate) use monitor::Monitor;
+pub(crate) use monitor::monitor;
+pub use monitor::revalidate;
+pub use monitor::revalidate_for;
+#[cfg(target_os = "macos")]
+pub(crate) use monitor::rollback;
 mod prune;
 mod publication;
 #[cfg(test)]
@@ -148,12 +155,11 @@ impl Health {
                 Some(tag) if tag == running => ForkNotice::Current,
                 // [ag] A new CLI can start with the previous release's cache.
                 Some(tag) if mode == Mode::Inspect => {
-                    let version = |tag: &str| semver::Version::parse(tag.trim_start_matches('v'));
-                    match (version(tag), version(running)) {
-                        (Ok(latest), Ok(current)) if latest > current => {
+                    match (install::fork_version(tag), install::fork_version(running)) {
+                        (Some(latest), Some(current)) if latest > current => {
                             ForkNotice::Available(tag.clone())
                         }
-                        (Ok(_), Ok(_)) => return ForkStatus::default(),
+                        (Some(_), Some(_)) => return ForkStatus::default(),
                         _ => ForkNotice::Unknown,
                     }
                 }
@@ -223,14 +229,21 @@ struct UpdateLock(File);
 
 impl UpdateLock {
     fn acquire(root: &Path) -> Result<Self> {
+        Self::try_acquire(root)?.context("Another fork update may be running")
+    }
+
+    // [ag] Other clients can observe the shared result when the installer finishes.
+    fn try_acquire(root: &Path) -> Result<Option<Self>> {
         let file = File::options()
             .create(true)
             .truncate(false)
             .write(true)
             .open(root.join("update.lock"))?;
-        file.try_lock()
-            .context("Another fork update may be running")?;
-        Ok(Self(file))
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+        }
     }
 }
 
@@ -252,6 +265,21 @@ fn check(
     verify: impl Fn(install::Check<'_>) -> Result<()>,
 ) -> Result<Health> {
     let _lock = UpdateLock::acquire(root)?;
+    if mode != Mode::Inspect {
+        monitor::record_check(root, now, None)?;
+    }
+    check_locked(root, mode, running, now, fetch, archive, verify)
+}
+
+fn check_locked(
+    root: &Path,
+    mode: Mode,
+    running: (&str, u64),
+    now: DateTime<Utc>,
+    fetch: impl Fn(&str) -> Result<Vec<u8>>,
+    archive: impl Fn(&str) -> Result<File>,
+    verify: impl Fn(install::Check<'_>) -> Result<()>,
+) -> Result<Health> {
     if mode == Mode::Startup && startup_mode(root, &std::env::current_exe()?)? != Mode::Startup {
         anyhow::bail!("The selected fork changed before the update check");
     }
@@ -305,12 +333,26 @@ fn check(
         );
         Ok(manifest)
     };
-    if published {
-        let manifest = manifest()?;
-        let target = (stable(&manifest.upstream)?, manifest.revision);
-        ensure!(target.0 == latest, "Inconsistent fork release manifest");
-        let tag = manifest.tag.clone();
-        let current = (stable(running.0)?, running.1);
+    // [ag] GitHub can serve a published revision while it builds the next one.
+    let current = (stable(running.0)?, running.1);
+    let candidate = match manifest() {
+        Ok(manifest) => {
+            let target = (stable(&manifest.upstream)?, manifest.revision);
+            ensure!(
+                !published || target.0 == latest,
+                "Inconsistent fork release manifest"
+            );
+            health.latest = Some(manifest.tag.clone());
+            (published || (mode == Mode::Startup && target > current)).then_some((manifest, target))
+        }
+        Err(error) if published => return Err(error),
+        Err(error) => {
+            tracing::warn!("Cannot read the latest fork version. {error:#}");
+            None
+        }
+    };
+    if let Some((manifest, target)) = candidate {
+        let tag = &manifest.tag;
         ensure!(
             target >= current,
             "The release is older than the running fork"
@@ -336,17 +378,22 @@ fn check(
                 "Refusing to downgrade the selected fork"
             );
             if selected.as_ref() != Some(&target) || !root.join("current/bin/codex").is_file() {
+                if mode == Mode::Startup && monitor::failed_release(root, tag)? {
+                    return Err(InstallFailed(tag.clone()).into());
+                }
                 let url = format!("{RELEASES}/download/{tag}/codex-aarch64-apple-darwin.tar.gz");
                 archive(&url)
-                    .and_then(|file| install::install(root, &manifest, file, verify))
+                    .and_then(|file| {
+                        install::install(root, &manifest, file, |check| {
+                            // [ag] Reject incorrect package metadata before changing current.
+                            if let install::Check::Version(cli, expected) = &check {
+                                monitor::verify_metadata(cli, expected)?;
+                            }
+                            verify(check)
+                        })
+                    })
                     .with_context(|| InstallFailed(tag.clone()))?;
             }
-        }
-        health.latest = Some(tag);
-    } else {
-        match manifest() {
-            Ok(manifest) => health.latest = Some(manifest.tag),
-            Err(error) => tracing::warn!("Cannot read the latest fork version. {error:#}"),
         }
     }
     if let Ok(cached) = Health::read(root) {
@@ -446,6 +493,44 @@ static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
     };
     Arc::new(RwLock::new(status))
 });
+
+// [ag] The restart notice changes independently of the shared release check.
+fn with_restart_notice<T>(access: impl FnOnce(&RwLock<Option<String>>) -> T) -> T {
+    #[cfg(test)]
+    {
+        // Concurrent header tests each render their own simulated client.
+        thread_local! {
+            static NOTICE: RwLock<Option<String>> = const { RwLock::new(None) };
+        }
+        NOTICE.with(access)
+    }
+    #[cfg(not(test))]
+    {
+        static NOTICE: RwLock<Option<String>> = RwLock::new(None);
+        access(&NOTICE)
+    }
+}
+
+pub(crate) fn set_restart_notice(notice: Option<String>) -> bool {
+    with_restart_notice(|slot| {
+        let mut current = slot
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *current == notice {
+            return false;
+        }
+        *current = notice;
+        true
+    })
+}
+
+pub(crate) fn restart_notice() -> Option<String> {
+    with_restart_notice(|slot| {
+        slot.read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    })
+}
 
 pub(crate) fn banner() -> Arc<RwLock<ForkStatus>> {
     Arc::clone(&BANNER)

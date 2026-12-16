@@ -1254,14 +1254,29 @@ See the Codex keymap documentation for supported actions and examples."
             crate::updates::get_upgrade_version(&config)
         };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if config.check_for_update_on_startup {
+        let _monitor = if config.check_for_update_on_startup {
             let sender = app_event_tx.clone();
-            if let Err(error) = crate::fork_update::startup(move || {
-                sender.send(AppEvent::ForkStatusChanged);
-            }) {
+            let notify = move || sender.send(AppEvent::ForkStatusChanged);
+            let result = if matches!(app_server_target, AppServerTarget::LocalDaemon { .. }) {
+                let servers = app_event_tx.clone();
+                let owner = app_server.backend_id();
+                let home = config.codex_home.to_path_buf();
+                crate::fork_update::monitor(
+                    notify,
+                    move || servers.newest_server_release(owner, &home),
+                    |_| {},
+                )
+                .map(Some)
+            } else {
+                crate::fork_update::startup(notify).map(|()| None)
+            };
+            result.unwrap_or_else(|error| {
                 tracing::warn!("Cannot start fork update check. {error:#}");
-            }
-        }
+                None
+            })
+        } else {
+            None
+        };
 
         let agents_overview =
             agents_overview::AgentsOverviewState::new(local_settings.tui.agents_overview_grouping);

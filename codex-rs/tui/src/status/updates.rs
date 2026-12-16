@@ -177,14 +177,13 @@ pub(super) fn tab(
         heading("Integration"),
         formatter.row(
             "Status",
-            vec![if outdated {
-                Span::styled(
-                    "Release information is out of date",
-                    status_style(StatusTone::Attention),
-                )
-            } else {
-                status.notice.message()
-            }],
+            vec![
+                if outdated && !matches!(status.notice, crate::history_cell::ForkNotice::Checking) {
+                    crate::history_cell::ForkNotice::Outdated.message()
+                } else {
+                    status.notice.message()
+                },
+            ],
         ),
     ];
     if let Some((label, url)) = &status.link {

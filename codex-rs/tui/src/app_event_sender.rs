@@ -159,6 +159,32 @@ impl AppEventSender {
             .cloned()
     }
 
+    // [ag] A replacement can serve one chat before the daemon changes its selected package.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn newest_server_release(
+        &self,
+        owner: BackendId,
+        home: &std::path::Path,
+    ) -> Option<String> {
+        let installed = codex_app_server_daemon::fork_release::installed_daemon_versions(home).ok();
+        let packages = installed
+            .iter()
+            .flat_map(|(current, next)| std::iter::once(current).chain(next));
+        self.thread_servers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(key, _)| key.backend_id == owner)
+            .map(|(_, server)| &server.version)
+            .chain(packages)
+            .filter_map(|server| {
+                let version = codex_app_server_daemon::fork_release::fork_version(server)?;
+                Some((version, server))
+            })
+            .max()
+            .map(|(_, version)| version.clone())
+    }
+
     pub(crate) fn any_daemon_updating(&self) -> bool {
         !self
             .updating_servers

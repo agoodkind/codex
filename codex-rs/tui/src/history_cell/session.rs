@@ -359,6 +359,7 @@ pub(crate) enum ForkNotice {
     Testing(String),
     Building(String),
     BuildingRevision(Option<String>),
+    Outdated,
     Available(String),
     Ready(String),
     Conflict(String),
@@ -371,7 +372,11 @@ pub(crate) enum ForkNotice {
 impl ForkNotice {
     pub(crate) fn message(&self) -> Span<'static> {
         match self {
-            Self::Checking => "Checking for the next update…".dim(),
+            Self::Checking => "Checking for updates…".dim(),
+            Self::Outdated => Span::styled(
+                "Release information is out of date",
+                status_style(StatusTone::Attention),
+            ),
             Self::Current => "✓ Running the latest release".green().dim(),
             Self::Waiting(version) => {
                 format!("The next update (v{version}) is waiting for automatic integration").dim()
@@ -439,11 +444,15 @@ impl ForkStatus {
         };
         let mut line = HyperlinkLine::default();
         let mut remaining: &str = &message.content;
+        let anchor = match &self.notice {
+            ForkNotice::BuildingRevision(Some(version)) => version.as_str(),
+            _ => "update",
+        };
         if let Some(url) = workflow
-            && let Some((before, after)) = remaining.split_once("update")
+            && let Some((before, after)) = remaining.split_once(anchor)
         {
             line.push_span(Span::styled(before.to_owned(), message.style), None);
-            line.push_span("update".fg(accent_color()).underlined(), Some(url));
+            line.push_span(anchor.to_owned().fg(accent_color()).underlined(), Some(url));
             remaining = after;
         }
         if let Some((_, url)) = &self.link {
@@ -510,6 +519,11 @@ impl SessionHeaderHistoryCell {
             return None;
         }
         let status = self.fork_status.as_ref()?;
+        // [ag] A pending CLI restart takes precedence over the build links.
+        #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+        if let Some(notice) = crate::fork_update::restart_notice() {
+            return Some(HyperlinkLine::new(notice.dim().into()));
+        }
         Some(
             status
                 .read()
