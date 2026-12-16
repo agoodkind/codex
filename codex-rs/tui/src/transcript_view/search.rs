@@ -107,7 +107,108 @@ impl Default for Search {
     }
 }
 
+// [ag] Cell pointers change when the replacement CLI replays the chat.
+impl crate::cli_restart::ReadingPosition {
+    fn capture(
+        view: &TranscriptView,
+        cells: &[Arc<dyn HistoryCell>],
+        anchor: Anchor,
+    ) -> Option<Self> {
+        let index = view.resolve(cells, anchor);
+        let snapshot = view.snapshot_cells();
+        let cell = snapshot.as_deref().unwrap_or(cells).get(index)?;
+        let activity = cell.activity_ids().into_iter().next();
+        let lines = if activity.is_some() {
+            vec![]
+        } else {
+            cell.raw_lines().iter().map(ToString::to_string).collect()
+        };
+        Some(Self {
+            activity,
+            lines,
+            index,
+            offset: anchor.offset,
+            row_bias: anchor.row_bias,
+        })
+    }
+
+    fn resolve(&self, cells: &[Arc<dyn HistoryCell>]) -> Option<Anchor> {
+        let matches = |cell: &Arc<dyn HistoryCell>| match self.activity.as_ref() {
+            Some(id) => cell.activity_ids().contains(id),
+            None => cell
+                .raw_lines()
+                .iter()
+                .map(ToString::to_string)
+                .eq(self.lines.iter().cloned()),
+        };
+        let index = if cells.get(self.index).is_some_and(matches) {
+            self.index
+        } else {
+            cells.iter().position(matches)?
+        };
+        Some(Anchor {
+            index,
+            key: EntryKey::cell(&cells[index]),
+            offset: self.offset,
+            row_bias: self.row_bias,
+        })
+    }
+}
+
 impl TranscriptView {
+    pub(crate) fn restart_transcript(
+        &self,
+        cells: &[Arc<dyn HistoryCell>],
+    ) -> crate::cli_restart::Transcript {
+        let save = |anchor| crate::cli_restart::ReadingPosition::capture(self, cells, anchor);
+        let position = match self.position {
+            Position::Latest => None,
+            Position::Reading(anchor) => save(anchor),
+        };
+        let search = self.search.is_active().then(|| crate::cli_restart::Find {
+            query: self.search.editor.text().to_string(),
+            cursor: self.search.editor.cursor(),
+            editing: self.is_search_editing(),
+            selected: self.search.current.as_ref().and_then(|found| {
+                save(Anchor {
+                    offset: found.end,
+                    ..found.anchor
+                })
+            }),
+        });
+        crate::cli_restart::Transcript {
+            detailed: self.detailed,
+            position,
+            search,
+        }
+    }
+
+    pub(crate) fn restore_restart_transcript(
+        &mut self,
+        cells: &[Arc<dyn HistoryCell>],
+        saved: crate::cli_restart::Transcript,
+    ) {
+        self.set_presentation(saved.detailed, self.mode);
+        if let Some(anchor) = saved.position.and_then(|position| position.resolve(cells)) {
+            self.position = Position::Reading(anchor);
+        }
+        if let Some(find) = saved.search {
+            self.begin_search();
+            self.search.editor.set_text_clearing_elements(&find.query);
+            self.search.editor.set_cursor(find.cursor);
+            self.search.query_changed();
+            if !find.editing {
+                self.search.mode = SearchMode::Reading;
+            }
+            if let Some(anchor) = find.selected.and_then(|position| position.resolve(cells)) {
+                self.search.progress = Progress::Scanning(Cursor {
+                    anchor,
+                    direction: Direction::Older,
+                });
+            }
+        }
+    }
+
     pub(crate) fn begin_search(&mut self) {
         self.cancel_beginning();
         if self.is_search_editing() {
@@ -579,7 +680,13 @@ impl TranscriptView {
         {
             found.layout = Arc::new(found.layout.rewrap(width));
         }
+        // [ag] The first layout must scan from the restored match before a resize can reset Find.
+        let first_scan =
+            self.area.width == 0 && matches!(self.search.progress, Progress::Scanning(_));
         self.area.width = width;
+        if first_scan {
+            return;
+        }
         if self.search.current.is_none()
             || !matches!(self.search.progress, Progress::Found | Progress::Exhausted)
         {

@@ -33,8 +33,38 @@ pub(crate) struct VoiceReplay {
     pub(crate) order: std::collections::VecDeque<ThreadId>,
 }
 
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Transcript {
+    pub(crate) detailed: bool,
+    pub(crate) position: Option<ReadingPosition>,
+    pub(crate) search: Option<Find>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ReadingPosition {
+    pub(crate) activity: Option<String>,
+    pub(crate) lines: Vec<String>,
+    pub(crate) index: usize,
+    pub(crate) offset: usize,
+    pub(crate) row_bias: isize,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Find {
+    pub(crate) query: String,
+    pub(crate) cursor: usize,
+    pub(crate) editing: bool,
+    pub(crate) selected: Option<ReadingPosition>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Session {
+    #[serde(default)]
+    pub(crate) transcript: Transcript,
+    #[serde(default)]
+    pub(crate) chooser: Option<(bool, Option<ThreadId>)>,
+    #[serde(default)]
+    pub(crate) unfocused: bool,
     #[serde(default)]
     pub(crate) voice: VoiceReplay,
     #[serde(default)]
@@ -127,6 +157,13 @@ pub(crate) use launcher::take_resume_token;
 pub(crate) use launcher::take_session;
 #[cfg(target_os = "macos")]
 pub(crate) use launcher::take_voice;
+#[cfg(target_os = "macos")]
+pub(crate) use launcher::unfocused;
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn unfocused() -> bool {
+    false
+}
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn resuming() -> bool {

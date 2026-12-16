@@ -292,7 +292,7 @@ impl SidebarPane {
         }
     }
 
-    fn restore_choice(&mut self, selection: ChooserSelection) {
+    pub(super) fn restore_choice(&mut self, selection: ChooserSelection) {
         let tabs = self.chat_tabs();
         let index = match selection {
             ChooserSelection::New => Some(0),

@@ -53,6 +53,29 @@ fn dot_message(text: &str) -> Arc<dyn HistoryCell> {
 }
 
 #[test]
+fn ag_background_restart_restores_find_after_history_changes() -> serde_json::Result<()> {
+    let cells = vec![cell("older"), cell("selected needle")];
+    let mut view = TranscriptView::default();
+    let area = Rect::new(0, 0, 40, 3);
+    view.render(area, &mut Buffer::empty(area), &cells);
+    view.begin_search();
+    view.paste_search("needle");
+    finish_scan(&mut view, &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    let saved = serde_json::to_vec(&view.restart_transcript(&cells))?;
+    let replay = vec![cell("selected needle"), cell("newer needle")];
+    let mut restored = TranscriptView::default();
+    restored.restore_restart_transcript(&replay, serde_json::from_slice(&saved)?);
+    restored.render(area, &mut Buffer::empty(area), &replay);
+    finish_scan(&mut restored, &replay);
+    assert!(restored.search.is_reading());
+    assert_eq!(restored.search.editor.text(), "needle");
+    assert_eq!(restored.search.editor.cursor(), 6);
+    assert_eq!(restored.search.match_anchor().unwrap().index, 0);
+    Ok(())
+}
+
+#[test]
 fn entering_dot_messages_prefers_the_accepted_find_result() {
     let image_cell = |preview| {
         let mut cell = dot_message("first");

@@ -847,7 +847,8 @@ impl Tui {
             #[cfg(unix)]
             suspend_context: SuspendContext::new(),
             alt_screen_active: Arc::new(AtomicBool::new(false)),
-            terminal_focused: Arc::new(AtomicBool::new(true)),
+            // [ag] Initialize before the startup stream can observe newer focus reports.
+            terminal_focused: Arc::new(AtomicBool::new(!crate::cli_restart::unfocused())),
             enhanced_keys_supported,
             prefer_inline_screen: false,
             probed_kitty_graphics: None,
