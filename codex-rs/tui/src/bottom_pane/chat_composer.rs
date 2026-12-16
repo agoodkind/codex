@@ -762,7 +762,8 @@ pub(crate) enum ShellPrefixHandling {
     Literal,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+// [ag] Reopen unfinished asynchronous questions with the original answer draft.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ComposerDraft {
     command_prefix: CommandPrefixHandling,
     pub(super) text: String,

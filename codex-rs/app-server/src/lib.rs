@@ -1276,10 +1276,10 @@ pub async fn run_main_with_transport_options(
                         }
                         match event {
                             // [ag] Before its first message a new chat may exist only in memory.
-                            TransportEvent::PrepareClientRestart { id, ready } => {
+                            TransportEvent::PrepareClientRestart { id, temporary, ready } => {
                                 let processor = Arc::clone(&processor);
                                 thread_listener_tasks.spawn(async move {
-                                    let saved = processor.thread_processor.save_for_client_restart(id).await;
+                                    let saved = processor.thread_processor.save_for_client_restart(id, temporary).await;
                                     let _ = ready.send(saved);
                                 });
                             }

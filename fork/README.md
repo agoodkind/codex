@@ -96,7 +96,9 @@ Codex can install a published revision while GitHub builds the next one. It veri
 
 Each terminal using the managed local daemon shows **Update ready · Restarting in 5s · F6 to postpone**. Typing or pasting resets the countdown. **F6** postpones that terminal’s restart for 15 minutes. **Esc** still interrupts a running turn. With `--no-daemon`, the new CLI starts on the next launch.
 
-The daemon continues the active turn while the replacement CLI reopens the same chat. The terminal restores drafts, cursor positions, pasted images, queued messages, and pending approvals. Codex waits for a saved chat, completed forms, and outstanding submission confirmations before restarting. It leaves temporary chats open until it can resume a saved chat.
+The daemon continues the active turn while the replacement CLI reopens the parent and side chats. The terminal restores drafts, cursor positions, pasted images, queued messages, pending approvals, and partial answers. It reserves temporary chats on the local daemon and copies their visible history in memory. The CLI restores form edits only when the daemon reopens the matching request. Codex waits for outstanding submissions and active voice calls. It restores completed voice captions in the matching conversation.
+
+After the replacement confirms startup, the terminal launcher loads the same executable as the new client. Each update replaces both executables without adding another launcher.
 
 If the replacement fails to reopen the chat, Codex tries the previous CLI and skips the failed package during automatic checks. Run `codex update` to retry the release.
 
@@ -165,7 +167,9 @@ Fork Rust tests:
 | Behavior | Tests |
 | --- | --- |
 | [Question tool selection](../codex-rs/core/src/tools/spec_plan_tests.rs) | `ag_blocking_questions_only_register_the_direct_picker` |
-| [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) | `ag_blocking_picker_waits_past_the_answer_timeout` |
+| [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) | `ag_blocking_picker_waits_past_the_answer_timeout`, `ag_restart_restores_only_the_pending_answer_without_submitting` |
+| [Asynchronous answers](../codex-rs/tui/src/bottom_pane/questions_tests.rs) | `ag_cli_restart_keeps_the_open_async_answer` |
+| [Tool form drafts](../codex-rs/tui/src/bottom_pane/mcp_server_elicitation.rs) | `ag_cli_restart_restores_the_matching_mcp_form` |
 | [Chrome tool host](../codex-rs/codex-mcp/src/connection_manager/browser_host_tests.rs) | `ag_only_chatgpt_local_chrome_registration_uses_host`, `ag_browser_host_reuses_chat_and_routes_approvals`, `ag_browser_host_streams_bytes_and_reports_disconnects` |
 | [MCP discovery and file verification](../codex-rs/codex-mcp/src/resource_client/commands/tests.rs) | `ag_prompt_pages_preserve_parameters_and_assistant_messages`, `ag_mcp_skill_rejects_modified_supporting_files` |
 | [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
@@ -181,7 +185,7 @@ Fork Rust tests:
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
 | [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_hourly_check_even_after_a_failure`, `ag_newer_chat_server_triggers_one_shared_early_check`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification` |
-| [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting` |
+| [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Drafts and queues](../codex-rs/tui/src/chatwidget/cli_restart.rs) | `ag_cli_restart_preserves_draft_and_recreates_pasted_images`, `ag_cli_restart_keeps_command_order_and_unconfirmed_receipts`, `ag_cli_restart_restores_a_parked_threads_draft_and_queue`, `ag_cli_restart_defers_in_flight_work_and_oversized_pastes` |
 | [Pending approvals](../codex-rs/tui/src/bottom_pane/mod.rs) | `ag_cli_restart_allows_replayed_approval_choices` |
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |

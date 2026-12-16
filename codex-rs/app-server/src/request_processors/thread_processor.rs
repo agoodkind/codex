@@ -3,6 +3,7 @@ mod daemon_continuation;
 
 #[path = "daemon_snapshot.rs"]
 mod daemon_snapshot;
+pub(super) use daemon_snapshot::TemporaryRestart;
 
 #[path = "realtime_history.rs"]
 mod realtime_history;
@@ -148,6 +149,7 @@ struct ResumeConfigState {
 
 #[derive(Default)]
 struct ResumeRetryState<'a> {
+    ticket: Option<uuid::Uuid>,
     prepared_config: Option<PreparedResumeConfig>,
     force_exclusive: bool,
     held_permit: Option<ResumePermit<'a>>,
@@ -686,12 +688,25 @@ impl ThreadRequestProcessor {
     pub(crate) async fn thread_resume(
         &self,
         target: ThreadResumeTarget,
-        params: ThreadResumeParams,
+        mut params: ThreadResumeParams,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let mut retry = ResumeRetryState::default();
+        // [ag] Consume the private restart value before loading any thread settings.
+        let ticket = params
+            .config
+            .as_mut()
+            .and_then(|config| config.remove("__codex_temporary_restart"))
+            .map(|value| {
+                serde_json::from_value::<uuid::Uuid>(value)
+                    .map_err(|_| invalid_request("Invalid temporary chat restart"))
+            })
+            .transpose()?;
+        let mut retry = ResumeRetryState {
+            ticket,
+            ..Default::default()
+        };
         // Keep the resume future off the request handler's stack.
         while Box::pin(self.thread_resume_inner(
             &target,
@@ -4232,6 +4247,7 @@ impl ThreadRequestProcessor {
                 .resume_running_thread(
                     request_id,
                     params,
+                    retry.ticket,
                     &mut permit,
                     app_server_client_name.clone(),
                     app_server_client_version.clone(),
@@ -4446,6 +4462,7 @@ impl ThreadRequestProcessor {
                 .resume_running_thread(
                     request_id,
                     &attach_params,
+                    None,
                     &mut permit,
                     app_server_client_name,
                     app_server_client_version,
@@ -4983,6 +5000,7 @@ impl ThreadRequestProcessor {
         &self,
         request_id: &ConnectionRequestId,
         params: &ThreadResumeParams,
+        ticket: Option<uuid::Uuid>,
         permit: &mut ResumePermit<'_>,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
@@ -5005,11 +5023,14 @@ impl ThreadRequestProcessor {
             && let Ok(existing_thread) = self.thread_manager.get_thread(existing_thread_id).await
         {
             let source_thread = if existing_thread.config_snapshot().await.ephemeral {
+                let extensions = existing_thread.thread_extension_data();
                 if params.path.is_some()
-                    || existing_thread
-                        .thread_extension_data()
+                    || (extensions
                         .get::<crate::handoff::MigratedTemporary>()
                         .is_none()
+                        && !extensions
+                            .get::<TemporaryRestart>()
+                            .is_some_and(|lease| lease.accepts(ticket)))
                 {
                     return Err(invalid_request(
                         "This temporary thread cannot resume from storage",

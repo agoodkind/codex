@@ -105,6 +105,15 @@ pub(crate) trait BottomPaneView: Renderable {
         None
     }
 
+    // [ag] Apply edits only after the daemon replays the original request.
+    fn restart_form(&self) -> Option<super::RestartForm> {
+        None
+    }
+
+    fn restore_restart_form(&mut self, _form: &super::RestartForm) -> bool {
+        false
+    }
+
     /// [ag] Return true only when the daemon can reopen the view without losing edits.
     fn can_replay_after_restart(&self) -> bool {
         false

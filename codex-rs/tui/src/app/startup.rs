@@ -1426,6 +1426,16 @@ See the Codex keymap documentation for supported actions and examples."
         let mut resumed_welcome = None;
         if let Some(started) = initial_started_thread {
             let thread_id = started.session.thread_id;
+            // [ag] Restore completed voice captions before replay deduplicates saved replies.
+            #[cfg(target_os = "macos")]
+            if matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
+                && let Some(voice) =
+                    crate::cli_restart::take_voice(thread_id, app.config.codex_home.as_path())
+            {
+                app.threads.pending_realtime_transcript_replay = voice.captions;
+                app.threads.pending_realtime_speech_replay = voice.speech;
+                app.threads.realtime_replay_order = voice.order;
+            }
             app.chat_widget
                 .set_task_mentions_enabled(started.task_tools_available);
             if started.blocks_direct_input {
@@ -1512,7 +1522,9 @@ See the Codex keymap documentation for supported actions and examples."
 
         // [ag] Restore drafts only after replaying the daemon's current conversation.
         #[cfg(target_os = "macos")]
-        if let Err(error) = super::cli_update::restore(&mut app).await {
+        if let Err(error) =
+            Box::pin(super::cli_update::restore(&mut app, tui, &mut app_server)).await
+        {
             return shutdown_on_startup_error(app_server, &mut other_backends, error).await;
         }
         let mut terminal_color_probe_pending = true;

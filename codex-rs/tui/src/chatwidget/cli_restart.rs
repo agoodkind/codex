@@ -76,6 +76,8 @@ pub(crate) struct RestartInput {
     draft: Option<ComposerDraftSnapshot>,
     pub(crate) state: ThreadInputState,
     images: HashMap<PathBuf, RestartImage>,
+    #[serde(default)]
+    forms: Vec<crate::bottom_pane::RestartForm>,
 }
 
 impl RestartInput {
@@ -173,11 +175,15 @@ impl RestartInput {
 
 impl ChatWidget {
     // Check before taking a thread snapshot, which cancels image preparation.
+    pub(crate) fn can_capture_parked_input(&self) -> bool {
+        self.can_capture_restart_input() && self.bottom_pane.restart_forms().is_empty()
+    }
+
     pub(crate) fn can_capture_restart_input(&self) -> bool {
         let queue = &self.input_queue;
         self.bottom_pane.can_restart_with_draft()
             && !self.interrupts.has_pending_form()
-            && !self.has_realtime_handoff()
+            && self.can_restart_after_voice()
             && !self.permission_popup_pending
             && self.initial_user_message.is_none()
             && self.pending_image_submission.is_none()
@@ -220,8 +226,7 @@ impl ChatWidget {
         mut state: ThreadInputState,
         draft: Option<ComposerDraftSnapshot>,
     ) -> io::Result<Option<RestartInput>> {
-        if state.questions.is_some()
-            || !state.pending_steers.is_empty()
+        if !state.pending_steers.is_empty()
             || state.user_turn_pending_start
             || state.submit_pending_steers_after_interrupt
             || state.startup_submission.is_some()
@@ -250,7 +255,13 @@ impl ChatWidget {
                 _ => {}
             }
         }
+        let forms = if draft.is_some() {
+            self.bottom_pane.restart_forms()
+        } else {
+            Vec::new()
+        };
         let mut input = RestartInput {
+            forms,
             draft,
             state,
             images: HashMap::new(),
@@ -278,7 +289,9 @@ impl ChatWidget {
                 .draft
                 .ok_or_else(|| io::Error::other("Missing active draft in CLI restart"))?,
         );
+        self.bottom_pane.restore_restart_forms(input.forms);
         let mut saved = input.state;
+        self.bottom_pane.restore_questions(saved.questions.take());
         if saved.status_surface_overrides != Default::default() {
             self.restore_status_surface_overrides(saved.status_surface_overrides);
         }

@@ -248,10 +248,15 @@ async fn ag_cli_restart_saves_a_chat_before_its_first_prompt() -> Result<()> {
     let (processor, _outgoing) = test_processor(&test).await?;
     assert!(
         !processor
-            .save_for_client_restart(codex_protocol::ThreadId::new())
+            .save_for_client_restart(codex_protocol::ThreadId::new(), None)
             .await
     );
-    assert!(processor.save_for_client_restart(thread_id).await);
+    assert!(
+        !processor
+            .save_for_client_restart(thread_id, Some(uuid::Uuid::now_v7()))
+            .await
+    );
+    assert!(processor.save_for_client_restart(thread_id, None).await);
     assert!(test.codex.rollout_path().unwrap().is_file());
     assert!(!test.codex.has_active_turn().await);
     Ok(())

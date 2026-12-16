@@ -71,7 +71,7 @@ const UNANSWERED_CONFIRM_SUBMIT_DESC_PLURAL: &str = "questions";
 const AUTO_RESOLUTION_HIDDEN_GRACE: Duration = Duration::from_secs(/*secs*/ 60);
 const AUTO_RESOLUTION_VISIBLE_COUNTDOWN: Duration = Duration::from_secs(/*secs*/ 60);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Focus {
     Options,
     Notes,
@@ -98,7 +98,7 @@ fn format_auto_resolution_remaining(remaining: Duration) -> String {
     format!("{minutes}m {seconds:02}s")
 }
 
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct ComposerDraft {
     text: String,
     text_elements: Vec<TextElement>,
@@ -124,6 +124,22 @@ impl ComposerDraft {
     }
 }
 
+// [ag] Save the unfinished answer independently of the daemon's request.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedForm {
+    thread: ThreadId,
+    request: RequestId,
+    questions: Vec<ToolRequestUserInputQuestion>,
+    answers: Vec<AnswerState>,
+    current: usize,
+    cursor: usize,
+    focus: Focus,
+    confirm: Option<ScrollState>,
+    snoozed: bool,
+    elapsed: Duration,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct AnswerState {
     // Scrollable cursor state for option navigation/highlight.
     options_state: ScrollState,
@@ -1146,6 +1162,57 @@ impl RequestUserInputOverlay {
 }
 
 impl BottomPaneView for RequestUserInputOverlay {
+    fn can_replay_after_restart(&self) -> bool {
+        !self.done && !self.composer.is_in_paste_burst() && self.pending_submission_draft.is_none()
+    }
+
+    fn restart_form(&self) -> Option<super::RestartForm> {
+        let mut answers = self.answers.clone();
+        let answer = answers.get_mut(self.current_idx)?;
+        let draft = self.capture_composer_draft();
+        if answer.draft != draft {
+            answer.answer_committed = false;
+            answer.draft = draft;
+        }
+        Some(super::RestartForm::Questions(SavedForm {
+            thread: self.request.thread_id,
+            request: self.request.request_id.clone(),
+            questions: self.request.questions.clone(),
+            answers,
+            current: self.current_idx,
+            cursor: self.composer.current_cursor(),
+            focus: self.focus,
+            confirm: self.confirm_unanswered,
+            snoozed: self.auto_resolution_snoozed,
+            elapsed: self.request_started_at.elapsed(),
+        }))
+    }
+
+    fn restore_restart_form(&mut self, form: &super::RestartForm) -> bool {
+        let super::RestartForm::Questions(saved) = form else {
+            return false;
+        };
+        if self.request.thread_id != saved.thread
+            || self.request.request_id != saved.request
+            || self.request.questions != saved.questions
+            || self.answers.len() != saved.answers.len()
+            || saved.current >= self.answers.len()
+        {
+            return false;
+        }
+        self.answers.clone_from(&saved.answers);
+        self.current_idx = saved.current;
+        self.focus = saved.focus;
+        self.confirm_unanswered = saved.confirm;
+        self.auto_resolution_snoozed = saved.snoozed;
+        if let Some(started) = Instant::now().checked_sub(saved.elapsed) {
+            self.request_started_at = started;
+        }
+        self.restore_current_draft();
+        self.composer.set_current_cursor(saved.cursor);
+        true
+    }
+
     fn cancel_vim_count(&mut self) {
         self.composer.cancel_vim_count();
     }
@@ -1805,6 +1872,29 @@ mod tests {
 
         assert!(overlay.done, "expected overlay to be done");
         expect_interrupt_only(&mut rx);
+    }
+
+    #[test]
+    fn ag_restart_restores_only_the_pending_answer_without_submitting() {
+        let (tx, mut rx) = test_sender();
+        let request = request_event("same", vec![question_without_options("q1", "Notes")]);
+        let mut original =
+            RequestUserInputOverlay::new(request.clone(), tx.clone(), true, false, true);
+        original.handle_paste("unfinished answer".into());
+        original.composer.set_current_cursor(4);
+        let encoded = serde_json::to_vec(&original.restart_form().unwrap()).unwrap();
+        let saved = serde_json::from_slice(&encoded).unwrap();
+        let mut other = request.clone();
+        other.request_id = RequestId::String("another".into());
+        let mut unrelated = RequestUserInputOverlay::new(other, tx.clone(), true, false, true);
+        assert!(!unrelated.restore_restart_form(&saved));
+        assert!(unrelated.composer.current_text().is_empty());
+        let mut restored = RequestUserInputOverlay::new(request, tx, true, false, true);
+        assert!(restored.restore_restart_form(&saved));
+        assert_eq!(restored.composer.current_text(), "unfinished answer");
+        assert_eq!(restored.composer.current_cursor(), 4);
+        assert_eq!(restored.unanswered_count(), 1);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

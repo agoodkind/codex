@@ -13,21 +13,26 @@ use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
 use std::process::Command;
+use std::process::ExitStatus;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 const CHANNEL: &str = "CODEX_CLI_RESTART_FD";
+const SUPERVISOR: &str = "CODEX_CLI_SUPERVISOR_CHILD";
 const READY: u8 = 1;
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 // Resolve the launch symlink before an installer can select the next release.
 static EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
 static PARENT: OnceLock<UnixStream> = OnceLock::new();
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+static TICKETS: Mutex<Option<std::collections::HashMap<codex_protocol::ThreadId, uuid::Uuid>>> =
+    Mutex::new(None);
 static FAILED: OnceLock<PathBuf> = OnceLock::new();
 static NEXT: Mutex<Option<Restart>> = Mutex::new(None);
 
@@ -91,12 +96,32 @@ pub fn initialize() -> Result<()> {
     unsafe {
         libc::close(fd);
     }
+    if let Some(child) = std::env::var_os(SUPERVISOR) {
+        // SAFETY: the launcher has not started any threads.
+        unsafe { std::env::remove_var(SUPERVISOR) };
+        let pid = child
+            .to_str()
+            .context("Invalid child PID")?
+            .parse::<libc::pid_t>()?;
+        ensure!(pid > 1, "Invalid child PID");
+        let incoming = read_frame(&socket);
+        return supervise(next_request(incoming, wait_for_child(pid)?)?);
+    }
     socket.set_read_timeout(Some(START_TIMEOUT))?;
     let failed: Option<PathBuf> = serde_json::from_slice(&read_frame(&socket)?)?;
     if let Some(path) = failed {
         let _ = FAILED.set(path);
     }
     let session: Session = serde_json::from_slice(&read_frame(&socket)?)?;
+    *TICKETS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
+        session
+            .temporary
+            .iter()
+            .map(|(id, memory)| (*id, memory.ticket))
+            .collect(),
+    );
     *SESSION
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session);
@@ -115,6 +140,29 @@ pub(crate) fn take_resume_token() -> Option<String> {
         .take()
 }
 
+pub(crate) fn restart_ticket(id: codex_protocol::ThreadId) -> Option<uuid::Uuid> {
+    TICKETS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()?
+        .get(&id)
+        .copied()
+}
+
+pub(crate) fn take_voice(
+    root: codex_protocol::ThreadId,
+    home: &Path,
+) -> Option<super::VoiceReplay> {
+    let mut session = SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let session = session.as_mut()?;
+    if session.home != home || session.root() != root {
+        return None;
+    }
+    Some(std::mem::take(&mut session.voice))
+}
+
 pub(crate) fn take_session() -> Option<Session> {
     SESSION
         .lock()
@@ -123,6 +171,10 @@ pub(crate) fn take_session() -> Option<Session> {
 }
 
 pub(crate) fn acknowledge() -> Result<()> {
+    TICKETS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     if let Some(mut socket) = PARENT.get() {
         socket.write_all(&[READY])?;
     }
@@ -203,6 +255,58 @@ pub fn finish() -> Result<()> {
     if let Some(socket) = PARENT.get() {
         return write_frame(socket, &serde_json::to_vec(&first)?);
     }
+    supervise(first)
+}
+
+fn wait_for_child(pid: libc::pid_t) -> std::io::Result<ExitStatus> {
+    let mut status = 0;
+    loop {
+        // SAFETY: the original shell child still owns the CLI after exec.
+        let result = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if result == pid {
+            return Ok(ExitStatus::from_raw(status));
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+fn next_request(incoming: Result<Vec<u8>>, exit: ExitStatus) -> Result<Restart> {
+    match incoming {
+        Ok(data) if exit.success() => Ok(serde_json::from_slice(&data)?),
+        _ => std::process::exit(exit.code().unwrap_or(1)),
+    }
+}
+
+// [ag] Keep the terminal's foreground process and its live child, but release
+// the superseded executable. Only a client that restored its draft can signal ready.
+fn replace_launcher(executable: &Path, child: &Child, socket: &UnixStream) -> std::io::Error {
+    let fd = socket.as_raw_fd();
+    let mut command = Command::new(executable);
+    command
+        .env(CHANNEL, fd.to_string())
+        .env(SUPERVISOR, child.id().to_string());
+    // SAFETY: only fcntl runs before exec. The new launcher immediately changes
+    // the socket back to close-on-exec before starting any more clients.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let error = command.exec();
+    // SAFETY: exec failed and the launcher still owns this socket.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return std::io::Error::last_os_error();
+    }
+    error
+}
+
+fn supervise(first: Restart) -> Result<()> {
     let mut previous = EXECUTABLE
         .get()
         .context("Missing original CLI path")?
@@ -219,6 +323,9 @@ pub fn finish() -> Result<()> {
             });
         let (mut child, socket) = match attempt {
             Ok((new_version, started)) => {
+                let error = replace_launcher(&next.candidate, &started.0, &started.1);
+                // Do not kill the working terminal if exec fails.
+                tracing::error!(%error, "The launcher could not replace its executable");
                 previous = next.candidate.clone();
                 version = new_version;
                 started
@@ -235,12 +342,6 @@ pub fn finish() -> Result<()> {
         drop(next);
         // Wait for either a normal terminal exit or the next upgrade request.
         let incoming = read_frame(&socket);
-        let exit = child.wait()?;
-        match incoming {
-            Ok(data) if exit.success() => {
-                next = serde_json::from_slice(&data)?;
-            }
-            _ => std::process::exit(exit.code().unwrap_or(1)),
-        }
+        next = next_request(incoming, child.wait()?)?;
     }
 }

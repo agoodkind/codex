@@ -87,7 +87,7 @@ const TOOL_SUGGEST_SUGGEST_TYPE_KEY: &str = "suggest_type";
 const TOOL_SUGGEST_REASON_KEY: &str = "suggest_reason";
 const TOOL_SUGGEST_INSTALL_URL_KEY: &str = "install_url";
 
-#[derive(Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 struct ComposerDraft {
     text: String,
     text_elements: Vec<TextElement>,
@@ -190,7 +190,20 @@ pub(crate) struct McpServerElicitationFormRequest {
     tool_suggestion: Option<ToolSuggestionRequest>,
 }
 
-#[derive(Default)]
+// [ag] Only a matching tool, conversation and request may receive these answers.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedForm {
+    thread: ThreadId,
+    request: AppServerRequestId,
+    server: String,
+    fields: Vec<String>,
+    answers: Vec<McpServerElicitationAnswerState>,
+    current: usize,
+    cursor: usize,
+    error: Option<String>,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct McpServerElicitationAnswerState {
     selection: ScrollState,
     draft: ComposerDraft,
@@ -1586,6 +1599,64 @@ impl Renderable for McpServerElicitationOverlay {
 }
 
 impl BottomPaneView for McpServerElicitationOverlay {
+    fn can_replay_after_restart(&self) -> bool {
+        !self.done && !self.composer.is_in_paste_burst()
+    }
+
+    fn restart_form(&self) -> Option<super::RestartForm> {
+        let mut answers = self.answers.clone();
+        if !self.current_field_is_select()
+            && let Some(answer) = answers.get_mut(self.current_idx)
+        {
+            let draft = self.capture_composer_draft();
+            if draft != answer.draft {
+                answer.answer_committed = false;
+                answer.draft = draft;
+            }
+        }
+        Some(super::RestartForm::Mcp(SavedForm {
+            thread: self.request.thread_id,
+            request: self.request.request_id.clone(),
+            server: self.request.server_name.clone(),
+            fields: self
+                .request
+                .fields
+                .iter()
+                .map(|field| field.id.clone())
+                .collect(),
+            answers,
+            current: self.current_idx,
+            cursor: self.composer.current_cursor(),
+            error: self.validation_error.clone(),
+        }))
+    }
+
+    fn restore_restart_form(&mut self, form: &super::RestartForm) -> bool {
+        let super::RestartForm::Mcp(saved) = form else {
+            return false;
+        };
+        if self.request.thread_id != saved.thread
+            || self.request.request_id != saved.request
+            || self.request.server_name != saved.server
+            || self.answers.len() != saved.answers.len()
+            || self
+                .request
+                .fields
+                .iter()
+                .map(|field| &field.id)
+                .ne(saved.fields.iter())
+            || saved.current >= self.answers.len()
+        {
+            return false;
+        }
+        self.answers.clone_from(&saved.answers);
+        self.current_idx = saved.current;
+        self.validation_error.clone_from(&saved.error);
+        self.restore_current_draft();
+        self.composer.set_current_cursor(saved.cursor);
+        true
+    }
+
     fn next_frame_delay(&self) -> Option<std::time::Duration> {
         self.composer.footer_flash_delay()
     }
@@ -1954,6 +2025,38 @@ mod tests {
         let mut buf = Buffer::empty(area);
         overlay.render(area, &mut buf);
         snapshot_buffer(&buf)
+    }
+
+    #[test]
+    fn ag_cli_restart_restores_the_matching_mcp_form() {
+        let (tx, mut rx) = test_sender();
+        let request = from_form_request(
+            ThreadId::new(),
+            form_request(
+                "Destination",
+                serde_json::json!({
+                    "type": "object", "properties": {"city":{"type":"string","title":"City"}},
+                    "required":["city"]
+                }),
+                None,
+            ),
+        )
+        .unwrap();
+        let mut first =
+            McpServerElicitationOverlay::new(request.clone(), tx.clone(), true, false, true);
+        first.handle_paste("Boston".into());
+        first.composer.set_current_cursor(3);
+        let encoded = serde_json::to_vec(&first.restart_form().unwrap()).unwrap();
+        let saved = serde_json::from_slice(&encoded).unwrap();
+        let mut other = request.clone();
+        other.server_name = "different".into();
+        let mut unrelated = McpServerElicitationOverlay::new(other, tx.clone(), true, false, true);
+        assert!(!unrelated.restore_restart_form(&saved));
+        let mut reopened = McpServerElicitationOverlay::new(request, tx, true, false, true);
+        assert!(reopened.restore_restart_form(&saved));
+        assert_eq!(reopened.composer.current_text(), "Boston");
+        assert_eq!(reopened.composer.current_cursor(), 3);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

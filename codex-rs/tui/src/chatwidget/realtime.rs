@@ -77,7 +77,8 @@ struct PendingRealtimeSpeech {
     item: ThreadItemPayload,
 }
 
-#[derive(Clone)]
+// [ag] Closed captions replay in the replacement terminal alongside saved history.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RealtimeTranscriptRecord {
     pub(crate) role: String,
     pub(crate) text: String,
@@ -264,6 +265,21 @@ impl ChatWidget {
     pub(crate) fn may_receive_realtime_transcripts(&self) -> bool {
         self.realtime_conversation.phase != RealtimeConversationPhase::Inactive
             || self.realtime_conversation.recover_late_transcripts
+    }
+
+    // [ag] A completed transcript can transfer. Local media and speech still need their owner.
+    pub(crate) fn can_restart_after_voice(&self) -> bool {
+        let voice = &self.realtime_conversation;
+        !self.realtime_conversation_is_running()
+            && voice.handle.is_none()
+            && voice.startup_abort.is_none()
+            && voice.pending_speech.is_empty()
+            && voice.interleaved_transcript.is_none()
+            && voice.transcript.is_empty()
+            && voice
+                .accepted_transcripts
+                .iter()
+                .all(|record| record.complete)
     }
 
     pub(crate) fn has_realtime_handoff(&self) -> bool {
