@@ -46,7 +46,7 @@ impl ChatComposer {
             && self.draft.input_enabled
             && !self.draft.is_bash_mode
             && !self.blocks_direct_input
-            && !self.is_task_running
+            && (!self.is_task_running || self.mcp_startup_only)
             && !self.queue_submissions
             && self.is_empty()
             && !self.popup_active()

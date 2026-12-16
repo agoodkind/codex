@@ -706,6 +706,7 @@ pub(crate) struct ChatComposer {
     placeholder_text: String,
     // [ag] Track suggestion text, tap targets, and key bindings.
     prompt_suggestion: Option<crate::prompt_suggestions::PromptSuggestion>,
+    pub(super) mcp_startup_only: bool,
     suggestion_rows: std::cell::RefCell<Vec<Rect>>,
     suggestion_reserved: HashMap<KeyCode, KeymapContextSet>,
     suggestion_accepted: Option<KeyCode>,
@@ -881,6 +882,7 @@ impl ChatComposer {
             placeholder_text,
             // [ag] Start with an empty suggestion and key state.
             prompt_suggestion: None,
+            mcp_startup_only: false,
             suggestion_rows: Default::default(),
             suggestion_reserved: HashMap::new(),
             suggestion_accepted: None,
@@ -4633,6 +4635,7 @@ impl ChatComposer {
 
     pub fn set_task_running(&mut self, running: bool) {
         self.is_task_running = running;
+        self.mcp_startup_only = false;
     }
 
     pub(crate) fn set_queue_submissions(&mut self, queue_submissions: bool) {

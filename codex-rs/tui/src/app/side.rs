@@ -1227,6 +1227,9 @@ impl App {
                         let _ = self
                             .chat_widget
                             .submit_user_message_as_plain_user_turn(user_message);
+                    } else if tui.is_terminal_focused() && self.overlay.is_none() {
+                        // [ag] Request the first suggestion as soon as the empty side chat opens.
+                        self.suggest_when_idle(child_thread_id).await;
                     }
                 } else {
                     self.discard_side_thread_or_keep_visible(tui, app_server, child_thread_id)

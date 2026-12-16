@@ -10,6 +10,7 @@ enum Opening {
     Resume,
     Fork,
     Side(SideChatStorage),
+    FullscreenSide,
 }
 
 #[tokio::test]
@@ -25,6 +26,11 @@ async fn ag_fork_shows_a_suggestion_from_inherited_history() -> Result<()> {
 #[tokio::test]
 async fn ag_saved_side_chat_shows_a_suggestion_before_its_first_turn() -> Result<()> {
     check_opening(Opening::Side(SideChatStorage::Attached)).await
+}
+
+#[tokio::test]
+async fn ag_fresh_side_chat_shows_progress_during_mcp_startup() -> Result<()> {
+    check_opening(Opening::FullscreenSide).await
 }
 
 #[tokio::test]
@@ -164,7 +170,12 @@ async fn check_opening(opening: Opening) -> Result<()> {
         .await?;
     app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
     let mut tui = crate::tui::test_support::make_test_tui()?;
+    if opening == Opening::FullscreenSide {
+        enable_side_retention(&mut app)?;
+        tui.set_owned_screen(true)?;
+    }
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    app.bind_test_backend(server.backend_id());
     let started = server.start_thread(&app.config).await?;
     let parent = started.session.thread_id;
     side_chat_policy_tests::ask(&mut server, &model, parent, "Investigate service latency").await?;
@@ -191,11 +202,11 @@ async fn check_opening(opening: Opening) -> Result<()> {
             fork.turns.clear();
             fork
         }
-        Opening::Side(_) => started,
+        Opening::Side(_) | Opening::FullscreenSide => started,
     };
     app.enqueue_primary_thread_session(started.session, started.turns)
         .await?;
-    if let Opening::Side(storage) = opening {
+    if matches!(opening, Opening::Side(_) | Opening::FullscreenSide) {
         Box::pin(app.handle_start_side(
             &mut tui,
             &mut server,
@@ -204,8 +215,19 @@ async fn check_opening(opening: Opening) -> Result<()> {
             crate::app_event::SideStartMode::New,
         ))
         .await?;
-        let child = app.active_thread_id().expect("active side chat");
-        assert_eq!(app.threads.side_threads[&child].storage, storage);
+        while app.side_thread_for_parent(parent).is_none() {
+            let event = events.recv().await.expect("side creation");
+            boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+        }
+        let child = app.side_thread_for_parent(parent).expect("new side chat");
+        assert_eq!(app.active_thread_id(), Some(child));
+        assert!(
+            app.chat_widget.has_prompt_suggestion(),
+            "side chat waited for a redraw"
+        );
+        if let Opening::Side(storage) = opening {
+            assert_eq!(app.threads.side_threads[&child].storage, storage);
+        }
     }
 
     let response = responses::mount_sse_once(
@@ -230,9 +252,10 @@ async fn check_opening(opening: Opening) -> Result<()> {
         "idle composer did not request a suggestion"
     );
 
+    let active = app.active_thread_id().expect("active conversation");
     let mcp = |status| {
         ServerNotification::McpServerStatusUpdated(McpServerStatusUpdatedNotification {
-            thread_id: Some(parent.to_string()),
+            thread_id: Some(active.to_string()),
             environment_id: None,
             name: "tools".to_owned(),
             status,
@@ -241,7 +264,8 @@ async fn check_opening(opening: Opening) -> Result<()> {
             failure_reason: None,
         })
     };
-    if opening == Opening::Resume {
+    let starting_tools = matches!(opening, Opening::Resume | Opening::FullscreenSide);
+    if starting_tools {
         app.chat_widget
             .handle_server_notification(mcp(McpServerStartupState::Starting), None);
         assert!(
@@ -255,11 +279,17 @@ async fn check_opening(opening: Opening) -> Result<()> {
         tokio::select! {
             _ = cancellation.cancelled() => panic!("Codex canceled the suggestion"),
             Some(event) = events.recv() => {
+                let generating = matches!(event, AppEvent::GeneratePromptSuggestion(_));
                 if let AppEvent::GeneratePromptSuggestion(request) = &event {
                     cancellation = request.cancellation.clone();
                 }
                 let finished = matches!(event, AppEvent::PromptSuggestionFinished { .. });
                 boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+                if generating && opening == Opening::FullscreenSide {
+                    boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+                    let screen = buffer_text(tui.terminal.previous_buffer());
+                    assert!(screen.contains("Generating suggestion…"), "{screen}");
+                }
                 if finished {
                     break;
                 }
@@ -274,7 +304,9 @@ async fn check_opening(opening: Opening) -> Result<()> {
             "suggestion canceled during generation"
         );
     }
-    if opening == Opening::Resume {
+    if starting_tools {
+        let composer = render_bottom_popup(&app.chat_widget, 80);
+        assert!(composer.contains("Check the slowest request"), "{composer}");
         app.chat_widget
             .handle_server_notification(mcp(McpServerStartupState::Ready), None);
     }
