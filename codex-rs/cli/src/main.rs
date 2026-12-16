@@ -762,6 +762,12 @@ fn handle_app_exit(
     exit_info: AppExitInfo,
     cli_executable: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
+    // [ag] Skip exit summaries between two clients in the same terminal.
+    #[cfg(target_os = "macos")]
+    if let Some(restart) = exit_info.cli_restart {
+        codex_tui::cli_restart::request(restart)?;
+        return Ok(());
+    }
     let is_fatal = match &exit_info.exit_reason {
         ExitReason::Fatal(message) => {
             eprintln!("ERROR: {message}");
@@ -1041,6 +1047,9 @@ fn stage_str(stage: Stage) -> &'static str {
 }
 
 fn main() -> anyhow::Result<()> {
+    // [ag] Claim the private restart channel before launching helpers or threads.
+    #[cfg(target_os = "macos")]
+    codex_tui::cli_restart::initialize()?;
     codex_build_info::initialize!();
     codex_tui::initialize_cli_version!();
     // arg0_dispatch strips the credential before any helpers or threads start.
@@ -1064,7 +1073,11 @@ fn main() -> anyhow::Result<()> {
             tui.await?;
         }
         Ok(())
-    })
+    })?;
+    // [ag] Release the runtime and terminal before starting the replacement client.
+    #[cfg(target_os = "macos")]
+    codex_tui::cli_restart::finish()?;
+    Ok(())
 }
 
 // ProxyCommand needs to send EOF to OpenSSH while it can still read stdin.

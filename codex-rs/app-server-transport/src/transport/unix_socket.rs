@@ -271,6 +271,32 @@ async fn run_control_socket_acceptor(
     info!("control socket acceptor shutting down");
 }
 
+// [ag] Only the local daemon can save a session before its first prompt.
+#[cfg(unix)]
+pub async fn prepare_client_restart(home: &Path, id: codex_protocol::ThreadId) -> IoResult<bool> {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let alias = super::app_server_control_socket_path(home)?;
+        let socket = verified_local_daemon_socket(alias.as_path())?
+            .ok_or_else(|| std::io::Error::other("Cannot verify the local daemon"))?;
+        let stream = UnixStream::connect(socket.as_path()).await?;
+        stream.ensure_same_user()?;
+        let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/daemon/shutdown", stream)
+            .await
+            .map_err(std::io::Error::other)?;
+        ws.send(Message::Text(format!("save-chat:{id}").into()))
+            .await
+            .map_err(std::io::Error::other)?;
+        Ok(matches!(ws.next().await,Some(Ok(Message::Text(value))) if value=="saved"))
+    })
+    .await
+    .map_err(|_| {
+        std::io::Error::new(
+            ErrorKind::TimedOut,
+            "The daemon did not confirm that it saved this chat",
+        )
+    })?
+}
+
 // [ag] Require the updater to confirm the server PID before a scheduled restart.
 async fn run_daemon_shutdown<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     mut websocket: tokio_tungstenite::WebSocketStream<S>,
@@ -282,6 +308,25 @@ async fn run_daemon_shutdown<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + U
         return;
     };
     if matches!(access, DaemonShutdownAccess::IdleOnly) {
+        if let Some(value) = request.strip_prefix("save-chat:") {
+            let Ok(id) = codex_protocol::ThreadId::from_string(value) else {
+                return;
+            };
+            let (ready, reply) = tokio::sync::oneshot::channel();
+            if transport_event_tx
+                .send(TransportEvent::PrepareClientRestart { id, ready })
+                .await
+                .is_ok()
+            {
+                let result = if matches!(reply.await, Ok(true)) {
+                    "saved"
+                } else {
+                    "unavailable"
+                };
+                let _ = websocket.send(Message::Text(result.into())).await;
+            }
+            return;
+        }
         let (confirm, confirmation) = tokio::sync::oneshot::channel();
         if request.as_str() == format!("prepare:{pid}") {
             let (idle, reply) = tokio::sync::oneshot::channel();

@@ -601,6 +601,11 @@ impl ApprovalOverlay {
 }
 
 impl BottomPaneView for ApprovalOverlay {
+    // [ag] The daemon replays outstanding approval choices on reattachment.
+    fn can_replay_after_restart(&self) -> bool {
+        !self.done && self.current_request.is_some()
+    }
+
     fn queued_prompt_needs_draw(&self) -> bool {
         self.queued_prompt_needs_draw
     }

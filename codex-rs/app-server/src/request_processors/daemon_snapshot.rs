@@ -8,6 +8,29 @@ use codex_thread_store::PersistContext;
 use tracing::warn;
 
 impl ThreadRequestProcessor {
+    // [ag] A CLI restart cannot resume an unsaved chat after the last subscriber leaves.
+    pub(crate) async fn save_for_client_restart(&self, id: codex_protocol::ThreadId) -> bool {
+        let Ok(thread) = self.thread_manager.get_thread(id).await else {
+            return false;
+        };
+        let config = thread.config_snapshot().await;
+        if config.ephemeral
+            || config.parent_thread_id.is_some()
+            || config.session_source.is_non_root_agent()
+        {
+            return false;
+        }
+        if let Err(error) = self
+            .thread_store
+            .persist_thread(id, PersistContext::Standard)
+            .await
+        {
+            warn!(%id,%error,"Could not save chat before terminal update");
+            return false;
+        }
+        true
+    }
+
     #[expect(
         clippy::await_holding_invalid_type,
         reason = "snapshot selection must be serialized against pending unloads"

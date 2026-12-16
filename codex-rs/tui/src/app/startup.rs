@@ -874,7 +874,9 @@ impl App {
                 (chat_widget, None)
             }
             SessionSelection::Resume(target_session) => {
-                let permissions = if has_preset {
+                let permissions = if crate::cli_restart::resuming() {
+                    crate::resume_permissions::ResumePermissions::default()
+                } else if has_preset {
                     crate::resume_permissions::ResumePermissions::PRESET
                 } else {
                     crate::resume_permissions::ResumePermissions::from_overrides(
@@ -898,11 +900,16 @@ impl App {
                 if let Some(history_mode) = target_session.history_mode {
                     app_server.remember_thread_history_mode(target_session.thread_id, history_mode);
                 }
-                let model_settings = config_persistence::resume_model_settings_for_overrides(
-                    &config,
-                    &harness_overrides,
-                    Some(&launch_choices),
-                );
+                // [ag] Rejoin the current turn with its existing model and permissions.
+                let model_settings = if crate::cli_restart::resuming() {
+                    crate::app_server_session::ResumeModelSettings::Reconnect
+                } else {
+                    config_persistence::resume_model_settings_for_overrides(
+                        &config,
+                        &harness_overrides,
+                        Some(&launch_choices),
+                    )
+                };
                 let additions = &harness_overrides.additional_writable_roots;
                 // Resume can dispatch queued work or unarchive the thread before we see its reply.
                 if !additions.is_empty() {
@@ -1253,30 +1260,6 @@ See the Codex keymap documentation for supported actions and examples."
         } else {
             crate::updates::get_upgrade_version(&config)
         };
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let _monitor = if config.check_for_update_on_startup {
-            let sender = app_event_tx.clone();
-            let notify = move || sender.send(AppEvent::ForkStatusChanged);
-            let result = if matches!(app_server_target, AppServerTarget::LocalDaemon { .. }) {
-                let servers = app_event_tx.clone();
-                let owner = app_server.backend_id();
-                let home = config.codex_home.to_path_buf();
-                crate::fork_update::monitor(
-                    notify,
-                    move || servers.newest_server_release(owner, &home),
-                    |_| {},
-                )
-                .map(Some)
-            } else {
-                crate::fork_update::startup(notify).map(|()| None)
-            };
-            result.unwrap_or_else(|error| {
-                tracing::warn!("Cannot start fork update check. {error:#}");
-                None
-            })
-        } else {
-            None
-        };
 
         let agents_overview =
             agents_overview::AgentsOverviewState::new(local_settings.tui.agents_overview_grouping);
@@ -1527,6 +1510,11 @@ See the Codex keymap documentation for supported actions and examples."
             );
         }
 
+        // [ag] Restore drafts only after replaying the daemon's current conversation.
+        #[cfg(target_os = "macos")]
+        if let Err(error) = super::cli_update::restore(&mut app).await {
+            return shutdown_on_startup_error(app_server, &mut other_backends, error).await;
+        }
         let mut terminal_color_probe_pending = true;
         if app.ready_for_terminal_color_probe(!app_event_rx.is_empty()) {
             tui.probe_default_colors_after_protected_startup();
@@ -1537,6 +1525,15 @@ See the Codex keymap documentation for supported actions and examples."
         tui.schedule_screen_size_recheck(Duration::ZERO);
         if let Err(err) = app.render_startup_frame(tui, &app_event_rx) {
             return shutdown_on_startup_error(app_server, &mut other_backends, err).await;
+        }
+        // [ag] Confirm startup before allowing any queued follow-up to run.
+        let mut updates = super::cli_update::Updates::new(&app);
+        let mut cli_restart = None;
+        #[cfg(target_os = "macos")]
+        if crate::cli_restart::resuming() {
+            crate::cli_restart::acknowledge()
+                .map_err(|error| color_eyre::eyre::eyre!("{error}"))?;
+            app.chat_widget.maybe_send_next_queued_input();
         }
         let mut tui_events = tui.input_stream();
         tracing::info!(
@@ -1839,6 +1836,17 @@ See the Codex keymap documentation for supported actions and examples."
                     app.can_read_terminal_after_thread_switch(tui, &app_event_rx);
                 let thread_view = app.thread_views.current_mut();
                 let control = select! {
+                    // [ag] An active daemon turn alone never delays a terminal update.
+                    () = updates.tick() => {
+                        let safe = can_read_terminal && !has_pending_app_events && !has_queued_thread_events
+                            && !waiting_for_initial_session_configured && pending_startup_draft.is_none()
+                            && !app.pending_startup_thread_start && app.pending_input_drain.is_none();
+                        if let Some(restart) = updates.update(&mut app, !tui.is_owned_screen(), safe, tui.terminal_resume.as_deref()) {
+                            cli_restart = Some(restart);
+                            break Ok(ExitReason::UserRequested);
+                        }
+                        AppRunControl::Continue
+                    }
                     // Leave the previous frame visible and let other app work run between batches.
                     Some(transition) = std::future::ready(app.pending_input_drain), if app.pending_input_drain.is_some() => {
                         app.finish_thread_input_drain(tui, transition);
@@ -2027,6 +2035,10 @@ See the Codex keymap documentation for supported actions and examples."
                             }
                             AppRunControl::Continue
                         } else if let Some(crate::tui::TerminalInput::Event(event)) = event {
+                            // [ag] F6 postpones only a pending update. Other keys retain their actions.
+                            if updates.input(&event) {
+                                continue;
+                            }
                             if (matches!(
                                 &event,
                                 TuiEvent::Key(key)
@@ -2359,6 +2371,7 @@ See the Codex keymap documentation for supported actions and examples."
             }
         };
         let mut info = app.exit_info(exit_reason).await;
+        info.cli_restart = cli_restart;
         info.archive_warnings = archive_warnings;
         // Once raw mode is disabled, a second Ctrl+C becomes a console event.
         // Subscribe before that handoff and keep the listener through the final write.

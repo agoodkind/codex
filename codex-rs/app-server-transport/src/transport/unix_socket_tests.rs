@@ -60,6 +60,42 @@ fn listen_unix_socket_accepts_relative_custom_path() {
     );
 }
 
+// [ag] A terminal can disconnect only after the daemon saves the right conversation.
+#[cfg(unix)]
+#[tokio::test]
+async fn ag_cli_restart_requires_confirmation_for_the_selected_chat() -> IoResult<()> {
+    let home = tempfile::tempdir()?;
+    let (sender, mut events) = mpsc::channel(1);
+    let cancel = CancellationToken::new();
+    let listener = start_control_socket_acceptor(
+        app_server_control_socket_path(home.path())?,
+        sender,
+        cancel.clone(),
+        DaemonShutdownAccess::IdleOnly,
+        WebSocketCompression::Plain,
+    )
+    .await?;
+    for saved in [false, true] {
+        let expected = codex_protocol::ThreadId::new();
+        let respond = async {
+            let Some(TransportEvent::PrepareClientRestart { id, ready }) = events.recv().await
+            else {
+                panic!("expected a chat persistence request")
+            };
+            assert_eq!(id, expected);
+            ready.send(saved).unwrap();
+        };
+        let (reply, ()) = tokio::join!(
+            super::prepare_client_restart(home.path(), expected),
+            respond
+        );
+        assert_eq!(reply?, saved);
+    }
+    cancel.cancel();
+    listener.await.unwrap();
+    Ok(())
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn long_control_socket_paths_connect_to_distinct_daemons() {

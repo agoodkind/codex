@@ -284,7 +284,13 @@ pub(super) async fn run_main_inner(
 
     // Skip launch overrides that a plain resume command cannot reconstruct.
     // A provider configured with env_key still needs that variable on the next turn.
-    if explicit_remote_endpoint.is_some()
+    // [ag] Recheck terminal support and the replacement executable on a verified local reconnect.
+    let restarting_local = crate::cli_restart::resuming() && explicit_local_daemon_socket.is_some();
+    #[cfg(target_os = "macos")]
+    if restarting_local {
+        cli.configure_terminal_resume(crate::cli_restart::take_resume_token());
+    }
+    if (explicit_remote_endpoint.is_some() && !restarting_local)
         || (cli.terminal_resume.is_some()
             && dirs::home_dir().is_none_or(|home| {
                 !crate::app::terminal_resume::uses_default_home(&codex_home, &home)
@@ -772,6 +778,8 @@ pub(super) async fn run_main_inner(
         endpoint: RemoteAppServerEndpoint::UnixSocket { socket_path },
         ..
     } = &app_server_target
+        // [ag] A client restart must not overwrite newer shell exports on the daemon.
+        && !crate::cli_restart::resuming()
         && let Some(vars) = codex_protocol::launch_environment::take_launch()?
         && !startup_draft
             .run_until(codex_app_server_transport::sync_launch_environment(

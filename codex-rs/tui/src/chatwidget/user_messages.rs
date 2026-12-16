@@ -31,7 +31,8 @@ use codex_utils_plugins::mention_syntax::TOOL_MENTION_SIGIL;
 use super::ChatWidget;
 use super::StatusSurfaceOverrides;
 
-#[derive(Debug, Clone, PartialEq)]
+// [ag] CLI restart preserves the original message, its recall text and its delivery status.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct UserMessage {
     pub(crate) text: String,
     pub(crate) local_images: Vec<LocalImageAttachment>,
@@ -45,13 +46,13 @@ pub(crate) struct UserMessage {
     pub(crate) mention_bindings: Vec<MentionBinding>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum UserMessageHistoryRecord {
     UserMessageText,
     Override(UserMessageHistoryOverride),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct UserMessageHistoryOverride {
     pub(super) text: String,
     pub(super) text_elements: Vec<TextElement>,
@@ -63,7 +64,7 @@ pub(super) enum ShellEscapePolicy {
     Disallow,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum UserMessageSource {
     StartupPrompt,
     Prompt,
@@ -73,7 +74,7 @@ pub(super) enum UserMessageSource {
 }
 
 /// Whether a recovered message can be submitted without risking a duplicate.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum MessageDelivery {
     RestoreIfInterrupted(Vec<std::sync::Arc<str>>),
     /// An admitted steer awaiting its echo. Esc on its turn may request a retry.
@@ -87,8 +88,11 @@ pub(super) enum MessageDelivery {
         turn_id: String,
         ready: bool,
     },
+    // [ag] The current process must finish dispatch before a restart.
+    #[serde(skip)]
     AwaitingAttachment(Box<crate::app_command::AppCommand>),
     Unsent,
+    #[serde(skip)]
     AwaitingDispatch(DispatchReceipt),
     Unconfirmed(Option<String>),
 }
@@ -97,7 +101,7 @@ pub(super) enum MessageDelivery {
 /// records the client ID for reconciliation. Restoring the input first records None.
 pub(super) type DispatchReceipt = std::sync::Arc<std::sync::OnceLock<Option<String>>>;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct QueuedUserMessage {
     pub(super) user_message: UserMessage,
     pub(super) prepared_images: Option<Vec<UserInput>>,
@@ -176,10 +180,11 @@ pub(super) enum QueueDrain {
     Stop,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct ThreadComposerState {
     pub(super) text: String,
     pub(super) command_prefix: CommandPrefixHandling,
+    #[serde(skip)]
     pub(super) disconnected_command: Option<crate::bottom_pane::DisconnectedCommandState>,
     pub(super) local_images: Vec<LocalImageAttachment>,
     pub(super) remote_image_urls: Vec<String>,
@@ -199,17 +204,21 @@ impl ThreadComposerState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+// [ag] The CLI defers restart while a form, offline command or steer needs the old process.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ThreadInputState {
     pub(crate) provider_error: Option<codex_app_server_protocol::ModelProviderError>,
+    #[serde(skip)]
     pub(crate) questions: Option<crate::bottom_pane::QuestionState>,
     pub(crate) pending_thread_settings:
         Option<codex_app_server_protocol::ThreadSettingsUpdatedNotification>,
     pub(super) initial_user_message: Option<UserMessage>,
+    #[serde(skip)]
     pub(super) startup_submission: Option<super::startup_submission::StartupSubmission>,
     pub(super) composer: Option<ThreadComposerState>,
     pub(super) safety_buffering_prompt: Option<UserMessage>,
     pub(super) safety_buffering_source: UserMessageSource,
+    #[serde(skip)]
     pub(crate) pending_steers: VecDeque<PendingSteer>,
     pub(super) rejected_steers_queue: VecDeque<UserMessage>,
     pub(super) rejected_steer_sources: VecDeque<UserMessageSource>,
@@ -224,6 +233,7 @@ pub(crate) struct ThreadInputState {
     pub(super) pending_user_message_client_id: Option<String>,
     pub(super) submit_pending_steers_after_interrupt: bool,
     pub(super) current_collaboration_mode: CollaborationMode,
+    #[serde(with = "super::cli_restart::collaboration_mask")]
     pub(super) active_collaboration_mask: Option<CollaborationModeMask>,
     pub(super) effort_before_persistent: HashMap<super::ModeKind, ReasoningEffortConfig>,
     pub(super) plan_mode_reasoning_effort: Option<ReasoningEffortConfig>,

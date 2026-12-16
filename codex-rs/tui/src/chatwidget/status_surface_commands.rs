@@ -7,7 +7,8 @@
 use super::slash_command_args;
 use super::*;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+// [ag] Parked threads keep their local status commands after a CLI restart.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StatusSurfaceOverrides {
     pub(super) terminal_title: Option<Vec<String>>,
     pub(super) status_line: Option<Vec<String>>,

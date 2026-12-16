@@ -297,7 +297,6 @@ fn replace_status(next: ForkStatus, notify: &impl Fn()) {
 
 fn automatic(
     root: &Path,
-    mode: Mode,
     now: DateTime<Utc>,
     server: Option<&str>,
     notify: &impl Fn(),
@@ -306,7 +305,7 @@ fn automatic(
         change_notice(ForkNotice::Checking, notify);
         check_locked(
             root,
-            mode,
+            Mode::Startup,
             running()?,
             now,
             metadata,
@@ -332,12 +331,12 @@ fn poll_health(
     cache_time: &mut Option<std::time::SystemTime>,
     notify: &impl Fn(),
 ) -> Result<Option<Health>> {
-    let mode = if selected(root)? == executable {
-        Mode::Startup
+    // A postponed client must leave the installation check to the selected CLI.
+    let result = if selected(root)? == executable {
+        automatic(root, Utc::now(), server, notify)
     } else {
-        Mode::Inspect
+        Ok(None)
     };
-    let result = automatic(root, mode, Utc::now(), server, notify);
     let modified = match fs::metadata(root.join(CACHE)) {
         Ok(metadata) => Some(metadata.modified()?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -351,6 +350,18 @@ fn poll_health(
     }
 }
 
+fn banner_mode(root: &Path, latest: Option<&str>) -> Mode {
+    if let Some(tag) = latest
+        && let Ok(path) = selected(root)
+        && let Ok(version) = package_version(root, &path)
+        && tag.strip_prefix('v') == Some(version)
+    {
+        Mode::Startup
+    } else {
+        Mode::Inspect
+    }
+}
+
 pub(crate) fn monitor(
     notify: impl Fn() + Send + 'static,
     server_release: impl Fn() -> Option<String> + Send + 'static,
@@ -359,6 +370,11 @@ pub(crate) fn monitor(
     let (stop, stopped) = mpsc::channel();
     let guard = Monitor { _stop: stop };
     let root = location()?;
+    #[cfg(target_os = "macos")]
+    let executable = crate::cli_restart::original_executable()
+        .context("The CLI has not initialized")?
+        .to_path_buf();
+    #[cfg(not(target_os = "macos"))]
     let executable = std::env::current_exe()?.canonicalize()?;
     let running_version = crate::cli_version();
     if !root.is_dir()
@@ -419,11 +435,7 @@ pub(crate) fn monitor(
                         replace_status(next, &notify);
                     }
                     Ok(Some(health)) => {
-                        let mode = if selected(&root).ok().as_deref() == Some(&executable) {
-                            Mode::Inspect
-                        } else {
-                            Mode::Startup
-                        };
+                        let mode = banner_mode(&root, health.latest.as_deref());
                         replace_status(health.banner(Utc::now(), &running, mode), &notify)
                     }
                     Ok(None) => {}

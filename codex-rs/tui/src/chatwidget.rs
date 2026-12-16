@@ -282,6 +282,9 @@ use self::goal_status::goal_status_indicator_from_app_goal;
 mod goal_menu;
 mod ide_context;
 use self::ide_context::IdeContextState;
+// [ag] Preserve unsent terminal input when replacing the client.
+mod cli_restart;
+pub(crate) use cli_restart::RestartInput;
 mod input_queue;
 mod provider_error;
 mod reconnect;
@@ -2139,6 +2142,13 @@ impl ChatWidget {
     pub(crate) fn restored_running_turn_id(&self) -> Option<&str> {
         self.last_turn_id()
             .filter(|_| self.turn_lifecycle.running_from_history)
+    }
+
+    // [ag] Keep the restart countdown visible even when the header has scrolled away.
+    pub(crate) fn show_restart_notice(&mut self, text: String) {
+        self.bottom_pane
+            .show_footer_flash(text.dim().into(), std::time::Duration::from_millis(1200));
+        self.request_redraw();
     }
 
     pub(crate) fn last_turn_id(&self) -> Option<&str> {

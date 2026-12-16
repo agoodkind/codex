@@ -221,6 +221,8 @@ mod backend_events;
 mod backend_preferences;
 mod backend_registry;
 mod backend_threads;
+// [ag] Schedule client restarts separately for each interactive terminal.
+mod cli_update;
 use backend_threads::BackendThreads;
 pub(crate) mod backend_selection;
 pub(crate) mod backend_sessions;
@@ -530,6 +532,9 @@ pub struct AppExitInfo {
     pub disconnect_info: Option<DisconnectInfo>,
     pub archive_warnings: Vec<String>,
     pub update_action: Option<UpdateAction>,
+    // [ag] The CLI resumes this chat after the terminal has restored its modes.
+    #[doc(hidden)]
+    pub cli_restart: Option<crate::cli_restart::Restart>,
     pub exit_reason: ExitReason,
 }
 

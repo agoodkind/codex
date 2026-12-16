@@ -148,6 +148,11 @@ impl Reporter {
         })
     }
 
+    // [ag] Only the private restart socket may transfer this pane's credential.
+    pub(super) fn restart_token(&self) -> String {
+        self.launch.token.clone()
+    }
+
     pub(crate) fn invalidate(&mut self) {
         self.invalidated = true;
         self.path = None;

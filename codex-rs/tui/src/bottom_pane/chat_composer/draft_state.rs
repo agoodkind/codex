@@ -14,7 +14,8 @@ use crate::keymap::RuntimeKeymap;
 use crate::mention_codec;
 
 /// How to interpret command prefixes when importing an entire draft.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+// [ag] Restore literal command prefixes without reinterpreting draft text.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CommandPrefixHandling {
     /// Keep a leading bang as text when restoring a draft outside shell mode.
     pub(super) literal_bang: bool,

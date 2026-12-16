@@ -213,9 +213,9 @@ pub(crate) mod onboarding;
 mod open_in_codex;
 mod oss_selection;
 mod pager_overlay;
+mod projectless;
 // [ag] Load the prompt suggestion settings and key handling.
 mod prompt_suggestions;
-mod projectless;
 mod render;
 mod resume_permissions;
 mod resume_picker;
@@ -241,6 +241,9 @@ mod startup_hooks_review;
 mod startup_orchestration;
 mod startup_preflight;
 mod startup_presentation;
+// [ag] Only the CLI entry point enables automatic terminal replacement.
+#[doc(hidden)]
+pub mod cli_restart;
 mod startup_recovery;
 mod status;
 mod status_indicator_widget;

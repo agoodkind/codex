@@ -60,6 +60,16 @@ impl InterruptManager {
         })
     }
 
+    // [ag] A pending approval choice can reopen after the CLI restarts.
+    pub(super) fn has_pending_form(&self) -> bool {
+        self.queue.iter().any(|request| {
+            matches!(
+                request,
+                QueuedInterrupt::Elicitation { .. } | QueuedInterrupt::RequestUserInput(_)
+            )
+        })
+    }
+
     pub(crate) fn push_exec_approval(&mut self, ev: ExecApprovalRequestEvent) {
         self.queue.push_back(QueuedInterrupt::ExecApproval(ev));
     }
