@@ -31,6 +31,7 @@ mod tree;
 struct UpdateRequest {
     questions: bool,
     owner: std::sync::Weak<()>,
+    allow_stream: bool,
     ready: Mutex<Option<oneshot::Sender<UpdatePause>>>,
 }
 
@@ -236,6 +237,7 @@ impl CodexThread {
         expected_turn_id: &str,
         cancel: &CancellationToken,
         questions: bool,
+        allow_stream: bool,
     ) -> Result<UpdatePause, SuspendTurnOutcome> {
         let (ready, paused) = oneshot::channel();
         let owner = Arc::new(());
@@ -255,6 +257,7 @@ impl CodexThread {
                 UpdateRequest {
                     questions,
                     owner: Arc::downgrade(&owner),
+                    allow_stream,
                     ready: Mutex::new(Some(ready)),
                 },
                 |old| old.is_none_or(|offer| offer.owner.upgrade().is_none()),
@@ -264,6 +267,16 @@ impl CodexThread {
             if questions {
                 question::wake(context);
             }
+            #[cfg(unix)]
+            if allow_stream {
+                context
+                    .extension_data
+                    .get_or_init(crate::unified_exec::host::response::Wake::default)
+                    .0
+                    .notify_one();
+            }
+            #[cfg(not(unix))]
+            let _ = allow_stream;
             (
                 Arc::clone(&task.done).notified_owned(),
                 task.cancellation_token.clone(),
@@ -302,7 +315,7 @@ impl CodexThread {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
         }
         let pause = match self
-            .request_update_pause(expected_turn_id, cancel, false)
+            .request_update_pause(expected_turn_id, cancel, false, false)
             .await
         {
             Ok(pause) => pause,
@@ -405,6 +418,14 @@ pub(super) async fn close_idle_for_update(
 
 // [ag] The session loop can still process steering, answers and interrupts
 // while the model loop waits for a suspension decision.
+#[cfg(unix)]
+pub(super) fn stream_pause_requested(context: &TurnContext) -> bool {
+    context
+        .extension_data
+        .get::<UpdateRequest>()
+        .is_some_and(|request| request.allow_stream && request.owner.upgrade().is_some())
+}
+
 pub(super) async fn pause_for_update(
     context: &TurnContext,
     cancellation: &CancellationToken,

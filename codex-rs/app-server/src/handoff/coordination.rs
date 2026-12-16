@@ -189,6 +189,8 @@ impl Router {
             bridge::command(&self.path, "transfer:permissions".into()).await? == "permissions/v1";
         self.live_questions =
             bridge::command(&self.path, "transfer:questions".into()).await? == "question/v1";
+        self.live_responses =
+            bridge::command(&self.path, "transfer:responses".into()).await? == "responses/v1";
         self.live_terminals =
             bridge::command(&self.path, "transfer:terminals".into()).await? == "terminal/v1";
         let mut routes = self.routes.lock().await;
@@ -584,6 +586,7 @@ impl Router {
             "transfer:questions" => "question/v1".into(),
             "transfer:permissions" => "permissions/v1".into(),
             "transfer:commandReviews" => "commandReviews/v1".into(),
+            "transfer:responses" => "responses/v1".into(),
             "transfer:remote" => {
                 super::transfer::remote_identity(processor).unwrap_or_else(|| "unsupported".into())
             }

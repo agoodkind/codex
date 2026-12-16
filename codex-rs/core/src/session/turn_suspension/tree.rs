@@ -55,7 +55,7 @@ impl Member {
                 return None;
             }
             let (id, _, _) = thread.interrupted_turn().await?;
-            match thread.request_update_pause(&id, cancel, questions).await {
+            match thread.request_update_pause(&id, cancel, questions, true).await {
                 Ok(pause) => Some(pause),
                 Err(SuspendTurnOutcome::NotActive) if !thread.has_active_turn().await => None,
                 Err(_) => return None,
