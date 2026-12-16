@@ -2,7 +2,9 @@
 use super::SuggestionRequest;
 use crate::AppServerTarget;
 use crate::app::App;
+use crate::app::resume_preparation::BackendSettings;
 use crate::backend_id::BackendId;
+use crate::chatwidget::ChatWidget;
 use codex_app_server_client::RemoteAppServerEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
@@ -117,14 +119,31 @@ impl App {
         backend: BackendId,
         request: &SuggestionRequest,
         temporary_side: bool,
-    ) -> bool {
+        background_backend: Option<&BackendSettings>,
+    ) -> Option<&ChatWidget> {
         let key = backend.thread(request.thread_id);
-        let path = (!temporary_side && !self.chat_widget.config_ref().ephemeral).then(|| {
-            self.local_settings
+        // [ag] A different conversation can have focus by the time the request starts.
+        let Some(view) = self.thread_views.get_mut(key) else {
+            request.cancellation.cancel();
+            return None;
+        };
+        let (target, settings) = match background_backend {
+            Some(backend) => (&backend.target, &backend.local_settings),
+            None => (&self.app_server_target, &self.local_settings),
+        };
+        let widget = &mut view.chat_widget;
+        if widget.thread_id() != Some(request.thread_id)
+            || !settings.tui.prompt_suggestions_enabled()
+        {
+            request.cancellation.cancel();
+            return None;
+        }
+        let path = (!temporary_side && !widget.config_ref().ephemeral).then(|| {
+            settings
                 .codex_home
                 .as_path()
                 .join("prompt-suggestions")
-                .join(namespace(&self.app_server_target))
+                .join(namespace(target))
                 .join(format!("{}.json", request.thread_id))
         });
         if !self.threads.suggestions.contains_key(&key)
@@ -143,19 +162,16 @@ impl App {
         {
             match &saved.result {
                 SuggestionResult::Ready(text) => {
-                    let text = text.clone();
-                    self.chat_widget
-                        .apply_prompt_suggestion(request, Some(text));
-                    return false;
+                    widget.apply_prompt_suggestion(request, Some(text.clone()));
+                    return None;
                 }
                 SuggestionResult::Dismissed => {
-                    self.chat_widget.apply_prompt_suggestion(request, None);
-                    return false;
+                    widget.apply_prompt_suggestion(request, None);
+                    return None;
                 }
                 SuggestionResult::Pending(pending) if !pending.cancellation.is_cancelled() => {
-                    let pending = pending.clone();
-                    self.chat_widget.attach_prompt_suggestion(pending);
-                    return false;
+                    widget.attach_prompt_suggestion(pending.clone());
+                    return None;
                 }
                 SuggestionResult::Pending(_) => {}
             }
@@ -168,7 +184,7 @@ impl App {
                 path,
             },
         );
-        true
+        Some(widget)
     }
 
     pub(in crate::app) async fn dismiss_prompt_suggestion(
@@ -208,6 +224,8 @@ impl App {
         } else {
             self.threads.suggestions.remove(&key);
         }
-        self.chat_widget.apply_prompt_suggestion(request, text);
+        if let Some(view) = self.thread_views.get_mut(key) {
+            view.chat_widget.apply_prompt_suggestion(request, text);
+        }
     }
 }

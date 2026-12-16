@@ -2,6 +2,9 @@
 use super::*;
 use crate::app_server_session::ResumeModelSettings;
 use crate::app_server_session::SideChatStorage;
+use codex_app_server_client::CloudCommand;
+use codex_app_server_client::CloudOperation;
+use codex_app_server_protocol::ClientRequest;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
 
@@ -38,34 +41,170 @@ async fn ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn() -> Re
     check_opening(Opening::Side(SideChatStorage::Temporary)).await
 }
 
-#[tokio::test]
-async fn ag_reuse_suggestions_across_side_chats_until_the_next_turn() -> Result<()> {
+fn suggestion_server() -> (AppServerSession, UnboundedReceiver<CloudCommand>) {
     use codex_app_server_client::AppServerClient;
     use codex_app_server_client::CloudClient;
-    use codex_app_server_client::CloudOperation;
-    use codex_app_server_protocol::ClientRequest;
 
     let (client, mut commands, _server_events) = CloudClient::channel(8);
-    let (samples, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let (suggestions, requests) = tokio::sync::mpsc::unbounded_channel();
     // Drawing a conversation also sends unrelated requests, including read receipts.
     tokio::spawn(async move {
         while let Some(command) = commands.recv().await {
-            if let CloudOperation::Request(request) = command.operation
-                && let ClientRequest::ThreadSample { params, .. } = *request
-            {
-                samples
-                    .send((params, command.response))
-                    .expect("sample receiver");
-            } else {
-                let _ = command.response.send(Ok(Ok(serde_json::json!({}))));
+            if let CloudOperation::Request(request) = &command.operation {
+                match request.as_ref() {
+                    ClientRequest::ThreadSample { .. } | ClientRequest::ThreadFork { .. } => {
+                        suggestions.send(command).expect("suggestion receiver");
+                        continue;
+                    }
+                    ClientRequest::ConfigRead { .. } => {
+                        let config = serde_json::json!({"config": {}, "origins": {}});
+                        let _ = command.response.send(Ok(Ok(config)));
+                        continue;
+                    }
+                    _ => {}
+                }
             }
+            let _ = command.response.send(Ok(Ok(serde_json::json!({}))));
         }
     });
-    let mut server = AppServerSession::new(
+    let server = AppServerSession::new(
         crate::backend_id::BackendId::new(),
         AppServerClient::Cloud(client),
         crate::app_server_session::ThreadParamsMode::Cloud,
     );
+    (server, requests)
+}
+
+#[tokio::test]
+async fn ag_background_main_and_saved_side_request_suggestions_before_selection() -> Result<()> {
+    check_background_replies(SideChatStorage::Attached).await
+}
+
+#[tokio::test]
+async fn ag_background_fork_and_temporary_side_request_suggestions_before_selection() -> Result<()>
+{
+    check_background_replies(SideChatStorage::Temporary).await
+}
+
+async fn check_background_replies(storage: SideChatStorage) -> Result<()> {
+    let (mut server, mut requests) = suggestion_server();
+    let (mut app, mut tui, mut events) = make_routed_test_app().await?;
+    app.bind_test_backend(server.backend_id());
+    app.backend_registry.connect(&server);
+    enable_side_retention(&mut app)?;
+    tui.set_owned_screen(true)?;
+    app.local_settings.tui.prompt_suggestions = Some(true);
+    let parent = ThreadId::new();
+    let child = ThreadId::new();
+    let cwd = app.config.cwd.to_path_buf();
+    let mut primary = test_thread_session(parent, cwd.clone());
+    if storage == SideChatStorage::Temporary {
+        primary.forked_from_id = Some(ThreadId::new());
+    }
+    app.enqueue_primary_thread_session(primary, Vec::new())
+        .await?;
+    let mut side = SideThreadState::new(parent);
+    side.storage = storage;
+    app.threads.side_threads.insert(child, side);
+    let mut session = test_thread_session(child, cwd);
+    session.model = "side-model".into();
+    app.threads.thread_event_channels.insert(
+        child,
+        ThreadEventChannel::new_with_session(THREAD_EVENT_CHANNEL_CAPACITY, session, Vec::new()),
+    );
+    for (id, turn) in [(parent, "parent-turn"), (child, "side-turn")] {
+        Box::pin(app.select_agent_thread(&mut tui, &mut server, id)).await?;
+        app.enqueue_thread_notification(id, turn_started_notification(id, turn))
+            .await?;
+        app.drain_active_thread_events(&mut tui).await?;
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    }
+
+    // Keep the first request pending until the other chat also requests a suggestion.
+    let mut pending = Vec::new();
+    for (id, turn, suggestion) in [
+        (parent, "parent-turn", "Check the main fix"),
+        (child, "side-turn", "Check the side fix"),
+    ] {
+        assert_ne!(app.active_thread_id(), Some(id));
+        let answer = ThreadItemPayload::AgentMessage {
+            id: "reply".into(),
+            text: "Fixed the timeout.".into(),
+            phase: None,
+            moderation: None,
+            delivery: None,
+            questions: None,
+            memory_citation: None,
+        };
+        app.enqueue_thread_notification(
+            id,
+            ServerNotification::TurnCompleted(TurnCompletedNotification {
+                thread_id: id.to_string(),
+                turn: test_turn(turn, TurnStatus::Completed, vec![answer]),
+            }),
+        )
+        .await?;
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        let command = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+            .await?
+            .expect("background request");
+        let CloudOperation::Request(request) = command.operation else {
+            panic!("expected a suggestion request");
+        };
+        if id == child && storage == SideChatStorage::Temporary {
+            let ClientRequest::ThreadFork { params, .. } = *request else {
+                panic!("expected an isolated fork for the temporary chat");
+            };
+            assert_eq!(params.thread_id, child.to_string());
+            assert_eq!(params.model.as_deref(), Some("side-model"));
+            assert!(params.ephemeral);
+            break;
+        }
+        let ClientRequest::ThreadSample { params, .. } = *request else {
+            panic!("expected a saved chat sample");
+        };
+        assert_eq!(params.thread_id, id.to_string());
+        assert_eq!(params.expected_turn_id, turn);
+        pending.push((id, turn, suggestion, command.response));
+        if id == parent {
+            Box::pin(app.select_agent_thread(&mut tui, &mut server, parent)).await?;
+            boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            assert!(render_bottom_popup(&app.chat_widget, 80).contains("Generating suggestion…"));
+        }
+    }
+    for (id, turn, suggestion, response) in pending.into_iter().rev() {
+        response
+            .send(Ok(Ok(serde_json::json!({
+                "sourceTurnId": turn, "responseId": "response", "text": suggestion
+            }))))
+            .expect("sample response");
+        loop {
+            let event = events.recv().await.expect("sample completion");
+            let done = matches!(&event, AppEvent::PromptSuggestionFinished { request, .. } if request.thread_id == id);
+            boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+            if done {
+                break;
+            }
+        }
+        if id == child {
+            assert!(render_bottom_popup(&app.chat_widget, 80).contains("Generating suggestion…"));
+        }
+    }
+    assert!(render_bottom_popup(&app.chat_widget, 80).contains("Check the main fix"));
+    if storage == SideChatStorage::Attached {
+        Box::pin(app.select_agent_thread(&mut tui, &mut server, child)).await?;
+        boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        assert!(render_bottom_popup(&app.chat_widget, 80).contains("Check the side fix"));
+    }
+    assert!(requests.try_recv().is_err(), "duplicate suggestion request");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ag_reuse_suggestions_across_side_chats_until_the_next_turn() -> Result<()> {
+    let (mut server, mut requests) = suggestion_server();
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     app.bind_test_backend(server.backend_id());
     app.config.features.enable(Feature::TuiWorkspace)?;
@@ -120,7 +259,14 @@ async fn ag_reuse_suggestions_across_side_chats_until_the_next_turn() -> Result<
         if generate {
             let pending = render_bottom_popup(&app.chat_widget, 80);
             assert!(pending.contains("Generating suggestion…"), "{pending}");
-            let (params, response) = requests.recv().await.expect("sample request");
+            let command = requests.recv().await.expect("sample request");
+            let CloudOperation::Request(request) = command.operation else {
+                panic!("expected a request");
+            };
+            let ClientRequest::ThreadSample { params, .. } = *request else {
+                panic!("expected a sample");
+            };
+            let response = command.response;
             assert_eq!(params.thread_id, id.to_string());
             if id == parent {
                 // Clear the draft while the original sample is still waiting for its reply.

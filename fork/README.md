@@ -35,7 +35,9 @@ The `blocking_only` setting defaults to `false`. Enabling it removes both asynch
 
 ## Prompt suggestions
 
-Codex suggests a follow-up after a successful reply. If someone types, pastes, or switches chats during generation, Codex finishes the request in the background. Returning to an empty composer shows the original request’s progress or its result. Codex never replaces a draft with a suggestion.
+When a reply finishes successfully, Codex immediately requests a follow-up suggestion if the chat accepts input, the composer is empty, and the chat does not have a queued follow-up. Main chats, forks, and saved or temporary side chats can generate suggestions at the same time, even when another chat or window has focus.
+
+Typing, pasting, or switching chats during generation hides the suggestion. Returning to an empty composer shows the original request’s progress or its result. Codex never replaces a draft with a suggestion.
 
 Codex stores the latest suggestion or dismissal for each saved conversation under `CODEX_HOME`. When a conversation reopens with an empty composer, Codex requests a suggestion only if it lacks a result for that turn. Temporary chats keep suggestions in memory.
 
@@ -176,7 +178,7 @@ Fork Rust tests:
 | [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |
 | [MCP invocation](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
-| [Opening and switching conversations](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup` |
+| [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection` |
 | [Suggestion generation and isolation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_saved_side_chat_samples_after_a_reply`, `ag_prompt_sample_cancels_only_the_pending_request` |
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_only_follows_enabled_successful_live_turns` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_escape_and_typing_discard_late_suggestions`, `ag_progress_never_becomes_a_draft`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
