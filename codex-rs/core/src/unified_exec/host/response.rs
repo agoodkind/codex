@@ -53,6 +53,7 @@ pub(crate) struct Ticket {
     nonce: Uuid,
     pub(crate) turn: String,
     delivered: usize,
+    guard: Option<super::guard::Guard>,
 }
 
 #[derive(Default)]
@@ -84,12 +85,16 @@ impl crate::CodexThread {
         Ok(Some(serde_json::to_vec(&ticket)?))
     }
 
-    pub fn restore_response_snapshot(&self, turn: &str, bytes: &[u8]) -> Result<()> {
+    pub async fn restore_response_snapshot(&self, turn: &str, bytes: &[u8]) -> Result<()> {
         let ticket: Ticket = serde_json::from_slice(bytes)?;
         ensure!(ticket.turn == turn, "Response belongs to another turn");
+        let sampling = Sampling::restore(ticket);
+        sampling
+            .register(&self.config().await.application_network_policy)
+            .await?;
         ensure!(
             self.thread_extension_data()
-                .insert_if(Sampling::restore(ticket), |current| current.is_none()),
+                .insert_if(sampling, |current| current.is_none()),
             "Duplicate response worker"
         );
         Ok(())
@@ -101,6 +106,13 @@ tokio::task_local! {
 }
 
 impl Sampling {
+    pub(crate) async fn register(&self, policy: &codex_http_client::NetworkPolicy) -> Result<()> {
+        let guard = self
+            .snapshot()
+            .and_then(|ticket| ticket.guard)
+            .context("Missing worker permission")?;
+        guard.register(policy.acquire_for_unsupported_sdk()?).await
+    }
     pub(crate) fn snapshot(&self) -> Option<Ticket> {
         self.ticket
             .lock()
@@ -178,6 +190,7 @@ pub(crate) struct Transport {
     inner: ReqwestTransport,
     turn: Option<String>,
     route: Option<Route>,
+    policy: codex_http_client::NetworkPolicy,
 }
 
 impl Transport {
@@ -197,8 +210,15 @@ impl Transport {
                     .headers
                     .contains_key(codex_model_provider::ACCOUNT_ROUTING_HEADER),
         };
-        let route = (route.factory() == *factory).then_some(route);
-        Self { inner, turn, route }
+        let policy = factory.network_policy().clone();
+        let route =
+            (route.factory().with_network_policy(policy.clone()) == *factory).then_some(route);
+        Self {
+            inner,
+            turn,
+            route,
+            policy,
+        }
     }
 }
 
@@ -215,6 +235,11 @@ impl HttpTransport for Transport {
         if !resume && !state.managed.load(Ordering::Acquire) {
             return self.inner.stream(req).await;
         }
+        let permit = match self.policy.acquire_for_unsupported_sdk() {
+            Ok(permit) => permit,
+            Err(error) if resume => return Err(error.into()),
+            Err(_) => return self.inner.stream(req).await,
+        };
         let mut link = if resume {
             let ticket = state
                 .snapshot()
@@ -224,6 +249,7 @@ impl HttpTransport for Transport {
                     "Response owner or route changed".into(),
                 ));
             }
+            state.register(&self.policy).await.map_err(failed)?;
             reconnect(&ticket).await.map_err(failed)?
         } else {
             let (true, Some(route), Some(turn)) =
@@ -248,6 +274,9 @@ impl HttpTransport for Transport {
             };
             let mut link = spawn_worker(&[]).map_err(failed)?;
             send(&mut link.writer, &Backend::Response(Box::new(launch)))
+                .await
+                .map_err(failed)?;
+            super::guard::authorize(&mut link, permit)
                 .await
                 .map_err(failed)?;
             link
@@ -330,6 +359,16 @@ async fn reconnect(ticket: &Ticket) -> Result<Link> {
 }
 
 pub(super) async fn serve(mut link: Link, launch: Launch) -> Result<()> {
+    let watch = super::guard::Watch::start(&mut link).await?;
+    let guard = watch.guard.clone();
+    tokio::select! {
+        biased;
+        () = watch.revoked() => anyhow::bail!("Model connection lost network permission"),
+        result = request(link, launch, guard) => result,
+    }
+}
+
+async fn request(mut link: Link, launch: Launch, guard: super::guard::Guard) -> Result<()> {
     let policy = if launch.route.reject_redirects {
         ClientRedirectPolicy::Reject
     } else {
@@ -370,10 +409,15 @@ pub(super) async fn serve(mut link: Link, launch: Launch) -> Result<()> {
         }
         Err(err) => return send(&mut link.writer, &Head::Failed(err.to_string())).await,
     };
-    pump(link, launch.turn, response).await
+    pump(link, launch.turn, response, Some(guard)).await
 }
 
-async fn pump(mut link: Link, turn: String, mut response: StreamResponse) -> Result<()> {
+async fn pump(
+    mut link: Link,
+    turn: String,
+    mut response: StreamResponse,
+    guard: Option<super::guard::Guard>,
+) -> Result<()> {
     let directory = tempfile::Builder::new()
         .prefix("cr-")
         .permissions(std::fs::Permissions::from_mode(0o700))
@@ -385,6 +429,7 @@ async fn pump(mut link: Link, turn: String, mut response: StreamResponse) -> Res
         turn,
         nonce: Uuid::new_v4(),
         delivered: 0,
+        guard,
     };
     let mut prefix = Vec::<u8>::new();
     let mut replay = true;
@@ -477,7 +522,7 @@ mod tests {
             bytes: Box::pin(rx),
         };
         let (a, b) = UnixStream::pair()?;
-        let worker = tokio::spawn(pump(Link::new(a), "original".into(), response));
+        let worker = tokio::spawn(pump(Link::new(a), "original".into(), response, None));
         let mut link = Link::new(b);
         let mut old = None;
         tx.unbounded_send(Ok(b"response.created".to_vec().into()))

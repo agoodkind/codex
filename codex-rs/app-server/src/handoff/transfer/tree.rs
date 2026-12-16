@@ -467,7 +467,7 @@ pub(in crate::handoff) async fn load(
             #[cfg(unix)]
             if let Some(response) = &member.response {
                 let turn = member.turn_id.as_deref().context("Missing model turn")?;
-                thread.restore_response_snapshot(turn, response)?;
+                thread.restore_response_snapshot(turn, response).await?;
             }
             if !member.commands.is_empty() {
                 thread
