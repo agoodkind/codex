@@ -695,6 +695,9 @@ impl CodexThread {
             Op::RealtimeConversationStart(_)
                 | Op::RealtimeConversationAttach { .. }
                 | Op::RealtimeConversationAttachStream { .. }
+                | Op::RealtimeConversationAudio(_)
+                | Op::RealtimeConversationText(_)
+                | Op::RealtimeConversationSpeech(_)
                 | Op::RealtimeConversationClose
                 | Op::RealtimeConversationEnd { .. }
                 | Op::RealtimeConversationDetach { .. }

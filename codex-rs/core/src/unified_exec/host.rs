@@ -61,6 +61,7 @@ enum Backend {
     Proxy(Box<proxy::Plan>),
     Remote(Box<remote::Launch>),
     Response(Box<response::Launch>),
+    Voice(Box<crate::realtime_conversation::worker::Launch>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,14 +96,14 @@ pub(super) enum Event {
     Denied,
 }
 
-pub(super) struct Link {
+pub(crate) struct Link {
     proposal: Option<ownership::Proposal>,
-    pub(super) reader: Lines<BufReader<OwnedReadHalf>>,
-    pub(super) writer: OwnedWriteHalf,
+    pub(crate) reader: Lines<BufReader<OwnedReadHalf>>,
+    pub(crate) writer: OwnedWriteHalf,
 }
 
 impl Link {
-    fn new(socket: UnixStream) -> Self {
+    pub(crate) fn new(socket: UnixStream) -> Self {
         let (reader, writer) = socket.into_split();
         Self {
             proposal: None,
@@ -112,14 +113,14 @@ impl Link {
     }
 }
 
-pub(super) async fn send(writer: &mut OwnedWriteHalf, value: &impl Serialize) -> Result<()> {
+pub(crate) async fn send(writer: &mut OwnedWriteHalf, value: &impl Serialize) -> Result<()> {
     let mut bytes = serde_json::to_vec(value)?;
     bytes.push(b'\n');
     writer.write_all(&bytes).await?;
     Ok(())
 }
 
-pub(super) async fn receive<T: serde::de::DeserializeOwned>(
+pub(crate) async fn receive<T: serde::de::DeserializeOwned>(
     reader: &mut Lines<BufReader<OwnedReadHalf>>,
 ) -> Result<T> {
     let line = reader
@@ -160,7 +161,7 @@ pub fn command_worker() -> Result<bool> {
     Ok(true)
 }
 
-pub(super) fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     EXECUTABLE.get().is_some()
 }
 
@@ -184,6 +185,16 @@ pub(super) async fn start(
     send(&mut link.writer, &Backend::Local(launch)).await?;
     let result: std::result::Result<Ticket, String> = receive(&mut link.reader).await?;
     Ok((result.map_err(anyhow::Error::msg)?, link))
+}
+
+pub(crate) async fn start_voice(
+    launch: crate::realtime_conversation::worker::Launch,
+    permit: codex_http_client::NetworkPermit,
+) -> Result<Link> {
+    let mut link = spawn_worker(&[])?;
+    send(&mut link.writer, &Backend::Voice(Box::new(launch))).await?;
+    guard::authorize(&mut link, permit).await?;
+    Ok(link)
 }
 
 fn spawn_worker(fds: &[i32]) -> Result<Link> {
@@ -238,6 +249,19 @@ pub(super) async fn attach(ticket: &Ticket) -> Result<Link> {
     Ok(link)
 }
 
+pub(crate) async fn serve_voice(
+    mut link: Link,
+    launch: crate::realtime_conversation::worker::Launch,
+) -> Result<()> {
+    let watch = guard::Watch::start(&mut link).await?;
+    let permission = watch.guard.clone();
+    tokio::select! {
+        biased;
+        _ = watch.revoked() => anyhow::bail!("Voice lost network permission"),
+        result = crate::realtime_conversation::worker::serve(link,launch,permission) => result,
+    }
+}
+
 async fn serve(mut link: Link) -> Result<()> {
     let (launch, mut proxy) = match receive::<Backend>(&mut link.reader).await? {
         Backend::Local(launch) => (launch, None),
@@ -262,6 +286,7 @@ async fn serve(mut link: Link) -> Result<()> {
         }
         Backend::Remote(launch) => return remote::serve(link, *launch).await,
         Backend::Response(launch) => return response::serve(link, *launch).await,
+        Backend::Voice(launch) => return serve_voice(link, *launch).await,
     };
     let dir = tempfile::Builder::new()
         .prefix("cx-")

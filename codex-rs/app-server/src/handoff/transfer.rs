@@ -69,6 +69,10 @@ pub(super) struct Transfer {
     question_id: Option<uuid::Uuid>,
     #[serde(skip)]
     question: Option<codex_core::PendingQuestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice_id: Option<uuid::Uuid>,
+    #[serde(skip)]
+    voice: Option<Vec<u8>>,
     #[serde(skip)]
     temporary: Option<Arc<tree::TemporaryChat>>,
     #[serde(skip)]
@@ -361,6 +365,8 @@ pub(super) async fn release(
         response_id: None,
         response: None,
         compaction: false,
+        voice_id: None,
+        voice: None,
     };
     retire(processor, id, &thread).await?;
     Ok(Release::Ready(Box::new(transfer)))

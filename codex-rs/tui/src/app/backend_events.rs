@@ -59,6 +59,15 @@ impl App {
             return;
         };
         let previous = self.app_event_tx.thread_server(owner.thread(id));
+        // [ag] The successor announces ownership before the original daemon closes the socket.
+        #[cfg(target_os = "macos")]
+        if !server.retiring
+            && !server.updating
+            && previous.as_ref().is_some_and(|old| old.retiring)
+            && let Some(call) = self.active_managed_voice(owner.thread(id))
+        {
+            self.reconnect.voice = Some((owner.thread(id), call));
+        }
         let changed = previous.is_some_and(|old| old.updating || old.retiring)
             != (server.updating || server.retiring);
         self.app_event_tx

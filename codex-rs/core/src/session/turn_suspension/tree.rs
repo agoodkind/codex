@@ -55,7 +55,10 @@ impl Member {
                 return None;
             }
             let (id, _, _) = thread.interrupted_turn().await?;
-            match thread.request_update_pause(&id, cancel, questions, true).await {
+            match thread
+                .request_update_pause(&id, cancel, questions, true)
+                .await
+            {
                 Ok(pause) => Some(pause),
                 Err(SuspendTurnOutcome::NotActive) if !thread.has_active_turn().await => None,
                 Err(_) => return None,
@@ -68,7 +71,11 @@ impl Member {
 
     async fn ready(&self) -> CodexResult<bool> {
         let session = &self.thread.session;
-        if has_other_work(session, self.command().is_some()).await {
+        #[cfg(unix)]
+        let busy_voice = session.conversation.reserve_tree_voice().is_none();
+        #[cfg(not(unix))]
+        let busy_voice = session.conversation.reserve_idle_voice().is_none();
+        if busy_voice || has_other_work(session, self.command().is_some()).await {
             return Ok(false);
         }
         let commands = &session.services.unified_exec_manager;
@@ -246,6 +253,11 @@ fn commit(
     for member in members.iter_mut() {
         let session = &member.thread.session;
         // [ag] A voice request can start after the first check while clients prepare.
+        #[cfg(unix)]
+        let Some(voice) = session.conversation.reserve_tree_voice() else {
+            return Ok(None);
+        };
+        #[cfg(not(unix))]
         let Some(voice) = session.conversation.reserve_idle_voice() else {
             return Ok(None);
         };
@@ -350,6 +362,14 @@ fn commit(
         .is_err()
     {
         return Ok(None);
+    }
+    #[cfg(unix)]
+    for (_, worker) in &voices {
+        if let Some(worker) = worker {
+            worker
+                .transferred
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
     }
     for member in temporary {
         member.confirm_ephemeral_capture();

@@ -137,6 +137,152 @@ async fn experimental_client(public: &Path) -> Result<Socket> {
     .await
 }
 
+// [ag] Keep one provider sideband open until both daemon processes exit.
+#[tokio::test]
+async fn ag_live_voice_survives_two_daemon_exits() -> Result<()> {
+    use app_test_support::{ChatGptAuthFixture, MockResponsesConfig, write_chatgpt_auth};
+    use codex_config::types::AuthCredentialsStoreMode;
+    let home = TempDir::new()?;
+    let root = home.path().canonicalize()?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("ws://{}", listener.local_addr()?);
+    let (mock, _) = start_streaming_sse_server(vec![]).await;
+    MockResponsesConfig::new(mock.uri())
+        .with_root_config(&format!("experimental_realtime_ws_base_url = \"{endpoint}\"\ncli_auth_credentials_store = \"file\""))
+        .with_extra_config("[realtime]\nversion = \"v3\"\ntype = \"conversational\"")
+        .write(&root)?;
+    write_chatgpt_auth(
+        &root,
+        ChatGptAuthFixture::new("voice-test")
+            .account_id("local")
+            .chatgpt_user_id("local"),
+        AuthCredentialsStoreMode::File,
+    )?;
+    let public = app_server_control_socket_path(&root)?;
+    let public = public.as_path();
+    let capabilities = || codex_app_server_protocol::InitializeCapabilities {
+        experimental_api: true,
+        ..Default::default()
+    };
+    let mut source = spawn_server(&root, public)?;
+    let mut client = super::connect_daemon_client(public, capabilities()).await?;
+    let thread = start_thread(&mut client, 2, json!({"historyMode":"paginated"}))
+        .await?
+        .thread
+        .id;
+    let call = "rtc_handoff";
+    request(
+        &mut client,
+        3,
+        "thread/realtime/start",
+        json!({
+            "threadId":thread,"clientManagedHandoffs":true,
+            "outputModality":"audio","includeStartupContext":false,
+            "realtimeSessionId":call,"voiceSessionId":uuid::Uuid::new_v4(),
+            "version":"v3","transport":{"type":"existingCall","callId":call}
+        }),
+    )
+    .await?;
+    let (stream, _) = timeout(DEFAULT_READ_TIMEOUT, listener.accept())
+        .await
+        .context("missing sideband handshake")??;
+    let mut peer = tokio_tungstenite::accept_async(stream).await?;
+    let mut starts = 0;
+    for round in 0..=2 {
+        let part = format!("part-{round}");
+        let event = json!({"type":"input_transcript.added","item":{"text":part}});
+        peer.send(Message::Text(event.to_string().into())).await?;
+        timeout(DEFAULT_READ_TIMEOUT, async {
+            loop {
+                let event: Value = serde_json::from_str(&reply(&mut client).await?)?;
+                match event["method"].as_str() {
+                    Some("thread/realtime/started") => {
+                        starts += 1;
+                        assert_eq!(event["params"]["realtimeSessionId"], call);
+                    }
+                    Some("thread/realtime/transcript/delta") => {
+                        assert_eq!(event["params"]["delta"], part);
+                        break anyhow::Ok(());
+                    }
+                    Some("thread/realtime/closed" | "thread/realtime/error") => {
+                        anyhow::bail!("The original call stopped during round {round}")
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .with_context(|| format!("missing caption in round {round}"))??;
+        request(
+            &mut client,
+            4,
+            "thread/realtime/appendSpeech",
+            json!({"threadId":thread,"text":part}),
+        )
+        .await?;
+        let outgoing = timeout(DEFAULT_READ_TIMEOUT, peer.next())
+            .await?
+            .context("sideband ended")??;
+        assert!(outgoing.to_text()?.contains(&part));
+        if round == 2 {
+            break;
+        }
+        let private = public.with_file_name("successor.sock");
+        let (successor, _observer, command) = start_successor(&root, &private, &source).await?;
+        let updater = handoff(public, &command)
+            .await
+            .with_context(|| format!("voice transfer {round}"))?;
+        promote(updater, &mut source, &successor, &private).await?;
+        source = successor;
+        client = super::connect_daemon_client(public, capabilities()).await?;
+        request(&mut client, 2, "thread/resume", json!({"threadId":thread})).await?;
+    }
+    assert_eq!(starts, 1);
+    let caption = "part-0part-1part-2";
+    let done = json!({"type":"turn.done","turn":{"role":"user","transcript":caption}});
+    peer.send(Message::Text(done.to_string().into())).await?;
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let event: Value = serde_json::from_str(&reply(&mut client).await?)?;
+            if event["method"] == "thread/realtime/transcript/done" {
+                assert_eq!(event["params"]["text"], caption);
+                return anyhow::Ok(());
+            }
+        }
+    })
+    .await??;
+    let page = request(
+        &mut client,
+        6,
+        "thread/timeline/list",
+        json!({"threadId":thread}),
+    )
+    .await?;
+    let captions = page["data"]
+        .as_array()
+        .context("voice timeline")?
+        .iter()
+        .filter(|entry| entry["item"]["type"] == "transcriptSegment")
+        .map(|entry| entry["item"]["text"].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(captions, [Some(caption)]);
+    request(
+        &mut client,
+        5,
+        "thread/realtime/stop",
+        json!({"threadId":thread}),
+    )
+    .await?;
+    let close = timeout(DEFAULT_READ_TIMEOUT, peer.next())
+        .await?
+        .context("missing sideband close")??;
+    assert!(matches!(close, Message::Close(_)));
+    assert!(futures::poll!(Box::pin(listener.accept())).is_pending());
+    source.kill().await?;
+    mock.shutdown().await;
+    Ok(())
+}
+
 // [ag] Each promotion must finish before the next owner receives an answer.
 #[tokio::test]
 async fn ag_blocking_question_survives_two_daemon_exits() -> Result<()> {

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct ActiveSegment {
     session_id: String,
     id: String,
@@ -36,7 +36,7 @@ struct ActiveSegment {
     observed_at_ms: Option<i64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct ActiveTranscriptSegments {
     user: Option<ActiveSegment>,
     assistant: Option<ActiveSegment>,
@@ -65,7 +65,7 @@ impl ActiveTranscriptSegments {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct StreamingAgentMessage {
     item_id: String,
     text: String,
@@ -100,13 +100,15 @@ enum Continuation {
 }
 
 /// Retains only live session state; durable history is served by the rollout index.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RealtimeHistoryState {
     pending_transcript: VecDeque<RealtimeItem>,
     recovered_frame_ids: HashSet<String>,
     pending_handoff_seals: Vec<RealtimeItem>,
     v3_utterances: VecDeque<handoff::V3Utterance>,
+    #[serde(skip)]
     handoff_inputs: HashMap<String, handoff::PreparedRealtimeInput>,
+    #[serde(skip)]
     handoff_settled: Arc<Notify>,
     committed_handoff_ids: HashSet<String>,
     pub(crate) observation_clock: ObservationClock,
@@ -124,6 +126,17 @@ pub(crate) struct RealtimeHistoryState {
 }
 
 impl RealtimeHistoryState {
+    #[cfg(unix)]
+    pub(crate) fn transferable(&self, session: &str) -> bool {
+        self.active_session_id.as_deref() == Some(session)
+            && self.active_turn_id.is_none()
+            && self.handoff_inputs.is_empty()
+            && self.pending_handoff_seals.is_empty()
+            && self.pending_handoffs.is_empty()
+            && self.streaming_agent_message.is_none()
+            && !self.failed
+    }
+
     pub(crate) fn frames_enabled(&self) -> bool {
         self.frame_enrollment == Some(true)
     }

@@ -354,12 +354,13 @@ impl CodexThread {
 }
 
 async fn has_background_work(session: &Session) -> bool {
-    has_other_work(session, false).await || *session.subscribe_elicitation_pause_state().borrow()
+    session.conversation.reserve_idle_voice().is_none()
+        || has_other_work(session, false).await
+        || *session.subscribe_elicitation_pause_state().borrow()
 }
 
 async fn has_other_work(session: &Session, reviewing_command: bool) -> bool {
-    session.conversation.reserve_idle_voice().is_none()
-        || super::async_compaction::running(session).await
+    super::async_compaction::running(session).await
         || session.services.code_mode_service.has_active_cells()
         || session
             .services

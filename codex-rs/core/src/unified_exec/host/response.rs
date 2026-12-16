@@ -150,9 +150,9 @@ pub(crate) fn recovering() -> bool {
         .unwrap_or(false)
 }
 
-type Headers = Vec<(String, Vec<u8>, bool)>;
+pub(crate) type Headers = Vec<(String, Vec<u8>, bool)>;
 
-fn encode(headers: &HeaderMap) -> Headers {
+pub(crate) fn encode(headers: &HeaderMap) -> Headers {
     headers
         .iter()
         .map(|(key, v)| {
@@ -165,7 +165,7 @@ fn encode(headers: &HeaderMap) -> Headers {
         .collect()
 }
 
-fn decode(headers: Headers) -> Result<HeaderMap> {
+pub(crate) fn decode(headers: Headers) -> Result<HeaderMap> {
     let mut result = HeaderMap::new();
     for (key, bytes, sensitive) in headers {
         let mut value = HeaderValue::from_bytes(&bytes)?;
