@@ -25,7 +25,7 @@ const DEADLINE: Duration = Duration::from_secs(/*secs*/ 5);
 const RUNTIME_INITIALIZATION_DEADLINE: Duration = Duration::from_secs(/*secs*/ 30);
 
 /// Startup failures eligible for recovery remain distinct from all other failures.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum ConnectionError {
     VoiceInUse,
     NegotiationTimedOut,

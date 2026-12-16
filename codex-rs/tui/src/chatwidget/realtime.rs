@@ -68,6 +68,7 @@ static NEXT_REALTIME_ATTEMPT_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_REALTIME_SPEECH_DELIVERY_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
+#[cfg_attr(target_os = "macos", derive(serde::Serialize, serde::Deserialize))]
 struct PendingRealtimeSpeech {
     state: PendingSpeechState,
     captioned: bool,
@@ -87,6 +88,7 @@ pub(crate) struct RealtimeTranscriptRecord {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_os = "macos", derive(serde::Serialize, serde::Deserialize))]
 enum PendingSpeechState {
     AwaitingTurn,
     Queued(u64),
@@ -109,6 +111,7 @@ pub(super) enum RealtimeConversationPhase {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(target_os = "macos", derive(serde::Serialize, serde::Deserialize))]
 pub(super) enum RealtimeAgentItemOrigin {
     Typed,
     Delegated {
@@ -120,6 +123,7 @@ pub(super) enum RealtimeAgentItemOrigin {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(target_os = "macos", derive(serde::Serialize, serde::Deserialize))]
 enum RealtimeTurnOrigin {
     Typed {
         input_generation: u64,
@@ -140,6 +144,8 @@ enum StartupRetry {
 
 #[derive(Default)]
 pub(super) struct RealtimeConversationUiState {
+    #[cfg(target_os = "macos")]
+    pub(super) call_id: Option<String>,
     startup_retry: StartupRetry,
     // Held across media attempts, including retry cleanup.
     call: Option<VoiceCall>,
@@ -189,6 +195,130 @@ pub(super) struct RealtimeConversationUiState {
     delegated_reasoning_turns: VecDeque<String>,
     pub(super) agent_items: HashMap<(String, String), RealtimeAgentItemOrigin>,
     pending_speech: VecDeque<PendingRealtimeSpeech>,
+}
+
+// [ag] The launcher keeps the ticket and both speakers' unfinished captions in memory.
+#[cfg(target_os = "macos")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct VoiceAttachment {
+    pub(crate) thread: ThreadId,
+    pub(crate) call_id: String,
+    pub(crate) last_caption: u64,
+    media: codex_realtime_webrtc::MediaTicket,
+    microphone_muted: bool,
+    speaker_suppression_generation: Option<u64>,
+    transcript_input_generation: Option<u64>,
+    assistant_transcript_generation: Option<u64>,
+    assistant_caption_started_after_speech_queue: bool,
+    input_generation: u64,
+    latest_input_was_voice: bool,
+    latest_voice_input_fingerprint: Option<(usize, u64)>,
+    pending_typed_input: Option<String>,
+    turn_origins: HashMap<String, RealtimeTurnOrigin>,
+    delegated_reasoning_turns: VecDeque<String>,
+    agent_items: Vec<((String, String), RealtimeAgentItemOrigin)>,
+    pending_speech: VecDeque<PendingRealtimeSpeech>,
+    elapsed: Duration,
+}
+
+#[cfg(target_os = "macos")]
+impl ChatWidget {
+    pub(crate) fn voice_attachment(&self) -> anyhow::Result<VoiceAttachment> {
+        let voice = &self.realtime_conversation;
+        anyhow::ensure!(self.can_restart_after_voice(), "Voice controls are busy");
+        let handle = voice
+            .handle
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Missing voice worker"))?;
+        Ok(VoiceAttachment {
+            thread: voice
+                .thread_id
+                .ok_or_else(|| anyhow::anyhow!("Missing voice thread"))?,
+            call_id: voice
+                .call_id
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("Missing voice call ID"))?,
+            last_caption: 0,
+            media: handle.media_ticket(
+                *uuid::Uuid::new_v4().as_bytes(),
+                *uuid::Uuid::new_v4().as_bytes(),
+            )?,
+            microphone_muted: voice.microphone_muted,
+            speaker_suppression_generation: voice.speaker_suppression_generation,
+            transcript_input_generation: voice.transcript_input_generation,
+            assistant_transcript_generation: voice.assistant_transcript_generation,
+            assistant_caption_started_after_speech_queue: voice
+                .assistant_caption_started_after_speech_queue,
+            input_generation: voice.input_generation,
+            latest_input_was_voice: voice.latest_input_was_voice,
+            latest_voice_input_fingerprint: voice.latest_voice_input_fingerprint,
+            pending_typed_input: voice.pending_typed_input.clone(),
+            turn_origins: voice.turn_origins.clone(),
+            delegated_reasoning_turns: voice.delegated_reasoning_turns.clone(),
+            agent_items: voice
+                .agent_items
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect(),
+            pending_speech: voice.pending_speech.clone(),
+            elapsed: voice.active_since.map_or(Duration::ZERO, |at| at.elapsed()),
+        })
+    }
+
+    pub(crate) async fn detach_voice(&mut self, saved: &VoiceAttachment) -> anyhow::Result<()> {
+        let voice = &self.realtime_conversation;
+        anyhow::ensure!(
+            voice.call_id.as_ref() == Some(&saved.call_id) && voice.thread_id == Some(saved.thread),
+            "The active voice call changed"
+        );
+        voice
+            .handle
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Missing voice worker"))?
+            .detach_media(saved.media.clone())
+            .await
+    }
+
+    pub(crate) async fn attach_voice(
+        &mut self,
+        saved: VoiceAttachment,
+    ) -> anyhow::Result<RealtimeWebrtcSessionHandle> {
+        anyhow::ensure!(
+            self.thread_id() == Some(saved.thread) && !self.realtime_conversation_is_running(),
+            "Cannot restore voice in another conversation"
+        );
+        let (handle, commit) =
+            tokio::time::timeout(Duration::from_secs(5), saved.media.attach()).await??;
+        let voice = &mut self.realtime_conversation;
+        voice.call_id = Some(saved.call_id);
+        voice.thread_id = Some(saved.thread);
+        voice.attempt_id = NEXT_REALTIME_ATTEMPT_ID.fetch_add(1, Ordering::Relaxed);
+        voice.phase = RealtimeConversationPhase::Active;
+        voice.backend_started = true;
+        voice.webrtc_connected = true;
+        voice.handle = Some(handle.clone());
+        voice.active_since = Instant::now().checked_sub(saved.elapsed);
+        voice.microphone_muted = saved.microphone_muted;
+        voice.speaker_suppression_generation = saved.speaker_suppression_generation;
+        voice.transcript_input_generation = saved.transcript_input_generation;
+        voice.assistant_transcript_generation = saved.assistant_transcript_generation;
+        voice.assistant_caption_started_after_speech_queue =
+            saved.assistant_caption_started_after_speech_queue;
+        voice.input_generation = saved.input_generation;
+        voice.latest_input_was_voice = saved.latest_input_was_voice;
+        voice.latest_voice_input_fingerprint = saved.latest_voice_input_fingerprint;
+        voice.pending_typed_input = saved.pending_typed_input;
+        voice.turn_origins = saved.turn_origins;
+        voice.delegated_reasoning_turns = saved.delegated_reasoning_turns;
+        voice.agent_items = saved.agent_items.into_iter().collect();
+        voice.pending_speech = saved.pending_speech;
+        crate::cli_restart::resume_media(commit);
+        self.update_realtime_footer();
+        self.refresh_terminal_title();
+        self.frame_requester
+            .schedule_frame_in(MICROPHONE_METER_INTERVAL);
+        Ok(handle)
+    }
 }
 
 impl RealtimeConversationUiState {
@@ -267,9 +397,24 @@ impl ChatWidget {
             || self.realtime_conversation.recover_late_transcripts
     }
 
-    // [ag] A completed transcript can transfer. Local media and speech still need their owner.
+    // [ag] A local call without an independent media worker must finish before restart.
     pub(crate) fn can_restart_after_voice(&self) -> bool {
         let voice = &self.realtime_conversation;
+        #[cfg(target_os = "macos")]
+        if voice.phase == RealtimeConversationPhase::Active {
+            return voice.backend_started
+                && voice.webrtc_connected
+                && voice.call_id.is_some()
+                && voice.thread_id == self.thread_id()
+                && voice
+                    .handle
+                    .as_ref()
+                    .is_some_and(RealtimeWebrtcSessionHandle::can_transfer_media)
+                && !voice
+                    .pending_speech
+                    .iter()
+                    .any(|pending| matches!(pending.state, PendingSpeechState::Queued(_)));
+        }
         !self.realtime_conversation_is_running()
             && voice.handle.is_none()
             && voice.startup_abort.is_none()
@@ -386,15 +531,19 @@ impl ChatWidget {
         };
         let app_event_tx = self.app_event_tx.clone();
         let startup_abort = session_lock.start_media(move |abort_registration| {
-            let result = RealtimeWebrtcSession::start(abort_registration, selection, call).map_err(
-                |error| RealtimeWebrtcStartupFailure {
+            #[cfg(target_os = "macos")]
+            let start = crate::cli_restart::start_media;
+            #[cfg(not(target_os = "macos"))]
+            let start = RealtimeWebrtcSession::start;
+            let result = start(abort_registration, selection, call).map_err(|error| {
+                RealtimeWebrtcStartupFailure {
                     cause: error
                         .downcast_ref::<codex_realtime_webrtc::ConnectionError>()
                         .copied()
                         .unwrap_or(codex_realtime_webrtc::ConnectionError::Failed),
                     message: error.to_string(),
-                },
-            );
+                }
+            });
             app_event_tx.send(AppEvent::RealtimeWebrtcOfferCreated {
                 thread_id,
                 attempt_id,
@@ -1518,7 +1667,7 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    pub(super) fn on_realtime_transcript_done(&mut self, role: String, mut text: String) {
+    pub(crate) fn on_realtime_transcript_done(&mut self, role: String, mut text: String) {
         if matches!(
             self.realtime_conversation.phase,
             RealtimeConversationPhase::Inactive | RealtimeConversationPhase::Stopping
@@ -1612,6 +1761,10 @@ impl ChatWidget {
         ) {
             return;
         }
+        // [ag] A resumed speaker can finish a partial that the launcher replayed.
+        self.realtime_conversation
+            .accepted_transcripts
+            .retain(|record| record.complete || record.role != role);
         let has_text = !text.trim().is_empty();
         if role == "assistant" && has_text {
             // appendSpeech's RPC acknowledgement only means the request was

@@ -442,8 +442,14 @@ impl ChatWidget {
             | ServerNotification::ThreadRealtimeError(_)
             | ServerNotification::ThreadRealtimeClosed(_)
                 if self.realtime_conversation.startup_abort.is_some() => {}
-            ServerNotification::ThreadRealtimeStarted(_) => {
+            ServerNotification::ThreadRealtimeStarted(_notification) => {
                 if !from_replay {
+                    #[cfg(target_os = "macos")]
+                    if self.realtime_conversation.phase
+                        == super::realtime::RealtimeConversationPhase::Starting
+                    {
+                        self.realtime_conversation.call_id = _notification.realtime_session_id;
+                    }
                     self.on_realtime_conversation_started();
                 }
             }

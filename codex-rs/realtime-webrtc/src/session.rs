@@ -34,6 +34,8 @@ enum Command {
         blocking::SyncSender<std::result::Result<(), crate::ConnectionError>>,
     ),
     Controls(AudioControls),
+    #[cfg(unix)]
+    Detach(MediaTicket, tokio::sync::oneshot::Sender<()>),
 }
 
 #[derive(Default)]
@@ -44,6 +46,8 @@ struct State {
 }
 
 struct Owner {
+    #[cfg(unix)]
+    media: Option<(std::path::PathBuf, u64)>,
     sender: mpsc::Sender<Command>,
     stop: AbortHandle,
     state: Arc<State>,
@@ -114,6 +118,8 @@ impl RealtimeWebrtcSession {
             speaker_suppressed: false,
         }));
         let handle = RealtimeWebrtcSessionHandle(Arc::new(Owner {
+            #[cfg(unix)]
+            media: None,
             sender,
             stop,
             state: state.clone(),
@@ -319,7 +325,7 @@ async fn run(
                         report_failure(ConnectionError::AudioControls, host.set_audio_controls(next).await)?;
                     }
                 }
-                Some(Command::Answer(..)) => anyhow::bail!("voice answer already applied"),
+                Some(_) => anyhow::bail!("invalid voice command"),
                 None => return report_failure(ConnectionError::Shutdown, host.close().await),
             },
             _ = poll.tick() => {
@@ -371,13 +377,442 @@ fn startup_controls<T>(
         match commands.try_recv() {
             Ok(Command::Controls(_)) => {}
             Err(mpsc::error::TryRecvError::Empty) => return dispatch(*controls),
-            Ok(Command::Answer(..)) | Err(mpsc::error::TryRecvError::Disconnected) => {
+            Ok(_) | Err(mpsc::error::TryRecvError::Disconnected) => {
                 anyhow::bail!("voice startup control sequence invalid");
             }
         }
     }
     anyhow::ensure!(commands.is_empty(), "voice startup controls overloaded");
     dispatch(*controls)
+}
+
+// [ag] The private media process keeps the original actor, device handles and lock observers.
+#[cfg(unix)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct MediaTicket {
+    path: std::path::PathBuf,
+    generation: u64,
+    client: [u8; 16],
+    worker: [u8; 16],
+    controls: AudioControls,
+}
+
+#[cfg(unix)]
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Request {
+    Start(AudioDeviceSelection, std::path::PathBuf),
+    Answer(SessionDescription),
+    Controls(AudioControls),
+    Inspect,
+    Detach(MediaTicket),
+}
+
+#[cfg(unix)]
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Reply {
+    Offer(String, std::path::PathBuf),
+    State(
+        crate::AudioState,
+        Option<std::result::Result<(), ConnectionError>>,
+    ),
+    Error(ConnectionError),
+    Detached,
+}
+
+#[cfg(unix)]
+async fn receive<T: serde::de::DeserializeOwned>(stream: &mut tokio::net::UnixStream) -> Result<T> {
+    use tokio::io::AsyncReadExt;
+    let size = stream.read_u32().await? as usize;
+    anyhow::ensure!(size <= crate::MAX_FRAME_BYTES, "Invalid media request size");
+    let mut bytes = vec![0; size];
+    stream.read_exact(&mut bytes).await?;
+    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("Invalid media request"))
+}
+
+#[cfg(unix)]
+async fn transmit(
+    stream: &mut tokio::net::UnixStream,
+    message: &impl serde::Serialize,
+) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let bytes = serde_json::to_vec(message)?;
+    anyhow::ensure!(
+        bytes.len() <= crate::MAX_FRAME_BYTES,
+        "Invalid media request size"
+    );
+    stream.write_u32(bytes.len() as u32).await?;
+    stream.write_all(&bytes).await?;
+    Ok(())
+}
+
+#[cfg(unix)]
+impl RealtimeWebrtcSession {
+    pub async fn serve_media(
+        mut stream: tokio::net::UnixStream,
+        listener: tokio::net::UnixListener,
+        lock: impl Future<Output = Result<()>>,
+    ) -> Result<()> {
+        let Request::Start(selection, path) = receive(&mut stream).await? else {
+            anyhow::bail!("Expected a voice startup request");
+        };
+        let call = VoiceCall::new(path);
+        let takeover = call.clone().takeover_requested();
+        let (abort, registration) = AbortHandle::new_pair();
+        let serve = async {
+            let startup =
+                tokio::task::spawn_blocking(move || Self::start(registration, selection, call));
+            // A cancelled offer closes the controller before the actor finishes startup.
+            use tokio::io::AsyncReadExt;
+            let result = tokio::select! {
+                result = startup => result?,
+                _ = stream.read_u8() => anyhow::bail!("Voice startup cancelled"),
+            };
+            let started = match result {
+                Ok(started) => started,
+                Err(error) => {
+                    let stage = error
+                        .downcast_ref::<ConnectionError>()
+                        .copied()
+                        .unwrap_or(ConnectionError::Failed);
+                    return transmit(&mut stream, &Reply::Error(stage)).await;
+                }
+            };
+            let path = listener
+                .local_addr()?
+                .as_pathname()
+                .ok_or_else(|| anyhow::anyhow!("Missing media socket"))?
+                .to_owned();
+            transmit(&mut stream, &Reply::Offer(started.offer_sdp, path)).await?;
+            started.handle.serve_controls(stream, listener).await
+        };
+        let result = tokio::select! {
+            biased;
+            result = lock => result,
+            result = takeover => result.map_err(Into::into),
+            result = serve => result,
+        };
+        abort.abort();
+        result
+    }
+
+    pub fn start_media(
+        socket: std::os::unix::net::UnixStream,
+        abort: AbortRegistration,
+        selection: AudioDeviceSelection,
+        call: VoiceCall,
+    ) -> Result<StartedRealtimeWebrtcSession> {
+        let (offer, response) = blocking::sync_channel(1);
+        socket.set_nonblocking(true)?;
+        std::thread::Builder::new()
+            .name("voice-controller".into())
+            .spawn(move || {
+                let session = async {
+                    let mut stream = tokio::net::UnixStream::from_std(socket)?;
+                    transmit(&mut stream, &Request::Start(selection, call.media_path)).await?;
+                    let (sdp, path) = match receive(&mut stream).await? {
+                        Reply::Offer(sdp, path) => (sdp, path),
+                        Reply::Error(error) => return Err(error.into()),
+                        _ => anyhow::bail!("Invalid voice startup reply"),
+                    };
+                    let controls = AudioControls {
+                        microphone_muted: false,
+                        speaker_suppressed: false,
+                    };
+                    let (handle, controller) = Controller::new(path, 0, controls);
+                    offer
+                        .send(Ok(StartedRealtimeWebrtcSession {
+                            offer_sdp: sdp,
+                            handle,
+                        }))
+                        .map_err(|_| anyhow::anyhow!("Voice startup cancelled"))?;
+                    controller.run(stream).await;
+                    Ok::<_, anyhow::Error>(())
+                };
+                let result = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|rt| {
+                        rt.block_on(Abortable::new(session, abort))
+                            .map_err(anyhow::Error::from)?
+                    });
+                if let Err(error) = result {
+                    let _ = offer.try_send(Err(error));
+                }
+            })?;
+        response.recv_timeout(STARTUP_WAIT)?
+    }
+}
+
+#[cfg(unix)]
+struct Controller {
+    commands: mpsc::Receiver<Command>,
+    state: Arc<State>,
+    stopped: AbortRegistration,
+}
+
+#[cfg(unix)]
+impl Controller {
+    fn new(
+        path: std::path::PathBuf,
+        generation: u64,
+        controls: AudioControls,
+    ) -> (RealtimeWebrtcSessionHandle, Self) {
+        let (sender, commands) = mpsc::channel(8);
+        let (stop, stopped) = AbortHandle::new_pair();
+        let state = Arc::new(State::default());
+        let handle = RealtimeWebrtcSessionHandle(Arc::new(Owner {
+            sender,
+            stop,
+            state: state.clone(),
+            controls: Arc::new(Mutex::new(controls)),
+            media: Some((path, generation)),
+        }));
+        (
+            handle,
+            Self {
+                commands,
+                state,
+                stopped,
+            },
+        )
+    }
+
+    async fn run(self, mut stream: tokio::net::UnixStream) {
+        let Self {
+            mut commands,
+            state,
+            stopped,
+        } = self;
+        let task = async {
+            let mut answer: Option<blocking::SyncSender<std::result::Result<(), ConnectionError>>> =
+                None;
+            let mut poll = tokio::time::interval(Duration::from_millis(50));
+            poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                let mut detached = None;
+                let request = tokio::select! {
+                    biased;
+                    command = commands.recv() => match command {
+                        Some(Command::Answer(sdp, done)) if answer.is_none() => {
+                            answer = Some(done);
+                            Request::Answer(sdp)
+                        }
+                        Some(Command::Controls(controls)) => Request::Controls(controls),
+                        Some(Command::Detach(ticket,done)) => {
+                            detached = Some(done);
+                            Request::Detach(ticket)
+                        }
+                        Some(Command::Answer(..)) => anyhow::bail!("Duplicate voice answer"),
+                        None => return Ok(()),
+                    },
+                    _ = poll.tick() => Request::Inspect,
+                };
+                let reply = tokio::time::timeout(Duration::from_secs(5), async {
+                    transmit(&mut stream, &request).await?;
+                    receive(&mut stream).await
+                })
+                .await??;
+                match reply {
+                    Reply::State(audio, result) => {
+                        state
+                            .microphone
+                            .fetch_max(audio.microphone_peak, Ordering::Release);
+                        state
+                            .speaker
+                            .fetch_max(audio.speaker_peak, Ordering::Release);
+                        if let Some(result) = result
+                            && let Some(done) = answer.take()
+                        {
+                            let _ = done.send(result);
+                        }
+                    }
+                    Reply::Detached => {
+                        let Some(done) = detached else {
+                            anyhow::bail!("Unexpected voice detach")
+                        };
+                        let _ = done.send(());
+                        return Ok(());
+                    }
+                    Reply::Error(error) => return Err(error.into()),
+                    _ => anyhow::bail!("Invalid voice control reply"),
+                }
+            }
+        };
+        if let Ok(Err(error)) = Abortable::new(task, stopped).await {
+            let failure = error
+                .downcast_ref::<ConnectionError>()
+                .copied()
+                .unwrap_or(ConnectionError::AudioSession);
+            *state
+                .error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((failure, failure.to_string()));
+        }
+    }
+}
+
+#[cfg(unix)]
+impl RealtimeWebrtcSessionHandle {
+    pub fn can_transfer_media(&self) -> bool {
+        self.0.media.is_some() && !self.0.stop.is_aborted() && !self.0.sender.is_closed()
+    }
+
+    pub fn media_ticket(&self, client: [u8; 16], worker: [u8; 16]) -> Result<MediaTicket> {
+        let (path, generation) = self
+            .0
+            .media
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Voice requires a media worker"))?;
+        Ok(MediaTicket {
+            path: path.clone(),
+            generation: generation
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("Voice generation exhausted"))?,
+            client,
+            worker,
+            controls: *self
+                .0
+                .controls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        })
+    }
+
+    pub async fn detach_media(&self, ticket: MediaTicket) -> Result<()> {
+        let (done, reply) = tokio::sync::oneshot::channel();
+        self.0
+            .sender
+            .try_send(Command::Detach(ticket, done))
+            .map_err(|_| anyhow::anyhow!("Voice controls are busy"))?;
+        reply.await?;
+        Ok(())
+    }
+
+    async fn serve_controls(
+        &self,
+        mut stream: tokio::net::UnixStream,
+        listener: tokio::net::UnixListener,
+    ) -> Result<()> {
+        let mut generation = 0_u64;
+        let mut answer = None;
+        let mut connected = false;
+        loop {
+            let request = receive(&mut stream).await?;
+            if let Some((error, _)) = self.take_error() {
+                return transmit(&mut stream, &Reply::Error(error)).await;
+            }
+            match request {
+                Request::Answer(sdp) if answer.is_none() && !connected => {
+                    let (done, reply) = blocking::sync_channel(1);
+                    self.send(Command::Answer(sdp, done))?;
+                    answer = Some(reply);
+                }
+                Request::Controls(controls) => {
+                    let mut current = self
+                        .0
+                        .controls
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    *current = controls;
+                    self.send(Command::Controls(controls))?;
+                }
+                Request::Inspect => {}
+                Request::Detach(ticket)
+                    if connected
+                        && ticket.generation
+                            == generation
+                                .checked_add(1)
+                                .ok_or_else(|| anyhow::anyhow!("Voice generation exhausted"))? =>
+                {
+                    anyhow::ensure!(
+                        Some(ticket.path.as_path()) == listener.local_addr()?.as_pathname()
+                            && ticket.controls
+                                == *self
+                                    .0
+                                    .controls
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        "Voice attachment does not match the call"
+                    );
+                    transmit(&mut stream, &Reply::Detached).await?;
+                    drop(stream);
+                    stream =
+                        tokio::time::timeout(Duration::from_secs(120), ticket.accept(&listener))
+                            .await??;
+                    generation = ticket.generation;
+                    continue;
+                }
+                _ => anyhow::bail!("Invalid voice control"),
+            }
+            let result = match answer.as_ref().map(blocking::Receiver::try_recv) {
+                Some(Ok(result)) => {
+                    connected = result.is_ok();
+                    answer = None;
+                    Some(result)
+                }
+                Some(Err(blocking::TryRecvError::Disconnected)) => {
+                    Some(Err(ConnectionError::Failed))
+                }
+                _ => None,
+            };
+            let peaks = crate::AudioState {
+                microphone_peak: self.take_microphone_peak(),
+                speaker_peak: self.take_speaker_peak(),
+            };
+            transmit(&mut stream, &Reply::State(peaks, result)).await?;
+        }
+    }
+}
+
+#[cfg(unix)]
+impl MediaTicket {
+    async fn accept(&self, listener: &tokio::net::UnixListener) -> Result<tokio::net::UnixStream> {
+        use tokio::io::AsyncReadExt;
+        use tokio::io::AsyncWriteExt;
+        loop {
+            let (mut stream, _) = listener.accept().await?;
+            let authorize = async {
+                let mut proof = [0; 16];
+                stream.read_exact(&mut proof).await?;
+                anyhow::ensure!(proof == self.client, "Invalid voice ticket");
+                stream.write_all(&self.worker).await?;
+
+                Ok::<_, anyhow::Error>(())
+            };
+            if matches!(
+                tokio::time::timeout(Duration::from_secs(5), authorize).await,
+                Ok(Ok(()))
+            ) && matches!(stream.read_u8().await, Ok(1))
+            {
+                return Ok(stream);
+            }
+        }
+    }
+
+    pub async fn attach(
+        self,
+    ) -> Result<(
+        RealtimeWebrtcSessionHandle,
+        tokio::sync::oneshot::Sender<()>,
+    )> {
+        use tokio::io::AsyncReadExt;
+        use tokio::io::AsyncWriteExt;
+        let mut stream = tokio::net::UnixStream::connect(&self.path).await?;
+        stream.write_all(&self.client).await?;
+        let mut proof = [0; 16];
+        stream.read_exact(&mut proof).await?;
+        anyhow::ensure!(proof == self.worker, "Invalid voice worker");
+        let (handle, controller) = Controller::new(self.path, self.generation, self.controls);
+        let (commit, confirmed) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            if confirmed.await.is_ok() && stream.write_u8(1).await.is_ok() {
+                controller.run(stream).await;
+            }
+        });
+        Ok((handle, commit))
+    }
 }
 
 #[cfg(test)]

@@ -10,6 +10,201 @@ use crate::backend_id::ThreadKey;
 use std::ops::Deref;
 use std::ops::DerefMut;
 
+#[cfg(target_os = "macos")]
+async fn voice_timeline(
+    server: &mut AppServerSession,
+    saved: &crate::chatwidget::VoiceAttachment,
+    cursor: Option<String>,
+) -> Result<codex_app_server_protocol::ThreadTimelineListResponse> {
+    use codex_app_server_protocol::ClientRequest;
+    use codex_app_server_protocol::ThreadTimelineListParams;
+    let request_id = server.next_request_id();
+    let page = server
+        .request_handle()
+        .request_typed(ClientRequest::ThreadTimelineList {
+            request_id,
+            params: ThreadTimelineListParams {
+                thread_id: saved.thread.to_string(),
+                cursor,
+                limit: Some(32),
+            },
+        })
+        .await?;
+    Ok(page)
+}
+
+#[cfg(target_os = "macos")]
+fn voice_position(entry: &codex_app_server_protocol::ThreadTimelineEntry) -> u64 {
+    use codex_app_server_protocol::ThreadTimelineEntry::*;
+    match entry {
+        Realtime { position, .. }
+        | TurnStarted { position, .. }
+        | TurnCompleted { position, .. }
+        | Item { position, .. } => *position,
+    }
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn matches_call(
+    page: &codex_app_server_protocol::ThreadTimelineListResponse,
+    call_id: &str,
+) -> bool {
+    use codex_app_server_protocol::ThreadRealtimeItemContent;
+    use codex_app_server_protocol::ThreadTimelineEntry;
+    let mut active = page.active_realtime_session_at_page_start.as_deref();
+    for entry in &page.data {
+        if let ThreadTimelineEntry::Realtime { item, .. } = entry {
+            match item.content {
+                ThreadRealtimeItemContent::RealtimeSessionStarted => {
+                    active = Some(item.realtime_session_id.as_str())
+                }
+                ThreadRealtimeItemContent::RealtimeSessionClosed { .. } => active = None,
+                _ => {}
+            }
+        }
+    }
+    active == Some(call_id)
+}
+
+#[cfg(test)]
+#[test]
+fn ag_live_voice_rejects_the_previous_call_after_replacement() {
+    use codex_app_server_protocol::ThreadRealtimeItem;
+    use codex_app_server_protocol::ThreadRealtimeItemContent;
+    use codex_app_server_protocol::ThreadRealtimeSessionOutcome;
+    use codex_app_server_protocol::ThreadTimelineEntry;
+    use codex_app_server_protocol::ThreadTimelineListResponse;
+    let mut page = ThreadTimelineListResponse {
+        active_realtime_session_at_page_start: Some("first".into()),
+        data: Vec::new(),
+        next_cursor: None,
+    };
+    assert!(matches_call(&page, "first"));
+    let event = |position: u64, call: &str, content| ThreadTimelineEntry::Realtime {
+        position,
+        item: ThreadRealtimeItem {
+            id: position.to_string(),
+            realtime_session_id: call.to_string(),
+            observed_at_ms: None,
+            content,
+        },
+    };
+    page.data.push(event(
+        1,
+        "first",
+        ThreadRealtimeItemContent::RealtimeSessionClosed {
+            outcome: ThreadRealtimeSessionOutcome::Ended,
+        },
+    ));
+    assert!(!matches_call(&page, "first"));
+    page.data.push(event(
+        2,
+        "second",
+        ThreadRealtimeItemContent::RealtimeSessionStarted,
+    ));
+    assert!(!matches_call(&page, "first"));
+    assert!(matches_call(&page, "second"));
+}
+
+#[cfg(target_os = "macos")]
+impl App {
+    pub(super) async fn detach_restart_voice(
+        &mut self,
+        server: &mut AppServerSession,
+        restart: &mut crate::cli_restart::Restart,
+    ) -> Result<()> {
+        let Some(saved) = restart.attachment.as_ref() else {
+            return Ok(());
+        };
+        let page = voice_timeline(server, saved, None).await?;
+        color_eyre::eyre::ensure!(
+            matches_call(&page, &saved.call_id),
+            "The daemon cannot confirm the active voice call"
+        );
+        let position = page
+            .data
+            .last()
+            .map(voice_position)
+            .ok_or_else(|| color_eyre::eyre::eyre!("Missing voice timeline"))?;
+        let owner = self
+            .voice_widget_for_thread(saved.thread)
+            .ok_or_else(|| color_eyre::eyre::eyre!("Missing voice owner"))?;
+        let saved = restart
+            .set_voice_position(position)
+            .map_err(|error| color_eyre::eyre::eyre!("{error}"))?;
+        owner
+            .detach_voice(saved)
+            .await
+            .map_err(|error| color_eyre::eyre::eyre!("{error}"))
+    }
+
+    pub(super) async fn restore_restart_voice(
+        &mut self,
+        tui: &mut crate::tui::Tui,
+        server: &mut AppServerSession,
+        saved: crate::chatwidget::VoiceAttachment,
+    ) -> Result<()> {
+        use codex_app_server_protocol::ThreadRealtimeItemContent;
+        use codex_app_server_protocol::ThreadRealtimeTranscriptRole;
+        use codex_app_server_protocol::ThreadTimelineEntry;
+        let displayed = self
+            .current_displayed_thread_id()
+            .ok_or_else(|| color_eyre::eyre::eyre!("Missing active conversation"))?;
+        if saved.thread != displayed {
+            self.select_agent_thread(tui, server, saved.thread).await?;
+        }
+        color_eyre::eyre::ensure!(
+            self.current_displayed_thread_id() == Some(saved.thread)
+                && !self.chat_widget.is_read_only_view(),
+            "Cannot subscribe to the original voice conversation"
+        );
+        let mut page = voice_timeline(server, &saved, None).await?;
+        color_eyre::eyre::ensure!(
+            matches_call(&page, &saved.call_id),
+            "The daemon cannot confirm the original voice call"
+        );
+        let mut missed = Vec::new();
+        'pages: loop {
+            for entry in page.data.into_iter().rev() {
+                if voice_position(&entry) <= saved.last_caption {
+                    break 'pages;
+                }
+                if let ThreadTimelineEntry::Realtime { item, .. } = entry
+                    && item.realtime_session_id == saved.call_id
+                    && let ThreadRealtimeItemContent::TranscriptSegment { role, text } =
+                        item.content
+                {
+                    let role = match role {
+                        ThreadRealtimeTranscriptRole::User => "user",
+                        ThreadRealtimeTranscriptRole::Assistant => "assistant",
+                    };
+                    missed.push((role, text));
+                }
+            }
+            let Some(cursor) = page.next_cursor else {
+                break;
+            };
+            page = voice_timeline(server, &saved, Some(cursor)).await?;
+        }
+        self.chat_widget
+            .attach_voice(saved)
+            .await
+            .map_err(|error| color_eyre::eyre::eyre!("{error}"))?;
+        for (role, text) in missed.into_iter().rev() {
+            self.chat_widget
+                .on_realtime_transcript_done(role.into(), text);
+        }
+        if Some(displayed) != self.current_displayed_thread_id() {
+            self.select_agent_thread(tui, server, displayed).await?;
+            color_eyre::eyre::ensure!(
+                self.current_displayed_thread_id() == Some(displayed),
+                "Cannot restore the selected conversation"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// The single voice owner remains addressable if it is also a visible peer.
 pub(super) struct BackgroundVoice(pub(super) Box<ThreadView>);
 
