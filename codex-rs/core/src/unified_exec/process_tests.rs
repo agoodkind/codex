@@ -102,7 +102,7 @@ impl ExecProcess for MockExecProcess {
     }
 }
 
-fn remote_start(
+pub(super) fn remote_start(
     write_status: WriteStatus,
     terminate_error: Option<String>,
     sandbox_type: impl Into<Option<codex_sandboxing::SandboxType>>,

@@ -128,7 +128,11 @@ Codex pauses the parent and its subagents between model requests. A finished sub
 
 For local commands on a managed server, a separate worker owns the terminal. During an update, the replacement reconnects to that worker with the same Codex session ID. A running command keeps its operating system process ID. The new server can read unread output, send input, and stop the command. Only one server can acknowledge output at a time. The worker replaces the reconnect ticket when the new owner activates the terminal. If the replacement disconnects before activation, the previous owner can still reconnect.
 
-Both servers must support terminal transfer. Older commands, remote executors, commands that depend on a local network proxy, and outstanding approvals can delay the handoff. Codex waits for them instead of repeating the work.
+For a default remote environment with a direct WebSocket connection, a worker starts the command and maintains its connection to the executor. Both servers check the executor address and routing policy before transferring control. The worker retains unread output until the new server confirms receipt.
+
+For native macOS commands with a fixed network policy, the terminal worker starts a dedicated proxy before Codex prepares the sandbox. The worker keeps the listener and open connections across daemon updates. It stops the command if the proxy denies a request.
+
+Both servers must support terminal transfer. Codex waits for commands that depend on the daemon for network approvals, credential masking, TLS interception, or environment-specific network policy. Older commands, custom executor authentication and pending approvals can also delay the handoff. Codex waits for these operations without repeating them.
 
 Temporary chats and their subagents transfer their model context through a private local socket. The terminal retains their transcript and queued messages in memory. Codex does not create a saved conversation for them.
 
@@ -210,7 +214,8 @@ Fork Rust tests:
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
 | [Local commands](../codex-rs/core/src/unified_exec/process_manager_tests.rs) | `ag_local_executor_uses_complete_turn_exports`, `ag_live_update_collects_completed_output_once` |
-| [Terminal ownership](../codex-rs/core/src/unified_exec/host/tests.rs) | `ag_terminal_transfer_defers_receipts_until_commit`, `ag_live_owner_changes_twice` |
+| [Terminal ownership](../codex-rs/core/src/unified_exec/host/tests.rs) | `ag_terminal_transfer_defers_receipts_until_commit`, `ag_live_owner_changes_twice`, `ag_live_remote_command_keeps_output_until_receipt` |
+| [Managed proxy connections](../codex-rs/core/src/unified_exec/host/proxy.rs) | `ag_live_proxy_preserves_one_connection_and_denies_after_two_changes`, `ag_live_proxy_keeps_dynamic_decisions_with_the_daemon` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |

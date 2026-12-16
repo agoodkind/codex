@@ -33,6 +33,8 @@ pub(crate) enum TerminalSandboxSource {
 // [ag] Only the authenticated handoff socket receives the original stdin policy.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TerminalPermissions {
+    #[serde(default)]
+    pub(crate) worker_proxy: bool,
     policy: TerminalPolicy,
     sandbox_source: TerminalSandboxSource,
     launch_permissions: SandboxPermissions,
@@ -93,7 +95,7 @@ impl TerminalPermissions {
     // A local proxy must remain under the control of its original policy manager.
     #[cfg(unix)]
     pub(super) fn transferable(&self) -> bool {
-        !self.policy.controller_proxy
+        !self.policy.controller_proxy || self.worker_proxy
     }
 
     pub(crate) fn for_launch(
@@ -105,6 +107,7 @@ impl TerminalPermissions {
         internal_permissions: Option<&AdditionalPermissionProfile>,
     ) -> Self {
         Self {
+            worker_proxy: false,
             policy: TerminalPolicy::capture(
                 environment,
                 turn,

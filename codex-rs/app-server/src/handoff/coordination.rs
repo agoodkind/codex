@@ -563,6 +563,9 @@ impl Router {
             "transfer:version" => super::version(),
             "transfer:identity" => std::process::id().to_string(),
             "transfer:terminals" => "terminal/v1".into(),
+            "transfer:remote" => {
+                super::transfer::remote_identity(processor).unwrap_or_else(|| "unsupported".into())
+            }
             "transfer:recovery" => "live/v2".into(),
             "transfer:diagnostics" => self.diagnostics(processor).await,
             "transfer:inventory" if standby => json!(

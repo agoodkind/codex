@@ -97,12 +97,23 @@ async fn member_environment(thread: &CodexThread) -> Option<ThreadEnvironment> {
     let [environment] = config.environment_selections() else {
         return None;
     };
-    if environment.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
-        || environment.config != EnvironmentConfigState::FromThread
-    {
+    if environment.config != EnvironmentConfigState::FromThread {
         return None;
     }
     Some(environment.into())
+}
+
+// [ag] A remote terminal can resume only with the original executor and routing policy.
+pub(super) fn remote_identity(processor: &MessageProcessor) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let manager = processor
+        .thread_processor
+        .thread_manager
+        .environment_manager();
+    let id = manager.default_environment_id()?;
+    let connection = manager.get_environment(id)?.terminal_connection()?;
+    let payload = serde_json::to_vec(&(id, connection)).ok()?;
+    Some(format!("remote/v1/{:x}", Sha256::digest(payload)))
 }
 
 async fn requests_resolved(processor: &MessageProcessor, id: ThreadId) -> bool {
@@ -198,6 +209,23 @@ pub(super) async fn release(
     let environment = local_environment(&thread)
         .await
         .filter(|_| !ephemeral || router.live);
+    let environment = match environment {
+        Some(environment)
+            if environment.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID =>
+        {
+            let manager = threads.thread_manager.environment_manager();
+            if router.live
+                && manager.default_environment_id() == Some(environment.environment_id.as_str())
+                && let Some(expected) = remote_identity(processor)
+                && super::bridge::command(&router.path, "transfer:remote".into()).await? == expected
+            {
+                Some(environment)
+            } else {
+                None
+            }
+        }
+        local => local,
+    };
     let Some(environment) = environment else {
         if thread.config_snapshot().await.ephemeral
             && threads.thread_state_manager.has_subscribers(id).await

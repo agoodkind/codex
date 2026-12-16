@@ -1520,6 +1520,36 @@ impl UnifiedExecProcessManager {
                 unified_exec_process_id = process_id,
                 process.id = params.process_id.as_str(),
             );
+            #[cfg(unix)]
+            if super::host::enabled()
+                && let Some(ctx) = tool_ctx
+                && ctx.step_context.turn.launch_environment.is_managed()
+                && start_options.network_policy_decider.is_none()
+                && let Some(connection) = environment.terminal_connection()
+            {
+                let cancel = start_options.cancel_before_start;
+                let (ticket, link) = super::host::start_remote(
+                    connection,
+                    ctx.step_context
+                        .turn
+                        .config
+                        .application_network_policy
+                        .acquire_for_unsupported_sdk()
+                        .map_err(|err| UnifiedExecError::create_process(err.to_string()))?,
+                    params,
+                    ctx.step_context.turn.sub_id.clone(),
+                    cancel.clone(),
+                )
+                .await
+                .map_err(|err| {
+                    if cancel.is_some_and(|token| token.is_cancelled()) {
+                        UnifiedExecError::Cancelled
+                    } else {
+                        UnifiedExecError::create_process(err.to_string())
+                    }
+                })?;
+                return UnifiedExecProcess::from_worker(ticket, link, None).await;
+            }
             let started = backend
                 .start_with_options(params, start_options)
                 .await
@@ -1685,7 +1715,20 @@ impl UnifiedExecProcessManager {
         let result = orchestrator
             .run(&mut runtime, &req, &tool_ctx)
             .await
-            .map(|result| (result.output, result.deferred_network_approval))
+            .and_then(|result| {
+                if result.output.permissions.worker_proxy {
+                    // The terminal worker now enforces denials. Retire the shell setup registration.
+                    if let Err(error) =
+                        finish_deferred_network_approval(result.deferred_network_approval)
+                    {
+                        result.output.process.abandon_start();
+                        return Err(error);
+                    }
+                    Ok((result.output, None))
+                } else {
+                    Ok((result.output, result.deferred_network_approval))
+                }
+            })
             .map_err(|err| match err {
                 ToolError::Codex(err) => match err.details() {
                     CodexErrorDetails::TurnAborted

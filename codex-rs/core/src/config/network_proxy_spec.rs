@@ -65,6 +65,17 @@ impl StartedNetworkProxy {
 }
 
 impl NetworkProxySpec {
+    // [ag] Keep approval callbacks, credential storage and certificate handling with the daemon.
+    pub(crate) fn matches_static_terminal_policy(&self, current: &NetworkProxyConfig) -> bool {
+        self.enabled()
+            && !self.config.credential_broker
+            && !self.config.mitm
+            && self.config.review_domains.is_empty()
+            && !self.config.dangerously_allow_non_loopback_proxy
+            && (self.requirements.is_none() || self.hard_deny_allowlist_misses)
+            && current == &self.config
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.config.enabled
     }

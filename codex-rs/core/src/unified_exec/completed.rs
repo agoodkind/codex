@@ -153,8 +153,9 @@ impl ProcessEntry {
             ))
             .unwrap_or(usize::MAX),
             hook_command: self.hook_command.clone(),
-            tool_cwd: (self.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID)
-                .then(|| self.cwd.clone()),
+            tool_cwd: (self.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+                || !self.process.has_exited())
+            .then(|| self.cwd.clone()),
             failure: self.process.failure_message(),
             #[cfg(unix)]
             worker,

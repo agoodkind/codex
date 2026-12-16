@@ -10,7 +10,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 
 mod client;
+pub(crate) mod guard;
 mod ownership;
+pub(crate) mod proxy;
+mod remote;
+pub(super) use remote::start as start_remote;
 #[cfg(test)]
 mod tests;
 pub(super) use client::Client;
@@ -34,10 +38,12 @@ pub(super) struct Ticket {
     nonce: Uuid,
     #[serde(default)]
     generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) guard: Option<guard::Guard>,
     pub(super) sequence: u64,
     pub(super) turn: String,
     pub(super) started_ms: i64,
-    pub(super) sandbox: SandboxType,
+    pub(super) sandbox: Option<SandboxType>,
 }
 
 impl Ticket {
@@ -46,6 +52,13 @@ impl Ticket {
         lease.lock_shared()?;
         Ok(lease)
     }
+}
+
+#[derive(Serialize, Deserialize)]
+enum Backend {
+    Local(Launch),
+    Proxy(Box<proxy::Plan>),
+    Remote(Box<remote::Launch>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,6 +89,8 @@ pub(super) enum Event {
     Output { sequence: u64, data: Vec<u8> },
     Reply(bool),
     Exit(i32),
+    Failed(String),
+    Denied,
 }
 
 pub(super) struct Link {
@@ -145,10 +160,28 @@ pub(super) async fn start(
     request: codex_sandboxing::SpawnRequest<'_>,
     turn: String,
 ) -> Result<(Ticket, Link)> {
+    let fds = request.inherited_fds.as_slice().to_vec();
+    let mut link = spawn_worker(&fds)?;
+    let launch = Launch {
+        program: request.program.to_owned(),
+        args: request.args.to_vec(),
+        cwd: request.cwd.to_owned(),
+        env: request.env.clone(),
+        arg0: request.arg0.clone(),
+        tty: request.tty,
+        sandbox: request.sandbox,
+        fds,
+        turn,
+    };
+    send(&mut link.writer, &Backend::Local(launch)).await?;
+    let result: std::result::Result<Ticket, String> = receive(&mut link.reader).await?;
+    Ok((result.map_err(anyhow::Error::msg)?, link))
+}
+
+fn spawn_worker(fds: &[i32]) -> Result<Link> {
     let (parent, child) = std::os::unix::net::UnixStream::pair()?;
     parent.set_nonblocking(true)?;
-    let mut link = Link::new(UnixStream::from_std(parent)?);
-    let fds = request.inherited_fds.as_slice().to_vec();
+    let link = Link::new(UnixStream::from_std(parent)?);
     ensure!(fds.iter().all(|fd| *fd > 2), "Invalid launch descriptor");
     let mut command = tokio::process::Command::new(
         EXECUTABLE
@@ -162,7 +195,7 @@ pub(super) async fn start(
         .stderr(Stdio::null())
         .kill_on_drop(false);
     command.as_std_mut().process_group(0);
-    let inherited = fds.clone();
+    let inherited = fds.to_vec();
     // SAFETY: only async-signal-safe operations run in the child before exec.
     unsafe {
         command.pre_exec(move || {
@@ -179,20 +212,7 @@ pub(super) async fn start(
     tokio::spawn(async move {
         let _ = worker.wait().await;
     });
-    let launch = Launch {
-        program: request.program.to_owned(),
-        args: request.args.to_vec(),
-        cwd: request.cwd.to_owned(),
-        env: request.env.clone(),
-        arg0: request.arg0.clone(),
-        tty: request.tty,
-        sandbox: request.sandbox,
-        fds,
-        turn,
-    };
-    send(&mut link.writer, &launch).await?;
-    let result: std::result::Result<Ticket, String> = receive(&mut link.reader).await?;
-    Ok((result.map_err(anyhow::Error::msg)?, link))
+    Ok(link)
 }
 
 pub(super) async fn attach(ticket: &Ticket) -> Result<Link> {
@@ -211,7 +231,29 @@ pub(super) async fn attach(ticket: &Ticket) -> Result<Link> {
 }
 
 async fn serve(mut link: Link) -> Result<()> {
-    let launch: Launch = receive(&mut link.reader).await?;
+    let (launch, mut proxy) = match receive::<Backend>(&mut link.reader).await? {
+        Backend::Local(launch) => (launch, None),
+        Backend::Proxy(plan) => {
+            let runtime = match proxy::prepare(&mut link, *plan).await {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    send(
+                        &mut link.writer,
+                        &std::result::Result::<(), _>::Err(error.to_string()),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
+            let launch: Launch = receive(&mut link.reader).await?;
+            ensure!(
+                launch.fds.is_empty(),
+                "Unexpected file descriptors after proxy setup"
+            );
+            (launch, Some(runtime))
+        }
+        Backend::Remote(launch) => return remote::serve(link, *launch).await,
+    };
     let dir = tempfile::Builder::new()
         .prefix("cx-")
         .permissions(std::fs::Permissions::from_mode(0o700))
@@ -223,9 +265,10 @@ async fn serve(mut link: Link) -> Result<()> {
         path,
         nonce: Uuid::new_v4(),
         generation: Some(0),
+        guard: None,
         sequence: 0,
         turn: launch.turn,
-        sandbox: launch.sandbox,
+        sandbox: Some(launch.sandbox),
         started_ms: chrono::Utc::now().timestamp_millis(),
     };
     let result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
@@ -266,6 +309,7 @@ async fn serve(mut link: Link) -> Result<()> {
             &mut ticket.sequence,
             &mut pending,
             &mut exit,
+            &mut proxy,
         )
         .await
         {
@@ -274,25 +318,42 @@ async fn serve(mut link: Link) -> Result<()> {
         }
         // The sender retains a shared file lock until promotion or rollback.
         // Reap abandoned workers only when neither server owns a snapshot.
-        link = loop {
-            match timeout(ATTACH_WINDOW, listener.accept()).await {
-                Ok(stream) => {
-                    let (socket, _) = stream?;
-                    let mut next = Link::new(socket);
-                    if ownership::accept(&mut next, &mut ticket, &mut pending)
-                        .await
-                        .is_ok()
-                    {
-                        break next;
-                    }
-                }
-                Err(_) => match lease.try_lock() {
-                    Ok(()) => return Ok(()),
-                    Err(std::fs::TryLockError::WouldBlock) => continue,
-                    Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
-                },
+        let connection = reconnect(&listener, &lease, &mut ticket, &mut pending);
+        tokio::pin!(connection);
+        let Some(next) = (tokio::select! {
+            result = &mut connection => result?,
+            () = proxy::denial(&mut proxy) => {
+                child.session.terminate();
+                connection.await?
             }
+        }) else {
+            return Ok(());
         };
+        link = next;
+    }
+}
+
+async fn reconnect(
+    listener: &UnixListener,
+    lease: &std::fs::File,
+    ticket: &mut Ticket,
+    pending: &mut Option<Vec<u8>>,
+) -> Result<Option<Link>> {
+    loop {
+        match timeout(ATTACH_WINDOW, listener.accept()).await {
+            Ok(stream) => {
+                let (socket, _) = stream?;
+                let mut next = Link::new(socket);
+                if ownership::accept(&mut next, ticket, pending).await.is_ok() {
+                    return Ok(Some(next));
+                }
+            }
+            Err(_) => match lease.try_lock() {
+                Ok(()) => return Ok(None),
+                Err(std::fs::TryLockError::WouldBlock) => continue,
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+            },
+        }
     }
 }
 
@@ -302,9 +363,14 @@ async fn exchange(
     sequence: &mut u64,
     pending: &mut Option<Vec<u8>>,
     exit: &mut Option<i32>,
+    proxy: &mut Option<proxy::Runtime>,
 ) -> Result<()> {
     let mut sent = false;
     loop {
+        if let Some(reason) = proxy.as_ref().and_then(|runtime| runtime.denied.as_ref()) {
+            send(&mut link.writer, &Event::Failed(reason.clone())).await?;
+            return Ok(());
+        }
         if !sent && let Some(data) = pending.as_ref() {
             send(
                 &mut link.writer,
@@ -335,6 +401,8 @@ async fn exchange(
             return Ok(());
         }
         tokio::select! {
+            biased;
+            () = proxy::denial(proxy) => child.session.terminate(),
             result=receive::<Request>(&mut link.reader)=>{
                 let ok=match result? {
                     Request::Consumed(id)=>{
