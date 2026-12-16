@@ -21,9 +21,9 @@ export function managedTest(smoke) {
   const root = import.meta.dirname;
   process.umask(0o077);
   const scratch = "/Volumes/Scratch/tmp";
-  const home = fs.mkdtempSync(
-    path.join(fs.existsSync(scratch) ? scratch : os.tmpdir(), "live-"),
-  );
+  const directory =
+    process.env.CODEX_TEST_TMPDIR ?? (fs.existsSync(scratch) ? scratch : os.tmpdir());
+  const home = fs.mkdtempSync(path.join(fs.realpathSync(directory), "t-"));
   const cwd = path.join(home, "work");
   const codex = path.join(home, ".codex");
   const pkg = path.join(codex, "packages/agoodkind");

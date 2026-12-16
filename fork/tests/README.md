@@ -1,6 +1,6 @@
 # Test two managed Codex updates
 
-Use an Apple silicon Mac with Xcode Command Line Tools, Node.js 24.22.1 or later and npm. Prepare three complete Codex fork packages in ascending version order. Each directory must contain the package manifest and executables.
+Use an Apple silicon Mac with Xcode Command Line Tools, Node.js 24.22.1 or later and npm. Prepare three complete Codex fork packages in ascending version order. Each directory must contain the package manifest and executables. To choose the parent directory for the isolated home, set `CODEX_TEST_TMPDIR` to an existing directory with a short path. The macOS control socket path must fit in 103 bytes.
 
 1. Run `npm ci --prefix fork/tests` from the repository root.
 2. Set `CODEX_BUILD_A`, `CODEX_BUILD_B` and `CODEX_BUILD_C` to the package directories.

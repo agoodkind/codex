@@ -5,6 +5,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 ## Unreleased
 
 - Managed servers can transfer a local command awaiting its first approval before launch. Tests check the original command and count launches after approval and denial across two daemon exits.
+- The macOS package tests check command identity, stream continuity, unfinished answers and side chats across two manual updates.
 - Managed servers can resume a foreground HTTP summary during a turn. Tests verify that only one owner records usage and installs the original summary.
 
 - Managed servers can transfer a pending local permission request. A regression test checks the grant after two daemon exits.
