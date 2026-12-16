@@ -11,6 +11,7 @@ use std::io::Read;
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::os::unix::process::ExitStatusExt;
@@ -131,6 +132,14 @@ pub fn initialize() -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn unfocused() -> bool {
+    SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|session| session.unfocused)
+}
+
 pub(crate) fn take_resume_token() -> Option<String> {
     SESSION
         .lock()
@@ -193,17 +202,41 @@ fn launch(
     restart: &Restart,
     failed: Option<&Path>,
 ) -> Result<(Child, UnixStream)> {
+    let alias = codex_app_server_client::app_server_control_socket_path(&restart.home)?;
+    retry_after_socket_change(alias.as_path(), || {
+        launch_once(executable, restart, failed, alias.as_path())
+    })
+}
+
+// A failed client has already exited before we try the new server with the original draft.
+fn retry_after_socket_change<T>(alias: &Path, mut start: impl FnMut() -> Result<T>) -> Result<T> {
+    let identity = || std::fs::metadata(alias).map(|info| (info.dev(), info.ino()));
+    let before = identity()?;
+    match start() {
+        Err(error) if identity().is_ok_and(|after| after != before) => {
+            tracing::info!(%error, "The daemon socket changed during CLI startup. Retrying the new server.");
+            start()
+        }
+        result => result,
+    }
+}
+
+fn launch_once(
+    executable: &Path,
+    restart: &Restart,
+    failed: Option<&Path>,
+    alias: &Path,
+) -> Result<(Child, UnixStream)> {
     let (mut socket, endpoint) = UnixStream::pair()?;
     socket.set_read_timeout(Some(START_TIMEOUT))?;
     socket.set_write_timeout(Some(START_TIMEOUT))?;
     let fd = endpoint.as_raw_fd();
-    let alias = codex_app_server_client::app_server_control_socket_path(&restart.home)?;
     let mut command = Command::new(executable);
     command
         .current_dir(&restart.cwd)
         .env(CHANNEL, fd.to_string())
         .arg("--remote")
-        .arg(format!("unix://{}", alias.as_path().display()));
+        .arg(format!("unix://{}", alias.display()));
     if restart.inline {
         command.arg("--no-alt-screen");
     }
@@ -278,6 +311,34 @@ fn next_request(incoming: Result<Vec<u8>>, exit: ExitStatus) -> Result<Restart> 
         Ok(data) if exit.success() => Ok(serde_json::from_slice(&data)?),
         _ => std::process::exit(exit.code().unwrap_or(1)),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ag_background_restart_retries_failed_start_only_on_socket_change() -> Result<()> {
+    use std::os::unix::net::UnixListener;
+    let home = tempfile::tempdir()?;
+    let alias = home.path().join("public");
+    let successor = home.path().join("successor");
+    let _first = UnixListener::bind(&alias)?;
+    let _next = UnixListener::bind(&successor)?;
+    let mut attempts = 0;
+    retry_after_socket_change(&alias, || {
+        attempts += 1;
+        if attempts == 1 {
+            std::fs::rename(&successor, &alias)?;
+            anyhow::bail!("first server closed")
+        }
+        Ok(())
+    })?;
+    assert_eq!(attempts, 2);
+    let failed: Result<()> = retry_after_socket_change(&alias, || {
+        attempts += 1;
+        anyhow::bail!("candidate failed")
+    });
+    assert!(failed.is_err());
+    assert_eq!(attempts, 3);
+    Ok(())
 }
 
 // [ag] Keep the terminal's foreground process and its live child, but release
