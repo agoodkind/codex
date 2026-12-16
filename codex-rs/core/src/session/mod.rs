@@ -314,6 +314,7 @@ pub(crate) mod turn;
 pub(crate) mod turn_context;
 mod turn_input;
 mod turn_suspension;
+pub(crate) use turn_suspension::command as pending_command;
 mod world_state;
 use self::code_mode_warning::unsupported_code_mode_warning;
 use self::compaction_replacement::CompactedHistoryReplacement;
@@ -352,6 +353,8 @@ use self::turn::realtime_text_for_event;
 use self::turn_context::TurnContext;
 pub use self::turn_suspension::IdleUpdateBlocker;
 pub use self::turn_suspension::IdleUpdateOutcome;
+pub use self::turn_suspension::question::PendingAction;
+pub use self::turn_suspension::question::PendingQuestion;
 #[cfg(test)]
 mod rollout_reconstruction_tests;
 
@@ -3688,7 +3691,7 @@ impl Session {
             .as_ref()
             .map(PluginCommandAttribution::serialized_fields)
             .unzip();
-        let request = ExecApprovalRequestEvent {
+        let mut request = ExecApprovalRequestEvent {
             model_context: Some(model_context),
             kind,
             call_id,
@@ -3714,6 +3717,14 @@ impl Session {
             .as_deref_mut()
             .map(std::mem::take)
             .unwrap_or_default();
+        let review = if proposing_command && request.starts_command() {
+            match pending_command::bind(turn_context, &mut request) {
+                Ok(review) => review,
+                Err(()) => return ReviewDecision::Abort,
+            }
+        } else {
+            None
+        };
         let serving_turn = if proposing_command && request.starts_command() {
             let Some(state) = self
                 .active_turn
@@ -3789,11 +3800,22 @@ impl Session {
         }
 
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
+        if let Some(review) = review {
+            turn_suspension::question::publish(turn_context, review);
+        }
         self.send_event(turn_context, EventMsg::ExecApprovalRequest(request))
             .await;
         let Ok((decision, command)) = (&mut prompt.reply).await else {
             return ReviewDecision::Abort;
         };
+        if matches!(
+            decision,
+            ReviewDecision::Approved
+                | ReviewDecision::ApprovedForSession
+                | ReviewDecision::ApprovedExecpolicyAmendment { .. }
+        ) {
+            pending_command::accepted(turn_context, &effective_approval_id);
+        }
         if let Some(owner) = command_approval {
             *owner = command;
         }
@@ -3864,7 +3886,6 @@ impl Session {
         cancellation_token: CancellationToken,
     ) -> Option<RequestPermissionsResponse> {
         let turn_context = &step_context.turn;
-        let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&call_id));
         let approval_policy = step_context.settings.approval_policy();
         let Some(environment) = step_context
             .environments
@@ -3973,6 +3994,40 @@ impl Session {
             }
         }
 
+        let event = RequestPermissionsEvent {
+            reply_id: None,
+            call_id,
+            turn_id: turn_context.sub_id.clone(),
+            environment_id: Some(environment.selection.environment_id.clone()),
+            started_at_ms: now_unix_timestamp_ms(),
+            reason: request.reason,
+            permissions: requested_permissions,
+            cwd: Some(cwd.clone().into()),
+        };
+        let policy = turn_suspension::question::ReviewPolicy::from_step(step_context, &environment);
+        self.ask_permissions(
+            turn_context,
+            environment,
+            Uuid::new_v4(),
+            event,
+            cancellation_token,
+            policy,
+            false,
+        )
+        .await
+    }
+
+    async fn ask_permissions(
+        &self,
+        turn_context: &Arc<TurnContext>,
+        environment: TurnEnvironment,
+        id: Uuid,
+        mut event: RequestPermissionsEvent,
+        cancellation_token: CancellationToken,
+        policy: turn_suspension::question::ReviewPolicy,
+        restored: bool,
+    ) -> Option<RequestPermissionsResponse> {
+        let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&event.call_id));
         let _elicitation = self.services.elicitations.register();
         let registration = self
             .active_turn
@@ -3981,26 +4036,30 @@ impl Session {
             .as_ref()?
             .prompts
             .permissions
-            .register(|tx_response| PendingRequestPermissions {
+            .register_with_id(id, |tx_response| PendingRequestPermissions {
+                restored_policy: restored.then(|| policy.clone()),
                 tx_response,
                 cancellation: cancellation_token.clone(),
-                requested_permissions: requested_permissions.clone(),
+                requested_permissions: event.permissions.clone(),
                 environment: environment.clone(),
                 turn_context: Arc::clone(turn_context),
             });
-
-        let event = EventMsg::RequestPermissions(RequestPermissionsEvent {
-            reply_id: Some(registration.id),
-            call_id,
-            turn_id: turn_context.sub_id.clone(),
-            environment_id: Some(environment.selection.environment_id.clone()),
-            started_at_ms: now_unix_timestamp_ms(),
-            reason: request.reason,
-            permissions: requested_permissions,
-            cwd: Some(cwd.clone().into()),
-        });
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
-        self.send_event(turn_context, event).await;
+        event.reply_id = Some(id);
+        self.send_event(turn_context, EventMsg::RequestPermissions(event.clone()))
+            .await;
+        turn_suspension::question::publish(
+            turn_context,
+            PendingQuestion {
+                id,
+                call_id: event.call_id.clone(),
+                turn_id: event.turn_id.clone(),
+                action: PendingAction::Permissions {
+                    permissions: Box::new(event),
+                    policy: Box::new(policy),
+                },
+            },
+        );
         tokio::select! {
             biased;
             _ = cancellation_token.cancelled() => None,
@@ -4025,6 +4084,32 @@ impl Session {
         args: RequestUserInputArgs,
         verify: bool,
     ) -> Option<RequestUserInputResponse> {
+        self.ask_question(
+            turn_context,
+            PendingQuestion {
+                id: Uuid::new_v4(),
+                turn_id: turn_context.sub_id.clone(),
+                call_id,
+                action: PendingAction::Input { args, verify },
+            },
+        )
+        .await
+    }
+
+    async fn ask_question(
+        &self,
+        turn_context: &TurnContext,
+        question: PendingQuestion,
+    ) -> Option<RequestUserInputResponse> {
+        let PendingQuestion {
+            id,
+            call_id,
+            action: PendingAction::Input { args, verify },
+            ..
+        } = question.clone()
+        else {
+            return None;
+        };
         let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&call_id));
         let elicitation = self.services.elicitations.register();
         let mut prompt = RequestUserInputEvent {
@@ -4045,7 +4130,7 @@ impl Session {
             .as_ref()?
             .prompts
             .questions
-            .register(|tx_response| PendingUserInput {
+            .register_with_id(id, |tx_response| PendingUserInput {
                 tx_response,
                 verify_on_accept,
             });
@@ -4057,6 +4142,7 @@ impl Session {
         prompt.reply_id = Some(registration.id);
         self.send_event(turn_context, EventMsg::RequestUserInput(prompt))
             .await;
+        turn_suspension::question::publish(turn_context, question);
         let mut accepted = registration.recv(self, |p| &p.questions).await?;
         drop(user_wait);
         drop(elicitation);
@@ -4103,6 +4189,11 @@ impl Session {
             .as_ref()
             .and_then(|turn| turn.prompts.take_permissions(id));
         let Some(entry) = entry else { return };
+        if let Some(policy) = &entry.restored_policy
+            && !policy.current(self, &entry.turn_context)
+        {
+            return;
+        }
         let sandbox_context = entry
             .environment
             .sandbox_context(/*additional_permissions*/ None);

@@ -68,22 +68,27 @@ impl CommandApproval {
             exit_code: None,
             duration: None,
         };
-        let event = session
-            .prepare_item_started(
-                turn,
-                TurnItem::CommandExecution(item.clone()),
-                request.started_at_ms,
-            )
-            .await;
-        let started_at_ms = event.started_at_ms;
-        // Sending to the client queue is the last step of send_event_raw. Take
-        // ownership before the next await. The legacy begin waits for launch.
-        session
-            .send_event_raw(Event {
-                id: turn.sub_id.clone(),
-                msg: EventMsg::ItemStarted(event),
-            })
-            .await;
+        let started_at_ms = if super::pending_command::resuming(turn, &request.call_id) {
+            request.started_at_ms
+        } else {
+            let event = session
+                .prepare_item_started(
+                    turn,
+                    TurnItem::CommandExecution(item.clone()),
+                    request.started_at_ms,
+                )
+                .await;
+            let started_at_ms = event.started_at_ms;
+            // Sending to the client queue is the last step of send_event_raw. Take
+            // ownership before the next await. The legacy begin waits for launch.
+            session
+                .send_event_raw(Event {
+                    id: turn.sub_id.clone(),
+                    msg: EventMsg::ItemStarted(event),
+                })
+                .await;
+            started_at_ms
+        };
         self.0 = Some(Box::new(ProposedCommand {
             publication,
             interrupted_status: CommandExecutionStatus::Declined,
@@ -152,6 +157,14 @@ impl Drop for CommandApproval {
     fn drop(&mut self) {
         // A tool can be cancelled while awaiting a reply or preparing to launch.
         if let Some(command) = self.0.take() {
+            if command
+                .turn
+                .extension_data
+                .get::<super::pending_command::Retired>()
+                .is_some_and(|state| state.0.is_cancelled())
+            {
+                return;
+            }
             let status = command.interrupted_status;
             drop(command.publish_completion(status));
         }

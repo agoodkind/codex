@@ -34,6 +34,8 @@ pub use codex_protocol::turn_input::TurnStartOptions;
 pub use responses_metadata::CodexResponsesMetadata;
 pub use session::IdleUpdateBlocker;
 pub use session::IdleUpdateOutcome;
+pub use session::PendingAction;
+pub use session::PendingQuestion;
 pub use turn_metadata::detached_memory_responses_metadata;
 mod codex_thread;
 mod thread_input;

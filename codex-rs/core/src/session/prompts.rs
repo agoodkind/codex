@@ -30,6 +30,7 @@ use tokio_util::sync::DropGuard;
 use uuid::Uuid;
 
 pub(super) struct PendingRequestPermissions {
+    pub(super) restored_policy: Option<super::turn_suspension::question::ReviewPolicy>,
     pub(super) cancellation: CancellationToken,
     pub(super) tx_response: oneshot::Sender<RequestPermissionsResponse>,
     pub(super) requested_permissions: RequestPermissionProfile,
@@ -67,7 +68,13 @@ impl CodexThread {
         let id = request.reply_id?;
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.permissions.bind(id)?;
-        Some(ReplyTo::new(self, id, closed, Answer::Permissions))
+        let mut reply = ReplyTo::new(self, id, closed, Answer::Permissions);
+        if let Some(task) = active.as_ref()?.task.as_ref() {
+            reply.transferred = Some(super::turn_suspension::question::transferred(
+                &task.turn_context,
+            ));
+        }
+        Some(reply)
     }
 
     /// Bind once, while the original question is still pending.
@@ -78,7 +85,13 @@ impl CodexThread {
         let id = request.reply_id?;
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.questions.bind(id)?;
-        Some(ReplyTo::new(self, id, closed, Answer::Question))
+        let mut reply = ReplyTo::new(self, id, closed, Answer::Question);
+        if let Some(task) = active.as_ref()?.task.as_ref() {
+            reply.transferred = Some(super::turn_suspension::question::transferred(
+                &task.turn_context,
+            ));
+        }
+        Some(reply)
     }
 }
 
@@ -90,6 +103,7 @@ pub struct ReplyTo<T> {
     answer: fn(Uuid, T) -> Answer,
     closed: CancellationToken,
     abandon: DropGuard,
+    transferred: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl<T> ReplyTo<T> {
@@ -104,6 +118,7 @@ impl<T> ReplyTo<T> {
             id,
             answer,
             abandon: closed.clone().drop_guard(),
+            transferred: None,
             closed,
         }
     }
@@ -111,6 +126,13 @@ impl<T> ReplyTo<T> {
     /// Resolves when the request is no longer pending, including withdrawal.
     pub fn closed(&self) -> impl Future<Output = ()> + Send + 'static + use<T> {
         self.closed.clone().cancelled_owned()
+    }
+
+    /// [ag] Leave the client form open when the replacement registers the same question.
+    pub fn transferred(&self) -> bool {
+        self.transferred
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// Queue an answer. Core checks that the request is still live at dispatch.

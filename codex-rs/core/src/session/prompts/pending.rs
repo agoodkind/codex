@@ -38,15 +38,20 @@ impl<T> Pending<T> {
         self.entries().is_empty()
     }
 
+    pub(in crate::session) fn contains_only(&self, id: Uuid) -> bool {
+        let entries = self.entries();
+        entries.len() == 1 && entries.contains_key(&id)
+    }
+
     fn entries(&self) -> MutexGuard<'_, HashMap<Uuid, Entry<T>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(in crate::session) fn register<R>(
+    pub(in crate::session) fn register_with_id<R>(
         self: &Arc<Self>,
+        id: Uuid,
         build: impl FnOnce(oneshot::Sender<R>) -> T,
     ) -> Wait<T, R> {
-        let id = Uuid::new_v4();
         let (sender, receiver) = oneshot::channel();
         let closed = CancellationToken::new();
         let entry = Entry {

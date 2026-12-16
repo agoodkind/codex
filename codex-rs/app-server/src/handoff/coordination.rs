@@ -182,6 +182,13 @@ impl Router {
             return Ok(());
         }
         let target = reply.parse::<u32>()?;
+        self.live_command_reviews = bridge::command(&self.path, "transfer:commandReviews".into())
+            .await?
+            == "commandReviews/v1";
+        self.live_permissions =
+            bridge::command(&self.path, "transfer:permissions".into()).await? == "permissions/v1";
+        self.live_questions =
+            bridge::command(&self.path, "transfer:questions".into()).await? == "question/v1";
         self.live_terminals =
             bridge::command(&self.path, "transfer:terminals".into()).await? == "terminal/v1";
         let mut routes = self.routes.lock().await;
@@ -559,10 +566,24 @@ impl Router {
         command: &str,
     ) -> String {
         let successor = &self.incoming;
+        #[cfg(unix)]
+        if let Some(id) = command.strip_prefix("transfer:answer:") {
+            return if super::question::receive(&processor.thread_processor.outgoing, id)
+                .await
+                .is_ok()
+            {
+                "accepted".into()
+            } else {
+                "failed".into()
+            };
+        }
         match command {
             "transfer:version" => super::version(),
             "transfer:identity" => std::process::id().to_string(),
             "transfer:terminals" => "terminal/v1".into(),
+            "transfer:questions" => "question/v1".into(),
+            "transfer:permissions" => "permissions/v1".into(),
+            "transfer:commandReviews" => "commandReviews/v1".into(),
             "transfer:remote" => {
                 super::transfer::remote_identity(processor).unwrap_or_else(|| "unsupported".into())
             }

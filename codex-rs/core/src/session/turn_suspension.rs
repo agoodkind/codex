@@ -21,11 +21,15 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+pub(crate) mod command;
 mod ephemeral;
+pub(super) mod question;
+use question::PendingQuestion;
 mod tree;
 
 // [ag] Each attempt owns one registration until its caller drops or commits the pause.
 struct UpdateRequest {
+    questions: bool,
     owner: std::sync::Weak<()>,
     ready: Mutex<Option<oneshot::Sender<UpdatePause>>>,
 }
@@ -60,12 +64,31 @@ impl UpdatePause {
                 .sampling_interrupt
                 .as_ref()
                 .is_some_and(super::SamplingInterrupt::is_requested)
-            && active.prompts.questions.is_empty()
-            && active.prompts.permissions.is_empty()
+            && match &self.question {
+                Some(question)
+                    if matches!(question.action, question::PendingAction::Permissions { .. }) =>
+                {
+                    active.prompts.permissions.contains_only(question.id)
+                        && active.prompts.questions.is_empty()
+                }
+                Some(question)
+                    if matches!(question.action, question::PendingAction::Command { .. }) =>
+                {
+                    active.prompts.questions.is_empty() && active.prompts.permissions.is_empty()
+                }
+                Some(question) => {
+                    active.prompts.questions.contains_only(question.id)
+                        && active.prompts.permissions.is_empty()
+                }
+                None => {
+                    active.prompts.questions.is_empty() && active.prompts.permissions.is_empty()
+                }
+            }
     }
 }
 
 pub(crate) struct UpdatePause {
+    question: Option<PendingQuestion>,
     turn_id: String,
     release: oneshot::Sender<()>,
     _owner: Arc<()>,
@@ -212,6 +235,7 @@ impl CodexThread {
         &self,
         expected_turn_id: &str,
         cancel: &CancellationToken,
+        questions: bool,
     ) -> Result<UpdatePause, SuspendTurnOutcome> {
         let (ready, paused) = oneshot::channel();
         let owner = Arc::new(());
@@ -229,12 +253,16 @@ impl CodexThread {
             }
             if !context.extension_data.insert_if(
                 UpdateRequest {
+                    questions,
                     owner: Arc::downgrade(&owner),
                     ready: Mutex::new(Some(ready)),
                 },
                 |old| old.is_none_or(|offer| offer.owner.upgrade().is_none()),
             ) {
                 return Err(SuspendTurnOutcome::UnsupportedTask);
+            }
+            if questions {
+                question::wake(context);
             }
             (
                 Arc::clone(&task.done).notified_owned(),
@@ -273,7 +301,10 @@ impl CodexThread {
         {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
         }
-        let pause = match self.request_update_pause(expected_turn_id, cancel).await {
+        let pause = match self
+            .request_update_pause(expected_turn_id, cancel, false)
+            .await
+        {
             Ok(pause) => pause,
             Err(reason) => return Ok(reason),
         };
@@ -306,16 +337,20 @@ impl CodexThread {
 }
 
 async fn has_background_work(session: &Session) -> bool {
+    has_other_work(session, false).await || *session.subscribe_elicitation_pause_state().borrow()
+}
+
+async fn has_other_work(session: &Session, reviewing_command: bool) -> bool {
     session.conversation.running_state().await.is_some()
         || super::async_compaction::running(session).await
         || session.services.code_mode_service.has_active_cells()
-        || !session
+        || session
             .services
             .unified_exec_manager
             .startup_publications
-            .is_empty()
-        || !session.approval_publications.is_empty()
-        || *session.subscribe_elicitation_pause_state().borrow()
+            .len()
+            != usize::from(reviewing_command)
+        || session.approval_publications.len() != usize::from(reviewing_command)
 }
 
 // [ag] A turn submitted before this operation wins the race with shutdown.
@@ -374,9 +409,20 @@ pub(super) async fn pause_for_update(
     context: &TurnContext,
     cancellation: &CancellationToken,
 ) -> bool {
+    pause_step(context, cancellation, None).await
+}
+
+async fn pause_step(
+    context: &TurnContext,
+    cancellation: &CancellationToken,
+    question: Option<PendingQuestion>,
+) -> bool {
     let Some(request) = context.extension_data.get::<UpdateRequest>() else {
         return false;
     };
+    if question.is_some() && !request.questions {
+        return false;
+    }
     let Some(owner) = request.owner.upgrade() else {
         return false;
     };
@@ -391,6 +437,7 @@ pub(super) async fn pause_for_update(
     let (release, resume) = oneshot::channel();
     if ready
         .send(UpdatePause {
+            question,
             turn_id: context.sub_id.clone(),
             release,
             _owner: owner,

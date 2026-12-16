@@ -4,6 +4,12 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Managed servers can transfer a local command awaiting its first approval before launch. Tests check the original command and count launches after approval and denial across two daemon exits.
+
+- Managed servers can transfer a pending local permission request. A regression test checks the grant after two daemon exits.
+
+- Compatible managed servers can transfer a single blocking question after the model finishes its response. Tests cover repeated updates, competing answers, disconnects and compatibility with older servers.
+
 - Managed servers can reconnect to a default WebSocket executor through a terminal worker. A regression test checks the final output and exit status across two changes of owner.
 - On macOS, terminal workers keep proxy connections open for native commands with a fixed network policy. Tests check bidirectional traffic on one connection across two changes of owner, denial after the second change, and exclusion of interactive approvals.
 

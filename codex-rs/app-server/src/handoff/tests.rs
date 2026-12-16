@@ -323,6 +323,64 @@ async fn ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request
 }
 
 #[tokio::test]
+async fn ag_handoff_keeps_one_question_answer_after_disconnect() {
+    use codex_app_server_protocol::JSONRPCResponse;
+    use codex_app_server_protocol::ServerRequestPayload;
+    use codex_app_server_protocol::ToolRequestUserInputParams;
+    let (tx, _rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
+    let router = super::Router::new("unused".into(), tx);
+    let admission = TurnAdmission::default();
+    let thread = ThreadId::new();
+    let client = ConnectionId(7);
+    let id = super::question::id(thread, uuid::Uuid::new_v4());
+    let (sender, _receiver) = tokio::sync::mpsc::channel(1);
+    let outgoing = crate::outgoing_message::OutgoingMessageSender::new(
+        sender,
+        codex_analytics::AnalyticsEventsClient::disabled(),
+    );
+    let payload = ServerRequestPayload::ToolRequestUserInput(ToolRequestUserInputParams {
+        thread_id: thread.to_string(),
+        turn_id: "turn".into(),
+        item_id: "choice".into(),
+        questions: vec![],
+        is_blocking: true,
+        auto_resolution_ms: None,
+    });
+    let (_, response) = outgoing
+        .send_with_id(Some(&[]), payload, Some(thread), id.clone())
+        .await;
+    let answer = |value| {
+        JSONRPCMessage::Response(JSONRPCResponse {
+            id: id.clone(),
+            result: json!({"answers":{"color":{"answers":[value]}}}),
+        })
+    };
+    let _pause = admission.pause_for_handoff().unwrap();
+    admission.allow_local([thread]);
+    router.routes.lock().await.local = Some([thread].into());
+    let Dispatch::Local(Some(permit)) = router.route(&admission, client, &answer("before")).await
+    else {
+        panic!("expected a reply guard");
+    };
+    assert!(!router.reserve(&admission, thread).await);
+    drop(permit);
+    assert!(router.reserve(&admission, thread).await);
+    for (client, value) in [(client, "Blue"), (ConnectionId(8), "Green")] {
+        assert!(matches!(
+            router.route(&admission, client, &answer(value)).await,
+            Dispatch::Handled
+        ));
+    }
+    router.close(client).await;
+    router.defer(&admission, thread, &outgoing).await;
+    assert_eq!(
+        response.await.unwrap().unwrap(),
+        json!({"answers":{"color":{"answers":["Blue"]}}})
+    );
+    assert!(!outgoing.has_pending_requests().await);
+}
+
+#[tokio::test]
 async fn ag_handoff_keeps_fork_and_side_context_on_one_writer() {
     let (tx, _rx) = tokio::sync::mpsc::channel(super::MAX_REQUESTS);
     let router = super::Router::new("unused".into(), tx);
@@ -410,7 +468,12 @@ async fn ag_handoff_accepts_idle_input_before_release() {
             Dispatch::Handled
         ));
     }
-    router.defer(&admission, id).await;
+    let (sender, _receiver) = tokio::sync::mpsc::channel(1);
+    let outgoing = crate::outgoing_message::OutgoingMessageSender::new(
+        sender,
+        codex_analytics::AnalyticsEventsClient::disabled(),
+    );
+    router.defer(&admission, id, &outgoing).await;
     for n in 1..=2 {
         let TransportEvent::IncomingMessage {
             connection_id,
@@ -429,7 +492,7 @@ async fn ag_handoff_accepts_idle_input_before_release() {
     }
     assert!(rx.try_recv().is_err());
     assert!(router.reserve(&admission, id).await);
-    router.finish(id).await;
+    router.finish(id).await.unwrap();
     assert_eq!(
         router.routes.lock().await.destination(client, &start(3)),
         Destination::Successor

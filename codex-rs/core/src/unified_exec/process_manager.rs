@@ -1712,6 +1712,7 @@ impl UnifiedExecProcessManager {
             call_id: context.call_id.clone(),
             tool_name: ToolName::plain("exec_command"),
         };
+        crate::session::pending_command::prepare(&req, &tool_ctx);
         let result = orchestrator
             .run(&mut runtime, &req, &tool_ctx)
             .await

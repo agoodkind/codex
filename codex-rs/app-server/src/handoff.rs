@@ -3,6 +3,7 @@
 mod bridge;
 mod coordination;
 mod pending;
+pub(crate) mod question;
 pub(super) use pending::MAX_REQUESTS;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod recovery;
@@ -90,6 +91,9 @@ pub(super) struct Router {
     live: bool,
     // [ag] Old receivers only understand completed terminal results.
     live_terminals: bool,
+    live_questions: bool,
+    live_permissions: bool,
+    live_command_reviews: bool,
     epoch: Option<Epoch>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     peer: Option<Arc<codex_app_server_daemon::SuccessorProcess>>,
@@ -152,10 +156,11 @@ impl Routes {
         let Some(local) = self.local.as_ref() else {
             return Destination::Local;
         };
-        let JSONRPCMessage::Request(request) = message else {
-            return bridge::for_successor(message).into();
+        let target = match message {
+            JSONRPCMessage::Request(request) => thread_id(request),
+            _ => question::destination(message),
         };
-        if let Some(id) = thread_id(request) {
+        if let Some(id) = target {
             if let Some(pending) = self.transferring.get_mut(&id) {
                 let Some(entry) = self.budget.reserve(client, message) else {
                     return Destination::Full;
@@ -171,6 +176,7 @@ impl Routes {
             if self.live
                 && !self.recovery.returning
                 && !self.recovery.reverse
+                && let JSONRPCMessage::Request(request) = message
                 && matches!(
                     request.method.as_str(),
                     "thread/queue/add"
@@ -187,6 +193,9 @@ impl Routes {
             }
             return (!local.contains(&id)).into();
         }
+        let JSONRPCMessage::Request(request) = message else {
+            return bridge::for_successor(message).into();
+        };
         if self.returning.is_some() || self.recovery.returning || self.recovery.reverse {
             return Destination::Local;
         }
@@ -204,6 +213,9 @@ impl Router {
             path,
             live: false,
             live_terminals: false,
+            live_questions: false,
+            live_permissions: false,
+            live_command_reviews: false,
             epoch: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             peer: None,
@@ -237,7 +249,9 @@ impl Router {
         let mut routes = self.routes.lock().await;
         routes.peers.remove(&id);
         for batch in routes.transferring.values_mut() {
-            batch.retain(|entry| entry.client != id);
+            batch.retain(|entry| {
+                entry.client != id || question::destination(&entry.message()).is_some()
+            });
         }
     }
 
@@ -381,7 +395,8 @@ impl Router {
                         };
                         admission.admit_routed(thread, kind)
                     }),
-                    _ => None,
+                    _ => question::destination(message)
+                        .and_then(|thread| admission.admit_routed(thread, ChatRequest::Continue)),
                 };
                 return Dispatch::Local(permit);
             }
@@ -402,7 +417,9 @@ impl Router {
             }
             Destination::Buffered => Dispatch::Handled,
             Destination::Full => {
-                if let JSONRPCMessage::Request(request) = message
+                if question::destination(message).is_some() {
+                    self.disconnect(id).await;
+                } else if let JSONRPCMessage::Request(request) = message
                     && let Some(thread) = thread_id(request)
                     && !self.updating(id, request.id.clone(), thread, false).await
                 {
@@ -475,13 +492,13 @@ impl Router {
         Ok(())
     }
 
-    async fn finish(&self, id: ThreadId) {
+    async fn finish(&self, id: ThreadId) -> Result<()> {
         // Flush older requests first, including a resume submitted during the change.
         loop {
             let batch = {
                 let mut routes = self.routes.lock().await;
                 let Some(pending) = routes.transferring.get_mut(&id) else {
-                    return;
+                    return Ok(());
                 };
                 if pending.is_empty() {
                     routes.transferring.remove(&id);
@@ -491,12 +508,18 @@ impl Router {
                     if let Some(local) = &mut routes.local {
                         local.remove(&id);
                     }
-                    return;
+                    return Ok(());
                 }
                 std::mem::take(pending)
             };
             for entry in batch {
-                self.send(entry.client, entry.message()).await;
+                let message = entry.message();
+                #[cfg(unix)]
+                if question::destination(&message).is_some() {
+                    question::forward(&self.path, &message).await?;
+                    continue;
+                }
+                self.send(entry.client, message).await;
             }
         }
     }
@@ -550,15 +573,28 @@ impl Router {
         true
     }
 
-    async fn defer(&self, admission: &crate::turn_admission::TurnAdmission, id: ThreadId) {
-        if let Some(pending) = self.routes.lock().await.transferring.remove(&id) {
+    async fn defer(
+        &self,
+        admission: &crate::turn_admission::TurnAdmission,
+        id: ThreadId,
+        outgoing: &crate::outgoing_message::OutgoingMessageSender,
+    ) {
+        let pending = self.routes.lock().await.transferring.remove(&id);
+        if let Some(pending) = pending {
             admission.allow_local([id]);
-            self.replay_local(pending);
+            self.replay_local(pending, outgoing).await;
         }
     }
 
-    fn replay_local(&self, pending: Pending) {
+    async fn replay_local(
+        &self,
+        pending: Pending,
+        outgoing: &crate::outgoing_message::OutgoingMessageSender,
+    ) {
         for entry in pending {
+            if question::deliver(outgoing, entry.message()).await {
+                continue;
+            }
             // Each entry reserves a slot until the transport dequeues it.
             if self.replay.try_send(entry).is_err() {
                 tracing::warn!("The local dispatcher closed during handoff");
@@ -597,7 +633,7 @@ impl Router {
                 transfer::Release::Gone => {
                     self.routes.lock().await.transferring.entry(id).or_default();
                     self.record_chat("closed", id, None).await;
-                    self.finish(id).await;
+                    self.finish(id).await?;
                     tracing::info!(%id, elapsed_ms = started.elapsed().as_millis(), "Released closed chat");
                     return Ok(());
                 }
@@ -635,14 +671,19 @@ impl Router {
                             false,
                         )
                         .await;
-                        self.finish(member.id).await;
+                        self.finish(member.id).await?;
                     }
                     self.record("running", Some(&transfer), None).await;
                     tracing::info!(%id, owner = target, elapsed_ms = started.elapsed().as_millis(), "Transferred chat");
                     return Ok(());
                 }
             };
-            self.defer(&processor.turn_admission, id).await;
+            self.defer(
+                &processor.turn_admission,
+                id,
+                &processor.thread_processor.outgoing,
+            )
+            .await;
             if last != Some(reason) {
                 tracing::info!(%id, ?reason, "Waiting to transfer chat");
                 last = Some(reason);
@@ -817,7 +858,8 @@ impl Router {
             Self::notice(processor, &clients, id, version(), false, false).await;
         }
         for batch in pending.into_values() {
-            self.replay_local(batch);
+            self.replay_local(batch, &processor.thread_processor.outgoing)
+                .await;
         }
     }
 

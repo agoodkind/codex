@@ -172,6 +172,9 @@ pub(super) async fn connect(
 
 // The two servers can issue the same approval ID. Keep integer and string IDs distinct.
 fn wrap(id: &RequestId) -> Result<RequestId> {
+    if super::question::thread(id).is_some() {
+        return Ok(id.clone());
+    }
     Ok(RequestId::String(format!(
         "{REQUEST_PREFIX}{}",
         serde_json::to_string(id)?
@@ -573,7 +576,9 @@ impl Bridge {
             JSONRPCMessage::Error(error) => Some(&mut error.id),
             _ => None,
         };
-        if let Some(id) = id {
+        if let Some(id) = id
+            && super::question::thread(id).is_none()
+        {
             *id = unwrap_id(id).context("The response does not belong to the successor")?;
         }
         self.submit(message, None).await

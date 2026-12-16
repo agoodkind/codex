@@ -164,7 +164,10 @@ pub(crate) async fn apply_bespoke_event_handling(
     let assessment_starts_command = msg.guardian_command_start().is_some();
     match msg {
         EventMsg::TurnStarted(payload) => {
-            outgoing.abort_pending_server_requests().await;
+            // [ag] The successor registers this turn's question before starting its task.
+            if !crate::handoff::question::restoring(&conversation, &payload.turn_id) {
+                outgoing.abort_pending_server_requests().await;
+            }
             thread_watch_manager
                 .note_turn_started(&conversation_id.to_string())
                 .await;
@@ -689,28 +692,11 @@ pub(crate) async fn apply_bespoke_event_handling(
             let permission_guard = thread_watch_manager
                 .note_permission_requested(&conversation_id.to_string())
                 .await;
-            let available_decisions = ev
-                .effective_available_decisions()
-                .into_iter()
-                .map(CommandExecutionApprovalDecision::from)
-                .collect::<Vec<_>>();
-            let ExecApprovalRequestEvent {
-                kind,
-                call_id,
-                approval_id,
-                turn_id,
-                environment_id,
-                started_at_ms,
-                command,
-                cwd,
-                reason,
-                network_approval_context,
-                proposed_execpolicy_amendment,
-                proposed_network_policy_amendments,
-                additional_permissions,
-                parsed_cmd,
-                ..
-            } = ev;
+            let approval_id = ev.approval_id.clone();
+            let call_id = ev.call_id.clone();
+            let turn_id = ev.turn_id.clone();
+            let is_network_approval = ev.network_approval_context.is_some();
+            let cwd = ev.cwd.clone();
             let cwd_uri = match PathUri::try_from(cwd.clone()) {
                 Ok(cwd) => cwd,
                 Err(err) => {
@@ -728,60 +714,25 @@ pub(crate) async fn apply_bespoke_event_handling(
                     return;
                 }
             };
-            // Approval requests retain the exact command; only history is redacted.
-            let command_actions = match cwd_uri.to_abs_path() {
-                Ok(native_cwd) => parsed_cmd
-                    .iter()
-                    .cloned()
-                    .map(|parsed| V2ParsedCommand::from_core_with_cwd(parsed, &native_cwd))
-                    .collect(),
-                Err(_) => vec![V2ParsedCommand::Unknown {
-                    command: shlex_join(&command),
-                }],
-            };
-            let network_approval_context =
-                network_approval_context.map(V2NetworkApprovalContext::from);
-            let (command, cwd, command_actions) = if network_approval_context.is_some() {
-                (None, None, None)
-            } else {
-                (Some(shlex_join(&command)), Some(cwd), Some(command_actions))
-            };
-            let proposed_execpolicy_amendment_v2 =
-                proposed_execpolicy_amendment.map(V2ExecPolicyAmendment::from);
-            let proposed_network_policy_amendments_v2 =
-                proposed_network_policy_amendments.map(|amendments| {
-                    amendments
-                        .into_iter()
-                        .map(V2NetworkPolicyAmendment::from)
-                        .collect()
-                });
-            let additional_permissions =
-                additional_permissions.map(V2AdditionalPermissionProfile::from);
 
-            let is_network_approval = network_approval_context.is_some();
-            let params = CommandExecutionRequestApprovalParams {
-                kind: kind.into(),
-                thread_id: conversation_id.to_string(),
-                turn_id: turn_id.clone(),
-                item_id: call_id.clone(),
-                started_at_ms,
-                approval_id: approval_id.clone(),
-                environment_id,
-                reason,
-                network_approval_context,
-                command,
-                cwd,
-                command_actions,
-                additional_permissions,
-                proposed_execpolicy_amendment: proposed_execpolicy_amendment_v2,
-                proposed_network_policy_amendments: proposed_network_policy_amendments_v2,
-                available_decisions: Some(available_decisions),
+            let payload = command_payload(conversation_id, ev, cwd_uri);
+            let registration = if !is_network_approval && approval_id.is_none() {
+                conversation
+                    .pending_command_review(&turn_id, &call_id)
+                    .await
+            } else {
+                None
             };
-            let (pending_request_id, rx) = outgoing
-                .send_request(ServerRequestPayload::CommandExecutionRequestApproval(
-                    params,
-                ))
-                .await;
+            let (pending_request_id, rx) = if let Some((id, _)) = &registration {
+                let request_id = crate::handoff::question::id(conversation_id, *id);
+                if let Some(receiver) = crate::handoff::question::take(&conversation, &request_id) {
+                    (request_id, receiver)
+                } else {
+                    outgoing.send_question(payload, request_id).await
+                }
+            } else {
+                outgoing.send_request(payload).await
+            };
             let permission_guard = if is_network_approval {
                 thread_state.lock().await.network_approvals.insert(
                     approval_id.as_ref().unwrap_or(&call_id).clone(),
@@ -796,16 +747,24 @@ pub(crate) async fn apply_bespoke_event_handling(
             };
             let responses = thread_state.lock().await.response_tasks.clone();
             responses.spawn(async move {
-                on_command_execution_request_approval_response(
+                let response = on_command_execution_request_approval_response(
                     event_turn_id,
                     approval_id.unwrap_or(call_id),
-                    pending_request_id,
+                    pending_request_id.clone(),
                     rx,
                     conversation,
                     thread_state,
                     permission_guard,
-                )
-                .await;
+                );
+                if let Some((_, retired)) = registration {
+                    tokio::select! {
+                        biased;
+                        ()=retired.cancelled()=>outgoing.withdraw_prompt(&pending_request_id).await,
+                        ()=response=>{}
+                    }
+                } else {
+                    response.await;
+                }
             });
         }
         EventMsg::NetworkApprovalResolved { approval_id } => {
@@ -826,37 +785,19 @@ pub(crate) async fn apply_bespoke_event_handling(
             let user_input_guard = thread_watch_manager
                 .note_user_input_requested(&conversation_id.to_string())
                 .await;
-            let questions = request
-                .questions
-                .into_iter()
-                .map(|question| ToolRequestUserInputQuestion {
-                    id: question.id,
-                    header: question.header,
-                    question: question.question,
-                    is_other: question.is_other,
-                    is_secret: question.is_secret,
-                    options: question.options.map(|options| {
-                        options
-                            .into_iter()
-                            .map(|option| ToolRequestUserInputOption {
-                                label: option.label,
-                                description: option.description,
-                            })
-                            .collect()
-                    }),
-                })
-                .collect();
-            let params = ToolRequestUserInputParams {
-                thread_id: conversation_id.to_string(),
-                turn_id: request.turn_id,
-                item_id: request.call_id,
-                questions,
-                is_blocking: request.is_blocking,
-                auto_resolution_ms: request.auto_resolution_ms,
+            let Some(id) = request.reply_id else {
+                return;
             };
-            let (pending_request_id, rx) = outgoing
-                .send_request(ServerRequestPayload::ToolRequestUserInput(params))
-                .await;
+            let request_id = crate::handoff::question::id(conversation_id, id);
+            let (pending_request_id, rx) = if let Some(receiver) =
+                crate::handoff::question::take(&conversation, &request_id)
+            {
+                (request_id, receiver)
+            } else {
+                outgoing
+                    .send_question(question_payload(conversation_id, request), request_id)
+                    .await
+            };
             let responses = thread_state.lock().await.response_tasks.clone();
             responses.spawn(async move {
                 on_request_user_input_response(
@@ -966,9 +907,22 @@ pub(crate) async fn apply_bespoke_event_handling(
                 reason: request.reason,
                 permissions: request.permissions.into(),
             };
-            let (pending_request_id, rx) = outgoing
-                .send_request(ServerRequestPayload::PermissionsRequestApproval(params))
-                .await;
+            let Some(id) = request.reply_id else {
+                return;
+            };
+            let request_id = crate::handoff::question::id(conversation_id, id);
+            let (pending_request_id, rx) = if let Some(receiver) =
+                crate::handoff::question::take(&conversation, &request_id)
+            {
+                (request_id, receiver)
+            } else {
+                outgoing
+                    .send_question(
+                        ServerRequestPayload::PermissionsRequestApproval(params),
+                        request_id,
+                    )
+                    .await
+            };
             let pending_response = PendingRequestPermissionsResponse {
                 reply,
                 pending_request_id,
@@ -1730,6 +1684,129 @@ async fn handle_error_notification(
     .await;
 }
 
+pub(crate) fn command_payload(
+    conversation_id: ThreadId,
+    ev: ExecApprovalRequestEvent,
+    cwd_uri: PathUri,
+) -> ServerRequestPayload {
+    let available_decisions = ev
+        .effective_available_decisions()
+        .into_iter()
+        .map(CommandExecutionApprovalDecision::from)
+        .collect::<Vec<_>>();
+    let ExecApprovalRequestEvent {
+        kind,
+        call_id,
+        approval_id,
+        turn_id,
+        environment_id,
+        started_at_ms,
+        command,
+        cwd,
+        reason,
+        network_approval_context,
+        proposed_execpolicy_amendment,
+        proposed_network_policy_amendments,
+        additional_permissions,
+        parsed_cmd,
+        ..
+    } = ev;
+    // Approval requests retain the exact command; only history is redacted.
+    let command_actions = match cwd_uri.to_abs_path() {
+        Ok(native_cwd) => parsed_cmd
+            .iter()
+            .cloned()
+            .map(|parsed| V2ParsedCommand::from_core_with_cwd(parsed, &native_cwd))
+            .collect(),
+        Err(_) => vec![V2ParsedCommand::Unknown {
+            command: shlex_join(&command),
+        }],
+    };
+    let network_approval_context = network_approval_context.map(V2NetworkApprovalContext::from);
+    let (command, cwd, command_actions) = if network_approval_context.is_some() {
+        (None, None, None)
+    } else {
+        (Some(shlex_join(&command)), Some(cwd), Some(command_actions))
+    };
+    let proposed_execpolicy_amendment_v2 =
+        proposed_execpolicy_amendment.map(V2ExecPolicyAmendment::from);
+    let proposed_network_policy_amendments_v2 =
+        proposed_network_policy_amendments.map(|amendments| {
+            amendments
+                .into_iter()
+                .map(V2NetworkPolicyAmendment::from)
+                .collect()
+        });
+    let additional_permissions = additional_permissions.map(V2AdditionalPermissionProfile::from);
+
+    let params = CommandExecutionRequestApprovalParams {
+        kind: kind.into(),
+        thread_id: conversation_id.to_string(),
+        turn_id: turn_id.clone(),
+        item_id: call_id.clone(),
+        started_at_ms,
+        approval_id: approval_id.clone(),
+        environment_id,
+        reason,
+        network_approval_context,
+        command,
+        cwd,
+        command_actions,
+        additional_permissions,
+        proposed_execpolicy_amendment: proposed_execpolicy_amendment_v2,
+        proposed_network_policy_amendments: proposed_network_policy_amendments_v2,
+        available_decisions: Some(available_decisions),
+    };
+
+    ServerRequestPayload::CommandExecutionRequestApproval(params)
+}
+
+pub(crate) fn question_payload(
+    conversation_id: ThreadId,
+    request: codex_protocol::request_user_input::RequestUserInputEvent,
+) -> ServerRequestPayload {
+    let questions = request
+        .questions
+        .into_iter()
+        .map(|entry| {
+            let codex_protocol::request_user_input::RequestUserInputQuestion {
+                id,
+                header,
+                question,
+                is_other,
+                is_secret,
+                options,
+            } = entry;
+            ToolRequestUserInputQuestion {
+                id,
+                header,
+                question,
+                is_other,
+                is_secret,
+                options: options.map(|options| {
+                    options
+                        .into_iter()
+                        .map(|option| ToolRequestUserInputOption {
+                            label: option.label,
+                            description: option.description,
+                        })
+                        .collect()
+                }),
+            }
+        })
+        .collect();
+    let params = ToolRequestUserInputParams {
+        thread_id: conversation_id.to_string(),
+        turn_id: request.turn_id,
+        item_id: request.call_id,
+        questions,
+        is_blocking: request.is_blocking,
+        auto_resolution_ms: request.auto_resolution_ms,
+    };
+
+    ServerRequestPayload::ToolRequestUserInput(params)
+}
+
 async fn on_request_user_input_response(
     outgoing: ThreadScopedOutgoingMessageSender,
     reply: codex_core::ReplyTo<CoreRequestUserInputResponse>,
@@ -1741,6 +1818,7 @@ async fn on_request_user_input_response(
     let Some(response) = finish_prompt(
         &outgoing,
         reply.closed(),
+        || reply.transferred(),
         pending_request_id,
         receiver,
         &thread_state,
@@ -1895,6 +1973,7 @@ async fn on_request_permissions_response(
     let Some(response) = finish_prompt(
         &outgoing,
         reply.closed(),
+        || reply.transferred(),
         pending_request_id.clone(),
         receiver,
         &thread_state,

@@ -260,6 +260,31 @@ impl ThreadScopedOutgoingMessageSender {
             .await
     }
 
+    pub(crate) async fn send_question(
+        &self,
+        request: ServerRequestPayload,
+        id: RequestId,
+    ) -> (RequestId, oneshot::Receiver<ClientRequestResult>) {
+        if self.outgoing.retiring.get().is_none()
+            || !matches!(
+                &request,
+                ServerRequestPayload::PermissionsRequestApproval(_)
+                    | ServerRequestPayload::CommandExecutionRequestApproval(_)
+            ) && !matches!(&request, ServerRequestPayload::ToolRequestUserInput(params)
+                    if params.is_blocking && params.auto_resolution_ms.is_none())
+        {
+            return self.send_request(request).await;
+        }
+        self.outgoing
+            .send_with_id(
+                Some(&self.connection_ids),
+                request,
+                Some(self.thread_id),
+                id,
+            )
+            .await
+    }
+
     pub(crate) fn track_effective_permissions_approval_response(
         &self,
         request_id: RequestId,
@@ -530,7 +555,17 @@ impl OutgoingMessageSender {
         request: ServerRequestPayload,
         thread_id: Option<ThreadId>,
     ) -> (RequestId, oneshot::Receiver<ClientRequestResult>) {
-        let id = self.next_request_id();
+        self.send_with_id(connection_ids, request, thread_id, self.next_request_id())
+            .await
+    }
+
+    pub(crate) async fn send_with_id(
+        &self,
+        connection_ids: Option<&[ConnectionId]>,
+        request: ServerRequestPayload,
+        thread_id: Option<ThreadId>,
+        id: RequestId,
+    ) -> (RequestId, oneshot::Receiver<ClientRequestResult>) {
         let outgoing_message_id = id.clone();
         let request = request.request_with_id(outgoing_message_id.clone());
         let user_verification = matches!(

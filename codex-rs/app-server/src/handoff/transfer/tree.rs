@@ -125,6 +125,8 @@ impl Transfer {
             snapshot_id,
             command_ids,
             history_ids,
+            question_id: None,
+            question: None,
             temporary,
             commands,
             snapshot,
@@ -159,6 +161,10 @@ impl Transfer {
                 let payload = serde_json::to_vec(&(member.id, &member.turn_id, snapshot.vars()))?;
                 codex_app_server_transport::send_turn_snapshot(path, id, &payload).await?;
             }
+            if let (Some(id), Some(question)) = (member.question_id, &member.question) {
+                let payload = serde_json::to_vec(&(member.id, question))?;
+                codex_app_server_transport::send_turn_snapshot(path, id, &payload).await?;
+            }
             for (&id, command) in member.command_ids.iter().zip(&member.commands) {
                 let payload = serde_json::to_vec(&(member.id, command))?;
                 codex_app_server_transport::send_turn_snapshot(path, id, &payload).await?;
@@ -191,6 +197,19 @@ impl Transfer {
                 "Private turn snapshot does not match the transfer"
             );
             self.snapshot = Some(EnvironmentSnapshot::from_vars(vars));
+        }
+        if let Some(id) = self.question_id {
+            let payload = codex_app_server_transport::take_turn_snapshot(id)?;
+            let (thread, question): (ThreadId, codex_core::PendingQuestion) =
+                serde_json::from_slice(&payload)
+                    .map_err(|_| anyhow::anyhow!("Invalid private question"))?;
+            ensure!(
+                self.id == thread
+                    && self.turn_id.as_ref() == Some(&question.turn_id)
+                    && question.transferable(),
+                "Question does not match the transferred turn"
+            );
+            self.question = Some(question);
         }
         for &id in &self.command_ids {
             let payload = codex_app_server_transport::take_turn_snapshot(id)?;
@@ -238,7 +257,8 @@ pub(super) async fn release(
     let mut reserved = Vec::new();
     let mut blocker = Blocker::ActiveTree;
     let outcome = manager
-        .suspend_agent_tree_for_update(root, cancel, async |ids| {
+        .suspend_agent_tree_with_questions(root, cancel, router.live_questions, async |questions| {
+            let ids: Vec<_> = questions.iter().map(|(id, _)| *id).collect();
             if ids.len() != registered.len() || cancel.is_cancelled() {
                 return false;
             }
@@ -249,7 +269,7 @@ pub(super) async fn release(
                 return false;
             }
             reserved = ids;
-            for &member in &reserved {
+            for (member, question) in questions {
                 let Some(thread) = registered.get(&member) else {
                     return false;
                 };
@@ -262,11 +282,32 @@ pub(super) async fn release(
                         .lock()
                         .await
                         .contains_key(&member)
-                    || !requests_resolved(processor, member).await
+                    || match &question {
+                        Some(question) => {
+                            (!router.live_permissions
+                                && matches!(
+                                    question.action,
+                                    codex_core::PendingAction::Permissions { .. }
+                                ))
+                                || (!router.live_command_reviews
+                                    && matches!(
+                                        question.action,
+                                        codex_core::PendingAction::Command { .. }
+                                    ))
+                                || !without_interrupts(processor, member).await
+                                || !crate::handoff::question::pending(
+                                    &threads.outgoing,
+                                    member,
+                                    question,
+                                )
+                                .await
+                        }
+                        None => !requests_resolved(processor, member).await,
+                    }
                 {
                     return false;
                 }
-                let Some(info) = Transfer::capture(thread).await else {
+                let Some(mut info) = Transfer::capture(thread).await else {
                     return false;
                 };
                 if !router.live_terminals
@@ -276,6 +317,13 @@ pub(super) async fn release(
                         .any(codex_core::CompletedCommand::is_live)
                 {
                     return false;
+                }
+                if let Some(question) = question {
+                    if info.turn_id.as_ref() != Some(&question.turn_id) {
+                        return false;
+                    }
+                    info.question_id = Some(uuid::Uuid::now_v7());
+                    info.question = Some(question);
                 }
                 captured.push(info);
             }
@@ -329,7 +377,9 @@ pub(super) async fn release(
         .await?;
     let Some(outcome) = outcome else {
         for member in reserved {
-            router.defer(&processor.turn_admission, member).await;
+            router
+                .defer(&processor.turn_admission, member, &threads.outgoing)
+                .await;
         }
         return Ok(Release::Deferred(blocker));
     };
@@ -444,6 +494,18 @@ pub(in crate::handoff) async fn resume(
         if let Err(error) = resume_member(processor, member, &barrier).await {
             barrier.abort().await;
             return Err(error);
+        }
+    }
+    for member in transfer.members() {
+        if let Some(question) = &member.question {
+            let threads = &processor.thread_processor;
+            let thread = threads.thread_manager.get_thread(member.id).await?;
+            if let Err(error) =
+                crate::handoff::question::stage(&threads.outgoing, &thread, question).await
+            {
+                barrier.abort().await;
+                return Err(error);
+            }
         }
     }
     for thread in terminals {
