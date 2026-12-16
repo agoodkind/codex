@@ -59,6 +59,8 @@ pub(super) struct Transfer {
     response_id: Option<uuid::Uuid>,
     #[serde(skip)]
     response: Option<Vec<u8>>,
+    #[serde(default)]
+    compaction: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     command_ids: Vec<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -358,6 +360,7 @@ pub(super) async fn release(
         _launch: launch,
         response_id: None,
         response: None,
+        compaction: false,
     };
     retire(processor, id, &thread).await?;
     Ok(Release::Ready(Box::new(transfer)))

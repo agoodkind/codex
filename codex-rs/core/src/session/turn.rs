@@ -259,6 +259,8 @@ pub(crate) async fn run_turn(
         };
     }
     let auto_compaction_enabled = sess.allows_auto_compaction();
+    #[cfg(unix)]
+    super::async_compaction::CompactionCheckpoint::bind_to_turn(&sess, &turn_context)?;
     let auto_summarization_enabled =
         auto_compaction_enabled && !turn_context.config.features.enabled(Feature::TokenBudget);
     if crate::guardian::is_basic_session_source(&turn_context.session_source) {
@@ -1909,6 +1911,36 @@ async fn run_pre_sampling_compact(
     client_session: &mut ModelClientSession,
     cancellation_token: &CancellationToken,
 ) -> CodexResult<()> {
+    #[cfg(unix)]
+    if turn_context
+        .extension_data
+        .get::<super::async_compaction::CompactionCheckpoint>()
+        .is_some()
+    {
+        // [ag] The previous owner recorded this turn's input before starting compaction.
+        turn_context
+            .extension_data
+            .get_or_init(|| RecordedTurnInput);
+        let step = sess
+            .capture_step_context(Arc::clone(turn_context), cancellation_token)
+            .await?;
+        if !run_auto_compact(
+            sess,
+            Arc::clone(&step),
+            step,
+            client_session,
+            CompactionReason::ContextLimit,
+            CompactionPhase::MidTurn,
+            None,
+        )
+        .await?
+        {
+            return Err(CodexErr::Fatal(
+                "The recovered turn did not install its compaction".into(),
+            ));
+        }
+        return Ok(());
+    }
     maybe_run_previous_model_inline_compact(sess, turn_context, client_session, cancellation_token)
         .await?;
     let token_status =
@@ -3614,7 +3646,9 @@ async fn try_run_sampling_request(
             biased;
             () = requested => {
                 #[cfg(unix)]
-                if super::turn_suspension::stream_pause_requested(&turn_context) && response.resumable.load(Ordering::Acquire) {
+                if super::turn_suspension::stream_pause_requested(&turn_context)
+                    && let Some(_guard) = response.reserve_pause()
+                {
                     turn_context.extension_data.insert_arc(Arc::clone(&response));
                     response.detached.store(true,Ordering::Release);
                     if super::turn_suspension::pause_for_update(&turn_context,&cancellation_token).await {

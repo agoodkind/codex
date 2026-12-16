@@ -20,6 +20,8 @@ const MAX_BUFFERED_EVENTS: usize = 65_535;
 
 #[derive(Default)]
 pub(super) struct ResponseDelivery {
+    #[cfg(unix)]
+    worker: Option<Arc<crate::unified_exec::host::response::Sampling>>,
     attempt: Option<SamplingAttempt>,
     held: Vec<ResponseEvent>,
     wait_for_output: bool,
@@ -40,6 +42,10 @@ impl ResponseDelivery {
         wait_for_output: bool,
     ) -> Self {
         Self {
+            #[cfg(unix)]
+            worker: crate::unified_exec::host::response::ACTIVE
+                .try_with(Arc::clone)
+                .ok(),
             attempt: attempt.take(),
             held: Vec::new(),
             wait_for_output,
@@ -103,6 +109,13 @@ impl ResponseDelivery {
                 return tx.send(event.into()).await.is_ok();
             }
         };
+        // [ag] Only the owner of the response may run completion hooks and post usage.
+        #[cfg(unix)]
+        if let Some(worker) = self.worker.as_ref()
+            && !worker.begin_settlement().await
+        {
+            return false;
+        }
         let hooks = self.attempt.as_mut().and_then(|attempt| {
             let owner = attempt.owner_cancellation.clone();
             attempt.start_post_hooks(report).map(|hooks| (owner, hooks))
@@ -194,4 +207,51 @@ impl ResponseDelivery {
             }
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn ag_live_compaction_only_the_current_owner_settles_usage() {
+    use crate::unified_exec::host::response::{ACTIVE, Sampling};
+    let (session, turn) = crate::session::tests::make_session_and_context().await;
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    let mut delivered = 0;
+    for committed in [true, false] {
+        let worker = Arc::new(Sampling::default());
+        worker.resumable.store(true, Ordering::Release);
+        let mut delivery = ACTIVE.sync_scope(Arc::clone(&worker), || {
+            ResponseDelivery::new(
+                &mut None,
+                Some((Arc::clone(&session), Arc::clone(&turn))),
+                false,
+            )
+        });
+        let (tx, mut rx) = mpsc::channel(1);
+        let event = Ok(ResponseEvent::Completed {
+            response_id: "one-response".into(),
+            token_usage: Some(codex_protocol::protocol::TokenUsage {
+                total_tokens: 42,
+                ..Default::default()
+            }),
+            usage_metadata: None,
+            reasoning_removals: None,
+            end_turn: Some(true),
+            engine_timing: None,
+        });
+        let guard = worker.reserve_pause().unwrap();
+        worker.detached.store(true, Ordering::Release);
+        let send = delivery.send_or_hold(event, &tx);
+        tokio::pin!(send);
+        assert!(futures::poll!(send.as_mut()).is_pending());
+        worker.detached.store(committed, Ordering::Release);
+        drop(guard);
+        assert_eq!(send.await, !committed);
+        if let Ok(event) = rx.try_recv() {
+            assert!(matches!(event.hook_output.posting, ChargePosting::Posted));
+            delivered += 1;
+        }
+        assert!(worker.reserve_pause().is_none());
+    }
+    assert_eq!(delivered, 1);
 }

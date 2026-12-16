@@ -206,7 +206,19 @@ async fn run_remote_compact_task_inner(
         phase,
     )
     .await;
-    let pre_compact_outcome = run_pre_compact_hooks(sess, turn_context, trigger).await;
+    #[cfg(unix)]
+    let restored = turn_context
+        .extension_data
+        .remove::<crate::session::async_compaction::CompactionCheckpoint>();
+    #[cfg(unix)]
+    let resume_item = restored.as_ref().map(|saved| saved.item.clone());
+    #[cfg(not(unix))]
+    let resume_item: Option<String> = None;
+    let pre_compact_outcome = if resume_item.is_some() {
+        PreCompactHookOutcome::Continue
+    } else {
+        run_pre_compact_hooks(sess, turn_context, trigger).await
+    };
     match pre_compact_outcome {
         PreCompactHookOutcome::Continue => {}
         PreCompactHookOutcome::Stopped => {
@@ -222,7 +234,9 @@ async fn run_remote_compact_task_inner(
             return Err(error);
         }
     }
-    let started_item = if candidate.is_none() && !sess.defer_compaction_start(turn_context, phase) {
+    let started_item = if let Some(id) = resume_item {
+        Some(TurnItem::ContextCompaction(ContextCompactionItem { id }))
+    } else if candidate.is_none() && !sess.defer_compaction_start(turn_context, phase) {
         let item = TurnItem::ContextCompaction(ContextCompactionItem::new());
         sess.emit_turn_item_started(turn_context, &item).await;
         Some(item)
@@ -235,7 +249,27 @@ async fn run_remote_compact_task_inner(
         candidate
     };
     // Box the combined request/install future to keep it off the turn stack.
-    let result = Box::pin(run_compaction(
+    #[cfg(unix)]
+    let foreground = if matches!(phase, CompactionPhase::MidTurn)
+        && candidate.is_none()
+        && Arc::ptr_eq(step_context, replacement_step_context)
+        && turn_context.launch_environment.is_managed()
+        && !crate::guardian::is_basic_session_source(&turn_context.session_source)
+        && let Some(item) = &started_item
+    {
+        Some(crate::session::async_compaction::Foreground::new(
+            item.id(),
+            restored,
+            sess.services.model_client.auth_owner(),
+        ))
+    } else if restored.is_some() {
+        return Err(CodexErr::Fatal(
+            "The restored turn cannot resume HTTP compaction".into(),
+        ));
+    } else {
+        None
+    };
+    let operation = Box::pin(run_compaction(
         sess,
         step_context,
         replacement_step_context,
@@ -246,8 +280,18 @@ async fn run_remote_compact_task_inner(
         started_item.as_ref(),
         candidate.map(|candidate| *candidate),
         fallback,
-    ))
-    .await;
+    ));
+    #[cfg(unix)]
+    let result = match foreground {
+        Some(transfer) => {
+            crate::session::async_compaction::FOREGROUND
+                .scope(transfer, operation)
+                .await
+        }
+        None => operation.await,
+    };
+    #[cfg(not(unix))]
+    let result = operation.await;
     // Keep the registration through installation, not just through receiving the summary.
     let interrupted = SamplingInterrupt::enabled(turn_context)
         && SamplingInterrupt::unregister(sess, turn_context).await;
@@ -381,30 +425,38 @@ async fn run_remote_compaction_request_v2(
             responses_metadata,
             &trace,
         );
-        let result = match request
-            .open(
-                sess,
-                step_context,
-                &settings.model_info.slug,
-                cancellation,
-                async {
-                    if interrupt_at_boundary {
-                        SamplingInterrupt::register(sess, turn_context, &interrupt_request).await?;
-                    }
-                    send.await
-                },
-            )
-            .or_cancel(cancellation)
-            .await?
-        {
+        let open = request.open(
+            sess,
+            step_context,
+            &settings.model_info.slug,
+            cancellation,
+            async {
+                if interrupt_at_boundary {
+                    SamplingInterrupt::register(sess, turn_context, &interrupt_request).await?;
+                }
+                send.await
+            },
+        );
+        #[cfg(unix)]
+        let open =
+            crate::session::async_compaction::Foreground::send(sess, turn_context, prompt, open);
+        let result = match open.or_cancel(cancellation).await? {
             Ok(stream) => {
-                collect_compaction_output(
+                let collect = collect_compaction_output(
                     sess,
                     turn_context,
                     stream,
                     CompactionRequestKind::Foreground(cancellation),
-                )
-                .await
+                );
+                #[cfg(unix)]
+                let collect = crate::session::async_compaction::Foreground::collect(
+                    sess,
+                    turn_context,
+                    prompt,
+                    cancellation,
+                    collect,
+                );
+                collect.await
             }
             Err(err) => Err(err),
         };
@@ -413,6 +465,11 @@ async fn run_remote_compaction_request_v2(
             && SamplingInterrupt::unregister(sess, turn_context).await
         {
             return Err(CodexErr::TurnAborted);
+        }
+        // [ag] A failed attachment cannot authorize a second provider request.
+        #[cfg(unix)]
+        if result.is_err() && crate::session::async_compaction::Foreground::resuming() {
+            return result;
         }
         match result {
             Ok(compaction_output) => return Ok(compaction_output),

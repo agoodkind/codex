@@ -95,6 +95,7 @@ pub(super) struct Router {
     live_permissions: bool,
     live_command_reviews: bool,
     live_responses: bool,
+    live_compaction: bool,
     epoch: Option<Epoch>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     peer: Option<Arc<codex_app_server_daemon::SuccessorProcess>>,
@@ -218,6 +219,7 @@ impl Router {
             live_permissions: false,
             live_command_reviews: false,
             live_responses: false,
+            live_compaction: false,
             epoch: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             peer: None,
