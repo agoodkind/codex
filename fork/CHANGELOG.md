@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- The updater hashes both executables before the server starts its confirmation timer. Tests check file replacement and path changes before confirmation.
+
 - Managed servers can transfer a local command awaiting its first approval before launch. Tests check the original command and count launches after approval and denial across two daemon exits.
 - The macOS package tests check command identity, stream continuity, unfinished answers and side chats across two manual updates.
 - Managed servers can resume a foreground HTTP summary during a turn. Tests verify that only one owner records usage and installs the original summary.

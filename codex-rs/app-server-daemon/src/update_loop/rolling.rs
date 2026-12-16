@@ -117,7 +117,7 @@ impl VerifiedExecutable {
         let identity = executable_identity(&stamp.path).await?;
         ensure!(
             identity.same_contents(target) && FileStamp::read(path).await? == stamp,
-            "The successor executable changed during verification"
+            "The executable changed during verification"
         );
         Ok(Self { identity, stamp })
     }
@@ -125,7 +125,7 @@ impl VerifiedExecutable {
     async fn check_file(&self, path: &Path) -> Result<()> {
         ensure!(
             FileStamp::read(path).await? == self.stamp,
-            "The verified successor executable changed"
+            "The verified executable changed"
         );
         Ok(())
     }
@@ -298,7 +298,11 @@ impl Handoff<'_> {
                 }
                 if journal.phase == Phase::Routing {
                     operation = "verify_predecessor";
-                    ensure!(server.active_pid().await? == journal.source_pid
+                    // [ag] Hash both executables before asking the server to start its confirmation timer.
+                    let previous_path = self.previous.join("bin/codex");
+                    let previous = VerifiedExecutable::read(&previous_path, &self.identity).await?;
+                    ensure!(previous.identity == self.identity
+                        && server.active_pid().await? == journal.source_pid
                         && server.running_executable_identity().await?.as_ref() == Some(&self.identity),
                         "The previous daemon changed during the handoff");
                     operation = "check_policy";
@@ -332,18 +336,23 @@ impl Handoff<'_> {
                         }
                     };
                     operation = "verify_before_promotion";
-                    let (_locks, verified) = timeout(Duration::from_secs(8), async {
-                        let (locks, verified) = self.lock_and_verify(&server, &successor.managed_codex_bin).await?;
-                        ensure!(verified.identity == expected.identity, "The successor path changed before promotion");
-                        self.check_worker(&worker, &journal, &verified).await?;
+                    let _locks = timeout(Duration::from_secs(8), async {
+                        let operation_lock = self.daemon.acquire_operation_lock().await?;
+                        let install_lock = crate::install_lock::acquire_install_lock(self.root).await?;
+                        self.check_policy().await?;
                         crate::client::probe(&successor.socket_path).await?;
-                        anyhow::Ok((locks, verified))
+                        ensure!(server.active_pid().await? == journal.source_pid
+                            && server.running_executable_identity().await?.as_ref() == Some(&self.identity),
+                            "The previous daemon changed before promotion");
+                        previous.check_file(&previous_path).await?;
+                        self.check_worker(&worker, &journal, &expected).await?;
+                        anyhow::Ok((operation_lock, install_lock))
                     }).await.context("The updater could not verify the handoff before the confirmation deadline")??;
                     journal.advance(self.daemon, Phase::Restarting)?;
                     operation = "confirm_release";
                     permit.confirm().await?;
                     operation = "promote_successor";
-                    self.promote(&mut journal, &worker, &verified).await?;
+                    self.promote(&mut journal, &worker, &expected).await?;
                 } else {
                     let _operation = self.daemon.acquire_operation_lock().await?;
                     let _install = crate::install_lock::acquire_install_lock(self.root).await?;
@@ -643,6 +652,30 @@ mod tests {
         fs::rename(&other, &binary)?;
         assert!(verified.check_file(&binary).await.is_err());
         assert!(VerifiedExecutable::read(&binary, &target).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ag_handoff_rejects_a_retargeted_previous_path_before_confirmation()
+    -> anyhow::Result<()> {
+        let home = tempfile::tempdir()?;
+        let original = home.path().join("previous");
+        let replacement = home.path().join("replacement");
+        let installed = home.path().join("installed");
+        fs::write(&installed, b"same")?;
+        fs::hard_link(&installed, &replacement)?;
+        std::os::unix::fs::symlink(&installed, &original)?;
+        let identity = executable_identity(&original).await?;
+        let checked = VerifiedExecutable::read(&original, &identity).await?;
+        checked.check_file(&original).await?;
+        std::fs::remove_file(&original)?;
+        std::os::unix::fs::symlink(&replacement, &original)?;
+        assert!(
+            executable_identity(&original)
+                .await?
+                .same_contents(&identity)
+        );
+        assert!(checked.check_file(&original).await.is_err());
         Ok(())
     }
 
