@@ -2,6 +2,10 @@
 //! Verify fork packages before the CLI or the managed daemon selects a release.
 
 mod request_failure;
+mod shared;
+pub use shared::INTERVAL;
+pub use shared::metadata;
+pub use shared::package_root;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -64,7 +68,11 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const METADATA_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(300);
 
-fn request(url: &str, timeout: Duration) -> Result<ureq::http::Response<ureq::Body>> {
+fn request(
+    url: &str,
+    timeout: Duration,
+    etag: Option<&str>,
+) -> Result<ureq::http::Response<ureq::Body>> {
     use ureq::tls::RootCerts;
     use ureq::tls::TlsConfig;
     use ureq::tls::TlsProvider;
@@ -87,12 +95,15 @@ fn request(url: &str, timeout: Duration) -> Result<ureq::http::Response<ureq::Bo
         ureq::unversioned::transport::DefaultConnector::default(),
         ReleaseResolver,
     );
-    let response = agent.get(url).call().map_err(RequestFailure::from)?;
+    let mut get = agent.get(url);
+    if let Some(value) = etag {
+        get = get.header(ureq::http::header::IF_NONE_MATCH, value);
+    }
+    let response = get.call().map_err(RequestFailure::from)?;
     Ok(RequestFailure::check(response, SystemTime::now())?)
 }
 
-pub fn metadata(url: &str) -> Result<Vec<u8>> {
-    let mut response = request(url, METADATA_TIMEOUT)?;
+fn read_metadata(url: &str, mut response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>> {
     if url == UPSTREAM {
         ensure!(
             response.status().is_redirection(),
@@ -120,7 +131,7 @@ pub fn metadata(url: &str) -> Result<Vec<u8>> {
 }
 
 pub fn download(url: &str) -> Result<File> {
-    let mut response = request(url, ARCHIVE_TIMEOUT)?;
+    let mut response = request(url, ARCHIVE_TIMEOUT, None)?;
     ensure!(response.status().is_success(), "Cannot download {url}");
     let mut archive = tempfile::tempfile()?;
     let mut reader = response

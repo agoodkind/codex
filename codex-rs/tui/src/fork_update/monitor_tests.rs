@@ -4,43 +4,55 @@ use std::cell::Cell;
 use std::os::unix::fs::symlink;
 
 #[test]
-fn ag_clients_share_one_hourly_check_even_after_a_failure() -> Result<()> {
+fn ag_clients_share_one_minute_even_after_a_failure() -> Result<()> {
     let home = tempfile::tempdir()?;
     let root = home.path();
     let now = DateTime::<Utc>::UNIX_EPOCH;
     let lock = UpdateLock::acquire(root)?;
-    assert_eq!(scheduled(root, now, None, || Ok(1))?, None);
+    assert_eq!(scheduled(root, now, || Ok(1))?, None);
     drop(lock);
-    assert_eq!(scheduled(root, now, None, || Ok(1))?, Some(1));
-    assert_eq!(scheduled(root, now, None, || Ok(2))?, None);
+    assert_eq!(scheduled(root, now, || Ok(1))?, Some(1));
+    assert_eq!(scheduled(root, now, || Ok(2))?, None);
     assert_eq!(
-        scheduled(root, now + Duration::minutes(59), None, || Ok(3))?,
+        scheduled(root, now + Duration::seconds(59), || Ok(3))?,
         None
     );
-    let next = now + Duration::hours(1);
-    assert!(scheduled::<()>(root, next, None, || anyhow::bail!("offline")).is_err());
+    let next = now + Duration::seconds(60);
+    assert!(scheduled::<()>(root, next, || anyhow::bail!("offline")).is_err());
     assert_eq!(
-        scheduled(root, next + Duration::seconds(1), None, || Ok(4))?,
+        scheduled(root, next + Duration::seconds(1), || Ok(4))?,
         None
     );
     assert_eq!(
-        scheduled(root, next + Duration::hours(1), None, || Ok(5))?,
+        scheduled(root, next + Duration::seconds(60), || Ok(5))?,
         Some(5)
     );
     Ok(())
 }
 
 #[test]
-fn ag_newer_chat_server_triggers_one_shared_early_check() -> Result<()> {
+fn ag_failed_check_does_not_republish_the_previous_build() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let now = Utc::now();
+    let reason = anyhow::anyhow!("Cannot read the GitHub build status");
+    record_check(dir.path(), now, Some(&reason))?;
+    let error = inspect_health(dir.path())
+        .err()
+        .context("missing refresh failure")?;
+    assert_eq!(error.to_string(), reason.to_string());
+    assert!(!due(dir.path(), now)?);
+    assert!(due(dir.path(), now + Duration::minutes(1))?);
+    Ok(())
+}
+
+#[test]
+fn ag_restart_uses_attempt_time_instead_of_server_version() -> Result<()> {
     let home = tempfile::tempdir()?;
     let now = DateTime::<Utc>::UNIX_EPOCH;
-    let check = |server| scheduled(home.path(), now, server, || Ok(()));
-    assert_eq!(check(None)?, Some(()));
-    assert_eq!(check(Some("0.178.0+ag.9"))?, Some(()));
-    assert_eq!(check(Some("0.178.0+ag.10"))?, Some(()));
-    assert_eq!(check(Some("0.178.0+ag.10"))?, None);
-    assert_eq!(check(Some("0.178.0+ag.9"))?, None);
-    assert_eq!(check(None)?, None);
+    record_check(home.path(), now, None)?;
+    assert!(!due(home.path(), now + Duration::seconds(59))?);
+    assert!(due(home.path(), now + Duration::seconds(60))?);
+    assert!(due(home.path(), now - Duration::seconds(1))?);
     Ok(())
 }
 
@@ -88,12 +100,7 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
         None
     );
     select(&root, &candidate)?;
-    assert!(
-        poll_health(&root, &source, None, &mut None, &|| panic!(
-            "unexpected refresh"
-        ))?
-        .is_none()
-    );
+    assert!(poll_health(&root, &source, &mut None, &|| panic!("unexpected refresh"))?.is_none());
     assert!(!root.join(CHECK_TIME).exists());
     assert!(banner_mode(&root, Some("v0.177.3+ag.10")) == Mode::Startup);
     assert!(banner_mode(&root, Some("v0.177.3+ag.11")) == Mode::Inspect);

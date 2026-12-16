@@ -210,8 +210,9 @@ pub(super) async fn download(
     http: &impl super::InstallerHttp,
     root: &Path,
     installed: &str,
+    manual: bool,
 ) -> Result<Option<(tempfile::TempDir, String)>> {
-    let bytes = http.manifest().await.context(Operation::Manifest)?;
+    let bytes = http.manifest(manual).await.context(Operation::Manifest)?;
     let manifest: Manifest = serde_json::from_slice(&bytes).context(Operation::ValidateManifest)?;
     let Some(version) = newer_release(installed, &manifest).context(Operation::ValidateManifest)?
     else {

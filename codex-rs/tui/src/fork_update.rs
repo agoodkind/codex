@@ -48,7 +48,7 @@ struct InstallFailed(String);
 
 fn failure_banner(error: &anyhow::Error, previous: &ForkStatus) -> ForkStatus {
     let mut status = ForkStatus {
-        notice: ForkNotice::Unknown,
+        notice: ForkNotice::CheckFailed(format!("{error:#}")),
         latest: previous.latest.clone(),
         upstream: previous.upstream.clone(),
         published: previous.published.clone(),
@@ -109,6 +109,20 @@ enum Mode {
     Startup,
 }
 
+// [ag] The CLI and daemon can install a release before every GitHub endpoint agrees.
+pub(crate) fn release_outdated<'a>(
+    latest: Option<&str>,
+    versions: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let Some(published) = latest.and_then(install::fork_version) else {
+        return false;
+    };
+    versions
+        .into_iter()
+        .filter_map(install::fork_version)
+        .any(|version| version > published)
+}
+
 impl Health {
     fn read(root: &Path) -> Result<Self> {
         Ok(serde_json::from_slice(&fs::read(root.join(CACHE))?)?)
@@ -116,6 +130,64 @@ impl Health {
 
     fn upstream(&self) -> &str {
         self.waiting_for.as_deref().unwrap_or(&self.status.upstream)
+    }
+
+    // [ag] A manifest can appear before the workflow finishes updating its build status.
+    fn notice(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> ForkNotice {
+        if release_outdated(self.latest.as_deref(), [running]) {
+            return ForkNotice::Outdated;
+        }
+        let current = install::fork_version(running);
+        let latest = self.latest.as_deref().and_then(install::fork_version);
+        if let Some(tag) = &self.latest
+            && latest > current
+        {
+            return match mode {
+                Mode::Inspect => ForkNotice::Available(tag.clone()),
+                Mode::Install | Mode::Startup => ForkNotice::Ready(tag.clone()),
+            };
+        }
+        if let Some(version) = &self.waiting_for {
+            if let Some((base, _)) = &latest
+                && base.to_string() == *version
+            {
+                return ForkNotice::Current;
+            }
+            return ForkNotice::Waiting(version.clone());
+        }
+        let status = &self.status;
+        let build = status
+            .detail
+            .strip_prefix("Building ")
+            .and_then(|tag| install::fork_version(tag).map(|version| (tag, version)));
+        if matches!(status.state, State::Integrating)
+            && let Some((_, target)) = &build
+            && let Some(known) = latest.as_ref().or(current.as_ref())
+            && target <= known
+        {
+            return if latest.is_some() {
+                ForkNotice::Current
+            } else {
+                ForkNotice::Outdated
+            };
+        }
+        let base = running.trim_start_matches('v').split('+').next();
+        match status.state {
+            State::Blocked if status.detail.to_ascii_lowercase().contains("conflict") => {
+                ForkNotice::Conflict(status.upstream.clone())
+            }
+            State::Blocked => ForkNotice::Blocked(status.upstream.clone()),
+            State::Integrating if now - status.updated_at > MAX_AGE => ForkNotice::Stale,
+            State::Integrating if status.url.contains("/pull/") => {
+                ForkNotice::Testing(status.upstream.clone())
+            }
+            State::Integrating if base == Some(status.upstream.as_str()) => {
+                ForkNotice::BuildingRevision(build.map(|(tag, _)| tag.to_owned()))
+            }
+            State::Integrating => ForkNotice::Building(status.upstream.clone()),
+            State::Published if latest.is_some() => ForkNotice::Current,
+            State::Published => ForkNotice::Unknown,
+        }
     }
 
     fn banner(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> ForkStatus {
@@ -126,47 +198,21 @@ impl Health {
             published: self.published_at.map(publication::local_time),
             fork_published: self.fork_published_at.map(publication::local_time),
             checked: Some(publication::local_time(self.checked)),
+            notice: self.notice(now, running, mode),
             ..Default::default()
         };
-        if let Some(version) = &self.waiting_for {
-            banner.notice = ForkNotice::Waiting(version.clone());
+        if self.waiting_for.is_some() || matches!(banner.notice, ForkNotice::Outdated) {
             return banner;
         }
-        let base = running.trim_start_matches('v').split('+').next();
-        banner.notice = match status.state {
-            State::Blocked if status.detail.to_ascii_lowercase().contains("conflict") => {
-                ForkNotice::Conflict(status.upstream.clone())
-            }
-            State::Blocked => ForkNotice::Blocked(status.upstream.clone()),
-            State::Integrating if now - status.updated_at > MAX_AGE => ForkNotice::Stale,
-            State::Integrating if status.url.contains("/pull/") => {
-                ForkNotice::Testing(status.upstream.clone())
-            }
-            State::Integrating if base == Some(status.upstream.as_str()) => {
-                let build = status
-                    .detail
-                    .strip_prefix("Building ")
-                    .filter(|version| install::fork_version(version).is_some())
-                    .map(str::to_owned);
-                ForkNotice::BuildingRevision(build)
-            }
-            State::Integrating => ForkNotice::Building(status.upstream.clone()),
-            State::Published => match &self.latest {
-                Some(tag) if tag == running => ForkNotice::Current,
-                // [ag] A new CLI can start with the previous release's cache.
-                Some(tag) if mode == Mode::Inspect => {
-                    match (install::fork_version(tag), install::fork_version(running)) {
-                        (Some(latest), Some(current)) if latest > current => {
-                            ForkNotice::Available(tag.clone())
-                        }
-                        (Some(_), Some(_)) => return ForkStatus::default(),
-                        _ => ForkNotice::Unknown,
-                    }
-                }
-                Some(tag) => ForkNotice::Ready(tag.clone()),
-                None => ForkNotice::Unknown,
-            },
-        };
+        // [ag] A superseded build can link to a different release.
+        if !matches!(status.state, State::Published)
+            && matches!(
+                banner.notice,
+                ForkNotice::Current | ForkNotice::Available(_) | ForkNotice::Ready(_)
+            )
+        {
+            return banner;
+        }
         if !matches!(status.state, State::Published)
             && let Some(number) = status.integration_pr.filter(|number| *number > 0)
         {
@@ -187,38 +233,40 @@ impl Health {
 
     fn display(&self, now: DateTime<Utc>, running: &str, mode: Mode) -> String {
         let status = &self.status;
-        if let Some(version) = &self.waiting_for {
-            return format!("OpenAI v{version} · New release waiting to start integration");
-        }
         let version = &status.upstream;
         let link = &status.url;
-        match status.state {
-            State::Blocked => format!(
+        match self.notice(now, running, mode) {
+            ForkNotice::Waiting(upstream) => {
+                format!("OpenAI v{upstream} · New release waiting to start integration")
+            }
+            ForkNotice::Blocked(_) | ForkNotice::Conflict(_) => format!(
                 "Fork {running} is running. The update for {version} is blocked. {} {link}",
                 status.detail
             ),
-            State::Integrating if now - status.updated_at > MAX_AGE => {
-                format!(
-                    "Fork {running} is running. Integration status for {version} is stale. Last update {}. {link}",
-                    status.updated_at
-                )
+            ForkNotice::Stale => format!(
+                "Fork {running} is running. Integration status for {version} is stale. Last update {}. {link}",
+                status.updated_at
+            ),
+            ForkNotice::BuildingRevision(Some(tag)) => {
+                format!("Fork {running} is running. GitHub is building {tag}. {link}")
             }
-            State::Integrating => format!(
+            ForkNotice::BuildingRevision(None)
+            | ForkNotice::Building(_)
+            | ForkNotice::Testing(_) => format!(
                 "Fork {running} is running. The fork is integrating OpenAI {version}. {link}"
             ),
-            State::Published => match self.latest.as_deref() {
-                Some(latest) if latest == running => format!("Fork {running} is current."),
-                Some(latest) if mode != Mode::Inspect => format!(
-                    "Fork {running} is running. Fork {latest} is ready for the next launch."
-                ),
-                Some(latest) => format!(
-                    "Fork {running} is running. Fork {latest} is available. {RELEASES}/tag/{latest}"
-                ),
-                None => format!(
-                    "Fork {running} is running. Update status is unknown. Last check {}.",
-                    self.checked
-                ),
-            },
+            ForkNotice::Current => format!("Fork {running} is current."),
+            ForkNotice::Ready(tag) => {
+                format!("Fork {running} is running. Fork {tag} is ready for the next launch.")
+            }
+            ForkNotice::Available(tag) => {
+                format!("Fork {running} is running. Fork {tag} is available. {RELEASES}/tag/{tag}")
+            }
+            notice => format!(
+                "Fork {running} is running. {}. Last check {}.",
+                notice.message().content,
+                self.checked
+            ),
         }
     }
 }
@@ -268,7 +316,13 @@ fn check(
     if mode != Mode::Inspect {
         monitor::record_check(root, now, None)?;
     }
-    check_locked(root, mode, running, now, fetch, archive, verify)
+    let result = check_locked(root, mode, running, now, fetch, archive, verify);
+    if mode != Mode::Inspect
+        && let Err(error) = &result
+    {
+        monitor::record_check(root, now, Some(error))?;
+    }
+    result
 }
 
 fn check_locked(
@@ -288,13 +342,16 @@ fn check_locked(
     {
         tracing::warn!("Cannot clean up older fork packages. Will retry at startup. {error:#}");
     }
-    let redirect = String::from_utf8(fetch(UPSTREAM)?)?;
+    let redirect =
+        String::from_utf8(fetch(UPSTREAM).context("Cannot read the latest OpenAI release")?)?;
     let latest = stable(
         redirect
             .strip_prefix(TAG_PREFIX)
             .context("Invalid OpenAI release redirect")?,
     )?;
-    let status: Status = serde_json::from_slice(&fetch(STATUS)?).context("Invalid fork status")?;
+    let status: Status =
+        serde_json::from_slice(&fetch(STATUS).context("Cannot read the GitHub build status")?)
+            .context("Invalid fork status")?;
     ensure!(
         status
             .url
@@ -310,7 +367,6 @@ fn check_locked(
         "Fork status is ahead of OpenAI {latest}"
     );
     let waiting_for = (integrating < latest).then(|| latest.to_string());
-    let published = waiting_for.is_none() && matches!(status.state, State::Published);
     let mut health = Health {
         checked: now,
         status,
@@ -335,28 +391,11 @@ fn check_locked(
     };
     // [ag] GitHub can serve a published revision while it builds the next one.
     let current = (stable(running.0)?, running.1);
-    let candidate = match manifest() {
-        Ok(manifest) => {
-            let target = (stable(&manifest.upstream)?, manifest.revision);
-            ensure!(
-                !published || target.0 == latest,
-                "Inconsistent fork release manifest"
-            );
-            health.latest = Some(manifest.tag.clone());
-            (published || (mode == Mode::Startup && target > current)).then_some((manifest, target))
-        }
-        Err(error) if published => return Err(error),
-        Err(error) => {
-            tracing::warn!("Cannot read the latest fork version. {error:#}");
-            None
-        }
-    };
-    if let Some((manifest, target)) = candidate {
+    let manifest = manifest().context("Cannot read the published fork release")?;
+    let target = (stable(&manifest.upstream)?, manifest.revision);
+    health.latest = Some(manifest.tag.clone());
+    if target >= current {
         let tag = &manifest.tag;
-        ensure!(
-            target >= current,
-            "The release is older than the running fork"
-        );
         if mode != Mode::Inspect {
             let selected = match fs::read_link(root.join("current")) {
                 Ok(path) => {
@@ -373,10 +412,9 @@ fn check_locked(
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error.into()),
             };
-            ensure!(
-                selected.as_ref() <= Some(&target),
-                "Refusing to downgrade the selected fork"
-            );
+            if selected.as_ref() > Some(&target) {
+                anyhow::bail!("The selected CLI is newer than the published release");
+            }
             if selected.as_ref() != Some(&target) || !root.join("current/bin/codex").is_file() {
                 if mode == Mode::Startup && monitor::failed_release(root, tag)? {
                     return Err(InstallFailed(tag.clone()).into());
@@ -434,9 +472,7 @@ fn location() -> Result<PathBuf> {
         cfg!(all(target_os = "macos", target_arch = "aarch64")),
         "Fork releases require macOS on Apple Silicon"
     );
-    Ok(dirs::home_dir()
-        .context("Cannot locate the home directory")?
-        .join(".codex/packages/agoodkind"))
+    install::package_root()
 }
 
 fn running() -> Result<(&'static str, u64)> {
@@ -454,7 +490,7 @@ fn refresh(root: &Path, mode: Mode) -> Result<Health> {
         mode,
         (version, revision),
         Utc::now(),
-        metadata,
+        |url| metadata(url, mode == Mode::Install),
         download,
         install::verify,
     )
@@ -481,11 +517,15 @@ fn startup_mode(root: &Path, executable: &Path) -> Result<Mode> {
 static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
     let cached = location().and_then(|root| Health::read(&root));
     let status = match cached {
-        Ok(health) => health.banner(
+        Ok(health) if monitor::fresh(health.checked, Utc::now()) => health.banner(
             Utc::now(),
             &format!("v{}", crate::cli_version()),
             Mode::Inspect,
         ),
+        Ok(health) => ForkStatus {
+            checked: Some(publication::local_time(health.checked)),
+            ..Default::default()
+        },
         Err(error) => {
             tracing::debug!("Cannot read cached fork status. {error:#}");
             ForkStatus::default()
@@ -539,12 +579,28 @@ pub(crate) fn banner() -> Arc<RwLock<ForkStatus>> {
 pub(crate) fn startup(redraw: impl FnOnce() + Send + 'static) -> Result<()> {
     let root = location()?;
     let mode = startup_mode(&root, &std::env::current_exe()?)?;
+    refresh_banner(root, mode, redraw)
+}
+
+// [ag] Viewing Updates checks metadata without installing a package.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(crate) fn inspect(redraw: impl FnOnce() + Send + 'static) -> Result<()> {
+    refresh_banner(location()?, Mode::Inspect, redraw)
+}
+
+fn refresh_banner(root: PathBuf, mode: Mode, redraw: impl FnOnce() + Send + 'static) -> Result<()> {
     let banner = banner();
     std::thread::Builder::new()
         .name("fork-update".into())
         .spawn(move || {
-            let next = match refresh(&root, mode) {
+            let result = if mode == Mode::Inspect {
+                monitor::inspect_health(&root)
+            } else {
+                refresh(&root, mode)
+            };
+            let next = match result {
                 Ok(health) => {
+                    let mode = monitor::banner_mode(&root, health.latest.as_deref());
                     health.banner(Utc::now(), &format!("v{}", crate::cli_version()), mode)
                 }
                 Err(error) => {

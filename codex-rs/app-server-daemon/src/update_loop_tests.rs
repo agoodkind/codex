@@ -477,7 +477,7 @@ async fn ag_manual_update_can_run_during_manifest_backoff() -> anyhow::Result<()
         async fn get(&self, _: &str) -> anyhow::Result<InstallerResponse> {
             panic!("A fork release must not use the standalone installer")
         }
-        async fn manifest(&self) -> anyhow::Result<Vec<u8>> {
+        async fn manifest(&self, _manual: bool) -> anyhow::Result<Vec<u8>> {
             let (tx, rx) = tokio::sync::oneshot::channel();
             self.0
                 .send(tx)
@@ -525,7 +525,7 @@ async fn ag_manual_update_can_run_during_manifest_backoff() -> anyhow::Result<()
             - report["checkedAtMs"]
                 .as_u64()
                 .context("Missing check time")?;
-        assert!((15000..=16500).contains(&next));
+        assert_eq!(next, 60_000);
         assert!(
             manual
                 .send(Ok(serde_json::to_vec(&serde_json::json!({

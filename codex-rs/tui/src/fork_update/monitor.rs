@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::time::Duration as Wait;
 
 const CHECK_TIME: &str = "last-update-check.json";
-const INTERVAL: Duration = Duration::hours(1);
+const INTERVAL: Duration = Duration::seconds(install::INTERVAL.as_secs() as i64);
 const FAILED_RELEASE: &str = "failed-restart-version";
 const POLL: Wait = Wait::from_secs(2);
 
@@ -22,53 +22,79 @@ pub(crate) struct Monitor {
 #[derive(Serialize, Deserialize)]
 struct LastCheck {
     at: DateTime<Utc>,
-    server: Option<String>,
+    failure: Option<String>,
+    install_failed: Option<String>,
 }
 
-pub(super) fn record_check(root: &Path, now: DateTime<Utc>, server: Option<&str>) -> Result<()> {
+pub(super) fn fresh(checked: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    checked <= now && now - checked < INTERVAL
+}
+
+pub(super) fn record_check(
+    root: &Path,
+    now: DateTime<Utc>,
+    error: Option<&anyhow::Error>,
+) -> Result<()> {
     let stamp = tempfile::NamedTempFile::new_in(root)?;
     serde_json::to_writer(
         stamp.as_file(),
         &LastCheck {
             at: now,
-            server: server.map(str::to_owned),
+            failure: error.map(|err| format!("{err:#}")),
+            install_failed: error
+                .and_then(|err| err.downcast_ref::<InstallFailed>())
+                .map(|v| v.0.clone()),
         },
     )?;
     stamp.persist(root.join(CHECK_TIME))?;
     Ok(())
 }
 
-fn due(root: &Path, now: DateTime<Utc>, server: Option<&str>) -> Result<bool> {
+fn last_check(root: &Path) -> Result<Option<LastCheck>> {
     match fs::read(root.join(CHECK_TIME)) {
-        Ok(bytes) => {
-            let checked: LastCheck = serde_json::from_slice(&bytes)?;
-            let newer = server.and_then(install::fork_version)
-                > checked.server.as_deref().and_then(install::fork_version);
-            Ok(newer || checked.at - now > INTERVAL || now - checked.at >= INTERVAL)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+impl LastCheck {
+    fn result(&self) -> Result<()> {
+        if let Some(tag) = &self.install_failed {
+            return Err(InstallFailed(tag.clone()).into());
+        }
+        if let Some(reason) = &self.failure {
+            anyhow::bail!("{reason}");
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn due(root: &Path, now: DateTime<Utc>) -> Result<bool> {
+    Ok(!last_check(root)?.is_some_and(|checked| fresh(checked.at, now)))
 }
 
 fn scheduled<T>(
     root: &Path,
     now: DateTime<Utc>,
-    server: Option<&str>,
     run: impl FnOnce() -> Result<T>,
 ) -> Result<Option<T>> {
-    if !due(root, now, server)? {
+    if !due(root, now)? {
         return Ok(None);
     }
     let Some(_lock) = UpdateLock::try_acquire(root)? else {
         return Ok(None);
     };
     // A different client may have completed its check before this lock acquisition.
-    if !due(root, now, server)? {
+    if !due(root, now)? {
         return Ok(None);
     }
-    record_check(root, now, server)?;
-    run().map(Some)
+    record_check(root, now, None)?;
+    let result = run();
+    if let Err(error) = &result {
+        record_check(root, now, Some(error))?;
+    }
+    result.map(Some)
 }
 
 fn version(value: &str) -> Result<(semver::Version, u64)> {
@@ -295,20 +321,17 @@ fn replace_status(next: ForkStatus, notify: &impl Fn()) {
     }
 }
 
-fn automatic(
-    root: &Path,
-    now: DateTime<Utc>,
-    server: Option<&str>,
-    notify: &impl Fn(),
-) -> Result<Option<Health>> {
-    scheduled(root, now, server, || {
-        change_notice(ForkNotice::Checking, notify);
+fn automatic(root: &Path, now: DateTime<Utc>, notify: &impl Fn()) -> Result<Option<Health>> {
+    scheduled(root, now, || {
+        if !root.join(CACHE).is_file() {
+            change_notice(ForkNotice::Checking, notify);
+        }
         check_locked(
             root,
             Mode::Startup,
             running()?,
             now,
-            metadata,
+            |url| metadata(url, false),
             |url| {
                 if set_restart_notice(Some("Downloading update…".into())) {
                     notify();
@@ -327,30 +350,58 @@ fn automatic(
 fn poll_health(
     root: &Path,
     executable: &Path,
-    server: Option<&str>,
     cache_time: &mut Option<std::time::SystemTime>,
     notify: &impl Fn(),
 ) -> Result<Option<Health>> {
     // A postponed client must leave the installation check to the selected CLI.
     let result = if selected(root)? == executable {
-        automatic(root, Utc::now(), server, notify)
+        automatic(root, Utc::now(), notify)
     } else {
         Ok(None)
     };
-    let modified = match fs::metadata(root.join(CACHE)) {
-        Ok(metadata) => Some(metadata.modified()?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    // Record the old cache time even on failure. A stale success must not hide the error.
+    let mut modified = None;
+    for name in [CACHE, CHECK_TIME] {
+        match fs::metadata(root.join(name)) {
+            Ok(metadata) => modified = modified.max(Some(metadata.modified()?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     let changed = std::mem::replace(cache_time, modified) != modified;
     match result {
-        Ok(None) if changed && modified.is_some() => Health::read(root).map(Some),
+        Ok(None) if changed && modified.is_some() => {
+            if let Some(check) = last_check(root)? {
+                check.result()?;
+            }
+            if root.join(CACHE).is_file() {
+                let health = Health::read(root)?;
+                if fresh(health.checked, Utc::now()) {
+                    return Ok(Some(health));
+                }
+            }
+            change_notice(ForkNotice::Checking, notify);
+            Ok(None)
+        }
         other => other,
     }
 }
 
-fn banner_mode(root: &Path, latest: Option<&str>) -> Mode {
+pub(super) fn inspect_health(root: &Path) -> Result<Health> {
+    let now = Utc::now();
+    if let Some(check) = last_check(root)?
+        && fresh(check.at, now)
+    {
+        check.result()?;
+    }
+    if let Ok(health) = Health::read(root)
+        && fresh(health.checked, now)
+    {
+        return Ok(health);
+    }
+    refresh(root, Mode::Inspect)
+}
+
+pub(super) fn banner_mode(root: &Path, latest: Option<&str>) -> Mode {
     if let Some(tag) = latest
         && let Ok(path) = selected(root)
         && let Ok(version) = package_version(root, &path)
@@ -405,21 +456,7 @@ pub(crate) fn monitor(
                     .inspected
                     .as_deref()
                     .and_then(|path| package_version(&root, path).ok());
-                let latest = BANNER
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .latest
-                    .as_deref()
-                    .and_then(install::fork_version);
-                let newer = [observed.as_deref(), chosen, Some(running_version)]
-                    .into_iter()
-                    .flatten()
-                    .filter(|version| {
-                        install::fork_version(version) > latest
-                            && (latest.is_some() || *version != running_version)
-                    })
-                    .max_by_key(|version| install::fork_version(version));
-                let result = poll_health(&root, &executable, newer, &mut cache_time, &notify);
+                let result = poll_health(&root, &executable, &mut cache_time, &notify);
                 if stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
                     break;
                 }
@@ -443,9 +480,18 @@ pub(crate) fn monitor(
                 let cached = BANNER
                     .read()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let stale = newer.and_then(install::fork_version)
-                    > cached.latest.as_deref().and_then(install::fork_version)
-                    && !matches!(cached.notice, ForkNotice::InstallFailed(_));
+                let stale = release_outdated(
+                    cached.latest.as_deref(),
+                    [observed.as_deref(), chosen, Some(running_version)]
+                        .into_iter()
+                        .flatten(),
+                ) && !matches!(
+                    cached.notice,
+                    ForkNotice::InstallFailed(_)
+                        | ForkNotice::Checking
+                        | ForkNotice::CheckFailed(_)
+                        | ForkNotice::Unknown
+                );
                 drop(cached);
                 if stale {
                     change_notice(ForkNotice::Outdated, &notify);
