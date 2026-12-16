@@ -120,7 +120,11 @@ After the first release check, `codex app-server daemon version` reports the lat
 
 Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
 
-When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. For compatible HTTP response streams, a private worker keeps the provider connection open. During an update, the new server reconstructs the message parser from the initial response bytes and skips text it already displayed. Codex still waits for a safe pause after a tool starts or an output item finishes. It also waits for WebSocket responses, private connector results and requests with routing policies the worker cannot reproduce. It still accepts answers, approvals and steering messages. Each chat can transfer independently.
+When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. Each chat can transfer independently. The current server still accepts answers, approvals and steering messages.
+
+When both servers support `responses/v2`, a private worker can keep an HTTP stream or the first response on a new model WebSocket open during an update. The new server replays the response prefix to rebuild the parser and skips text the terminal already displayed. A WebSocket transfer keeps the same connection and sends the original model request once.
+
+Codex waits for a safe pause after a tool starts or an output item finishes. It also waits for prewarmed and reused WebSockets, ChatGPT cookie routing, private connector results and requests with routing policies the worker cannot reproduce.
 
 During a turn, compatible servers can resume a foreground V2 compaction request after the HTTP response starts. The replacement checks the model, account and conversation prefix before applying the summary. Other compaction modes still wait for completion.
 
@@ -239,6 +243,7 @@ Fork Rust tests:
 | [Managed proxy connections](../codex-rs/core/src/unified_exec/host/proxy.rs) | `ag_live_proxy_preserves_one_connection_and_denies_after_two_changes`, `ag_live_proxy_keeps_dynamic_decisions_with_the_daemon` |
 | [Mid-turn compaction](../codex-rs/core/src/session/async_compaction_tests.rs) | `ag_live_compaction_installs_the_original_http_response_once`, `ag_live_compaction_only_the_current_owner_settles_usage` |
 | [HTTP response workers](../codex-rs/core/src/unified_exec/host/response.rs) | `ag_live_response_survives_two_server_exits` |
+| [WebSocket response replay](../codex-rs/core/src/session/turn_tests.rs) | `ag_live_websocket_replays_deltas_after_two_handoffs` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |

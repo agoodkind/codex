@@ -1726,21 +1726,49 @@ impl ModelClient {
         );
         let websocket_connect_timeout = self.state.provider.info().websocket_connect_timeout();
         let start = Instant::now();
-        let result = match tokio::time::timeout(
-            websocket_connect_timeout,
-            ApiWebSocketResponsesClient::new(
-                with_default_stream_exclusions(api_provider),
-                api_auth,
-            )
-            .connect(
-                http_client_factory,
-                headers,
-                codex_login::default_client::default_headers(),
-                /*turn_state*/ None,
-                Some(websocket_telemetry),
-            ),
-        )
-        .await
+        let connect = async {
+            let provider = with_default_stream_exclusions(api_provider);
+            #[cfg(unix)]
+            let url = provider
+                .websocket_url_for_path(RESPONSES_PATH)
+                .map_err(|err| ApiError::Stream(format!("failed to build websocket URL: {err}")))?;
+            let client = ApiWebSocketResponsesClient::new(provider, api_auth);
+            let defaults = codex_login::default_client::default_headers();
+            #[cfg(unix)]
+            {
+                use crate::unified_exec::host::response;
+                if parent_routing_affinity.is_none()
+                    && !self.captures_result_bodies()
+                    && let Some(connection) = response::websocket::connect(
+                        &client,
+                        http_client_factory,
+                        url,
+                        responses_metadata.turn_id.as_deref(),
+                        &headers,
+                        &defaults,
+                        Some(Arc::clone(&websocket_telemetry)),
+                    )
+                    .await?
+                {
+                    return Ok(connection);
+                }
+                if response::recovering_websocket() {
+                    return Err(ApiError::Stream(
+                        "Cannot reattach the WebSocket with these settings".into(),
+                    ));
+                }
+            }
+            client
+                .connect(
+                    http_client_factory,
+                    headers,
+                    defaults,
+                    /*turn_state*/ None,
+                    Some(websocket_telemetry),
+                )
+                .await
+        };
+        let result = match tokio::time::timeout(websocket_connect_timeout, Box::pin(connect)).await
         {
             Ok(result) => result,
             Err(_) => Err(ApiError::Transport(TransportError::Timeout)),
@@ -3030,7 +3058,12 @@ impl ModelClientSession {
     ) -> Result<OpenedModelResponse> {
         let wire_api = self.client.state.provider.info().wire_api;
         #[cfg(unix)]
-        let resuming_http = crate::unified_exec::host::response::recovering();
+        let resuming_websocket = crate::unified_exec::host::response::recovering_websocket();
+        #[cfg(not(unix))]
+        let resuming_websocket = false;
+        #[cfg(unix)]
+        let resuming_http =
+            crate::unified_exec::host::response::recovering() && !resuming_websocket;
         #[cfg(not(unix))]
         let resuming_http = false;
         match wire_api {
@@ -3038,7 +3071,7 @@ impl ModelClientSession {
                 if !resuming_http
                     && let Some(generation) = self.client.active_websocket_generation()
                 {
-                    if self.websocket_generation != generation {
+                    if self.websocket_generation != generation || resuming_websocket {
                         self.websocket_session.reset(Some("other"));
                         self.websocket_generation = generation;
                     }
@@ -3061,6 +3094,11 @@ impl ModelClientSession {
                     }
                 }
 
+                if resuming_websocket {
+                    return Err(self.client.state.provider.map_api_error(ApiError::Stream(
+                        "The original WebSocket is unavailable for recovery".into(),
+                    )));
+                }
                 ResponsesHttpExecutor::new(&self.client)
                     .stream_responses_http(
                         &self.turn_state,
