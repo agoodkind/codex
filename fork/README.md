@@ -122,6 +122,8 @@ Scheduled updates, `codex app-server daemon update`, and `codex app-server daemo
 
 When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. For compatible HTTP response streams, a private worker keeps the provider connection open. During an update, the new server reconstructs the message parser from the initial response bytes and skips text it already displayed. Codex still waits for a safe pause after a tool starts or an output item finishes. It also waits for WebSocket responses, private connector results and requests with routing policies the worker cannot reproduce. It still accepts answers, approvals and steering messages. Each chat can transfer independently.
 
+During a turn, compatible servers can resume a foreground V2 compaction request after the HTTP response starts. The replacement checks the model, account and conversation prefix before applying the summary. Other compaction modes still wait for completion.
+
 When the model finishes its response and only one blocking `request_user_input` call remains, compatible servers can transfer the unanswered question. The terminal keeps the draft. The new server accepts one answer for the original request ID. Older servers wait for the answer before transferring the chat.
 
 Compatible servers can also transfer one pending local `request_permissions` call. The new server checks the original workspace, permission profile and review settings before accepting the reply. It limits the grant to the requested permissions.
@@ -230,6 +232,7 @@ Fork Rust tests:
 | [Local commands](../codex-rs/core/src/unified_exec/process_manager_tests.rs) | `ag_live_launch_keeps_poll_deadline_without_a_worker`, `ag_local_executor_uses_complete_turn_exports`, `ag_live_update_collects_completed_output_once` |
 | [Terminal ownership](../codex-rs/core/src/unified_exec/host/tests.rs) | `ag_live_launch_yields_pending_output_after_one_write`, `ag_terminal_transfer_defers_receipts_until_commit`, `ag_live_owner_changes_twice`, `ag_live_remote_command_keeps_output_until_receipt` |
 | [Managed proxy connections](../codex-rs/core/src/unified_exec/host/proxy.rs) | `ag_live_proxy_preserves_one_connection_and_denies_after_two_changes`, `ag_live_proxy_keeps_dynamic_decisions_with_the_daemon` |
+| [Mid-turn compaction](../codex-rs/core/src/session/async_compaction_tests.rs) | `ag_live_compaction_installs_the_original_http_response_once`, `ag_live_compaction_only_the_current_owner_settles_usage` |
 | [HTTP response workers](../codex-rs/core/src/unified_exec/host/response.rs) | `ag_live_response_survives_two_server_exits` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
