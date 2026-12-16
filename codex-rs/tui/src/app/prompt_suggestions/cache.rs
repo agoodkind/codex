@@ -1,0 +1,192 @@
+// [ag] A conversation keeps its latest suggestion even when Codex replaces the composer.
+use super::SuggestionRequest;
+use crate::AppServerTarget;
+use crate::app::App;
+use crate::backend_id::BackendId;
+use codex_app_server_client::RemoteAppServerEndpoint;
+use serde::Deserialize;
+use serde::Serialize;
+use sha2::Digest;
+use sha2::Sha256;
+use std::io;
+use std::path::Path;
+use std::path::PathBuf;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+#[derive(Serialize, Deserialize)]
+pub(in crate::app) struct TurnSuggestion {
+    turn_id: Option<String>,
+    result: SuggestionResult,
+    #[serde(skip)]
+    path: Option<PathBuf>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum SuggestionResult {
+    #[serde(skip)]
+    Pending(Uuid, CancellationToken),
+    Ready(String),
+    Dismissed,
+}
+
+// BackendId changes on restart. Local daemon and embedded clients share saved threads.
+fn namespace(target: &AppServerTarget) -> String {
+    match target {
+        AppServerTarget::Embedded | AppServerTarget::LocalDaemon { .. } => "local".into(),
+        AppServerTarget::Cloud => "cloud".into(),
+        AppServerTarget::Remote { endpoint } => {
+            let address = match endpoint {
+                RemoteAppServerEndpoint::WebSocket { websocket_url, .. } => {
+                    websocket_url.as_bytes()
+                }
+                RemoteAppServerEndpoint::UnixSocket { socket_path } => {
+                    socket_path.as_os_str().as_encoded_bytes()
+                }
+            };
+            format!("remote-{:x}", Sha256::digest(address))
+        }
+    }
+}
+
+impl TurnSuggestion {
+    async fn read(path: &Path) -> io::Result<Option<Self>> {
+        match tokio::fs::read(path).await {
+            Ok(bytes) => {
+                let mut saved: Self = serde_json::from_slice(&bytes)?;
+                if let SuggestionResult::Ready(text) = &saved.result
+                    && crate::prompt_suggestions::validate_suggestion(text).is_none()
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid saved suggestion",
+                    ));
+                }
+                saved.path = Some(path.to_owned());
+                Ok(Some(saved))
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn save(&self) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        if let Err(err) = self.write(path).await {
+            tracing::warn!(%err, "could not save prompt suggestion for resume");
+        }
+    }
+
+    async fn write(&self, path: PathBuf) -> io::Result<()> {
+        let bytes = serde_json::to_vec(self)?;
+        tokio::task::spawn_blocking(move || -> io::Result<()> {
+            let dir = path.parent().expect("suggestion cache directory");
+            std::fs::create_dir_all(dir)?;
+            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.persist(path)?;
+            Ok(())
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+}
+
+impl App {
+    pub(super) async fn begin_suggestion(
+        &mut self,
+        backend: BackendId,
+        request: &SuggestionRequest,
+        temporary_side: bool,
+    ) -> bool {
+        let key = backend.thread(request.thread_id);
+        let path = (!temporary_side && !self.chat_widget.config_ref().ephemeral).then(|| {
+            self.local_settings
+                .codex_home
+                .as_path()
+                .join("prompt-suggestions")
+                .join(namespace(&self.app_server_target))
+                .join(format!("{}.json", request.thread_id))
+        });
+        if !self.threads.suggestions.contains_key(&key)
+            && let Some(path) = &path
+        {
+            match TurnSuggestion::read(path).await {
+                Ok(Some(saved)) => {
+                    self.threads.suggestions.insert(key, saved);
+                }
+                Ok(None) => {}
+                Err(err) => tracing::warn!(%err, "could not read saved prompt suggestion"),
+            }
+        }
+        if let Some(saved) = self.threads.suggestions.get(&key)
+            && saved.turn_id == request.turn_id
+        {
+            match &saved.result {
+                SuggestionResult::Ready(text) => {
+                    let text = text.clone();
+                    self.chat_widget
+                        .apply_prompt_suggestion(request, Some(text));
+                    return false;
+                }
+                SuggestionResult::Dismissed => {
+                    self.chat_widget.apply_prompt_suggestion(request, None);
+                    return false;
+                }
+                SuggestionResult::Pending(_, cancel) if !cancel.is_cancelled() => return false,
+                SuggestionResult::Pending(..) => {}
+            }
+        }
+        self.threads.suggestions.insert(
+            key,
+            TurnSuggestion {
+                turn_id: request.turn_id.clone(),
+                result: SuggestionResult::Pending(request.id, request.cancellation.clone()),
+                path,
+            },
+        );
+        true
+    }
+
+    pub(in crate::app) async fn dismiss_prompt_suggestion(
+        &mut self,
+        backend: BackendId,
+        request: &SuggestionRequest,
+    ) {
+        if let Some(saved) = self
+            .threads
+            .suggestions
+            .get_mut(&backend.thread(request.thread_id))
+            && saved.turn_id == request.turn_id
+        {
+            saved.result = SuggestionResult::Dismissed;
+            saved.save().await;
+        }
+    }
+
+    pub(in crate::app) async fn finish_prompt_suggestion(
+        &mut self,
+        backend: BackendId,
+        request: &SuggestionRequest,
+        text: Option<String>,
+    ) {
+        let key = backend.thread(request.thread_id);
+        let Some(saved) = self.threads.suggestions.get_mut(&key) else {
+            return;
+        };
+        if request.cancellation.is_cancelled()
+            || !matches!(saved.result, SuggestionResult::Pending(id, _) if id == request.id)
+        {
+            return;
+        }
+        if let Some(text) = &text {
+            saved.result = SuggestionResult::Ready(text.clone());
+            saved.save().await;
+        } else {
+            self.threads.suggestions.remove(&key);
+        }
+        self.chat_widget.apply_prompt_suggestion(request, text);
+    }
+}

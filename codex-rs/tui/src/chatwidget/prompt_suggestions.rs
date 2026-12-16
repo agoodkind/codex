@@ -61,6 +61,7 @@ impl ChatWidget {
             turn_id,
             summary,
             id: uuid::Uuid::new_v4(),
+            generating: Default::default(),
             cancellation,
             generation_finished: CancellationToken::new(),
         };

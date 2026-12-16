@@ -734,6 +734,8 @@ impl App {
         let key = self.thread_view_key(thread_id);
         self.thread_views.remove(key);
         self.threads.retire_parked_subscription(key);
+        // [ag] Remove in-memory suggestions when a side chat closes.
+        self.threads.suggestions.remove(&key);
         self.threads.thread_event_channels.remove(&thread_id);
         self.threads
             .overview

@@ -25,6 +25,9 @@ use codex_app_server_protocol::ThreadSource;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use serde_json::json;
 
+mod cache;
+pub(super) use cache::TurnSuggestion;
+
 const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 // [ag] The server preserves the source prompt and intercepts tool calls before execution.
@@ -138,7 +141,7 @@ impl App {
         self.threads.hidden_prompt_threads.contains(&key)
     }
 
-    pub(super) fn generate_prompt_suggestion(
+    pub(super) async fn generate_prompt_suggestion(
         &mut self,
         app_server: &AppServerSession,
         request: SuggestionRequest,
@@ -161,6 +164,16 @@ impl App {
             .is_some_and(|side| side.storage == SideChatStorage::Temporary);
         let handle = app_server.request_handle();
         let backend_id = app_server.backend_id();
+        if !self
+            .begin_suggestion(backend_id, &request, temporary_side)
+            .await
+        {
+            return;
+        }
+        request
+            .generating
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        frame_requester.schedule_frame();
         let events = self.backend_completion_sender(backend_id);
         if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
             tokio::spawn(async move {

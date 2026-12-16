@@ -15,6 +15,7 @@ fn request() -> SuggestionRequest {
         turn_id: Some("turn".into()),
         summary: None,
         id: Uuid::new_v4(),
+        generating: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         cancellation: CancellationToken::new(),
         generation_finished: CancellationToken::new(),
     }
@@ -87,7 +88,12 @@ fn ag_backspace_restores_the_same_suggestion_for_keys_and_taps() {
             }));
         }
         assert_eq!(composer.current_text(), "Run tests");
-        assert!(pending.cancellation.is_cancelled());
+        assert!(!pending.cancellation.is_cancelled());
+        for _ in "Run tests".chars() {
+            composer.handle_key_event(KeyCode::Backspace.into());
+        }
+        assert_eq!(composer.visible_prompt_suggestion(), Some("Run tests"));
+        assert!(composer.accept_visible_prompt_suggestion());
         composer.handle_key_event(KeyCode::Char(' ').into());
         assert_eq!(composer.current_text(), "Run tests ");
     }

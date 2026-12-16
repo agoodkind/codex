@@ -32,6 +32,123 @@ async fn ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn() -> Re
     check_opening(Opening::Side(SideChatStorage::Temporary)).await
 }
 
+#[tokio::test]
+async fn ag_reuse_suggestions_across_side_chats_until_the_next_turn() -> Result<()> {
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_client::CloudOperation;
+    use codex_app_server_protocol::ClientRequest;
+
+    let (client, mut commands, _server_events) = CloudClient::channel(8);
+    let (samples, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    // Drawing a conversation also sends unrelated requests, including read receipts.
+    tokio::spawn(async move {
+        while let Some(command) = commands.recv().await {
+            if let CloudOperation::Request(request) = command.operation
+                && let ClientRequest::ThreadSample { params, .. } = *request
+            {
+                samples
+                    .send((params, command.response))
+                    .expect("sample receiver");
+            } else {
+                let _ = command.response.send(Ok(Ok(serde_json::json!({}))));
+            }
+        }
+    });
+    let mut server = AppServerSession::new(
+        crate::backend_id::BackendId::new(),
+        AppServerClient::Cloud(client),
+        crate::app_server_session::ThreadParamsMode::Cloud,
+    );
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    app.bind_test_backend(server.backend_id());
+    app.config.features.enable(Feature::TuiWorkspace)?;
+    app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
+    app.local_settings.tui.prompt_suggestions = Some(true);
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(true)?;
+    let parent = ThreadId::new();
+    let first = ThreadId::new();
+    let second = ThreadId::new();
+    let turns = || vec![test_turn("turn-1", TurnStatus::Completed, vec![])];
+    let cwd = app.config.cwd.to_path_buf();
+    app.enqueue_primary_thread_session(test_thread_session(parent, cwd.clone()), turns())
+        .await?;
+    for id in [first, second] {
+        app.threads.thread_event_channels.insert(
+            id,
+            ThreadEventChannel::new_with_session(
+                THREAD_EVENT_CHANNEL_CAPACITY,
+                test_thread_session(id, cwd.clone()),
+                turns(),
+            ),
+        );
+        let mut side = SideThreadState::new(parent);
+        side.storage = SideChatStorage::Attached;
+        app.threads.side_threads.insert(id, side);
+    }
+    for (id, expected, generate) in [
+        (parent, "Main suggestion", true),
+        (first, "First suggestion", true),
+        (second, "Second suggestion", true),
+        (first, "First suggestion", false),
+        (parent, "Main suggestion", false),
+        (second, "Second suggestion", false),
+        (first, "", false),
+        (first, "New suggestion", true),
+    ] {
+        if expected == "New suggestion" {
+            let channel = &app.threads.thread_event_channels[&id];
+            channel.store.lock().await.set_turns(vec![test_turn(
+                "turn-2",
+                TurnStatus::Completed,
+                vec![],
+            )]);
+            app.chat_widget.clear_prompt_suggestion();
+        }
+        Box::pin(app.select_agent_thread(&mut tui, &mut server, id)).await?;
+        assert_eq!(app.active_thread_id(), Some(id));
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        if generate {
+            let pending = render_bottom_popup(&app.chat_widget, 80);
+            assert!(pending.contains("Generating suggestion…"), "{pending}");
+            let (params, response) = requests.recv().await.expect("sample request");
+            assert_eq!(params.thread_id, id.to_string());
+            response.send(Ok(Ok(serde_json::json!({
+                "sourceTurnId": params.expected_turn_id, "responseId": "response", "text": expected
+            })))).expect("sample response");
+            loop {
+                let event = events.recv().await.expect("sample completion");
+                let done = matches!(event, AppEvent::PromptSuggestionFinished { .. });
+                boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+                if done {
+                    break;
+                }
+            }
+        }
+        let composer = render_bottom_popup(&app.chat_widget, 80);
+        assert!(!composer.contains("Generating suggestion…"), "{composer}");
+        if expected.is_empty() {
+            assert!(!composer.contains("First suggestion"), "{composer}");
+        } else {
+            assert!(composer.contains(expected), "{composer}");
+        }
+        if id == first && !generate && !expected.is_empty() {
+            boxed_future!(app.handle_tui_event(
+                &mut tui,
+                &mut server,
+                TuiEvent::Key(KeyCode::Esc.into())
+            ))
+            .await?;
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        }
+        assert!(requests.try_recv().is_err(), "unexpected extra sample");
+    }
+    Ok(())
+}
+
 async fn check_opening(opening: Opening) -> Result<()> {
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     let model = responses::start_mock_server().await;
@@ -173,6 +290,52 @@ async fn check_opening(opening: Opening) -> Result<()> {
         !composer.contains("Generating suggestion…") && !composer.contains("{\"suggestion\""),
         "{composer}"
     );
+    // [ag] Replacing the composer must reuse both sampled and inherited suggestions.
+    app.chat_widget.clear_prompt_suggestion();
+    for _ in 0..2 {
+        boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+        assert!(!render_bottom_popup(&app.chat_widget, 80).contains("Generating suggestion…"));
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        let composer = render_bottom_popup(&app.chat_widget, 80);
+        assert!(composer.contains("Check the slowest request"), "{composer}");
+    }
     server.shutdown().await?;
+    if opening == Opening::Resume {
+        let (mut fresh, mut events, _ops) = make_test_app_with_channels().await;
+        fresh.config = app.config.clone();
+        fresh.local_settings = app.local_settings.clone();
+        let mut server =
+            Box::pin(crate::start_embedded_app_server_for_picker(&fresh.config)).await?;
+        fresh.bind_test_backend(server.backend_id());
+        let resumed = server
+            .resume_thread(
+                &fresh.local_settings,
+                fresh.config.clone(),
+                parent,
+                ResumeModelSettings::PreserveExistingThread,
+            )
+            .await?;
+        fresh
+            .enqueue_primary_thread_session(resumed.session, resumed.turns)
+            .await?;
+        boxed_future!(fresh.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+        drain_app_events(&mut fresh, &mut tui, &mut server, &mut events).await?;
+        let composer = render_bottom_popup(&fresh.chat_widget, 80);
+        assert!(composer.contains("Check the slowest request"), "{composer}");
+        boxed_future!(fresh.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Key(KeyCode::Esc.into())
+        ))
+        .await?;
+        drain_app_events(&mut fresh, &mut tui, &mut server, &mut events).await?;
+        fresh.threads.suggestions.clear();
+        fresh.chat_widget.clear_prompt_suggestion();
+        boxed_future!(fresh.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+        drain_app_events(&mut fresh, &mut tui, &mut server, &mut events).await?;
+        assert!(!fresh.chat_widget.has_prompt_suggestion());
+        server.shutdown().await?;
+    }
+    assert_eq!(response.requests().len(), 1);
     Ok(())
 }

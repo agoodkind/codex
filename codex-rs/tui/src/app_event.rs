@@ -458,6 +458,7 @@ pub(crate) enum AppEvent {
     },
     // [ag] Track each prompt suggestion from request to completion.
     GeneratePromptSuggestion(crate::prompt_suggestions::SuggestionRequest),
+    DismissPromptSuggestion(crate::prompt_suggestions::SuggestionRequest),
     PromptSuggestionStarted {
         request: crate::prompt_suggestions::SuggestionRequest,
         backend_id: BackendId,
