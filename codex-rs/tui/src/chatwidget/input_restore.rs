@@ -485,7 +485,7 @@ impl ChatWidget {
         // Finalize, log a gentle prompt, and clear running state.
         self.finalize_turn();
         // Cancellation means idle in the program-status protocol, not a failed task.
-        if reason == TurnAbortReason::Interrupted {
+        if reason != TurnAbortReason::BudgetLimited {
             self.status_state.program_status_after_turn =
                 crate::terminal_program_status::ProgramStatus::Idle;
         }
@@ -515,9 +515,11 @@ impl ChatWidget {
                             "Goal budget reached - the turn was stopped.".to_string(),
                         ))
                     }
-                    TurnAbortReason::Interrupted => self.add_to_history(
-                        history_cell::InterruptionNotice(turn_id.map(str::to_owned)),
-                    ),
+                    TurnAbortReason::Interrupted | TurnAbortReason::DaemonUpdate => self
+                        .add_to_history(history_cell::InterruptionNotice(
+                            turn_id.map(str::to_owned),
+                            reason == TurnAbortReason::DaemonUpdate,
+                        )),
                 }
             }
         }

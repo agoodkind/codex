@@ -124,7 +124,7 @@ The updater checks the contents of both executables before requesting a handoff.
 
 Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
 
-When Codex recovers a saved turn after an interruption, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
+After a server upgrade interrupts a turn, Codex explains the interruption in saved history. When Codex recovers a saved turn after an interruption, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
 
 When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. Each chat can transfer independently. The current server still accepts answers, approvals and steering messages.
 
@@ -227,6 +227,7 @@ Fork Rust tests:
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |
 | [Client restart confirmation](../codex-rs/app-server-transport/src/transport/unix_socket_tests.rs) | `ag_cli_restart_requires_confirmation_for_the_selected_chat` |
 | [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_published_forks_override_older_build_reports`, `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open`, `ag_fork_publication_tracks_the_exact_tag_independently_of_openai`, `ag_running_cli_installs_the_published_revision_during_the_next_build` |
+| [Upgrade notice in chat history](../codex-rs/tui/src/app/history_pagination_tests.rs) | `ag_resume_explains_a_daemon_update_in_saved_history` |
 | [Last update](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_last_upgrade_preserves_unknown_counts_and_reports_forced_shutdown` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields`, `ag_updates_distinguishes_running_and_installed_versions` |
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |

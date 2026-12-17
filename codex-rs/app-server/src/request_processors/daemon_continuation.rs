@@ -214,7 +214,16 @@ impl ThreadRequestProcessor {
                     turn_id: Some(saved.turn_id.clone()),
                     client_turn_id: saved.client_turn_id,
                     reason: TurnAbortReason::Interrupted,
-                    error: None,
+                    error: saved
+                        .upgrade
+                        .as_ref()
+                        .map(|_| codex_protocol::protocol::ErrorEvent {
+                            message:
+                                codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION
+                                    .to_owned(),
+                            codex_error_info: None,
+                            misalignment: None,
+                        }),
                     started_at: None,
                     completed_at: None,
                     duration_ms: None,

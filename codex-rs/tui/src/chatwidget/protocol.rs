@@ -625,6 +625,11 @@ impl ChatWidget {
                     .take_budget_limited(notification.turn.id.as_str())
                 {
                     TurnAbortReason::BudgetLimited
+                } else if notification.turn.error.as_ref().is_some_and(|error| {
+                    error.message
+                        == codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION
+                }) {
+                    TurnAbortReason::DaemonUpdate
                 } else {
                     TurnAbortReason::Interrupted
                 };

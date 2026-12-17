@@ -118,6 +118,39 @@ fn repeated_prompt_matching_removes_only_the_hidden_occurrence() {
 }
 
 #[tokio::test]
+async fn ag_resume_explains_a_daemon_update_in_saved_history() {
+    let (mut app, mut events, _) = crate::app::tests::make_test_app_with_channels().await;
+    let thread_id = ThreadId::new();
+    app.bind_thread_view(Some(thread_id));
+    let mut stopped = turn("updating", TurnStatus::Interrupted, &[]);
+    stopped.error = Some(
+        serde_json::from_value(serde_json::json!({
+            "message": codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION
+        }))
+        .expect("valid interruption"),
+    );
+    app.chat_widget.replay_thread_turns(
+        vec![stopped, turn("continued", TurnStatus::Completed, &[])],
+        ReplayKind::ResumeInitialMessages,
+    );
+    let mut notices = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEvent::InsertHistoryCell(cell) = event {
+            notices.extend(
+                cell.display_lines(100)
+                    .iter()
+                    .map(ToString::to_string)
+                    .filter(|line| line.contains("interrupted")),
+            );
+        }
+    }
+    assert_eq!(
+        notices,
+        ["■ Codex interrupted this turn to update the background server."]
+    );
+}
+
+#[tokio::test]
 async fn resume_places_interruption_before_searches_split_across_pages() {
     let (mut app, mut events, _) = crate::app::tests::make_test_app_with_channels().await;
     let thread_id = ThreadId::new();
