@@ -9,6 +9,10 @@ use codex_utils_path::write_atomically;
 use serde::Deserialize;
 use serde::Serialize;
 
+// [ag] Both live and replayed interruptions use the same saved explanation.
+pub const UPGRADE_INTERRUPTION: &str =
+    "Codex interrupted this turn to update the background server.";
+
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RecoverySnapshot {
     // [ag] Private daemon transfers include the loaded IDs. Older files store them separately.

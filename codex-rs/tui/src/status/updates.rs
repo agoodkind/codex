@@ -18,6 +18,7 @@ pub(super) struct Versions {
     server: Option<String>,
     successor: Option<String>,
     cli: Option<String>,
+    last_upgrade: Option<String>,
 }
 
 impl Versions {
@@ -37,11 +38,16 @@ impl Versions {
                     tracing::debug!(%error, "Cannot read installed CLI version");
                 })
                 .ok();
+            let last_upgrade = match codex_app_server_daemon::fork_release::last_upgrade(home) {
+                Ok(outcome) => outcome,
+                Err(error) => Some(format!("Cannot show the last server update. {error:#}")),
+            };
             Self {
                 connection,
                 server,
                 successor,
                 cli,
+                last_upgrade,
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -145,6 +151,11 @@ pub(super) fn tab(
         heading("Installed"),
         installed,
         installed_cli,
+    ];
+    if let Some(outcome) = versions.last_upgrade.as_deref() {
+        rows.push(text("Last server update", Some(outcome)));
+    }
+    rows.extend([
         ReportRow::spacer(),
         heading("Latest releases"),
         match &status.upstream {
@@ -183,7 +194,7 @@ pub(super) fn tab(
                 status.notice.message()
             }],
         ),
-    ];
+    ]);
     if let Some((label, url)) = status.link.as_ref().filter(|_| !outdated) {
         rows.push(linked("Pull request", label, url.clone()));
     }
@@ -212,6 +223,9 @@ mod tests {
             server: Some(version(9)),
             successor: Some(version(10)),
             cli: Some(version(8)),
+            last_upgrade: Some(
+                "Updated from 0.178.0+ag.8 to 0.178.0+ag.9 · 2 chats transferred".into(),
+            ),
         };
         let mut status = ForkStatus {
             latest: Some(format!("v{}", version(9))),
@@ -248,6 +262,13 @@ mod tests {
         status.notice = crate::history_cell::ForkNotice::Available(status.latest.clone().unwrap());
         let refreshed = tab(42, &status, &versions, &version(9));
         assert_eq!(refreshed.fields[3].1.value, version(10));
+        assert!(
+            refreshed
+                .fields
+                .iter()
+                .any(|(_, field)| field.label == "Last server update"
+                    && field.value.contains("2 chats transferred"))
+        );
         assert!(
             refreshed
                 .fields

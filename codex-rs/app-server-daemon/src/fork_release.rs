@@ -74,6 +74,71 @@ pub fn installed_daemon_versions(home: &Path) -> Result<(String, Option<String>)
     Ok((current, next))
 }
 
+/// [ag] Read the last completed update independently of the current daemon and its socket.
+pub fn last_upgrade(home: &Path) -> Result<Option<String>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Outcome {
+        Completed,
+        Reconciled,
+        Restored,
+        LaunchFailed,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Summary {
+        previous: String,
+        target: String,
+        outcome: Outcome,
+        elapsed_ms: u64,
+        transferred: Option<u64>,
+        interrupted: Option<u64>,
+        forced: Option<bool>,
+    }
+
+    fn version(name: &str) -> Result<&str> {
+        let version = name.strip_suffix("-aarch64-apple-darwin").unwrap_or(name);
+        crate::managed_install::release_version(version)
+            .context("Invalid daemon release version")?;
+        Ok(version)
+    }
+
+    let path = home
+        .join(crate::STATE_DIR_NAME)
+        .join(crate::DAEMON_PID_FILE_NAME)
+        .with_extension("handoff.last.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("Cannot read the last daemon update"),
+    };
+    let summary: Summary =
+        serde_json::from_slice(&bytes).context("Invalid daemon update record")?;
+    let previous = version(&summary.previous)?;
+    let target = version(&summary.target)?;
+    let mut message = match summary.outcome {
+        Outcome::Completed => format!("Updated from {previous} to {target}"),
+        Outcome::Reconciled => format!("Recovered the update from {previous} to {target}"),
+        Outcome::Restored => format!("Restored {previous} after {target} failed"),
+        Outcome::LaunchFailed => format!("Could not start {target}"),
+    };
+    message.push_str(&format!(" · {} ms", summary.elapsed_ms));
+    if summary.forced == Some(true) {
+        message.push_str(" · Forced shutdown of the previous server");
+    }
+    for (count, action) in [
+        (summary.transferred, "transferred"),
+        (summary.interrupted, "interrupted"),
+    ] {
+        if let Some(count) = count {
+            let noun = if count == 1 { "chat" } else { "chats" };
+            message.push_str(&format!(" · {count} {noun} {action}"));
+        }
+    }
+    Ok(Some(message))
+}
+
 pub fn stable(value: &str) -> Result<Version> {
     let version = Version::parse(value)?;
     ensure!(
@@ -455,6 +520,40 @@ pub(crate) fn unpack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ag_last_upgrade_preserves_unknown_counts_and_reports_forced_shutdown() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        assert!(last_upgrade(home.path())?.is_none());
+        let state = home.path().join(crate::STATE_DIR_NAME);
+        fs::create_dir(&state)?;
+        let path = state.join("daemon.handoff.last.json");
+        let mut record = serde_json::json!({
+            "previous": "0.178.0+ag.5-aarch64-apple-darwin",
+            "target": "0.178.0+ag.6-aarch64-apple-darwin",
+            "elapsedMs": 5012,
+            "outcome": "restored",
+        });
+        fs::write(&path, serde_json::to_vec(&record)?)?;
+        assert_eq!(
+            last_upgrade(home.path())?.as_deref(),
+            Some("Restored 0.178.0+ag.5 after 0.178.0+ag.6 failed · 5012 ms")
+        );
+        record["outcome"] = "completed".into();
+        record["transferred"] = 0.into();
+        record["interrupted"] = 1.into();
+        record["forced"] = true.into();
+        fs::write(&path, serde_json::to_vec(&record)?)?;
+        assert_eq!(
+            last_upgrade(home.path())?.as_deref(),
+            Some(
+                "Updated from 0.178.0+ag.5 to 0.178.0+ag.6 · 5012 ms · Forced shutdown of the previous server · 0 chats transferred · 1 chat interrupted"
+            )
+        );
+        fs::write(&path, b"{}")?;
+        assert!(last_upgrade(home.path()).is_err());
+        Ok(())
+    }
 
     #[test]
     fn ag_release_verification_preserves_failure_kinds() -> Result<()> {

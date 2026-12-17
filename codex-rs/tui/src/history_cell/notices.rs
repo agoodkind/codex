@@ -346,10 +346,16 @@ pub(crate) fn new_info_event(message: String, hint: Option<String>) -> PlainHist
 }
 
 #[derive(Debug)]
-pub(crate) struct InterruptionNotice(pub(crate) Option<String>);
+pub(crate) struct InterruptionNotice(pub(crate) Option<String>, pub(crate) bool);
 
 impl HistoryCell for InterruptionNotice {
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
+        if self.1 {
+            let explanation = codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION;
+            return vec![
+                Line::from(format!("■ {explanation}")).style(crate::style::secondary_text_style()),
+            ];
+        }
         vec![
             Line::from("■ Conversation interrupted - use /feedback if something went wrong")
                 .style(crate::style::secondary_text_style()),

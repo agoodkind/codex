@@ -952,6 +952,7 @@ enum SessionConfiguredDisplay {
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum TurnAbortReason {
     Interrupted,
+    DaemonUpdate,
     BudgetLimited,
 }
 
