@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import { zstdDecompressSync } from "node:zlib";
 
@@ -12,18 +13,96 @@ export function createModel({
   fail,
   trace,
   approvals,
+  smoke,
 }) {
   const sessions = [];
   const counts = new Map();
-  const release = Promise.withResolvers();
-  let response,
-    sendDelta,
-    answerAllowed = false;
-  const parts = [];
-  const commands = names.map(
-    (name, index) =>
-      "bash container.sh " + name + " " + (index ? "64m" : "192m"),
-  );
+  let answerAllowed = false;
+  let holding;
+  let generation;
+  let verified;
+  const disconnected = new Set();
+
+  function lastOutput(input, callId) {
+    const outputs = input.filter(
+      (item) => item.type === "function_call_output" && item.call_id === callId,
+    );
+    assert.equal(
+      outputs.length,
+      1,
+      "Missing or repeated outcome for " + callId,
+    );
+    return JSON.stringify(outputs[0].output);
+  }
+
+  function commandStep(prompt, index, input, call, reply, send, res) {
+    const marker = "receipt-" + generation;
+    const name = names[generation - 1];
+    if (index === 0 || index === 2) {
+      if (index === 2) {
+        const output = lastOutput(input, "resp-" + prompt + "-1");
+        assert(output.includes("received " + marker));
+      }
+      call("exec_command", {
+        cmd:
+          index === 0
+            ? "exec /bin/bash ./echo.sh"
+            : "bash container.sh " + name + " 64m",
+        tty: true,
+        login: false,
+        yield_time_ms: 500,
+      });
+      return;
+    }
+    const output = lastOutput(input, "resp-" + prompt + "-" + (index - 1));
+    const session = Number(
+      output.match(/Process running with session ID (\d+)/)?.[1],
+    );
+    assert(session, "Missing terminal ID for " + prompt);
+    if (index === 1 || index === 3) {
+      sessions.push(String(session));
+      call("write_stdin", {
+        session_id: session,
+        chars: marker + "\n",
+        yield_time_ms: 500,
+      });
+      return;
+    }
+    assert.equal(index, 4, "Unexpected command replay");
+    assert.equal(String(session), sessions[1]);
+    assert(output.includes(marker));
+    assert.deepEqual(runDocker("logs", name).trim().split(/\s+/), [marker]);
+    if (smoke) {
+      reply();
+      return;
+    }
+    const id = "partial-" + prompt;
+    send({
+      type: "response.output_item.added",
+      output_index: 0,
+      item: {
+        id,
+        role: "assistant",
+        type: "message",
+        content: [],
+      },
+    });
+    send({
+      type: "response.output_text.delta",
+      item_id: id,
+      output_index: 0,
+      content_index: 0,
+      delta: "Waiting for " + marker + " ",
+    });
+    holding = prompt;
+    res.on("close", () => {
+      disconnected.add(prompt);
+      trace("original response closed", { prompt });
+      signal();
+    });
+    signal();
+  }
+
   const model = http.createServer(async (req, res) => {
     try {
       if (req.method !== "POST" || !req.url.endsWith("/responses")) {
@@ -43,11 +122,15 @@ export function createModel({
       const title = lastUser?.content?.[0]?.text?.startsWith(
         "Generate a concise, single-line task title",
       );
+      const latest = JSON.stringify(lastUser);
       const prompt = title
         ? "title"
-        : JSON.stringify(lastUser)?.match(
-            /probe-(?:start|send-[0-2]|side-[a-z0-9]+|hold|question|command|permission)/i,
-          )?.[0];
+        : (latest?.match(
+            /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission)/i,
+          )?.[0] ??
+          (latest?.includes("Continue the unfinished work")
+            ? "probe-cut-" + generation
+            : undefined));
       assert(prompt, "Unexpected model request");
       const index = counts.get(prompt) ?? 0;
       counts.set(prompt, index + 1);
@@ -86,48 +169,84 @@ export function createModel({
       else if (prompt === "probe-command" || prompt === "probe-permission") {
         assert(approvals, "Unexpected approval request outside --decisions");
         approvals.model(prompt, index, payload.input, call, reply);
-      } else if (prompt === "probe-start" || prompt.startsWith("probe-send-")) {
-        assert(index < 3, "Repeated model request");
-        if (index) {
-          const last = payload.input
-            .filter((x) => x.type === "function_call_output")
-            .at(-1);
-          const output =
-            typeof last?.output === "string"
-              ? last.output
-              : JSON.stringify(last?.output);
-          const session = Number(
-            output?.match(/Process running with session ID (\d+)/)?.[1],
+      } else if (prompt === "probe-store" || prompt.startsWith("probe-read-")) {
+        const writing = prompt === "probe-store";
+        if (!index) {
+          const script = new URL(
+            writing ? "store.js" : "read.js",
+            import.meta.url,
           );
-          assert(session, "Docker did not return an active terminal ID");
-          if (prompt === "probe-start") sessions.push(session);
-          else {
-            assert.equal(session, sessions[index - 1]);
-            const marker = prompt + "-" + (index - 1);
-            assert(output.includes(marker), "Model did not receive " + marker);
-            assert.equal(
-              runDocker("logs", names[index - 1])
-                .split(/\s+/)
-                .filter((s) => s === marker).length,
-              1,
-            );
-            trace("docker echo", { marker, session });
-          }
+          send({
+            type: "response.output_item.done",
+            item: {
+              type: "custom_tool_call",
+              name: "exec",
+              input: fs.readFileSync(script, "utf8"),
+              id: "ctc-" + id,
+              call_id: id,
+            },
+          });
+        } else {
+          assert.equal(index, 1, "Repeated Code Mode operation");
+          const output = payload.input.find(
+            (item) =>
+              item.type === "custom_tool_call_output" &&
+              item.call_id === "resp-" + prompt + "-0",
+          );
+          const expected = writing
+            ? "stored destination"
+            : JSON.stringify({ city: "Montréal", options: [true, 17, null] });
+          assert(
+            output?.output.some((part) => part.text === expected),
+            "Missing committed Code Mode value for " +
+              prompt +
+              ": " +
+              JSON.stringify(output?.output),
+          );
+          trace("Code Mode", { prompt, expected });
+          reply();
         }
-        if (index === 2) reply();
-        else if (prompt === "probe-start") {
-          call("exec_command", {
-            cmd: commands[index],
-            tty: true,
-            login: false,
-            yield_time_ms: 500,
-          });
-        } else
-          call("write_stdin", {
-            session_id: sessions[index],
-            chars: prompt + "-" + index + "\n",
-            yield_time_ms: 500,
-          });
+      } else if (prompt.startsWith("probe-cut-")) {
+        assert.equal(prompt, "probe-cut-" + generation);
+        if (index < 5) {
+          commandStep(prompt, index, payload.input, call, reply, send, res);
+          if (holding === prompt) return;
+        } else if (index === 5) {
+          // A replay of the interrupted request must never stand in for a recovery turn.
+          const context = JSON.stringify(
+            payload.input.findLast((item) =>
+              JSON.stringify(item).includes("Continue the unfinished work"),
+            ),
+          );
+          assert(context, "Missing the recovery instruction");
+          assert(
+            context.includes(
+              "Verify the current state of each interrupted operation",
+            ),
+          );
+          assert(context.includes("Never replay raw tool requests."));
+          assert(context.includes("ask the user first"));
+          for (const number of [0, 1, 2, 3]) {
+            assert(
+              context.includes("resp-" + prompt + "-" + number),
+              "Missing previous call ID",
+            );
+          }
+          signal();
+          await verified.promise;
+          call("exec_command", { cmd: "cat received", login: false });
+          trace("recovery requested receipt", { prompt });
+        } else {
+          assert.equal(index, 6, "Repeated recovery");
+          const output = lastOutput(payload.input, "resp-" + prompt + "-5");
+          assert(output.includes("Process exited with code 0"));
+          assert.equal(
+            output.split("received receipt-" + generation).length,
+            2,
+          );
+          trace("recovery verified receipt", { prompt });
+          reply();
+        }
       } else if (prompt === "probe-question") {
         if (!index)
           call("request_user_input", {
@@ -154,46 +273,6 @@ export function createModel({
           );
           reply();
         }
-      } else if (prompt === "probe-hold") {
-        assert.equal(index, 0, "Replayed the active model request");
-        response = res;
-        res.on("close", () => {
-          if (!res.writableEnded)
-            fail(Error("Original HTTP response closed early"));
-        });
-        const item = {
-          id: "msg-" + id,
-          role: "assistant",
-          type: "message",
-          content: [],
-        };
-        send({ type: "response.output_item.added", output_index: 0, item });
-        sendDelta = () => {
-          assert(
-            !res.destroyed && !res.writableEnded,
-            "The original response is closed",
-          );
-          const delta = "marker" + parts.length + " ";
-          parts.push(delta);
-          send({
-            type: "response.output_text.delta",
-            item_id: item.id,
-            output_index: 0,
-            content_index: 0,
-            delta,
-          });
-          trace("stream delta", { delta });
-          return delta.trim();
-        };
-        sendDelta();
-        signal();
-        await release.promise;
-        if (res.destroyed) return;
-        item.content.push({
-          type: "output_text",
-          text: parts.join("") + "reply-" + prompt,
-        });
-        send({ type: "response.output_item.done", output_index: 0, item });
       } else {
         assert.equal(index, 0, "Replayed a side conversation");
         if (prompt.startsWith("probe-side-pty"))
@@ -224,14 +303,15 @@ export function createModel({
     model,
     sessions,
     counts,
-    get active() {
-      return response && !response.destroyed && !response.writableEnded;
+    begin(index) {
+      generation = index;
+      verified = Promise.withResolvers();
+      holding = undefined;
+      sessions.length = 0;
     },
-    delta: () => sendDelta(),
-    get expected() {
-      return parts.join("") + "reply-probe-hold";
-    },
-    release: release.resolve,
+    confirmInterruption: () => verified.resolve(),
+    pending: (prompt) => holding === prompt && !disconnected.has(prompt),
+    disconnected: (prompt) => disconnected.has(prompt),
     submitAnswer() {
       answerAllowed = true;
     },

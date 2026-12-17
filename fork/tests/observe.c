@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/event.h>
 #include <sys/sysctl.h>
+#include <time.h>
 #include <unistd.h>
 
 static void identify(pid_t pid) {
@@ -91,6 +92,7 @@ int main(int argc, char **argv) {
             err(1, "observe %s of %d", argv[1], pid);
         if ((event.flags & EV_ERROR) || !(event.fflags & note))
             errx(1, "Missing %s notification for %d", argv[1], pid);
+        printf("%llu\n", clock_gettime_nsec_np(CLOCK_REALTIME) / 1000000ULL);
     } else {
         errx(1, "Invalid operation");
     }
