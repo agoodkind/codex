@@ -24,6 +24,21 @@ pub(crate) struct Side {
     pub(crate) visible: bool,
 }
 
+// [ag] A fork can finish after the CLI stops listening. Never create it a second time automatically.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) enum SideDraft {
+    Opening {
+        id: ThreadId,
+        message: crate::chatwidget::UserMessage,
+    },
+    Creating {
+        parent: ThreadId,
+        message: Option<crate::chatwidget::UserMessage>,
+        failure: String,
+        cleanup: Option<ThreadId>,
+    },
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct VoiceReplay {
     pub(crate) captions:
@@ -59,6 +74,8 @@ pub(crate) struct Find {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Session {
+    #[serde(default)]
+    pub(crate) voice_ended: bool,
     #[serde(default)]
     pub(crate) transcript: Transcript,
     #[serde(default)]

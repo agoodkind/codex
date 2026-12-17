@@ -5,6 +5,7 @@ use super::AppServerTarget;
 use super::TuiEvent;
 use crate::cli_restart::Restart;
 use crate::cli_restart::Session;
+use crate::cli_restart::SideDraft;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
@@ -102,7 +103,7 @@ pub(super) struct Updates {
     #[cfg(unix)]
     last_save: Option<(codex_protocol::ThreadId, Instant)>,
     temporary: HashMap<codex_protocol::ThreadId, (uuid::Uuid, Instant)>,
-    prepared: HashMap<codex_protocol::ThreadId, Instant>,
+    preparation_failed: bool,
     reservation:
         Option<tokio::sync::oneshot::Receiver<(codex_protocol::ThreadId, Option<uuid::Uuid>)>>,
     wake: Option<Instant>,
@@ -154,7 +155,7 @@ impl Updates {
             #[cfg(unix)]
             last_save: None,
             temporary: HashMap::new(),
-            prepared: HashMap::new(),
+            preparation_failed: false,
             reservation: None,
             wake: None,
         }
@@ -170,12 +171,11 @@ impl Updates {
                 }
             } => {
                 self.reservation = None;
+                self.preparation_failed = result.is_err();
                 if let Ok((id, ticket)) = result {
                     let until = Instant::now() + Duration::from_secs(45);
                     if let Some(ticket) = ticket {
                         self.temporary.insert(id, (ticket, until));
-                    } else {
-                        self.prepared.insert(id, until);
                     }
                 }
             }
@@ -221,11 +221,8 @@ impl Updates {
         let now = Instant::now();
         let ready = countdown.ready(now, focused);
         self.wake = Some(now + Duration::from_secs(1));
-        let updating = app.chat_widget.daemon_updating();
-        let waiting_for_tickets = updating && temporary_threads(app).next().is_some();
-        if waiting_for_tickets || app.reconnect.offline {
+        if app.reconnect.offline {
             self.temporary.clear();
-            self.prepared.clear();
             self.reservation = None;
             #[cfg(unix)]
             {
@@ -234,58 +231,33 @@ impl Updates {
         }
         if !matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
             || app.reconnect.offline
-            // Temporary restart tickets belong to the server that issued them.
-            || waiting_for_tickets
-            || app
-                .background_voice
-                .as_ref()
-                .is_some_and(|voice| !voice.can_restart_after_voice())
-            || app.daemon_restart.is_some()
             || app.chat_widget.is_read_only_view()
             || app.chat_widget.dot_room.is_some()
             || matches!(&app.overlay, Some(overlay) if overlay.input_transcript().is_none_or(|reader| reader.is_dot_exchange() || reader.is_select_mode()))
             || app.transcript_view.is_select_mode()
-            || app.chat_widget.external_editor_state() != crate::chatwidget::ExternalEditorState::Closed
+            || app.chat_widget.external_editor_state()
+                != crate::chatwidget::ExternalEditorState::Closed
         {
-            if !countdown.postponed {
-                countdown.deadline = now + QUIET;
-            }
             notice(app, None);
             return None;
         }
         if self.reservation.is_some() {
             return None;
         }
-        self.prepared.retain(|_, until| updating && now < *until);
         self.temporary.retain(|_, (_, until)| now < *until);
         // A new thread can have an ID before the daemon writes its history.
         // Keep the editor usable if an older server cannot save it yet.
         #[cfg(unix)]
         let waiting = temporary_threads(app)
             .find(|id| !self.temporary.contains_key(id))
-            .or_else(|| needs_persistence(app))
-            .or_else(|| {
-                if !updating {
-                    return None;
-                }
-                app.current_displayed_thread_id()
-                    .into_iter()
-                    .chain(app.threads.side_threads.keys().copied())
-                    .chain(
-                        app.threads
-                            .side_threads
-                            .values()
-                            .map(|side| side.parent_thread_id),
-                    )
-                    .find(|id| !self.prepared.contains_key(id))
-            });
+            .or_else(|| needs_persistence(app));
         #[cfg(unix)]
         if !countdown.postponed
             && let Some(id) = waiting
         {
             if self
                 .last_save
-                .is_none_or(|(previous, at)| previous != id || now >= at + Duration::from_secs(30))
+                .is_none_or(|(previous, at)| previous != id || now >= at + Duration::from_secs(1))
             {
                 self.last_save = Some((id, now));
                 let home = app.config.codex_home.to_path_buf();
@@ -310,10 +282,14 @@ impl Updates {
                     }
                 });
             }
-            notice(
-                app,
-                focused.then(|| "Update ready · Preparing open chats".into()),
-            );
+            let message = if self.preparation_failed && ready {
+                Some(format!(
+                    "Codex could not prepare chat {id} for restart. Retrying."
+                ))
+            } else {
+                focused.then(|| "Update ready · Preparing open chats · F6 to postpone".into())
+            };
+            notice(app, message);
             return None;
         }
         let remaining = countdown.remaining(now);
@@ -355,7 +331,6 @@ impl Updates {
                 Ok(Some(restart)) => return Some(restart),
                 Ok(None) => {
                     self.wake = Some(now + Duration::from_secs(1));
-                    countdown.deadline = now + QUIET;
                     notice(
                         app,
                         focused.then(|| "Update ready · Waiting for a pause".into()),
@@ -427,7 +402,7 @@ fn needs_persistence(app: &App) -> Option<codex_protocol::ThreadId> {
             .threads
             .input_states
             .get(&key)
-            .is_some_and(|input| input.has_unsent_input())
+            .is_some_and(|input| input.has_restart_input())
             || app
                 .thread_views
                 .get(key)
@@ -441,7 +416,7 @@ fn needs_persistence(app: &App) -> Option<codex_protocol::ThreadId> {
                         store
                             .input_state
                             .as_ref()
-                            .is_some_and(|input| input.has_unsent_input())
+                            .is_some_and(|input| input.has_restart_input())
                     })
                 })
         {
@@ -491,18 +466,38 @@ fn snapshot(
             },
         );
     }
-    if app
-        .threads
-        .sidebars
-        .values()
-        .any(|pane| pane.creation.is_some() || pane.opening.is_some() || pane.close.is_some())
-    {
-        return Ok(None);
+    let mut side_drafts = Vec::new();
+    for (parent, pane) in &app.threads.sidebars {
+        let Some(creation) = &pane.creation else {
+            continue;
+        };
+        let Some(parent) = *parent else {
+            return Ok(None);
+        };
+        if creation.owner != app.selected_backend_id() {
+            return Ok(None);
+        }
+        let (failure, cleanup) = match &creation.state {
+            super::sidebar::CreationState::Failed { message, cleanup } => (message.clone(), *cleanup),
+            super::sidebar::CreationState::Waiting { .. } => (
+                "Codex restarted before the server confirmed the side chat. Check for an existing chat before retrying.".into(),
+                None,
+            ),
+        };
+        side_drafts.push(SideDraft::Creating {
+            parent,
+            message: creation.message.clone(),
+            failure,
+            cleanup,
+        });
     }
     let mut sides = Vec::new();
     for (&id, state) in &app.threads.side_threads {
-        if state.opening_message.is_some() || state.close_request.is_some() {
-            return Ok(None);
+        if let Some(message) = &state.opening_message {
+            side_drafts.push(SideDraft::Opening {
+                id,
+                message: message.clone(),
+            });
         }
         let parent = state.parent_thread_id;
         let visible = app
@@ -528,7 +523,7 @@ fn snapshot(
                     .position(|tab| *tab == crate::sidebar_tab_strip::SidebarTab::Chat(side.id))
             })
     });
-    let Some(input) = app.chat_widget.capture_restart_input()? else {
+    let Some(input) = app.chat_widget.capture_restart_input(side_drafts)? else {
         return Ok(None);
     };
     let mut voice = crate::cli_restart::VoiceReplay {
@@ -578,8 +573,17 @@ fn snapshot(
             continue;
         };
         let captions = view.chat_widget.realtime_transcript_cells_for_replay();
+        for (id, turn, item) in view.chat_widget.undelivered_realtime_speech_for_replay() {
+            if key.backend_id != owner {
+                return Ok(None);
+            }
+            voice.speech.entry(id).or_default().push((turn, item));
+            if !voice.order.contains(&id) {
+                voice.order.push_back(id);
+            }
+        }
         if !captions.is_empty() {
-            if key.backend_id != owner || captions.iter().any(|record| !record.complete) {
+            if key.backend_id != owner {
                 return Ok(None);
             }
             voice.captions.insert(key.thread_id, captions);
@@ -590,11 +594,11 @@ fn snapshot(
         if key == owner.thread(thread) {
             continue;
         }
-        if !view.chat_widget.can_capture_parked_input() {
+        if !view.chat_widget.can_capture_restart_input() {
             return Ok(None);
         }
         if let Some(state) = view.chat_widget.capture_thread_input_state()
-            && (state.has_unsent_input() || state.has_unconfirmed_messages())
+            && state.has_restart_input()
         {
             if key.backend_id != owner {
                 return Ok(None);
@@ -604,6 +608,16 @@ fn snapshot(
             };
             parked.insert(key.thread_id, saved);
         }
+    }
+    // [ag] The replacement cannot receive the end of a caption from a closed call.
+    for record in voice
+        .captions
+        .values_mut()
+        .flatten()
+        .filter(|record| !record.complete)
+    {
+        record.text.push('…');
+        record.complete = true;
     }
     let chooser = if let Some(focus) = app.chooser_focus() {
         let chat = match app
@@ -632,6 +646,7 @@ fn snapshot(
     };
     let session = Session {
         chooser,
+        voice_ended: app.voice_owner_thread_id().is_some(),
         transcript,
         unfocused: !focused,
         voice,
@@ -738,7 +753,40 @@ pub(super) async fn restore(
     let mut active = session.input;
     app.reconcile_saved_session_input(session.thread, &mut active.state)
         .await;
-    app.chat_widget.restore_restart_input(active)?;
+    for draft in app.chat_widget.restore_restart_input(active)? {
+        match draft {
+            SideDraft::Opening { id, message } => {
+                let side = app.threads.side_threads.get_mut(&id).ok_or_else(|| {
+                    color_eyre::eyre::eyre!(
+                        "Cannot restore the opening message for missing side chat {id}"
+                    )
+                })?;
+                side.opening_message = Some(message);
+            }
+            SideDraft::Creating {
+                parent,
+                message,
+                failure,
+                cleanup,
+            } => {
+                let pane = app.threads.sidebars.entry(Some(parent)).or_default();
+                pane.creation = Some(super::sidebar::SideCreation {
+                    owner: server.backend_id(),
+                    state: super::sidebar::CreationState::Failed {
+                        message: failure,
+                        cleanup,
+                    },
+                    message,
+                });
+            }
+        }
+    }
+    if session.voice_ended {
+        app.chat_widget.add_info_message(
+            "The CLI update ended the voice call. Start voice again to continue.".into(),
+            None,
+        );
+    }
     if let Some((focused, chat)) = session.chooser {
         let pane = app.threads.sidebars.entry(Some(root)).or_default();
         let focus = if focused {
@@ -852,6 +900,7 @@ mod tests {
                     None,
                 );
                 assert!(app.chat_widget.is_task_running_for_test());
+                app.set_daemon_updating(app.selected_backend_id(), true);
                 let mut updates = Updates::new(&app);
                 let (sender, receiver) = mpsc::unbounded_channel();
                 updates.receiver = receiver;
@@ -968,7 +1017,10 @@ mod tests {
         crate::chatwidget::activate_voice_for_thread(&mut app.chat_widget, active);
         let attempt =
             |app: &mut App| snapshot(app, "candidate".into(), false, true, None, &HashMap::new());
-        assert!(attempt(&mut app)?.is_none());
+        let restart = attempt(&mut app)?.expect("voice must not delay restart");
+        let envelope = serde_json::to_value(restart)?;
+        let session: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
+        assert!(session.voice_ended);
         app.chat_widget.reset_realtime_conversation();
         app.chat_widget
             .restore_realtime_transcript_cells(std::collections::VecDeque::from([
@@ -982,6 +1034,7 @@ mod tests {
         let restart = attempt(&mut app)?.unwrap();
         let envelope = serde_json::to_value(restart)?;
         let session: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
+        assert!(!session.voice_ended);
         assert_eq!(session.voice.captions[&active].len(), 1);
         assert_eq!(session.voice.captions[&active][0].text, "retained caption");
         Ok(())
@@ -994,9 +1047,9 @@ mod tests {
         let side = codex_protocol::ThreadId::new();
         app.configure_test_thread_quiet(side);
         app.ensure_thread_channel(side);
-        app.threads
-            .side_threads
-            .insert(side, super::super::side::SideThreadState::new(parent));
+        let mut child = super::super::side::SideThreadState::new(parent);
+        child.opening_message = Some("first side prompt".into());
+        app.threads.side_threads.insert(side, child);
         app.chat_widget.apply_external_edit("side draft".into());
         let attempt = |app: &mut App, tickets: &HashMap<_, _>| {
             snapshot(app, "candidate".into(), false, true, None, tickets)
@@ -1011,7 +1064,10 @@ mod tests {
         assert_eq!(session.thread, side);
         assert_eq!(session.temporary[&side].ticket, ticket);
         let (mut resumed, _events, _ops) = crate::app::tests::make_test_app_with_channels().await;
-        resumed.chat_widget.restore_restart_input(session.input)?;
+        let drafts = resumed.chat_widget.restore_restart_input(session.input)?;
+        assert!(
+            matches!(&drafts[..], [SideDraft::Opening { id, message }] if *id == side && message.text == "first side prompt")
+        );
         assert_eq!(
             resumed.chat_widget.composer_draft_snapshot().text,
             "side draft"

@@ -958,6 +958,7 @@ impl ChatWidget {
         let mut prompt = self.safety_buffering_prompt.clone();
         queue.recover_undispatched(&mut prompt, self.safety_buffering_source);
         Some(ThreadInputState {
+            restart_forms: self.bottom_pane.restart_forms(),
             provider_error: self.provider_error.clone(),
             questions: self
                 .bottom_pane
@@ -1029,6 +1030,10 @@ impl ChatWidget {
                     .as_ref()
                     .is_some_and(|state| state.agent_turn_running));
         if let Some(input_state) = input_state {
+            if !input_state.restart_forms.is_empty() {
+                self.bottom_pane
+                    .restore_restart_forms(input_state.restart_forms);
+            }
             self.bottom_pane.restore_questions(input_state.questions);
             self.initial_user_message = input_state.initial_user_message;
             self.input_queue.startup_submission = input_state.startup_submission;

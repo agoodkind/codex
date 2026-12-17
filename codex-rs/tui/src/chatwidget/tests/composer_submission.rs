@@ -3052,6 +3052,7 @@ async fn restore_thread_input_state_applies_running_state_policy() {
         text_elements: Vec::new(),
     });
     let input_state = ThreadInputState {
+        restart_forms: Vec::new(),
         provider_error: None,
         questions: None,
         pending_thread_settings: None,

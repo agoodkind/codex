@@ -102,7 +102,9 @@ When the managed local daemon has an update, focused terminals show **Update rea
 
 When a terminal loses focus, the CLI skips the countdown for this update and later updates until focus returns. If focus returns before the restart, the countdown starts again. **F6** postpones the restart for 15 minutes even if the terminal loses focus. **Esc** still interrupts a running turn.
 
-The daemon continues the active turn while the replacement CLI reopens the parent and side chats. The terminal restores drafts, cursor positions, pasted images, queued messages, pending approvals, and partial answers. It reserves temporary chats on the local daemon and copies their visible history in memory. The CLI restores form edits only when the daemon reopens the matching request. Codex waits for outstanding submissions. The CLI waits for an external editor or paste to finish. It restores the side chat chooser and the active transcript’s reading position and Find query when it can match the entries after replay.
+The daemon continues the active turn while the replacement CLI reopens the parent and side chats. The terminal restores drafts, cursor positions, pasted images, queued messages, pending approvals, and partial answers. It reserves temporary chats on the local daemon and copies their visible history in memory. The CLI restores form edits only when the daemon reopens the matching request. Codex checks which submissions the server accepted before it restores unconfirmed input. The CLI waits for an external editor or paste to finish. It restores the side chat chooser and the active transcript’s reading position and Find query when it can match the entries after replay.
+
+A CLI restart ends the voice call. The new CLI restores completed captions and tells the user that the call ended. It keeps unsent side chat messages and partial answers available for review.
 
 After the replacement confirms startup, the terminal launcher loads the same executable as the new client. Each update replaces both executables without adding another launcher.
 
@@ -218,7 +220,7 @@ Fork Rust tests:
 | [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |
 | [Find during restart](../codex-rs/tui/src/transcript_view/search_tests.rs) | `ag_background_restart_restores_find_after_history_changes` |
 | [Replacement startup](../codex-rs/tui/src/cli_restart/launcher.rs) | `ag_background_restart_retries_failed_start_only_on_socket_change` |
-| [Drafts and queues](../codex-rs/tui/src/chatwidget/cli_restart.rs) | `ag_cli_restart_preserves_draft_and_recreates_pasted_images`, `ag_cli_restart_keeps_command_order_and_unconfirmed_receipts`, `ag_cli_restart_restores_a_parked_threads_draft_and_queue`, `ag_cli_restart_defers_in_flight_work_and_oversized_pastes` |
+| [Drafts and queues](../codex-rs/tui/src/chatwidget/cli_restart.rs) | `ag_cli_restart_preserves_draft_and_recreates_pasted_images`, `ag_cli_restart_keeps_command_order_and_unconfirmed_receipts`, `ag_cli_restart_restores_a_parked_threads_draft_and_queue`, `ag_cli_restart_keeps_in_flight_input_and_defers_oversized_pastes`, `ag_cli_restart_preserves_a_parked_answer_without_submitting_it` |
 | [Pending approvals](../codex-rs/tui/src/bottom_pane/mod.rs) | `ag_cli_restart_allows_replayed_approval_choices` |
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |
 | [Client restart confirmation](../codex-rs/app-server-transport/src/transport/unix_socket_tests.rs) | `ag_cli_restart_requires_confirmation_for_the_selected_chat` |

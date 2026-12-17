@@ -1853,7 +1853,7 @@ See the Codex keymap documentation for supported actions and examples."
                 let control = select! {
                     // [ag] An active daemon turn alone never delays a terminal update.
                     () = updates.tick() => {
-                        let safe = can_read_terminal && !has_pending_app_events && !has_queued_thread_events
+                        let safe = can_read_terminal && !has_pending_app_events
                             && !waiting_for_initial_session_configured && pending_startup_draft.is_none()
                             && !app.pending_startup_thread_start && app.pending_input_drain.is_none();
                         let focused = tui.is_terminal_focused();
@@ -2354,12 +2354,19 @@ See the Codex keymap documentation for supported actions and examples."
         // Let the pending terminal poll unwind while the app server shuts down.
         tui.pause_events();
         drop(cloud_discovery);
+        if cli_restart.is_some() && app.voice_owner_thread_id().is_some() {
+            // [ag] The replacement restores the transcript and starts with audio off.
+            let slot = backends.registered_slot(app.selected_backend_id());
+            app.stop_realtime_conversation(backends.session_at_mut(slot))
+                .await;
+        }
         app.chat_widget.cancel_image_paste();
         app.reconnect.cloud_resume = None;
         app.agents_overview.cloud_rows.reset();
         // Skip pending inference on exit. Give the fallback writes a bounded chance
         // to finish before closing the connections they use.
         if app.cloud_title_shutdown.send(()).is_ok()
+            && cli_restart.is_none()
             && tokio::time::timeout(Duration::from_secs(3), app.cloud_title_shutdown.closed())
                 .await
                 .is_err()
@@ -2371,16 +2378,34 @@ See the Codex keymap documentation for supported actions and examples."
         }
         app.chat_widget.picker_usage_mut().flush().await;
         // Closing a remote or embedded connection can abandon an outstanding archive.
+        let archive_wait = if cli_restart.is_some() {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(5)
+        };
         let archive_warnings = app
-            .finish_pending_archives(tokio::time::Instant::now() + Duration::from_secs(/*secs*/ 5))
+            .finish_pending_archives(tokio::time::Instant::now() + archive_wait)
             .await;
-        if let Err(err) = backends.shutdown().await {
+        let shutdown = if cli_restart.is_some() {
+            tokio::time::timeout(Duration::from_secs(1), backends.shutdown())
+                .await
+                .unwrap_or_else(|_| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "The app server did not disconnect before CLI restart",
+                    ))
+                })
+        } else {
+            backends.shutdown().await
+        };
+        if let Err(err) = shutdown {
             tracing::warn!(error = %err, "failed to shut down embedded app server");
         }
         let clear_pet_result = tui.clear_ambient_pet_image();
         let clear_images = tui.terminal.clear_frame_images(&mut tui.retained_images);
         let clear_result = clear_images.and(tui.terminal.clear());
-        if let Some(task) = app.daemon_restart.take()
+        if cli_restart.is_none()
+            && let Some(task) = app.daemon_restart.take()
             && let Err(err) = task.await.unwrap_or_else(|err| Err(err.into()))
         {
             tracing::warn!(error = %err, "failed to finish background server restart during exit");

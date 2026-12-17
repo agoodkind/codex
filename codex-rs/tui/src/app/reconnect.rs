@@ -29,6 +29,7 @@ pub(super) enum ReconnectPresentation {
 
 #[derive(Default)]
 pub(super) struct ReconnectState {
+    pub(super) voice_ended: bool,
     pub(super) pending_forms: Option<(
         crate::backend_id::ThreadKey,
         Vec<crate::bottom_pane::RestartForm>,
@@ -495,6 +496,8 @@ impl App {
                 .voice_owner_thread_id()
                 .is_some_and(|thread| self.thread_view_key(thread).backend_id == backend_id)
             {
+                self.reconnect.voice_ended =
+                    matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. });
                 if let Some(owner) = self.background_voice.as_mut() {
                     owner.record_realtime_disconnect_failure();
                     owner.reset_realtime_conversation();
@@ -1030,6 +1033,13 @@ impl App {
             && !self.chat_widget.is_read_only_view()
         {
             self.chat_widget.restore_reconnect_forms(forms);
+        }
+        if std::mem::take(&mut self.reconnect.voice_ended) {
+            self.chat_widget.add_info_message(
+                "The server disconnected and ended the voice call. Start voice again to continue."
+                    .into(),
+                None,
+            );
         }
         self.refresh_pending_thread_approvals().await;
         // Discover tasks whose notifications were missed, without clearing retained rows.
