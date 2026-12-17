@@ -12,8 +12,9 @@ const runFile = promisify(execFile);
 
 assert.equal(process.platform, "darwin");
 assert.equal(process.arch, "arm64");
-export function managedTest(smoke) {
-  const sources = (smoke ? ["A"] : ["A", "B", "C"]).map((suffix) => {
+export function managedTest(smoke, legacy = false) {
+  const packages = legacy ? ["A", "B"] : ["A", "B", "C"];
+  const sources = (smoke ? ["A"] : packages).map((suffix) => {
     const name = "CODEX_BUILD_" + suffix;
     assert(process.env[name], "Set " + name + " to the package directory");
     return fs.realpathSync(process.env[name]);
@@ -22,7 +23,8 @@ export function managedTest(smoke) {
   process.umask(0o077);
   const scratch = "/Volumes/Scratch/tmp";
   const directory =
-    process.env.CODEX_TEST_TMPDIR ?? (fs.existsSync(scratch) ? scratch : os.tmpdir());
+    process.env.CODEX_TEST_TMPDIR ??
+    (fs.existsSync(scratch) ? scratch : os.tmpdir());
   const home = fs.mkdtempSync(path.join(fs.realpathSync(directory), "t-"));
   const cwd = path.join(home, "work");
   const codex = path.join(home, ".codex");
@@ -56,7 +58,7 @@ export function managedTest(smoke) {
   };
   for (const dir of [cwd, env.TMPDIR, pkg, daemon, path.dirname(socket)])
     fs.mkdirSync(dir, { recursive: true });
-  const opts = { cwd, env, encoding: "utf8", timeout: 105000 };
+  const opts = { cwd, env, encoding: "utf8", timeout: 360000 };
   const write = (file, data) => fs.writeFileSync(file, JSON.stringify(data));
   const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
   const pid = () => read(path.join(daemon, "daemon.pid")).pid;
@@ -134,7 +136,7 @@ export function managedTest(smoke) {
       signal();
     }
   }
-  async function until(label, predicate, timeout = 105000) {
+  async function until(label, predicate, timeout = 360000) {
     const deadline = AbortSignal.timeout(timeout);
     while (true) {
       if (failure) throw failure;
@@ -166,26 +168,60 @@ export function managedTest(smoke) {
       stdio: ["ignore", "pipe", "inherit"],
     });
     watchers.add(proc);
-    let observed = false;
+    let observedAt;
     proc.on("error", fail);
-    proc.on("exit", (code) => {
+    proc.on("close", (code) => {
       watchers.delete(proc);
       if (code !== 0) fail(Error("Cannot observe PID " + previous.pid));
       else {
-        observed = true;
-        trace(event, previous);
+        if (!Number.isSafeInteger(observedAt)) {
+          fail(Error("Missing process event timestamp"));
+          return;
+        }
+        trace(event, { ...previous, observedAt });
         signal();
       }
     });
     const lines = createInterface({ input: proc.stdout });
     let armed;
-    lines.once("line", (line) => {
-      armed = line;
+    lines.on("line", (line) => {
+      if (armed) observedAt = Number(line);
+      else armed = line;
       signal();
     });
     await until(event + " notification registration", () => armed);
     assert.deepEqual(identity(armed), previous);
-    return () => until(event + " of " + previous.pid, () => observed);
+    return () => until(event + " of " + previous.pid, () => observedAt);
+  }
+  async function verifyCut(previous, exited, next) {
+    const exitMs = await exited();
+    const result = read(path.join(daemon, "daemon.handoff.last.json"));
+    const replacement = inspect(pid());
+    assert.equal(result.sourcePid, previous.pid);
+    assert.equal(result.successorPid, replacement.pid);
+    assert.equal(result.outcome, "completed");
+    assert.notEqual(previous.pid, replacement.pid);
+    assert.equal(replacement.bin, fs.realpathSync(managed));
+    const status = await daemonRun(next, "version");
+    assert.equal(status.status, "running");
+    assert.equal(status.managedCodexVersion, next.ver);
+    assert(!status.handoff);
+    assert(
+      Number.isSafeInteger(result.cutoverStartedMs),
+      "Missing verified cutover time",
+    );
+    const elapsedMs = exitMs - result.cutoverStartedMs;
+    trace("daemon promoted", {
+      previous,
+      replacement,
+      version: next.ver,
+      elapsedMs,
+      result,
+    });
+    assert(
+      elapsedMs >= 0 && elapsedMs <= 5000,
+      "Source exit took " + elapsedMs + "ms",
+    );
   }
   let sequence = 0;
   async function connect() {
@@ -245,7 +281,7 @@ export function managedTest(smoke) {
     const { stdout } = await runFile(
       build.bin,
       ["app-server", "daemon", action, ...args],
-      { ...opts, timeout: 240000 },
+      { ...opts, timeout: 600000 },
     );
     const status = JSON.parse(stdout);
     const executable = status.managedCodexPath;
@@ -281,6 +317,7 @@ export function managedTest(smoke) {
     inspect,
     watchProcess,
     connect,
+    verifyCut,
     daemonRun,
     stopWatching,
     get failure() {

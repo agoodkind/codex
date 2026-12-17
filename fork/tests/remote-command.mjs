@@ -20,10 +20,8 @@ const {
   home,
   codex,
   root,
-  daemon,
   managed,
   pid,
-  read,
   trace,
   fail,
   signal,
@@ -32,11 +30,12 @@ const {
   daemonRun,
   inspect,
   watchProcess,
+  verifyCut,
 } = runtime;
 const environments = [{ environmentId: "test-remote", cwd }];
 const requests = new Map();
 const markers = [];
-let session, threadId, observer, server, started, baseline;
+let session, threadId, observer, server, started;
 
 const model = http.createServer(async (req, res) => {
   try {
@@ -58,7 +57,7 @@ const model = http.createServer(async (req, res) => {
       "Generate a concise, single-line task title",
     );
     const id = title ? "title" : prompt;
-    if (!title) assert.match(prompt, /^remote-(start|[0-2])$/);
+    if (!title) assert.match(prompt, /^remote-(start-)?[12]$/);
     const index = requests.get(id) ?? 0;
     requests.set(id, index + 1);
     const responseId = "resp-" + id + "-" + index;
@@ -68,7 +67,7 @@ const model = http.createServer(async (req, res) => {
         "event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n",
       );
     send({ type: "response.created", response: { id: responseId } });
-    const launch = prompt === "remote-start";
+    const launch = prompt.startsWith("remote-start-");
     if (!title && index === 0) {
       const args = launch
         ? {
@@ -191,7 +190,7 @@ async function turn(prompt) {
   assert.equal(requests.get(prompt), 2);
 }
 
-async function check(phase) {
+async function check(index) {
   const { data } = await observer.rpc("thread/backgroundTerminals/list", {
     threadId,
   });
@@ -202,8 +201,8 @@ async function check(phase) {
     .readFileSync(path.join(cwd, "launches"), "utf8")
     .trim()
     .split("\n");
-  assert.equal(launches.length, 1, "Repeated remote command");
-  const [commandPid, parent] = launches[0].split(" ").map(Number);
+  assert.equal(launches.length, index, "Repeated remote command");
+  const [commandPid, parent] = launches.at(-1).split(" ").map(Number);
   assert.equal(parent, server.pid, "The command must run under exec-server");
   const state = {
     executor: inspect(server.pid),
@@ -211,14 +210,13 @@ async function check(phase) {
     terminal: entry.processId,
     item: entry.itemId,
   };
-  if (baseline) assert.deepEqual(state, baseline);
-  else baseline = state;
   const output = fs
     .readFileSync(path.join(cwd, "received"), "utf8")
     .trim()
     .split("\n");
   assert.deepEqual(output, markers);
-  trace("remote command", { phase, threadId, ...state, output });
+  trace("remote command", { index, threadId, ...state, output });
+  return state;
 }
 
 async function update(next) {
@@ -227,20 +225,8 @@ async function update(next) {
   const exited = await watchProcess(previous, "exit");
   const updated = await daemonRun(next, "update", "--from-cli", "--yes");
   assert.equal(updated.installedVersion, next.ver);
-  await exited();
   observer.ws.terminate();
-  const replacement = inspect(pid());
-  assert.notEqual(previous.pid, replacement.pid);
-  assert.equal(replacement.bin, fs.realpathSync(managed));
-  const status = await daemonRun(next, "version");
-  assert.equal(status.status, "running");
-  assert.equal(status.managedCodexVersion, next.ver);
-  assert(!status.handoff);
-  const record = read(path.join(daemon, "daemon.handoff.last.json"));
-  assert.equal(record.sourcePid, previous.pid);
-  assert.equal(record.successorPid, replacement.pid);
-  assert.equal(record.outcome, "completed");
-  trace("daemon promoted", { previous, replacement, version: next.ver });
+  await verifyCut(previous, exited, next);
   observer = await connect();
   await observer.rpc("thread/resume", { threadId, environments });
 }
@@ -261,22 +247,46 @@ async function main() {
   observer = await connect();
   threadId = (await observer.rpc("thread/start", { cwd, environments })).thread
     .id;
-  await turn("remote-start");
-  for (const [index, build] of builds.entries()) {
-    if (index) {
-      await update(build);
-      await check("before input " + index);
-    }
+  const executor = inspect(server.pid);
+  for (let index = 1; index <= (smoke ? 1 : builds.length - 1); index++) {
+    await turn("remote-start-" + index);
     await turn("remote-" + index);
-    await check("after input " + index);
+    const before = await check(index);
+    const exited = await watchProcess(before.command, "exit");
+    if (smoke) {
+      const result = await observer.rpc(
+        "thread/backgroundTerminals/terminate",
+        {
+          threadId,
+          processId: String(session),
+        },
+      );
+      assert.equal(result.terminated, true);
+    } else {
+      await update(builds[index]);
+    }
+    await exited();
+    assert.deepEqual(inspect(server.pid), executor);
+    const listed = await observer.rpc("thread/backgroundTerminals/list", {
+      threadId,
+    });
+    assert.deepEqual(
+      listed.data,
+      [],
+      "An interrupted terminal is still available",
+    );
+    const received = fs
+      .readFileSync(path.join(cwd, "received"), "utf8")
+      .trim()
+      .split("\n");
+    assert.deepEqual(received, markers);
+    assert.equal(
+      fs.readFileSync(path.join(cwd, "launches"), "utf8").trim().split("\n")
+        .length,
+      index,
+    );
+    trace("remote command interrupted", { index, threadId, session, markers });
   }
-  const exited = await watchProcess(baseline.command, "exit");
-  const result = await observer.rpc("thread/backgroundTerminals/terminate", {
-    threadId,
-    processId: String(session),
-  });
-  assert.equal(result.terminated, true);
-  await exited();
   if (runtime.failure) throw runtime.failure;
 }
 

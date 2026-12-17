@@ -14,14 +14,20 @@ import xterm from "@xterm/headless";
 const args = process.argv.slice(2);
 const daemonOnly = args.includes("--daemon-only");
 if (daemonOnly) args.splice(args.indexOf("--daemon-only"), 1);
+const legacy = args.includes("--legacy");
+if (legacy) args.splice(args.indexOf("--legacy"), 1);
 const decisions = args.includes("--decisions");
 if (decisions) args.splice(args.indexOf("--decisions"), 1);
 assert(
   args.length <= 1 &&
     ["--smoke", "--foreground", "--background", undefined].includes(args[0]),
-  "Use [--decisions] [--daemon-only] [--smoke|--foreground|--background]",
+  "Use [--legacy] [--decisions] [--daemon-only] [--smoke|--foreground|--background]",
 );
 const smoke = args[0] === "--smoke";
+assert(
+  !legacy || (daemonOnly && args[0] === "--foreground" && !decisions),
+  "Use --legacy with --foreground --daemon-only to test a previous release.",
+);
 const modes =
   args.length && !smoke ? [args[0].slice(2)] : ["foreground", "background"];
 const host = execFileSync(
@@ -31,8 +37,8 @@ const host = execFileSync(
 ).trim();
 assert.match(host, /^unix:\/\/\//, "Select a local Docker context");
 const key = randomBytes(8).toString("hex");
-const names = ["192", "64"].map((size) => "codex-" + key + "-" + size);
-const runtime = managedTest(smoke);
+const names = ["1", "2"].map((size) => "codex-" + key + "-" + size);
+const runtime = managedTest(smoke, legacy);
 const {
   cwd,
   env,
@@ -57,6 +63,7 @@ const {
   watchProcess,
   connect,
   daemonRun,
+  verifyCut,
 } = runtime;
 env.DOCKER_HOST = host;
 const runDocker = (...args) =>
@@ -75,6 +82,7 @@ function prepare() {
     path.join(root, "container.sh"),
     path.join(cwd, "container.sh"),
   );
+  fs.copyFileSync(path.join(root, "echo.sh"), path.join(cwd, "echo.sh"));
   runtime.prepare();
 }
 let done = false,
@@ -94,8 +102,8 @@ function cliChild(pid) {
 const terminals = [];
 async function launch(mode) {
   const screen = new xterm.Terminal({
-    cols: 170,
-    rows: 120,
+    cols: 116,
+    rows: 36,
     allowProposedApi: true,
     scrollback: 1000,
   });
@@ -142,11 +150,13 @@ async function launch(mode) {
     client,
     panel,
     screen,
+    stream: [],
     countdown: false,
     exited: false,
   };
   terminals.push(terminal);
   client.onData((data) => {
+    if (process.env.CODEX_TEST_CAPTURE_DIR) terminal.stream.push(data);
     if (!done)
       screen.write(data, () => {
         if (panel().includes("F6 to postpone")) terminal.countdown = true;
@@ -219,9 +229,17 @@ async function verifyRestart(terminal, next) {
 }
 
 const approvals = decisions ? pendingApprovals(runtime) : undefined;
-const fixture = createModel({ names, runDocker, signal, fail, trace, approvals });
+const fixture = createModel({
+  names,
+  runDocker,
+  signal,
+  fail,
+  trace,
+  approvals,
+  smoke,
+});
 const { model, counts, sessions } = fixture;
-let foreground, background, dockerThread, inFlight;
+let foreground, background, inFlight;
 async function ptySide(phase) {
   if (!foreground) return;
   const { client, panel } = foreground;
@@ -285,58 +303,154 @@ async function side(phase) {
   trace("side chat passed", { phase, id, turn });
   await observer.rpc("thread/unsubscribe", { threadId: id });
 }
-async function dockerTurn(prompt) {
-  const id = await observer.start(dockerThread, prompt);
-  await observer.finish(id);
-  const turns = await observer.turns(dockerThread);
-  assert.equal(turns.at(-1).id, id);
-  assert(JSON.stringify(turns.at(-1)).includes("reply-" + prompt));
-  trace("docker turn passed", { prompt, id });
+function capture(phase) {
+  const directory = process.env.CODEX_TEST_CAPTURE_DIR;
+  if (!directory) return;
+  for (const terminal of terminals) {
+    const { screen, stream, mode } = terminal;
+    const name = path.join(directory, mode + "-" + phase);
+    fs.writeFileSync(name + ".ansi", stream.join(""));
+    const buffer = screen.buffer.active;
+    const rows = Array.from(
+      { length: screen.rows },
+      (_, i) =>
+        buffer.getLine(buffer.baseY + i)?.translateToString(false) ?? "",
+    );
+    fs.writeFileSync(name + ".txt", rows.join("\n"));
+    fs.writeFileSync(
+      name + ".json",
+      JSON.stringify({
+        cols: screen.cols,
+        rows: screen.rows,
+        thread: terminal.thread,
+        version: activeBuild.ver,
+      }),
+    );
+  }
 }
 
-let baseline;
-async function check(phase) {
-  assert(fixture.active, "The model did not keep the stream open");
-  if (approvals) await approvals.check(observer, counts, phase);
-  assert.equal(counts.get("probe-hold"), 1);
-  const active = (await observer.turns(thread)).at(-1);
-  assert.equal(active.id, inFlight);
-  assert.equal(active.status, "inProgress");
-  if (background) assert.equal(counts.get("probe-question"), 1);
-  const listed = (
-    await observer.rpc("thread/backgroundTerminals/list", {
-      threadId: dockerThread,
-    })
-  ).data;
-  assert.equal(listed.length, names.length);
-  const jobs = names.map((name, index) => {
-    const entry = listed.find((x) => x.command.includes(name));
-    assert.equal(entry.processId, String(sessions[index]));
-    const docker = inspect(
-      Number(fs.readFileSync(path.join(cwd, name + ".pid"), "utf8")),
-    );
-    assert.equal(path.basename(docker.bin), "docker");
-    const [container] = JSON.parse(runDocker("inspect", name));
-    assert(container.State.Running);
-    assert.equal(container.RestartCount, 0);
-    return {
-      id: container.Id,
-      pid: container.State.Pid,
-      started: container.State.StartedAt,
-      docker,
-      session: entry.processId,
-      item: entry.itemId,
-    };
-  });
-  if (baseline) assert.deepEqual(jobs, baseline);
-  else baseline = jobs;
-  trace("live operations", { phase, thread, inFlight, jobs });
+function verifyReceipts(index) {
+  const rows = fs
+    .readFileSync(path.join(cwd, "received"), "utf8")
+    .trim()
+    .split("\n");
+  assert.deepEqual(
+    rows,
+    Array.from({ length: index }, (_, i) => "received receipt-" + (i + 1)),
+  );
+  const launches = fs
+    .readFileSync(path.join(cwd, "launches"), "utf8")
+    .trim()
+    .split("\n");
+  assert.equal(launches.length, index, "Repeated shell command");
+  for (const [i, name] of names.slice(0, index).entries()) {
+    assert.deepEqual(runDocker("logs", name).trim().split(/\s+/), [
+      "receipt-" + (i + 1),
+    ]);
+  }
+  return Number(launches.at(-1).split(" ")[0]);
 }
-async function upgrade(index) {
+
+async function startWork(index) {
+  fixture.begin(index);
+  const prompt = "probe-cut-" + index;
+  inFlight = await observer.start(thread, prompt);
+  if (smoke) await observer.finish(inFlight);
+  else {
+    await until("unfinished model response", () => fixture.pending(prompt));
+    if (foreground)
+      await until("partial reply", () =>
+        foreground.panel().includes("Waiting for receipt-" + index),
+      );
+  }
+  const { data } = await observer.rpc("thread/backgroundTerminals/list", {
+    threadId: thread,
+  });
+  assert.deepEqual(
+    data.map((job) => job.processId).sort(),
+    [...sessions].sort(),
+  );
+  assert.equal(data.length, 2);
+  const shell = inspect(verifyReceipts(index));
+  const docker = inspect(
+    Number(fs.readFileSync(path.join(cwd, names[index - 1] + ".pid"), "utf8")),
+  );
+  assert.equal(path.basename(docker.bin), "docker");
+  assert.equal(
+    runDocker("inspect", "--format", "{{.State.Running}}", names[index - 1]),
+    "true",
+  );
+  trace("commands running", { thread, inFlight, sessions, shell, docker });
+  return Promise.all([shell, docker].map((job) => watchProcess(job, "exit")));
+}
+
+async function checkRecovery(index, exits) {
+  const prompt = "probe-cut-" + index;
+  await Promise.all(exits.map((wait) => wait()));
+  await until("original response disconnected", () =>
+    fixture.disconnected(prompt),
+  );
+  await observer.rpc("thread/resume", { threadId: thread });
+  const { data } = await observer.rpc("thread/backgroundTerminals/list", {
+    threadId: thread,
+  });
+  assert.deepEqual(
+    data,
+    [],
+    "The replacement retained an interrupted terminal",
+  );
+  const initial = await observer.turns(thread);
+  const interrupted = initial.find((turn) => turn.id === inFlight);
+  assert(interrupted, "Missing original turn");
+  verifyReceipts(index);
+  if (legacy) {
+    trace("legacy interruption", {
+      thread,
+      inFlight,
+      status: interrupted.status,
+    });
+    assert.equal(counts.get(prompt), 5);
+    return;
+  }
+  assert.equal(interrupted.status, "interrupted");
+  await until("recovery instruction", () => counts.get(prompt) === 6, 30000);
+  const continued = (await observer.turns(thread)).at(-1);
+  assert.notEqual(continued.id, inFlight);
+  assert.equal(continued.status, "inProgress");
+  fixture.confirmInterruption();
+  await observer.finish(continued.id);
+  const turns = await observer.turns(thread);
+  const last = turns.at(-1);
+  assert.equal(last.id, continued.id);
+  assert.equal(turns.at(-2).id, inFlight);
+  assert.equal(last.status, "completed");
+  assert.equal(counts.get(prompt), 7);
+  assert.deepEqual(
+    last.items
+      .filter((item) => item.type === "agentMessage")
+      .map((item) => item.text),
+    ["reply-" + prompt],
+  );
+  verifyReceipts(index);
+  trace("recovered once", { thread, inFlight, continued: continued.id });
+}
+
+async function upgrade(index, exits) {
   const next = builds[index];
   const previous = inspect(pid());
   assert.equal(previous.bin, fs.realpathSync(managed));
   const exited = await watchProcess(previous, "exit");
+  const workerExits = [];
+  for (const line of execFileSync(
+    observe,
+    ["children", String(previous.pid)],
+    opts,
+  ).split("\n")) {
+    if (!line.endsWith("/bin/codex")) continue;
+    const worker = identity(line);
+    trace("source worker", worker);
+    workerExits.push(await watchProcess(worker, "exit"));
+  }
   for (const terminal of daemonOnly ? [] : terminals) {
     // The initial CLI becomes the launcher during the first restart.
     terminal.waitExec = await watchProcess(
@@ -367,13 +481,11 @@ async function upgrade(index) {
         (fs.existsSync(journal) && read(journal).phase === "routing"),
     );
     assert(!completed, "Missed the handoff routing phase");
-    fixture.delta();
-    await side("during" + index);
-    await ptySide("during" + index);
-    await until(
-      "updater completion while original HTTP stream remains open",
-      () => completed,
-    );
+    if (!legacy) {
+      await side("during" + index);
+      await ptySide("during" + index);
+    }
+    await until("updater completion", () => completed);
     assert.equal((await pendingUpdate).installedVersion, next.ver);
   } catch (error) {
     if (fs.existsSync(journal)) {
@@ -382,44 +494,30 @@ async function upgrade(index) {
         phase,
         source_pid,
         successor_pid,
-        streamOpen: fixture.active,
+        streamOpen: fixture.pending("probe-cut-" + index),
       });
     }
     throw error;
   } finally {
     watch.close();
   }
-  await exited();
   observer.ws.terminate();
   activeBuild = next;
-  const replacement = inspect(pid());
-  assert.notEqual(previous.pid, replacement.pid);
-  assert.equal(replacement.bin, fs.realpathSync(managed));
-  const status = await daemonRun(next, "version");
-  assert.equal(status.status, "running");
-  assert.equal(status.managedCodexVersion, next.ver);
-  assert(!status.handoff);
-  const result = read(path.join(daemon, "daemon.handoff.last.json"));
-  assert.equal(result.sourcePid, previous.pid);
-  assert.equal(result.successorPid, replacement.pid);
-  assert.equal(result.outcome, "completed");
-  trace("daemon promoted", {
-    previous,
-    replacement,
-    version: status.managedCodexVersion,
-  });
+  await verifyCut(previous, exited, next);
+  await Promise.all(workerExits.map((wait) => wait()));
   observer = await connect();
-  for (const threadId of [thread, dockerThread])
-    await observer.rpc("thread/resume", { threadId });
-  if (approvals) await approvals.resume(observer);
-  await check("daemon" + index);
+  await checkRecovery(index, exits);
+  if (approvals) {
+    await approvals.resume(observer);
+    await approvals.check(observer, counts, "daemon" + index);
+  }
+  if (!legacy && foreground)
+    await until("visible recovery", () =>
+      foreground.panel().includes("reply-probe-cut-" + index),
+    );
+  capture("recovered-" + index);
   if (daemonOnly) {
-    const marker = fixture.delta();
-    if (foreground) await until("continued response", () => foreground.panel().includes(marker));
-    await dockerTurn("probe-send-" + index);
     await side("after" + index);
-    await ptySide("after" + index);
-    await check("after" + index);
     return;
   }
   if (foreground) {
@@ -432,18 +530,22 @@ async function upgrade(index) {
     ...terminals.map((terminal) => verifyRestart(terminal, next)),
     side("cli" + index),
   ]);
-  const marker = fixture.delta();
-  if (foreground)
-    await until("stream output on new CLI", () =>
-      foreground.panel().includes(marker),
-    );
-  await dockerTurn("probe-send-" + index);
   await side("after" + index);
   await ptySide("after" + index);
-  await check("CLI" + index);
+  capture("restarted-" + index);
 }
 
 async function main() {
+  if (process.env.CODEX_TEST_CAPTURE_DIR) {
+    assert(
+      path.isAbsolute(process.env.CODEX_TEST_CAPTURE_DIR),
+      "Provide an absolute capture directory.",
+    );
+    fs.mkdirSync(process.env.CODEX_TEST_CAPTURE_DIR, {
+      recursive: true,
+      mode: 0o700,
+    });
+  }
   prepare();
   activeBuild = builds[0];
   trace("manual test", {
@@ -472,36 +574,30 @@ async function main() {
     thread = foreground.thread;
     await observer.rpc("thread/resume", { threadId: thread });
   } else thread = (await observer.rpc("thread/start", { cwd })).thread.id;
-  dockerThread = (await observer.rpc("thread/start", { cwd })).thread.id;
-  await dockerTurn("probe-start");
-  await dockerTurn("probe-send-0");
   if (approvals) await approvals.start(observer);
-  inFlight = await observer.start(thread, "probe-hold");
-  await until("original HTTP response", () => fixture.active);
-  if (foreground)
-    await until("first output", () => foreground.panel().includes("marker0"));
-  await check("initial");
-  await side("before");
-  await ptySide("before");
-  if (!smoke) for (const index of [1, 2]) await upgrade(index);
-  await check("before release");
-  if (approvals) {
-    assert.equal(activeBuild.ver, builds.at(-1).ver);
-    await approvals.answer(observer, counts);
-    assert(fixture.active, "The model stream closed during approval");
+  for (let index = 1; index <= (smoke ? 1 : builds.length - 1); index++) {
+    const exits = await startWork(index);
+    if (approvals) await approvals.check(observer, counts, "before" + index);
+    await side("before" + index);
+    await ptySide("before" + index);
+    capture("before-" + index);
+    if (smoke) {
+      for (const session of sessions) {
+        const result = await observer.rpc(
+          "thread/backgroundTerminals/terminate",
+          {
+            threadId: thread,
+            processId: session,
+          },
+        );
+        assert.equal(result.terminated, true);
+      }
+      await Promise.all(exits.map((wait) => wait()));
+    } else {
+      await upgrade(index, exits);
+    }
   }
-  trace("release stream", { thread, inFlight });
-  fixture.release();
-  await observer.finish(inFlight);
-  const turns = await observer.turns(thread);
-  assert.equal(turns.at(-1).id, inFlight);
-  assert.deepEqual(
-    turns
-      .at(-1)
-      .items.filter((item) => item.type === "agentMessage")
-      .map((item) => item.text),
-    [fixture.expected],
-  );
+  if (approvals) await approvals.answer(observer, counts);
   if (background) {
     fixture.submitAnswer();
     background.client.write("\r");
@@ -509,14 +605,6 @@ async function main() {
       background.panel().includes("reply-probe-question"),
     );
     assert.equal(counts.get("probe-question"), 2);
-  }
-  assert.equal(counts.get("probe-hold"), 1);
-  for (const session of sessions) {
-    const result = await observer.rpc("thread/backgroundTerminals/terminate", {
-      threadId: dockerThread,
-      processId: String(session),
-    });
-    assert.equal(result.terminated, true);
   }
   if (runtime.failure) throw runtime.failure;
   if (approvals) approvals.verifyLaunch();
