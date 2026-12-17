@@ -1812,58 +1812,6 @@ async fn conversation_existing_call_stop_closes_only_observer_transport(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn ag_live_voice_waits_for_existing_call_negotiation() -> Result<()> {
-    let server = start_mock_server().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("ws://{}", listener.local_addr()?);
-    let mut builder = test_codex().with_config(move |config| {
-        config.experimental_realtime_ws_base_url = Some(url);
-    });
-    let test = builder.build_with_auto_env(&server).await?;
-    let cancel = tokio_util::sync::CancellationToken::new();
-    let mut pending = None;
-    let start = Op::RealtimeConversationStart(ConversationStartParams {
-        include_startup_context: false,
-        prompt: None,
-        transport: Some(ConversationStartTransport::ExistingCall {
-            call_id: "rtc_during_update".into(),
-            sideband_base_url: None,
-        }),
-        version: Some(RealtimeConversationVersion::V3),
-        ..start_params()
-    });
-    // Start voice after the first idle check. The peer withholds its handshake reply.
-    let attempt =
-        test.thread_manager
-            .suspend_agent_tree_for_update(&test.codex, &cancel, async |_| {
-                test.codex.submit(start).await.expect("submit voice");
-                let (stream, _) = listener.accept().await.expect("accept the sideband");
-                pending = Some(stream);
-                true
-            });
-    assert!(timeout(Duration::from_secs(10), attempt).await??.is_none());
-    let stream = pending.context("the update did not reserve the tree")?;
-    assert_eq!(test.codex.update_activity().await, Some("voice"));
-    let mut peer = tokio_tungstenite::accept_async(stream).await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::RealtimeConversationStarted(_))
-    })
-    .await;
-    assert_eq!(test.codex.update_activity().await, Some("voice"));
-    test.codex.submit(Op::RealtimeConversationClose).await?;
-    let frame = timeout(Duration::from_secs(5), peer.next())
-        .await?
-        .context("missing observer close")??;
-    assert!(matches!(frame, Message::Close(_)));
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::RealtimeConversationClosed(_))
-    })
-    .await;
-    test.codex.shutdown_and_wait().await?;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn conversation_webrtc_close_while_sideband_connecting_drops_pending_join() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

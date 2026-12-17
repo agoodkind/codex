@@ -428,51 +428,6 @@ pub(crate) struct LazyRemoteExecServerClient {
 }
 
 impl LazyRemoteExecServerClient {
-    // [ag] The worker must reproduce the complete routing policy.
-    pub(crate) fn terminal_connection(&self) -> Option<crate::environment::TerminalConnection> {
-        let ExecServerTransportParams::WebSocketUrl {
-            websocket_url,
-            connect_timeout,
-            initialize_timeout,
-            http_headers,
-        } = self.transport_params.as_ref()?
-        else {
-            return None;
-        };
-        let mut headers = std::collections::BTreeMap::new();
-        for (name, value) in http_headers {
-            if headers
-                .insert(name.as_str().to_owned(), value.to_str().ok()?.to_owned())
-                .is_some()
-            {
-                return None;
-            }
-        }
-        let factory = &self.http_client_factory;
-        let connection = crate::environment::TerminalConnection {
-            url: websocket_url.clone(),
-            headers,
-            connect_timeout: *connect_timeout,
-            initialize_timeout: *initialize_timeout,
-            system_proxy: factory.outbound_proxy_policy()
-                == codex_http_client::OutboundProxyPolicy::RespectSystemProxy,
-            sensitive_headers: factory.protects_sensitive_headers(),
-            proxy_fallback: factory.allows_system_proxy_fallback(),
-        };
-        if factory
-            .network_policy()
-            .acquire_for_unsupported_sdk()
-            .is_err()
-        {
-            return None;
-        }
-        (connection
-            .factory()
-            .with_network_policy(factory.network_policy().clone())
-            == *factory)
-            .then_some(connection)
-    }
-
     pub(crate) fn new(
         transport_params: ExecServerTransportParams,
         http_client_factory: HttpClientFactory,

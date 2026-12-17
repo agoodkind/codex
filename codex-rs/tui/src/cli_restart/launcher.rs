@@ -22,89 +22,11 @@ use std::process::Command;
 use std::process::ExitStatus;
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const CHANNEL: &str = "CODEX_CLI_RESTART_FD";
 const SUPERVISOR: &str = "CODEX_CLI_SUPERVISOR_CHILD";
 const READY: u8 = 1;
-const READY_WITH_VOICE: u8 = 2;
-const MEDIA: &str = "CODEX_CLI_MEDIA_WORKER";
-const REAP_MEDIA: &str = "CODEX_CLI_MEDIA_CHILD";
-static MEDIA_CHILD: AtomicU32 = AtomicU32::new(0);
-static VOICE: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
-
-pub(crate) fn start_media(
-    abort: futures::future::AbortRegistration,
-    selection: codex_realtime_webrtc::AudioDeviceSelection,
-    call: codex_realtime_webrtc::VoiceCall,
-) -> Result<codex_realtime_webrtc::StartedRealtimeWebrtcSession> {
-    use codex_realtime_webrtc::RealtimeWebrtcSession;
-    use std::process::Stdio;
-    let Some(executable) = original_executable() else {
-        return RealtimeWebrtcSession::start(abort, selection, call);
-    };
-    let (socket, endpoint) = UnixStream::pair()?;
-    let fd = endpoint.as_raw_fd();
-    let mut command = Command::new(executable);
-    command
-        .env(CHANNEL, fd.to_string())
-        .env(MEDIA, "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
-    // SAFETY: Only the media process inherits this private control socket.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = command.spawn()?;
-    drop(endpoint);
-    let pid = child.id();
-    MEDIA_CHILD.store(pid, Ordering::Release);
-    std::thread::Builder::new()
-        .name("voice-wait".into())
-        .spawn(move || {
-            if let Err(error) = child.wait() {
-                tracing::warn!(%error, "Cannot reap the voice worker");
-            }
-            let _ = MEDIA_CHILD.compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Acquire);
-        })?;
-    RealtimeWebrtcSession::start_media(socket, abort, selection, call)
-}
-
-fn serve_media(socket: UnixStream) -> Result<()> {
-    use codex_realtime_webrtc::RealtimeWebrtcSession;
-    let directory = tempfile::Builder::new().prefix("codex-voice-").tempdir()?;
-    socket.set_nonblocking(true)?;
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            let path = directory.path().join("media");
-            codex_uds::prepare_private_socket_directory(directory.path()).await?;
-            let listener = tokio::net::UnixListener::bind(path)?;
-            let lock = crate::session_lock::observe().await?;
-            RealtimeWebrtcSession::serve_media(
-                tokio::net::UnixStream::from_std(socket)?,
-                listener,
-                lock,
-            )
-            .await
-        })
-}
-
-pub(crate) fn resume_media(commit: tokio::sync::oneshot::Sender<()>) {
-    *VOICE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(commit);
-}
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 // Resolve the launch symlink before an installer can select the next release.
 static EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
@@ -175,12 +97,6 @@ pub fn initialize() -> Result<()> {
     unsafe {
         libc::close(fd);
     }
-    if std::env::var_os(MEDIA).is_some() {
-        // SAFETY: Initialization precedes all worker threads.
-        unsafe { std::env::remove_var(MEDIA) };
-        serve_media(socket)?;
-        std::process::exit(0);
-    }
     if let Some(child) = std::env::var_os(SUPERVISOR) {
         // SAFETY: the launcher has not started any threads.
         unsafe { std::env::remove_var(SUPERVISOR) };
@@ -189,27 +105,6 @@ pub fn initialize() -> Result<()> {
             .context("Invalid child PID")?
             .parse::<libc::pid_t>()?;
         ensure!(pid > 1, "Invalid child PID");
-        // [ag] exec replaces the thread that waited for the original media process.
-        if let Some(media) = std::env::var_os(REAP_MEDIA) {
-            // SAFETY: The launcher has not started the waiter yet.
-            unsafe { std::env::remove_var(REAP_MEDIA) };
-            let media = media
-                .to_str()
-                .context("Invalid voice process ID")?
-                .parse::<libc::pid_t>()?;
-            ensure!(media > 1 && media != pid, "Invalid voice process ID");
-            MEDIA_CHILD.store(media as u32, Ordering::Release);
-            std::thread::Builder::new()
-                .name("voice-wait".into())
-                .spawn(move || {
-                    if let Err(error) = wait_for_child(media)
-                        && error.raw_os_error() != Some(libc::ECHILD)
-                    {
-                        tracing::warn!(%error, "Cannot reap the voice worker");
-                    }
-                    MEDIA_CHILD.store(0, Ordering::Release);
-                })?;
-        }
         let incoming = read_frame(&socket);
         return supervise(next_request(incoming, wait_for_child(pid)?)?);
     }
@@ -290,18 +185,7 @@ pub(crate) fn acknowledge() -> Result<()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
     if let Some(mut socket) = PARENT.get() {
-        if let Some(commit) = VOICE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
-            socket.write_all(&[READY_WITH_VOICE])?;
-            commit
-                .send(())
-                .map_err(|_| anyhow::anyhow!("Voice control restore failed"))?;
-        } else {
-            socket.write_all(&[READY])?;
-        }
+        socket.write_all(&[READY])?;
     }
     Ok(())
 }
@@ -376,12 +260,7 @@ fn launch_once(
         let mut reply = [0];
         socket.read_exact(&mut reply)?;
         ensure!(
-            reply
-                == [if restart.active_voice {
-                    READY_WITH_VOICE
-                } else {
-                    READY
-                }],
+            reply == [READY],
             "The replacement CLI did not confirm startup"
         );
         socket.set_read_timeout(None)?;
@@ -470,10 +349,6 @@ fn replace_launcher(executable: &Path, child: &Child, socket: &UnixStream) -> st
     command
         .env(CHANNEL, fd.to_string())
         .env(SUPERVISOR, child.id().to_string());
-    let media = MEDIA_CHILD.load(Ordering::Acquire);
-    if media > 1 {
-        command.env(REAP_MEDIA, media.to_string());
-    }
     // SAFETY: only fcntl runs before exec. The new launcher immediately changes
     // the socket back to close-on-exec before starting any more clients.
     unsafe {

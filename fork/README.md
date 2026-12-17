@@ -104,8 +104,6 @@ When a terminal loses focus, the CLI skips the countdown for this update and lat
 
 The daemon continues the active turn while the replacement CLI reopens the parent and side chats. The terminal restores drafts, cursor positions, pasted images, queued messages, pending approvals, and partial answers. It reserves temporary chats on the local daemon and copies their visible history in memory. The CLI restores form edits only when the daemon reopens the matching request. Codex waits for outstanding submissions. The CLI waits for an external editor or paste to finish. It restores the side chat chooser and the active transcript’s reading position and Find query when it can match the entries after replay.
 
-A private process keeps the WebRTC helper and audio devices open during a CLI restart. Both CLI versions must support voice restoration. The daemon’s timeline must identify the same open call. The replacement restores microphone mute, speaker suppression and unfinished captions in the original chat. The CLI waits during call setup, shutdown and pending speech requests. If the call lacks a private media process or a matching timeline, the CLI waits for the call to end.
-
 After the replacement confirms startup, the terminal launcher loads the same executable as the new client. Each update replaces both executables without adding another launcher.
 
 If the replacement fails to reopen the chat, Codex tries the previous CLI and skips the failed package during automatic checks. Run `codex update` to retry the release.
@@ -126,11 +124,7 @@ When Codex recovers a saved turn after an interruption, it asks the model to che
 
 When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. Each chat can transfer independently. The current server still accepts answers, approvals and steering messages.
 
-When both servers support `responses/v2`, a private worker can keep an HTTP stream or the first response on a new model WebSocket open during an update. The new server replays the response prefix to rebuild the parser and skips text the terminal already displayed. A WebSocket transfer keeps the same connection and sends the original model request once.
-
-Codex waits for a safe pause after a tool starts or an output item finishes. It also waits for prewarmed and reused WebSockets, ChatGPT cookie routing, private connector results and requests with routing policies the worker cannot reproduce.
-
-During a turn, compatible servers can resume a foreground V2 compaction request after the HTTP response starts. The replacement checks the model, account and conversation prefix before applying the summary. Other compaction modes still wait for completion.
+Codex runs commands, network proxies, model requests, compaction and voice sessions under the current server. A replacement can recover completed command results. It cannot reconnect to a running command, stream or call.
 
 When the model finishes its response and only one blocking `request_user_input` call remains, compatible servers can transfer the unanswered question. The terminal keeps the draft. The new server accepts one answer for the original request ID. Older servers wait for the answer before transferring the chat.
 
@@ -138,27 +132,11 @@ Compatible servers can also transfer one pending local `request_permissions` cal
 
 For a local `exec_command` that requests `require_escalated` in the original working directory, compatible servers can transfer the first approval request before launch. The replacement checks the command, shell environment and execution policy again before running it. The terminal keeps the same approval request ID. Login shells, interactive terminals, shell snapshots, tool hooks, prior grants, managed proxies, additional permissions and sandbox retries still require the original server.
 
-When the CLI starts a V3 voice conversation in a saved chat, a separate worker keeps the provider WebSocket open. The current server authenticates each connection and confirms each transcript event after it updates the chat. A replacement server registers network permission and restores unfinished captions before it takes control.
-
-Both servers must support voice transfer. The chat must have an available timeline, the same account and provider endpoint, and a single agent in its tree. The server waits during negotiation, active turns, pending voice requests and hangup. Calls without a compatible worker or network policy delay the update until the call ends.
-
-The terminal keeps the microphone and speaker open while it reconnects to the managed daemon. It checks the original chat and call ID before it restores voice controls, including for a background chat. An unexpected disconnect, a failed reconnect or a different call ID stops local audio.
-
 During a managed handoff, the server that owns the parent chat accepts `/side` and `/fork` while the parent is working. If the parent changes servers during the request, Codex buffers the request until the new server takes over. Saved and temporary side chats can receive their initial context and start their own turns before the parent finishes.
 
 When the replacement server resumes a chat, it restores the model, reasoning effort, and collaboration mode that the original server last accepted.
 
 Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments.
-
-For local commands on a managed server, a separate worker owns the terminal. During an update, the replacement reconnects to that worker with the same Codex session ID. A running command keeps its operating system process ID. The new server can read unread output, send input, and stop the command. Only one server can acknowledge output at a time. The worker replaces the reconnect ticket when the new owner activates the terminal. If the replacement disconnects before activation, the previous owner can still reconnect.
-
-When an update requests a pause, `exec_command` and `write_stdin` can return the output collected so far and the running terminal’s session ID before the requested wait expires. Codex first finishes registering the command and waits for the worker to acknowledge any input. The process continues running, and the next poll can read later output. Commands without a transferable worker keep their normal wait.
-
-For a default remote environment with a direct WebSocket connection, a worker starts the command and maintains its connection to the executor. Both servers check the executor address and routing policy before transferring control. The worker retains unread output until the new server confirms receipt.
-
-For native macOS commands with a fixed network policy, the terminal worker starts a dedicated proxy before Codex prepares the sandbox. The worker keeps the listener and open connections across daemon updates. It stops the command if the proxy denies a request.
-
-Both servers must support terminal transfer. Codex waits for commands that depend on the daemon for network approvals, credential masking, TLS interception, or environment-specific network policy. Older commands, custom executor authentication and other pending approvals can also delay the handoff. Codex waits for these operations without repeating them.
 
 Temporary chats and their subagents transfer their model context through a private local socket. The terminal retains their transcript and queued messages in memory. Codex does not create a saved conversation for them.
 
@@ -226,13 +204,10 @@ Fork Rust tests:
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
 | [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification` |
-| [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes`, `ag_live_voice_completes_both_replayed_partials_once` |
-| [Voice ownership](../codex-rs/tui/src/app/voice_owner.rs) | `ag_live_voice_rejects_the_previous_call_after_replacement` |
-| [WebRTC controls](../codex-rs/realtime-webrtc/src/session_tests.rs) | `ag_live_voice_two_transfers_and_failed_candidate` |
+| [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |
 | [Find during restart](../codex-rs/tui/src/transcript_view/search_tests.rs) | `ag_background_restart_restores_find_after_history_changes` |
 | [Replacement startup](../codex-rs/tui/src/cli_restart/launcher.rs) | `ag_background_restart_retries_failed_start_only_on_socket_change` |
-| [Voice connection to the provider](../codex-rs/core/src/realtime_conversation/worker.rs) | `ag_live_voice_replays_only_unacknowledged_output` |
 | [Drafts and queues](../codex-rs/tui/src/chatwidget/cli_restart.rs) | `ag_cli_restart_preserves_draft_and_recreates_pasted_images`, `ag_cli_restart_keeps_command_order_and_unconfirmed_receipts`, `ag_cli_restart_restores_a_parked_threads_draft_and_queue`, `ag_cli_restart_defers_in_flight_work_and_oversized_pastes` |
 | [Pending approvals](../codex-rs/tui/src/bottom_pane/mod.rs) | `ag_cli_restart_allows_replayed_approval_choices` |
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |
@@ -242,12 +217,6 @@ Fork Rust tests:
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
-| [Local commands](../codex-rs/core/src/unified_exec/process_manager_tests.rs) | `ag_live_launch_keeps_poll_deadline_without_a_worker`, `ag_local_executor_uses_complete_turn_exports`, `ag_live_update_collects_completed_output_once` |
-| [Terminal ownership](../codex-rs/core/src/unified_exec/host/tests.rs) | `ag_live_launch_yields_pending_output_after_one_write`, `ag_terminal_transfer_defers_receipts_until_commit`, `ag_live_owner_changes_twice`, `ag_live_remote_command_keeps_output_until_receipt` |
-| [Managed proxy connections](../codex-rs/core/src/unified_exec/host/proxy.rs) | `ag_live_proxy_preserves_one_connection_and_denies_after_two_changes`, `ag_live_proxy_keeps_dynamic_decisions_with_the_daemon` |
-| [Mid-turn compaction](../codex-rs/core/src/session/async_compaction_tests.rs) | `ag_live_compaction_installs_the_original_http_response_once`, `ag_live_compaction_only_the_current_owner_settles_usage` |
-| [HTTP response workers](../codex-rs/core/src/unified_exec/host/response.rs) | `ag_live_response_survives_two_server_exits` |
-| [WebSocket response replay](../codex-rs/core/src/session/turn_tests.rs) | `ag_live_websocket_replays_deltas_after_two_handoffs` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
@@ -265,7 +234,7 @@ Fork Rust tests:
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_handoff_requires_release_and_confirmation_before_promotion`, `ag_reverse_handoff_requires_explicit_release` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice`, `ag_rollback_accepts_input_until_the_private_daemon_is_idle` |
 | [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events`, `ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft`, `ag_update_keeps_read_only_exit_keys_available`, `ag_handoff_keeps_the_live_editor_and_ignores_the_source_close`, `ag_handoff_shows_the_update_notice_only_for_the_affected_writer` |
-| [Resume during an update](../codex-rs/tui/src/app/tests/disconnect_tests.rs) | `ag_resume_during_update_replays_history_and_restores_the_draft`, `ag_only_resume_update_refusals_extend_reconnect`, `ag_handoff_retries_the_previous_writer_and_preserves_an_unsent_image`, `ag_resume_retries_server_updating_without_a_prior_notice`, `ag_daemon_update_does_not_hide_an_independent_writer`, `ag_handoff_timeout_keeps_retrying_and_preserves_the_draft`, `ag_live_voice_reconnect_keeps_the_original_handle_twice` |
+| [Resume during an update](../codex-rs/tui/src/app/tests/disconnect_tests.rs) | `ag_resume_during_update_replays_history_and_restores_the_draft`, `ag_only_resume_update_refusals_extend_reconnect`, `ag_handoff_retries_the_previous_writer_and_preserves_an_unsent_image`, `ag_resume_retries_server_updating_without_a_prior_notice`, `ag_daemon_update_does_not_hide_an_independent_writer`, `ag_handoff_timeout_keeps_retrying_and_preserves_the_draft` |
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
 | [Private server startup](../codex-rs/app-server-daemon/src/backend/pid_tests.rs) | `ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings` |
@@ -296,12 +265,6 @@ The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_
 The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests. In `ag_fork_works_during_a_running_parent_handoff`, the server creates an ordinary fork, a saved side chat, or a temporary side chat while the parent waits for a model response. Each case checks that the fork inherits the conversation, uses the side context once, and completes its own turn before the parent receives its reply. In `ag_blocking_question_survives_two_daemon_exits`, the client reconnects after each promotion and answers the original question once. In `ag_permission_approval_survives_two_daemon_exits`, the third server excludes an unrequested write path from the grant. In `ag_command_review_survives_two_daemon_exits`, the third server launches the command once on approval and skips it on denial.
 
 The fork cases also reconnect a client during the transfer, change the parent’s model, reasoning effort, and collaboration mode, and verify the settings after the new server takes over. On Apple silicon, `CODEX_TEST_HANDOFF_SOURCE_CLI` and `CODEX_TEST_HANDOFF_SUCCESSOR_CLI` each accept an absolute path to a release’s `codex` executable. For each variable that the test runner omits, the test uses the workspace build of `codex-app-server`.
-
-`ag_live_voice_survives_two_daemon_exits` checks that one local WebSocket peer receives speech commands and sends transcript updates across two daemon replacements. The test checks that the timeline records the complete caption once and that an explicit stop closes the connection. The local peer simulates the provider. The test does not open audio devices.
-
-The [WebRTC session tests](../codex-rs/realtime-webrtc/tests/session_actor.rs) use a separate helper that simulates audio. `ag_live_voice_keeps_the_same_helper_and_controls` checks the helper process ID and the order of mute and speaker changes across two transfers. `ag_live_voice_aborts_worker_startup` checks that cancellation stops the helper during startup.
-
-The [voice negotiation test](../codex-rs/core/tests/suite/realtime_conversation.rs) `ag_live_voice_waits_for_existing_call_negotiation` starts a call after the updater’s first idle check. The local peer withholds its WebSocket handshake. The test checks that the server postpones the update, completes the original connection and closes it on request.
 
 The [Core integration tests](../codex-rs/core/tests/suite/abort_tasks.rs) cover turn recovery and unread subagent results.
 

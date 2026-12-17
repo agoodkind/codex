@@ -114,21 +114,6 @@ impl Transfer {
             let bytes = serde_json::to_vec(chat).ok()?;
             history_ids.extend(bytes.chunks(HISTORY_CHUNK).map(|_| uuid::Uuid::now_v7()));
         }
-        #[cfg(unix)]
-        let (response, compaction) = match &turn_id {
-            Some(turn) => {
-                let compact = thread.active_compaction_snapshot(turn).await.ok()?;
-                let sample = thread.active_response_snapshot(turn).await.ok()?;
-                match (compact, sample) {
-                    (Some(_), Some(_)) => return None,
-                    (Some(bytes), None) => (Some(bytes), true),
-                    (None, sample) => (sample, false),
-                }
-            }
-            None => (None, false),
-        };
-        #[cfg(not(unix))]
-        let (response, compaction): (Option<Vec<u8>>, bool) = (None, false);
         let commands = thread.completed_commands_for_update().await?;
         let snapshot_id = snapshot.as_ref().map(|_| uuid::Uuid::now_v7());
         let command_ids = commands.iter().map(|_| uuid::Uuid::now_v7()).collect();
@@ -138,15 +123,10 @@ impl Transfer {
             cache_ttl,
             program,
             snapshot_id,
-            response_id: response.as_ref().map(|_| uuid::Uuid::now_v7()),
-            response,
-            compaction,
             command_ids,
             history_ids,
             question_id: None,
             question: None,
-            voice_id: None,
-            voice: None,
             temporary,
             commands,
             snapshot,
@@ -167,12 +147,6 @@ impl Transfer {
     #[cfg(unix)]
     pub(in crate::handoff) async fn send_snapshots(&self, path: &std::path::Path) -> Result<()> {
         for member in self.members() {
-            if let (Some(id), Some(response)) = (member.response_id, &member.response) {
-                codex_app_server_transport::send_turn_snapshot(path, id, response).await?;
-            }
-            if let (Some(id), Some(voice)) = (member.voice_id, &member.voice) {
-                codex_app_server_transport::send_turn_snapshot(path, id, voice).await?;
-            }
             if let Some(chat) = &member.temporary {
                 let payload = serde_json::to_vec(chat)?;
                 ensure!(
@@ -201,12 +175,6 @@ impl Transfer {
 
     #[cfg(unix)]
     pub(in crate::handoff) fn receive_snapshots(&mut self) -> Result<()> {
-        if let Some(id) = self.response_id {
-            self.response = Some(codex_app_server_transport::take_turn_snapshot(id)?.to_vec());
-        }
-        if let Some(id) = self.voice_id {
-            self.voice = Some(codex_app_server_transport::take_turn_snapshot(id)?);
-        }
         if !self.history_ids.is_empty() {
             let mut payload = Vec::new();
             for &id in &self.history_ids {
@@ -285,19 +253,6 @@ pub(super) async fn release(
             registered.insert(member, thread);
         }
     }
-    #[cfg(unix)]
-    let voice = if router.live_voice
-        && registered.len() == 1
-        && !root.has_active_turn().await
-        && !root.config_snapshot().await.ephemeral
-    {
-        match root.reserve_voice_for_update().await {
-            Ok(voice) => voice,
-            Err(_) => return Ok(Release::Deferred(Blocker::ActiveTree)),
-        }
-    } else {
-        None
-    };
     let mut captured = Vec::new();
     let mut reserved = Vec::new();
     let mut blocker = Blocker::ActiveTree;
@@ -355,27 +310,6 @@ pub(super) async fn release(
                 let Some(mut info) = Transfer::capture(thread).await else {
                     return false;
                 };
-                if (info.response_id.is_some() && !router.live_responses)
-                    || (info.compaction && !router.live_compaction)
-                {
-                    return false;
-                }
-                if !router.live_terminals
-                    && info
-                        .commands
-                        .iter()
-                        .any(codex_core::CompletedCommand::is_live)
-                {
-                    return false;
-                }
-                #[cfg(unix)]
-                if let Some((bytes, _)) = &voice {
-                    if member != id || info.turn_id.is_some() {
-                        return false;
-                    }
-                    info.voice_id = Some(uuid::Uuid::now_v7());
-                    info.voice = Some(bytes.clone());
-                }
                 if let Some(question) = question {
                     if info.turn_id.as_ref() != Some(&question.turn_id) {
                         return false;
@@ -479,14 +413,6 @@ pub(in crate::handoff) async fn load(
     let manager = &processor.thread_processor.thread_manager;
     let root = manager.get_thread(transfer.id).await?;
     let result = async {
-        #[cfg(unix)]
-        if let Some(voice) = &transfer.voice {
-            ensure!(
-                transfer.turn_id.is_none() && transfer.children.is_empty(),
-                "Voice requires an idle root"
-            );
-            root.register_voice_for_update(voice).await?;
-        }
         let mut loaded = Vec::new();
         for child in &transfer.children {
             let agent = if let Some(chat) = &child.temporary {
@@ -512,19 +438,6 @@ pub(in crate::handoff) async fn load(
         // Confirm every saved turn before starting the first one.
         for member in transfer.members() {
             let thread = manager.get_thread(member.id).await?;
-            ensure!(
-                !member.compaction || member.response.is_some(),
-                "Missing private compaction ticket"
-            );
-            #[cfg(unix)]
-            if let Some(response) = &member.response {
-                let turn = member.turn_id.as_deref().context("Missing model turn")?;
-                if member.compaction {
-                    thread.restore_compaction_snapshot(turn, response).await?;
-                } else {
-                    thread.restore_response_snapshot(turn, response).await?;
-                }
-            }
             if !member.commands.is_empty() {
                 thread
                     .restore_completed_commands(member.commands.clone())
@@ -554,20 +467,6 @@ pub(in crate::handoff) async fn resume(
     processor: &MessageProcessor,
     transfer: &Transfer,
 ) -> Result<()> {
-    // [ag] Keep worker output unacknowledged while rollback can still reclaim the snapshot.
-    let mut terminals = Vec::new();
-    for member in transfer
-        .members()
-        .filter(|m| m.commands.iter().any(codex_core::CompletedCommand::is_live))
-    {
-        terminals.push(
-            processor
-                .thread_processor
-                .thread_manager
-                .get_thread(member.id)
-                .await?,
-        );
-    }
     let barrier = codex_core::UpdateBarrier::new();
     for member in transfer.children.iter().chain(std::iter::once(transfer)) {
         if let Err(error) = resume_member(processor, member, &barrier).await {
@@ -586,21 +485,6 @@ pub(in crate::handoff) async fn resume(
                 return Err(error);
             }
         }
-    }
-    #[cfg(unix)]
-    if let Some(voice) = &transfer.voice {
-        let thread = processor
-            .thread_processor
-            .thread_manager
-            .get_thread(transfer.id)
-            .await?;
-        if let Err(error) = thread.resume_voice_for_update(voice).await {
-            barrier.abort().await;
-            return Err(error);
-        }
-    }
-    for thread in terminals {
-        thread.activate_transferred_commands().await;
     }
     barrier.commit();
     Ok(())

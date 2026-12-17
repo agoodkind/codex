@@ -306,10 +306,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
             Ok(output) => break output,
             Err(error) => error,
         };
-        #[cfg(unix)]
-        if crate::session::async_compaction::Foreground::resuming() {
-            return Err(error);
-        }
         let input = &mut Arc::make_mut(&mut prompt).input;
         input.pop(); // A compaction trigger belongs only to the request.
         if durations.is_some() && crate::compact_audio::combined_limit(error.details()) {

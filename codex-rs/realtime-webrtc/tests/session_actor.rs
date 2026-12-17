@@ -14,68 +14,6 @@ use pretty_assertions::assert_eq;
 use std::fs;
 use std::thread;
 
-// [ag] The package fixture runs the production session actor against a separate IPC helper.
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn ag_live_voice_keeps_the_same_helper_and_controls() -> Result<()> {
-    let Some(root) = common::package("ag_live_voice_keeps_the_same_helper_and_controls")? else {
-        return Ok(());
-    };
-    fs::write(root.join("release"), [])?;
-    let (socket, endpoint) = std::os::unix::net::UnixStream::pair()?;
-    endpoint.set_nonblocking(true)?;
-    let worker = tokio::spawn(RealtimeWebrtcSession::serve_media(
-        tokio::net::UnixStream::from_std(endpoint)?,
-        tokio::net::UnixListener::bind("media")?,
-        std::future::pending(),
-    ));
-    let (_abort, registration) = AbortHandle::new_pair();
-    let path = root.join("voice.lock");
-    let started = tokio::task::spawn_blocking(move || {
-        RealtimeWebrtcSession::start_media(
-            socket,
-            registration,
-            AudioDeviceSelection::default(),
-            VoiceCall::new(path),
-        )
-    })
-    .await??;
-    let mut handle = started.handle;
-    let pid = fs::read(root.join("helper-pid"))?;
-    handle.set_microphone_muted(true)?;
-    let answer = handle.clone();
-    tokio::task::spawn_blocking(move || answer.apply_answer_sdp("synthetic-answer".into()))
-        .await??;
-    for generation in [1_u8, 2] {
-        let ticket = handle.media_ticket([generation; 16], [generation + 2; 16])?;
-        handle.detach_media(ticket.clone()).await?;
-        drop(handle);
-        let (next, commit) = ticket.attach().await?;
-        commit.send(()).unwrap();
-        handle = next;
-        handle.set_speaker_suppressed(generation == 1);
-        assert_eq!(fs::read(root.join("helper-pid"))?, pid);
-    }
-    handle.set_microphone_muted(false)?;
-    let expected = [(true, false), (true, true), (true, false), (false, false)].map(
-        |(microphone_muted, speaker_suppressed)| AudioControls {
-            microphone_muted,
-            speaker_suppressed,
-        },
-    );
-    let expected = serde_json::to_vec(&expected)?;
-    common::wait_for(|| fs::read(root.join("controls")).is_ok_and(|data| data == expected))?;
-    handle.close();
-    let error = tokio::time::timeout(common::WAIT, worker)
-        .await??
-        .unwrap_err();
-    assert_eq!(
-        error.downcast_ref::<std::io::Error>().unwrap().kind(),
-        std::io::ErrorKind::UnexpectedEof
-    );
-    common::wait_for_helper_reaped(&root)
-}
-
 #[test]
 fn startup_controls_meters_and_helper_loss() -> Result<()> {
     let Some(root) = common::package("startup_controls_meters_and_helper_loss")? else {
@@ -157,41 +95,6 @@ fn startup_controls_meters_and_helper_loss() -> Result<()> {
     );
     assert_eq!(handle.take_error(), None);
     Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn ag_live_voice_aborts_worker_startup() -> Result<()> {
-    let Some(root) = common::package("ag_live_voice_aborts_worker_startup")? else {
-        return Ok(());
-    };
-    fs::write(root.join("hold-initialization"), [])?;
-    let (socket, endpoint) = std::os::unix::net::UnixStream::pair()?;
-    endpoint.set_nonblocking(true)?;
-    let worker = tokio::spawn(RealtimeWebrtcSession::serve_media(
-        tokio::net::UnixStream::from_std(endpoint)?,
-        tokio::net::UnixListener::bind("media")?,
-        std::future::pending(),
-    ));
-    let (abort, registration) = AbortHandle::new_pair();
-    let path = root.join("voice.lock");
-    let starting = tokio::task::spawn_blocking(move || {
-        RealtimeWebrtcSession::start_media(
-            socket,
-            registration,
-            AudioDeviceSelection::default(),
-            VoiceCall::new(path),
-        )
-    });
-    common::wait_for(|| root.join("initializing").exists())?;
-    abort.abort();
-    assert!(
-        tokio::time::timeout(common::WAIT, starting)
-            .await??
-            .is_err()
-    );
-    assert!(tokio::time::timeout(common::WAIT, worker).await??.is_err());
-    common::wait_for_helper_reaped(&root)
 }
 
 #[test]

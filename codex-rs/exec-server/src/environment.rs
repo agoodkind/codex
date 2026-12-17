@@ -137,61 +137,6 @@ pub const MAX_SELECTED_CAPABILITY_ROOTS: usize = 256;
 pub const LOCAL_ENVIRONMENT_ID: &str = "local";
 pub const REMOTE_ENVIRONMENT_ID: &str = "remote";
 
-// [ag] Only the inherited worker socket may receive the executor URL.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct TerminalConnection {
-    pub(crate) headers: std::collections::BTreeMap<String, String>,
-    pub(crate) url: String,
-    pub(crate) connect_timeout: Duration,
-    pub(crate) initialize_timeout: Duration,
-    pub(crate) system_proxy: bool,
-    pub(crate) sensitive_headers: bool,
-    pub(crate) proxy_fallback: bool,
-}
-
-impl TerminalConnection {
-    pub(crate) fn factory(&self) -> HttpClientFactory {
-        let policy = if self.system_proxy {
-            OutboundProxyPolicy::RespectSystemProxy
-        } else {
-            OutboundProxyPolicy::ReqwestDefault
-        };
-        let mut factory = HttpClientFactory::new(policy);
-        if self.sensitive_headers {
-            factory = factory.with_sensitive_header_protection();
-        }
-        if self.proxy_fallback {
-            factory = factory.with_system_proxy_fallback();
-        }
-        factory
-    }
-
-    pub fn backend(self) -> Result<Arc<dyn ExecBackend>, ExecServerError> {
-        let factory = self.factory();
-        let mut params = RemoteEnvironmentOptions {
-            exec_server_url: self.url,
-            connect_timeout: Some(self.connect_timeout),
-            http_headers: self.headers.into_iter().collect(),
-        }
-        .into_transport_params()?;
-        if let ExecServerTransportParams::WebSocketUrl {
-            initialize_timeout, ..
-        } = &mut params
-        {
-            *initialize_timeout = self.initialize_timeout;
-        }
-        Ok(Arc::new(RemoteProcess::new(
-            LazyRemoteExecServerClient::new(params, factory),
-        )))
-    }
-}
-
-impl Environment {
-    pub fn terminal_connection(&self) -> Option<TerminalConnection> {
-        self.remote_client.as_ref()?.terminal_connection()
-    }
-}
-
 /// Non-mutating connection status observed by an environment owner.
 ///
 /// Computing this status never starts, waits for, or reconnects an exec-server

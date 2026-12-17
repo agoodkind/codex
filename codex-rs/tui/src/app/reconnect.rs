@@ -33,8 +33,6 @@ pub(super) struct ReconnectState {
         crate::backend_id::ThreadKey,
         Vec<crate::bottom_pane::RestartForm>,
     )>,
-    #[cfg(target_os = "macos")]
-    pub(super) voice: Option<(crate::backend_id::ThreadKey, String)>,
     pub(super) startup_cloud_losses: HashMap<
         (crate::backend_id::BackendId, ThreadId),
         Box<codex_app_server_protocol::ErrorNotification>,
@@ -353,8 +351,6 @@ impl App {
             return false;
         }
         if self.reconnect.recovering != Some(key) {
-            #[cfg(target_os = "macos")]
-            self.stop_disconnected_voice();
             self.reconnect.recovering = Some(key);
             if !matches!(
                 self.reconnect.presentation,
@@ -371,8 +367,6 @@ impl App {
     }
 
     pub(super) fn reconnect_failed(&mut self) {
-        #[cfg(target_os = "macos")]
-        self.stop_disconnected_voice();
         self.reconnect.failed = true;
         let can_retry = self.can_retry_reconnect();
         self.chat_widget.reconnect_failed(can_retry);
@@ -497,15 +491,9 @@ impl App {
                     self.reconnect.pending_forms = Some((backend_id.thread(id), forms));
                 }
             }
-            #[cfg(target_os = "macos")]
-            let preserve_voice =
-                !preserve_startup_input && self.retain_voice_during_handoff(backend_id);
-            #[cfg(not(target_os = "macos"))]
-            let preserve_voice = false;
-            if !preserve_voice
-                && self
-                    .voice_owner_thread_id()
-                    .is_some_and(|thread| self.thread_view_key(thread).backend_id == backend_id)
+            if self
+                .voice_owner_thread_id()
+                .is_some_and(|thread| self.thread_view_key(thread).backend_id == backend_id)
             {
                 if let Some(owner) = self.background_voice.as_mut() {
                     owner.record_realtime_disconnect_failure();
@@ -618,8 +606,6 @@ impl App {
                     tokio::time::Instant::now() + Duration::from_secs(/*secs*/ 120),
                 );
                 self.chat_widget.pause_for_rejected_startup();
-            } else if preserve_voice {
-                self.chat_widget.pause_for_voice_handoff();
             } else {
                 self.chat_widget.pause_for_disconnect();
             }
@@ -678,14 +664,6 @@ impl App {
         let selected = self.thread_views.current_key();
         let backend = self.selected_backend_id();
         let mut retained = Vec::new();
-        #[cfg(target_os = "macos")]
-        let voice_sender = self.reconnect.voice.as_ref().map(|_| {
-            let owner = self
-                .background_voice
-                .as_deref()
-                .unwrap_or(&self.chat_widget);
-            owner.event_sender().clone()
-        });
         for (key, view) in self.thread_views.iter_mut() {
             if key != selected
                 && let Some(key) = key
@@ -696,10 +674,6 @@ impl App {
                     view.chat_widget.rebind_parked_view(&self.app_event_tx, key);
                 }
             }
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(sender) = &voice_sender {
-            retained.push(sender);
         }
         AppEventSender::migrate_views(&retained, receiver, &tx);
         *receiver = rx;
@@ -1011,8 +985,6 @@ impl App {
             }
             self.threads.thread_event_channels.insert(id, channel);
         }
-        #[cfg(target_os = "macos")]
-        self.verify_reconnected_voice(app_server).await;
         if let Some(id) = displayed
             && let Some(snapshot) = self.snapshot_for_replay(id).await
         {

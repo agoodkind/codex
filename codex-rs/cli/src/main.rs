@@ -1047,11 +1047,6 @@ fn stage_str(stage: Stage) -> &'static str {
 }
 
 fn main() -> anyhow::Result<()> {
-    // [ag] A terminal worker reads its prepared launch only from the inherited socket.
-    #[cfg(unix)]
-    if codex_core::command_worker()? {
-        return Ok(());
-    }
     codex_build_info::initialize!();
     codex_tui::initialize_cli_version!();
     // [ag] A launcher needs the new executable's version before supervising the next update.

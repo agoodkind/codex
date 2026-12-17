@@ -1862,15 +1862,6 @@ See the Codex keymap documentation for supported actions and examples."
                             && !tui_events.restart_input_pending()
                             && focused == tui.is_terminal_focused()
                         {
-                            #[cfg(target_os = "macos")]
-                            let restart = {
-                                let mut restart = restart;
-                                if let Err(error) = app.detach_restart_voice(backends.session_at_mut(displayed_session),&mut restart).await {
-                                    tracing::warn!(%error,"Waiting for a transferable voice call");
-                                    continue;
-                                }
-                                restart
-                            };
                             cli_restart = Some(restart);
                             break Ok(ExitReason::UserRequested);
                         }

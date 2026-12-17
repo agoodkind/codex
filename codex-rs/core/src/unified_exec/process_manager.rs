@@ -15,7 +15,6 @@ use tokio_util::task::task_tracker::TaskTrackerToken;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use super::CommandUpdates;
 use super::oneshot::Completion;
 use super::process::OutputDrainPolicy;
 
@@ -787,10 +786,8 @@ impl UnifiedExecProcessManager {
         } else if let Some(output) = tokio::select! {
             biased;
             _ = context.cancellation_token.cancelled() => None,
-            output = self.collect_command_output(
-                context,
-                request.process_id,
-                &process,
+            output = Self::collect_output_until_deadline(
+                process.output_handles(),
                 delivery,
                 deadline,
             ) => Some(output),
@@ -1183,9 +1180,8 @@ impl UnifiedExecProcessManager {
         };
         let start = Instant::now();
         let deadline = start + Duration::from_millis(yield_time_ms);
-        let collected_output = self
-            .collect_command_output(context, process_id, &process, pause_state, deadline)
-            .await;
+        let collected_output =
+            Self::collect_output_until_deadline(&output, pause_state, deadline).await;
         let wall_time = Instant::now().saturating_duration_since(start);
 
         let original_token_count = usize::try_from(approx_tokens_from_byte_count(
@@ -1524,36 +1520,6 @@ impl UnifiedExecProcessManager {
                 unified_exec_process_id = process_id,
                 process.id = params.process_id.as_str(),
             );
-            #[cfg(unix)]
-            if super::host::enabled()
-                && let Some(ctx) = tool_ctx
-                && ctx.step_context.turn.launch_environment.is_managed()
-                && start_options.network_policy_decider.is_none()
-                && let Some(connection) = environment.terminal_connection()
-            {
-                let cancel = start_options.cancel_before_start;
-                let (ticket, link) = super::host::start_remote(
-                    connection,
-                    ctx.step_context
-                        .turn
-                        .config
-                        .application_network_policy
-                        .acquire_for_unsupported_sdk()
-                        .map_err(|err| UnifiedExecError::create_process(err.to_string()))?,
-                    params,
-                    ctx.step_context.turn.sub_id.clone(),
-                    cancel.clone(),
-                )
-                .await
-                .map_err(|err| {
-                    if cancel.is_some_and(|token| token.is_cancelled()) {
-                        UnifiedExecError::Cancelled
-                    } else {
-                        UnifiedExecError::create_process(err.to_string())
-                    }
-                })?;
-                return UnifiedExecProcess::from_worker(ticket, link, None).await;
-            }
             let started = backend
                 .start_with_options(params, start_options)
                 .await
@@ -1625,7 +1591,7 @@ impl UnifiedExecProcessManager {
                     proxy_settings_mode: windows_sandbox_proxy_settings_mode,
                     filesystem_overrides: request.windows_sandbox_filesystem_overrides.as_ref(),
                 });
-        let spawn = codex_sandboxing::SpawnRequest {
+        let spawn_result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
             program,
             args,
             cwd: native_cwd.as_path(),
@@ -1636,19 +1602,8 @@ impl UnifiedExecProcessManager {
             tty,
             stdin_open: tty,
             inherited_fds: codex_utils_pty::ChildFds::Attached(request.attachments()),
-        };
-        // [ag] Start the already authorized, sandbox-transformed command only once.
-        #[cfg(unix)]
-        if super::host::enabled()
-            && let Some(ctx) = tool_ctx
-            && ctx.step_context.turn.launch_environment.is_managed()
-        {
-            let (ticket, link) = super::host::start(spawn, ctx.step_context.turn.sub_id.clone())
-                .await
-                .map_err(|e| UnifiedExecError::create_process(e.to_string()))?;
-            return UnifiedExecProcess::from_worker(ticket, link, None).await;
-        }
-        let spawn_result = codex_sandboxing::spawn_process(spawn).await;
+        })
+        .await;
         let spawned =
             spawn_result.map_err(|err| UnifiedExecError::create_process(err.to_string()))?;
         UnifiedExecProcess::from_spawned(spawned, request.sandbox()).await
@@ -1720,20 +1675,7 @@ impl UnifiedExecProcessManager {
         let result = orchestrator
             .run(&mut runtime, &req, &tool_ctx)
             .await
-            .and_then(|result| {
-                if result.output.permissions.worker_proxy {
-                    // The terminal worker now enforces denials. Retire the shell setup registration.
-                    if let Err(error) =
-                        finish_deferred_network_approval(result.deferred_network_approval)
-                    {
-                        result.output.process.abandon_start();
-                        return Err(error);
-                    }
-                    Ok((result.output, None))
-                } else {
-                    Ok((result.output, result.deferred_network_approval))
-                }
-            })
+            .map(|result| (result.output, result.deferred_network_approval))
             .map_err(|err| match err {
                 ToolError::Codex(err) => match err.details() {
                     CodexErrorDetails::TurnAborted
@@ -1768,61 +1710,6 @@ impl UnifiedExecProcessManager {
         result
     }
 
-    // [ag] Only shorten a poll after the original worker has started, the command
-    // is registered, and any approved input has been acknowledged.
-    pub(super) async fn collect_command_output(
-        &self,
-        context: &UnifiedExecContext,
-        process_id: i32,
-        process: &Arc<UnifiedExecProcess>,
-        pause_state: Option<watch::Receiver<bool>>,
-        deadline: Instant,
-    ) -> HeadTailBuffer<UNIFIED_EXEC_OUTPUT_MAX_BYTES> {
-        #[cfg(unix)]
-        let updates = if process.worker().is_some()
-            && self
-                .process_store
-                .lock()
-                .await
-                .processes
-                .get(&process_id)
-                .is_some_and(|entry| {
-                    Arc::ptr_eq(process, &entry.process)
-                        && entry.permissions.transferable()
-                        && entry.network_approval.is_none()
-                }) {
-            Some(
-                context
-                    .step_context
-                    .turn
-                    .extension_data
-                    .get_or_init(CommandUpdates::default),
-            )
-        } else {
-            None
-        };
-        #[cfg(not(unix))]
-        let updates: Option<Arc<CommandUpdates>> = {
-            let _ = (context, process_id);
-            None
-        };
-        Self::collect_output(
-            process.output_handles(),
-            pause_state,
-            deadline,
-            updates.as_deref(),
-        )
-        .await
-    }
-
-    pub(super) async fn collect_output_until_deadline<const MAX_BYTES: usize>(
-        output: &OutputHandles<MAX_BYTES>,
-        pause_state: Option<watch::Receiver<bool>>,
-        deadline: Instant,
-    ) -> HeadTailBuffer<MAX_BYTES> {
-        Self::collect_output(output, pause_state, deadline, None).await
-    }
-
     #[tracing::instrument(
         name = "unified_exec.collect_output",
         level = "info",
@@ -1834,17 +1721,15 @@ impl UnifiedExecProcessManager {
             output_closed = tracing::field::Empty,
         )
     )]
-    async fn collect_output<const MAX_BYTES: usize>(
+    pub(super) async fn collect_output_until_deadline<const MAX_BYTES: usize>(
         output: &OutputHandles<MAX_BYTES>,
         mut pause_state: Option<watch::Receiver<bool>>,
         mut deadline: Instant,
-        updates: Option<&CommandUpdates>,
     ) -> HeadTailBuffer<MAX_BYTES> {
         enum StopReason {
             OutputClosed,
             Deadline,
             PostExitDeadline,
-            Update,
         }
 
         let OutputHandles {
@@ -1869,10 +1754,6 @@ impl UnifiedExecProcessManager {
             let notified = output_notify.notified();
             let closed = output_closed.is_cancelled();
             let drained_output = std::mem::take(&mut output_buffer.lock().await.pending);
-            if !cancellation_token.is_cancelled() && updates.is_some_and(CommandUpdates::active) {
-                collected.push_buffer(drained_output);
-                break StopReason::Update;
-            }
             if drained_output.total_bytes() == 0 {
                 let exit_signal_received = cancellation_token.is_cancelled();
                 if exit_signal_received && closed {
@@ -1901,7 +1782,6 @@ impl UnifiedExecProcessManager {
                 }
 
                 tokio::select! {
-                    () = CommandUpdates::wait(updates) => {}
                     _ = notified => {}
                     _ = cancellation_token.cancelled() => {}
                     _ = tokio::time::sleep(remaining) => break StopReason::Deadline,
@@ -1924,7 +1804,6 @@ impl UnifiedExecProcessManager {
                 StopReason::OutputClosed => "output_closed",
                 StopReason::Deadline => "deadline",
                 StopReason::PostExitDeadline => "post_exit_deadline",
-                StopReason::Update => "daemon_update",
             },
         );
         span.record("exit_signaled", cancellation_token.is_cancelled());

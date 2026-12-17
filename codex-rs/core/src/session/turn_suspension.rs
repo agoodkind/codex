@@ -31,7 +31,6 @@ mod tree;
 struct UpdateRequest {
     questions: bool,
     owner: std::sync::Weak<()>,
-    allow_stream: bool,
     ready: Mutex<Option<oneshot::Sender<UpdatePause>>>,
 }
 
@@ -129,33 +128,6 @@ pub(crate) enum IdleUpdateDecision {
 }
 
 impl CodexThread {
-    // [ag] Inspect delays without changing command reservations or pausing a turn.
-    pub async fn update_activity(&self) -> Option<&'static str> {
-        let session = &self.session;
-        if session.conversation.reserve_idle_voice().is_none() {
-            Some("voice")
-        } else if super::async_compaction::running(session).await {
-            Some("compaction")
-        } else if session.services.code_mode_service.has_active_cells() {
-            Some("tool")
-        } else if !session
-            .services
-            .unified_exec_manager
-            .startup_publications
-            .is_empty()
-        {
-            Some("terminalStart")
-        } else if !session.approval_publications.is_empty()
-            || *session.subscribe_elicitation_pause_state().borrow()
-        {
-            Some("approval")
-        } else if self.has_active_turn().await {
-            Some("activeTurn")
-        } else {
-            None
-        }
-    }
-
     // [ag] The residency guard excludes new deliveries while a worker unloads.
     pub(crate) async fn can_evict_for_update(&self) -> bool {
         !has_background_work(&self.session).await
@@ -237,7 +209,6 @@ impl CodexThread {
         expected_turn_id: &str,
         cancel: &CancellationToken,
         questions: bool,
-        allow_stream: bool,
     ) -> Result<UpdatePause, SuspendTurnOutcome> {
         let (ready, paused) = oneshot::channel();
         let owner = Arc::new(());
@@ -257,7 +228,6 @@ impl CodexThread {
                 UpdateRequest {
                     questions,
                     owner: Arc::downgrade(&owner),
-                    allow_stream,
                     ready: Mutex::new(Some(ready)),
                 },
                 |old| old.is_none_or(|offer| offer.owner.upgrade().is_none()),
@@ -267,20 +237,6 @@ impl CodexThread {
             if questions {
                 question::wake(context);
             }
-            #[cfg(unix)]
-            if allow_stream {
-                context
-                    .extension_data
-                    .get_or_init(crate::unified_exec::CommandUpdates::default)
-                    .request(&owner);
-                context
-                    .extension_data
-                    .get_or_init(crate::unified_exec::host::response::Wake::default)
-                    .0
-                    .notify_one();
-            }
-            #[cfg(not(unix))]
-            let _ = allow_stream;
             (
                 Arc::clone(&task.done).notified_owned(),
                 task.cancellation_token.clone(),
@@ -319,7 +275,7 @@ impl CodexThread {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
         }
         let pause = match self
-            .request_update_pause(expected_turn_id, cancel, false, false)
+            .request_update_pause(expected_turn_id, cancel, false)
             .await
         {
             Ok(pause) => pause,
@@ -354,13 +310,12 @@ impl CodexThread {
 }
 
 async fn has_background_work(session: &Session) -> bool {
-    session.conversation.reserve_idle_voice().is_none()
-        || has_other_work(session, false).await
-        || *session.subscribe_elicitation_pause_state().borrow()
+    has_other_work(session, false).await || *session.subscribe_elicitation_pause_state().borrow()
 }
 
 async fn has_other_work(session: &Session, reviewing_command: bool) -> bool {
-    super::async_compaction::running(session).await
+    session.conversation.running_state().await.is_some()
+        || super::async_compaction::running(session).await
         || session.services.code_mode_service.has_active_cells()
         || session
             .services
@@ -421,35 +376,8 @@ pub(super) async fn close_idle_for_update(
     Ok(IdleUpdateDecision::Shutdown)
 }
 
-#[cfg(all(unix, test))]
-pub(super) fn request_stream_pause_for_test(
-    turn: &TurnContext,
-) -> (Arc<()>, oneshot::Receiver<UpdatePause>) {
-    let owner = Arc::new(());
-    let (ready, paused) = oneshot::channel();
-    turn.extension_data.insert(UpdateRequest {
-        questions: false,
-        owner: Arc::downgrade(&owner),
-        allow_stream: true,
-        ready: Mutex::new(Some(ready)),
-    });
-    turn.extension_data
-        .get_or_init(crate::unified_exec::host::response::Wake::default)
-        .0
-        .notify_one();
-    (owner, paused)
-}
-
 // [ag] The session loop can still process steering, answers and interrupts
 // while the model loop waits for a suspension decision.
-#[cfg(unix)]
-pub(super) fn stream_pause_requested(context: &TurnContext) -> bool {
-    context
-        .extension_data
-        .get::<UpdateRequest>()
-        .is_some_and(|request| request.allow_stream && request.owner.upgrade().is_some())
-}
-
 pub(super) async fn pause_for_update(
     context: &TurnContext,
     cancellation: &CancellationToken,

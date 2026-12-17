@@ -22,8 +22,6 @@ pub use protocol::SessionDescription;
 pub use protocol::decode_frame;
 pub use protocol::encode_frame;
 pub use protocol::read_message;
-#[cfg(unix)]
-pub use session::MediaTicket;
 pub use session::RealtimeWebrtcSession;
 pub use session::RealtimeWebrtcSessionHandle;
 pub use session::StartedRealtimeWebrtcSession;

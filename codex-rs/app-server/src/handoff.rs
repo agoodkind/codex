@@ -89,14 +89,9 @@ struct Routes {
 pub(super) struct Router {
     path: PathBuf,
     live: bool,
-    // [ag] Old receivers only understand completed terminal results.
-    live_terminals: bool,
     live_questions: bool,
     live_permissions: bool,
     live_command_reviews: bool,
-    live_voice: bool,
-    live_responses: bool,
-    live_compaction: bool,
     epoch: Option<Epoch>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     peer: Option<Arc<codex_app_server_daemon::SuccessorProcess>>,
@@ -215,13 +210,9 @@ impl Router {
         Self {
             path,
             live: false,
-            live_terminals: false,
             live_questions: false,
             live_permissions: false,
             live_command_reviews: false,
-            live_voice: false,
-            live_responses: false,
-            live_compaction: false,
             epoch: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             peer: None,

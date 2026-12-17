@@ -5,32 +5,19 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 ## Unreleased
 
 - Codex checks saved tool results when it resumes interrupted work. Tests check which chats qualify for recovery and exclude credentials from command details.
+- Codex stops launching separate workers for commands, network proxies, model responses, compaction and voice calls. The integration tests still check direct transfer of questions and approvals.
 
 - The updater hashes both executables before the server starts its confirmation timer. Tests check file replacement and path changes before confirmation.
 
 - Managed servers can transfer a local command awaiting its first approval before launch. Tests check the original command and count launches after approval and denial across two daemon exits.
-- The macOS package tests check command identity, stream continuity, unfinished answers and side chats across two manual updates.
-- Managed servers can resume a foreground HTTP summary during a turn. Tests verify that only one owner records usage and installs the original summary.
 
 - Managed servers can transfer a pending local permission request. A regression test checks the grant after two daemon exits.
 
 - Compatible managed servers can transfer a single blocking question after the model finishes its response. Tests cover repeated updates, competing answers, disconnects and compatibility with older servers.
-- A managed server can resume an open HTTP response during an update. The worker test checks two reconnects and a final response on the original stream.
-- Managed servers that support `responses/v2` can resume the first response on a new model WebSocket. A local WebSocket test checks a single request and the displayed text across two changes of owner.
-
-- During an update, a running terminal can report its current output before the poll deadline. Tests verify that Codex waits for input acknowledgment, preserves later output, and keeps the original deadline for commands without a transferable worker.
-
-- Managed servers can reconnect to a default WebSocket executor through a terminal worker. A regression test checks the final output and exit status across two changes of owner.
-- On macOS, terminal workers keep proxy connections open for native commands with a fixed network policy. Tests check bidirectional traffic on one connection across two changes of owner, denial after the second change, and exclusion of interactive approvals.
-
-- Terminal workers reject earlier reconnect tickets after each successful transfer. Tests cover two replacements and rollback before activation.
-
-- Compatible managed servers reconnect to running local commands during an update. The same terminal accepts input after the transfer. Tests cover unread output, receipt order, and exit status across two changes of owner.
 - Codex accepts side conversations and ordinary forks during a rolling daemon update. Tests cover requests during transfer, rollback, and the first turn in a fork while the parent waits for a reply.
 - The replacement server now preserves the chat’s reasoning effort during a managed update. The daemon handoff tests can run different Codex releases and verify settings after the new server takes over.
 - Codex replaces the terminal launcher after a successful CLI update. It reopens side chats and reserves temporary chats in memory. Tests cover parent selection, the side draft, and the local daemon’s confirmation.
 - During CLI updates, Codex preserves partial answers to tool forms and questions. Tests verify that Codex restores the matching draft without submitting an answer.
-- Compatible CLI updates reconnect to the original WebRTC helper. Compatible daemon updates preserve the provider WebSocket for an idle saved chat with a client-managed V3 call. Tests cover a simulated audio helper, one local WebSocket across two daemon exits, stale credentials, caption recovery, a failed CLI replacement and an update during negotiation. The terminal keeps the original audio controls through two daemon reconnects and stops local audio if the call changes.
 - The CLI explains fork and settings failures and logs the server’s response with the request and chat IDs. The update notice shows why the server refused a turn. Tests cover draft recovery, invalid settings, connection failures, unexpected server errors, and secret redaction.
 
 - On Macs with Apple silicon, the CLI waits five quiet seconds to restart in a focused terminal and skips that wait in the background. F6 postpones either restart for 15 minutes. Tests cover consecutive updates during an active turn, focus changes, drafts, pasted input, the external editor, and transcript search.

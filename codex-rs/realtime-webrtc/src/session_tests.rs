@@ -9,8 +9,6 @@ fn handles() -> (
     let (sender, receiver) = mpsc::channel(/*buffer*/ 8);
     let (stop, stopped) = AbortHandle::new_pair();
     let handle = RealtimeWebrtcSessionHandle(Arc::new(Owner {
-        #[cfg(unix)]
-        media: None,
         sender,
         stop,
         state: Arc::new(State::default()),
@@ -20,67 +18,6 @@ fn handles() -> (
         })),
     }));
     (handle, receiver, stopped)
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn ag_live_voice_two_transfers_and_failed_candidate() -> Result<()> {
-    let path = std::env::temp_dir().join(format!("codex-media-{}", std::process::id()));
-    let listener = tokio::net::UnixListener::bind(&path)?;
-    let (socket, worker) = tokio::net::UnixStream::pair()?;
-    let (media, mut applied, _) = handles();
-    let initial = *media.0.controls.lock().unwrap();
-    let task = tokio::spawn(async move { media.serve_controls(worker, listener).await });
-    let (mut current, controller) = Controller::new(path.clone(), 0, initial);
-    tokio::spawn(controller.run(socket));
-    let handle = current.clone();
-    let answer = tokio::task::spawn_blocking(move || handle.apply_answer_sdp("answer".into()));
-    let Some(Command::Answer(_, done)) = applied.recv().await else {
-        panic!("Missing answer")
-    };
-    done.send(Ok(())).unwrap();
-    answer.await??;
-    let mut last_ticket: Option<MediaTicket> = None;
-    for generation in [1_u8, 2] {
-        current.set_microphone_muted(true)?;
-        let ticket = current.media_ticket([generation; 16], [generation + 2; 16])?;
-        current.detach_media(ticket.clone()).await?;
-        let Some(Command::Controls(controls)) = applied.recv().await else {
-            panic!("Missing mute")
-        };
-        assert!(controls.microphone_muted);
-        assert_eq!(ticket.generation, u64::from(generation));
-        if let Some(stale) = last_ticket {
-            assert!(stale.attach().await.is_err());
-        }
-        let (failed, commit) = ticket.clone().attach().await?;
-        drop(commit);
-        drop(failed);
-        let (replacement, commit) = ticket.clone().attach().await?;
-        commit.send(()).unwrap();
-        last_ticket = Some(ticket);
-        current.close();
-        current = replacement;
-        current.set_speaker_suppressed(true);
-        let Some(Command::Controls(controls)) = applied.recv().await else {
-            panic!("Missing speaker control")
-        };
-        assert!(controls.microphone_muted && controls.speaker_suppressed);
-        current.set_microphone_muted(false)?;
-        let Some(Command::Controls(controls)) = applied.recv().await else {
-            panic!("Missing unmute")
-        };
-        assert!(!controls.microphone_muted && controls.speaker_suppressed);
-    }
-    current.close();
-    assert!(applied.recv().await.is_none());
-    let error = task.await?.unwrap_err();
-    assert_eq!(
-        error.downcast_ref::<std::io::Error>().unwrap().kind(),
-        std::io::ErrorKind::UnexpectedEof
-    );
-    std::fs::remove_file(path)?;
-    Ok(())
 }
 
 #[test]
