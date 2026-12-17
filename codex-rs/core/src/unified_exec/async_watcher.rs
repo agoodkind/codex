@@ -154,14 +154,6 @@ pub(crate) fn exit_watcher(
     async move {
         let _publication = publication;
         exit_token.cancelled().await;
-        // [ag] Only the successor publishes completion after terminal ownership changes.
-        #[cfg(unix)]
-        if process
-            .worker()
-            .is_some_and(|worker| worker.detached.is_cancelled())
-        {
-            return;
-        }
         output_drained.notified().await;
         process.wait_for_graceful_termination().await;
         // Deferred network denial deliberately remains observable for a short

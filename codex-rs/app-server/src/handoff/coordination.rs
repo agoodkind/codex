@@ -187,15 +187,8 @@ impl Router {
             == "commandReviews/v1";
         self.live_permissions =
             bridge::command(&self.path, "transfer:permissions".into()).await? == "permissions/v1";
-        self.live_voice = bridge::command(&self.path, "transfer:voice".into()).await? == "voice/v1";
         self.live_questions =
             bridge::command(&self.path, "transfer:questions".into()).await? == "question/v1";
-        self.live_responses =
-            bridge::command(&self.path, "transfer:responses".into()).await? == "responses/v2";
-        self.live_compaction = self.live_responses
-            && bridge::command(&self.path, "transfer:compaction".into()).await? == "compaction/v1";
-        self.live_terminals =
-            bridge::command(&self.path, "transfer:terminals".into()).await? == "terminal/v1";
         let mut routes = self.routes.lock().await;
         let state = &mut routes.recovery;
         if let Some(previous) = state.epoch {
@@ -334,23 +327,6 @@ impl Router {
             .thread_manager
             .list_thread_ids()
             .await;
-        // [ag] Query local state before taking the route lock. Report only IDs and categories.
-        let mut waiting = Vec::new();
-        for &id in &local {
-            if let Ok(thread) = processor
-                .thread_processor
-                .thread_manager
-                .get_thread(id)
-                .await
-            {
-                let terminals = thread.pending_update_terminals().await;
-                let activity = thread.update_activity().await;
-                if !terminals.is_empty() || activity.is_some() {
-                    waiting
-                        .push(json!({"threadId":id,"activity":activity,"terminalIds":terminals}));
-                }
-            }
-        }
         let inspect = self
             .routes
             .lock()
@@ -383,7 +359,6 @@ impl Router {
             "transferring":routes.transferring.len(),
             "recovering":if state.recovering {remote.as_ref().map(Vec::len)} else {Some(0)},
             "remoteThreads":remote,
-            "waiting":waiting,
             "pendingThreads":routes.transferring.keys().collect::<Vec<_>>(),
             "firstFailure":state.first_failure,
             "lastFailure":state.failure,
@@ -585,16 +560,9 @@ impl Router {
         match command {
             "transfer:version" => super::version(),
             "transfer:identity" => std::process::id().to_string(),
-            "transfer:terminals" => "terminal/v1".into(),
-            "transfer:voice" => "voice/v1".into(),
             "transfer:questions" => "question/v1".into(),
             "transfer:permissions" => "permissions/v1".into(),
             "transfer:commandReviews" => "commandReviews/v1".into(),
-            "transfer:responses" => "responses/v2".into(),
-            "transfer:compaction" => "compaction/v1".into(),
-            "transfer:remote" => {
-                super::transfer::remote_identity(processor).unwrap_or_else(|| "unsupported".into())
-            }
             "transfer:recovery" => "live/v2".into(),
             "transfer:diagnostics" => self.diagnostics(processor).await,
             "transfer:inventory" if standby => json!(

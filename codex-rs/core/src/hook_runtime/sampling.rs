@@ -86,21 +86,6 @@ impl SamplingRequest {
         if pre_mode.is_none() && post_mode.is_none() {
             return send.await?.deliver(&mut None, sampling_turn, settlement);
         }
-        // [ag] Pre-request and post-request callbacks belong to the initiating process.
-        #[cfg(unix)]
-        {
-            use crate::unified_exec::host::response;
-            if response::recovering() {
-                return Err(codex_protocol::error::CodexErr::Fatal(
-                    "Cannot resume a model request with new hooks".into(),
-                ));
-            }
-            let _ = response::ACTIVE.try_with(|worker| {
-                worker
-                    .managed
-                    .store(false, std::sync::atomic::Ordering::Release)
-            });
-        }
         let subagent = thread_spawn_subagent_hook_context(session, &step.turn);
         let input = ModelRequestHookInput {
             lifecycle_id: uuid::Uuid::new_v4(),

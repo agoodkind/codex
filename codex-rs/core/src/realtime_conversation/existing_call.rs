@@ -27,8 +27,6 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ExistingCallAttachment {
-    #[cfg(unix)]
-    pub(super) worker_provider: codex_api::Provider,
     pub(super) attachment_cancellation: CancellationToken,
     pub(super) existing_call_auth: RealtimeExistingCallAuth,
     pub(super) client: RealtimeWebsocketClient,
@@ -51,8 +49,6 @@ pub(super) struct ExistingCallAttachment {
 
 pub(super) async fn attach(attachment: ExistingCallAttachment) -> CodexResult<JoinHandle<()>> {
     let ExistingCallAttachment {
-        #[cfg(unix)]
-        worker_provider,
         attachment_cancellation,
         existing_call_auth,
         client,
@@ -102,32 +98,6 @@ pub(super) async fn attach(attachment: ExistingCallAttachment) -> CodexResult<Jo
             )
         }
     };
-    #[cfg(unix)]
-    {
-        if let Some(setup) = super::worker::setup(
-            &factory,
-            &call_id,
-            &sideband_base_url,
-            &auth_context.credentials,
-            &session_config,
-        ) {
-            let owner = super::worker::Owner {
-                channels: input_channels,
-                events: events_tx,
-                tail: transcript_tail_flush.tx,
-                stop: stop_token,
-            };
-            return super::worker::start(setup, worker_provider, sideband_headers, auth, owner)
-                .or_cancel(&attachment_cancellation)
-                .await?
-                .map_err(|_| CodexErr::Fatal("Could not connect to the voice worker".into()));
-        }
-        if super::worker::restoring() {
-            return Err(CodexErr::InvalidRequest(
-                "Cannot authorize the original voice connection".into(),
-            ));
-        }
-    }
     let client = client.with_http_client_factory(factory).with_auth(auth);
     let transcript_state = RealtimeTranscriptState::default();
     let connection = client

@@ -94,8 +94,6 @@ mod caller_sideband;
 mod existing_call;
 mod sideband;
 mod transcript_tail;
-#[cfg(unix)]
-pub(crate) mod worker;
 
 use self::bem::ChannelParser as BemChannelParser;
 use self::bem::message_phase as bem_message_phase;
@@ -268,8 +266,6 @@ impl RealtimeHandoffAdmission {
 }
 
 pub(crate) struct RealtimeConversationManager {
-    // [ag] Each queued lifecycle request reserves voice until dispatch finishes.
-    lifecycle: Arc<tokio::sync::RwLock<()>>,
     state: Mutex<RealtimeConversationManagerState>,
     recovery_required: AtomicBool,
 }
@@ -482,7 +478,7 @@ fn take_last_bytes_at_char_boundary(text: &str, max_bytes: usize) -> &str {
     &text[start..]
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum RealtimeOutbound {
     QuietReasoningStatus {
         handoff_id: String,
@@ -625,8 +621,6 @@ impl RealtimeHandoffState {
 
 #[allow(dead_code)]
 struct ConversationState {
-    #[cfg(unix)]
-    worker: Option<Arc<worker::Control>>,
     session_id: Option<String>,
     sub_id: String,
     audio_tx: Sender<RealtimeAudioFrame>,
@@ -699,7 +693,6 @@ struct RealtimeStartOutput {
 impl RealtimeConversationManager {
     pub(crate) fn new() -> Self {
         Self {
-            lifecycle: Arc::default(),
             state: Mutex::new(RealtimeConversationManagerState {
                 conversation: None,
                 mode_instructions: None,
@@ -710,51 +703,6 @@ impl RealtimeConversationManager {
             }),
             recovery_required: AtomicBool::new(false),
         }
-    }
-
-    pub(crate) async fn reserve_lifecycle(&self) -> tokio::sync::OwnedRwLockReadGuard<()> {
-        Arc::clone(&self.lifecycle).read_owned().await
-    }
-
-    // [ag] Keep publication and teardown outside the final update decision.
-    pub(crate) fn reserve_idle_voice(&self) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
-        let guard = Arc::clone(&self.lifecycle).try_write_owned().ok()?;
-        let state = self.state.try_lock().ok()?;
-        if state.closing || state.ending || state.conversation.is_some() {
-            return None;
-        }
-        Some(guard)
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn reserve_tree_voice(
-        &self,
-    ) -> Option<(
-        Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
-        Option<Arc<worker::Control>>,
-    )> {
-        let state = self.state.try_lock().ok()?;
-        if state.closing || state.ending {
-            return None;
-        }
-        let Some(current) = state.conversation.as_ref() else {
-            let guard = Arc::clone(&self.lifecycle).try_write_owned().ok()?;
-            return Some((Some(guard), None));
-        };
-        let worker = current.worker.as_ref()?;
-        if self.history_recovery_required()
-            || !worker.paused.load(Ordering::Acquire)
-            || current.stop_token.is_cancelled()
-            || current.input_task.is_finished()
-            || current.route_handoffs.retired.load(Ordering::Acquire)
-            || !current.audio_tx.is_empty()
-            || !current.text_tx.is_empty()
-            || !current.handoff.output_tx.is_empty()
-        {
-            return None;
-        }
-        // The active call reserved its lifecycle before saving the transcript.
-        Some((None, Some(Arc::clone(worker))))
     }
 
     pub(crate) async fn snapshot(&self) -> RealtimeConversationSnapshot {
@@ -915,12 +863,7 @@ impl RealtimeConversationManager {
             self.state.lock().await.closing = false;
         }
 
-        #[cfg(unix)]
-        let restoring = worker::restoring();
-        #[cfg(not(unix))]
-        let restoring = false;
-        if !restoring
-            && start.session_config.event_parser == RealtimeEventParser::FramelessBidi
+        if start.session_config.event_parser == RealtimeEventParser::FramelessBidi
             && let Some(history) = &sess.realtime_history
             && history.lock().await.frames_enabled()
             && let Some(session_id) = start.session_config.session_id.as_ref()
@@ -1041,8 +984,6 @@ impl RealtimeConversationManager {
             // host-selected observer uses only its external auth and session headers.
             api_provider.headers.clear();
         }
-        #[cfg(unix)]
-        let worker_provider = api_provider.clone();
         let client = RealtimeWebsocketClient::new(api_provider, http_client_factory.clone())
             .with_webrtc_sideband_base_url(sideband_base_url.clone());
         let transcript_tail_flush = RealtimeTranscriptTailFlush {
@@ -1107,8 +1048,6 @@ impl RealtimeConversationManager {
             (task, Some(call.sdp))
         } else if let Some(call_id) = existing_call_id {
             let task = existing_call::attach(existing_call::ExistingCallAttachment {
-                #[cfg(unix)]
-                worker_provider,
                 attachment_cancellation: attachment_control.token.clone(),
                 existing_call_auth: attachment_control.options.existing_call_auth,
                 client,
@@ -1161,8 +1100,6 @@ impl RealtimeConversationManager {
 
         let input_abort = task.abort_handle();
         let conversation = ConversationState {
-            #[cfg(unix)]
-            worker: worker::current(),
             session_id,
             sub_id: sub_id.to_owned(),
             audio_tx,
@@ -1722,21 +1659,6 @@ async fn stop_conversation_state(
     fanout_task_stop: RealtimeFanoutTaskStop,
 ) -> bool {
     state.realtime_active.store(false, Ordering::Relaxed);
-    #[cfg(unix)]
-    if state
-        .worker
-        .as_ref()
-        .is_some_and(|control| control.transferred.load(Ordering::Acquire))
-    {
-        // [ag] The worker retains the original session. Neither task can publish a close.
-        if let Some(fanout) = state.fanout_task.take() {
-            fanout.abort();
-            let _ = fanout.await;
-        }
-        state.input_task.abort();
-        let _ = state.input_task.await;
-        return true;
-    }
     state.stop_token.cancel();
     let mut stopped = match state.input_task.await {
         Ok(()) => true,
@@ -1761,18 +1683,6 @@ async fn stop_conversation_state(
 }
 
 pub(crate) async fn handle_start(
-    sess: &Arc<Session>,
-    sub_id: String,
-    params: ConversationStartParams,
-) -> CodexResult<()> {
-    #[cfg(unix)]
-    if let Some(voice) = worker::eligible(&params) {
-        return worker::initial(voice, start_call(sess, sub_id, params)).await;
-    }
-    start_call(sess, sub_id, params).await
-}
-
-async fn start_call(
     sess: &Arc<Session>,
     sub_id: String,
     params: ConversationStartParams,
@@ -2282,22 +2192,14 @@ async fn handle_start_inner(
 
     info!("realtime conversation started");
 
-    #[cfg(unix)]
-    let restoring = worker::restoring();
-    #[cfg(not(unix))]
-    let restoring = false;
-    if !restoring {
-        sess.send_event_raw(Event {
-            id: sub_id.to_string(),
-            msg: EventMsg::RealtimeConversationStarted(RealtimeConversationStartedEvent {
-                realtime_session_id: requested_realtime_session_id.clone(),
-                version,
-            }),
-        })
-        .await;
-    }
-    #[cfg(unix)]
-    let worker = worker::current();
+    sess.send_event_raw(Event {
+        id: sub_id.to_string(),
+        msg: EventMsg::RealtimeConversationStarted(RealtimeConversationStartedEvent {
+            realtime_session_id: requested_realtime_session_id.clone(),
+            version,
+        }),
+    })
+    .await;
 
     let RealtimeStartOutput {
         realtime_active,
@@ -2422,10 +2324,6 @@ async fn handle_start_inner(
             }
             if handoff_error.is_some() {
                 break;
-            }
-            #[cfg(unix)]
-            if let Some(worker) = &worker {
-                worker.applied.notify_one();
             }
         }
         drop(events_rx);

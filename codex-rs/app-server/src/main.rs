@@ -84,11 +84,6 @@ struct AppServerArgs {
 }
 
 fn main() -> anyhow::Result<()> {
-    // [ag] Worker children read only the inherited private socket.
-    #[cfg(unix)]
-    if codex_core::command_worker()? {
-        return Ok(());
-    }
     let remote_control_disabled = codex_app_server::take_remote_control_disabled_env();
     arg0_dispatch_or_else(move |arg0_paths: Arg0DispatchPaths| async move {
         let AppServerArgs {
@@ -105,10 +100,6 @@ fn main() -> anyhow::Result<()> {
             managed_daemon,
             plugin_mcp_launch,
         } = AppServerArgs::parse();
-        #[cfg(unix)]
-        if managed_daemon {
-            codex_core::enable_managed_workers()?;
-        }
         config_overrides.legacy_keys().map_err(anyhow::Error::msg)?;
         let loader_overrides = if disable_managed_config_from_debug_env() {
             LoaderOverrides::without_managed_config_for_tests()

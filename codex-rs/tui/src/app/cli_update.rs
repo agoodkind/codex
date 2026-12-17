@@ -531,18 +531,6 @@ fn snapshot(
     let Some(input) = app.chat_widget.capture_restart_input()? else {
         return Ok(None);
     };
-    #[cfg(target_os = "macos")]
-    let attachment = if let Some(id) = app.voice_owner_thread_id() {
-        let Some(owner) = app.voice_widget_for_thread(id) else {
-            return Ok(None);
-        };
-        if !owner.can_restart_after_voice() {
-            return Ok(None);
-        }
-        Some(owner.voice_attachment()?)
-    } else {
-        None
-    };
     let mut voice = crate::cli_restart::VoiceReplay {
         captions: app.threads.pending_realtime_transcript_replay.clone(),
         speech: app.threads.pending_realtime_speech_replay.clone(),
@@ -591,10 +579,7 @@ fn snapshot(
         };
         let captions = view.chat_widget.realtime_transcript_cells_for_replay();
         if !captions.is_empty() {
-            if key.backend_id != owner
-                || (!view.chat_widget.realtime_conversation_is_running()
-                    && captions.iter().any(|record| !record.complete))
-            {
+            if key.backend_id != owner || captions.iter().any(|record| !record.complete) {
                 return Ok(None);
             }
             voice.captions.insert(key.thread_id, captions);
@@ -646,8 +631,6 @@ fn snapshot(
             .restart_transcript(&app.transcript_cells),
     };
     let session = Session {
-        #[cfg(target_os = "macos")]
-        attachment,
         chooser,
         transcript,
         unfocused: !focused,
@@ -726,9 +709,6 @@ pub(super) async fn restore(
                 super::sidebar::PaneFocus::Main,
             );
         }
-    }
-    if let Some(saved) = session.attachment {
-        app.restore_restart_voice(tui, server, saved).await?;
     }
     for (id, input) in session.parked {
         let mut state = app.chat_widget.restore_parked(input)?;
@@ -978,34 +958,6 @@ mod tests {
             .is_none()
         );
         Ok(())
-    }
-
-    #[tokio::test]
-    async fn ag_live_voice_completes_both_replayed_partials_once() {
-        let (mut app, _events, _ops) = crate::app::tests::make_test_app_with_channels().await;
-        let active = codex_protocol::ThreadId::new();
-        app.configure_test_thread_quiet(active);
-        let partial = |role: &str| crate::chatwidget::RealtimeTranscriptRecord {
-            role: role.into(),
-            text: "partial".into(),
-            complete: false,
-            before_turn_id: None,
-        };
-        app.chat_widget
-            .restore_realtime_transcript_cells(std::collections::VecDeque::from([
-                partial("user"),
-                partial("assistant"),
-            ]));
-        crate::chatwidget::activate_voice_for_thread(&mut app.chat_widget, active);
-        app.chat_widget
-            .on_realtime_transcript_done("assistant".into(), "answer".into());
-        app.chat_widget
-            .on_realtime_transcript_done("user".into(), "question".into());
-        let records = app.chat_widget.realtime_transcript_cells_for_replay();
-        assert_eq!(records.len(), 2);
-        assert!(records.iter().all(|record| record.complete));
-        assert_eq!(records[0].text, "answer");
-        assert_eq!(records[1].text, "question");
     }
 
     #[tokio::test]

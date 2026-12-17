@@ -316,26 +316,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         } else {
             None
         };
-        let executor_managed = self.uses_executor_managed_process_sandbox(req);
-        #[cfg(unix)]
-        let mut proxy_worker = None;
-        #[cfg(unix)]
-        let prepared_worker = if cfg!(target_os = "macos")
-            && !executor_managed
-            && !credential_broker_available
-            && let Some(network) = managed_network
-        {
-            crate::unified_exec::host::proxy::Pending::bind(
-                ctx,
-                network,
-                &prepared.turn_environment.selection.environment_id,
-                &env,
-            )
-            .await
-            .map_err(|error| ToolError::Rejected(error.to_string()))?
-        } else {
-            None
-        };
         let (mut env, prepared_route, network_proxy_launch) = match managed_network {
             Some(network) if environment_is_remote => {
                 let (mut launch, credential_masking) = remote_network_proxy_launch(
@@ -373,12 +353,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                         })?);
                 }
                 (env, None, Some(launch))
-            }
-            #[cfg(unix)]
-            Some(_) if prepared_worker.is_some() => {
-                let (worker, child_env, route) = prepared_worker.expect("prepared terminal proxy");
-                proxy_worker = Some(worker);
-                (child_env, Some(route), None)
             }
             Some(network) => {
                 let child_environment = snapshot_credential_context
@@ -614,6 +588,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             prepared.permissions.additional_permissions.as_ref(),
             internal_permissions.as_ref(),
         );
+        let executor_managed = self.uses_executor_managed_process_sandbox(req);
         let permissions = TerminalPermissions::for_launch(
             &prepared.turn_environment,
             &ctx.step_context.turn,
@@ -679,33 +654,19 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         if prepared.completion_timeout.is_none() && ctx.cancellation_token.is_cancelled() {
             return Err(ToolError::Codex(CodexErr::TurnAborted));
         }
-        #[cfg(unix)]
-        let permissions = {
-            let mut permissions = permissions;
-            permissions.worker_proxy = proxy_worker.is_some();
-            permissions
-        };
-        let process = async {
-            #[cfg(unix)]
-            if let Some(worker) = proxy_worker {
-                return worker
-                    .start(&request, prepared.tty, ctx.step_context.turn.sub_id.clone())
-                    .await;
-            }
-            self.manager
-                .open_session_with_exec_env(
-                    req.process_id,
-                    ctx,
-                    request,
-                    managed_network,
-                    req.exec_server_env_config.clone(),
-                    req.shell_snapshot.clone(),
-                    windows_sandbox_proxy_settings_mode,
-                    prepared,
-                )
-                .await
-        }
-        .await;
+        let process = self
+            .manager
+            .open_session_with_exec_env(
+                req.process_id,
+                ctx,
+                request,
+                managed_network,
+                req.exec_server_env_config.clone(),
+                req.shell_snapshot.clone(),
+                windows_sandbox_proxy_settings_mode,
+                prepared,
+            )
+            .await;
         let mut process =
             with_launch_failure_events(process, prepared, ctx, &mut self.command_approval).await?;
         process._shell_snapshot = shell_snapshot;

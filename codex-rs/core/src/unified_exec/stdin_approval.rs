@@ -24,17 +24,13 @@ use codex_protocol::protocol::AskForApproval;
 use codex_sandboxing::policy_transforms::effective_permission_profile;
 use codex_sandboxing::policy_transforms::merge_permission_profiles;
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy)]
 pub(crate) enum TerminalSandboxSource {
     Native,
     Executor,
 }
 
-// [ag] Only the authenticated handoff socket receives the original stdin policy.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TerminalPermissions {
-    #[serde(default)]
-    pub(crate) worker_proxy: bool,
     policy: TerminalPolicy,
     sandbox_source: TerminalSandboxSource,
     launch_permissions: SandboxPermissions,
@@ -44,7 +40,7 @@ pub(crate) struct TerminalPermissions {
 }
 
 /// Host-owned launch settings. Never serialize these into approval messages.
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq)]
 struct TerminalPolicy {
     sandbox: FileSystemSandboxContext,
     has_denied_reads: bool,
@@ -92,12 +88,6 @@ impl TerminalPolicy {
 }
 
 impl TerminalPermissions {
-    // A local proxy must remain under the control of its original policy manager.
-    #[cfg(unix)]
-    pub(super) fn transferable(&self) -> bool {
-        !self.policy.controller_proxy || self.worker_proxy
-    }
-
     pub(crate) fn for_launch(
         environment: &TurnEnvironment,
         turn: &TurnContext,
@@ -107,7 +97,6 @@ impl TerminalPermissions {
         internal_permissions: Option<&AdditionalPermissionProfile>,
     ) -> Self {
         Self {
-            worker_proxy: false,
             policy: TerminalPolicy::capture(
                 environment,
                 turn,
