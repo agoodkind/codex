@@ -180,16 +180,29 @@ impl Router {
         serde_json::json!([transferred, interrupted]).to_string()
     }
 
+    // [ag] Reconnecting clients can reopen a saved chat as soon as the public
+    // socket accepts connections. Only exclude owners from before that point.
+    pub(crate) async fn prepare_recovery(&self, processor: &MessageProcessor) {
+        let owners = self.owners(processor).await;
+        let children = {
+            let mut pending = self.checkpoint.lock().await;
+            let Some(checkpoint) = pending.as_mut() else {
+                return;
+            };
+            checkpoint.exclude(&owners);
+            std::mem::take(&mut checkpoint.children)
+        };
+        processor
+            .thread_processor
+            .thread_manager
+            .retain_update_stores(children)
+            .await;
+    }
+
     pub(crate) async fn restore_checkpoint(&self, processor: &MessageProcessor) {
         let Some(mut checkpoint) = self.checkpoint.lock().await.take() else {
             return;
         };
-        checkpoint.exclude(&self.owners(processor).await);
-        processor
-            .thread_processor
-            .thread_manager
-            .retain_update_stores(checkpoint.children)
-            .await;
         for chat in checkpoint.temporary {
             let id = chat.id;
             if super::transfer::load(processor, &chat).await.is_err() {

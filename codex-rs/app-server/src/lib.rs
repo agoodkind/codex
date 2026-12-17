@@ -1323,6 +1323,8 @@ pub async fn run_main_with_transport_options(
                                         continue;
                                     }
                                     let Some(events) = control_events.upgrade() else {continue};
+                                    #[cfg(unix)]
+                                    router.prepare_recovery(&processor).await;
                                     match start_control_socket_acceptor(public_socket.clone(), events, transport_shutdown_token.clone(), DaemonShutdownAccess::IdleOnly, websocket_compression).await {
                                         Ok(listener) => {
                                             drop(listener);
