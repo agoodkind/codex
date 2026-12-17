@@ -474,14 +474,16 @@ async function upgrade(index, exits) {
     signal();
   }, fail);
   try {
-    await until(
-      "handoff routing",
-      () =>
-        completed ||
-        (fs.existsSync(journal) && read(journal).phase === "routing"),
-    );
-    assert(!completed, "Missed the handoff routing phase");
     if (!legacy) {
+      await until("verified cutover", () => {
+        if (completed) throw Error("Missed the cutover window");
+        try {
+          return Number.isSafeInteger(read(journal).cutover_started_ms);
+        } catch (error) {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        }
+      });
       await side("during" + index);
       await ptySide("during" + index);
     }

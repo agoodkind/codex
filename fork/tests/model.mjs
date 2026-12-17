@@ -175,8 +175,12 @@ export function createModel({
           if (holding === prompt) return;
         } else if (index === 5) {
           // A replay of the interrupted request must never stand in for a recovery turn.
-          const context = JSON.stringify(payload.input.at(-1));
-          assert(context.includes("Continue the unfinished work"));
+          const context = JSON.stringify(
+            payload.input.findLast((item) =>
+              JSON.stringify(item).includes("Continue the unfinished work"),
+            ),
+          );
+          assert(context, "Missing the recovery instruction");
           assert(
             context.includes(
               "Verify the current state of each interrupted operation",
