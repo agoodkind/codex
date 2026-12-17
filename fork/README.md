@@ -126,7 +126,7 @@ When a server has open chats, Codex starts its replacement alongside it. The new
 
 After the updater verifies both servers, it allows up to five seconds for the original server to exit. It reserves part of that time to stop commands and check the original process. Restarting the updater does not restart the countdown.
 
-The original server sends recovery information over the private local socket. The replacement skips chats it already runs. It restores available Code Mode values from completed cells and reopens available temporary history in memory. It cannot resume a cell during execution. An older source such as `0.178.0+ag.11` cannot send this recovery information. For that upgrade, run `codex app-server daemon update --from-cli --yes` from the new CLI.
+The original server sends recovery information over the private local socket. The replacement skips chats it already runs. It restores available Code Mode values from completed cells and reopens available temporary history in memory. When a client reconnects with different settings, Codex preserves those values while it reopens the idle chat. It cannot resume a cell during execution. An older source such as `0.178.0+ag.11` cannot send this recovery information. For that upgrade, run `codex app-server daemon update --from-cli --yes` from the new CLI.
 
 A completed subagent can remain visible after its parent unloads. Codex releases that child when the replacement accepts its committed values and the child finishes its other work. The replacement restores the values when the same child reopens.
 

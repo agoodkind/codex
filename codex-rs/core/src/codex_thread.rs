@@ -1319,6 +1319,14 @@ impl CodexThread {
         service.session().await?.export_store().await.map(Some)
     }
 
+    /// [ag] A reconnect can rebuild an idle session to apply client overrides.
+    pub async fn restored_code_mode_snapshot(&self) -> Result<Option<Vec<u8>>, String> {
+        if !self.session.services.code_mode_service.has_restored_store() {
+            return Ok(None);
+        }
+        self.code_mode_snapshot_for_update().await
+    }
+
     /// [ag] Restore committed values before the replacement starts a continuation.
     pub async fn restore_code_mode_for_update(&self, bytes: Vec<u8>) -> Result<(), String> {
         self.session

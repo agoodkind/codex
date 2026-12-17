@@ -5148,11 +5148,21 @@ impl ThreadRequestProcessor {
                     && !is_running
                     && !existing_thread.has_active_turn().await
                 {
-                    // A loaded idle thread is only a cache entry. Shut it down
-                    // before removing it so cold resume cannot duplicate a
-                    // thread that timed out during shutdown.
+                    // [ag] A reconnect with overrides rebuilds an idle session. Preserve
+                    // committed values only after the old writer confirms shutdown.
+                    let store = existing_thread
+                        .restored_code_mode_snapshot()
+                        .await
+                        .map_err(|_| {
+                            internal_error("Could not preserve Code Mode values on resume")
+                        })?;
                     match wait_for_thread_shutdown(&existing_thread).await {
                         ThreadShutdownResult::Complete => {
+                            if let Some(bytes) = store {
+                                self.thread_manager
+                                    .retain_update_stores([(existing_thread_id, bytes)].into())
+                                    .await;
+                            }
                             self.thread_manager.remove_thread(&existing_thread_id).await;
                             self.finalize_thread_teardown(existing_thread_id).await;
                             // Shutdown can flush newer rollout items, so reload the

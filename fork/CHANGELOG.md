@@ -5,7 +5,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 ## Unreleased
 
 - Codex checks saved tool results when it resumes interrupted work. Tests check which chats qualify for recovery and exclude credentials from command details.
-- Codex transfers committed Code Mode values in memory. Tests check the next cell ID and the release of an observed child after its parent unloads.
+- Codex preserves committed Code Mode values in memory across upgrades and client configuration changes on reconnect. Tests check the next cell ID and the release of an observed child after its parent unloads.
 - Managed updates limit the original daemon to five seconds after verification. Tests cover the deadline across updater restarts and exclude chats that already transferred from recovery.
 
 - Codex stops launching separate workers for commands, network proxies, model responses, compaction and voice calls. The integration tests still check direct transfer of questions and approvals.
