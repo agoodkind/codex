@@ -59,6 +59,10 @@ pub(super) struct Transfer {
     command_ids: Vec<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     history_ids: Vec<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    code_ids: Vec<uuid::Uuid>,
+    #[serde(skip)]
+    code: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     question_id: Option<uuid::Uuid>,
     #[serde(skip)]
@@ -308,6 +312,8 @@ pub(super) async fn release(
         snapshot_id: None,
         command_ids: Vec::new(),
         history_ids: Vec::new(),
+        code_ids: Vec::new(),
+        code: None,
         question_id: None,
         question: None,
         temporary: None,

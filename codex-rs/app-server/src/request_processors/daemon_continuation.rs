@@ -69,6 +69,21 @@ fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String 
 }
 
 impl ThreadRequestProcessor {
+    // [ag] Restore the thread's committed values before starting work under its resume permit.
+    pub(super) async fn restore_cutover_store(
+        target: &super::ThreadResumeTarget,
+        thread: &codex_core::CodexThread,
+    ) -> Result<(), codex_app_server_protocol::JSONRPCErrorError> {
+        if let super::ThreadResumeTarget::DaemonRecovery(_, Some(checkpoint)) = target {
+            thread.restore_code_mode_for_update(checkpoint.clone()).await.map_err(|_| {
+                let thread_id = thread.startup_metadata().thread_id;
+                tracing::warn!(%thread_id, "Code Mode restore failed. Skipping automatic continuation.");
+                super::internal_error("Could not restore Code Mode values")
+            })?;
+        }
+        Ok(())
+    }
+
     // [ag] A completed parent receives context for review without starting another turn.
     pub(crate) async fn review_daemon_interruption(&self, id: &str, review: UpgradeContext) {
         let Ok(thread_id) = ThreadId::from_string(id) else {

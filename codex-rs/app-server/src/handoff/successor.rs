@@ -78,6 +78,21 @@ enum State {
 pub(crate) struct Successor(Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Slot>>>>>);
 
 impl Successor {
+    #[cfg(unix)]
+    pub(super) async fn committed(&self) -> std::collections::HashSet<String> {
+        let entries = self.0.lock().await.clone();
+        let mut ids = std::collections::HashSet::new();
+        for (id, entry) in entries {
+            if matches!(
+                entry.lock().await.state,
+                State::Loaded { .. } | State::Running
+            ) {
+                ids.insert(id.to_string());
+            }
+        }
+        ids
+    }
+
     // A later failed update may return the same chat from a different process.
     pub(super) async fn finish_return(&self) {
         self.0.lock().await.clear();

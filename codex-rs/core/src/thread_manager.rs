@@ -719,6 +719,8 @@ pub(crate) struct ThreadManagerState {
     pub(crate) settings_update: Semaphore,
     // Eviction updates this registry and residency together, locking the registry first.
     pub(crate) threads: ThreadRegistry,
+    // [ag] Keep committed child stores in memory until that exact chat reopens.
+    pub(crate) update_stores: tokio::sync::Mutex<std::collections::HashMap<ThreadId, Vec<u8>>>,
     guardian_policy_loader: Option<Arc<dyn GuardianPolicyLoader>>,
     shared_thread_instructions: shared_instructions::SharedThreadInstructionsProviders,
     thread_created_tx: broadcast::Sender<ThreadId>,
@@ -827,6 +829,7 @@ impl ThreadManager {
             state: Arc::new(ThreadManagerState {
                 settings_update: Semaphore::new(/*permits*/ 1),
                 threads: ThreadRegistry::default(),
+                update_stores: Default::default(),
                 guardian_policy_loader: None,
                 shared_thread_instructions: Default::default(),
                 thread_created_tx,
@@ -1076,6 +1079,7 @@ impl ThreadManager {
                 settings_update: Semaphore::new(/*permits*/ 1),
                 runtime_auth,
                 threads: ThreadRegistry::default(),
+                update_stores: Default::default(),
                 guardian_policy_loader: None,
                 shared_thread_instructions: Default::default(),
                 thread_created_tx,
@@ -1406,6 +1410,15 @@ impl ThreadManager {
 
     pub fn list_collaboration_modes(&self) -> Vec<CollaborationModeMask> {
         self.state.model_catalog.manager.list_collaboration_modes()
+    }
+
+    // [ag] A completed child can outlive its loaded parent during an update.
+    pub async fn retain_update_stores(&self, stores: std::collections::HashMap<ThreadId, Vec<u8>>) {
+        self.state.update_stores.lock().await.extend(stores);
+    }
+
+    pub async fn update_stores(&self) -> std::collections::HashMap<ThreadId, Vec<u8>> {
+        self.state.update_stores.lock().await.clone()
     }
 
     pub async fn list_thread_ids(&self) -> Vec<ThreadId> {
@@ -3365,6 +3378,30 @@ impl ThreadManagerState {
                 warn!(%thread_id, %source_thread_id, %error, "failed to copy fork attachments");
             }
         }
+        let saved_store = if is_resumed_thread {
+            self.update_stores
+                .lock()
+                .await
+                .get(&session.thread_id())
+                .cloned()
+        } else {
+            None
+        };
+        if let Some(bytes) = saved_store
+            && session
+                .services
+                .code_mode_service
+                .restore_store(bytes)
+                .await
+                .is_err()
+        {
+            if let Some(startup_guard) = startup_guard {
+                startup_guard.cleanup().await;
+            }
+            return Err(CodexErr::InvalidRequest(
+                "Cannot restore the child conversation's Code Mode values".into(),
+            ));
+        }
         let finalize_result = tokio::select! {
             biased;
             _ = runtime.shutdown.cancelled() => Err(CodexErr::TurnAborted),
@@ -3379,6 +3416,12 @@ impl ThreadManagerState {
                 return Err(error);
             }
         };
+        if is_resumed_thread {
+            self.update_stores
+                .lock()
+                .await
+                .remove(&new_thread.thread_id);
+        }
         if matches!(ready_notification, ThreadReadyNotification::Emit) {
             new_thread.thread.emit_thread_ready_lifecycle().await;
         }

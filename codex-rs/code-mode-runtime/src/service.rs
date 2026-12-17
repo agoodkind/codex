@@ -367,6 +367,14 @@ impl Default for InProcessCodeModeSession {
 }
 
 impl CodeModeSession for InProcessCodeModeSession {
+    fn export_store(&self) -> CodeModeSessionResultFuture<'_, Vec<u8>> {
+        Box::pin(self.runtime.export_store())
+    }
+
+    fn import_store(&self, checkpoint: Vec<u8>) -> CodeModeSessionResultFuture<'_, ()> {
+        Box::pin(async move { self.runtime.import_store(&checkpoint).await })
+    }
+
     fn output_truncation(&self) -> CodeModeOutputTruncation {
         self.options.output_truncation
     }

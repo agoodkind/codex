@@ -88,6 +88,7 @@ pub(crate) struct CodeModeService {
     shutdown_token: CancellationToken,
     unavailable_warning_emitted: AtomicBool,
     executed: AtomicBool,
+    restored: AtomicBool,
 }
 
 impl CodeModeService {
@@ -109,12 +110,25 @@ impl CodeModeService {
             shutdown_token: CancellationToken::new(),
             unavailable_warning_emitted: AtomicBool::new(false),
             executed: AtomicBool::new(false),
+            restored: AtomicBool::new(false),
         }
     }
 
     /// Prewarming alone creates no state. An executed cell can leave store() values behind.
     pub(crate) fn has_executed(&self) -> bool {
         self.executed.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn has_restored_store(&self) -> bool {
+        self.restored.load(Ordering::Relaxed)
+    }
+
+    pub(crate) async fn restore_store(&self, checkpoint: Vec<u8>) -> Result<(), String> {
+        self.session().await?.import_store(checkpoint).await?;
+        self.restored.store(true, Ordering::Relaxed);
+        // [ag] Preserve the restored store on eviction and subsequent updates.
+        self.executed.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     pub(crate) fn is_available(&self) -> bool {

@@ -406,6 +406,47 @@ impl Default for GrpcCodeModeHost {
 }
 
 impl CodeModeHost for GrpcCodeModeHost {
+    fn export_store<'a, 'async_trait>(
+        &'a self,
+        request: Request<proto::ExportStoreRequest>,
+    ) -> GrpcFuture<'async_trait, proto::ExportStoreResponse>
+    where
+        'a: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let _permit = self.state.request_permit()?;
+            let session = self.state.session(&request.into_inner().session_id)?;
+            let checkpoint = session
+                .runtime
+                .export_store()
+                .await
+                .map_err(Status::internal)?;
+            Ok(Response::new(proto::ExportStoreResponse { checkpoint }))
+        })
+    }
+
+    fn import_store<'a, 'async_trait>(
+        &'a self,
+        request: Request<proto::ImportStoreRequest>,
+    ) -> GrpcFuture<'async_trait, proto::ImportStoreResponse>
+    where
+        'a: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let _permit = self.state.request_permit()?;
+            let request = request.into_inner();
+            let session = self.state.session(&request.session_id)?;
+            session
+                .runtime
+                .import_store(request.checkpoint)
+                .await
+                .map_err(Status::failed_precondition)?;
+            Ok(Response::new(proto::ImportStoreResponse {}))
+        })
+    }
+
     fn get_process_metrics<'a, 'async_trait>(
         &'a self,
         _request: Request<proto::GetProcessMetricsRequest>,

@@ -32,6 +32,16 @@ use wiremock::matchers::header;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn yielded_code_mode_spawn_preserves_metadata_and_plaintext() -> Result<()> {
+    completed_child(false).await
+}
+
+// [ag] An observer can remain subscribed after the parent leaves the registry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ag_completed_child_releases_only_after_the_successor_accepts_its_store() -> Result<()> {
+    completed_child(true).await
+}
+
+async fn completed_child(updating: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -231,6 +241,45 @@ text(await tools.collaboration__spawn_agent({{task_name: "worker", message: "Sum
         ThreadEvictionOutcome::Busy
     );
     assert_eq!(test.thread_manager.list_thread_ids().await.len(), 2);
+    if updating {
+        let manager = &test.thread_manager;
+        let store = child
+            .code_mode_snapshot_for_update()
+            .await
+            .map_err(anyhow::Error::msg)?
+            .expect("completed cell committed a value");
+        manager
+            .retain_update_stores(HashMap::from([(child_id, store.clone())]))
+            .await;
+        assert_eq!(
+            manager
+                .try_evict_v2_thread_for_update(Arc::clone(&child))
+                .await?,
+            Some(ThreadEvictionOutcome::Busy)
+        );
+        let _parent = manager
+            .remove_thread(&test.session_configured.thread_id)
+            .await
+            .expect("registered parent");
+        manager
+            .retain_update_stores(HashMap::from([(child_id, Vec::new())]))
+            .await;
+        assert_eq!(
+            manager
+                .try_evict_v2_thread_for_update(Arc::clone(&child))
+                .await?,
+            Some(ThreadEvictionOutcome::Busy)
+        );
+        manager
+            .retain_update_stores(HashMap::from([(child_id, store.clone())]))
+            .await;
+        assert_eq!(
+            manager.try_evict_v2_thread_for_update(child).await?,
+            Some(ThreadEvictionOutcome::Evicted)
+        );
+        assert_eq!(manager.update_stores().await.get(&child_id), Some(&store));
+        return Ok(());
+    }
     assert_eq!(
         test.thread_manager.try_evict_v2_thread(child).await?,
         ThreadEvictionOutcome::Evicted

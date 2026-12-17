@@ -124,6 +124,12 @@ When Codex recovers a saved turn after an interruption, it asks the model to che
 
 When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. Each chat can transfer independently. The current server still accepts answers, approvals and steering messages.
 
+After the updater verifies both servers, it allows up to five seconds for the original server to exit. It reserves part of that time to stop commands and check the original process. Restarting the updater does not restart the countdown.
+
+The original server sends recovery information over the private local socket. The replacement skips chats it already runs. It restores available Code Mode values from completed cells and reopens available temporary history in memory. When a client reconnects with different settings, Codex preserves those values while it reopens the idle chat. It cannot resume a cell during execution. An older source such as `0.178.0+ag.11` cannot send this recovery information. For that upgrade, run `codex app-server daemon update --from-cli --yes` from the new CLI.
+
+A completed subagent can remain visible after its parent unloads. Codex releases that child when the replacement accepts its committed values and the child finishes its other work. The replacement restores the values when the same child reopens.
+
 Codex runs commands, network proxies, model requests, compaction and voice sessions under the current server. A replacement can recover completed command results. It cannot reconnect to a running command, stream or call.
 
 When the model finishes its response and only one blocking `request_user_input` call remains, compatible servers can transfer the unanswered question. The terminal keeps the draft. The new server accepts one answer for the original request ID. Older servers wait for the answer before transferring the chat.
@@ -140,7 +146,7 @@ Codex pauses the parent and its subagents between model requests. A finished sub
 
 Temporary chats and their subagents transfer their model context through a private local socket. The terminal retains their transcript and queued messages in memory. Codex does not create a saved conversation for them.
 
-During migration the editor remains available. **Enter** starts a turn in an idle chat or steers the current turn. If the turn ends before Codex accepts the steer, Codex restores the draft and attachments. **Tab** queues a follow-up. The terminal reconnects automatically after the last chat transfers. Reconnection does not submit a draft. Run `/status` to see which server runs the current chat.
+During migration the editor remains available. **Enter** starts a turn in an idle chat or steers the current turn. If the turn ends before Codex accepts the steer, Codex restores the draft and attachments. **Tab** queues a follow-up. The terminal reconnects when the replacement starts serving the public socket. Reconnection does not submit a draft. Run `/status` to see which server runs the current chat.
 
 If the updater disconnects, compatible servers continue serving each chat from its current owner. The next updater checks both processes and resumes the update. If Codex must cancel the update, the original server accepts each chat back before the replacement exits. With an older replacement server, Codex keeps forwarding requests until the replacement finishes its work and exits.
 
@@ -204,6 +210,10 @@ Fork Rust tests:
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
 | [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification` |
+| [Code Mode stores](../codex-rs/code-mode-host/tests/grpc.rs) | `ag_code_mode_transfers_committed_values_and_next_cell_id` |
+| [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
+| [Daemon deadline](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_restarting_the_updater_never_renews_the_cutover_deadline` |
+| [Private checkpoint](../codex-rs/app-server/src/handoff/cutover.rs) | `ag_cutover_excludes_running_threads_and_rejects_empty_snapshots` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |
 | [Find during restart](../codex-rs/tui/src/transcript_view/search_tests.rs) | `ag_background_restart_restores_find_after_history_changes` |

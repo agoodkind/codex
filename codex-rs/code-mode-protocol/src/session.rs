@@ -234,6 +234,16 @@ pub trait CodeModeSession: Send + Sync {
         request: TerminateRequest,
     ) -> CodeModeSessionResultFuture<'a, WaitOutcome>;
 
+    /// [ag] Capture only committed values. A running cell may still have local writes.
+    fn export_store(&self) -> CodeModeSessionResultFuture<'_, Vec<u8>> {
+        Box::pin(async { Err("This Code Mode host cannot export stored values".to_owned()) })
+    }
+
+    /// [ag] Restore a checkpoint before the replacement session executes any cell.
+    fn import_store(&self, _checkpoint: Vec<u8>) -> CodeModeSessionResultFuture<'_, ()> {
+        Box::pin(async { Err("This Code Mode host cannot import stored values".to_owned()) })
+    }
+
     fn shutdown<'a>(&'a self) -> CodeModeSessionResultFuture<'a, ()>;
 }
 

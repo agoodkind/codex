@@ -271,6 +271,41 @@ impl PidBackend {
         })
     }
 
+    // [ag] Never follow a replacement PID file when retiring a verified writer.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) async fn retire_writer(&self, expected: u32) -> Result<()> {
+        let PidFileState::Running(record) = self.read_pid_file_state().await? else {
+            anyhow::ensure!(
+                !self.is_starting_or_running().await?,
+                "Daemon ownership changed during cutover"
+            );
+            return Ok(());
+        };
+        anyhow::ensure!(
+            record.pid == expected,
+            "The public daemon changed during cutover"
+        );
+        if self.record_is_active(&record).await? {
+            self.force_terminate_process(expected)?;
+        }
+        tokio::time::timeout(STOP_FORCE_TIMEOUT, async {
+            while self.record_is_active(&record).await? {
+                sleep(STOP_POLL_INTERVAL).await;
+            }
+            anyhow::Ok(())
+        })
+        .await
+        .context("The retiring daemon did not exit")??;
+        anyhow::ensure!(
+            matches!(
+                self.refresh_after_stale_record(&record).await?,
+                PidFileState::Missing
+            ),
+            "Another daemon claimed the public socket"
+        );
+        Ok(())
+    }
+
     pub(crate) async fn stop_with_grace(&self, grace_seconds: u32) -> Result<()> {
         loop {
             let Some(record) = self.wait_for_pid_start().await? else {

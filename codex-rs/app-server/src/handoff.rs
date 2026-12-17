@@ -2,6 +2,8 @@
 
 mod bridge;
 mod coordination;
+#[cfg(unix)]
+mod cutover;
 mod pending;
 pub(crate) mod question;
 pub(super) use pending::MAX_REQUESTS;
@@ -89,6 +91,10 @@ struct Routes {
 pub(super) struct Router {
     path: PathBuf,
     live: bool,
+    #[cfg(unix)]
+    cutover: bool,
+    #[cfg(unix)]
+    checkpoint: Arc<Mutex<Option<cutover::Checkpoint>>>,
     live_questions: bool,
     live_permissions: bool,
     live_command_reviews: bool,
@@ -210,6 +216,10 @@ impl Router {
         Self {
             path,
             live: false,
+            #[cfg(unix)]
+            cutover: false,
+            #[cfg(unix)]
+            checkpoint: Arc::default(),
             live_questions: false,
             live_permissions: false,
             live_command_reviews: false,
@@ -722,6 +732,10 @@ impl Router {
         started
             .send(())
             .map_err(|_| anyhow::anyhow!("The updater disconnected"))?;
+        #[cfg(unix)]
+        if self.cutover {
+            self.stage_checkpoint(processor).await;
+        }
         let cancel = CancellationToken::new();
         let mut scheduled = if self.live {
             transfer::roots(processor, &ids).await
@@ -734,9 +748,21 @@ impl Router {
             .map(|id| self.move_chat(processor, id, target, &cancel))
             .collect::<FuturesUnordered<_>>();
         let mut failure = None;
+        #[cfg(unix)]
+        let refresh = async {
+            while self.cutover {
+                tokio::time::sleep(Duration::from_millis(750)).await;
+                self.stage_checkpoint(processor).await;
+            }
+            std::future::pending::<()>().await;
+        };
+        #[cfg(not(unix))]
+        let refresh = std::future::pending::<()>();
+        tokio::pin!(refresh);
         // Once a writer closes, finish adopting that conversation before returning an error.
         while !transfers.is_empty() {
             let result = tokio::select! {
+                () = &mut refresh => unreachable!(),
                 _ = ready.closed(), if !cancel.is_cancelled() => Err(anyhow::anyhow!("The updater canceled the handoff")),
                 event = created.recv(), if !cancel.is_cancelled() => match event {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => anyhow::bail!("Thread creation stopped during handoff"),
