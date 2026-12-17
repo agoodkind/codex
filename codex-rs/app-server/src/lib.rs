@@ -1326,6 +1326,14 @@ pub async fn run_main_with_transport_options(
                                     match start_control_socket_acceptor(public_socket.clone(), events, transport_shutdown_token.clone(), DaemonShutdownAccess::IdleOnly, websocket_compression).await {
                                         Ok(listener) => {
                                             drop(listener);
+                                            #[cfg(unix)]
+                                            {
+                                                let successor = router.clone();
+                                                let processor = Arc::clone(&processor);
+                                                thread_listener_tasks.spawn(async move {
+                                                    successor.restore_checkpoint(&processor).await;
+                                                });
+                                            }
                                             // [ag] Retire the previous process's transfer receipts at promotion.
                                             router.incoming = handoff::Successor::default();
                                             standby = false;

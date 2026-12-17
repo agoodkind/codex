@@ -32,13 +32,23 @@ pub(super) struct Journal {
     pub(super) phase: Phase,
     pub(super) recoverable: bool,
     started_ms: u64,
+    #[serde(default)]
+    pub(super) cutover_started_ms: Option<u64>,
+    #[serde(default)]
+    pub(super) forced: bool,
+    #[serde(default)]
+    pub(super) transferred: Option<usize>,
+    #[serde(default)]
+    pub(super) interrupted: Option<usize>,
+    #[serde(default)]
+    pub(super) source_exited_ms: Option<u64>,
     first_failure: Option<String>,
     last_failure: Option<String>,
     #[serde(default)]
     repeated_failures: u64,
 }
 
-fn timestamp() -> u64 {
+pub(super) fn timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -114,6 +124,11 @@ impl Journal {
             phase: Phase::Starting,
             recoverable: false,
             started_ms: timestamp(),
+            cutover_started_ms: None,
+            source_exited_ms: None,
+            forced: false,
+            transferred: None,
+            interrupted: None,
             first_failure: None,
             last_failure: None,
             repeated_failures: 0,
@@ -144,6 +159,11 @@ impl Journal {
             "trigger": self.source.label(),
             "phase": self.phase,
             "elapsedMs": timestamp().saturating_sub(self.started_ms),
+            "cutoverStartedMs": self.cutover_started_ms,
+            "sourceExitedMs": self.source_exited_ms,
+            "forced": self.forced,
+            "transferred": self.transferred,
+            "interrupted": self.interrupted,
             "firstFailure": self.first_failure,
             "lastFailure": self.last_failure,
             "repeatedFailures": self.repeated_failures,

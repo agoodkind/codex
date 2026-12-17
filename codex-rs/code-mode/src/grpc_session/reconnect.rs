@@ -73,6 +73,23 @@ impl ReconnectableSession {
 }
 
 impl CodeModeSession for ReconnectableSession {
+    // [ag] Never open a fresh empty runtime to answer a checkpoint request.
+    fn export_store(&self) -> CodeModeSessionResultFuture<'_, Vec<u8>> {
+        let current = self.inner.binding();
+        Box::pin(async move {
+            let binding = current.ok_or(SHUTDOWN_ERROR)?;
+            binding.session.export_store().await
+        })
+    }
+
+    fn import_store(&self, checkpoint: Vec<u8>) -> CodeModeSessionResultFuture<'_, ()> {
+        let current = self.inner.binding();
+        Box::pin(async move {
+            let binding = current.ok_or(SHUTDOWN_ERROR)?;
+            binding.session.import_store(checkpoint).await
+        })
+    }
+
     fn output_truncation(&self) -> CodeModeOutputTruncation {
         self.inner
             .output_truncation

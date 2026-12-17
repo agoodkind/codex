@@ -89,8 +89,27 @@ impl ThreadManagerState {
                 .tool_results
                 .subscribe()
                 .borrow();
+            // [ag] Only detach a completed child after the replacement has
+            // acknowledged the current store and its original root has unloaded.
+            let needs_store = session.services.code_mode_service.has_executed();
+            let staged = if for_update
+                && needs_store
+                && matches!(thread.agent_status().await, AgentStatus::Completed(_))
+                && !self.threads.read().await.values().any(|other| {
+                    other.agent_tree_id() == thread.agent_tree_id()
+                        && !other.session_source().is_non_root_agent()
+                }) {
+                match thread.code_mode_snapshot_for_update().await {
+                    Ok(Some(bytes)) => {
+                        self.update_stores.lock().await.get(&thread_id) == Some(&bytes)
+                    }
+                    _ => false,
+                }
+            } else {
+                false
+            };
             if paused
-                || session.services.code_mode_service.has_executed()
+                || (needs_store && !staged)
                 || !session
                     .services
                     .network_approval

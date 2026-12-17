@@ -31,7 +31,18 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::signal::unix::Signal;
+use tokio::time::Instant;
 use tokio::time::timeout;
+use tokio::time::timeout_at;
+
+const CUTOVER: Duration = Duration::from_secs(5);
+// Reserve time to close active terminals and verify that the old writer exited.
+const RETIRE: Duration = Duration::from_millis(900);
+const FORCE: Duration = Duration::from_millis(300);
+
+fn remaining(started: u64, now: u64) -> Duration {
+    CUTOVER.saturating_sub(Duration::from_millis(now.saturating_sub(started)))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -265,6 +276,7 @@ impl Handoff<'_> {
         let mut stopped = false;
         let mut operation = "start_successor";
         let mut attempts = 0;
+        let mut deadline = None;
         let (error, recovery) = loop {
             let update = async {
                 let starting = journal.phase == Phase::Starting;
@@ -309,48 +321,69 @@ impl Handoff<'_> {
                     self.check_policy().await?;
                     operation = "verify_successor";
                     self.check_worker(&worker, &journal, &expected).await?;
+                    let _operation_lock = self.daemon.acquire_operation_lock().await?;
+                    let _install_lock = crate::install_lock::acquire_install_lock(self.root).await?;
+                    self.check_policy().await?;
+                    previous.check_file(&previous_path).await?;
+                    self.check_worker(&worker, &journal, &expected).await?;
+                    let now = journal::timestamp();
+                    let started = *journal.cutover_started_ms.get_or_insert(now);
+                    let end = *deadline.get_or_insert_with(|| Instant::now() + remaining(started, now));
+                    journal.persist(self.daemon)?;
+                    journal.record("cutover_started");
                     operation = "transfer_chats";
                     let handoff = server.wait_for_handoff(&self.daemon.socket_path, version);
                     tokio::pin!(handoff);
-                    let permit = loop {
-                        tokio::select! {
-                            biased;
-                            _ = terminate.recv() => {
-                                stopped = true;
-                                operation = "updater_terminated";
-                                anyhow::bail!("The updater stopped during the handoff");
-                            }
-                            _ = tokio::signal::ctrl_c(), if matches!(self.source, Source::Cli { .. }) => {
-                                stopped = true;
-                                operation = "cli_interrupted";
-                                anyhow::bail!("The CLI canceled the handoff");
-                            }
-                            result = &mut handoff => break result?,
-                            _ = tokio::time::sleep(Duration::from_secs(5)) => {
-                                operation = "check_policy";
-                                self.check_policy().await?;
-                                operation = "verify_successor";
-                                self.check_worker(&worker, &journal, &expected).await?;
-                                operation = "transfer_chats";
-                            }
+                    // Keep the control socket open until exit. Dropping it tells the
+                    // original server to take back conversations during rollback.
+                    let permit = tokio::select! {
+                        biased;
+                        _ = terminate.recv() => {
+                            stopped = true;
+                            operation = "updater_terminated";
+                            anyhow::bail!("The updater stopped during the handoff");
                         }
+                        _ = tokio::signal::ctrl_c(), if matches!(self.source, Source::Cli { .. }) => {
+                            stopped = true;
+                            operation = "cli_interrupted";
+                            anyhow::bail!("The CLI canceled the handoff");
+                        }
+                        _ = tokio::time::sleep_until(end - RETIRE) => None,
+                        result = &mut handoff => Some(result?),
                     };
                     operation = "verify_before_promotion";
-                    let _locks = timeout(Duration::from_secs(8), async {
-                        let operation_lock = self.daemon.acquire_operation_lock().await?;
-                        let install_lock = crate::install_lock::acquire_install_lock(self.root).await?;
+                    timeout(Duration::from_millis(400), async {
                         self.check_policy().await?;
                         crate::client::probe(&successor.socket_path).await?;
                         ensure!(server.active_pid().await? == journal.source_pid
                             && server.running_executable_identity().await?.as_ref() == Some(&self.identity),
                             "The previous daemon changed before promotion");
                         previous.check_file(&previous_path).await?;
-                        self.check_worker(&worker, &journal, &expected).await?;
-                        anyhow::Ok((operation_lock, install_lock))
-                    }).await.context("The updater could not verify the handoff before the confirmation deadline")??;
+                        self.check_worker(&worker, &journal, &expected).await
+                    }).await.context("The updater could not verify both daemons before promotion")??;
+                    journal.forced = permit.is_none();
                     journal.advance(self.daemon, Phase::Restarting)?;
                     operation = "confirm_release";
-                    permit.confirm().await?;
+                    if let Some(permit) = permit {
+                        match timeout_at(end - FORCE, permit.confirm()).await {
+                            Ok(result) => result?,
+                            Err(_) => journal.forced = true,
+                        }
+                    }
+                    if journal.forced {
+                        operation = "retire_writer";
+                        journal.persist(self.daemon)?;
+                        journal.record("retiring");
+                        let retire = format!("retire:{}-{}", journal.source_pid, journal.successor_pid);
+                        if !matches!(timeout_at(end - FORCE, UpdateRequest::transfer_query(&self.daemon.socket_path, &retire)).await, Ok(Ok(reply)) if reply == "retired") {
+                            journal.record("retire_unacknowledged");
+                        }
+                        self.check_worker(&worker, &journal, &expected).await?;
+                        server.retire_writer(journal.source_pid).await?;
+                    }
+                    journal.source_exited_ms = Some(journal::timestamp());
+                    journal.persist(self.daemon)?;
+                    journal.record("source_exited");
                     operation = "promote_successor";
                     self.promote(&mut journal, &worker, &expected).await?;
                 } else {
@@ -433,6 +466,15 @@ impl Handoff<'_> {
                 .await
                 .is_err()
             {
+                if let Ok(reply) =
+                    UpdateRequest::transfer_query(&successor.socket_path, "counts").await
+                    && let Ok((transferred, interrupted)) =
+                        serde_json::from_str::<(usize, Option<usize>)>(&reply)
+                {
+                    journal.transferred = Some(transferred);
+                    journal.interrupted = interrupted;
+                    journal.persist(self.daemon)?;
+                }
                 UpdateRequest::promote(&successor.socket_path, journal.successor_pid).await?;
             }
             journal.advance(self.daemon, Phase::Promoted)?;
@@ -637,6 +679,15 @@ mod tests {
     use super::executable_identity;
     use pretty_assertions::assert_eq;
     use std::fs;
+
+    #[test]
+    fn ag_restarting_the_updater_never_renews_the_cutover_deadline() {
+        use std::time::Duration;
+        assert_eq!(super::remaining(100, 100), Duration::from_secs(5));
+        assert_eq!(super::remaining(100, 4100), Duration::from_secs(1));
+        assert_eq!(super::remaining(100, 5100), Duration::ZERO);
+        assert_eq!(super::remaining(100, 9100), Duration::ZERO);
+    }
 
     #[tokio::test]
     async fn ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest()

@@ -75,25 +75,30 @@ impl Transfer {
         std::iter::once(self).chain(self.children.iter())
     }
 
-    async fn capture(thread: &CodexThread) -> Option<Self> {
+    // [ag] A temporary chat can reopen its history even if its turn cannot resume.
+    pub(in crate::handoff) async fn capture(
+        thread: &CodexThread,
+        history_only: bool,
+    ) -> Option<Self> {
         let id = thread.startup_metadata().thread_id;
         let environment = member_environment(thread).await?;
-        let (turn_id, cache_ttl, program, snapshot) = if thread.has_active_turn().await {
-            let (turn_id, options, _) = thread.interrupted_turn().await?;
-            let snapshot = thread.active_turn_launch_environment(&turn_id).await?;
-            let ttl = options.prompt_cache_ttl.map(|ttl| match ttl {
-                PromptCacheTtl::ThirtyMinutes => CacheTtl::ThirtyMinutes,
-                PromptCacheTtl::TwelveHours => CacheTtl::TwelveHours,
-            });
-            (
-                Some(turn_id),
-                ttl,
-                options.cyber_access_program,
-                Some(snapshot),
-            )
-        } else {
-            (None, None, None, None)
-        };
+        let (turn_id, cache_ttl, program, snapshot) =
+            if !history_only && thread.has_active_turn().await {
+                let (turn_id, options, _) = thread.interrupted_turn().await?;
+                let snapshot = thread.active_turn_launch_environment(&turn_id).await?;
+                let ttl = options.prompt_cache_ttl.map(|ttl| match ttl {
+                    PromptCacheTtl::ThirtyMinutes => CacheTtl::ThirtyMinutes,
+                    PromptCacheTtl::TwelveHours => CacheTtl::TwelveHours,
+                });
+                (
+                    Some(turn_id),
+                    ttl,
+                    options.cyber_access_program,
+                    Some(snapshot),
+                )
+            } else {
+                (None, None, None, None)
+            };
         let temporary = if thread.config_snapshot().await.ephemeral {
             let history = thread.ephemeral_history_for_update().await?;
             if let Some(turn) = &turn_id
@@ -114,7 +119,27 @@ impl Transfer {
             let bytes = serde_json::to_vec(chat).ok()?;
             history_ids.extend(bytes.chunks(HISTORY_CHUNK).map(|_| uuid::Uuid::now_v7()));
         }
-        let commands = thread.completed_commands_for_update().await?;
+        let commands = if history_only {
+            Vec::new()
+        } else {
+            thread.completed_commands_for_update().await?
+        };
+        let code = if history_only {
+            None
+        } else {
+            match thread.code_mode_snapshot_for_update().await {
+                Ok(values) => values,
+                Err(_) => {
+                    tracing::warn!(%id, "Could not export committed Code Mode values");
+                    return None;
+                }
+            }
+        };
+        let code_ids = code
+            .iter()
+            .flat_map(|bytes| bytes.chunks(HISTORY_CHUNK))
+            .map(|_| uuid::Uuid::now_v7())
+            .collect();
         let snapshot_id = snapshot.as_ref().map(|_| uuid::Uuid::now_v7());
         let command_ids = commands.iter().map(|_| uuid::Uuid::now_v7()).collect();
         Some(Self {
@@ -125,6 +150,8 @@ impl Transfer {
             snapshot_id,
             command_ids,
             history_ids,
+            code_ids,
+            code,
             question_id: None,
             question: None,
             temporary,
@@ -147,6 +174,11 @@ impl Transfer {
     #[cfg(unix)]
     pub(in crate::handoff) async fn send_snapshots(&self, path: &std::path::Path) -> Result<()> {
         for member in self.members() {
+            if let Some(bytes) = &member.code {
+                for (&id, chunk) in member.code_ids.iter().zip(bytes.chunks(HISTORY_CHUNK)) {
+                    codex_app_server_transport::send_turn_snapshot(path, id, chunk).await?;
+                }
+            }
             if let Some(chat) = &member.temporary {
                 let payload = serde_json::to_vec(chat)?;
                 ensure!(
@@ -175,6 +207,13 @@ impl Transfer {
 
     #[cfg(unix)]
     pub(in crate::handoff) fn receive_snapshots(&mut self) -> Result<()> {
+        if !self.code_ids.is_empty() {
+            let mut bytes = Vec::new();
+            for &id in &self.code_ids {
+                bytes.extend(codex_app_server_transport::take_turn_snapshot(id)?);
+            }
+            self.code = Some(bytes);
+        }
         if !self.history_ids.is_empty() {
             let mut payload = Vec::new();
             for &id in &self.history_ids {
@@ -307,7 +346,7 @@ pub(super) async fn release(
                 {
                     return false;
                 }
-                let Some(mut info) = Transfer::capture(thread).await else {
+                let Some(mut info) = Transfer::capture(thread, false).await else {
                     return false;
                 };
                 if let Some(question) = question {
@@ -438,6 +477,12 @@ pub(in crate::handoff) async fn load(
         // Confirm every saved turn before starting the first one.
         for member in transfer.members() {
             let thread = manager.get_thread(member.id).await?;
+            if let Some(bytes) = &member.code {
+                thread
+                    .restore_code_mode_for_update(bytes.clone())
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+            }
             if !member.commands.is_empty() {
                 thread
                     .restore_completed_commands(member.commands.clone())

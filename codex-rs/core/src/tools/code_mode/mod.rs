@@ -117,6 +117,13 @@ impl CodeModeService {
         self.executed.load(Ordering::Relaxed)
     }
 
+    pub(crate) async fn restore_store(&self, checkpoint: Vec<u8>) -> Result<(), String> {
+        self.session().await?.import_store(checkpoint).await?;
+        // [ag] Preserve the restored store on eviction and subsequent updates.
+        self.executed.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
     pub(crate) fn is_available(&self) -> bool {
         self.availability.is_ok()
     }

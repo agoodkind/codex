@@ -590,7 +590,10 @@ pub(crate) struct ThreadRequestProcessor {
 /// Whether resume attaches a client or restores a cold runtime during daemon startup.
 pub(crate) enum ThreadResumeTarget {
     Client(ConnectionRequestId),
-    DaemonRecovery(Option<codex_app_server_transport::daemon_recovery::InterruptedTurn>),
+    DaemonRecovery(
+        Option<codex_app_server_transport::daemon_recovery::InterruptedTurn>,
+        Option<Vec<u8>>,
+    ),
     // [ag] Continue a released turn before starting queued prompts.
     Update(Option<Arc<Vec<RolloutItem>>>, Option<ReasoningEffort>),
 }
@@ -4270,12 +4273,13 @@ impl ThreadRequestProcessor {
                     return Ok(ControlFlow::Continue(()));
                 }
             },
-            ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update(..) => {
+            ThreadResumeTarget::DaemonRecovery(..) | ThreadResumeTarget::Update(..) => {
                 let thread_id = ThreadId::from_string(&params.thread_id)
                     .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
                 // Recheck under the same permit as client resume, including after config loading.
-                if self.thread_manager.get_thread(thread_id).await.is_ok() {
-                    if let ThreadResumeTarget::DaemonRecovery(Some(saved)) = target {
+                if let Ok(thread) = self.thread_manager.get_thread(thread_id).await {
+                    Self::restore_cutover_store(target, &thread).await?;
+                    if let ThreadResumeTarget::DaemonRecovery(Some(saved), _) = target {
                         self.continue_daemon_turn(&params.thread_id, saved.clone())
                             .await;
                     }
@@ -4702,7 +4706,7 @@ impl ThreadRequestProcessor {
                     ThreadResumeTarget::Client(request_id) => {
                         self.request_trace_context(request_id).await
                     }
-                    ThreadResumeTarget::DaemonRecovery(_) | ThreadResumeTarget::Update(..) => None,
+                    ThreadResumeTarget::DaemonRecovery(..) | ThreadResumeTarget::Update(..) => None,
                 },
                 client_mcp_extensions,
                 ..StartThreadOptions::new(config)
@@ -4725,13 +4729,14 @@ impl ThreadRequestProcessor {
                     self.thread_watch_manager
                         .upsert_thread(&thread_id.to_string())
                         .await;
+                    Self::restore_cutover_store(target, &codex_thread).await?;
                     // [ag] A successor must attach clients before starting work.
                     if !matches!(target, ThreadResumeTarget::Update(..)) {
                         codex_thread
                             .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
                             .await;
                     }
-                    if let ThreadResumeTarget::DaemonRecovery(Some(saved)) = target {
+                    if let ThreadResumeTarget::DaemonRecovery(Some(saved), _) = target {
                         self.continue_daemon_turn(&thread_id.to_string(), saved.clone())
                             .await;
                     }

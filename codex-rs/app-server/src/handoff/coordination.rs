@@ -182,6 +182,11 @@ impl Router {
             return Ok(());
         }
         let target = reply.parse::<u32>()?;
+        #[cfg(unix)]
+        {
+            self.cutover = !self.reverse
+                && bridge::command(&self.path, "transfer:cutover".into()).await? == "cutover/v1";
+        }
         self.live_command_reviews = bridge::command(&self.path, "transfer:commandReviews".into())
             .await?
             == "commandReviews/v1";
@@ -557,7 +562,34 @@ impl Router {
                 "failed".into()
             };
         }
+        #[cfg(unix)]
+        if let Some(ticket) = command.strip_prefix("transfer:checkpoint:")
+            && standby
+        {
+            return self.receive_checkpoint(ticket).await;
+        }
+        #[cfg(unix)]
+        if let Some(update) = command.strip_prefix("transfer:retire:")
+            && !standby
+            && self.routes.lock().await.recovery.update_id().as_deref() == Some(update)
+        {
+            processor.turn_admission.begin_drain();
+            let manager = &processor.thread_processor.thread_manager;
+            futures::future::join_all(manager.list_thread_ids().await.into_iter().map(
+                |id| async move {
+                    if let Ok(thread) = manager.get_thread(id).await {
+                        thread.retire_terminals_for_update().await;
+                    }
+                },
+            ))
+            .await;
+            return "retired".into();
+        }
         match command {
+            #[cfg(unix)]
+            "transfer:cutover" if standby => "cutover/v1".into(),
+            #[cfg(unix)]
+            "transfer:counts" if standby => self.cutover_counts(processor).await,
             "transfer:version" => super::version(),
             "transfer:identity" => std::process::id().to_string(),
             "transfer:questions" => "question/v1".into(),

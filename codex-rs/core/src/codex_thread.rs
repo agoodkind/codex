@@ -1303,6 +1303,31 @@ impl CodexThread {
         matches!(*self.io.agent_status.borrow(), AgentStatus::Shutdown)
     }
 
+    // [ag] Stop new launches before closing terminals during a bounded update.
+    pub async fn retire_terminals_for_update(&self) {
+        let manager = &self.session.services.unified_exec_manager;
+        manager.startup_publications.close();
+        manager.terminate_all_processes(false).await;
+    }
+
+    /// [ag] Export committed Code Mode values without starting an unused host.
+    pub async fn code_mode_snapshot_for_update(&self) -> Result<Option<Vec<u8>>, String> {
+        let service = &self.session.services.code_mode_service;
+        if !service.has_executed() {
+            return Ok(None);
+        }
+        service.session().await?.export_store().await.map(Some)
+    }
+
+    /// [ag] Restore committed values before the replacement starts a continuation.
+    pub async fn restore_code_mode_for_update(&self, bytes: Vec<u8>) -> Result<(), String> {
+        self.session
+            .services
+            .code_mode_service
+            .restore_store(bytes)
+            .await
+    }
+
     pub async fn list_background_terminals(&self) -> Vec<BackgroundTerminalInfo> {
         self.session.list_background_terminals().await
     }
