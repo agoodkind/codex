@@ -267,21 +267,6 @@ impl ChatWidget {
             || self.realtime_conversation.recover_late_transcripts
     }
 
-    // [ag] A completed transcript can transfer. Local media and speech still need their owner.
-    pub(crate) fn can_restart_after_voice(&self) -> bool {
-        let voice = &self.realtime_conversation;
-        !self.realtime_conversation_is_running()
-            && voice.handle.is_none()
-            && voice.startup_abort.is_none()
-            && voice.pending_speech.is_empty()
-            && voice.interleaved_transcript.is_none()
-            && voice.transcript.is_empty()
-            && voice
-                .accepted_transcripts
-                .iter()
-                .all(|record| record.complete)
-    }
-
     pub(crate) fn has_realtime_handoff(&self) -> bool {
         let voice = &self.realtime_conversation;
         self.may_receive_realtime_transcripts()
@@ -1171,16 +1156,31 @@ impl ChatWidget {
     pub(crate) fn take_undelivered_realtime_speech_for_replay(
         &mut self,
     ) -> Vec<(ThreadId, String, ThreadItemPayload)> {
+        let speech = self.undelivered_realtime_speech_for_replay();
+        self.realtime_conversation.pending_speech.clear();
+        speech
+    }
+
+    // [ag] Taking a restart snapshot must leave the original call intact until cutover.
+    pub(crate) fn undelivered_realtime_speech_for_replay(
+        &self,
+    ) -> Vec<(ThreadId, String, ThreadItemPayload)> {
         let input_generation = self.realtime_conversation.input_generation;
         self.realtime_conversation
             .pending_speech
-            .drain(..)
+            .iter()
             .filter(|delivery| {
                 !delivery.captioned
                     && (delivery.state == PendingSpeechState::AwaitingTurn
                         || delivery.input_generation == input_generation)
             })
-            .map(|delivery| (delivery.thread_id, delivery.turn_id, delivery.item))
+            .map(|delivery| {
+                (
+                    delivery.thread_id,
+                    delivery.turn_id.clone(),
+                    delivery.item.clone(),
+                )
+            })
             .collect()
     }
 

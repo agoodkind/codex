@@ -125,7 +125,7 @@ impl ComposerDraft {
 }
 
 // [ag] Save the unfinished answer independently of the daemon's request.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SavedForm {
     thread: ThreadId,
     request: RequestId,
@@ -139,7 +139,7 @@ pub(crate) struct SavedForm {
     elapsed: Duration,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct AnswerState {
     // Scrollable cursor state for option navigation/highlight.
     options_state: ScrollState,

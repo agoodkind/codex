@@ -191,7 +191,7 @@ pub(crate) struct McpServerElicitationFormRequest {
 }
 
 // [ag] Only a matching tool, conversation and request may receive these answers.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SavedForm {
     thread: ThreadId,
     request: AppServerRequestId,
@@ -203,7 +203,7 @@ pub(crate) struct SavedForm {
     error: Option<String>,
 }
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct McpServerElicitationAnswerState {
     selection: ScrollState,
     draft: ComposerDraft,

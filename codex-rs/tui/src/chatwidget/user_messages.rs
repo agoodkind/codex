@@ -88,7 +88,7 @@ pub(super) enum MessageDelivery {
         turn_id: String,
         ready: bool,
     },
-    // [ag] The current process must finish dispatch before a restart.
+    // [ag] A restart retains the client message ID until history confirms delivery.
     #[serde(skip)]
     AwaitingAttachment(Box<crate::app_command::AppCommand>),
     Unsent,
@@ -204,9 +204,11 @@ impl ThreadComposerState {
     }
 }
 
-// [ag] The CLI defers restart while a form, offline command or steer needs the old process.
+// [ag] The private restart payload stores local form edits separately from the input queue.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ThreadInputState {
+    #[serde(skip)]
+    pub(super) restart_forms: Vec<crate::bottom_pane::RestartForm>,
     pub(crate) provider_error: Option<codex_app_server_protocol::ModelProviderError>,
     #[serde(default)]
     pub(crate) questions: Option<crate::bottom_pane::QuestionState>,
@@ -1111,6 +1113,14 @@ impl ThreadInputState {
             &mut self.queued_user_message_history_records,
             confirmed_ids,
         );
+    }
+
+    pub(crate) fn has_restart_input(&self) -> bool {
+        !self.restart_forms.is_empty()
+            || self.questions.is_some()
+            || self.user_turn_pending_start
+            || !self.pending_steers.is_empty()
+            || self.has_unsent_input()
     }
 
     pub(crate) fn has_unsent_input(&self) -> bool {

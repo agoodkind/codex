@@ -3,10 +3,13 @@
 
 use super::ChatWidget;
 use super::user_messages::MessageDelivery;
+use super::user_messages::QueuedUserMessage;
 use super::user_messages::ThreadInputState;
 use super::user_messages::UserMessageHistoryRecord;
 use super::user_messages::UserMessageSource;
 use crate::bottom_pane::ComposerDraftSnapshot;
+use crate::bottom_pane::QueuedInputAction;
+use crate::cli_restart::SideDraft;
 use crate::clipboard_paste::PastedImages;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -73,6 +76,8 @@ struct RestartImage {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct RestartInput {
+    #[serde(default)]
+    sides: Vec<SideDraft>,
     draft: Option<ComposerDraftSnapshot>,
     pub(crate) state: ThreadInputState,
     images: HashMap<PathBuf, RestartImage>,
@@ -83,6 +88,19 @@ pub(crate) struct RestartInput {
 impl RestartInput {
     // One clipboard image may occur in both the draft and a recall entry.
     fn visit_paths(&mut self, mut visit: impl FnMut(&mut PathBuf)) {
+        for side in &mut self.sides {
+            let message = match side {
+                SideDraft::Opening { message, .. }
+                | SideDraft::Creating {
+                    message: Some(message),
+                    ..
+                } => message,
+                SideDraft::Creating { message: None, .. } => continue,
+            };
+            for image in &mut message.local_images {
+                visit(&mut image.path);
+            }
+        }
         if let Some(draft) = &mut self.draft {
             for image in &mut draft.local_images {
                 visit(&mut image.path);
@@ -174,32 +192,22 @@ impl RestartInput {
 }
 
 impl ChatWidget {
-    // Check before taking a thread snapshot, which cancels image preparation.
-    pub(crate) fn can_capture_parked_input(&self) -> bool {
-        self.can_capture_restart_input() && self.bottom_pane.restart_forms().is_empty()
-    }
-
+    // [ag] Keep local edits in place until the terminal finishes processing them.
     pub(crate) fn can_capture_restart_input(&self) -> bool {
-        let queue = &self.input_queue;
         self.bottom_pane.can_restart_with_draft()
-            && !self.interrupts.has_pending_form()
-            && self.can_restart_after_voice()
             && !self.permission_popup_pending
             && self.initial_user_message.is_none()
             && self.pending_image_submission.is_none()
             && self.pending_image_paste.is_none()
             && self.pending_clipboard.is_none()
-            && !self.fork_in_progress
             && !self.thread_stream_disconnected
             && self.dot_retry_draft.is_none()
-            && !self.has_pending_submission()
-            && queue.pending_steers.is_empty()
-            && queue.startup_submission.is_none()
-            && !queue.submissions_paused()
-            && !queue.rate_limit_recovery_pending
     }
 
-    pub(crate) fn capture_restart_input(&mut self) -> io::Result<Option<RestartInput>> {
+    pub(crate) fn capture_restart_input(
+        &mut self,
+        sides: Vec<SideDraft>,
+    ) -> io::Result<Option<RestartInput>> {
         if !self.can_capture_restart_input() {
             return Ok(None);
         }
@@ -210,41 +218,82 @@ impl ChatWidget {
             return Ok(None);
         };
         state.composer = None;
-        state.safety_buffering_prompt = None;
-        self.snapshot_for_restart(state, Some(draft))
+        if !state.user_turn_pending_start {
+            state.safety_buffering_prompt = None;
+        }
+        self.snapshot_for_restart(state, Some(draft), sides)
     }
 
     pub(crate) fn snapshot_parked(
         &self,
         input: &ThreadInputState,
     ) -> io::Result<Option<RestartInput>> {
-        self.snapshot_for_restart(input.clone(), None)
+        self.snapshot_for_restart(input.clone(), None, Vec::new())
     }
 
     fn snapshot_for_restart(
         &self,
         mut state: ThreadInputState,
         draft: Option<ComposerDraftSnapshot>,
+        sides: Vec<SideDraft>,
     ) -> io::Result<Option<RestartInput>> {
-        if !state.pending_steers.is_empty()
-            || state.user_turn_pending_start
-            || state.submit_pending_steers_after_interrupt
-            || state.startup_submission.is_some()
-            || state
-                .composer
-                .as_ref()
-                .is_some_and(|draft| draft.disconnected_command.is_some())
+        if state
+            .composer
+            .as_ref()
+            .is_some_and(|draft| draft.disconnected_command.is_some())
         {
             return Ok(None);
         }
+        // A startup confirmation still owns the visible draft. Leave it editable on restart.
+        state.startup_submission = None;
+        // [ag] Reconcile uncertain sends by ID against the resumed history. Never send
+        // an interrupted steer or a slash-prefixed prompt as a new command.
+        for steer in state.pending_steers.drain(..).rev() {
+            state.queued_user_messages.push_front(QueuedUserMessage {
+                source: steer.source,
+                delivery: MessageDelivery::Unconfirmed(Some(steer.client_id)),
+                ..QueuedUserMessage::new(steer.user_message, QueuedInputAction::Literal)
+            });
+            state
+                .queued_user_message_history_records
+                .push_front(steer.history_record);
+        }
+        state.submit_pending_steers_after_interrupt = false;
+        if state.user_turn_pending_start {
+            if let Some(prompt) = state.safety_buffering_prompt.take() {
+                state.queued_user_messages.push_front(QueuedUserMessage {
+                    source: state.safety_buffering_source,
+                    delivery: MessageDelivery::Unconfirmed(
+                        state.pending_user_message_client_id.take(),
+                    ),
+                    ..QueuedUserMessage::new(prompt, QueuedInputAction::Literal)
+                });
+                state
+                    .queued_user_message_history_records
+                    .push_front(UserMessageHistoryRecord::UserMessageText);
+            }
+            state.user_turn_pending_start = false;
+            state.pending_user_message_client_id = None;
+        }
+        if self.input_queue.rate_limit_recovery_pending || self.input_queue.suppress_queue_autosend
+        {
+            state.recovered_queue |= !state.queued_user_messages.is_empty();
+        }
         for message in &mut state.queued_user_messages {
             match &message.delivery {
-                MessageDelivery::AwaitingAttachment(_) => return Ok(None),
-                MessageDelivery::AwaitingDispatch(receipt) => {
-                    let Some(decision) = receipt.get() else {
+                MessageDelivery::AwaitingAttachment(op) => {
+                    let crate::app_command::AppCommand::UserTurn {
+                        client_user_message_id,
+                        ..
+                    } = op.as_ref()
+                    else {
                         return Ok(None);
                     };
-                    message.delivery = match decision {
+                    message.delivery =
+                        MessageDelivery::Unconfirmed(Some(client_user_message_id.clone()));
+                }
+                MessageDelivery::AwaitingDispatch(receipt) => {
+                    message.delivery = match receipt.get().and_then(Option::as_ref) {
                         Some(id) => MessageDelivery::Unconfirmed(Some(id.clone())),
                         None => {
                             state.recovered_queue = true;
@@ -255,12 +304,9 @@ impl ChatWidget {
                 _ => {}
             }
         }
-        let forms = if draft.is_some() {
-            self.bottom_pane.restart_forms()
-        } else {
-            Vec::new()
-        };
+        let forms = std::mem::take(&mut state.restart_forms);
         let mut input = RestartInput {
+            sides,
             forms,
             draft,
             state,
@@ -279,10 +325,14 @@ impl ChatWidget {
             ));
         }
         input.restore_images(&self.app_event_tx.pasted_images)?;
+        input.state.restart_forms = input.forms;
         Ok(input.state)
     }
 
-    pub(crate) fn restore_restart_input(&mut self, mut input: RestartInput) -> io::Result<()> {
+    pub(crate) fn restore_restart_input(
+        &mut self,
+        mut input: RestartInput,
+    ) -> io::Result<Vec<SideDraft>> {
         input.restore_images(&self.app_event_tx.pasted_images)?;
         self.restore_cloud_switch_draft(
             input
@@ -330,9 +380,10 @@ impl ChatWidget {
         queue.rejected_steer_history_records = saved.rejected_steer_history_records;
         queue.recovered_queue |= saved.recovered_queue;
         queue.recovered_answers |= saved.recovered_answers;
+        self.warn_unconfirmed_input(true);
         self.refresh_pending_input_preview();
         self.request_redraw();
-        Ok(())
+        Ok(input.sides)
     }
 }
 
@@ -363,7 +414,7 @@ mod tests {
         chat.bottom_pane.set_composer_cursor(cursor);
         chat.turn_lifecycle.agent_turn_running = true;
         let input = chat
-            .capture_restart_input()?
+            .capture_restart_input(Vec::new())?
             .expect("an active turn permits restart");
         let encoded = serde_json::to_vec(&input)?;
         registry.clear();
@@ -401,7 +452,9 @@ mod tests {
             QueuedUserMessage::new(UserMessage::from("/status"), QueuedInputAction::ParseSlash),
             QueuedUserMessage::new(UserMessage::from("/status"), QueuedInputAction::Literal),
         ]);
-        let input = chat.capture_restart_input()?.expect("capture the queue");
+        let input = chat
+            .capture_restart_input(Vec::new())?
+            .expect("capture the queue");
         let encoded = serde_json::to_vec(&input)?;
         let (mut resumed, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
         resumed.restore_restart_input(serde_json::from_slice(&encoded)?)?;
@@ -419,6 +472,45 @@ mod tests {
         assert_eq!(queue.len(), 2);
         assert_eq!(queue[0].action, QueuedInputAction::ParseSlash);
         assert_eq!(queue[1].action, QueuedInputAction::Literal);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ag_cli_restart_preserves_a_parked_answer_without_submitting_it() -> io::Result<()> {
+        use crate::bottom_pane::UserInputRequest;
+        let (mut chat, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+        let request = UserInputRequest {
+            request_id: codex_app_server_protocol::RequestId::Integer(32),
+            thread_id: codex_protocol::ThreadId::new(),
+            is_blocking: true,
+            questions: vec![codex_app_server_protocol::ToolRequestUserInputQuestion {
+                id: "answer".into(),
+                header: "Destination".into(),
+                question: "Where should I save the report?".into(),
+                is_other: false,
+                is_secret: false,
+                options: None,
+            }],
+        };
+        chat.bottom_pane.push_user_input_request(request.clone());
+        chat.bottom_pane.handle_paste("partial answer".into());
+        let state = chat.capture_thread_input_state().unwrap();
+        assert!(state.has_restart_input());
+        let saved = chat.snapshot_parked(&state)?.expect("parked answer");
+        let (mut resumed, _tx, _events, mut ops) = make_chatwidget_manual_with_sender().await;
+        let restored =
+            resumed.restore_parked(serde_json::from_slice(&serde_json::to_vec(&saved)?)?)?;
+        resumed.restore_thread_input_state(
+            Some(restored),
+            crate::chatwidget::ThreadInputStateRestoreMode {
+                preserve_in_flight_turn: true,
+            },
+        );
+        resumed.bottom_pane.push_user_input_request(request);
+        let forms = resumed.bottom_pane.restart_forms();
+        assert_eq!(forms.len(), 1);
+        assert!(serde_json::to_string(&forms)?.contains("partial answer"));
+        assert!(ops.try_recv().is_err());
         Ok(())
     }
 
@@ -442,15 +534,37 @@ mod tests {
         );
         assert_eq!(restored.queued_user_messages, parked.queued_user_messages);
         parked.user_turn_pending_start = true;
-        assert!(chat.snapshot_parked(&parked)?.is_none());
+        parked.pending_user_message_client_id = Some("receipt".into());
+        parked.safety_buffering_prompt = Some(UserMessage::from("in flight"));
+        let input = chat.snapshot_parked(&parked)?.expect("pending request");
+        let mut restored = resumed.restore_parked(input)?;
+        assert_eq!(
+            restored.queued_user_messages[0].unconfirmed_user_message_id(),
+            Some("receipt")
+        );
+        restored.reconcile_confirmed_messages(&["receipt".into()]);
+        assert_eq!(restored.queued_user_messages, parked.queued_user_messages);
         Ok(())
     }
 
     #[tokio::test]
-    async fn ag_cli_restart_defers_in_flight_work_and_oversized_pastes() -> io::Result<()> {
+    async fn ag_cli_restart_keeps_in_flight_input_and_defers_oversized_pastes() -> io::Result<()> {
         let (mut chat, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
         chat.input_queue.user_turn_pending_start = true;
-        assert!(chat.capture_restart_input()?.is_none());
+        chat.safety_buffering_prompt = Some(UserMessage::from("/already submitted"));
+        chat.input_queue.pending_user_message_client_id = Some("submitted".into());
+        let input = chat
+            .capture_restart_input(Vec::new())?
+            .expect("capture pending first turn");
+        let (mut resumed, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+        resumed.restore_restart_input(serde_json::from_slice(&serde_json::to_vec(&input)?)?)?;
+        assert!(!resumed.maybe_send_next_queued_input());
+        assert_eq!(
+            resumed.input_queue.queued_user_messages[0].action,
+            QueuedInputAction::Literal
+        );
+        resumed.reconcile_recovered_messages(&["submitted".into()]);
+        assert!(resumed.input_queue.queued_user_messages.is_empty());
         chat.input_queue.user_turn_pending_start = false;
         let path = chat
             .app_event_tx
@@ -461,7 +575,7 @@ mod tests {
             .open(&path)?
             .set_len(MAX_IMAGE_BYTES + 1)?;
         chat.bottom_pane.attach_images([path.clone()]);
-        assert!(chat.capture_restart_input()?.is_none());
+        assert!(chat.capture_restart_input(Vec::new())?.is_none());
         assert_eq!(chat.bottom_pane.composer_local_image_paths(), vec![path]);
         Ok(())
     }

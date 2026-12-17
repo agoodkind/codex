@@ -131,10 +131,16 @@ pub(crate) use request_user_input::RequestUserInputOverlay;
 pub(crate) use request_user_input::UserInputRequest;
 
 // [ag] Only the local terminal knows what the user has typed into an open form.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RestartForm {
     Questions(request_user_input::SavedForm),
     Mcp(mcp_server_elicitation::SavedForm),
+}
+
+impl std::fmt::Debug for RestartForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RestartForm").finish_non_exhaustive()
+    }
 }
 pub(crate) use status_line_style::StatusLineAccent;
 pub(crate) use status_line_style::status_line_from_segments;
@@ -2120,6 +2126,11 @@ impl BottomPane {
             .iter()
             .cloned()
             .chain(
+                self.delayed_user_input
+                    .as_ref()
+                    .and_then(|view| view.restart_form()),
+            )
+            .chain(
                 self.view_stack
                     .iter()
                     .filter_map(|view| view.restart_form()),
@@ -2137,7 +2148,10 @@ impl BottomPane {
     // [ag] Local edits stay in memory until a matching request reopens.
     pub(crate) fn can_restart_with_draft(&self) -> bool {
         self.warnings_view.is_none()
-            && self.delayed_user_input.is_none()
+            && self
+                .delayed_user_input
+                .as_ref()
+                .is_none_or(|view| view.can_replay_after_restart())
             && self.questions.as_ref().is_none_or(|questions| {
                 questions.submission.is_none() && !questions.composer.is_in_paste_burst()
             })
