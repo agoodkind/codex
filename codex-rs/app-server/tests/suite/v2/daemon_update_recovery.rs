@@ -757,6 +757,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
                 service_tier: Some("default".into()),
                 cyber_access_program: None,
                 local_environment,
+                upgrade: None,
             },
         )]
         .into()
@@ -768,6 +769,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
         daemon_recovery::RecoverySnapshot {
             loaded: [id.clone()].into(),
             interrupted: expected,
+            reviews: Default::default(),
         }
     );
     // Existing binaries can still read the candidate array and ignore the metadata entry.
