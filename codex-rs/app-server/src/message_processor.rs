@@ -912,6 +912,10 @@ impl MessageProcessor {
                 .await
             {
                 tracing::warn!(code = err.code, "failed to restore saved daemon thread");
+            } else if let Some(review) = snapshot.reviews.remove(&thread_id) {
+                self.thread_processor
+                    .review_daemon_interruption(&thread_id, review)
+                    .await;
             }
         }
     }

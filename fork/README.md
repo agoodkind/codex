@@ -122,6 +122,8 @@ The updater checks the contents of both executables before requesting a handoff.
 
 Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
 
+When Codex recovers a saved turn after an interruption, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
+
 When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. Each chat can transfer independently. The current server still accepts answers, approvals and steering messages.
 
 When both servers support `responses/v2`, a private worker can keep an HTTP stream or the first response on a new model WebSocket open during an update. The new server replays the response prefix to rebuild the parser and skips text the terminal already displayed. A WebSocket transfer keeps the same connection and sends the original model request once.
@@ -270,6 +272,9 @@ Fork Rust tests:
 | [Conversation routing](../codex-rs/app-server/src/handoff/tests.rs) | `ag_handoff_buffers_only_the_chat_changing_servers`, `ag_handoff_accepts_idle_input_before_release`, `ag_rollback_keeps_the_private_writer_until_exit`, `ag_rollback_checks_ownership_after_losing_a_receipt`, `ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request`, `ag_reverse_handoff_commits_only_the_acknowledged_tree`, `ag_pending_requests_share_capacity_and_release_it_on_disconnect`, `ag_unconfirmed_ownership_stops_without_replaying_the_turn`, `ag_handoff_keeps_fork_and_side_context_on_one_writer`, `ag_handoff_keeps_one_question_answer_after_disconnect` |
 | [Independent chat transfers](../codex-rs/app-server/src/handoff/successor.rs) | `ag_live_transfer_reconciles_slow_writers_independently`, `ag_delayed_transfer_cannot_reclaim_a_released_writer` |
 | [Forwarded approvals and writer conflicts](../codex-rs/app-server/src/handoff/bridge.rs) | `ag_successor_hides_resume_and_routes_approval_replies_to_the_correct_server`, `ag_writer_conflicts_require_evidence_for_the_specific_chat`, `ag_handoff_limits_outstanding_receipts_and_reuses_capacity`, `ag_bridge_expires_receipts_without_replaying_or_forwarding_late_results` |
+| [Interrupted operations](../codex-rs/app-server/src/request_processors/daemon_continuation.rs) | `ag_recovery_distinguishes_pending_and_recorded_operations` |
+| [Recovery evidence](../codex-rs/app-server/src/request_processors/daemon_evidence.rs) | `ag_command_evidence_limits_output_and_excludes_credentials` |
+| [Recovery candidates](../codex-rs/app-server-transport/src/daemon_recovery.rs) | `ag_cutover_keeps_only_untransferred_threads` |
 | [Turn recovery](../codex-rs/app-server/src/handoff/transfer.rs) | `ag_update_recovers_only_the_latest_unfinished_turn`, `ag_handoff_restores_workspace_write_and_named_permissions` |
 | [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts`, `ag_idle_update_waits_for_the_result_receipt` |
 | [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
