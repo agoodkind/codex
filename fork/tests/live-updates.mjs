@@ -239,7 +239,13 @@ const fixture = createModel({
   smoke,
 });
 const { model, counts, sessions } = fixture;
-let foreground, background, inFlight;
+let foreground, background, inFlight, codeThread;
+
+async function codeMode(prompt) {
+  const turn = await observer.start(codeThread, prompt);
+  await observer.finish(turn);
+  assert.equal(counts.get(prompt), 2);
+}
 async function ptySide(phase) {
   if (!foreground) return;
   const { client, panel } = foreground;
@@ -509,6 +515,13 @@ async function upgrade(index, exits) {
   await Promise.all(workerExits.map((wait) => wait()));
   observer = await connect();
   await checkRecovery(index, exits);
+  if (!legacy) {
+    await observer.rpc("thread/resume", {
+      threadId: codeThread,
+      config: { "features.code_mode": true },
+    });
+    await codeMode("probe-read-" + index);
+  }
   if (approvals) {
     await approvals.resume(observer);
     await approvals.check(observer, counts, "daemon" + index);
@@ -576,6 +589,16 @@ async function main() {
     thread = foreground.thread;
     await observer.rpc("thread/resume", { threadId: thread });
   } else thread = (await observer.rpc("thread/start", { cwd })).thread.id;
+  if (!legacy) {
+    codeThread = (
+      await observer.rpc("thread/start", {
+        cwd,
+        config: { "features.code_mode": true },
+      })
+    ).thread.id;
+    await codeMode("probe-store");
+    await codeMode("probe-read-0");
+  }
   if (approvals) await approvals.start(observer);
   for (let index = 1; index <= (smoke ? 1 : builds.length - 1); index++) {
     const exits = await startWork(index);

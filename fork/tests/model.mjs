@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import { zstdDecompressSync } from "node:zlib";
 
@@ -125,7 +126,7 @@ export function createModel({
       const prompt = title
         ? "title"
         : (latest?.match(
-            /probe-(?:cut-[12]|side-[a-z0-9]+|question|command|permission)/i,
+            /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission)/i,
           )?.[0] ??
           (latest?.includes("Continue the unfinished work")
             ? "probe-cut-" + generation
@@ -168,6 +169,43 @@ export function createModel({
       else if (prompt === "probe-command" || prompt === "probe-permission") {
         assert(approvals, "Unexpected approval request outside --decisions");
         approvals.model(prompt, index, payload.input, call, reply);
+      } else if (prompt === "probe-store" || prompt.startsWith("probe-read-")) {
+        const writing = prompt === "probe-store";
+        if (!index) {
+          const script = new URL(
+            writing ? "store.js" : "read.js",
+            import.meta.url,
+          );
+          send({
+            type: "response.output_item.done",
+            item: {
+              type: "custom_tool_call",
+              name: "exec",
+              input: fs.readFileSync(script, "utf8"),
+              id: "ctc-" + id,
+              call_id: id,
+            },
+          });
+        } else {
+          assert.equal(index, 1, "Repeated Code Mode operation");
+          const output = payload.input.find(
+            (item) =>
+              item.type === "custom_tool_call_output" &&
+              item.call_id === "resp-" + prompt + "-0",
+          );
+          const expected = writing
+            ? "stored destination"
+            : JSON.stringify({ city: "Montréal", options: [true, 17, null] });
+          assert(
+            output?.output.some((part) => part.text === expected),
+            "Missing committed Code Mode value for " +
+              prompt +
+              ": " +
+              JSON.stringify(output?.output),
+          );
+          trace("Code Mode", { prompt, expected });
+          reply();
+        }
       } else if (prompt.startsWith("probe-cut-")) {
         assert.equal(prompt, "probe-cut-" + generation);
         if (index < 5) {

@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- The macOS upgrade tests measure the time until the original daemon exits. They check two replacements and a separate upgrade from a release that cannot supply recovery context.
+
 - Codex checks saved tool results when it resumes interrupted work. Tests check which chats qualify for recovery and exclude credentials from command details.
 - Codex preserves committed Code Mode values in memory across upgrades and client configuration changes on reconnect. Tests check the next cell ID and the release of an observed child after its parent unloads.
 - Managed updates limit the original daemon to five seconds after verification. Tests cover the deadline across updater restarts and exclude chats that already transferred from recovery.

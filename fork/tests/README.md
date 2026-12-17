@@ -16,6 +16,8 @@ Each test runs a local model fixture. It starts the managed daemon from package 
 
 Before each update, the model writes a unique value to a shell and a Docker container. The test leaves the response open until the original server exits. It checks that the replacement starts a new turn in the original chat, reads the shell output, and finishes without repeating either command or input.
 
+A separate chat saves a structured Code Mode value on package A. The test reads that value from the same chat before the first update and after each replacement.
+
 The focused terminal opens side chats and restores its draft after each restart. The unfocused terminal keeps an unfinished answer across both updates. The `--decisions` option also keeps a command approval and a permission request open. The test approves the command once and checks that the permission grant excludes an extra write path.
 
 - Use `--foreground` or `--background` to run one terminal.
