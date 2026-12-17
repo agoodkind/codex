@@ -28,6 +28,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 - Open terminals check GitHub every minute and share manifest requests with the daemon. The CLI prioritizes published releases over outdated build notices and reports failed refreshes. Tests cover concurrent checks, interrupted requests, conditional responses, retry delays, and version ordering.
 
+- The Updates tab reports the last daemon update, including forced stops. Tests cover older records that omit conversation counts.
 - The Updates tab separates session and installed versions and shows both servers during a handoff. Tests cover server selection, rollback, stale release links, and distinct publication times for OpenAI and the fork.
 
 - Codex starts generating a suggestion as soon as a background chat finishes a reply. Tests check that main chats, forks, and saved or temporary side chats request suggestions before anyone selects them. They also check that each chat displays its own suggestion when requests finish out of order.
