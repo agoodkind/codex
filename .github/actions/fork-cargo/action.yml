@@ -4,10 +4,26 @@ description: Configure the workspace to use the pinned Rust V8 crate.
 runs:
   using: composite
   steps:
-    - shell: bash
-      run: bash fork/cross/refresh.sh
-    - shell: bash
-      run: |
-        printf '%s\n' "${V8_PATCH:?Missing V8 patch}" > "$RUNNER_TEMP/fork-config.toml"
-        cat .cargo/config.toml >> "$RUNNER_TEMP/fork-config.toml"
-        cp "$RUNNER_TEMP/fork-config.toml" .cargo/config.toml
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+    - name: Validate the V8 revision against Cargo.lock
+      id: v8
+      shell: bash
+      working-directory: codex-rs
+      run: python "$GITHUB_ACTION_PATH/revision.py" >> "$GITHUB_OUTPUT"
+    - name: Check out the V8 crate without Chromium
+      uses: actions/checkout@v7
+      with:
+        repository: openai-oss-forks/rusty_v8
+        ref: ${{ steps.v8.outputs.revision }}
+        path: .fork/rusty_v8
+        submodules: false
+        persist-credentials: false
+    - name: Configure Cargo to use the local V8 crate
+      shell: bash
+      run: cat "$GITHUB_ACTION_PATH/patch.toml" >> .cargo/config.toml
+    - name: Refresh workspace versions
+      shell: bash
+      working-directory: codex-rs
+      run: cargo update --workspace

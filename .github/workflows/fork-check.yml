@@ -46,8 +46,7 @@ jobs:
         uses: ./.github/actions/fork-rust-cache
       - run: sudo apt-get update
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
-      - working-directory: .
-        run: bash fork/cross/refresh.sh
+      - uses: ./.github/actions/fork-cargo
       - name: Run fork tests
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}

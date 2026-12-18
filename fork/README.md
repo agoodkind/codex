@@ -200,6 +200,8 @@ GitHub squashes each integration into one commit on `main`. The importer records
 
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
 
+Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). It checks that the workspace and lockfile select the same V8 commit, then checks out the Rust crate without Chromium submodules.
+
 The fork uses major version tags for GitHub Actions. The fork-only tests and release builds report compiler cache statistics in their job logs.
 
 The [Tests workflow](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job tests upstream imports, release packaging, and Linux-compatible `ag_` Rust unit tests.

@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - .github/actions/fork-rust-cache/**
+      - .github/actions/fork-cargo/**
       - .github/workflows/fork-release.yml
       - fork/cross/**
 
@@ -67,7 +68,7 @@ jobs:
       - *checkout
       - id: cache
         uses: ./.github/actions/fork-rust-cache
-      - run: bash fork/cross/refresh.sh
+      - uses: ./.github/actions/fork-cargo
       - name: Cross-compile the Apple Silicon CLI
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}

@@ -9,9 +9,6 @@ runs:
   using: composite
   steps:
     - uses: ./.github/actions/setup-ci
-    - uses: actions/setup-python@v7
-      with:
-        python-version: "3.12"
     - uses: ./.github/actions/fork-test-cargo
     - uses: ./.github/actions/setup-rusty-v8
       with:
