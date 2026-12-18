@@ -24,7 +24,17 @@ mod login_environment;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use login_environment::login_environment;
 mod managed_install;
-// [ag] Enable fork updates on Apple Silicon.
+// [ag] Linux packages use musl on both architectures.
+pub const FORK_TARGET: &str = if APPLE_SILICON {
+    "aarch64-apple-darwin"
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    "x86_64-unknown-linux-musl"
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    "aarch64-unknown-linux-musl"
+} else {
+    ""
+};
+pub const FORK_UPDATES: bool = !FORK_TARGET.is_empty();
 pub const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 mod prepare_install;
 mod release_pruning;
@@ -642,7 +652,11 @@ impl Daemon {
                 if backend.running_executable_identity().await?.as_ref() == Some(&managed_identity)
                 {
                     // The wire version omits the revision. Matching executable identities suffice.
-                    if APPLE_SILICON {
+                    if APPLE_SILICON
+                        || managed_version
+                            .as_deref()
+                            .is_some_and(|v| v.contains("+ag."))
+                    {
                         return Ok(RestartIfRunningOutcome::AlreadyCurrent);
                     }
                     RestartMode::IfVersionChanged
@@ -787,7 +801,7 @@ impl Daemon {
             .await;
         output.handoff = handoff;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if APPLE_SILICON {
+        if FORK_UPDATES {
             output.update_check =
                 update_loop::check::diagnostics(self, settings.auto_update_enabled).await?;
         }

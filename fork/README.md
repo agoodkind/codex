@@ -112,7 +112,7 @@ The **Updates** tab in `/status` shows the CLI’s upstream base. **This session
 
 The **Updates** tab also reports the last daemon update. It shows the original and target versions, outcome, and elapsed time. When the daemon recorded a forced stop or conversation counts, the tab includes those details.
 
-On Macs with Apple silicon, open terminals that use the managed server check GitHub every minute. Terminals and the daemon share a file lock and the last attempt time for each source. Startup, opening **Updates**, and changes to local versions respect the same one-minute limit. Manual update commands can check sooner. All processes honor GitHub’s `Retry-After` response.
+On Apple silicon Macs and Linux x86-64 and ARM64 systems, open terminals that use the managed server check GitHub every minute. Terminals and the daemon share a file lock and the last attempt time for each source. Startup, opening **Updates**, and changes to local versions respect the same one-minute limit. Manual update commands can check sooner. All processes honor GitHub’s `Retry-After` response.
 
 The release manifest determines which version Codex can install. The header and **Updates** ignore build notices for versions that GitHub already published. If a local version exceeds the published version, Codex hides the older release link. A failed check shows the reason and retains the last successful check time. Codex reuses unchanged responses when GitHub confirms their `ETag` and looks up publication times when the release changes.
 
@@ -182,7 +182,9 @@ During a transfer, the daemon buffers up to 128 requests and 16 MiB across all c
 
 Codex stops an ownership check after four unsuccessful attempts. The updater increases the delay between failed recovery attempts and counts repeated failures in the journal. It reuses an executable digest within one update attempt only while the file and process identities still match.
 
-Both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
+On Linux, the CLI and daemon check the archive against the SHA-256 checksum for the machine’s architecture in the public release manifest. They verify the package metadata and read the version from the executable before selecting it. These checks do not require GitHub credentials.
+
+On macOS, both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
 
 ## Upstream integration
 
@@ -196,11 +198,15 @@ The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release 
 
 On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. The [comparison tool](compare_tests.rs) checks for `ok` even when a daemon log record separates it from the test name. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the base run is unavailable.
 
-The [Apple Silicon release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
+The [full Rust tests](../.github/workflows/fork-full-tests.yml) run only after pushes to `main`. Linux x86-64, Linux ARM64, and Apple silicon runners each run the workspace and voice suites separately. Nextest reports unit and integration results in JUnit format. Cargo runs documentation tests. Each push waits for earlier runs to finish.
+
+The [release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
 When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
 
-Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
+Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. The Linux builds reuse OpenAI’s helpers and voice runtime. The fork compiles the CLI with the checksum of the bundled sandbox helper and publishes a Sigstore signature bundle alongside each Linux archive.
+
+For Apple silicon, Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
 
 The [release tests](release/release_test.rb) verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
 
@@ -292,7 +298,7 @@ Fork Rust tests:
 | [Temporary follow-ups](../codex-rs/tui/src/chatwidget/tests/composer_submission.rs) | `ag_live_temporary_follow_up_waits_in_the_terminal` |
 | [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
 | [Conversation server version](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_shows_the_server_running_this_conversation` |
-| [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
+| [Embedded executable version](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
 
 The [enterprise login tests](../codex-rs/app-server/tests/suite/v2/account_enterprise_tests.rs) check that file mode on macOS skips both MCP Keychain services during status checks, sign-in and account logout.
 

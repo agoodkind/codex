@@ -224,7 +224,7 @@ impl StatusView {
         if area.height > 1 {
             // [ag] Use the tab titles for this build.
             render_filled_tab_bar(
-                StatusReport::TAB_TITLES,
+                StatusReport::tab_titles(),
                 self.tab,
                 Rect {
                     y: row.y + area.height.min(HEADING_ROWS) - 1,
@@ -258,9 +258,9 @@ impl BottomPaneView for StatusView {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let previous = self.tab;
-        let count = StatusReport::TAB_TITLES.len();
+        let count = StatusReport::tab_titles().len();
         match self.keys.action_for(key) {
             Some(ListAction::MoveLeft) => {
                 self.tab = (self.tab + count - 1) % count;
@@ -303,8 +303,8 @@ impl BottomPaneView for StatusView {
             }
         }
         // [ag] Refresh on entry, not on every redraw.
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if self.tab != previous && StatusReport::TAB_TITLES[self.tab] == "Updates" {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if self.tab != previous && StatusReport::tab_titles()[self.tab] == "Updates" {
             let tx = self.tx.clone();
             if let Err(error) =
                 crate::fork_update::inspect(move || tx.send(AppEvent::ForkStatusChanged))

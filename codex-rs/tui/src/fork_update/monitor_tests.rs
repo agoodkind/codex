@@ -60,6 +60,7 @@ fn package(root: &Path, version: &str) -> Result<PathBuf> {
     let package = root.join("package-abc123").join(format!("v{version}"));
     for name in install::REQUIRED
         .into_iter()
+        .chain(cfg!(target_os = "linux").then_some("codex-resources/bwrap"))
         .chain(["codex-resources/voice/lib/helper.dylib"])
     {
         let file = package.join(name);
@@ -70,7 +71,7 @@ fn package(root: &Path, version: &str) -> Result<PathBuf> {
         }
     }
     let manifest = serde_json::json!({
-        "version": version, "target": "aarch64-apple-darwin", "entrypoint": "bin/codex"
+        "version": version, "target": codex_app_server_daemon::FORK_TARGET, "entrypoint": "bin/codex"
     });
     fs::write(
         package.join("codex-package.json"),
@@ -126,7 +127,10 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
         Some(candidate.clone())
     );
     assert_eq!(selection.changed(&root, &source, validate)?, None);
-    assert_eq!((signatures.get(), versions.get()), (6, 1));
+    assert_eq!(
+        (signatures.get(), versions.get()),
+        (if cfg!(target_os = "macos") { 6 } else { 0 }, 1)
+    );
     select(&root, &source)?;
     assert!(validate(&candidate).is_err());
     Ok(())

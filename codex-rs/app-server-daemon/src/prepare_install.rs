@@ -54,7 +54,7 @@ pub(super) async fn prepare(daemon: &Daemon, settings: &DaemonSettings) -> Resul
     .map(|_| ())
 }
 
-// [ag] Preserve automatic updates for stable Apple Silicon releases.
+// [ag] Preserve automatic updates for stable fork releases.
 /// Select this CLI's complete package and update an existing daemon.
 /// Returns None when the user cancels without changing the installation.
 pub async fn update_from_cli(
@@ -154,7 +154,7 @@ async fn prepare_from_package(
     );
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if mode == InstallMode::Replace
-        && crate::APPLE_SILICON
+        && crate::FORK_UPDATES
         && crate::update_loop::fork::pending(daemon)?
     {
         let _claim = crate::update_loop::fork::claim_update(&root)?;
@@ -210,10 +210,13 @@ async fn prepare_from_package(
     let manifest_bytes = std::fs::read(source.join("codex-package.json"))?;
     let manifest: CodexPackageManifest = serde_json::from_slice(&manifest_bytes)?;
     let version = manifest.version.to_string();
-    // [ag] Allow stable replacements on Apple Silicon to update automatically.
+    // [ag] Keep official Linux replacements pinned.
     let stable = stable_version(&version).is_some();
-    let automatic = stable && (crate::APPLE_SILICON || mode == InstallMode::Missing);
     let target = platform_target()?;
+    let automatic = stable
+        && (crate::APPLE_SILICON
+            || mode == InstallMode::Missing
+            || (version.contains("+ag.") && target == crate::FORK_TARGET));
     let mut metadata: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
     let entrypoint = if cfg!(windows) {
         "bin/codex.exe"
@@ -240,7 +243,7 @@ async fn prepare_from_package(
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if mode == InstallMode::Replace
-            && crate::APPLE_SILICON
+            && crate::FORK_UPDATES
             && automatic
             && previous_root == root
             && let Some(previous) = previous_release.as_deref()
@@ -281,7 +284,7 @@ async fn prepare_from_package(
     }
     // [ag] Serialize explicit selection with the updater while allowing ordinary lifecycle commands.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let _update = (mode == InstallMode::Replace && crate::APPLE_SILICON)
+    let _update = (mode == InstallMode::Replace && crate::FORK_UPDATES)
         .then(|| crate::update_loop::fork::claim_update(&root))
         .transpose()?;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -695,10 +698,10 @@ fn package_tree(
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-// [ag] Accept fork revisions as stable only on Apple Silicon.
+// [ag] Accept fork revisions on supported release platforms.
 fn stable_version(value: &str) -> Option<semver::Version> {
     let (version, revision) = managed_install::release_version(value)?;
-    ((crate::APPLE_SILICON || revision == 0)
+    ((crate::FORK_UPDATES || revision == 0)
         && (version.major, version.minor, version.patch) != (0, 0, 0))
         .then_some(version)
 }

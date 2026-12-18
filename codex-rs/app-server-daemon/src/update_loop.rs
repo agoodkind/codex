@@ -339,7 +339,7 @@ async fn run_with_http(
             Duration::from_secs(15)
         };
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let mut checks = if crate::APPLE_SILICON {
+    let mut checks = if crate::FORK_UPDATES {
         let schedule = check::Schedule::load(daemon).await;
         // [ag] A startup request must respect the previous updater's retry deadline.
         if initial_delay && let Some(delay) = schedule.initial_delay() {
@@ -359,7 +359,7 @@ async fn run_with_http(
     let mut recovery_failures = 0_u32;
     loop {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if crate::APPLE_SILICON && recovery_check <= Instant::now() {
+        if crate::FORK_UPDATES && recovery_check <= Instant::now() {
             recovery_check = Instant::now() + RECOVERY_INTERVAL;
             if fork::pending(daemon)? {
                 let (root, _, _) = selected_release(daemon)?;
@@ -388,7 +388,7 @@ async fn run_with_http(
             }
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let wake = if crate::APPLE_SILICON {
+        let wake = if crate::FORK_UPDATES {
             next_check.min(recovery_check)
         } else {
             next_check
@@ -446,7 +446,7 @@ async fn run_with_http(
                     continue;
                 }
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
-                if crate::APPLE_SILICON && fork::pending(daemon)? {
+                if crate::FORK_UPDATES && fork::pending(daemon)? {
                     next_check = recovery_check;
                     continue;
                 }
@@ -686,12 +686,13 @@ async fn run_update(
     }
     let mut cancellation = std::pin::pin!(cancellation);
     let (package_root, previous, previous_release) = selected_release(daemon)?;
-    // [ag] Install fork releases on Apple Silicon.
+    // [ag] Keep Linux installations of official releases on the upstream installer.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if crate::APPLE_SILICON {
+    if crate::APPLE_SILICON || (crate::FORK_UPDATES && previous_release.contains("+ag.")) {
         let version = previous_release
-            .strip_suffix("-aarch64-apple-darwin")
-            .context("Expected an Apple Silicon daemon package")?;
+            .strip_suffix(crate::FORK_TARGET)
+            .and_then(|name| name.strip_suffix('-'))
+            .context("The daemon package does not match the current platform")?;
         // [ag] Only an explicit update can switch an official installation to the fork.
         if trigger == UpdateTrigger::Scheduled
             && crate::managed_install::release_version(version)

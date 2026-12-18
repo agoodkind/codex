@@ -500,10 +500,11 @@ impl SessionHeaderHistoryCell {
     ) -> Self {
         Self {
             update_status: None,
-            // [ag] Attach the live update check on Apple Silicon.
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            fork_status: (version == crate::cli_version()).then(crate::fork_update::banner),
-            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            // [ag] Attach the live update check for fork releases.
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            fork_status: (crate::uses_fork_updates() && version == crate::cli_version())
+                .then(crate::fork_update::banner),
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             fork_status: None,
             version,
             model,
@@ -525,7 +526,7 @@ impl SessionHeaderHistoryCell {
         }
         let status = self.fork_status.as_ref()?;
         // [ag] A pending CLI restart takes precedence over the build links.
-        #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(notice) = crate::fork_update::restart_notice() {
             return Some(HyperlinkLine::new(notice.dim().into()));
         }

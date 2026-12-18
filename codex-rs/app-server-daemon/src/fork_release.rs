@@ -34,11 +34,51 @@ pub const UPSTREAM: &str = "https://github.com/openai/codex/releases/latest";
 pub const TAG_PREFIX: &str = "https://github.com/openai/codex/releases/tag/rust-v";
 
 #[derive(Deserialize)]
+#[serde(try_from = "PublishedManifest")]
 pub struct Manifest {
     pub upstream: String,
     pub revision: u64,
     pub sha256: String,
     pub tag: String,
+}
+
+// [ag] Older Apple clients read the top-level checksum.
+#[derive(Deserialize)]
+struct PublishedManifest {
+    upstream: String,
+    revision: u64,
+    tag: String,
+    sha256: String,
+    #[serde(default)]
+    linux: std::collections::BTreeMap<String, String>,
+}
+
+impl PublishedManifest {
+    fn select(mut self, target: &str) -> Result<Manifest> {
+        let sha256 = if target == "aarch64-apple-darwin" {
+            self.sha256
+        } else {
+            self.linux
+                .remove(target)
+                .with_context(|| format!("Missing checksum for {target}"))?
+        };
+        let manifest = Manifest {
+            upstream: self.upstream,
+            revision: self.revision,
+            tag: self.tag,
+            sha256,
+        };
+        manifest.validate()?;
+        Ok(manifest)
+    }
+}
+
+impl TryFrom<PublishedManifest> for Manifest {
+    type Error = anyhow::Error;
+
+    fn try_from(value: PublishedManifest) -> Result<Self> {
+        value.select(crate::FORK_TARGET)
+    }
 }
 
 impl Manifest {
@@ -67,7 +107,6 @@ pub fn fork_version(value: &str) -> Option<(Version, u64)> {
     (version.1 > 0).then_some(version)
 }
 
-#[cfg(target_os = "macos")]
 pub fn installed_daemon_versions(home: &Path) -> Result<(String, Option<String>)> {
     let current = executable_version(&crate::managed_install::managed_codex_bin(home))?;
     let next = crate::update_loop::fork::replacement(home, &current)?;
@@ -98,7 +137,11 @@ pub fn last_upgrade(home: &Path) -> Result<Option<String>> {
     }
 
     fn version(name: &str) -> Result<&str> {
-        let version = name.strip_suffix("-aarch64-apple-darwin").unwrap_or(name);
+        let version = name
+            .strip_suffix("-aarch64-apple-darwin")
+            .or_else(|| name.strip_suffix("-x86_64-unknown-linux-musl"))
+            .or_else(|| name.strip_suffix("-aarch64-unknown-linux-musl"))
+            .unwrap_or(name);
         crate::managed_install::release_version(version)
             .context("Invalid daemon release version")?;
         Ok(version)
@@ -200,7 +243,7 @@ fn read_metadata(url: &str, mut response: ureq::http::Response<ureq::Body>) -> R
         return Ok(location.as_bytes().to_vec());
     }
     ensure!(response.status().is_success(), "Cannot fetch {url}");
-    let limit = if url.starts_with(TAG_PREFIX) {
+    let limit = if url.starts_with(TAG_PREFIX) || url.starts_with(&format!("{RELEASES}/tag/")) {
         2 * 1024 * 1024
     } else {
         65_536
@@ -298,21 +341,34 @@ pub enum Check<'a> {
     Version(&'a Path, &'a str),
 }
 
-#[cfg(target_os = "macos")]
 pub fn executable_version(path: &Path) -> Result<String> {
     use object::Object;
     use object::ObjectSection;
     use object::read::ReadCache;
-    use object::read::macho::MachOFile64;
 
     let data = ReadCache::new(File::open(path)?);
-    let binary = MachOFile64::<object::Endianness, _>::parse(&data)?;
+    #[cfg(target_os = "macos")]
+    let (binary, name) = (
+        object::read::macho::MachOFile64::<object::Endianness, _>::parse(&data)?,
+        "__codex_version",
+    );
+    #[cfg(target_os = "linux")]
+    let (binary, name) = (
+        object::read::elf::ElfFile64::<object::LittleEndian, _>::parse(&data)?,
+        ".codex_version",
+    );
+    let expected = match crate::FORK_TARGET {
+        "aarch64-apple-darwin" | "aarch64-unknown-linux-musl" => object::Architecture::Aarch64,
+        "x86_64-unknown-linux-musl" => object::Architecture::X86_64,
+        _ => anyhow::bail!("Unsupported fork target"),
+    };
     ensure!(
-        binary.architecture() == object::Architecture::Aarch64,
-        "Expected an Apple Silicon CLI"
+        binary.architecture() == expected,
+        "Wrong CLI architecture for {}",
+        crate::FORK_TARGET
     );
     let section = binary
-        .section_by_name("__codex_version")
+        .section_by_name(name)
         .context("Missing fork version in the CLI")?;
     ensure!(section.size() <= 128, "Invalid CLI version length");
     let version = std::str::from_utf8(section.data()?)?;
@@ -406,8 +462,15 @@ pub fn verify(check: Check<'_>) -> Result<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn verify(_: Check<'_>) -> Result<()> {
-    anyhow::bail!("Fork verification requires macOS")
+pub fn verify(check: Check<'_>) -> Result<()> {
+    let Check::Version(path, expected) = check else {
+        anyhow::bail!("Apple signature checks require macOS");
+    };
+    ensure!(
+        executable_version(path)? == expected,
+        "Wrong Linux CLI version"
+    );
+    Ok(())
 }
 
 fn is_library(path: &Path) -> bool {
@@ -495,7 +558,7 @@ pub(crate) fn unpack(
         let mode = if executable { 0o755 } else { 0o644 };
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         drop(file);
-        if executable || is_library(&destination) {
+        if cfg!(target_os = "macos") && (executable || is_library(&destination)) {
             verify_file(Check::Signature(&destination, Signer::for_path(&path)?))
                 .context(VerificationFailure::Signature)?;
         }
@@ -513,6 +576,22 @@ pub(crate) fn unpack(
         "Missing codex-package.json"
     );
     let expected = format!("{}+ag.{}", manifest.upstream, manifest.revision);
+    #[cfg(target_os = "linux")]
+    {
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&fs::read(payload.join("codex-package.json"))?)?;
+        ensure!(
+            metadata["target"] == crate::FORK_TARGET
+                && metadata["version"] == expected
+                && metadata["entrypoint"] == "bin/codex",
+            "Incorrect Linux package metadata"
+        );
+        let helper = fs::metadata(payload.join("codex-resources/bwrap"))?;
+        ensure!(
+            helper.is_file() && helper.permissions().mode() & 0o111 != 0,
+            "Invalid bundled bwrap"
+        );
+    }
     verify_file(Check::Version(&payload.join("bin/codex"), &expected))?;
     Ok(())
 }
@@ -520,6 +599,34 @@ pub(crate) fn unpack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ag_manifest_selects_only_the_requested_archive() -> Result<()> {
+        let mut metadata = serde_json::json!({
+            "upstream":"1.0.0", "revision":1, "tag":"v1.0.0+ag.1", "sha256":"a".repeat(64)
+        });
+        let select = |value: &serde_json::Value, target: &str| {
+            serde_json::from_value::<PublishedManifest>(value.clone())?.select(target)
+        };
+        assert_eq!(
+            select(&metadata, "aarch64-apple-darwin")?.sha256,
+            "a".repeat(64)
+        );
+        assert!(select(&metadata, "x86_64-unknown-linux-musl").is_err());
+        metadata["linux"] = serde_json::json!({
+            "x86_64-unknown-linux-musl":"b".repeat(64),
+            "aarch64-unknown-linux-musl":"c".repeat(64)
+        });
+        assert_eq!(
+            select(&metadata, "x86_64-unknown-linux-musl")?.sha256,
+            "b".repeat(64)
+        );
+        assert_eq!(
+            select(&metadata, "aarch64-unknown-linux-musl")?.sha256,
+            "c".repeat(64)
+        );
+        Ok(())
+    }
 
     #[test]
     fn ag_last_upgrade_preserves_unknown_counts_and_reports_forced_shutdown() -> Result<()> {
@@ -590,10 +697,17 @@ mod tests {
             anyhow::bail!("Invalid test signature")
         })
         .unwrap_err();
+        #[cfg(target_os = "macos")]
         assert!(matches!(
             failure.downcast_ref::<VerificationFailure>(),
             Some(VerificationFailure::Signature)
         ));
+        #[cfg(target_os = "linux")]
+        assert!(
+            failure
+                .to_string()
+                .contains("Missing bin/codex-exec-server")
+        );
         Ok(())
     }
 

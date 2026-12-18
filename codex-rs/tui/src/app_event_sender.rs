@@ -212,7 +212,7 @@ impl AppEventSender {
     }
 
     // [ag] A replacement can serve one chat before the daemon changes its selected package.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn newest_server_release(
         &self,
         owner: BackendId,

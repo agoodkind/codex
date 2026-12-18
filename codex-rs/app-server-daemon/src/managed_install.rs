@@ -109,11 +109,11 @@ pub(crate) fn is_stable_standalone_release(codex_home: &Path, codex_bin: &Path) 
     else {
         return false;
     };
-    // [ag] Allow automatic fork updates only for Apple Silicon packages.
+    // [ag] Allow automatic fork updates for matching packages.
     let Some((_, revision)) = release_version(version) else {
         return false;
     };
-    (revision == 0 || crate::APPLE_SILICON && release_name.ends_with("-aarch64-apple-darwin"))
+    (revision == 0 || crate::FORK_UPDATES && release_name.ends_with(crate::FORK_TARGET))
         && std::fs::read_to_string(standalone.join("auto-update-version"))
             .is_ok_and(|selected| selected == release_name)
         && std::fs::canonicalize(codex_bin).is_ok_and(|bin| bin.starts_with(&release))
@@ -127,7 +127,7 @@ pub(crate) async fn supports_daemon_update_loop(codex_bin: &Path) -> bool {
 /// Probe an internal daemon command without running a long-lived process.
 pub(crate) async fn supports_daemon_command(codex_bin: &Path, args: &[&str]) -> bool {
     // [ag] Recognize fork update commands from the embedded version.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if matches!(args, ["pid-update-loop" | "update", "--help"])
         && crate::fork_release::executable_version(codex_bin).is_ok()
     {
@@ -162,7 +162,7 @@ pub(crate) async fn resolved_managed_codex_bin(codex_bin: &Path) -> Result<PathB
 
 pub(crate) async fn managed_codex_version(codex_bin: &Path) -> Result<String> {
     // [ag] Read the full fork version directly from the executable.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if let Ok(version) = crate::fork_release::executable_version(codex_bin) {
         return Ok(version);
     }

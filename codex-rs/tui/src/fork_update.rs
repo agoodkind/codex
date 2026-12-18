@@ -30,7 +30,7 @@ pub(crate) use monitor::Monitor;
 pub(crate) use monitor::monitor;
 pub use monitor::revalidate;
 pub use monitor::revalidate_for;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use monitor::rollback;
 mod prune;
 mod publication;
@@ -419,7 +419,10 @@ fn check_locked(
                 if mode == Mode::Startup && monitor::failed_release(root, tag)? {
                     return Err(InstallFailed(tag.clone()).into());
                 }
-                let url = format!("{RELEASES}/download/{tag}/codex-aarch64-apple-darwin.tar.gz");
+                let url = format!(
+                    "{RELEASES}/download/{tag}/codex-{}.tar.gz",
+                    codex_app_server_daemon::FORK_TARGET
+                );
                 archive(&url)
                     .and_then(|file| {
                         install::install(root, &manifest, file, |check| {
@@ -462,15 +465,15 @@ fn check_locked(
     Ok(health)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn installed_cli_version() -> Result<String> {
     install::executable_version(&location()?.join("current/bin/codex"))
 }
 
 fn location() -> Result<PathBuf> {
     ensure!(
-        cfg!(all(target_os = "macos", target_arch = "aarch64")),
-        "Fork releases require macOS on Apple Silicon"
+        crate::uses_fork_updates(),
+        "This build does not support fork updates"
     );
     install::package_root()
 }
@@ -583,7 +586,7 @@ pub(crate) fn startup(redraw: impl FnOnce() + Send + 'static) -> Result<()> {
 }
 
 // [ag] Viewing Updates checks metadata without installing a package.
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn inspect(redraw: impl FnOnce() + Send + 'static) -> Result<()> {
     refresh_banner(location()?, Mode::Inspect, redraw)
 }

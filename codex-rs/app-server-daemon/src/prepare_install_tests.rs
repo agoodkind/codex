@@ -419,9 +419,10 @@ async fn explicit_selection_requires_unchanged_cli_and_respects_the_update_chann
                     "unexpected release: {path:?}"
                 );
             }
-            // [ag] Expect automatic updates for stable Apple Silicon packages.
-            let automatic =
-                crate::APPLE_SILICON && matches!(version, "0.153.0" | "0.151.0" | "0.151.0+ag.1");
+            // [ag] Only fork replacements update automatically on Linux.
+            let automatic = crate::APPLE_SILICON && matches!(version, "0.153.0" | "0.151.0")
+                || (version == "0.151.0+ag.1"
+                    && super::platform_target().unwrap() == crate::FORK_TARGET);
             assert_eq!(daemon.is_stable_standalone_release().unwrap(), automatic);
             assert!(daemon.running_backend(&settings).await.unwrap().is_none());
             previous = selected;

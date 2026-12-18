@@ -43,9 +43,41 @@ pub(super) fn in_use(path: &Path) -> Result<bool> {
     Ok(bytes != 0)
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(super) fn in_use(_: &Path) -> Result<bool> {
-    anyhow::bail!("Checking active fork packages requires macOS")
+#[cfg(target_os = "linux")]
+pub(super) fn in_use(path: &Path) -> Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = fs::metadata("/proc/self")?.uid();
+    for process in fs::read_dir("/proc")? {
+        let process = process?;
+        if process
+            .file_name()
+            .to_string_lossy()
+            .parse::<u32>()
+            .is_err()
+        {
+            continue;
+        }
+        match process.metadata() {
+            Ok(metadata) if metadata.uid() == uid => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        }
+        match fs::read_link(process.path().join("exe")) {
+            Ok(executable) if executable == path => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ag_detects_running_linux_executable() -> Result<()> {
+    assert!(in_use(&std::env::current_exe()?)?);
+    Ok(())
 }
 
 fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> {
@@ -90,7 +122,7 @@ fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> 
     let package: serde_json::Value = serde_json::from_slice(&fs::read(metadata)?)?;
     // Early fork releases recorded only the upstream version.
     if (package["version"] != full_version && package["version"] != base)
-        || package["target"] != "aarch64-apple-darwin"
+        || package["target"] != codex_app_server_daemon::FORK_TARGET
         || package["entrypoint"] != "bin/codex"
     {
         return Ok(None);

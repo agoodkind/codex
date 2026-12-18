@@ -1359,9 +1359,9 @@ See the Codex keymap documentation for supported actions and examples."
             )
         });
         let runtime_keymap = startup_try!(runtime_keymap);
-        // [ag] Check for fork releases on Apple Silicon.
+        // [ag] Check for fork releases for fork releases.
         #[cfg(not(debug_assertions))]
-        let upgrade_version = if codex_app_server_daemon::APPLE_SILICON {
+        let upgrade_version = if crate::uses_fork_updates() {
             None
         } else {
             crate::updates::get_upgrade_version(&config)
@@ -1535,7 +1535,7 @@ See the Codex keymap documentation for supported actions and examples."
         if let Some(started) = initial_started_thread {
             let thread_id = started.session.thread_id;
             // [ag] Restore completed voice captions before replay deduplicates saved replies.
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
                 && let Some(voice) =
                     crate::cli_restart::take_voice(thread_id, app.config.codex_home.as_path())
@@ -1633,7 +1633,7 @@ See the Codex keymap documentation for supported actions and examples."
         }
 
         // [ag] Restore drafts only after replaying the daemon's current conversation.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Err(error) =
             Box::pin(super::cli_update::restore(&mut app, tui, &mut app_server)).await
         {
@@ -1653,7 +1653,7 @@ See the Codex keymap documentation for supported actions and examples."
         // [ag] Confirm startup before allowing any queued follow-up to run.
         let mut updates = super::cli_update::Updates::new(&app);
         let mut cli_restart = None;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if crate::cli_restart::resuming() {
             crate::cli_restart::acknowledge()
                 .map_err(|error| color_eyre::eyre::eyre!("{error}"))?;

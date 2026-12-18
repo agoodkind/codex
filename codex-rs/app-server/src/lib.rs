@@ -926,8 +926,8 @@ pub async fn run_main_with_transport_options(
                         .is_some()
                 {
                     DaemonShutdownAccess::Managed
-                } else if managed_daemon && codex_app_server_daemon::APPLE_SILICON {
-                    // [ag] Allow the updater to stop an idle daemon on Apple Silicon.
+                } else if managed_daemon && codex_app_server_daemon::FORK_UPDATES {
+                    // [ag] Allow the updater to stop an idle daemon on supported platforms.
                     DaemonShutdownAccess::IdleOnly
                 } else if managed_daemon && cfg!(any(target_os = "macos", target_os = "linux")) {
                     // [ag] Allow environment updates independently of idle restarts.

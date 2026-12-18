@@ -21,10 +21,8 @@ fn metadata_for(url: &str, state: &str, payload: &[u8]) -> Result<Vec<u8>> {
     if url.starts_with(TAG_PREFIX) {
         return Ok(br#"released this <relative-time datetime="2026-12-11T11:00:00Z">"#.to_vec());
     }
-    if url == "https://api.github.com/repos/agoodkind/codex/releases/tags/v0.177.3%2Bag.10" {
-        return Ok(serde_json::to_vec(
-            &json!({"tag_name":"v0.177.3+ag.10","published_at":now()}),
-        )?);
+    if url == format!("{RELEASES}/tag/v0.177.3%2Bag.10") {
+        return Ok(br#"released this <relative-time datetime="2026-12-11T12:00:00Z">"#.to_vec());
     }
     if url == STATUS {
         return Ok(serde_json::to_vec(&json!({
@@ -41,7 +39,7 @@ fn metadata_for(url: &str, state: &str, payload: &[u8]) -> Result<Vec<u8>> {
         "upstream":"0.177.3",
         "revision":10,
         "tag":"v0.177.3+ag.10",
-        "sha256":format!("{:x}",Sha256::digest(payload))
+        "sha256":format!("{:x}",Sha256::digest(payload)), "linux": { (codex_app_server_daemon::FORK_TARGET): format!("{:x}",Sha256::digest(payload)) }
     }))?)
 }
 
@@ -49,6 +47,8 @@ fn package(malicious: Option<tar::EntryType>) -> Vec<u8> {
     let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
     for path in [
         "./bin/codex",
+        #[cfg(target_os = "linux")]
+        "codex-resources/bwrap",
         "bin/codex-exec-server",
         "bin/codex-code-mode-host",
         "codex-path/rg",
@@ -62,8 +62,9 @@ fn package(malicious: Option<tar::EntryType>) -> Vec<u8> {
         } else {
             0o755
         });
+        let metadata = serde_json::to_vec(&json!({"version":"0.177.3+ag.10","target":codex_app_server_daemon::FORK_TARGET,"entrypoint":"bin/codex"})).unwrap();
         let contents: &[u8] = if path == "codex-package.json" {
-            br#"{"version":"0.177.3+ag.10","target":"aarch64-apple-darwin","entrypoint":"bin/codex"}"#
+            &metadata
         } else {
             b"new"
         };
@@ -92,7 +93,10 @@ fn package(malicious: Option<tar::EntryType>) -> Vec<u8> {
 fn download_bytes(url: &str, payload: &[u8]) -> Result<File> {
     assert_eq!(
         url,
-        format!("{RELEASES}/download/v0.177.3+ag.10/codex-aarch64-apple-darwin.tar.gz")
+        format!(
+            "{RELEASES}/download/v0.177.3+ag.10/codex-{}.tar.gz",
+            codex_app_server_daemon::FORK_TARGET
+        )
     );
     let mut file = tempfile::tempfile()?;
     file.write_all(payload)?;
@@ -129,7 +133,10 @@ fn ag_installs_a_numeric_revision_once_and_preserves_previous_packages() -> Resu
                     verified.set(verified.get() + 1);
                 }
                 install::Check::Version(_, expected) => {
-                    assert_eq!(verified.get(), 6);
+                    assert_eq!(
+                        verified.get(),
+                        if cfg!(target_os = "macos") { 6 } else { 0 }
+                    );
                     assert_eq!(expected, "0.177.3+ag.10");
                 }
             }
@@ -137,7 +144,10 @@ fn ag_installs_a_numeric_revision_once_and_preserves_previous_packages() -> Resu
             Ok(())
         },
     )?;
-    assert_eq!(verified.get(), 6);
+    assert_eq!(
+        verified.get(),
+        if cfg!(target_os = "macos") { 6 } else { 0 }
+    );
     assert!(
         health
             .display(now(), old, Mode::Install)
@@ -175,6 +185,7 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
     symlink("v0.177.3+ag.9", root.join("current"))?;
     for (kind, failure) in [
         (None, "SHA-256"),
+        #[cfg(target_os = "macos")]
         (None, "signature"),
         (None, "version"),
         (Some(tar::EntryType::Regular), "Unsafe archive path"),
@@ -358,13 +369,14 @@ fn ag_fork_publication_tracks_the_exact_tag_independently_of_openai() -> Result<
                     assert!(!url.starts_with(TAG_PREFIX));
                     if url.ends_with("manifest.json") {
                         return Ok(serde_json::to_vec(
-                            &json!({"upstream":"0.177.3", "revision":11,"tag":"v0.177.3+ag.11","sha256":"unused"}),
+                            &json!({"upstream":"0.177.3", "revision":11,"tag":"v0.177.3+ag.11","sha256":"a".repeat(64),"linux":{(codex_app_server_daemon::FORK_TARGET):"a".repeat(64)}}),
                         )?);
                     }
-                    if url.ends_with("%2Bag.11") {
-                        return Ok(serde_json::to_vec(
-                            &json!({"tag_name":"v0.177.3+ag.11","published_at":now()+Duration::hours(1)}),
-                        )?);
+                    if url == format!("{RELEASES}/tag/v0.177.3%2Bag.11") {
+                        return Ok(
+                            br#"released this <relative-time datetime="2026-12-11T13:00:00Z">"#
+                                .to_vec(),
+                        );
                     }
                 }
                 metadata_for(url, "published", &[])
@@ -468,7 +480,7 @@ fn ag_prunes_only_idle_older_fork_packages_after_selection() -> Result<()> {
         fs::write(
             package.join("codex-package.json"),
             serde_json::to_vec(&json!({
-                "version": version, "target": "aarch64-apple-darwin", "entrypoint": "bin/codex"
+                "version": version, "target": codex_app_server_daemon::FORK_TARGET, "entrypoint": "bin/codex"
             }))?,
         )?;
         Ok(package)

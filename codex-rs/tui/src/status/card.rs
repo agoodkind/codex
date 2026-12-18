@@ -152,7 +152,7 @@ pub(crate) struct StatusReport {
     model_provider: Option<String>,
     remote_connection: Option<RemoteConnectionStatus>,
     // [ag] Keep disk access outside rendering and copy operations.
-    #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     versions: RwLock<super::updates::Versions>,
     show_chatgpt_usage_link: bool,
     thread_name: Option<String>,
@@ -378,7 +378,7 @@ impl StatusReport {
             collaboration_mode: collaboration_mode.map(ToString::to_string),
             model_provider,
             remote_connection: remote_connection.cloned(),
-            #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             versions: RwLock::new(super::updates::Versions::read(
                 config.codex_home.as_path(),
                 remote_connection.cloned(),
@@ -731,14 +731,18 @@ fn decorate_workspace_sandbox_label(sandbox: &str, workspace_root_suffix: Option
 }
 
 impl StatusReport {
-    // [ag] Show Updates after Session on Apple Silicon and in Linux tests.
-    const SHOW_UPDATES: bool =
-        codex_app_server_daemon::APPLE_SILICON || cfg!(all(test, target_os = "linux"));
-    pub(crate) const TAB_TITLES: &[&str] = if Self::SHOW_UPDATES {
-        &["Overview", "Configuration", "Session", "Updates"]
-    } else {
-        &["Overview", "Configuration", "Session"]
-    };
+    // [ag] Show Updates after Session for fork releases and in Linux tests.
+    fn show_updates() -> bool {
+        crate::uses_fork_updates() || cfg!(all(test, target_os = "linux"))
+    }
+
+    pub(crate) fn tab_titles() -> &'static [&'static str] {
+        if Self::show_updates() {
+            &["Overview", "Configuration", "Session", "Updates"]
+        } else {
+            &["Overview", "Configuration", "Session"]
+        }
+    }
 
     // [ag] Read the latest fork status each time the panel renders.
     pub(crate) fn tabs(&self, width: u16) -> Vec<StatusTab> {
@@ -748,7 +752,7 @@ impl StatusReport {
     }
 
     // [ag] Follow a handoff while the status panel stays open.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn watch_versions(
         self: &std::sync::Arc<Self>,
         home: PathBuf,
@@ -791,10 +795,10 @@ impl StatusReport {
 
     fn updates(&self, width: u16) -> Option<StatusTab> {
         if width == 0 {
-            return Self::SHOW_UPDATES.then(StatusTab::default);
+            return Self::show_updates().then(StatusTab::default);
         }
-        #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-        if Self::SHOW_UPDATES {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if Self::show_updates() {
             let status = crate::fork_update::banner();
             let status = status
                 .read()
