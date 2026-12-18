@@ -1470,6 +1470,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                         tool_output: None,
                         responsesapi_client_metadata: None,
                         responsesapi_client_metadata_patch: None,
+                        client_context: None,
                         additional_context: None,
                         environments: None,
                         cwd: first_turn_cwd,

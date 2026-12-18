@@ -295,6 +295,8 @@ pub enum PromptCacheTtl {
 /// child input, Core also compares root lineage to detect ambiguity.
 #[derive(Clone, Debug, Default)]
 pub struct TurnStartOptions {
+    /// [ag] Client values for the prompt hook on this input, including a steer.
+    pub client_context: Option<HashMap<String, String>>,
     /// Opaque client ID for a new turn or recovery of that same turn.
     pub client_turn_id: Option<String>,
     /// Fallback workspace kind for the new turn's model requests and analytics.

@@ -22,6 +22,8 @@ use crate::schema::UserPromptSubmitCommandInput;
 
 #[derive(Debug, Clone)]
 pub struct UserPromptSubmitRequest {
+    // [ag] The submitting client supplies these values for this prompt.
+    pub client_context: Option<std::collections::HashMap<String, String>>,
     pub session_id: ThreadId,
     pub turn_id: String,
     pub subagent: Option<common::SubagentHookContext>,
@@ -91,6 +93,7 @@ pub(crate) async fn run(
         model: request.model.clone(),
         permission_mode: request.permission_mode.clone(),
         prompt: request.prompt.clone(),
+        client_context: request.client_context,
     }) {
         Ok(input) => input,
         Err(error) => {

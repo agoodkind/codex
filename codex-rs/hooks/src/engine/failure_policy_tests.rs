@@ -155,6 +155,7 @@ async fn run(engine: &ClaudeHooksEngine, event: HookEventName) -> (bool, Vec<Hoo
         HookEventName::UserPromptSubmit => {
             let outcome = engine
                 .run_user_prompt_submit(UserPromptSubmitRequest {
+                    client_context: None,
                     session_id: ThreadId::new(),
                     turn_id: "turn".to_string(),
                     subagent: None,

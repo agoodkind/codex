@@ -2994,10 +2994,17 @@ async fn allowed_user_prompt_submit_feedback_stays_out_of_model_history() -> Res
         .await?;
 
     test.codex
-        .start_turn_if_idle(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "allowed with feedback".to_string(),
-            text_elements: Vec::new(),
-        }]))
+        .start_turn_if_idle(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "allowed with feedback".to_string(),
+                text_elements: Vec::new(),
+            }])
+            .on_start(TurnStartOptions {
+                // [ag] Only the first hook invocation should see this client value.
+                client_context: Some(HashMap::from([("pane".into(), "pane-first".into())])),
+                ..Default::default()
+            }),
+        )
         .await?;
     let run = wait_for_event_match(&test.codex, |event| match event {
         EventMsg::HookCompleted(event)
@@ -3029,9 +3036,14 @@ async fn allowed_user_prompt_submit_feedback_stays_out_of_model_history() -> Res
     .await;
     test.submit_turn("follow-up").await?;
 
+    let inputs = read_user_prompt_submit_hook_inputs(test.codex_home_path())?;
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0]["client_context"], json!({"pane": "pane-first"}));
+    assert!(inputs[1].get("client_context").is_none());
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
     for request in requests {
+        assert!(!request.body_json().to_string().contains("pane-first"));
         assert!(
             request
                 .message_input_texts("developer")

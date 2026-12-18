@@ -783,8 +783,12 @@ pub(crate) async fn inspect_pending_input(
     pending_input_item: &TurnInput,
 ) -> HookRuntimeOutcome {
     match pending_input_item {
-        TurnInput::UserInput { content, .. } => {
+        TurnInput::UserInput {
+            content, metadata, ..
+        } => {
             let request = UserPromptSubmitRequest {
+                // [ag] Only this submission supplies the hook context.
+                client_context: metadata.client_context.clone(),
                 session_id: sess.session_id().into(),
                 turn_id: turn_context.sub_id.clone(),
                 subagent: thread_spawn_subagent_hook_context(sess, turn_context),

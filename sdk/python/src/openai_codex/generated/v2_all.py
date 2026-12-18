@@ -14958,6 +14958,13 @@ class TurnStartParams(BaseModel):
             description="Override where approval requests are routed for review on this turn and subsequent turns.",
         ),
     ] = None
+    client_context: Annotated[
+        dict[str, Any] | None,
+        Field(
+            alias="clientContext",
+            description="[ag] Untrusted client values for the submitting message's UserPromptSubmit hooks.",
+        ),
+    ] = None
     client_user_message_id: Annotated[str | None, Field(alias="clientUserMessageId")] = None
     cwd: Annotated[
         str | None,

@@ -6,6 +6,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Local terminals can select environment variables with `tui.hook_context_env`. The first prompt and later turn starts supply those values to `UserPromptSubmit` hooks. Tests check local selection, queue storage, and isolation between prompts.
+
 - Tests and releases use OpenAI’s V8 source helper to verify the locked crate without fetching Chromium submodules.
 - Release builds use OpenAI’s package builder and layout checks. CLI and daemon updates reuse the standalone installer’s file checks.
 

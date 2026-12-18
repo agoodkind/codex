@@ -96,6 +96,21 @@ Under `danger-full-access`, Codex requires the client and server to agree on ful
 
 [Rex’s built-in resume rule](https://www.superlogical.com/rex/docs/customize/resume-rules) matches the program name `codex`. On restart, the shell resolves `codex` through `PATH`. If the shell selects a different installation, that installation opens the saved thread.
 
+## Terminal context for prompt hooks
+
+When several terminals share a daemon, the most recent launch can change the daemon’s environment. A local terminal can identify itself on the first prompt by selecting nonsecret variables in the user configuration.
+
+```toml
+[tui]
+hook_context_env = ["REX_BLOCK"]
+```
+
+For example, if the terminal exports `REX_BLOCK=block:123`, its `turn/start` request includes `clientContext`. Each `UserPromptSubmit` hook receives `"client_context": {"REX_BLOCK": "block:123"}` on standard input. Hooks must treat these values as untrusted client input.
+
+By default, the terminal omits this field. It ignores project selections and omits missing variables. Remote and Cloud connections omit local values. Codex excludes the map from saved queue entries and model requests. A hook can still include selected values in its reply to the model.
+
+The [prompt hook integration test](../codex-rs/core/tests/suite/hooks.rs) checks that the first hook receives the value, the next prompt omits it, and neither model request includes it.
+
 ## Shared environment
 
 On macOS and Linux, Codex starts each managed background server with exports from its user’s login shell. If policy disables login shells, Codex uses its startup environment. On macOS, [install-login-agent.sh](install-login-agent.sh) registers a login job that starts Codex with its saved Remote Control setting.
@@ -278,6 +293,8 @@ Fork Rust tests:
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
+| [Terminal selection](../codex-rs/tui/src/app_server_session.rs) | `ag_prompt_hook_context_only_sends_user_selected_local_values` |
+| [Prompt context](../codex-rs/core/src/session/turn_input_tests.rs) | `ag_prompt_hook_context_stays_with_the_live_input` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |

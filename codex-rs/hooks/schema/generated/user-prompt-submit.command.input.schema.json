@@ -16,6 +16,12 @@
     "agent_type": {
       "type": "string"
     },
+    "client_context": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
     "cwd": {
       "type": "string"
     },

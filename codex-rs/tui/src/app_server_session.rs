@@ -415,6 +415,8 @@ pub(crate) struct AttachmentMetadata {
 }
 
 pub(crate) struct AppServerSession {
+    // [ag] Only the submitting terminal can identify its own environment.
+    hook_context: Option<HashMap<String, String>>,
     backend_id: crate::backend_id::BackendId,
     // [ag] Request-only views need the same server assignment as their owner.
     pub(crate) request_status: crate::app_event_sender::RequestStatus,
@@ -743,6 +745,7 @@ impl AppServerSession {
     ) -> Self {
         Self {
             backend_id,
+            hook_context: None,
             request_status: crate::app_event_sender::RequestStatus::default(),
             connection_owner,
             request_handle,
@@ -797,6 +800,25 @@ impl AppServerSession {
         view
     }
 
+    pub(crate) fn with_local_config(mut self, config: &Config) -> Self {
+        if !self.uses_remote_workspace() {
+            let user = config.config_layer_stack.effective_user_config();
+            let keys = user
+                .as_ref()
+                .and_then(|user| user.get("tui"))
+                .and_then(|tui| tui.get("hook_context_env"))
+                .and_then(|keys| keys.as_array());
+            let values: HashMap<_, _> = keys
+                .into_iter()
+                .flatten()
+                .filter_map(|key| key.as_str())
+                .filter_map(|key| std::env::var(key).ok().map(|value| (key.to_owned(), value)))
+                .collect();
+            self.hook_context = (!values.is_empty()).then_some(values);
+        }
+        self.with_local_codex_home(&config.codex_home)
+    }
+
     pub(crate) fn take_attachment_metadata(&mut self, id: ThreadId) -> AttachmentMetadata {
         AttachmentMetadata {
             pagination: self.history_pagination.remove(&id),
@@ -849,6 +871,7 @@ impl AppServerSession {
             self.thread_params_mode,
         );
         view.request_id_namespace = Some(Uuid::new_v4());
+        view.hook_context.clone_from(&self.hook_context);
         view.request_status = self.request_status.clone();
         if let Some(version) = self.server_version() {
             view.request_status.connection = Some(version.to_owned());
@@ -2480,6 +2503,7 @@ impl AppServerSession {
         cloud_selection: Option<&user_message_submission::CloudTurnSettings>,
     ) -> Result<TurnStartResponse> {
         let mut params = TurnStartParams {
+            client_context: self.hook_context.clone(),
             thread_id: thread_id.to_string(),
             turn_trigger: Some(turn_trigger.to_string()),
             client_user_message_id: Some(client_user_message_id),
@@ -3985,6 +4009,67 @@ mod tests {
             .build()
             .await
             .expect("config should build")
+    }
+
+    #[tokio::test]
+    async fn ag_prompt_hook_context_only_sends_user_selected_local_values() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        std::fs::write(
+            home.path().join("config.toml"),
+            "[tui]\nhook_context_env = ['CARGO_PKG_NAME']\n",
+        )?;
+        let config = build_config(&home).await;
+        for mode in [
+            ThreadParamsMode::Embedded,
+            ThreadParamsMode::Remote,
+            ThreadParamsMode::Cloud,
+        ] {
+            let (client, mut commands, _events) = codex_app_server_client::CloudClient::channel(1);
+            let mut session = AppServerSession::new(
+                crate::backend_id::BackendId::new(),
+                AppServerClient::Cloud(client),
+                mode,
+            )
+            .with_local_config(&config)
+            .request_view();
+            let (_, params) = tokio::join!(
+                session.turn_start(
+                    ThreadId::new(),
+                    "user",
+                    "first".into(),
+                    vec![],
+                    config.cwd.to_path_buf(),
+                    None,
+                    None,
+                    TurnPermissionsOverride::Preserve,
+                    "test".into(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+                async {
+                    let command = commands.recv().await.expect("turn start");
+                    let codex_app_server_client::CloudOperation::Request(request) =
+                        command.operation
+                    else {
+                        panic!("expected request")
+                    };
+                    let ClientRequest::TurnStart { params, .. } = *request else {
+                        panic!("expected turn/start")
+                    };
+                    drop(command.response);
+                    params
+                },
+            );
+            let expected = (mode == ThreadParamsMode::Embedded)
+                .then(|| HashMap::from([("CARGO_PKG_NAME".into(), env!("CARGO_PKG_NAME").into())]));
+            assert_eq!(params.client_context, expected);
+        }
+        Ok(())
     }
 
     #[test]

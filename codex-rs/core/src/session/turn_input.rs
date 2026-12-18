@@ -170,6 +170,7 @@ impl PreparedTurnInputSettings {
     ) -> CodexResult<Option<Arc<TurnContext>>> {
         let TurnStartOptions {
             client_turn_id,
+            client_context: _,
             inferred_workspace_kind,
             turn_trigger,
             final_output_json_schema,
@@ -490,6 +491,8 @@ fn user_input_metadata(
     };
     UserInputMetadata {
         native_realtime_origin,
+        // [ag] Keep the prompt hook context with its input, even during a steer.
+        client_context: request.start.client_context.take(),
         used_dictation: patch.or(replacement).and_then(|value| value.parse().ok()),
         origin: UserInputOrigin::from_turn_trigger(request.start.turn_trigger.as_deref()),
         response_item_uuid: request.user_item_uuid,
