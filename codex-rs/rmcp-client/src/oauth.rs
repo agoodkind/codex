@@ -14,7 +14,7 @@
 //! keystore that always encrypts secrets when they are transferred across the bus. If DBus isn't installed the keystore will fall back to the json
 //! file because we don't use the "vendored" feature.
 //!
-//! Auto mode can fall back to CODEX_HOME/.credentials.json.
+//! Auto can read CODEX_HOME/.credentials.json. On macOS only File mode creates it.
 
 mod credential_store;
 mod ema_identity;
@@ -74,8 +74,8 @@ use self::store_lock::OAuthStoreLock;
 use self::store_lock::OAuthStoreLockFailure;
 use self::store_lock::OAuthStoreWriteOperation;
 
+use crate::McpKeyringStore;
 use codex_config::McpServerOAuthConfig;
-use codex_keyring_store::DefaultKeyringStore;
 use codex_keyring_store::KeyringStore;
 use rmcp::transport::auth::AuthError;
 use rmcp::transport::auth::AuthorizationManager;
@@ -102,9 +102,49 @@ use self::resolved_store::try_resolve_oauth_tokens_from_store_policy;
 pub(crate) use self::runtime::OAuthRuntime;
 pub(crate) use self::transport::OAuthStreamableHttpClient;
 
-const KEYRING_SERVICE: &str = "Codex MCP Credentials";
+pub(crate) const KEYRING_SERVICE: &str = "Codex MCP Credentials";
+#[cfg(target_os = "macos")]
+pub(crate) const FORK_KEYRING_SERVICE: &str = "agoodkind-codex MCP Credentials";
+
+// [ag] A refresh must update the same installation that supplied the login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyringOwner {
+    Local,
+    #[cfg(target_os = "macos")]
+    OpenAi,
+}
+
+impl KeyringOwner {
+    fn service(self) -> &'static str {
+        #[cfg(target_os = "macos")]
+        if self == Self::Local {
+            return FORK_KEYRING_SERVICE;
+        }
+        KEYRING_SERVICE
+    }
+
+    fn namespace(self) -> LocalSecretsNamespace {
+        #[cfg(target_os = "macos")]
+        if self == Self::Local {
+            return LocalSecretsNamespace::ForkMcpOAuth;
+        }
+        LocalSecretsNamespace::McpOAuth
+    }
+}
+
 const MCP_OAUTH_SECRET_PREFIX: &str = "MCP_OAUTH";
 const REFRESH_SKEW_MILLIS: u64 = 30_000;
+
+#[cfg(target_os = "macos")]
+fn interaction_required(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            .and_then(|source| source.downcast_ref::<codex_keyring_store::CredentialStoreError>())
+            .is_some_and(codex_keyring_store::is_interaction_required)
+    })
+}
 
 /// Reject local MCP login before discovery, callback setup, or credential access.
 pub fn ensure_oauth_storage_enabled(mode: OAuthCredentialsStoreMode) -> Result<()> {
@@ -231,7 +271,7 @@ impl StoredOAuthCredentialSnapshot {
         keyring_backend_kind: AuthKeyringBackendKind,
     ) -> Result<Option<Self>> {
         match try_resolve_oauth_tokens_from_store_policy(
-            &DefaultKeyringStore,
+            &McpKeyringStore,
             server_name,
             url,
             store_mode,
@@ -284,7 +324,7 @@ impl StoredOAuthCredentialSnapshot {
         }
 
         let mut observation = telemetry::resolved(self.store, Operation::Load);
-        let result = self.store.try_load(&DefaultKeyringStore, server_name, url);
+        let result = self.store.try_load(&McpKeyringStore, server_name, url);
         observation.record_load_attempt(telemetry::store(self.store), &result);
         if matches!(self.store.backend, resolved_store::Backend::Keyring(_))
             && let Err(error) = &result
@@ -327,7 +367,7 @@ pub(crate) fn oauth_token_status(
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<StoredOAuthTokenStatus> {
     let resolved = resolve_oauth_tokens_from_store_policy(
-        &DefaultKeyringStore,
+        &McpKeyringStore,
         server_name,
         url,
         store_mode,
@@ -361,7 +401,7 @@ pub fn stored_oauth_credential_snapshot(
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<Option<StoredOAuthCredentialSnapshot>> {
     let Some(resolved) = resolve_oauth_tokens_from_store_policy(
-        &DefaultKeyringStore,
+        &McpKeyringStore,
         server_name,
         url,
         store_mode,
@@ -442,6 +482,7 @@ fn refresh_expires_in_from_timestamp(tokens: &mut StoredOAuthTokens) {
 }
 
 fn load_oauth_tokens_from_keyring<K: KeyringStore + Clone + 'static>(
+    owner: KeyringOwner,
     keyring_store: &K,
     keyring_backend_kind: AuthKeyringBackendKind,
     server_name: &str,
@@ -449,23 +490,24 @@ fn load_oauth_tokens_from_keyring<K: KeyringStore + Clone + 'static>(
 ) -> std::result::Result<Option<StoredOAuthTokens>, OAuthKeyringLoadError> {
     match keyring_backend_kind {
         AuthKeyringBackendKind::Direct => {
-            load_oauth_tokens_from_direct_keyring(keyring_store, server_name, url)
+            load_oauth_tokens_from_direct_keyring(owner, keyring_store, server_name, url)
                 .map_err(OAuthKeyringLoadError::Backend)
         }
         AuthKeyringBackendKind::Secrets => {
             let guard = OAuthStoreLock::acquire_for_read(OAuthStore::Secrets)?;
-            load_oauth_tokens_from_secrets_keyring(keyring_store, server_name, url, guard)
+            load_oauth_tokens_from_secrets_keyring(owner, keyring_store, server_name, url, guard)
         }
     }
 }
 
 fn load_oauth_tokens_from_direct_keyring<K: KeyringStore>(
+    owner: KeyringOwner,
     keyring_store: &K,
     server_name: &str,
     url: &str,
 ) -> Result<Option<StoredOAuthTokens>> {
     let key = compute_store_key(server_name, url)?;
-    match keyring_store.load(KEYRING_SERVICE, &key) {
+    match keyring_store.load(owner.service(), &key) {
         Ok(Some(serialized)) => {
             let mut tokens: StoredOAuthTokens = serde_json::from_str(&serialized)
                 .context("failed to deserialize OAuth tokens from keyring")?;
@@ -478,6 +520,7 @@ fn load_oauth_tokens_from_direct_keyring<K: KeyringStore>(
 }
 
 fn load_oauth_tokens_from_secrets_keyring<K: KeyringStore + Clone + 'static>(
+    owner: KeyringOwner,
     keyring_store: &K,
     server_name: &str,
     url: &str,
@@ -487,7 +530,7 @@ fn load_oauth_tokens_from_secrets_keyring<K: KeyringStore + Clone + 'static>(
     let backend = LocalSecretsBackend::new_with_namespace(
         codex_home.to_path_buf(),
         Arc::new(keyring_store.clone()),
-        LocalSecretsNamespace::McpOAuth,
+        owner.namespace(),
     );
     let snapshot = backend
         .read_snapshot()
@@ -499,10 +542,15 @@ fn load_oauth_tokens_from_secrets_keyring<K: KeyringStore + Clone + 'static>(
         return Ok(None);
     };
     let secret_name = compute_secret_name(server_name, url)?;
-    match snapshot
-        .get(&SecretScope::Global, &secret_name)
-        .context("failed to load MCP OAuth tokens from encrypted storage")?
+    let result = snapshot.get(&SecretScope::Global, &secret_name);
+    #[cfg(target_os = "macos")]
+    if owner == KeyringOwner::OpenAi
+        && let Err(error) = &result
+        && interaction_required(error)
     {
+        crate::keychain::pending_encrypted(&codex_home, compute_store_key(server_name, url)?)?;
+    }
+    match result.context("failed to load MCP OAuth tokens from encrypted storage")? {
         Some(serialized) => {
             let mut tokens: StoredOAuthTokens = serde_json::from_str(&serialized)
                 .context("failed to deserialize OAuth tokens from encrypted storage")?;
@@ -544,22 +592,19 @@ pub(crate) fn save_oauth_tokens_with_lock_held(
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<()> {
     invalidate_enterprise_credential_version(server_name, &tokens.url, lock)?;
-    let keyring_store = DefaultKeyringStore;
+    let keyring_store = McpKeyringStore;
     let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Save);
     match store_mode {
-        EnabledStoreMode::Auto => save_oauth_tokens_with_keyring_with_fallback_to_file(
-            &keyring_store,
-            keyring_backend_kind,
-            server_name,
-            tokens,
-        ),
+        EnabledStoreMode::Auto => {
+            save_oauth_tokens_auto(&keyring_store, keyring_backend_kind, server_name, tokens)
+        }
         EnabledStoreMode::File => {
             let result = save_oauth_tokens_to_file(tokens);
             observation.record_save_attempt(Store::File, &result);
             result
         }
         EnabledStoreMode::Keyring => {
-            let result = save_oauth_tokens_with_keyring_and_cleanup_file(
+            let result = save_keyring_login(
                 &keyring_store,
                 store_mode,
                 keyring_backend_kind,
@@ -576,6 +621,7 @@ pub(crate) fn save_oauth_tokens_with_lock_held(
 }
 
 fn save_oauth_tokens_with_keyring<K: KeyringStore + Clone + 'static>(
+    owner: KeyringOwner,
     keyring_store: &K,
     keyring_backend_kind: AuthKeyringBackendKind,
     server_name: &str,
@@ -585,15 +631,16 @@ fn save_oauth_tokens_with_keyring<K: KeyringStore + Clone + 'static>(
     // policy resolution may clean up or update the non-selected store.
     match keyring_backend_kind {
         AuthKeyringBackendKind::Direct => {
-            save_oauth_tokens_to_direct_keyring(keyring_store, server_name, tokens)
+            save_oauth_tokens_to_direct_keyring(owner, keyring_store, server_name, tokens)
         }
         AuthKeyringBackendKind::Secrets => {
-            save_oauth_tokens_to_secrets_keyring(keyring_store, server_name, tokens)
+            save_oauth_tokens_to_secrets_keyring(owner, keyring_store, server_name, tokens)
         }
     }
 }
 
 fn save_oauth_tokens_to_direct_keyring<K: KeyringStore>(
+    owner: KeyringOwner,
     keyring_store: &K,
     server_name: &str,
     tokens: &StoredOAuthTokens,
@@ -602,13 +649,14 @@ fn save_oauth_tokens_to_direct_keyring<K: KeyringStore>(
 
     let key = compute_store_key(server_name, &tokens.url)?;
     keyring_store
-        .save(KEYRING_SERVICE, &key, &serialized)
+        .save(owner.service(), &key, &serialized)
         .map_err(std::io::Error::from)
         .context("failed to write OAuth tokens to keyring")
 }
 
 /// Saves one credential while holding the Secrets aggregate-store lock across the mutation.
 fn save_oauth_tokens_to_secrets_keyring<K: KeyringStore + Clone + 'static>(
+    owner: KeyringOwner,
     keyring_store: &K,
     server_name: &str,
     tokens: &StoredOAuthTokens,
@@ -617,6 +665,7 @@ fn save_oauth_tokens_to_secrets_keyring<K: KeyringStore + Clone + 'static>(
     let _store_lock =
         OAuthStoreLock::acquire_for_write(OAuthStore::Secrets, OAuthStoreWriteOperation::Save)?;
     save_oauth_tokens_to_secrets_keyring_with_lock_held(
+        owner,
         keyring_store,
         server_name,
         tokens,
@@ -626,6 +675,7 @@ fn save_oauth_tokens_to_secrets_keyring<K: KeyringStore + Clone + 'static>(
 
 /// Writes one credential to Secrets. The caller must hold the Secrets aggregate-store lock.
 fn save_oauth_tokens_to_secrets_keyring_with_lock_held<K: KeyringStore + Clone + 'static>(
+    owner: KeyringOwner,
     keyring_store: &K,
     server_name: &str,
     tokens: &StoredOAuthTokens,
@@ -636,7 +686,7 @@ fn save_oauth_tokens_to_secrets_keyring_with_lock_held<K: KeyringStore + Clone +
         codex_home.to_path_buf(),
         SecretsBackendKind::Local,
         Arc::new(keyring_store.clone()),
-        LocalSecretsNamespace::McpOAuth,
+        owner.namespace(),
     );
     let secret_name = compute_secret_name(server_name, &tokens.url)?;
     manager
@@ -644,27 +694,46 @@ fn save_oauth_tokens_to_secrets_keyring_with_lock_held<K: KeyringStore + Clone +
         .context("failed to write OAuth tokens to encrypted storage")
 }
 
-/// Saves to the selected keyring backend, then best-effort removes the fallback File entry.
-fn save_oauth_tokens_with_keyring_and_cleanup_file<K: KeyringStore + Clone + 'static>(
+/// [ag] Preserve the shared file when a Mac user creates a separate login.
+fn save_keyring_login<K: KeyringStore + Clone + 'static>(
     keyring_store: &K,
     store_mode: EnabledStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
     server_name: &str,
     tokens: &StoredOAuthTokens,
 ) -> Result<()> {
-    save_oauth_tokens_with_keyring(keyring_store, keyring_backend_kind, server_name, tokens)?;
+    let saved = save_oauth_tokens_with_keyring(
+        KeyringOwner::Local,
+        keyring_store,
+        keyring_backend_kind,
+        server_name,
+        tokens,
+    );
+    #[cfg(target_os = "macos")]
+    let saved = saved.context(
+        "Cannot save this MCP login in Keychain. Check Keychain access in Configuration and retry sign-in.",
+    );
+    saved?;
     let key = compute_store_key(server_name, &tokens.url)?;
-    let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Cleanup);
-    let result = delete_oauth_tokens_from_file(server_name, &tokens.url, &key);
-    observation.record_delete_attempt(Store::File, &result);
-    if result.is_err() {
-        warn!("failed to remove OAuth tokens from fallback storage");
+    #[cfg(target_os = "macos")]
+    {
+        let _ = store_mode;
+        crate::keychain::stop_sharing(&find_codex_home()?, &key)
     }
-    drop(observation);
-    Ok(())
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut observation =
+            telemetry::policy(store_mode, keyring_backend_kind, Operation::Cleanup);
+        let result = delete_oauth_tokens_from_file(server_name, &tokens.url, &key);
+        observation.record_delete_attempt(Store::File, &result);
+        if result.is_err() {
+            warn!("failed to remove OAuth tokens from fallback storage");
+        }
+        Ok(())
+    }
 }
 
-fn save_oauth_tokens_with_keyring_with_fallback_to_file<K: KeyringStore + Clone + 'static>(
+fn save_oauth_tokens_auto<K: KeyringStore + Clone + 'static>(
     keyring_store: &K,
     keyring_backend_kind: AuthKeyringBackendKind,
     server_name: &str,
@@ -675,7 +744,7 @@ fn save_oauth_tokens_with_keyring_with_fallback_to_file<K: KeyringStore + Clone 
         keyring_backend_kind,
         Operation::Save,
     );
-    let result = save_oauth_tokens_with_keyring_and_cleanup_file(
+    let result = save_keyring_login(
         keyring_store,
         EnabledStoreMode::Auto,
         keyring_backend_kind,
@@ -688,7 +757,11 @@ fn save_oauth_tokens_with_keyring_with_fallback_to_file<K: KeyringStore + Clone 
         // As on load, a store lock failure is a coordination failure rather than evidence that
         // the keyring backend is unavailable. Falling back could leave a newer File token hidden
         // behind a stale Secrets entry.
-        Err(error) if error.downcast_ref::<OAuthStoreLockFailure>().is_some() => {
+        // [ag] Never turn a failed Keychain write into a plaintext login.
+        Err(error)
+            if cfg!(target_os = "macos")
+                || error.downcast_ref::<OAuthStoreLockFailure>().is_some() =>
+        {
             telemetry::record_secure_error(&mut observation, error.as_ref());
             Err(error)
         }
@@ -724,8 +797,8 @@ pub(crate) fn delete_oauth_tokens_with_lock_held(
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<bool> {
     invalidate_enterprise_credential_version(server_name, url, lock)?;
-    let keyring_store = DefaultKeyringStore;
-    delete_oauth_tokens_from_keyring_and_file(
+    let keyring_store = McpKeyringStore;
+    delete_login(
         &keyring_store,
         store_mode,
         keyring_backend_kind,
@@ -734,7 +807,7 @@ pub(crate) fn delete_oauth_tokens_with_lock_held(
     )
 }
 
-fn delete_oauth_tokens_from_keyring_and_file<K: KeyringStore + Clone + 'static>(
+fn delete_login<K: KeyringStore + Clone + 'static>(
     keyring_store: &K,
     store_mode: EnabledStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
@@ -743,25 +816,57 @@ fn delete_oauth_tokens_from_keyring_and_file<K: KeyringStore + Clone + 'static>(
 ) -> Result<bool> {
     let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Delete);
     let result = compute_store_key(server_name, url).and_then(|key| {
-        let keyring_result =
-            delete_oauth_tokens_from_keyring(keyring_store, keyring_backend_kind, server_name, url);
-        let keyring_removed = match keyring_result {
-            Ok(removed) => removed,
-            Err(error) => {
-                warn!("failed to delete OAuth tokens from keyring");
-                match store_mode {
-                    EnabledStoreMode::Auto | EnabledStoreMode::Keyring => {
-                        return Err(error).context("failed to delete OAuth tokens from keyring");
-                    }
-                    EnabledStoreMode::File => false,
-                }
+        #[cfg(target_os = "macos")]
+        {
+            if matches!(store_mode, EnabledStoreMode::File) {
+                return delete_oauth_tokens_from_file(server_name, url, &key);
             }
-        };
+            // [ag] Deleting a fork login must not expose an older shared login.
+            let removed = delete_oauth_tokens_from_keyring(
+                keyring_store,
+                keyring_backend_kind,
+                server_name,
+                url,
+            )?;
+            let home = find_codex_home()?;
+            crate::keychain::stop_sharing(&home, &key)?;
+            Ok(removed)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let keyring_result = delete_oauth_tokens_from_keyring(
+                keyring_store,
+                keyring_backend_kind,
+                server_name,
+                url,
+            );
+            let keyring_removed = match keyring_result {
+                Ok(removed) => removed,
+                Err(error) => {
+                    warn!("failed to delete OAuth tokens from keyring");
+                    match store_mode {
+                        EnabledStoreMode::Auto | EnabledStoreMode::Keyring => {
+                            return Err(error)
+                                .context("failed to delete OAuth tokens from keyring");
+                        }
+                        EnabledStoreMode::File => false,
+                    }
+                }
+            };
 
-        let file_removed = delete_oauth_tokens_from_file(server_name, url, &key)?;
-        Ok(keyring_removed || file_removed)
+            let file_removed = delete_oauth_tokens_from_file(server_name, url, &key)?;
+            Ok(keyring_removed || file_removed)
+        }
     });
-    observation.record_delete_attempt(Store::Multiple, &result);
+    let target = if cfg!(target_os = "macos") {
+        match store_mode {
+            EnabledStoreMode::File => Store::File,
+            _ => telemetry::keyring(keyring_backend_kind),
+        }
+    } else {
+        Store::Multiple
+    };
+    observation.record_delete_attempt(target, &result);
     result
 }
 
@@ -792,7 +897,7 @@ fn delete_oauth_tokens_from_direct_keyring<K: KeyringStore>(
 ) -> Result<bool> {
     let key = compute_store_key(server_name, url)?;
     keyring_store
-        .delete(KEYRING_SERVICE, &key)
+        .delete(KeyringOwner::Local.service(), &key)
         .map_err(|error| Error::new(std::io::Error::from(error)))
 }
 
@@ -808,7 +913,7 @@ fn delete_oauth_tokens_from_secrets_keyring<K: KeyringStore + Clone + 'static>(
         codex_home.to_path_buf(),
         SecretsBackendKind::Local,
         Arc::new(keyring_store.clone()),
-        LocalSecretsNamespace::McpOAuth,
+        KeyringOwner::Local.namespace(),
     );
     let secret_name = compute_secret_name(server_name, url)?;
     let secrets_removed = manager
@@ -901,7 +1006,7 @@ impl OAuthPersistor {
         let current = tokio::task::spawn_blocking(move || {
             inner
                 .credential_store
-                .load(&DefaultKeyringStore, &inner.server_name, &inner.url)
+                .load(&McpKeyringStore, &inner.server_name, &inner.url)
         })
         .await
         .map_err(|_| {
@@ -1005,7 +1110,7 @@ impl OAuthPersistor {
                 let updated_grant = scopes_changed.then(|| stored.clone());
                 if last_credentials.as_ref() != Some(&stored) {
                     self.inner.credential_store.save_with_refresh_telemetry(
-                        &DefaultKeyringStore,
+                        &McpKeyringStore,
                         &self.inner.server_name,
                         last_credentials.as_ref(),
                         &stored,
@@ -1018,7 +1123,7 @@ impl OAuthPersistor {
                 let mut last_credentials = self.inner.last_credentials.lock().await;
                 if last_credentials.take().is_some()
                     && let Err(error) = self.inner.credential_store.delete(
-                        &DefaultKeyringStore,
+                        &McpKeyringStore,
                         &self.inner.server_name,
                         &self.inner.url,
                     )
@@ -1401,12 +1506,16 @@ mod tests {
     use super::*;
     use anyhow::Result;
     use codex_keyring_store::tests::MockKeyringStore;
+    #[cfg(not(target_os = "macos"))]
     use codex_secrets::compute_keyring_account;
     use keyring::Error as KeyringError;
     use pretty_assertions::assert_eq;
     use std::sync::Arc;
     #[path = "credential_store_tests.rs"]
     mod credential_store_tests;
+    #[cfg(target_os = "macos")]
+    #[path = "keychain_tests.rs"]
+    mod keychain_tests;
     #[path = "persistor_tests.rs"]
     mod persistor_tests;
     #[path = "telemetry_tests.rs"]
@@ -1542,6 +1651,7 @@ mod tests {
         let fallback_path = super::fallback_file_path()?;
         let fallback_before = fs::read(&fallback_path)?;
         super::save_oauth_tokens_with_keyring(
+            KeyringOwner::Local,
             &store,
             AuthKeyringBackendKind::Direct,
             &keyring_tokens.server_name,
@@ -1565,7 +1675,7 @@ mod tests {
 
         super::save_oauth_tokens_to_file(&tokens)?;
 
-        super::save_oauth_tokens_with_keyring_with_fallback_to_file(
+        super::save_oauth_tokens_auto(
             &store,
             AuthKeyringBackendKind::Direct,
             &tokens.server_name,
@@ -1573,13 +1683,14 @@ mod tests {
         )?;
 
         let fallback_path = super::fallback_file_path()?;
-        assert!(!fallback_path.exists(), "fallback file should be removed");
+        assert_eq!(fallback_path.exists(), cfg!(target_os = "macos"));
         let stored = store.saved_value(&key).expect("value saved to keyring");
         assert_eq!(serde_json::from_str::<StoredOAuthTokens>(&stored)?, tokens);
         Ok(())
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn save_oauth_tokens_writes_fallback_when_keyring_fails() -> Result<()> {
         let _env = TempCodexHome::new();
         let store = MockKeyringStore::default();
@@ -1587,7 +1698,7 @@ mod tests {
         let key = super::compute_store_key(&tokens.server_name, &tokens.url)?;
         store.set_error(&key, KeyringError::Invalid("error".into(), "save".into()));
 
-        super::save_oauth_tokens_with_keyring_with_fallback_to_file(
+        super::save_oauth_tokens_auto(
             &store,
             AuthKeyringBackendKind::Direct,
             &tokens.server_name,
@@ -1705,7 +1816,7 @@ mod tests {
         store.save(KEYRING_SERVICE, &key, &serialized)?;
         super::save_oauth_tokens_to_file(&tokens)?;
 
-        super::save_oauth_tokens_with_keyring_with_fallback_to_file(
+        super::save_oauth_tokens_auto(
             &store,
             AuthKeyringBackendKind::Secrets,
             &tokens.server_name,
@@ -1716,7 +1827,7 @@ mod tests {
             env.path().to_path_buf(),
             SecretsBackendKind::Local,
             Arc::new(store.clone()),
-            LocalSecretsNamespace::McpOAuth,
+            KeyringOwner::Local.namespace(),
         );
         let secret_name = super::compute_secret_name(&tokens.server_name, &tokens.url)?;
         let stored = manager
@@ -1724,9 +1835,17 @@ mod tests {
             .expect("tokens should be saved to encrypted storage");
         assert_eq!(serde_json::from_str::<StoredOAuthTokens>(&stored)?, tokens);
         assert_eq!(store.saved_value(&key), Some(serialized));
-        assert!(env.path().join("secrets").join("mcp_oauth.age").exists());
+        let name = if cfg!(target_os = "macos") {
+            "agoodkind_mcp_oauth.age"
+        } else {
+            "mcp_oauth.age"
+        };
+        assert!(env.path().join("secrets").join(name).exists());
         assert!(!env.path().join("secrets").join("local.age").exists());
-        assert!(!super::fallback_file_path()?.exists());
+        assert_eq!(
+            super::fallback_file_path()?.exists(),
+            cfg!(target_os = "macos")
+        );
         Ok(())
     }
 
@@ -1738,6 +1857,7 @@ mod tests {
         let expected = tokens.clone();
 
         super::save_oauth_tokens_with_keyring(
+            KeyringOwner::Local,
             &store,
             AuthKeyringBackendKind::Secrets,
             &tokens.server_name,
@@ -1745,6 +1865,7 @@ mod tests {
         )?;
 
         let loaded = super::load_oauth_tokens_from_keyring(
+            KeyringOwner::Local,
             &store,
             AuthKeyringBackendKind::Secrets,
             &tokens.server_name,
@@ -1765,6 +1886,7 @@ mod tests {
         store.save(KEYRING_SERVICE, &key, &serialized)?;
 
         let loaded = super::load_oauth_tokens_from_keyring(
+            KeyringOwner::Local,
             &store,
             AuthKeyringBackendKind::Secrets,
             &tokens.server_name,
@@ -1776,6 +1898,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn save_oauth_tokens_with_secrets_backend_falls_back_to_file_when_keyring_fails() -> Result<()>
     {
         let env = TempCodexHome::new();
@@ -1786,7 +1909,7 @@ mod tests {
         );
         let tokens = sample_tokens();
 
-        super::save_oauth_tokens_with_keyring_with_fallback_to_file(
+        super::save_oauth_tokens_auto(
             &store,
             AuthKeyringBackendKind::Secrets,
             &tokens.server_name,
@@ -1800,7 +1923,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_oauth_tokens_with_secrets_backend_removes_secrets_and_file() -> Result<()> {
+    fn delete_oauth_tokens_with_secrets_backend_removes_local_logins() -> Result<()> {
         let env = TempCodexHome::new();
         let store = MockKeyringStore::default();
         let tokens = sample_tokens();
@@ -1808,6 +1931,7 @@ mod tests {
         let key = super::compute_store_key(&tokens.server_name, &tokens.url)?;
         store.save(KEYRING_SERVICE, &key, &serialized)?;
         super::save_oauth_tokens_with_keyring(
+            KeyringOwner::Local,
             &store,
             AuthKeyringBackendKind::Secrets,
             &tokens.server_name,
@@ -1816,7 +1940,7 @@ mod tests {
         store.save(KEYRING_SERVICE, &key, &serialized)?;
         super::save_oauth_tokens_to_file(&tokens)?;
 
-        let removed = super::delete_oauth_tokens_from_keyring_and_file(
+        let removed = super::delete_login(
             &store,
             EnabledStoreMode::Auto,
             AuthKeyringBackendKind::Secrets,
@@ -1828,18 +1952,21 @@ mod tests {
             env.path().to_path_buf(),
             SecretsBackendKind::Local,
             Arc::new(store.clone()),
-            LocalSecretsNamespace::McpOAuth,
+            KeyringOwner::Local.namespace(),
         );
         let secret_name = super::compute_secret_name(&tokens.server_name, &tokens.url)?;
         assert!(removed);
         assert!(manager.get(&SecretScope::Global, &secret_name)?.is_none());
         assert!(store.saved_value(&key).is_none());
-        assert!(!super::fallback_file_path()?.exists());
+        assert_eq!(
+            super::fallback_file_path()?.exists(),
+            cfg!(target_os = "macos")
+        );
         Ok(())
     }
 
     #[test]
-    fn delete_oauth_tokens_removes_all_storage() -> Result<()> {
+    fn delete_oauth_tokens_preserves_unrelated_entries() -> Result<()> {
         let _env = TempCodexHome::new();
         let store = MockKeyringStore::default();
         let tokens = sample_tokens();
@@ -1860,7 +1987,7 @@ mod tests {
         entries.insert(other_key.clone(), FallbackTokenEntry::from(&other));
         write_fallback_file(&entries)?;
 
-        let removed = super::delete_oauth_tokens_from_keyring_and_file(
+        let removed = super::delete_login(
             &store,
             EnabledStoreMode::Auto,
             AuthKeyringBackendKind::Direct,
@@ -1870,7 +1997,12 @@ mod tests {
         assert!(removed);
         assert!(!store.contains(&key));
         let remaining = read_fallback_file_unlocked()?.expect("other credential");
-        assert_eq!(remaining.into_keys().collect::<Vec<_>>(), vec![other_key]);
+        if cfg!(target_os = "macos") {
+            assert_eq!(remaining.len(), 3);
+            assert!(remaining.contains_key(&other_key));
+        } else {
+            assert_eq!(remaining.into_keys().collect::<Vec<_>>(), vec![other_key]);
+        }
         Ok(())
     }
 
@@ -1898,7 +2030,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_oauth_tokens_file_mode_removes_keyring_only_entry() -> Result<()> {
+    fn delete_oauth_tokens_auto_removes_keyring_only_entry() -> Result<()> {
         let _env = TempCodexHome::new();
         let store = MockKeyringStore::default();
         let tokens = sample_tokens();
@@ -1907,7 +2039,7 @@ mod tests {
         store.save(KEYRING_SERVICE, &key, &serialized)?;
         assert!(store.contains(&key));
 
-        let removed = super::delete_oauth_tokens_from_keyring_and_file(
+        let removed = super::delete_login(
             &store,
             EnabledStoreMode::Auto,
             AuthKeyringBackendKind::Direct,
@@ -1929,7 +2061,7 @@ mod tests {
         store.set_error(&key, KeyringError::Invalid("error".into(), "delete".into()));
         super::save_oauth_tokens_to_file(&tokens).unwrap();
 
-        let result = super::delete_oauth_tokens_from_keyring_and_file(
+        let result = super::delete_login(
             &store,
             EnabledStoreMode::Auto,
             AuthKeyringBackendKind::Direct,

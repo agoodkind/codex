@@ -3,10 +3,10 @@
 
 use std::future::Future;
 
+use crate::McpKeyringStore;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
-use codex_keyring_store::DefaultKeyringStore;
 use codex_keyring_store::KeyringStore;
 use oauth2::TokenResponse;
 use tracing::instrument::WithSubscriber;
@@ -31,6 +31,8 @@ use crate::oauth::invalidate_enterprise_credential_version;
 pub struct EmaCredentialSnapshot {
     snapshot: StoredOAuthCredentialSnapshot,
     version: EnterpriseOAuthGeneration,
+    #[cfg(target_os = "macos")]
+    shared_version: Option<EnterpriseOAuthGeneration>,
 }
 
 /// A credential snapshot admitted by a short generation check.
@@ -90,9 +92,27 @@ pub(crate) fn stored_ema_subject(tokens: &StoredOAuthTokens) -> Result<EmaSubjec
 }
 
 impl StoredOAuthCredentialSnapshot {
+    // [ag] Check OpenAI's grant version as well as the fork's local logout marker.
+    #[cfg(target_os = "macos")]
+    fn shared_version(
+        &self,
+        lock: &RefreshCredentialLock,
+    ) -> Result<Option<EnterpriseOAuthGeneration>> {
+        if !self.store.shared() {
+            return Ok(None);
+        }
+        EnterpriseOAuthGenerationFile::open(
+            &self.credentials.server_name,
+            &self.credentials.url,
+            EnterpriseOAuthGenerationKind::SharedCredential,
+            lock,
+        )?
+        .current()
+    }
+
     /// Bind the record and its version under one lease, validating any earlier snapshot read.
     pub async fn pin_ema_credentials(self) -> Result<EmaCredentialSnapshot> {
-        self.pin_ema_credentials_in(&DefaultKeyringStore).await
+        self.pin_ema_credentials_in(&McpKeyringStore).await
     }
 
     async fn pin_ema_credentials_in<K: KeyringStore + Clone + 'static>(
@@ -124,6 +144,8 @@ impl StoredOAuthCredentialSnapshot {
                     None => versions.replace()?,
                 };
                 Ok(EmaCredentialSnapshot {
+                    #[cfg(target_os = "macos")]
+                    shared_version: self.shared_version(&lock)?,
                     snapshot: self,
                     version,
                 })
@@ -142,6 +164,18 @@ impl StoredOAuthCredentialSnapshot {
 }
 
 impl EmaCredentialSnapshot {
+    fn matches_version(
+        &self,
+        versions: &EnterpriseOAuthGenerationFile,
+        _lock: &RefreshCredentialLock,
+    ) -> Result<bool> {
+        #[cfg(target_os = "macos")]
+        if self.snapshot.shared_version(_lock)? != self.shared_version {
+            return Ok(false);
+        }
+        Ok(versions.current()?.as_ref() == Some(&self.version))
+    }
+
     /// Validate the pinned version under the credential lock without reading the keyring.
     pub async fn acquire_current_ema_credentials(&self) -> Result<EmaCredentialLease> {
         let credential_lock = RefreshCredentialLock::acquire_for_server(
@@ -161,7 +195,7 @@ impl EmaCredentialSnapshot {
                     EnterpriseOAuthGenerationKind::Credential,
                     &credential_lock,
                 )?;
-                if versions.current()?.as_ref() != Some(&pinned.version) {
+                if !pinned.matches_version(&versions, &credential_lock)? {
                     return Err(ema_reauthentication_required(
                         "enterprise credentials changed; reconnect",
                     ));
@@ -187,7 +221,7 @@ impl EmaCredentialSnapshot {
         &self,
         is_current: impl Future<Output = bool> + Send,
     ) -> Result<()> {
-        self.invalidate_ema_credentials_if_current_in(&DefaultKeyringStore, is_current)
+        self.invalidate_ema_credentials_if_current_in(&McpKeyringStore, is_current)
             .await
     }
 
@@ -220,7 +254,7 @@ impl EmaCredentialSnapshot {
                     EnterpriseOAuthGenerationKind::Credential,
                     &credential_lock,
                 )?;
-                if versions.current()?.as_ref() != Some(&pinned.version) {
+                if !pinned.matches_version(&versions, &credential_lock)? {
                     return Ok(());
                 }
                 if let Some(mut latest) =

@@ -4,6 +4,8 @@
 //! and interaction live in later modules so they can consume one ordered catalog.
 
 mod input;
+#[cfg(target_os = "macos")]
+pub(crate) mod keychain;
 mod render;
 mod toggle;
 pub(crate) use render::EFFECTS_VIEW_ID;
@@ -62,6 +64,8 @@ pub(crate) enum ConfigEditor {
     TerminalTitle,
     Keyboard,
     ModelProviders,
+    #[cfg(target_os = "macos")]
+    KeychainAccess,
     ReasoningSummary,
     MouseScrollSpeed,
     SessionPickerLayout,
@@ -94,6 +98,8 @@ pub(crate) struct ConfigPanelStatus {
     pub(crate) copy_on_select: bool,
     pub(crate) right_click_paste: Result<bool, &'static str>,
     pub(crate) custom_notification_filters: bool,
+    #[cfg(target_os = "macos")]
+    pub(crate) keychain_access: bool,
     pub(crate) reasoning_summary: Result<Option<ReasoningSummary>, &'static str>,
 }
 
@@ -157,6 +163,8 @@ impl ConfigEditor {
     fn value(self, tui: &Tui, status: ConfigPanelStatus) -> ConfigSettingValue {
         let label = match self {
             Self::ModelProviders => "Choose".to_string(),
+            #[cfg(target_os = "macos")]
+            Self::KeychainAccess => "Configure".into(),
             Self::ReasoningSummary => match status.reasoning_summary {
                 Ok(summary) => reasoning_summary_label(summary).into(),
                 Err(reason) => return ConfigSettingValue::Unavailable { reason },
@@ -492,6 +500,17 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
                 setting: ConfigToggle::CollapseTurnDetails,
                 enabled: ConfigToggle::CollapseTurnDetails.enabled(tui),
             },
+        });
+    }
+    // [ag] Only local sessions can request access to this Mac's saved MCP logins.
+    #[cfg(target_os = "macos")]
+    if status.keychain_access {
+        settings.push(ConfigSetting {
+            section: ConfigSection::Sessions,
+            label: "Keychain access",
+            description: "Request access to saved MCP logins or change the startup reminder",
+            keywords: "macos codex permission credentials oauth",
+            value: ConfigEditor::KeychainAccess.value(tui, status),
         });
     }
     settings

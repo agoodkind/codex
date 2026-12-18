@@ -28,6 +28,8 @@ const STATUS: ConfigPanelStatus = ConfigPanelStatus {
     copy_on_select: true,
     right_click_paste: Ok(false),
     custom_notification_filters: false,
+    #[cfg(target_os = "macos")]
+    keychain_access: false,
     reasoning_summary: Ok(None),
 };
 
@@ -88,6 +90,28 @@ fn config_panel_renders_each_group_at_a_stable_height() {
             .picker
             .handle_key_event(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ag_keychain_access_opens_from_configuration_search() {
+    let (tx, mut rx) = unbounded_channel();
+    let mut panel = ConfigPanel::new(
+        &Tui::default(),
+        AppEventSender::new(tx),
+        RuntimeKeymap::default_list(),
+        ConfigPanelStatus {
+            keychain_access: true,
+            ..STATUS
+        },
+    );
+    panel.handle_key_event(KeyCode::Char('/').into());
+    assert!(panel.handle_paste("keychain".to_string()));
+    panel.handle_key_event(KeyCode::Enter.into());
+    assert!(matches!(
+        rx.try_recv().expect("open Keychain access"),
+        AppEvent::OpenConfigEditor(handoff) if handoff.editor == ConfigEditor::KeychainAccess
+    ));
 }
 
 #[test]

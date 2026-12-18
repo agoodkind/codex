@@ -4,11 +4,11 @@ use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+use crate::McpKeyringStore;
 use anyhow::Context;
 use anyhow::Error;
 use anyhow::Result;
 use codex_config::McpServerOAuthConfig;
-use codex_keyring_store::DefaultKeyringStore;
 use codex_keyring_store::KeyringStore;
 use oauth2::TokenResponse;
 use rmcp::transport::auth::AuthError;
@@ -37,7 +37,7 @@ pub(super) const REFRESH_REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 
 impl OAuthPersistor {
     pub(crate) async fn refresh_if_needed(&self) -> Result<()> {
-        self.refresh_if_needed_in(&DefaultKeyringStore, REFRESH_REQUEST_TIMEOUT)
+        self.refresh_if_needed_in(&McpKeyringStore, REFRESH_REQUEST_TIMEOUT)
             .await
     }
 

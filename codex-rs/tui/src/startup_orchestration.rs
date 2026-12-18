@@ -408,6 +408,25 @@ pub(super) async fn run_main_inner(
     } else {
         None
     };
+    // [ag] Ask before the terminal starts accepting chat input.
+    #[cfg(target_os = "macos")]
+    if !presentation_target.uses_remote_workspace()
+        && !prepared_environment_manager.default_environment_is_remote()
+        && !crate::cli_restart::resuming()
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
+    {
+        crate::config_panel::keychain::offer_at_startup(
+            &codex_home,
+            presentation
+                .bootstrap_config
+                .config_toml
+                .mcp_oauth_credentials_store
+                .unwrap_or_default(),
+        )
+        .await;
+    }
     // Keep normal terminal signals available until local configuration is ready. Once raw
     // mode begins, StartupDraft immediately takes ownership of input.
     let (initialized_terminal, terminal_restore_guard) = tokio::task::spawn_blocking(|| {

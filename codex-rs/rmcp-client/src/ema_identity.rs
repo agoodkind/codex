@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
+use crate::McpKeyringStore;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
 use codex_config::McpEmaTokenEndpointAuthMethod;
 use codex_exec_server::HttpClient;
-use codex_keyring_store::DefaultKeyringStore;
 use codex_keyring_store::KeyringStore;
 use rmcp::transport::AuthorizationManager;
 use rmcp::transport::auth::AuthorizationMetadata;
@@ -180,7 +180,7 @@ pub(crate) async fn resolve_ema_idp_authorization_manager(
 pub async fn resolve_ema_idp_identity(
     request: EmaIdpIdentityRequest<'_>,
 ) -> Result<EmaIdpIdentity> {
-    resolve_ema_idp_identity_in(request, &DefaultKeyringStore).await
+    resolve_ema_idp_identity_in(request, &McpKeyringStore).await
 }
 
 async fn resolve_ema_idp_identity_in<K: KeyringStore + Clone + 'static>(
