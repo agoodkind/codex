@@ -1,5 +1,7 @@
 # Codex fork changelog
 
+- Terminal snapshot tests use consistent source build inputs across releases. Fork tests check the full CLI version and the Updates tab separately.
+
 - Daemon package tests include the CLI’s fork revision in the package version. Unix tests verify automatic update selection and reject different contents for the same release.
 
 Each fork version combines the upstream OpenAI release number with a `+ag.` fork revision, such as `0.177.4+ag.1`. Release dates use UTC.

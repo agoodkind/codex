@@ -248,6 +248,7 @@ fn permissions_text_for_width(config: &Config, width: u16) -> Option<String> {
 
 #[tokio::test]
 async fn status_snapshot_includes_reasoning_details() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -331,6 +332,7 @@ async fn status_snapshot_includes_reasoning_details() {
 
 #[tokio::test]
 async fn status_snapshot_shows_chatgpt_plan_without_email() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let profile_path = temp_home.path().join("work.config.toml");
     let loader_overrides = LoaderOverrides {
@@ -703,6 +705,7 @@ async fn status_permissions_user_defined_profile_shows_name() {
 
 #[tokio::test]
 async fn status_snapshot_shows_active_user_defined_profile() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -750,6 +753,7 @@ async fn status_snapshot_shows_active_user_defined_profile() {
 
 #[tokio::test]
 async fn status_uses_server_provider_id_and_auth_requirement() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.6-sol".to_string());
@@ -839,6 +843,7 @@ async fn status_uses_server_provider_id_and_auth_requirement() {
 
 #[tokio::test]
 async fn status_snapshot_shows_auto_review_permissions() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -933,6 +938,7 @@ async fn status_permissions_full_disk_managed_without_network_is_external_sandbo
 
 #[tokio::test]
 async fn status_snapshot_includes_forked_from() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -988,6 +994,7 @@ async fn status_snapshot_includes_forked_from() {
 
 #[tokio::test]
 async fn status_snapshot_includes_monthly_limit() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -1055,6 +1062,7 @@ async fn status_snapshot_includes_monthly_limit() {
 
 #[tokio::test]
 async fn status_snapshot_provider_monthly_spend() {
+    let _source = crate::version::source_build();
     let home = TempDir::new().expect("temp home");
     let mut config = test_config(&home).await;
     config.model_provider_id = "gateway".into();
@@ -1126,6 +1134,7 @@ async fn status_snapshot_provider_monthly_spend() {
 
 #[tokio::test]
 async fn status_snapshot_includes_enterprise_monthly_credit_limit() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -1206,6 +1215,7 @@ async fn status_snapshot_includes_enterprise_monthly_credit_limit() {
 
 #[tokio::test]
 async fn status_snapshot_uses_generic_limit_labels_for_unsupported_windows() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -1445,6 +1455,7 @@ async fn status_wraps_long_paths_and_session_ids_without_losing_text() {
 
 #[tokio::test]
 async fn status_snapshot_wraps_in_narrow_terminal() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -1515,6 +1526,7 @@ async fn status_snapshot_wraps_in_narrow_terminal() {
 
 #[tokio::test]
 async fn status_snapshot_wraps_halfwidth_kana_in_narrow_terminal() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     set_workspace_cwd(&mut config, test_path_buf("/workspace/tests").abs());
@@ -1555,6 +1567,7 @@ async fn status_snapshot_wraps_halfwidth_kana_in_narrow_terminal() {
 
 #[tokio::test]
 async fn status_snapshot_shows_missing_limits_message() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -1604,6 +1617,7 @@ async fn status_snapshot_shows_missing_limits_message() {
 
 #[tokio::test]
 async fn status_snapshot_uses_default_reasoning_when_config_empty() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -1700,6 +1714,7 @@ async fn status_snapshot_uses_default_reasoning_when_config_empty() {
 
 #[tokio::test]
 async fn status_snapshot_shows_refreshing_limits_notice() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -1769,6 +1784,7 @@ async fn status_snapshot_shows_refreshing_limits_notice() {
 
 #[tokio::test]
 async fn status_snapshot_includes_credits_and_limits() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex".to_string());
@@ -1847,6 +1863,7 @@ async fn status_snapshot_includes_credits_and_limits() {
 
 #[tokio::test]
 async fn status_snapshot_shows_unavailable_limits_message() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -1971,6 +1988,7 @@ async fn status_snapshot_treats_refreshing_empty_limits_as_unavailable() {
 
 #[tokio::test]
 async fn status_snapshot_shows_stale_limits_message() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex-max".to_string());
@@ -2042,6 +2060,7 @@ async fn status_snapshot_shows_stale_limits_message() {
 
 #[tokio::test]
 async fn status_snapshot_cached_limits_hide_credits_without_flag() {
+    let _source = crate::version::source_build();
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
     config.model = Some("gpt-5.1-codex".to_string());

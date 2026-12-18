@@ -671,6 +671,7 @@ async fn switching_agent_threads_preserves_backend_voice_and_routes_pending_spee
 
 #[tokio::test]
 async fn switching_threads_keeps_the_source_voice_partial_only_on_reattach() {
+    let _source = crate::version::source_build();
     let (mut app, _events, _ops) = make_test_app_with_channels().await;
     let source = ThreadId::new();
     app.bind_thread_view(Some(source));
@@ -903,6 +904,7 @@ async fn queued_voice_caption_after_switch_returns_once_to_its_source_thread() {
 
 #[tokio::test]
 async fn replay_reconciles_only_matching_voice_captions_one_for_one() {
+    let _source = crate::version::source_build();
     let (mut app, _initial_events, _ops) = make_test_app_with_channels().await;
     let source = ThreadId::new();
     let (widget, _, mut events, _) = make_chatwidget_manual_with_sender().await;
@@ -1089,6 +1091,7 @@ async fn inactive_voice_replay_is_bounded_and_discarded_with_its_thread() {
 
 #[tokio::test]
 async fn buffered_voice_items_reconcile_captions_after_thread_switch() {
+    let _source = crate::version::source_build();
     let (mut app, _initial_events, _ops) = make_test_app_with_channels().await;
     let source = ThreadId::new();
     let (widget, _, mut events, _) = make_chatwidget_manual_with_sender().await;
@@ -1306,6 +1309,7 @@ async fn switching_after_voice_ends_keeps_the_caption_for_display_and_replay() {
 
 #[tokio::test]
 async fn completed_voice_caption_survives_repeated_thread_replacement() {
+    let _source = crate::version::source_build();
     let (mut app, mut initial_events, _ops) = make_test_app_with_channels().await;
     let source = ThreadId::new();
     app.bind_thread_view(Some(source));

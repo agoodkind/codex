@@ -412,6 +412,7 @@ experimental_bearer_token = 'fake-provider-token'
 
 #[tokio::test]
 async fn cloud_fresh_session_refreshes_account_without_project_config() -> Result<()> {
+    let _source = crate::version::source_build();
     use crate::app::session_lifecycle::PreparedFreshSession;
     use crate::app::session_lifecycle::ThreadAttachPresentation;
     use codex_app_server_client::AppServerClient;
@@ -906,6 +907,7 @@ async fn new_session_preserves_vim_line_yank() -> Result<()> {
 
 #[tokio::test]
 async fn widget_replacement_preserves_mention_usage_with_history_disabled() -> Result<()> {
+    let _source = crate::version::source_build();
     let (mut app, _events, _ops) = make_test_app_with_channels().await;
     app.local_settings.history.persistence = HistoryPersistence::None;
     let mut tui = crate::tui::test_support::make_test_tui()?;

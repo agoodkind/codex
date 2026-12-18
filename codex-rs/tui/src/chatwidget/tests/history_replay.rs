@@ -14,6 +14,7 @@ use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn resumed_initial_messages_render_history() {
+    let _source = crate::version::source_build();
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_feature_enabled(Feature::CliDaybreak, /*enabled*/ false);
 
@@ -121,7 +122,7 @@ async fn resumed_initial_messages_render_history() {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n")
-        .replace(CODEX_CLI_VERSION, "<VERSION>")
+        .replace(crate::cli_version(), "<VERSION>")
         .replace(
             &test_path_display("/home/user/project"),
             "/home/user/project",
