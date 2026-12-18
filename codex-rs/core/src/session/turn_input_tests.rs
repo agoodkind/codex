@@ -1162,6 +1162,20 @@ fn native_realtime_origin_is_derived_from_host_admission() {
 }
 
 #[test]
+fn ag_prompt_hook_context_stays_with_the_live_input() {
+    let values = std::collections::HashMap::from([("pane".to_owned(), "pane-first".to_owned())]);
+    let mut request = TurnInputRequest::user_input(Vec::new()).on_start(TurnStartOptions {
+        client_context: Some(values.clone()),
+        ..Default::default()
+    });
+    let metadata = user_input_metadata(&mut request, /*realtime_admission*/ None);
+    assert_eq!(metadata.client_context, Some(values));
+    assert!(request.start.client_context.is_none());
+    let queued = serde_json::to_value(metadata).unwrap();
+    assert!(queued.get("client_context").is_none());
+}
+
+#[test]
 fn native_realtime_origin_is_not_restored_from_queued_input() {
     let metadata = UserInputMetadata {
         native_realtime_origin: NativeRealtimeOrigin::Voice {

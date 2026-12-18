@@ -538,6 +538,7 @@ async fn schedule(runtime: &CommandHookRuntime, handler: ConfiguredHandler, cwd:
     };
     engine
         .run_user_prompt_submit(UserPromptSubmitRequest {
+            client_context: None,
             session_id: ThreadId::new(),
             turn_id: "async-test-turn".to_string(),
             subagent: None,

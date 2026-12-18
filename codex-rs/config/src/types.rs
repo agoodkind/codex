@@ -995,6 +995,11 @@ where
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct Tui {
+    /// [ag] Local terminals share these nonsecret environment variables with
+    /// UserPromptSubmit hooks. Only the user configuration can select variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hook_context_env: Vec<String>,
+
     /// Preferred hosts for new conversations, indexed by project and local user identity.
     /// Read from the user configuration only; values are never endpoints or credentials.
     #[serde(default)]

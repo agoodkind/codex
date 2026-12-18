@@ -5820,6 +5820,13 @@
           "description": "Own the fullscreen transcript, including scrolling, selection, and search. Defaults to `true`; alternate-screen restrictions take precedence.",
           "type": "boolean"
         },
+        "hook_context_env": {
+          "description": "[ag] Local terminals share these nonsecret environment variables with UserPromptSubmit hooks. Only the user configuration can select variables.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "keymap": {
           "allOf": [
             {

@@ -613,6 +613,9 @@ pub(crate) struct UserPromptSubmitCommandInput {
     #[schemars(schema_with = "permission_mode_schema")]
     pub permission_mode: String,
     pub prompt: String,
+    // [ag] Older clients omit this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_context: Option<std::collections::HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
