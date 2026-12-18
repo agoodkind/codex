@@ -1,0 +1,15 @@
+# [ag] Prepare the hosted Linux test runner.
+name: Prepare the hosted Linux test runner
+description: Prepare the hosted Linux test runner for the Codex fork.
+runs:
+  using: composite
+  steps:
+    - name: Free space for test binaries on hosted Linux runners
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      run: sudo rm -rf /usr/local/lib/android/sdk
+    - name: Install Linux build and sandbox dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev bubblewrap

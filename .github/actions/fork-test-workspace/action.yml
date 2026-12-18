@@ -8,22 +8,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/setup-ci
-    - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-      with:
-        python-version: "3.12"
-    - uses: ./.github/actions/fork-test-cargo
-    - uses: ./.github/actions/setup-rusty-v8
-      with:
-        target: ${{ inputs.target }}
-    - name: Build the Linux sandbox helper
-      if: runner.os == 'Linux'
-      working-directory: codex-rs
-      shell: bash
-      run: |
-        cargo build --locked --profile dev-small --target ${{ inputs.target }} -p codex-linux-sandbox --bin codex-linux-sandbox
-        echo "CARGO_BIN_EXE_codex-linux-sandbox=$CARGO_TARGET_DIR/${{ inputs.target }}/dev-small/codex-linux-sandbox" >> "$GITHUB_ENV"
-        echo "CARGO_BIN_EXE_codex_linux_sandbox=$CARGO_TARGET_DIR/${{ inputs.target }}/dev-small/codex-linux-sandbox" >> "$GITHUB_ENV"
     - name: Run workspace tests
       id: workspace
       working-directory: codex-rs

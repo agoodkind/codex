@@ -1,5 +1,5 @@
 # [ag] Run fork tests on pull requests and pushes to main.
-name: Test Codex CLI
+name: CI
 on:
   pull_request:
     branches: [main]
@@ -33,7 +33,7 @@ jobs:
       run:
         working-directory: codex-rs
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Test upstream imports
@@ -49,7 +49,7 @@ jobs:
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
         run: /usr/bin/time -v bash ../fork/tests.sh run
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: cargo-timings-${{ github.job }}
           path: codex-rs/target/cargo-timings/cargo-timing.html

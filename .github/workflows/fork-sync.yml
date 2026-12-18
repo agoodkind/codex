@@ -1,5 +1,5 @@
 # [ag] Check stable OpenAI releases for the next integration.
-name: Import upstream Codex releases
+name: Upstream
 on:
   schedule:
     - cron: "17 * * * *"
@@ -17,16 +17,17 @@ concurrency:
 
 jobs:
   sync:
+    name: Import release
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: sync
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/create-github-app-token@v3
+      - uses: actions/create-github-app-token@v3.5.0
         id: app
         with:
           app-id: ${{ vars.SYNC_APP_ID }}

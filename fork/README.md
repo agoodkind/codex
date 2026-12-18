@@ -190,19 +190,19 @@ On macOS, both updaters check each executable and library against its signing re
 
 ## Upstream integration
 
-The [sync workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
+The [Upstream workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
 
 GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
 
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
 
-The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release tests and Linux-compatible `ag_` Rust unit tests on Linux. The Keychain tests require macOS. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
+The [CI workflow](../.github/workflows/fork-check.yml) runs the release tests and Linux-compatible `ag_` Rust unit tests on Linux. The Keychain tests require macOS. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
 
 On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. The [comparison tool](compare_tests.rs) checks for `ok` even when a daemon log record separates it from the test name. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the base run is unavailable.
 
-The [full Rust tests](../.github/workflows/fork-full-tests.yml) run only after pushes to `main`. Linux x86-64, Linux ARM64, and Apple silicon runners each run the workspace and voice suites separately. Nextest reports unit and integration results in JUnit format. Cargo runs documentation tests. Each push waits for earlier runs to finish.
+The [Tests workflow](../.github/workflows/fork-full-tests.yml) runs the full Rust suite only after pushes to `main`. Linux x86-64, Linux ARM64, and Apple silicon runners each run the workspace and voice suites separately. Nextest reports unit and integration results in JUnit format. Cargo runs documentation tests. Each push waits for earlier runs to finish.
 
-The [release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
+The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
 When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
 
