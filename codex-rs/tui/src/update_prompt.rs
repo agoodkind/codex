@@ -131,7 +131,7 @@ impl UpdatePromptScreen {
         Self {
             request_frame,
             latest_version,
-            current_version: crate::version::base_version().to_string(),
+            current_version: env!("CARGO_PKG_VERSION").to_string(),
             update_action,
             highlighted: UpdateSelection::UpdateNow,
             selection: None,
@@ -297,7 +297,6 @@ mod tests {
 
     #[test]
     fn update_prompt_snapshot() {
-        let _source = crate::version::source_build();
         let screen = new_prompt();
         let mut terminal =
             Terminal::new(VT100Backend::new(/*width*/ 80, /*height*/ 12)).expect("terminal");
@@ -353,7 +352,6 @@ mod tests {
 
     #[test]
     fn long_update_command_keeps_selected_skip_visible_in_a_short_viewport() {
-        let _source = crate::version::source_build();
         let mut screen = new_prompt();
         screen.update_action = UpdateAction::StandaloneWindows;
         screen.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));

@@ -107,11 +107,8 @@ impl Drop for TestDaemon {
             let _ = child.wait();
         }
         let _ = self.lifecycle("stop");
-        // [ag] A package replacement can migrate the updater to the dedicated daemon.
-        for file in ["app-server-updater.pid", "daemon-updater.pid"] {
-            if let Ok(pid) = self.pid(file) {
-                let _ = signal(pid, libc::SIGTERM);
-            }
+        if let Ok(pid) = self.pid("app-server-updater.pid") {
+            let _ = signal(pid, libc::SIGTERM);
         }
     }
 }

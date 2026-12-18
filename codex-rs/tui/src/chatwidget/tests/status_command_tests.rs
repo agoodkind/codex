@@ -209,7 +209,6 @@ async fn account_update_rejects_stale_status_rate_limit_snapshots() {
 
 #[tokio::test]
 async fn reopened_status_gets_pending_thread_usage_without_status_line() {
-    let _source = crate::version::source_build();
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     set_chatgpt_auth(&mut chat);
     let thread_id =
@@ -367,7 +366,6 @@ async fn status_command_stays_visible_and_updates_after_thread_usage_retry() {
 
 #[tokio::test]
 async fn status_command_renders_credits_and_breakdowns_without_usd_estimate() {
-    let _source = crate::version::source_build();
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     set_chatgpt_auth(&mut chat);
     let thread_id = ThreadId::new();
@@ -506,9 +504,6 @@ async fn ag_status_shows_the_server_running_this_conversation() {
         },
     );
     chat.dispatch_command(SlashCommand::Status);
-    let overview = render_bottom_popup(&chat, /*width*/ 80);
-    assert!(overview.contains("Updates"));
-    assert!(overview.contains(&format!("v{}", crate::cli_version())));
     let status = report(&chat).copy_text();
     assert!(status.contains("1.0.0+ag.8"));
 }
@@ -640,7 +635,6 @@ async fn ag_status_yields_mouse_to_terminal_until_dismissed() {
 
 #[tokio::test]
 async fn status_modal_selects_and_copies_fields_through_an_active_turn() {
-    let _source = crate::version::source_build();
     use crate::clipboard_copy::CopyFormat;
     use crate::clipboard_copy::CopyStatus;
 
@@ -657,7 +651,7 @@ async fn status_modal_selects_and_copies_fields_through_an_active_turn() {
     chat.dispatch_command(SlashCommand::Status);
     let render = |chat: &ChatWidget, width| {
         normalize_snapshot_paths(
-            render_bottom_popup(chat, width).replace(crate::cli_version(), "VERSION"),
+            render_bottom_popup(chat, width).replace(crate::version::CODEX_CLI_VERSION, "VERSION"),
         )
     };
     let open = render(&chat, 80);
@@ -754,7 +748,6 @@ async fn status_modal_selects_and_copies_fields_through_an_active_turn() {
 
 #[tokio::test]
 async fn status_modal_fits_the_tallest_tab_and_scrolls_only_in_a_short_pane() {
-    let _source = crate::version::source_build();
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     chat.config.cwd = test_path_buf("/tmp/project").abs();
     chat.thread_name = Some(
@@ -784,7 +777,7 @@ async fn status_modal_fits_the_tallest_tab_and_scrolls_only_in_a_short_pane() {
     assert_chatwidget_snapshot!(
         "status_modal_scrolled_narrow",
         format!("Overview\n{overview}\n\nSession\n{tall}\n\nShort, top\n{top}\n\nPage down\n{middle}\n\nEnd\n{bottom}")
-            .replace(crate::cli_version(), "VERSION")
+            .replace(crate::version::CODEX_CLI_VERSION, "VERSION")
     );
     assert!(render_bottom_popup(&chat, /*width*/ 80).contains("› Collaboration mode"));
     assert_eq!(short(&chat), bottom);

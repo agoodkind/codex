@@ -9828,7 +9828,6 @@ async fn owned_stream_reflows_at_allocated_width_without_reporting_activity() ->
 
 #[tokio::test]
 async fn app_server_thread_replacement_clears_previous_transcript_before_replay() -> Result<()> {
-    let _source = crate::version::source_build();
     let (mut app, mut events, _op_rx) = make_test_app_with_channels().await;
     app.local_settings.tui.show_tooltips = false;
     let previous_thread_id = ThreadId::new();
@@ -11729,7 +11728,6 @@ async fn remembered_current_cwd_stays_at_launch_across_in_app_resumes() -> Resul
 
 #[tokio::test]
 async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place() -> Result<()> {
-    let _source = crate::version::source_build();
     // Allocate the whole scenario before Tokio polls it on the test thread.
     boxed_future!(prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario()).await
 }

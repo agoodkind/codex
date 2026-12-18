@@ -2246,7 +2246,6 @@ async fn slash_copy_picker_previews_whole_response_code_blocks_and_blockquotes()
 
 #[tokio::test]
 async fn status_copies_the_open_report_from_any_tab() {
-    let _source = crate::version::source_build();
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let session_id = "00000000-0000-0000-0000-000000000123";
     chat.thread_id = Some(ThreadId::from_string(session_id).expect("valid thread ID"));
@@ -2271,7 +2270,7 @@ async fn status_copies_the_open_report_from_any_tab() {
         "slash_copy_whole_status",
         whole_status
             .replace(&directory, "[[workspace]]")
-            .replace(crate::cli_version(), "VERSION"),
+            .replace(crate::version::CODEX_CLI_VERSION, "VERSION"),
     );
     chat.handle_key_event(KeyCode::Down.into());
     chat.handle_key_event(KeyCode::Enter.into());

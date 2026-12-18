@@ -186,7 +186,6 @@ async fn new_session_handoff_keeps_delayed_raw_paste_newline() {
 
 #[test]
 fn startup_draft_renders_full_empty_and_multiline_composer_frames() {
-    let _source = crate::version::source_build();
     let mut snapshots = Vec::new();
 
     for (label, width, text, session_action) in [
@@ -252,7 +251,7 @@ fn startup_draft_renders_full_empty_and_multiline_composer_frames() {
             })
             .collect::<Vec<_>>()
             .join("\n")
-            .replace(crate::cli_version(), "<VERSION>");
+            .replace(crate::version::CODEX_CLI_VERSION, "<VERSION>");
 
         assert!(
             cursor.1 >= pump.header.desired_height(width),
@@ -266,7 +265,6 @@ fn startup_draft_renders_full_empty_and_multiline_composer_frames() {
 
 #[test]
 fn ssh_fallback_renders_inline_startup() {
-    let _source = crate::version::source_build();
     let pump = startup_test_pump(std::iter::empty());
     let owned_layout = super::layout::OwnedStartupLayout::new(&pump);
     let mut frames = Vec::new();
@@ -318,13 +316,12 @@ fn ssh_fallback_renders_inline_startup() {
         "ssh_startup",
         frames
             .join("\n---\n")
-            .replace(crate::cli_version(), "<VERSION>")
+            .replace(crate::version::CODEX_CLI_VERSION, "<VERSION>")
     );
 }
 
 #[tokio::test]
 async fn startup_draft_clears_loading_status_when_starting_fresh() {
-    let _source = crate::version::source_build();
     let mut snapshots = Vec::new();
     let render_frame = |pump: &StartupDraftPump| {
         let width = 48;
@@ -348,7 +345,7 @@ async fn startup_draft_clears_loading_status_when_starting_fresh() {
             })
             .collect::<Vec<_>>()
             .join("\n")
-            .replace(crate::cli_version(), "<VERSION>")
+            .replace(crate::version::CODEX_CLI_VERSION, "<VERSION>")
     };
 
     for (label, initial_screen, session_action) in [
@@ -478,7 +475,6 @@ async fn first_startup_frame_caps_the_draft_without_resizing_the_viewport() -> a
 
 #[tokio::test]
 async fn startup_draft_hydrates_its_header_without_moving_the_composer() {
-    let _source = crate::version::source_build();
     let codex_home = tempfile::tempdir().expect("create temporary Codex home");
     let config = ConfigBuilder::default()
         .codex_home(codex_home.path().to_path_buf())
@@ -948,7 +944,6 @@ async fn startup_draft_applies_super_editor_keymap_without_inserting_pending_new
 
 #[tokio::test]
 async fn startup_draft_waits_for_onboarding_before_accepting_input() {
-    let _source = crate::version::source_build();
     let mut composer_pump = startup_test_pump(std::iter::empty());
     let mut composer_tui =
         crate::tui::test_support::make_test_tui().expect("create composer test terminal");
@@ -1015,7 +1010,7 @@ async fn startup_draft_waits_for_onboarding_before_accepting_input() {
         })
         .collect::<Vec<_>>()
         .join("\n")
-        .replace(crate::cli_version(), "<VERSION>");
+        .replace(crate::version::CODEX_CLI_VERSION, "<VERSION>");
     drop(renderable);
     frames.push_str(&format!("\n---\nafter onboarding:\n{visible_frame}"));
     insta::assert_snapshot!("startup_draft_onboarding_transition", frames);

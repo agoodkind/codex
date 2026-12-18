@@ -1,9 +1,5 @@
 # Codex fork features and tests
 
-Upstream terminal snapshots use the source build version `0.0.0` and omit fork update notices. The fork status tests check the running CLI version, the Updates tab, and the server that owns the conversation.
-
-The [Unix daemon package tests](../codex-rs/cli/tests/app_server_daemon/package.rs) and [Windows package test](../codex-rs/cli/tests/app_server_daemon_windows.rs) read the version from the CLI they install. The Unix tests check which packages support automatic updates and verify that replacing files in an existing versioned release fails.
-
 This fork adds MCP prompts and skills to the Codex CLI picker, suggests prompts, updates the CLI automatically, and integrates upstream releases. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## MCP prompts and skills

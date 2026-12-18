@@ -118,11 +118,8 @@ async fn quota_reply_updates_account_in_open_status_view() -> Result<()> {
     let request_id = uuid::Uuid::new_v4();
     let origin = RateLimitRefreshOrigin::StatusCommand { request_id };
     app.chat_widget.show_status(Some(request_id));
-    // [ag] Session follows Configuration even when Updates is the last tab.
-    for _ in 0..2 {
-        app.chat_widget
-            .handle_key_event(KeyEvent::from(KeyCode::Right));
-    }
+    app.chat_widget
+        .handle_key_event(KeyEvent::from(KeyCode::Left));
     assert!(
         render_bottom_popup(&app.chat_widget, /*width*/ 90).contains("user@example.com (Plus)")
     );
