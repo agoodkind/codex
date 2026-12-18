@@ -4,7 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
-- A regression test checks that the integration job counts a passing Rust test when the daemon writes a log record on the same line.
+- Regression tests check that the integration job recognizes a pass before or after a daemon log record and rejects a missing result.
 
 - The daemon startup test checks that repeated launches respect the configured update interval. On Apple silicon, the test uses a fork release manifest.
 
