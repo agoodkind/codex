@@ -2093,6 +2093,10 @@ pub(crate) enum AppEvent {
     /// Schedule a notification preview with time to switch away from the terminal.
     TestConfigNotification,
 
+    // [ag] Report the local Keychain result after the user closes the picker.
+    #[cfg(target_os = "macos")]
+    KeychainAccessFinished(String),
+
     /// Send the matching scheduled preview regardless of the configured focus condition.
     SendConfigTestNotification {
         generation: u64,

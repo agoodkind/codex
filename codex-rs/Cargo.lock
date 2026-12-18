@@ -5556,6 +5556,7 @@ dependencies = [
  "codex-protocol",
  "codex-protocol-test-support",
  "codex-realtime-webrtc",
+ "codex-rmcp-client",
  "codex-rollout",
  "codex-sandboxing",
  "codex-secrets",
