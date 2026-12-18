@@ -47,6 +47,8 @@ pub(super) fn in_use(path: &Path) -> Result<bool> {
 pub(super) fn in_use(path: &Path) -> Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let uid = fs::metadata("/proc/self")?.uid();
+    // [ag] A later match proves use. An incomplete scan cannot prove a package is idle.
+    let mut denied = None;
     for process in fs::read_dir("/proc")? {
         let process = process?;
         if process
@@ -67,8 +69,14 @@ pub(super) fn in_use(path: &Path) -> Result<bool> {
             Ok(executable) if executable == path => return Ok(true),
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                denied = Some(error);
+            }
             Err(error) => return Err(error.into()),
         }
+    }
+    if let Some(error) = denied {
+        return Err(error.into());
     }
     Ok(false)
 }

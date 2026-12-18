@@ -184,6 +184,8 @@ Codex stops an ownership check after four unsuccessful attempts. The updater inc
 
 On Linux, the CLI and daemon check the archive against the SHA-256 checksum for the machine’s architecture in the public release manifest. They verify the package metadata and read the version from the executable before selecting it. These checks do not require GitHub credentials.
 
+During cleanup, Linux may deny access to a process’s executable. Codex continues checking other processes and keeps older packages if it cannot confirm that they are idle.
+
 On macOS, both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
 
 ## Upstream integration

@@ -169,7 +169,11 @@ fn ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification() ->
         );
     }
     let running = "0.177.3+ag.9";
-    for check_version in [false, true] {
+    for check_version in [
+        #[cfg(target_os = "macos")]
+        false,
+        true,
+    ] {
         let result = verify_selected(&root, &candidate, running, |cli, expected| {
             verify_package(cli, expected, |check| {
                 ensure!(
