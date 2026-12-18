@@ -733,6 +733,10 @@ fn decorate_workspace_sandbox_label(sandbox: &str, workspace_root_suffix: Option
 impl StatusReport {
     // [ag] Show Updates after Session for fork releases and in Linux tests.
     fn show_updates() -> bool {
+        #[cfg(test)]
+        if crate::version::source_build_fixture() {
+            return false;
+        }
         crate::uses_fork_updates() || cfg!(all(test, target_os = "linux"))
     }
 

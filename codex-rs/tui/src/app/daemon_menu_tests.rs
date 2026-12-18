@@ -64,6 +64,7 @@ async fn daemon_version_notice_preserves_manual_update_guidance() {
 
 #[tokio::test]
 async fn daemon_menu_is_read_only_and_confirmation_can_cancel_or_handoff() {
+    let _source = crate::version::source_build();
     let mut app = make_test_app().await;
     let (chat, _, mut rx, _) = make_chatwidget_manual_with_sender().await;
     app.chat_widget = chat;

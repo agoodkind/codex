@@ -177,6 +177,7 @@ async fn non_startup_history_dismisses_logo_until_a_new_thread() -> Result<()> {
 
 #[tokio::test]
 async fn empty_state_animation_preserves_header_cursor_and_footer() -> Result<()> {
+    let _source = crate::version::source_build();
     let mut app = crate::app::test_support::make_test_app().await;
     app.local_settings.tui.animations = true;
     let size = Size::new(/*width*/ 120, /*height*/ 44);

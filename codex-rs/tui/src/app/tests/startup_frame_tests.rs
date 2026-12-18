@@ -18,6 +18,7 @@ fn frame_text(tui: &tui::Tui) -> String {
 
 #[tokio::test]
 async fn getting_started_disappears_on_first_submission() -> Result<()> {
+    let _source = crate::version::source_build();
     for (input, show_tooltips) in [("Hello", true), ("Hello", false), ("/model", true)] {
         let (mut app, mut events, _ops) = make_test_app_with_channels().await;
         let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -161,6 +162,7 @@ async fn startup_draft_shortcut_guide_stays_inside_the_conversation() -> Result<
 
 #[tokio::test]
 async fn owned_startup_hides_tip_in_transcript() -> Result<()> {
+    let _source = crate::version::source_build();
     let mut app = crate::app::test_support::make_test_app().await;
     app.local_settings.tui.show_tooltips = true;
     app.local_settings.tui.animations = false;

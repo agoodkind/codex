@@ -432,6 +432,7 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
 
 #[tokio::test]
 async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_eyre::Result<()> {
+    let _source = crate::version::source_build();
     use crate::app::side_focus::SidebarTarget;
     use crate::app::test_support::enable_side_retention;
     use crate::app::test_support::side_frame;

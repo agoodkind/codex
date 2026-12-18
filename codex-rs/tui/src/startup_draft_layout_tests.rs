@@ -4,6 +4,7 @@ use super::*;
 
 #[test]
 fn owned_startup_keeps_the_live_bottom_geometry() {
+    let _source = crate::version::source_build();
     let mut pump = crate::startup_draft::tests::quiet_startup_test_pump();
     pump.bottom_pane.set_status_line_enabled(/*enabled*/ true);
     pump.bottom_pane
@@ -29,7 +30,7 @@ fn owned_startup_keeps_the_live_bottom_geometry() {
     insta::assert_snapshot!(
         "owned_startup_layout",
         format!("cursor={:?}\n{frame}", layout.cursor_pos(area))
-            .replace(crate::version::CODEX_CLI_VERSION, "<VERSION>")
+            .replace(crate::cli_version(), "<VERSION>")
     );
 }
 
