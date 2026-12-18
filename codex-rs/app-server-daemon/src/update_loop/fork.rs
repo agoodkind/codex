@@ -22,7 +22,6 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
-use tokio::signal::unix::Signal;
 
 const TARGET: &str = "aarch64-apple-darwin";
 
@@ -93,8 +92,10 @@ pub(super) fn download_source(
 ) -> Option<Source> {
     match trigger {
         UpdateTrigger::Scheduled => Some(Source::Scheduled),
-        UpdateTrigger::Manual if supports_pair(Path::new(current), target) => Some(Source::Manual),
-        UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => None,
+        UpdateTrigger::Cli | UpdateTrigger::Manual if supports_pair(Path::new(current), target) => {
+            Some(Source::Manual)
+        }
+        UpdateTrigger::Cli | UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => None,
     }
 }
 
@@ -135,7 +136,7 @@ pub(crate) async fn handoff_cli(
             existing: staged_package.is_none(),
         },
     }
-    .run(&mut terminate)
+    .run(terminate.recv())
     .await?;
     if matches!(control, UpdateLoopControl::Stop) {
         return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
@@ -275,7 +276,7 @@ pub(super) async fn apply_download(
     previous: &Path,
     stage: &Path,
     name: &str,
-    terminate: &mut Signal,
+    mut cancellation: std::pin::Pin<&mut impl Future<Output = Option<()>>>,
     source: Source,
 ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
     check_selection(daemon, root, previous)?;
@@ -302,7 +303,7 @@ pub(super) async fn apply_download(
         );
         let prepared = tokio::select! {
             biased;
-            _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+            _ = &mut cancellation => return Ok((UpdateLoopControl::Stop, None)),
             result = backend.prepare_update(&daemon.socket_path) => result?,
         };
         let Some(permit) = prepared else {
@@ -317,7 +318,7 @@ pub(super) async fn apply_download(
                 settings,
                 source,
             }
-            .run(terminate)
+            .run(cancellation)
             .await;
         };
         Some(permit)
@@ -354,7 +355,7 @@ pub(super) async fn apply_download(
     };
     let (_operation, _install, settings) = tokio::select! {
         biased;
-        _ = terminate.recv() => return Ok((UpdateLoopControl::Stop, None)),
+        _ = &mut cancellation => return Ok((UpdateLoopControl::Stop, None)),
         result = tokio::time::timeout(Duration::from_secs(8), preflight) => {
             result.context("The daemon update could not lock and verify the release in time. Retry after other daemon operations finish.")??
         }

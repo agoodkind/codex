@@ -111,6 +111,7 @@ impl RequestStatus {
 #[derive(Clone, Debug)]
 pub(crate) struct AppEventSender {
     channel: Arc<Mutex<UnboundedSender<AppEvent>>>,
+    pub(crate) system_sleep: crate::system_sleep::SystemSleepSender,
     pub(crate) pasted_images: Arc<crate::clipboard_paste::PastedImages>,
     pub(crate) voice_only: Arc<AtomicBool>,
     // [ag] Parked views and request handlers share server assignments and update notices.
@@ -133,6 +134,7 @@ impl AppEvent {
                 | AppEvent::RealtimeWebrtcConnected { .. }
                 | AppEvent::StopRealtimeConversation { .. }
                 | AppEvent::RealtimeSessionLockStopped { .. }
+                | AppEvent::RealtimeSleepStopTimeout { .. }
                 | AppEvent::RealtimeConversationStateChanged
                 | AppEvent::BackgroundVoiceError { .. }
                 | AppEvent::SyncThreadGitBranch { .. }
@@ -144,6 +146,7 @@ impl AppEvent {
 impl AppEventSender {
     pub(crate) fn new(app_event_tx: UnboundedSender<AppEvent>) -> Self {
         Self {
+            system_sleep: crate::system_sleep::SystemSleepSender::new(app_event_tx.clone()),
             channel: Arc::new(Mutex::new(app_event_tx)),
             voice_only: Arc::default(),
             pasted_images: Arc::default(),
@@ -331,6 +334,7 @@ impl AppEventSender {
         Self {
             channel: Arc::new(Mutex::new(app_event_tx)),
             voice_only: Arc::default(),
+            system_sleep: self.system_sleep.clone(),
             pasted_images: self.pasted_images.clone(),
             request_status: self.request_status.clone(),
             backend_id: None,
@@ -369,6 +373,7 @@ impl AppEventSender {
                         | AppEvent::CompleteBackgroundCommand(_)
                         | AppEvent::ConsolidateAgentMessage { .. }
                         | AppEvent::ConsolidateProposedPlan(_)
+                        | AppEvent::DiscardCloudFragment { .. }
                         | AppEvent::CorrectFlushedAgentMessage { .. }
                 ))
         {

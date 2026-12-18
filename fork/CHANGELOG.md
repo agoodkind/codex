@@ -4,6 +4,10 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- The daemon startup test checks that repeated launches respect the configured update interval. On Apple silicon, the test uses a fork release manifest.
+
+- Codex 0.179.0 keeps the Chrome session open when it retries a failed connection to another MCP server. The browser test checks that the same session handles the next call and requests approval.
+
 - The macOS upgrade tests measure the time until the original daemon exits. They check two replacements and a separate upgrade from a release that cannot supply recovery context.
 
 - Codex checks saved tool results when it resumes interrupted work. Tests check which chats qualify for recovery and exclude credentials from command details.

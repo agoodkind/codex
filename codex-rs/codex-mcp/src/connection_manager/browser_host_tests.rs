@@ -166,7 +166,40 @@ async fn ag_browser_host_reuses_chat_and_routes_approvals() -> Result<()> {
     }
     check(&first, &mut peer, "one").await?;
     check(&second, &mut other, "two").await?;
-    check(&first, &mut peer, "three").await
+    let refreshed = McpConnectionSet::new(
+        None,
+        None,
+        Some(super::super::PreviousMcpConnections {
+            connections: &first,
+            same_owner: true,
+        }),
+        crate::runtime::McpPublicationGate::already_published(),
+        crate::McpRuntimeInput {
+            config: Arc::clone(first.config.as_ref().unwrap()),
+            startup_policy: crate::McpStartupPolicy::RetryFailedHttp,
+            network_policy_metadata: None,
+            runtime_auth: None,
+            plugins_available: false,
+            ready_selected_capability_roots: Vec::new(),
+            mcp_servers: HashMap::new(),
+            submit_id: "retry".into(),
+            tx_event: None,
+            startup_cancellation_token: Default::default(),
+            runtime_context: crate::connection_pool::tests::context(),
+            codex_apps_tools_cache: Default::default(),
+            tool_catalog_cache: Default::default(),
+            codex_apps_tools_cache_key: crate::CodexAppsToolsCacheKey::personal(None, None),
+            client_mcp_extensions: ClientMcpExtensions::default(),
+            auth: None,
+            auth_manager: None,
+            elicitation_reviewer: None,
+            elicitation_lifecycle: None,
+        },
+        Default::default(),
+    )
+    .await;
+    drop(first);
+    check(&refreshed, &mut peer, "three").await
 }
 
 #[tokio::test]

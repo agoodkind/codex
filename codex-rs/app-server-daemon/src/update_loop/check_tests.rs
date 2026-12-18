@@ -13,7 +13,7 @@ fn failed_request(operation: Operation, error: ureq::Error) -> anyhow::Error {
 
 fn daemon(dir: &Path) -> Daemon {
     Daemon {
-        log_diagnostics: false,
+        caller: crate::Caller::LifecycleCommand,
         socket_path: dir.join("daemon.sock"),
         pid_file: dir.join("daemon.pid"),
         update_pid_file: dir.join("daemon-updater.pid"),
@@ -148,6 +148,7 @@ async fn ag_release_rate_limit_survives_restart() -> Result<()> {
     })
     .context(Operation::Manifest);
     let mut schedule = Schedule::default();
+    assert_eq!(schedule.initial_delay(), None);
     let delay = schedule
         .record(
             &daemon,
@@ -164,7 +165,11 @@ async fn ag_release_rate_limit_survives_restart() -> Result<()> {
     assert_eq!(status["httpStatus"], 429);
     assert_eq!(status["nextCheckAtMs"], status["retryAfterUntilMs"]);
     let restored = Schedule::load(&daemon).await;
-    assert!(restored.initial_delay(INTERVAL) > INTERVAL);
+    assert!(
+        restored
+            .initial_delay()
+            .is_some_and(|delay| delay > INTERVAL)
+    );
     assert!(
         diagnostics(&daemon, false)
             .await?
@@ -188,7 +193,7 @@ async fn ag_release_retry_survives_restart_and_manual_failure() -> Result<()> {
     assert_eq!(report.consecutive_failures, 2);
     assert_eq!(delay, Duration::from_secs(60));
     let schedule = Schedule { last: Some(report) };
-    assert_eq!(schedule.remaining(INTERVAL, 6000), Duration::from_secs(55));
+    assert_eq!(schedule.remaining(6000), Some(Duration::from_secs(55)));
     let mut manual = Attempt::start(VERSION);
     manual.keep_deadline(tokio::time::Instant::now() + Duration::from_secs(10));
     advance(Duration::from_secs(3)).await;

@@ -55,8 +55,10 @@ use codex_app_server_protocol::ThreadSectionMoveParams;
 use codex_app_server_protocol::ThreadSectionMoveResponse;
 use codex_app_server_protocol::ThreadTurnsListTurn;
 use codex_config::types::WindowsSandboxModeToml;
-use codex_extension_api::ExtensionDataInit;
+use codex_core::ExplicitSessionInstructions;
+use codex_extension_api::SessionIsolation;
 use codex_extension_api::ThreadIdleCause;
+use codex_extension_api::ToolPolicy;
 use codex_protocol::SanitizedGitUrl;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::error::CodexErrorDetails;
@@ -1454,9 +1456,10 @@ impl ThreadRequestProcessor {
             permissions,
             config,
             service_name,
-            base_instructions,
-            developer_instructions,
+            mut base_instructions,
+            mut developer_instructions,
             dynamic_tools,
+            isolated_dynamic_tools,
             selected_capability_roots,
             mock_experimental_field: _mock_experimental_field,
             experimental_raw_events,
@@ -1471,6 +1474,18 @@ impl ThreadRequestProcessor {
             daybreak_program_propagation_enrolled,
             environments,
         } = params;
+        let explicit_instructions = if isolated_dynamic_tools {
+            let (Some(base), Some(developer)) =
+                (base_instructions.take(), developer_instructions.take())
+            else {
+                return Err(invalid_request(
+                    "isolated dynamic tools require explicit baseInstructions and developerInstructions",
+                ));
+            };
+            Some(ExplicitSessionInstructions::new(base, developer))
+        } else {
+            None
+        };
         if matches!(
             history_mode,
             Some(codex_app_server_protocol::ThreadHistoryMode::Paginated)
@@ -1543,6 +1558,7 @@ impl ThreadRequestProcessor {
                 config,
                 typesafe_overrides,
                 dynamic_tools,
+                explicit_instructions,
                 selected_capability_roots.unwrap_or_default(),
                 history_mode.map(Into::into),
                 session_start_source,
@@ -1634,6 +1650,7 @@ impl ThreadRequestProcessor {
         config_overrides: Option<HashMap<String, serde_json::Value>>,
         typesafe_overrides: ConfigOverrides,
         dynamic_tools: Option<Vec<DynamicToolSpec>>,
+        explicit_instructions: Option<ExplicitSessionInstructions>,
         selected_capability_roots: Vec<SelectedCapabilityRoot>,
         history_mode: Option<ThreadHistoryMode>,
         session_start_source: Option<codex_app_server_protocol::ThreadStartSource>,
@@ -1672,7 +1689,8 @@ impl ThreadRequestProcessor {
             }
         };
 
-        if requested_cwd.is_some()
+        if explicit_instructions.is_none()
+            && requested_cwd.is_some()
             && config.active_project.trust_level.is_none()
             && !config.config_layer_stack.is_projectless()
             && effective_permissions_trust_project
@@ -1775,14 +1793,24 @@ impl ThreadRequestProcessor {
             (!config.ephemeral && thread_store.supports_paginated_history_lists())
                 .then_some(ThreadHistoryMode::Paginated)
         });
-        let mut thread_extension_init = ExtensionDataInit::new();
+        let mut start_options = StartThreadOptions::new(config);
+        if let Some(instructions) = explicit_instructions {
+            start_options.set_explicit_isolation(instructions);
+            start_options.thread_extension_init.insert(ToolPolicy {
+                dynamic_tools_only: true,
+                ..Default::default()
+            });
+        }
         if experimental_raw_events {
-            thread_extension_init.insert(codex_core::UsageAttributionPolicy::Retain);
+            start_options
+                .thread_extension_init
+                .insert(codex_core::UsageAttributionPolicy::Retain);
         }
         if !selected_capability_roots.is_empty() {
-            thread_extension_init.insert(selected_capability_roots);
+            start_options
+                .thread_extension_init
+                .insert(selected_capability_roots);
         }
-        let mut start_options = StartThreadOptions::new(config);
         let reserved_thread_id = if start_options.config.ephemeral {
             None
         } else {
@@ -1824,7 +1852,6 @@ impl ThreadRequestProcessor {
                 metrics_service_name: service_name,
                 parent_trace: request_trace,
                 environments: Some(environment_requests),
-                thread_extension_init,
                 prevent_daybreak_program_propagation_enrollment:
                     daybreak_program_propagation_enrolled == Some(false),
                 client_mcp_extensions,
@@ -1869,6 +1896,8 @@ impl ThreadRequestProcessor {
         )
         .await?;
 
+        let isolated_dynamic_tools = thread.session_isolation() == SessionIsolation::Explicit
+            && thread.tool_policy().dynamic_tools_only;
         let instruction_sources = thread.legacy_instruction_sources().await;
         let config_snapshot = thread
             .config_snapshot()
@@ -1928,6 +1957,7 @@ impl ThreadRequestProcessor {
         let thread_originator = config_snapshot.originator.clone();
 
         let response = ThreadStartResponse {
+            isolated_dynamic_tools,
             thread: thread.clone(),
             disabled_plugin_ids: config_snapshot.disabled_plugin_ids,
             model: config_snapshot.model,
@@ -5086,6 +5116,11 @@ impl ThreadRequestProcessor {
                     &self.auth_manager,
                     stored,
                 )?;
+            }
+            if existing_thread.session_isolation() == SessionIsolation::Explicit {
+                return Err(invalid_request(
+                    "cannot resume an explicitly isolated thread",
+                ));
             }
             let paginated_resume = source_thread
                 .as_ref()

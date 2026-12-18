@@ -248,7 +248,7 @@ mod tests {
 
     fn test_daemon(home: &std::path::Path) -> Daemon {
         Daemon {
-            log_diagnostics: false,
+            caller: crate::Caller::LifecycleCommand,
             socket_path: home.join("server.sock"),
             pid_file: home.join("daemon.pid"),
             update_pid_file: home.join("daemon-updater.pid"),

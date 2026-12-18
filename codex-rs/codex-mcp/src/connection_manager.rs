@@ -58,6 +58,7 @@ use crate::rmcp_client::DEFAULT_STARTUP_TIMEOUT;
 use crate::rmcp_client::DEFAULT_TOOL_TIMEOUT;
 use crate::rmcp_client::ManagedClient;
 use crate::rmcp_client::StartupOutcomeError;
+use crate::rmcp_client::discovery_tags;
 use crate::rmcp_client::prepare_codex_apps_tools_for_model;
 use crate::rmcp_client::prepare_regular_mcp_tools_for_model;
 use crate::runtime::McpPublicationGate;
@@ -103,6 +104,7 @@ static LIVE_CONNECTIONS: Gauge = Gauge::new("mcp.connections.live");
 
 pub(crate) struct McpServerConnection {
     identity: Option<McpServerConnectionIdentity>,
+    startup_retries: u32,
     client: AsyncManagedClient,
     legacy_fallback: Option<Arc<OnceLock<Arc<Self>>>>,
     // Startup-only budget; changing it must not replace a ready connection.
@@ -255,6 +257,8 @@ impl Drop for McpServerConnection {
 #[derive(Clone)]
 struct McpServerView {
     connection: Arc<McpServerConnection>,
+    // A retry shares a fresh grace period without restarting the wait for pending servers.
+    optional_startup_deadline: Arc<OnceLock<tokio::time::Instant>>,
     protocol_mode: McpProtocolMode,
     startup_readiness: McpStartupReadiness,
     metadata: McpServerMetadata,
@@ -266,6 +270,19 @@ struct McpServerView {
 }
 
 impl McpServerView {
+    fn retry_due(&self) -> bool {
+        let client = &self.connection.client;
+        let retries = self.connection.startup_retries;
+        client.startup_reconnect.is_none()
+            && client.ema_auth.is_none()
+            && !client.cancel_token.is_cancelled()
+            && matches!(
+                client.client.peek(),
+                Some(Err(StartupOutcomeError::Failed { retryable_since: Some(at), .. }))
+                    if retries == 0 || at.elapsed() >= crate::rmcp_client::reconnect_backoff(retries)
+            )
+    }
+
     fn allows_cached_startup(&self) -> bool {
         self.startup_readiness == McpStartupReadiness::Catalog
             || self.connection.startup_is_dormant()
@@ -389,7 +406,6 @@ pub(crate) struct McpConnectionSet {
     pub(crate) event_stream_connection: Option<Arc<EventStreamConnectionSettings>>,
     disabled_servers: Vec<McpServerKey>,
     required_servers: Vec<McpServerKey>,
-    optional_startup_deadline: OnceLock<tokio::time::Instant>,
     tool_plugin_context: Arc<ToolPluginContext>,
     prefix_mcp_tool_names: bool,
     non_prefixed_mcp_tool_servers: Vec<String>,
@@ -398,6 +414,10 @@ pub(crate) struct McpConnectionSet {
 }
 
 impl McpConnectionSet {
+    pub(crate) fn has_due_http_retry(&self) -> bool {
+        self.servers.values().any(McpServerView::retry_due)
+    }
+
     pub(crate) fn needs_request_auth_refresh(&self) -> bool {
         self.servers.values().any(|view| {
             view.connection
@@ -471,8 +491,10 @@ impl McpConnectionSet {
         let client_elicitation_capability = config.client.client_elicitation_capability.clone();
         let tool_plugin_context = crate::mcp::tool_plugin_context(&config);
         let auth = auth.as_ref();
-        let mut servers = HashMap::new();
-        let mut event_stream_connection = None;
+        let retry = previous.filter(|_| startup_policy == McpStartupPolicy::RetryFailedHttp);
+        let retry_only = retry.is_some();
+        let mut servers = retry.map(|set| set.servers.clone()).unwrap_or_default();
+        let mut event_stream_connection = retry.and_then(|set| set.event_stream_connection.clone());
         let disabled_servers = mcp_servers
             .iter()
             .filter(|(_, server)| !server.enabled())
@@ -519,6 +541,7 @@ impl McpConnectionSet {
             )
         };
         let tool_plugin_context = Arc::new(tool_plugin_context);
+        let optional_startup_deadline = Arc::new(OnceLock::new());
         let startup_submit_id = submit_id;
         let static_chatgpt_auth_provider = auth
             .filter(|auth| auth.uses_codex_backend())
@@ -536,6 +559,11 @@ impl McpConnectionSet {
             .into_iter()
             .filter(|(_, server)| server.enabled())
         {
+            let startup_retries = match servers.get(&server_key) {
+                Some(view) if view.retry_due() => view.connection.startup_retries.saturating_add(1),
+                _ if retry_only => continue,
+                _ => 0,
+            };
             let server =
                 server.with_read_only_mcp_tools(config.client.requires_read_only_mcp_tools);
             let registration = config.mcp_server_catalog.server(&server_key);
@@ -574,6 +602,8 @@ impl McpConnectionSet {
             };
             let metadata = McpServerMetadata::new(server_key.clone(), &server);
             let configured_config = server.config().clone();
+            // Capture the session policy before server overrides or local stdio discovery.
+            let session_tags = discovery_tags(default_protocol_mode, &configured_config);
             let protocol_mode = if matches!(
                 &configured_config.transport,
                 McpServerTransportConfig::StreamableHttp { .. }
@@ -800,6 +830,8 @@ impl McpConnectionSet {
                     || server_name == CODEX_APPS_MCP_SERVER_NAME
                     || server.requires_read_only_mcp_tools()
                     || matches!(configured_config.auth, McpServerAuth::EmaAuth)
+                    // A retry can pick up new credentials after the catalog identity was read.
+                    || (retry_only && !connection_identity.has_fixed_credentials_for_config())
                 {
                     return None;
                 }
@@ -824,7 +856,8 @@ impl McpConnectionSet {
                 Some(context)
             });
             let allow_deferred_startup = match startup_policy {
-                McpStartupPolicy::Eager => false,
+                McpStartupPolicy::Eager | McpStartupPolicy::EagerWithoutAppsReconnect => false,
+                McpStartupPolicy::RetryFailedHttp => false,
                 McpStartupPolicy::DeferCachedStdio => configured_config.can_defer_stdio_startup(),
                 McpStartupPolicy::DeferCachedServers => true,
             };
@@ -898,6 +931,7 @@ impl McpConnectionSet {
                             server_key.clone(),
                             McpServerView {
                                 connection: Arc::clone(connection),
+                                optional_startup_deadline: Arc::clone(&optional_startup_deadline),
                                 protocol_mode,
                                 startup_readiness: configured_config.startup_readiness,
                                 refresh_tool_list: config.client.mcp_tool_list_changed,
@@ -978,6 +1012,7 @@ impl McpConnectionSet {
                         server_key.clone(),
                         McpServerView {
                             connection,
+                            optional_startup_deadline: Arc::clone(&optional_startup_deadline),
                             protocol_mode,
                             startup_readiness: configured_config.startup_readiness,
                             refresh_tool_list: config.client.mcp_tool_list_changed,
@@ -1109,6 +1144,7 @@ impl McpConnectionSet {
                     })
                     .map(|manager| manager.auth_change_state_receiver()),
                 protocol_mode,
+                session_tags,
                 defer_startup,
                 catalog_item_limit,
                 connection_pool,
@@ -1129,7 +1165,9 @@ impl McpConnectionSet {
             servers.insert(
                 server_key.clone(),
                 McpServerView {
+                    optional_startup_deadline: Arc::clone(&optional_startup_deadline),
                     connection: Arc::new(McpServerConnection {
+                        startup_retries,
                         identity: Some(connection_identity),
                         client: async_managed_client.clone(),
                         legacy_fallback,
@@ -1151,7 +1189,8 @@ impl McpConnectionSet {
             let tx_event = tx_event.clone().filter(|_| report_startup);
             let submit_id = startup_submit_id.clone();
 
-            if !defer_startup && report_startup {
+            // Automatic retries report outcomes only. Starting resets the TUI's warning deduplication.
+            if !defer_startup && report_startup && !retry_only {
                 eager_starts.push(server_key.clone());
             }
             let startup = async move {
@@ -1260,7 +1299,9 @@ impl McpConnectionSet {
                     outcome = Err(StartupOutcomeError::Cancelled);
                 }
 
-                if matches!(&outcome, Err(StartupOutcomeError::Failed { .. })) {
+                if startup_policy != McpStartupPolicy::EagerWithoutAppsReconnect
+                    && matches!(&outcome, Err(StartupOutcomeError::Failed { .. }))
+                {
                     async_managed_client.reconnect_failed_startup().await;
                 }
 
@@ -1276,21 +1317,27 @@ impl McpConnectionSet {
             }
         }
         let summary_config = Arc::clone(&config);
-        if let Some(host) = &mut browser_host
-            && same_owner
+        if same_owner
             && let Some(previous) = reusable_previous
             && let Some(old) = &previous.browser_host
-            && let Some(view) = servers.get(&host.key)
-            && let Some(prior) = previous.server(&host.key)
+            && let Some(view) = servers.get(&old.key)
+            && let Some(prior) = previous.server(&old.key)
             && Arc::ptr_eq(&view.connection, &prior.connection)
             && let Some(old_config) = &previous.config
             && old_config.host_cwd == config.host_cwd
             && old_config.approval_policy.value() == config.approval_policy.value()
             && old_config.codex_home == config.codex_home
-            && old_config.permission_profile_for_server(&host.key)
-                == config.permission_profile_for_server(&host.key)
+            && old_config.permission_profile_for_server(&old.key)
+                == config.permission_profile_for_server(&old.key)
         {
-            host.reuse(old);
+            if retry_only {
+                // [ag] HTTP retries skip local servers, including the Chrome host.
+                browser_host = Some(old.clone());
+            } else if let Some(host) = &mut browser_host
+                && host.key == old.key
+            {
+                host.reuse(old);
+            }
         }
         let manager = Self {
             browser_host,
@@ -1300,7 +1347,6 @@ impl McpConnectionSet {
             event_stream_connection,
             disabled_servers,
             required_servers,
-            optional_startup_deadline: OnceLock::new(),
             tool_plugin_context,
             prefix_mcp_tool_names,
             non_prefixed_mcp_tool_servers,
@@ -1332,6 +1378,9 @@ impl McpConnectionSet {
                 tokio::spawn(worker);
             }
             let outcomes = JoinSet::from_iter(eager_workers).join_all().await;
+            if retry_only {
+                return;
+            }
             let legacy_name = |key: McpServerKey| {
                 summary_config
                     .mcp_server_catalog
@@ -1392,7 +1441,6 @@ impl McpConnectionSet {
             event_stream_connection: None,
             disabled_servers: Vec::new(),
             required_servers: Vec::new(),
-            optional_startup_deadline: OnceLock::new(),
             tool_plugin_context: Arc::new(ToolPluginContext::default()),
             prefix_mcp_tool_names,
             non_prefixed_mcp_tool_servers: Vec::new(),

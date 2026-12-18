@@ -189,6 +189,10 @@ impl ChatWidget {
 
     // [ag] An update notice already explains why the server refused a turn.
     pub(crate) fn restore_rejected_draft(&mut self, client_id: &str) {
+        // Cloud preflight can discard a staged model when the account changes.
+        if self.thread_params_mode == crate::ThreadParamsMode::Cloud {
+            self.sync_model_commands();
+        }
         if self.thread_params_mode == crate::ThreadParamsMode::Cloud
             && !self.composer_is_empty()
             && self.queue_submitted_message(client_id, MessageDelivery::Unsent)

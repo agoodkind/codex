@@ -147,9 +147,10 @@ pub(crate) async fn request(daemon: &Daemon) -> Result<UpdateOutput> {
 }
 
 pub(super) fn supported(daemon: &Daemon) -> Result<bool> {
-    if daemon.is_stable_standalone_release()? {
-        return Ok(true);
-    }
+    Ok(daemon.is_stable_standalone_release()? || is_managed_release(daemon)?)
+}
+
+pub(super) fn is_managed_release(daemon: &Daemon) -> Result<bool> {
     let Ok((root, release, _)) = selected_release(daemon) else {
         return Ok(false);
     };
@@ -181,9 +182,8 @@ pub(super) async fn handle_request(
     mut connection: UnixStream,
     http: &impl InstallerHttp,
     daemon: &Daemon,
-    running_updater_identity: &crate::managed_install::ExecutableIdentity,
     terminate: &mut Signal,
-    trigger: UpdateTrigger<'_>,
+    restore_release: &mut Option<String>,
 ) -> Result<RequestDisposition> {
     #[cfg(windows)]
     if connection.ensure_non_elevated_peer().is_err() {
@@ -193,17 +193,25 @@ pub(super) async fn handle_request(
     if !matches!(
         timeout(Duration::from_secs(5), connection.read_exact(&mut request)).await,
         Ok(Ok(_))
-    ) || &request != b"update\n"
-    {
+    ) {
         return Ok(RequestDisposition::Unchanged);
     }
+    if &request == super::CHECK_REQUEST {
+        return Ok(RequestDisposition::Check);
+    }
+    if &request != b"update\n" {
+        return Ok(RequestDisposition::Unchanged);
+    }
+    let restoration = restore_release.take();
+    let trigger = restoration
+        .as_deref()
+        .map_or(UpdateTrigger::Manual, UpdateTrigger::RestoreProduction);
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let mut attempt = None;
     let result = run_observed(
         http,
         daemon,
-        running_updater_identity,
-        terminate,
+        terminate.recv(),
         trigger,
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         &mut attempt,
@@ -237,6 +245,7 @@ pub(super) async fn handle_request(
 }
 
 pub(super) enum RequestDisposition {
+    Check,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     Checked(super::check::Attempt, Result<UpdateOutput>),
     Continue,
@@ -244,19 +253,16 @@ pub(super) enum RequestDisposition {
     Stop,
 }
 
-#[cfg(test)]
 pub(super) async fn run(
     http: &impl InstallerHttp,
     daemon: &Daemon,
-    running_updater_identity: &crate::managed_install::ExecutableIdentity,
-    terminate: &mut Signal,
+    cancellation: impl Future<Output = Option<()>>,
     trigger: UpdateTrigger<'_>,
 ) -> Result<UpdateOutput> {
     run_observed(
         http,
         daemon,
-        running_updater_identity,
-        terminate,
+        cancellation,
         trigger,
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         &mut None,
@@ -267,8 +273,7 @@ pub(super) async fn run(
 async fn run_observed(
     http: &impl InstallerHttp,
     daemon: &Daemon,
-    running_updater_identity: &crate::managed_install::ExecutableIdentity,
-    terminate: &mut Signal,
+    cancellation: impl Future<Output = Option<()>>,
     trigger: UpdateTrigger<'_>,
     #[cfg(any(target_os = "macos", target_os = "linux"))] attempt: &mut Option<
         super::check::Attempt,
@@ -289,8 +294,8 @@ async fn run_observed(
     let (control, restart) = run_update(
         http,
         daemon,
-        running_updater_identity,
-        terminate,
+        &previous_identity,
+        cancellation,
         trigger,
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         attempt,
