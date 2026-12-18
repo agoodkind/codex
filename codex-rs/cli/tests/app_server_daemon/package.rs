@@ -2,6 +2,8 @@
 //! Keep these I/O-heavy cases separate from ordinary lifecycle coverage.
 #![cfg(unix)]
 
+#[path = "../common/package_version.rs"]
+mod package_version;
 mod support;
 
 use anyhow::Context;
@@ -55,10 +57,20 @@ fn packaged_daemon_launch(action: &str, initial: InitialDaemon) -> Result<()> {
             "unknown-linux-musl"
         }
     );
+    let version = package_version::cli_version(daemon.command())?;
+    // [ag] GNU test builds cannot install the fork's musl releases automatically.
+    let fork = version.contains("+ag.");
+    let stable = !version.starts_with("0.0.0") && !version.contains('-');
+    let automatic = stable
+        && match target.as_str() {
+            "aarch64-apple-darwin" => true,
+            "aarch64-unknown-linux-musl" | "x86_64-unknown-linux-musl" => fork,
+            _ => false,
+        };
     std::fs::write(
         package.join("codex-package.json"),
         serde_json::to_vec(&serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"), "target": target, "entrypoint": "bin/codex"
+            "version": version, "target": target, "entrypoint": "bin/codex"
         }))?,
     )?;
     if action == "start" && initial == InitialDaemon::Missing {
@@ -155,6 +167,22 @@ fn packaged_daemon_launch(action: &str, initial: InitialDaemon) -> Result<()> {
             &package.join("bin/codex-code-mode-host"),
             "replacement helper",
         )?;
+        // [ag] A versioned release is immutable. Check rejection before reselecting it.
+        let reselect = initial == InitialDaemon::Missing && automatic;
+        if reselect {
+            let conflict = daemon
+                .command()
+                .args(["app-server", "daemon", "update", "--from-cli", "--yes"])
+                .output()?;
+            assert!(!conflict.status.success());
+            assert!(String::from_utf8_lossy(&conflict.stderr).contains("different contents"));
+            assert_eq!(daemon.pid(initial_pid_file)?, original_pid);
+            assert_eq!(current.canonicalize()?, original);
+            codex_utils_cargo_bin::write_executable(
+                &package.join("bin/codex-code-mode-host"),
+                "runtime fixture",
+            )?;
+        }
         let replaced = daemon
             .command()
             .args(["app-server", "daemon", "update", "--from-cli", "--yes"])
@@ -180,12 +208,21 @@ fn packaged_daemon_launch(action: &str, initial: InitialDaemon) -> Result<()> {
                 .to_str()
                 .context("managed path is not UTF-8")?
         );
-        assert_ne!(current.canonicalize()?, original);
-        assert!(!dedicated.join("auto-update-version").exists());
+        assert_eq!(output["installedVersion"], version);
+        assert_eq!(current.canonicalize()? == original, reselect);
+        let marker = dedicated.join("auto-update-version");
+        if automatic {
+            assert_eq!(
+                std::fs::read_to_string(marker)?,
+                format!("{version}-{target}")
+            );
+        } else {
+            assert!(!marker.exists());
+        }
         assert_eq!(std::fs::read(state.join("settings.json"))?, settings_before);
         assert_eq!(
             std::fs::read(current.join("bin/codex-code-mode-host"))?,
-            b"replacement helper"
+            std::fs::read(package.join("bin/codex-code-mode-host"))?
         );
         if initial == InitialDaemon::Missing {
             assert_eq!(
@@ -198,7 +235,7 @@ fn packaged_daemon_launch(action: &str, initial: InitialDaemon) -> Result<()> {
         assert_eq!(standalone.join("current").canonicalize()?, cli_selection);
     }
     if action == "bootstrap" {
-        assert_eq!(output["autoUpdateEnabled"], false);
+        assert_eq!(output["autoUpdateEnabled"], stable && (!fork || automatic));
     }
     Ok(())
 }
