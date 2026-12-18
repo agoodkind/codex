@@ -64,7 +64,6 @@ compare_tests() {
     fi
 
     read -r run_id < "$run_file"
-    # [ag] The full suites can still be running when the fork job succeeds.
     gh api "repos/${GH_REPO:?Set GH_REPO}/actions/runs/$run_id/jobs?per_page=100" > "$job_file"
     jq -r --arg name "${FORK_TEST_NAME:?Set FORK_TEST_NAME}" \
         '.jobs[] | select(.name == $name and .conclusion == "success") | .id' \

@@ -9,12 +9,12 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - Tests and releases use OpenAI’s V8 source helper to verify the locked crate without fetching Chromium submodules.
 - Release builds use OpenAI’s package builder and layout checks. CLI and daemon updates reuse the standalone installer’s file checks.
 
-- GitHub Actions groups jobs under Tests, Release, and Upstream. Linux and macOS use separate runner setup actions. Fork workflows use major version tags for external actions. GitHub Actions skips compiler cache statistics after a failed step.
+- GitHub Actions groups jobs under Tests, Release, and Upstream. Fork workflows use major version tags for external actions. GitHub Actions skips compiler cache statistics after a failed step.
 
 - Linux builds use OpenAI’s Cargo action. Archive tests check both architectures and reject a mismatched sandbox helper.
 - Linux x86-64 and ARM64 packages support CLI and managed daemon updates. The updater checks the archive checksum for the selected architecture before installation.
 - Linux cleanup continues looking for the running executable after a permission error. Restart tests check version failures on both platforms and signature failures on macOS.
-- Every push to `main` queues full Rust tests on both Linux architectures and Apple silicon. Pull requests require **Fork-only Linux x86-64**. Upstream imports compare that job’s results independently of the full suites.
+- Pull requests require **Fork-only Linux x86-64**. Pushes to `main` run the same job for upstream import comparisons.
 - In full-screen mode, opening `/status` lets the terminal handle mouse selection and link clicks on every tab.
 
 - Regression tests check that the integration job recognizes a pass before or after a daemon log record and rejects a missing result.

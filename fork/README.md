@@ -221,9 +221,7 @@ The fork uses major version tags for GitHub Actions. GitHub Actions prints compi
 
 The [Tests workflow](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job tests upstream imports, release packaging, and Linux-compatible `ag_` Rust unit tests.
 
-On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares passing Rust tests against the successful fork-only job for the pull request base commit on `main`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the baseline job is unavailable. The comparison does not wait for the full suites.
-
-Only pushes to `main` also run the full Rust suite. Linux x86-64, Linux ARM64, and Apple silicon runners each run the workspace and voice suites separately. Nextest reports unit and integration results in JUnit format. Cargo runs documentation tests. Each platform queues each suite independently.
+On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares passing Rust tests against the successful fork-only job for the pull request base commit on `main`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the baseline job is unavailable.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
