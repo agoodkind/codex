@@ -27,6 +27,14 @@ impl ChatWidget {
         resume_current_availability: crate::config_panel::ResumeCurrentAvailability,
     ) {
         match handoff.editor {
+            #[cfg(target_os = "macos")]
+            ConfigEditor::KeychainAccess => {
+                let picker = crate::config_panel::keychain::picker(
+                    self.local_settings.codex_home.to_path_buf(),
+                    &self.bottom_pane.list_keymap(),
+                );
+                self.bottom_pane.show_selection_view(picker);
+            }
             ConfigEditor::ModelProviders => {
                 let (view, event) = crate::app::provider::loading();
                 self.bottom_pane.show_selection_view(view);
@@ -232,6 +240,14 @@ impl ChatWidget {
                 self.local_settings.transcript_mode,
             ),
             custom_notification_filters: self.local_settings.custom_notification_filters,
+            #[cfg(target_os = "macos")]
+            keychain_access: self
+                .remote_connection
+                .as_ref()
+                .is_none_or(|connection| connection.is_local_daemon)
+                && crate::config_panel::keychain::uses_keychain(
+                    self.config_ref().mcp_oauth_credentials_store_mode,
+                ),
             reasoning_summary: self
                 .config_panel_reasoning_summary
                 .map(|(_, summary)| summary)

@@ -10,6 +10,22 @@ Submitting the message loads the instructions from the selected server. Prompts 
 
 Codex discovers prompts with `prompts/list`. For servers that advertise the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview), Codex lists skills with `skills/list` and retrieves the selected skill with `skills/get`. Codex checks skill metadata and verifies files against the server’s manifest when the server supplies one.
 
+## MCP logins on macOS
+
+The fork saves new MCP logins under **agoodkind-codex MCP Credentials**. When encrypted storage is active, the fork uses a separate encrypted file and Keychain key. The fork prefers its own login. If it lacks one, it can use an existing OpenAI Codex login when macOS permits access. Both installations renew a shared login in the same store.
+
+Background checks never open a Keychain dialog. When macOS requires permission, the next local interactive launch asks **Use existing Codex logins?** before opening the terminal interface.
+
+- **Proceed** lets macOS request access. Clicking **Deny** stops the remaining requests and turns off startup reminders.
+- **Ask next time** postpones the question until the next interactive launch. Enter selects this option by default.
+- **Don't ask again** turns off startup reminders.
+
+Open **Configuration > Sessions > Keychain access** to retry or change the reminder. Logging out of a Keychain login in the fork leaves OpenAI’s credentials intact and stops the fork from reusing that login.
+
+With `mcp_oauth_credentials_store = "auto"`, the fork can read existing file credentials. A failed Keychain save reports an error without creating a plaintext copy. Explicit `file` mode uses the shared plaintext file, including for logout. The `disabled` setting skips local MCP logins.
+
+Enterprise MCP sign-in requires Keychain. Only `auto` and `keyring` modes allow access to local enterprise grants on macOS.
+
 ## ChatGPT for Chrome on macOS
 
 The fork uses OpenAI’s standalone Codex installation to run ChatGPT’s local `node_repl` tools when `BROWSER_USE_AVAILABLE_BACKENDS` includes `chrome`. These tools share browser state, including the Chrome connection and the tabs that Codex controls. The fork still runs the conversation and handles permission requests.
@@ -176,7 +192,7 @@ GitHub squashes each integration into one commit on `main`. The importer records
 
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
 
-The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release tests and all `ag_` Rust unit tests on Linux. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
+The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release tests and Linux-compatible `ag_` Rust unit tests on Linux. The Keychain tests require macOS. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
 
 On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. The [comparison tool](compare_tests.rs) counts a pass even when the daemon prints JSON immediately after `ok`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the base run is unavailable.
 
@@ -196,6 +212,12 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| [Keychain interaction on macOS](../codex-rs/keyring-store/src/macos_tests.rs) | `ag_silent_operations_restore_keychain_interaction`, `ag_detects_native_keychain_permission_errors` |
+| [MCP login storage](../codex-rs/rmcp-client/src/oauth/tests/keychain_tests.rs) | `ag_keychain_refresh_stays_with_the_original_login_and_logout_preserves_openai`, `ag_keychain_save_failure_never_writes_plaintext`, `ag_file_logout_skips_both_keychains`, `ag_logout_stops_existing_clients_from_renewing_file_credentials_in_auto_mode` |
+| [Enterprise login isolation](../codex-rs/rmcp-client/src/oauth/ema_identity_tests.rs) | `ag_independent_logout_preserves_openai_enterprise_grants` |
+| [Keychain reminders](../codex-rs/rmcp-client/src/keychain/tests.rs) | `ag_keychain_denial_stops_remaining_dialogs_until_manual_retry`, `ag_keychain_reminder_preferences_survive_restart`, `ag_keychain_overlapping_launches_share_one_question_and_keep_new_requests`, `ag_keychain_ignores_missing_or_already_accessible_items`, `ag_keychain_logout_blocks_shared_reuse_and_removes_pending_requests`, `ag_keychain_remembers_grants_until_they_need_renewal` |
+| [Startup question and retry](../codex-rs/tui/src/config_panel/keychain.rs) | `ag_startup_requires_explicit_consent_for_keychain_access`, `ag_keychain_picker_defaults_to_postponing_the_request` |
+| [Keychain settings](../codex-rs/tui/src/config_panel/config_panel_tests.rs) | `ag_keychain_access_opens_from_configuration_search` |
 | [Question tool selection](../codex-rs/core/src/tools/spec_plan_tests.rs) | `ag_blocking_questions_only_register_the_direct_picker` |
 | [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) | `ag_blocking_picker_waits_past_the_answer_timeout`, `ag_restart_restores_only_the_pending_answer_without_submitting` |
 | [Asynchronous answers](../codex-rs/tui/src/bottom_pane/questions_tests.rs) | `ag_cli_restart_keeps_the_open_async_answer` |
@@ -271,6 +293,8 @@ Fork Rust tests:
 | [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
 | [Conversation server version](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_shows_the_server_running_this_conversation` |
 | [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
+
+The [enterprise login tests](../codex-rs/app-server/tests/suite/v2/account_enterprise_tests.rs) check that file mode on macOS skips both MCP Keychain services during status checks, sign-in and account logout.
 
 The [CLI integration tests](../codex-rs/cli/tests/daemon_startup.rs) `terminal_resume_reports_codex_by_name_and_clears_on_quit` and `terminal_resume_reports_full_access_without_a_known_terminal_brand` verify the authenticated command and its removal on quit.
 

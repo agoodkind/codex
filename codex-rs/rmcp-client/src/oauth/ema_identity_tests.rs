@@ -76,6 +76,8 @@ async fn invalidation_rereads_under_exclusive_lock_and_preserves_newer_grants() 
         let snapshot = EmaCredentialSnapshot {
             snapshot: StoredOAuthCredentialSnapshot::new(tokens.clone(), store),
             version: versions.replace()?,
+            #[cfg(target_os = "macos")]
+            shared_version: None,
         };
         store.save(&keyring, &tokens.server_name, &tokens)?;
         let mut invalidation = Box::pin(
@@ -139,6 +141,36 @@ fn versioned_tokens() -> Result<StoredOAuthTokens> {
             "refresh_token":"enterprise-refresh", "id_token":assertion,
         },
     }))?)
+}
+
+// [ag] Only the owning installation may advance the shared grant version.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn ag_independent_logout_preserves_openai_enterprise_grants() -> Result<()> {
+    let _home = TempCodexHome::new();
+    let tokens = versioned_tokens()?;
+    let keyring = MockKeyringStore::default();
+    let store = ResolvedOAuthCredentialStore::keyring(AuthKeyringBackendKind::Direct).openai();
+    store.save(&keyring, &tokens.server_name, &tokens)?;
+    let pin = || StoredOAuthCredentialSnapshot::new(tokens.clone(), store);
+    let first = pin().pin_ema_credentials_in(&keyring).await?;
+    let lock = RefreshCredentialLock::acquire_for_server(&tokens.server_name, &tokens.url).await?;
+    let shared = EnterpriseOAuthGenerationFile::open(
+        &tokens.server_name,
+        &tokens.url,
+        EnterpriseOAuthGenerationKind::SharedCredential,
+        &lock,
+    )?;
+    let version = shared.replace()?;
+    drop(lock);
+    assert!(first.acquire_current_ema_credentials().await.is_err());
+    let second = pin().pin_ema_credentials_in(&keyring).await?;
+    let lock = RefreshCredentialLock::acquire_for_server(&tokens.server_name, &tokens.url).await?;
+    invalidate_enterprise_credential_version(&tokens.server_name, &tokens.url, &lock)?;
+    assert!(shared.current()? == Some(version));
+    drop(lock);
+    assert!(second.acquire_current_ema_credentials().await.is_err());
+    Ok(())
 }
 
 #[tokio::test]

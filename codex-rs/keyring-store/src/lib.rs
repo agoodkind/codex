@@ -58,6 +58,14 @@ mod error_display_tests;
 
 mod error_kind;
 
+// [ag] MCP background work must never open a Keychain permission dialog.
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::SilentKeyringStore;
+#[cfg(target_os = "macos")]
+pub use macos::is_interaction_required;
+
 #[cfg(target_os = "linux")]
 mod secret_service_read;
 
@@ -78,6 +86,29 @@ pub trait KeyringStore: Debug + Send + Sync {
 pub struct DefaultKeyringStore;
 
 impl KeyringStore for DefaultKeyringStore {
+    fn load(&self, service: &str, account: &str) -> Result<Option<String>, CredentialStoreError> {
+        #[cfg(target_os = "macos")]
+        let _guard = macos::lock();
+        PlatformStore.load(service, account)
+    }
+
+    fn save(&self, service: &str, account: &str, value: &str) -> Result<(), CredentialStoreError> {
+        #[cfg(target_os = "macos")]
+        let _guard = macos::lock();
+        PlatformStore.save(service, account, value)
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<bool, CredentialStoreError> {
+        #[cfg(target_os = "macos")]
+        let _guard = macos::lock();
+        PlatformStore.delete(service, account)
+    }
+}
+
+#[derive(Debug)]
+struct PlatformStore;
+
+impl KeyringStore for PlatformStore {
     fn load(&self, service: &str, account: &str) -> Result<Option<String>, CredentialStoreError> {
         trace!("keyring.load start");
         let entry = Entry::new(service, account).map_err(CredentialStoreError::new)?;

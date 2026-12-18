@@ -42,11 +42,11 @@ use crate::oauth::fallback_file_path;
 use crate::oauth::load_oauth_tokens_from_file;
 use crate::oauth::load_oauth_tokens_from_keyring;
 use crate::oauth::resolve_oauth_tokens_from_store_policy;
+use crate::oauth::save_oauth_tokens_auto;
 use crate::oauth::save_oauth_tokens_to_file;
 use crate::oauth::save_oauth_tokens_to_file_with_lock_held;
 use crate::oauth::save_oauth_tokens_to_secrets_keyring_with_lock_held;
 use crate::oauth::save_oauth_tokens_with_keyring;
-use crate::oauth::save_oauth_tokens_with_keyring_with_fallback_to_file;
 use crate::oauth::stored_oauth_credential_snapshot;
 use crate::oauth::test_support::GatedKeyringStore;
 use crate::oauth::test_support::ReadOutcome;
@@ -283,7 +283,7 @@ fn auto_save_secrets_lock_failure_does_not_fall_back_to_file() -> Result<()> {
     let keyring_store = MockKeyringStore::default();
     let tokens = sample_tokens();
 
-    let error = save_oauth_tokens_with_keyring_with_fallback_to_file(
+    let error = save_oauth_tokens_auto(
         &keyring_store,
         AuthKeyringBackendKind::Secrets,
         &tokens.server_name,
@@ -727,6 +727,7 @@ fn aggregate_store_credential_loads_can_share_an_existing_reader() -> Result<()>
     let tokens = sample_tokens();
     save_oauth_tokens_to_file(&tokens)?;
     save_oauth_tokens_with_keyring(
+        crate::oauth::KeyringOwner::Local,
         &keyring_store,
         AuthKeyringBackendKind::Secrets,
         &tokens.server_name,
@@ -751,6 +752,7 @@ fn aggregate_store_credential_loads_can_share_an_existing_reader() -> Result<()>
         OAuthStoreLockMode::Shared,
     )?;
     let secrets_tokens = load_oauth_tokens_from_keyring(
+        crate::oauth::KeyringOwner::Local,
         &keyring_store,
         AuthKeyringBackendKind::Secrets,
         &tokens.server_name,
@@ -890,6 +892,7 @@ fn secrets_store_lock_preserves_updates_for_different_servers() -> Result<()> {
         || {
             let first_serialized = serde_json::to_string(&first)?;
             save_oauth_tokens_to_secrets_keyring_with_lock_held(
+                crate::oauth::KeyringOwner::Local,
                 &keyring_store,
                 &first.server_name,
                 &first,
@@ -898,6 +901,7 @@ fn secrets_store_lock_preserves_updates_for_different_servers() -> Result<()> {
         },
         move || {
             save_oauth_tokens_with_keyring(
+                crate::oauth::KeyringOwner::Local,
                 &store_for_writer,
                 AuthKeyringBackendKind::Secrets,
                 &second_for_writer.server_name,
@@ -907,6 +911,7 @@ fn secrets_store_lock_preserves_updates_for_different_servers() -> Result<()> {
     )?;
 
     let loaded_first = load_oauth_tokens_from_keyring(
+        crate::oauth::KeyringOwner::Local,
         &keyring_store,
         AuthKeyringBackendKind::Secrets,
         &first.server_name,
@@ -914,6 +919,7 @@ fn secrets_store_lock_preserves_updates_for_different_servers() -> Result<()> {
     )?
     .expect("first server tokens should remain stored");
     let loaded_second = load_oauth_tokens_from_keyring(
+        crate::oauth::KeyringOwner::Local,
         &keyring_store,
         AuthKeyringBackendKind::Secrets,
         &second.server_name,
@@ -931,6 +937,7 @@ fn secrets_store_load_and_delete_observe_aggregate_lock() -> Result<()> {
     let keyring_store = MockKeyringStore::default();
     let tokens = sample_tokens();
     save_oauth_tokens_with_keyring(
+        crate::oauth::KeyringOwner::Local,
         &keyring_store,
         AuthKeyringBackendKind::Secrets,
         &tokens.server_name,
@@ -946,6 +953,7 @@ fn secrets_store_load_and_delete_observe_aggregate_lock() -> Result<()> {
         || Ok(()),
         move || {
             Ok(load_oauth_tokens_from_keyring(
+                crate::oauth::KeyringOwner::Local,
                 &store_for_load,
                 AuthKeyringBackendKind::Secrets,
                 &server_name,
@@ -974,6 +982,7 @@ fn secrets_store_load_and_delete_observe_aggregate_lock() -> Result<()> {
     assert!(removed);
     assert!(
         load_oauth_tokens_from_keyring(
+            crate::oauth::KeyringOwner::Local,
             &keyring_store,
             AuthKeyringBackendKind::Secrets,
             &tokens.server_name,

@@ -61,6 +61,9 @@ pub enum LocalSecretsNamespace {
     CodexAuth,
     /// OAuth credentials for external MCP servers.
     McpOAuth,
+    // [ag] Keep the fork's encrypted MCP logins separate from OpenAI's file.
+    #[cfg(target_os = "macos")]
+    ForkMcpOAuth,
     /// Gateway OAuth credentials, isolated from primary auth in file and encryption key.
     GatewayOAuth,
 }
@@ -212,6 +215,8 @@ impl LocalSecretsBackend {
             LocalSecretsNamespace::ManagedSecrets => LOCAL_SECRETS_FILENAME,
             LocalSecretsNamespace::CodexAuth => CODEX_AUTH_SECRETS_FILENAME,
             LocalSecretsNamespace::McpOAuth => MCP_OAUTH_SECRETS_FILENAME,
+            #[cfg(target_os = "macos")]
+            LocalSecretsNamespace::ForkMcpOAuth => "agoodkind_mcp_oauth.age",
             LocalSecretsNamespace::GatewayOAuth => GATEWAY_OAUTH_SECRETS_FILENAME,
         };
         self.secrets_dir().join(filename)
@@ -224,6 +229,11 @@ impl LocalSecretsBackend {
             LocalSecretsNamespace::ManagedSecrets => &MANAGED_SECRETS_CACHE,
             LocalSecretsNamespace::CodexAuth => &CODEX_AUTH_CACHE,
             LocalSecretsNamespace::McpOAuth => &MCP_OAUTH_CACHE,
+            #[cfg(target_os = "macos")]
+            LocalSecretsNamespace::ForkMcpOAuth => {
+                static FORK_CACHE: Mutex<Option<CachedSecrets>> = Mutex::new(None);
+                &FORK_CACHE
+            }
             LocalSecretsNamespace::GatewayOAuth => &self.gateway_cache,
         }
     }
@@ -315,10 +325,18 @@ impl LocalSecretsBackend {
         Ok(())
     }
 
+    fn service(&self) -> &'static str {
+        #[cfg(target_os = "macos")]
+        if self.namespace == LocalSecretsNamespace::ForkMcpOAuth {
+            return "agoodkind-codex";
+        }
+        keyring_service()
+    }
+
     fn load_passphrase(&self) -> Result<Option<SecretString>> {
         let account = compute_keyring_account(&self.codex_home, self.namespace);
         self.keyring_store
-            .load(keyring_service(), &account)
+            .load(self.service(), &account)
             .map(|loaded| loaded.map(SecretString::from))
             .map_err(std::io::Error::from)
             .with_context(|| format!("failed to load secrets key from keyring for {account}"))
@@ -334,7 +352,7 @@ impl LocalSecretsBackend {
                 let generated = generate_passphrase()?;
                 let account = compute_keyring_account(&self.codex_home, self.namespace);
                 self.keyring_store
-                    .save(keyring_service(), &account, generated.expose_secret())
+                    .save(self.service(), &account, generated.expose_secret())
                     .map_err(std::io::Error::from)
                     .context("failed to persist secrets key in keyring")?;
                 Ok(generated)

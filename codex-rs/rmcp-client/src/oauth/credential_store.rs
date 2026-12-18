@@ -19,11 +19,11 @@
 use std::sync::Arc;
 use std::sync::Weak;
 
+use crate::McpKeyringStore;
 use anyhow::Context;
 use anyhow::Result;
 use codex_config::McpServerOAuthConfig;
 use codex_config::types::AuthKeyringBackendKind;
-use codex_keyring_store::DefaultKeyringStore;
 use codex_keyring_store::KeyringStore;
 use futures::future::BoxFuture;
 use oauth2::TokenResponse;
@@ -51,7 +51,7 @@ use super::token_needs_refresh;
 use super::validate_refresh_token_issuer;
 
 #[derive(Clone)]
-pub(crate) struct OAuthCredentialStore<K = DefaultKeyringStore> {
+pub(crate) struct OAuthCredentialStore<K = McpKeyringStore> {
     inner: Arc<OAuthCredentialStoreInner<K>>,
     held_refresh_guard: Option<Arc<RefreshCredentialLock>>,
 }

@@ -62,6 +62,15 @@ impl App {
         let Some(event) = self.route_thread_view_event(tui, app_server, event) else {
             return Box::pin(async { Ok(AppRunControl::Continue) });
         };
+        // [ag] Keychain access can finish while the daemon reconnects.
+        #[cfg(target_os = "macos")]
+        if let AppEvent::KeychainAccessFinished(notice) = event {
+            if !self.chat_widget.refresh_config_panel(Some(notice.clone())) {
+                self.chat_widget.add_info_message(notice, /*hint*/ None);
+            }
+            tui.frame_requester().schedule_frame();
+            return Box::pin(async { Ok(AppRunControl::Continue) });
+        }
         // Opening a Dot constructs a chat widget. Poll it without the larger dispatcher frame.
         if let AppEvent::Dot(event) = event {
             return Box::pin(async move {
@@ -3755,6 +3764,8 @@ impl App {
                     ));
                 }
             }
+            #[cfg(target_os = "macos")]
+            AppEvent::KeychainAccessFinished(_) => unreachable!("handle_event reports Keychain results"),
             AppEvent::Dot(_) => unreachable!("Dot events have a separate dispatch path"),
             AppEvent::OpenAgentsOverview => self.open_agents_overview(app_server),
             AppEvent::GuardAgentsTaskKey(key) => {

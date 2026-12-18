@@ -643,6 +643,12 @@ async fn run_logout(config: &Config, logout_args: LogoutArgs) -> Result<()> {
     }
 
     if matches!(server.auth, McpServerAuth::EmaAuth) {
+        #[cfg(target_os = "macos")]
+        if config.mcp_oauth_credentials_store_mode == OAuthCredentialsStoreMode::File {
+            bail!(
+                "Enterprise MCP logout requires Keychain. Set `mcp_oauth_credentials_store` to `keyring` or `auto`."
+            );
+        }
         let auth_manager =
             AuthManager::shared_from_config(config, /*enable_codex_api_key_env*/ true).await?;
         let auth = auth_manager.auth().await;
@@ -664,6 +670,9 @@ async fn run_logout(config: &Config, logout_args: LogoutArgs) -> Result<()> {
         )
         .await
         {
+            Ok(_) if cfg!(target_os = "macos") => {
+                println!("Signed out of enterprise MCP servers in agoodkind-codex.")
+            }
             Ok(true) => println!(
                 "Removed the shared enterprise authorization used by EMA MCP servers (selected via '{name}')."
             ),
@@ -687,6 +696,10 @@ async fn run_logout(config: &Config, logout_args: LogoutArgs) -> Result<()> {
     )
     .await
     {
+        #[cfg(target_os = "macos")]
+        Ok(_) if config.mcp_oauth_credentials_store_mode != OAuthCredentialsStoreMode::File => {
+            println!("Signed out of '{name}' in agoodkind-codex.");
+        }
         Ok(true) => println!("Removed OAuth credentials for '{name}'."),
         Ok(false) => println!("No OAuth credentials stored for '{name}'."),
         Err(err) => return Err(anyhow!("failed to delete OAuth credentials: {err}")),

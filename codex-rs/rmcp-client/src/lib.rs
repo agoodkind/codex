@@ -19,6 +19,13 @@ mod in_process_transport;
 mod local_stdio_io;
 mod local_stdio_transport;
 mod logging_client_handler;
+// [ag] Only foreground consent may display the macOS permission dialog.
+#[cfg(target_os = "macos")]
+pub mod keychain;
+#[cfg(not(target_os = "macos"))]
+use codex_keyring_store::DefaultKeyringStore as McpKeyringStore;
+#[cfg(target_os = "macos")]
+use keychain::McpKeyringStore;
 mod oauth;
 mod oauth_callback;
 mod oauth_client_credentials;
@@ -76,6 +83,8 @@ pub use enterprise_oauth_login::EnterpriseOAuthCredentials;
 pub use enterprise_oauth_login::EnterpriseOAuthLoginHandle;
 pub use enterprise_oauth_login::EnterpriseOAuthLoginRequest;
 pub use enterprise_oauth_login::delete_enterprise_oauth_tokens;
+pub use enterprise_oauth_login::ensure_enterprise_storage_enabled;
+pub use enterprise_oauth_login::enterprise_storage_enabled;
 pub use enterprise_oauth_login::perform_enterprise_oauth_login_return_url;
 pub use event_notification_transport::EventNotificationReceiver;
 pub use http_client_adapter::StreamableHttpRedirectMode;

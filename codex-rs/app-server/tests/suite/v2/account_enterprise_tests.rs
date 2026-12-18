@@ -1648,7 +1648,11 @@ impl CredentialBuilderApi for TestKeyring {
         service: &str,
         user: &str,
     ) -> keyring::Result<Box<Credential>> {
-        if service == "Codex MCP Credentials" {
+        // [ag] Count both services so disabled storage cannot probe either one.
+        if matches!(
+            service,
+            "Codex MCP Credentials" | "agoodkind-codex MCP Credentials"
+        ) {
             self.mcp_entries_built
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
@@ -1676,14 +1680,29 @@ impl CredentialBuilderApi for TestKeyring {
 async fn enterprise_login_setup_respects_storage_policy_and_account_changes() -> Result<()> {
     skip_if_no_network!(Ok(()));
     const CHILD: &str = "CODEX_ENTERPRISE_SETUP_TEST_CHILD";
+    let cases = [
+        ("disabled", "account/logout", json!({})),
+        #[cfg(target_os = "macos")]
+        ("file", "account/logout", json!({})),
+        ("auto", "account/logout", json!({})),
+        (
+            "auto",
+            "account/login/start",
+            json!({"type":"apiKey","apiKey":"replacement-api-key"}),
+        ),
+    ];
     if std::env::var_os(CHILD).is_none() {
-        // The app server and callback worker share only this child's mock keyring.
+        // Each account logout may revoke one token.
+        let logouts = cases
+            .iter()
+            .filter(|(_, method, _)| *method == "account/logout")
+            .count() as u64;
         let home = TempDir::new()?;
         let oauth_server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/oauth/revoke"))
             .respond_with(ResponseTemplate::new(200))
-            .expect(0..=2)
+            .expect(0..=logouts)
             .mount(&oauth_server)
             .await;
         let output = Command::new(std::env::current_exe()?)
@@ -1716,15 +1735,7 @@ async fn enterprise_login_setup_respects_storage_policy_and_account_changes() ->
     let keyring = TestKeyring::default();
     let mcp_entries_built = Arc::clone(&keyring.mcp_entries_built);
     keyring::set_default_credential_builder(Box::new(keyring));
-    for (store, account_method, account_params) in [
-        ("disabled", "account/logout", json!({})),
-        ("auto", "account/logout", json!({})),
-        (
-            "auto",
-            "account/login/start",
-            json!({"type":"apiKey","apiKey":"replacement-api-key"}),
-        ),
-    ] {
+    for (store, account_method, account_params) in cases {
         let server = MockServer::builder().start().await;
         let origin = server.uri();
         let issuer = format!("{origin}/idp");
@@ -1847,7 +1858,7 @@ oauth = {{ client_id = "mcp-client", authorization_server_issuer = "{origin}/as"
         drop(listener);
         let thread = enterprise_rpc(&client, "thread/start", json!({})).await?;
         let thread_id = thread["thread"]["id"].as_str().context("thread ID")?;
-        if store == "disabled" {
+        if matches!(store, "disabled" | "file") {
             let status = enterprise_rpc(
                 &client,
                 "mcpServerStatus/list",
@@ -1861,10 +1872,12 @@ oauth = {{ client_id = "mcp-client", authorization_server_issuer = "{origin}/as"
                 json!({"name":"enterprise","threadId":thread_id}),
             )
             .await;
-            assert_eq!(
-                login.unwrap_err().to_string(),
+            let expected = if store == "file" {
+                "mcpServer/oauth/login: Enterprise MCP sign-in requires Keychain. Set `mcp_oauth_credentials_store` to `keyring` or `auto`."
+            } else {
                 "mcpServer/oauth/login: local MCP OAuth credential storage is disabled by `mcp_oauth_credentials_store`"
-            );
+            };
+            assert_eq!(login.unwrap_err().to_string(), expected);
             enterprise_rpc(&client, account_method, account_params).await?;
             client.shutdown().await?;
             assert!(!home.path().join("auth.json").exists());
