@@ -178,6 +178,10 @@ The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release 
 
 On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. A missing test or an unavailable base run fails the check and blocks automatic merging.
 
+The optional [Full Rust tests workflow](../.github/workflows/fork-full-tests.yml) runs on Linux and Apple silicon for pull requests targeting `main`, pushes to `main`, and manual runs. Each platform runs the Rust workspace and voice tests in separate jobs. A failure in one job does not cancel the others or block merging.
+
+Nextest runs the unit and integration tests that each platform supports. Each job uploads its JUnit report when Nextest produces one. Cargo runs documentation tests separately in the workspace jobs. Both tools respect tests that the project marks as ignored.
+
 The [Apple Silicon release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
 When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
