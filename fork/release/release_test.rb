@@ -4,6 +4,7 @@
 require "minitest/autorun"
 require "tmpdir"
 require_relative "release"
+require_relative "linux"
 
 class ReleaseTest < Minitest::Test
   include Release
@@ -84,6 +85,49 @@ class ReleaseTest < Minitest::Test
     publish
     ENV["JOBS"] = JSON.generate(publish: { result: "success" })
     report
+  end
+
+  def prepare_linux_package(target)
+    build = File.join(ENV.fetch("CARGO_TARGET_DIR"), target, "release")
+    FileUtils.mkdir_p(build)
+    File.write("#{build}/codex", "built cli")
+    File.write("#{build}/bwrap", "built sandbox")
+    [Package::CLI, LinuxPackage::BWRAP, *Package::HELPERS.keys].each do |path|
+      FileUtils.mkdir_p(File.dirname("package/#{path}"))
+      File.write("package/#{path}", "upstream")
+      File.chmod(0o755, "package/#{path}")
+    end
+    hashes = [Package::CLI, "#{Package::VOICE}/bin/codex-voice-host"].to_h do |path|
+      [path, Digest::SHA256.hexdigest("upstream")]
+    end
+    File.write("package/#{Package::MANIFEST}", JSON.generate(sha256: hashes))
+    File.write("package/codex-package.json", JSON.generate(target: target))
+    build
+  end
+
+  def test_linux_archive_uses_the_cli_and_sandbox_from_the_same_build
+    # Exclude macOS resource forks from the Linux archive.
+    ENV["COPYFILE_DISABLE"] = "1"
+    ENV["CODEX_FORK_REVISION"] = "7"
+    ENV["CODEX_BWRAP_SHA256"] = Digest::SHA256.hexdigest("built sandbox")
+    LINUX.each do |target|
+      Dir.mktmpdir do |dir|
+        Dir.chdir(dir) do
+          ENV["CARGO_TARGET_DIR"] = File.join(dir, "cargo-target")
+          ENV["GITHUB_OUTPUT"] = File.join(dir, "outputs")
+          build = prepare_linux_package(target)
+          Release.stub(:capture, "codex-cli #{Release.upstream}+ag.7") do
+            LinuxPackage.package(target)
+          end
+          digest = Digest::SHA256.file("codex-#{target}.tar.gz").hexdigest
+          assert_equal "#{target.split('-').first}=#{digest}", File.read(ENV.fetch("GITHUB_OUTPUT")).strip
+          assert_equal "built cli", File.read("package/bin/codex")
+          File.write("#{build}/bwrap", "unexpected sandbox")
+          error = assert_raises(RuntimeError) { LinuxPackage.package(target) }
+          assert_equal "Wrong sandbox helper", error.message
+        end
+      end
+    end
   end
 
   def test_modified_linux_archive_blocks_publication

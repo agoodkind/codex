@@ -8,12 +8,6 @@ runs:
       with:
         tool: nextest
         version: 0.9.103
+    - uses: ./.github/actions/fork-cargo
     - shell: bash
-      run: bash fork/cross/refresh.sh
-    - name: Configure Cargo for both Nextest discovery and compilation
-      shell: bash
-      run: |
-        printf '%s\n' "${V8_PATCH:?Missing V8 patch}" > "$RUNNER_TEMP/test-config.toml"
-        cat .cargo/config.toml >> "$RUNNER_TEMP/test-config.toml"
-        cp "$RUNNER_TEMP/test-config.toml" .cargo/config.toml
-        mkdir -p "$RUNNER_TEMP/codex-home"
+      run: mkdir -p "$RUNNER_TEMP/codex-home"

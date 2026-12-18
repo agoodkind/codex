@@ -1,0 +1,13 @@
+# [ag] Use the pinned V8 source for every Cargo invocation in the job.
+name: Configure fork Cargo builds
+description: Configure the workspace to use the pinned Rust V8 crate.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash fork/cross/refresh.sh
+    - shell: bash
+      run: |
+        printf '%s\n' "${V8_PATCH:?Missing V8 patch}" > "$RUNNER_TEMP/fork-config.toml"
+        cat .cargo/config.toml >> "$RUNNER_TEMP/fork-config.toml"
+        cp "$RUNNER_TEMP/fork-config.toml" .cargo/config.toml

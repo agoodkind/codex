@@ -46,12 +46,12 @@ jobs:
           target: ${{ matrix.target }}
       - &report
         name: Upload test results
-        if: ${{ !cancelled() && hashFiles('codex-rs/target/nextest/default/junit.xml') != '' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ matrix.target }}-${{ github.job }}
           path: codex-rs/target/nextest/default/junit.xml
-          if-no-files-found: error
+          if-no-files-found: warn
 
   voice:
     name: Voice (${{ matrix.target }})

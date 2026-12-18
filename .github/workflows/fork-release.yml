@@ -132,43 +132,46 @@ jobs:
                 steps.notarization.outcome == 'failure' && 'notarization' ||
                 steps.verify.outcome == 'failure' && 'verification' || 'artifact transfer' }}
 
-  linux_x86:
+  linux:
     needs: prepare
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
-    permissions: &linux_permissions
+    permissions:
       contents: read
       id-token: write
-    outputs: &linux_outputs
-      sha256: ${{ steps.verify.outputs.sha256 }}
+    outputs:
+      x86_64: ${{ steps.verify.outputs.x86_64 }}
+      aarch64: ${{ steps.verify.outputs.aarch64 }}
     env:
-      TARGET: x86_64-unknown-linux-musl
+      TARGET: ${{ matrix.target }}
       CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_RELEASE_DEBUG: "none"
       RUSTC_WRAPPER: sccache
-      AWS_LC_SYS_NO_JITTER_ENTROPY: "1"
-    steps: &linux_steps
+    steps:
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.14.0
-          use-cache: false
-      - run: bash fork/cross/refresh.sh
-      - run: rustup target add "$TARGET"
-        working-directory: codex-rs
-      - run: bash ../.github/scripts/install-musl-build-tools.sh
-        working-directory: codex-rs
+          cargo-home: .cargo-home
+      - uses: ./.github/actions/fork-cargo
         env:
-          CODEX_MUSL_RELEASE_LINK_FLAGS: "1"
-      - run: ruby fork/release/package.rb prepare
-      - run: cargo build --locked --release --config "$V8_PATCH" --target "$TARGET" --package codex-cli --bin codex
-        working-directory: codex-rs
-      - run: ruby fork/release/package.rb assemble
+          CARGO_HOME: ${{ github.workspace }}/.cargo-home
+      - run: ruby fork/release/linux.rb prepare
+      - uses: ./.github/actions/build-cargo-package-binaries
+        with:
+          target: ${{ matrix.target }}
+          binaries: codex
       - id: verify
-        run: ruby fork/release/package.rb archive
+        run: ruby fork/release/linux.rb package
       - uses: ./.github/actions/linux-code-sign
         with:
           target: ${{ env.TARGET }}
@@ -182,24 +185,8 @@ jobs:
           overwrite: true
           compression-level: 0
 
-  linux_arm:
-    needs: prepare
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
-    permissions: *linux_permissions
-    outputs: *linux_outputs
-    env:
-      TARGET: aarch64-unknown-linux-musl
-      CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
-      CARGO_INCREMENTAL: "0"
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_RELEASE_DEBUG: "none"
-      RUSTC_WRAPPER: sccache
-      AWS_LC_SYS_NO_JITTER_ENTROPY: "1"
-    steps: *linux_steps
-
   publish:
-    needs: [prepare, sign, linux_x86, linux_arm]
+    needs: [prepare, sign, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -213,13 +200,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
-          VERIFIED_SHA_X86_64: ${{ needs.linux_x86.outputs.sha256 }}
-          VERIFIED_SHA_AARCH64: ${{ needs.linux_arm.outputs.sha256 }}
+          VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
+          VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
 
   status:
     if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [prepare, cli, sign, linux_x86, linux_arm, publish]
+    needs: [prepare, cli, sign, linux, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
