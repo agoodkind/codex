@@ -14,6 +14,7 @@ use rmcp::transport::auth::AuthError;
 
 use super::EnabledStoreMode;
 use super::FallbackTokenEntry;
+use super::KeyringOwner;
 use super::OAuthKeyringLoadError;
 use super::OAuthStore;
 use super::OAuthStoreLock;
@@ -46,6 +47,7 @@ use super::write_fallback_file;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ResolvedOAuthCredentialStore {
     pub(super) backend: Backend,
+    owner: KeyringOwner,
     pub(super) mode: EnabledStoreMode,
     pub(super) kind: AuthKeyringBackendKind,
     pub(super) originator: AuthStorageOriginator,
@@ -60,7 +62,7 @@ pub(super) enum Backend {
 // Telemetry metadata must not change credential identity or trigger a reconnect.
 impl PartialEq for ResolvedOAuthCredentialStore {
     fn eq(&self, other: &Self) -> bool {
-        self.backend == other.backend
+        self.backend == other.backend && self.owner == other.owner
     }
 }
 impl Eq for ResolvedOAuthCredentialStore {}
@@ -68,6 +70,7 @@ impl Eq for ResolvedOAuthCredentialStore {}
 impl ResolvedOAuthCredentialStore {
     pub(crate) fn file() -> Self {
         Self {
+            owner: KeyringOwner::Local,
             backend: Backend::File,
             mode: EnabledStoreMode::File,
             kind: AuthKeyringBackendKind::Direct,
@@ -77,6 +80,7 @@ impl ResolvedOAuthCredentialStore {
 
     pub(crate) fn keyring(kind: AuthKeyringBackendKind) -> Self {
         Self {
+            owner: KeyringOwner::Local,
             backend: Backend::Keyring(kind),
             mode: EnabledStoreMode::Keyring,
             kind,
@@ -90,6 +94,37 @@ impl ResolvedOAuthCredentialStore {
         self
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn openai(self) -> Self {
+        Self {
+            owner: KeyringOwner::OpenAi,
+            ..self
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn shared(self) -> bool {
+        self.owner == KeyringOwner::OpenAi
+            || (self.backend == Backend::File && matches!(self.mode, EnabledStoreMode::Auto))
+    }
+
+    // [ag] A client created before logout must stop reading the shared login too.
+    fn check_access(self, server_name: &str, url: &str) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        if self.shared() {
+            anyhow::ensure!(
+                crate::keychain::sharing_allowed(
+                    &codex_utils_home_dir::find_codex_home()?,
+                    &compute_store_key(server_name, url)?
+                )?,
+                "MCP login sharing stopped after logout"
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (server_name, url);
+        Ok(())
+    }
+
     /// Loads credentials only from this already-resolved authority.
     ///
     /// Unlike `resolve_oauth_tokens_from_store_policy`, this never evaluates configured
@@ -100,11 +135,13 @@ impl ResolvedOAuthCredentialStore {
         server_name: &str,
         url: &str,
     ) -> Result<Option<StoredOAuthTokens>> {
+        self.check_access(server_name, url)?;
         let mut observation = telemetry::resolved(self, Operation::Load);
         let result = self.originator.sync_scope(|| match self.backend {
             Backend::File => load_oauth_tokens_from_file(server_name, url)
                 .context("failed to reread OAuth tokens from resolved file storage"),
             Backend::Keyring(keyring_backend_kind) => load_oauth_tokens_from_keyring(
+                self.owner,
                 keyring_store,
                 keyring_backend_kind,
                 server_name,
@@ -131,6 +168,7 @@ impl ResolvedOAuthCredentialStore {
         server_name: &str,
         url: &str,
     ) -> Result<Option<StoredOAuthTokens>> {
+        self.check_access(server_name, url)?;
         match self.backend {
             Backend::File => {
                 let _store_lock = OAuthStoreLock::try_acquire_for_read(OAuthStore::File)?;
@@ -139,13 +177,22 @@ impl ResolvedOAuthCredentialStore {
                     .context("failed to probe OAuth tokens from resolved file storage")
             }
             Backend::Keyring(AuthKeyringBackendKind::Direct) => {
-                load_oauth_tokens_from_keyring(keyring_store, AuthKeyringBackendKind::Direct, server_name, url)
-                    .map_err(anyhow::Error::from)
-                    .context("failed to reread OAuth tokens from resolved keyring storage; refusing file fallback")
+                load_oauth_tokens_from_keyring(
+                    self.owner,
+                    keyring_store,
+                    AuthKeyringBackendKind::Direct,
+                    server_name,
+                    url,
+                )
+                .map_err(anyhow::Error::from)
+                .context(
+                    "failed to reread OAuth tokens from resolved keyring storage; refusing file fallback",
+                )
             }
             Backend::Keyring(AuthKeyringBackendKind::Secrets) => {
                 let guard = OAuthStoreLock::try_acquire_for_read(OAuthStore::Secrets)?;
                 load_oauth_tokens_from_secrets_keyring(
+                    self.owner,
                     keyring_store,
                     server_name,
                     url,
@@ -163,10 +210,12 @@ impl ResolvedOAuthCredentialStore {
         server_name: &str,
         tokens: &StoredOAuthTokens,
     ) -> Result<()> {
+        self.check_access(server_name, &tokens.url)?;
         let mut observation = telemetry::resolved(self, Operation::Save);
         let result = self.originator.sync_scope(|| match self.backend {
             Backend::File => save_oauth_tokens_to_file(tokens),
             Backend::Keyring(keyring_backend_kind) => save_oauth_tokens_with_keyring(
+                self.owner,
                 keyring_store,
                 keyring_backend_kind,
                 server_name,
@@ -193,6 +242,7 @@ impl ResolvedOAuthCredentialStore {
         expected: Option<&StoredOAuthTokens>,
         tokens: &StoredOAuthTokens,
     ) -> Result<()> {
+        self.check_access(server_name, &tokens.url)?;
         let mut observation = telemetry::resolved(self, Operation::RefreshPersist);
         let result = match self.backend {
             Backend::File => {
@@ -252,6 +302,7 @@ impl ResolvedOAuthCredentialStore {
         expected: &StoredOAuthTokens,
     ) -> Result<()> {
         let mut observation = telemetry::resolved(self, Operation::Load);
+        self.check_access(server_name, url)?;
         let mut store_lock = None;
         let mut file_key = None;
         let current = self.originator.sync_scope(|| -> Result<_> {
@@ -275,10 +326,17 @@ impl ResolvedOAuthCredentialStore {
                         OAuthStore::Secrets,
                         OAuthStoreWriteOperation::RetireRefreshToken,
                     )?);
-                    load_oauth_tokens_from_secrets_keyring(keyring_store, server_name, url, guard)
-                        .map_err(anyhow::Error::from)
+                    load_oauth_tokens_from_secrets_keyring(
+                        self.owner,
+                        keyring_store,
+                        server_name,
+                        url,
+                        guard,
+                    )
+                    .map_err(anyhow::Error::from)
                 }
                 Backend::Keyring(AuthKeyringBackendKind::Direct) => load_oauth_tokens_from_keyring(
+                    self.owner,
                     keyring_store,
                     AuthKeyringBackendKind::Direct,
                     server_name,
@@ -318,6 +376,7 @@ impl ResolvedOAuthCredentialStore {
                 let serialized =
                     serde_json::to_string(&retired).context("failed to serialize OAuth tokens")?;
                 save_oauth_tokens_to_secrets_keyring_with_lock_held(
+                    self.owner,
                     keyring_store,
                     server_name,
                     &retired,
@@ -325,7 +384,12 @@ impl ResolvedOAuthCredentialStore {
                 )
             }
             Backend::Keyring(AuthKeyringBackendKind::Direct) => {
-                save_oauth_tokens_to_direct_keyring(keyring_store, server_name, &retired)
+                save_oauth_tokens_to_direct_keyring(
+                    self.owner,
+                    keyring_store,
+                    server_name,
+                    &retired,
+                )
             }
         };
         observation.record_save_attempt(telemetry::store(self), &result);
@@ -344,6 +408,14 @@ impl ResolvedOAuthCredentialStore {
         server_name: &str,
         url: &str,
     ) -> Result<bool> {
+        #[cfg(target_os = "macos")]
+        if self.shared() {
+            crate::keychain::stop_sharing(
+                &codex_utils_home_dir::find_codex_home()?,
+                &compute_store_key(server_name, url)?,
+            )?;
+            return Ok(true);
+        }
         let mut observation = telemetry::resolved(self, Operation::Delete);
         let result = self.originator.sync_scope(|| match self.backend {
             Backend::File => compute_store_key(server_name, url)
@@ -378,94 +450,22 @@ pub(crate) fn resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone + '
     store_mode: OAuthCredentialsStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<Option<ResolvedOAuthTokens>> {
-    let Some(store_mode) = EnabledStoreMode::from_config(store_mode) else {
-        return Ok(None);
-    };
-    let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Load);
-    match store_mode {
-        EnabledStoreMode::Auto => {
-            // Auto remains keyring-first at lifecycle startup. The returned source is then pinned
-            // by the client transport recipe and OAuth persistor so retries, recovery, and
-            // refresh work cannot hot-switch stores.
-            // TODO(stevenlee): Different processes can still resolve Auto to different stores
-            // when keyring availability differs. Solving that safely requires durable backend
-            // selection or reconciliation of legacy entries and is intentionally outside this
-            // stack.
-            let result = load_oauth_tokens_from_keyring(
-                keyring_store,
-                keyring_backend_kind,
-                server_name,
-                url,
-            );
-            observation.record_load_attempt(telemetry::keyring(keyring_backend_kind), &result);
-            match result {
-                Ok(Some(tokens)) => Ok(Some(ResolvedOAuthTokens {
-                    tokens,
-                    store: ResolvedOAuthCredentialStore::keyring(keyring_backend_kind)
-                        .with_policy(store_mode, keyring_backend_kind),
-                })),
-                Ok(None) => {
-                    let result = load_oauth_tokens_from_file(server_name, url);
-                    observation.record_load_attempt(Store::File, &result);
-                    Ok(result?.map(|tokens| ResolvedOAuthTokens {
-                        tokens,
-                        store: ResolvedOAuthCredentialStore::file()
-                            .with_policy(store_mode, keyring_backend_kind),
-                    }))
-                }
-                // Auto may fall back when the keyring backend is unavailable, but a Secrets
-                // aggregate-lock failure means authority may be changing. Consulting File in
-                // that state could replay credentials hidden behind a newer Secrets entry.
-                Err(OAuthKeyringLoadError::StoreLock(error)) => {
-                    telemetry::record_secure_error(&mut observation, &error);
-                    Err(error.into())
-                }
-                Err(error) => {
-                    telemetry::record_secure_error(&mut observation, &error);
-                    let result = load_oauth_tokens_from_file(server_name, url);
-                    observation.record_load_attempt(Store::File, &result);
-                    Ok(result
-                        .with_context(|| {
-                            format!("failed to read OAuth tokens from keyring: {error}")
-                        })?
-                        .map(|tokens| ResolvedOAuthTokens {
-                            tokens,
-                            store: ResolvedOAuthCredentialStore::file()
-                                .with_policy(store_mode, keyring_backend_kind),
-                        }))
-                }
+    resolve(
+        server_name,
+        url,
+        store_mode,
+        keyring_backend_kind,
+        |store| match store.backend {
+            Backend::File => load_oauth_tokens_from_file(server_name, url),
+            Backend::Keyring(kind) => {
+                load_oauth_tokens_from_keyring(store.owner, keyring_store, kind, server_name, url)
+                    .map_err(|error| match error {
+                        OAuthKeyringLoadError::StoreLock(error) => error.into(),
+                        OAuthKeyringLoadError::Backend(error) => error,
+                    })
             }
-        }
-        EnabledStoreMode::File => {
-            let result = load_oauth_tokens_from_file(server_name, url);
-            observation.record_load_attempt(Store::File, &result);
-            Ok(result?.map(|tokens| ResolvedOAuthTokens {
-                tokens,
-                store: ResolvedOAuthCredentialStore::file()
-                    .with_policy(store_mode, keyring_backend_kind),
-            }))
-        }
-        EnabledStoreMode::Keyring => {
-            let result = load_oauth_tokens_from_keyring(
-                keyring_store,
-                keyring_backend_kind,
-                server_name,
-                url,
-            );
-            observation.record_load_attempt(telemetry::keyring(keyring_backend_kind), &result);
-            if let Err(error) = &result {
-                telemetry::record_secure_error(&mut observation, error);
-            }
-            Ok(result
-                .map_err(anyhow::Error::from)
-                .context("failed to read OAuth tokens from keyring")?
-                .map(|tokens| ResolvedOAuthTokens {
-                    tokens,
-                    store: ResolvedOAuthCredentialStore::keyring(keyring_backend_kind)
-                        .with_policy(store_mode, keyring_backend_kind),
-                }))
-        }
-    }
+        },
+    )
 }
 
 pub(crate) fn try_resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone + 'static>(
@@ -475,12 +475,29 @@ pub(crate) fn try_resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone
     store_mode: OAuthCredentialsStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<Option<ResolvedOAuthTokens>> {
-    let Some(store_mode) = EnabledStoreMode::from_config(store_mode) else {
+    resolve(
+        server_name,
+        url,
+        store_mode,
+        keyring_backend_kind,
+        |store| store.try_load(keyring_store, server_name, url),
+    )
+}
+
+// [ag] Startup and runtime probes must agree on the owner of a credential.
+fn resolve(
+    server_name: &str,
+    url: &str,
+    mode: OAuthCredentialsStoreMode,
+    kind: AuthKeyringBackendKind,
+    mut read: impl FnMut(ResolvedOAuthCredentialStore) -> Result<Option<StoredOAuthTokens>>,
+) -> Result<Option<ResolvedOAuthTokens>> {
+    let Some(mode) = EnabledStoreMode::from_config(mode) else {
         return Ok(None);
     };
-    let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Load);
+    let mut observation = telemetry::policy(mode, kind, Operation::Load);
     let mut load = |store: ResolvedOAuthCredentialStore| {
-        let result = store.try_load(keyring_store, server_name, url);
+        let result = read(store);
         observation.record_load_attempt(telemetry::store(store), &result);
         if matches!(store.backend, Backend::Keyring(_))
             && let Err(error) = &result
@@ -489,23 +506,38 @@ pub(crate) fn try_resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone
         }
         result.map(|tokens| tokens.map(|tokens| ResolvedOAuthTokens { tokens, store }))
     };
-    let keyring = ResolvedOAuthCredentialStore::keyring(keyring_backend_kind)
-        .with_policy(store_mode, keyring_backend_kind);
-    match store_mode {
-        EnabledStoreMode::File => {
-            load(ResolvedOAuthCredentialStore::file().with_policy(store_mode, keyring_backend_kind))
+    let file = ResolvedOAuthCredentialStore::file().with_policy(mode, kind);
+    if matches!(mode, EnabledStoreMode::File) {
+        return load(file);
+    }
+    let local = ResolvedOAuthCredentialStore::keyring(kind).with_policy(mode, kind);
+    let result = load(local);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (server_name, url);
+    #[cfg(target_os = "macos")]
+    let result = if matches!(result, Ok(Some(_))) {
+        result
+    } else {
+        let home = codex_utils_home_dir::find_codex_home()?;
+        if !crate::keychain::sharing_allowed(&home, &compute_store_key(server_name, url)?)? {
+            return result;
         }
-        EnabledStoreMode::Keyring => load(keyring),
-        EnabledStoreMode::Auto => match load(keyring) {
-            Ok(Some(tokens)) => Ok(Some(tokens)),
-            Ok(None) => load(
-                ResolvedOAuthCredentialStore::file().with_policy(store_mode, keyring_backend_kind),
-            ),
-            Err(error) if error.downcast_ref::<OAuthStoreLockFailure>().is_some() => Err(error),
-            Err(error) => load(
-                ResolvedOAuthCredentialStore::file().with_policy(store_mode, keyring_backend_kind),
-            )
-            .with_context(|| format!("failed to read OAuth tokens from keyring: {error}")),
-        },
+        match result {
+            Ok(None) => load(local.openai()),
+            other => other,
+        }
+    };
+    match result {
+        Ok(Some(tokens)) => Ok(Some(tokens)),
+        Err(error) if error.downcast_ref::<OAuthStoreLockFailure>().is_some() => Err(error),
+        #[cfg(target_os = "macos")]
+        Err(error) if super::interaction_required(&error) => Ok(None),
+        result if matches!(mode, EnabledStoreMode::Keyring) => {
+            result.context("failed to read OAuth tokens from keyring")
+        }
+        Ok(None) => load(file),
+        Err(error) => {
+            load(file).with_context(|| format!("failed to read OAuth tokens from keyring: {error}"))
+        }
     }
 }

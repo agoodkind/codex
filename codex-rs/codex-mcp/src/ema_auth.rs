@@ -166,8 +166,8 @@ impl EmaConnectionAuth {
         store_mode: OAuthCredentialsStoreMode,
         ready: bool,
     ) -> Option<Self> {
-        let was_disabled = self.store_mode == OAuthCredentialsStoreMode::Disabled;
-        let now_disabled = store_mode == OAuthCredentialsStoreMode::Disabled;
+        let was_disabled = !codex_rmcp_client::enterprise_storage_enabled(self.store_mode);
+        let now_disabled = !codex_rmcp_client::enterprise_storage_enabled(store_mode);
         // A ready connection that authenticated without the keyring stays
         // pinned to the account, including when local storage is enabled.
         let using_account = ready && (was_disabled || self.local_grant.get().is_none());
@@ -277,7 +277,7 @@ pub(crate) async fn stored_ema_credentials(
     store_mode: OAuthCredentialsStoreMode,
     keyring_backend: AuthKeyringBackendKind,
 ) -> Result<Option<StoredOAuthCredentialSnapshot>> {
-    if store_mode == OAuthCredentialsStoreMode::Disabled {
+    if !codex_rmcp_client::enterprise_storage_enabled(store_mode) {
         return Ok(None);
     }
     let name = idp.credential_name(scope);

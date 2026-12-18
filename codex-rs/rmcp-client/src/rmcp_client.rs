@@ -14,6 +14,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use crate::AuthProviderResolver;
+use crate::McpKeyringStore;
 use crate::local_stdio_transport::DiscoveryOutcome;
 use anyhow::Context;
 use anyhow::Result;
@@ -22,7 +23,6 @@ use codex_config::McpServerOAuthConfig;
 use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::McpServerEnvVar;
 use codex_exec_server::HttpClient;
-use codex_keyring_store::DefaultKeyringStore;
 use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::launch_environment::EnvironmentSnapshot;
 use futures::FutureExt;
@@ -1805,14 +1805,14 @@ impl RmcpClient {
                             // Rebuilds reread the source selected during first construction. Only
                             // initial construction below evaluates configured store policy.
                             return store
-                                .load(&DefaultKeyringStore, &oauth_server_name, &oauth_url)
+                                .load(&McpKeyringStore, &oauth_server_name, &oauth_url)
                                 .map(|tokens| {
                                     tokens.map(|tokens| ResolvedOAuthTokens { tokens, store })
                                 });
                         }
 
                         match resolve_oauth_tokens_from_store_policy(
-                            &DefaultKeyringStore,
+                            &McpKeyringStore,
                             &oauth_server_name,
                             &oauth_url,
                             oauth_store_mode,
@@ -2531,7 +2531,7 @@ async fn create_oauth_transport_and_runtime(
             let store = OAuthCredentialStore::new(
                 initial_tokens.clone(),
                 credential_store,
-                DefaultKeyringStore,
+                McpKeyringStore,
                 oauth_config.cloned(),
             );
             manager.set_credential_store(store.clone());

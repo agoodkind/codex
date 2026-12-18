@@ -55,6 +55,21 @@ pub struct EnterpriseOAuthCredentialGuard {
     _lock: RefreshCredentialLock,
 }
 
+// [ag] Enterprise grants require secure storage. File mode opts out of Keychain on macOS.
+pub fn enterprise_storage_enabled(mode: OAuthCredentialsStoreMode) -> bool {
+    mode != OAuthCredentialsStoreMode::Disabled
+        && !(cfg!(target_os = "macos") && mode == OAuthCredentialsStoreMode::File)
+}
+
+pub fn ensure_enterprise_storage_enabled(mode: OAuthCredentialsStoreMode) -> Result<()> {
+    crate::ensure_oauth_storage_enabled(mode)?;
+    anyhow::ensure!(
+        enterprise_storage_enabled(mode),
+        "Enterprise MCP sign-in requires Keychain. Set `mcp_oauth_credentials_store` to `keyring` or `auto`."
+    );
+    Ok(())
+}
+
 impl EnterpriseOAuthCredentialGuard {
     pub async fn acquire_for_logout(
         credential_name: &str,
@@ -62,7 +77,7 @@ impl EnterpriseOAuthCredentialGuard {
         store_mode: OAuthCredentialsStoreMode,
         keyring_backend: AuthKeyringBackendKind,
     ) -> Result<Option<Self>> {
-        if store_mode == OAuthCredentialsStoreMode::Disabled {
+        if !enterprise_storage_enabled(store_mode) {
             return Ok(None);
         }
         Self::acquire(credential_name, issuer, keyring_backend)
@@ -234,7 +249,7 @@ impl EnterpriseOAuthCredentials {
 pub async fn perform_enterprise_oauth_login_return_url(
     request: EnterpriseOAuthLoginRequest<'_>,
 ) -> Result<EnterpriseOAuthLoginHandle> {
-    crate::ensure_oauth_storage_enabled(request.store_mode)?;
+    ensure_enterprise_storage_enabled(request.store_mode)?;
     let observed_generation = {
         let guard = EnterpriseOAuthCredentialGuard::acquire(
             request.credential_name,

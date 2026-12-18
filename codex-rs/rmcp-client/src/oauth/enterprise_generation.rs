@@ -23,6 +23,8 @@ pub(crate) struct EnterpriseOAuthGeneration([u8; 32]);
 pub(crate) enum EnterpriseOAuthGenerationKind {
     LoginAttempt,
     Credential,
+    #[cfg(target_os = "macos")]
+    SharedCredential,
 }
 
 pub(crate) struct EnterpriseOAuthGenerationFile {
@@ -37,11 +39,21 @@ impl EnterpriseOAuthGenerationFile {
         _lock: &RefreshCredentialLock,
     ) -> Result<Self> {
         let key = super::compute_store_key(credential_name, issuer)?;
-        let suffix = match kind {
-            EnterpriseOAuthGenerationKind::LoginAttempt => "enterprise-generation",
-            EnterpriseOAuthGenerationKind::Credential => "enterprise-credential-version",
+        // [ag] Fork login and logout never invalidate OpenAI's pending sign-ins or leases.
+        let local = if cfg!(target_os = "macos") {
+            "agoodkind-"
+        } else {
+            ""
         };
-        let name = format!("{:x}.{suffix}", Sha256::digest(key.as_bytes()));
+        let (prefix, suffix) = match kind {
+            EnterpriseOAuthGenerationKind::LoginAttempt => (local, "enterprise-generation"),
+            EnterpriseOAuthGenerationKind::Credential => (local, "enterprise-credential-version"),
+            #[cfg(target_os = "macos")]
+            EnterpriseOAuthGenerationKind::SharedCredential => {
+                ("", "enterprise-credential-version")
+            }
+        };
+        let name = format!("{prefix}{:x}.{suffix}", Sha256::digest(key.as_bytes()));
         let path = find_codex_home()?.join("mcp-oauth-locks").join(name);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);

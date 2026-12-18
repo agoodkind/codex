@@ -26,12 +26,13 @@ fn policy_and_pinned_operations_keep_distinct_outcomes_and_originator() -> Resul
         &key,
         KeyringError::PlatformFailure(std::io::Error::from(std::io::ErrorKind::Unsupported).into()),
     );
-    save_oauth_tokens_with_keyring_with_fallback_to_file(
+    let saved = save_oauth_tokens_auto(
         &store,
         AuthKeyringBackendKind::Direct,
         &tokens.server_name,
         &tokens,
-    )?;
+    );
+    assert_eq!(saved.is_err(), cfg!(target_os = "macos"));
     store.save(KEYRING_SERVICE, &key, &serde_json::to_string(&tokens)?)?;
     let resolved = AuthStorageOriginator::from_client_name("codex_vscode")
         .sync_scope(|| {
@@ -79,9 +80,31 @@ fn policy_and_pinned_operations_keep_distinct_outcomes_and_originator() -> Resul
             /*count*/ 1,
             &[
                 ("operation", "save"),
-                ("actual_store", "file"),
+                (
+                    "actual_store",
+                    if cfg!(target_os = "macos") {
+                        "direct_keyring"
+                    } else {
+                        "file"
+                    },
+                ),
                 ("secure_outcome", "error"),
-                ("fallback_reason", "secure_error"),
+                (
+                    "outcome",
+                    if cfg!(target_os = "macos") {
+                        "error"
+                    } else {
+                        "success"
+                    },
+                ),
+                (
+                    "fallback_reason",
+                    if cfg!(target_os = "macos") {
+                        "none"
+                    } else {
+                        "secure_error"
+                    },
+                ),
                 ("secure_error", "unsupported"),
                 ("originator", "none"),
             ],
@@ -217,7 +240,7 @@ fn cleanup_failure_retains_policy_and_remains_best_effort() -> Result<()> {
             (EnabledStoreMode::Keyring, "keyring"),
         ] {
             let store = MockKeyringStore::default();
-            save_oauth_tokens_with_keyring_and_cleanup_file(
+            save_keyring_login(
                 &store,
                 mode,
                 AuthKeyringBackendKind::Direct,
@@ -228,6 +251,10 @@ fn cleanup_failure_retains_policy_and_remains_best_effort() -> Result<()> {
                 store.saved_value(&key),
                 Some(serde_json::to_string(&tokens)?)
             );
+            if cfg!(target_os = "macos") {
+                assert_eq!(std::fs::read_to_string(fallback_file_path()?)?, "{");
+                continue;
+            }
             expected.push(expected_metric(
                 /*count*/ 1,
                 &[

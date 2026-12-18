@@ -279,6 +279,10 @@ impl McpRequestProcessor {
             String,
             futures::future::BoxFuture<'static, anyhow::Result<()>>,
         ) = if enterprise {
+            codex_rmcp_client::ensure_enterprise_storage_enabled(
+                mcp_config.mcp_oauth_credentials_store_mode,
+            )
+            .map_err(|error| invalid_request(error.to_string()))?;
             let thread_id = thread_id.clone().ok_or_else(|| {
                 invalid_request("enterprise MCP login requires a connected thread")
             })?;
