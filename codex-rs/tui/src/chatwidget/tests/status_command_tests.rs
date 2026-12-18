@@ -618,6 +618,22 @@ async fn thread_change_dismisses_status_during_usage_refresh() {
 }
 
 #[tokio::test]
+async fn ag_status_yields_mouse_to_terminal_until_dismissed() {
+    use crate::tui::MouseCapture::Disabled;
+    use crate::tui::MouseCapture::Inherit;
+
+    let (mut chat, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    assert_eq!(chat.mouse_capture(/*owned_screen*/ true), Inherit);
+    chat.dispatch_command(SlashCommand::Status);
+    assert_eq!(chat.mouse_capture(/*owned_screen*/ true), Disabled);
+    assert_eq!(chat.mouse_capture(/*owned_screen*/ false), Inherit);
+    chat.handle_key_event(KeyCode::Right.into());
+    assert_eq!(chat.mouse_capture(/*owned_screen*/ true), Disabled);
+    chat.handle_key_event(KeyCode::Esc.into());
+    assert_eq!(chat.mouse_capture(/*owned_screen*/ true), Inherit);
+}
+
+#[tokio::test]
 async fn status_modal_selects_and_copies_fields_through_an_active_turn() {
     use crate::clipboard_copy::CopyFormat;
     use crate::clipboard_copy::CopyStatus;
