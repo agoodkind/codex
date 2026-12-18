@@ -59,8 +59,8 @@ fn ag_restart_uses_attempt_time_instead_of_server_version() -> Result<()> {
 fn package(root: &Path, version: &str) -> Result<PathBuf> {
     let package = root.join("package-abc123").join(format!("v{version}"));
     for name in install::REQUIRED
-        .into_iter()
-        .chain(cfg!(target_os = "linux").then_some("codex-resources/bwrap"))
+        .iter()
+        .copied()
         .chain(["codex-resources/voice/lib/helper.dylib"])
     {
         let file = package.join(name);

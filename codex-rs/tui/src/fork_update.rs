@@ -424,15 +424,7 @@ fn check_locked(
                     codex_app_server_daemon::FORK_TARGET
                 );
                 archive(&url)
-                    .and_then(|file| {
-                        install::install(root, &manifest, file, |check| {
-                            // [ag] Reject incorrect package metadata before changing current.
-                            if let install::Check::Version(cli, expected) = &check {
-                                monitor::verify_metadata(cli, expected)?;
-                            }
-                            verify(check)
-                        })
-                    })
+                    .and_then(|file| install::install(root, &manifest, file, verify))
                     .with_context(|| InstallFailed(tag.clone()))?;
             }
         }

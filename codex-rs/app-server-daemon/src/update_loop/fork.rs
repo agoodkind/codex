@@ -179,21 +179,8 @@ fn stage(root: &Path, version: &str, manifest: &Manifest) -> Result<(tempfile::T
     let payload = stage.path().join("payload");
     fork_release::unpack(&payload, manifest, archive, fork_release::verify)
         .context(Operation::Verify)?;
-    verify_package(&payload, version).context(Operation::Verify)?;
     symlink("bin/codex", payload.join("codex"))?;
     Ok((stage, format!("{version}-{TARGET}")))
-}
-
-fn verify_package(payload: &Path, version: &str) -> Result<()> {
-    let package: serde_json::Value =
-        serde_json::from_slice(&fs::read(payload.join("codex-package.json"))?)?;
-    ensure!(
-        package["version"] == version
-            && package["target"] == TARGET
-            && package["entrypoint"] == "bin/codex",
-        "Fork package metadata does not match the verified release"
-    );
-    Ok(())
 }
 
 pub(super) async fn download(

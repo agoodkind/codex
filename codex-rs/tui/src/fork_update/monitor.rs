@@ -133,22 +133,6 @@ fn selected(root: &Path) -> Result<PathBuf> {
     Ok(root.join("current").canonicalize()?.join("bin/codex"))
 }
 
-pub(super) fn verify_metadata(cli: &Path, expected: &str) -> Result<()> {
-    let package = cli
-        .parent()
-        .and_then(Path::parent)
-        .context("Missing fork package")?;
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(package.join("codex-package.json"))?)?;
-    ensure!(
-        manifest["version"] == expected
-            && manifest["target"] == codex_app_server_daemon::FORK_TARGET
-            && manifest["entrypoint"] == "bin/codex",
-        "Invalid fork package metadata"
-    );
-    Ok(())
-}
-
 fn verify_package(
     cli: &Path,
     expected: &str,
@@ -158,14 +142,7 @@ fn verify_package(
         .parent()
         .and_then(Path::parent)
         .context("Missing fork package")?;
-    let sandbox = cfg!(target_os = "linux").then_some("codex-resources/bwrap");
-    for relative in install::REQUIRED.into_iter().chain(sandbox) {
-        let metadata = fs::symlink_metadata(package.join(relative))?;
-        ensure!(
-            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
-            "Missing executable {relative}"
-        );
-    }
+    install::verify_package(package, expected)?;
     for entry in walkdir::WalkDir::new(package) {
         let entry = entry?;
         if entry.file_type().is_dir() {
@@ -186,7 +163,6 @@ fn verify_package(
             verify(install::Check::Signature(file, signer))?;
         }
     }
-    verify_metadata(cli, expected)?;
     verify(install::Check::Version(cli, expected))
 }
 

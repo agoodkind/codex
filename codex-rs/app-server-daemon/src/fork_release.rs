@@ -272,12 +272,14 @@ pub fn download(url: &str) -> Result<File> {
     Ok(archive)
 }
 
-pub const REQUIRED: [&str; 5] = [
+pub const REQUIRED: &[&str] = &[
     "bin/codex",
     "bin/codex-exec-server",
     "bin/codex-code-mode-host",
     "codex-path/rg",
     "codex-resources/voice/bin/codex-voice-host",
+    #[cfg(target_os = "linux")]
+    "codex-resources/bwrap",
 ];
 
 pub enum Signer {
@@ -563,36 +565,29 @@ pub(crate) fn unpack(
                 .context(VerificationFailure::Signature)?;
         }
     }
+    let expected = format!("{}+ag.{}", manifest.upstream, manifest.revision);
+    verify_package(payload, &expected)?;
+    verify_file(Check::Version(&payload.join("bin/codex"), &expected))
+}
+
+// [ag] Apply the same checks before installation, restart, and rollback.
+pub fn verify_package(payload: &Path, expected: &str) -> Result<()> {
     for required in REQUIRED {
-        let metadata =
-            fs::metadata(payload.join(required)).with_context(|| format!("Missing {required}"))?;
+        let metadata = fs::symlink_metadata(payload.join(required))
+            .with_context(|| format!("Missing {required}"))?;
         ensure!(
             metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
             "Invalid executable {required}"
         );
     }
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(payload.join("codex-package.json"))?)?;
     ensure!(
-        payload.join("codex-package.json").is_file(),
-        "Missing codex-package.json"
+        metadata["target"] == crate::FORK_TARGET
+            && metadata["version"] == expected
+            && metadata["entrypoint"] == "bin/codex",
+        "Invalid fork package metadata"
     );
-    let expected = format!("{}+ag.{}", manifest.upstream, manifest.revision);
-    #[cfg(target_os = "linux")]
-    {
-        let metadata: serde_json::Value =
-            serde_json::from_slice(&fs::read(payload.join("codex-package.json"))?)?;
-        ensure!(
-            metadata["target"] == crate::FORK_TARGET
-                && metadata["version"] == expected
-                && metadata["entrypoint"] == "bin/codex",
-            "Incorrect Linux package metadata"
-        );
-        let helper = fs::metadata(payload.join("codex-resources/bwrap"))?;
-        ensure!(
-            helper.is_file() && helper.permissions().mode() & 0o111 != 0,
-            "Invalid bundled bwrap"
-        );
-    }
-    verify_file(Check::Version(&payload.join("bin/codex"), &expected))?;
     Ok(())
 }
 

@@ -121,7 +121,7 @@ fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> 
     }
     let path = child.path();
     let metadata = path.join("codex-package.json");
-    for relative in REQUIRED.into_iter().chain(["codex-package.json"]) {
+    for relative in REQUIRED.iter().copied().chain(["codex-package.json"]) {
         let file = path.join(relative);
         if !file.is_file() || file.canonicalize()? != file {
             return Ok(None);
