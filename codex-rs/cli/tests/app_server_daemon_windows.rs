@@ -1,6 +1,9 @@
 //! Exercises daemon installation from the Windows WinGet archive layout.
 #![cfg(windows)]
 
+#[path = "common/package_version.rs"]
+mod package_version;
+
 use anyhow::Result;
 use anyhow::ensure;
 use codex_utils_cargo_bin::copy_executable;
@@ -34,8 +37,11 @@ fn winget_package_starts_and_reselects_daemon() -> Result<()> {
     ] {
         std::fs::write(package.join(helper), b"runtime fixture")?;
     }
+    let mut version_command = Command::new(&codex);
+    version_command.env("CODEX_HOME", &home);
+    let version = package_version::cli_version(version_command)?;
     let mut metadata = serde_json::json!({
-        "layoutVersion": 1, "version": env!("CARGO_PKG_VERSION"),
+        "layoutVersion": 1, "version": version,
         "target": target, "entrypoint": entrypoint
     });
     let manifest_bytes = serde_json::to_vec(&metadata)?;

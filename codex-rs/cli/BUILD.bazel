@@ -26,6 +26,7 @@ rust_test(
     srcs = [
         "tests/app_server_daemon/package.rs",
         "tests/app_server_daemon/support.rs",
+        "tests/common/package_version.rs",
     ],
     args = ["--test-threads=1"],
     crate_name = "app_server_daemon_package",
