@@ -1,5 +1,5 @@
-# [ag] Build, sign, and publish each fork revision for Apple Silicon.
-name: Release Codex for Apple Silicon
+# [ag] Build, sign, and publish each fork revision for Apple silicon and Linux.
+name: Release
 
 on:
   push:
@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - .github/actions/fork-rust-cache/**
+      - .github/actions/fork-cargo/**
       - .github/workflows/fork-release.yml
       - fork/cross/**
 
@@ -30,6 +31,7 @@ env:
 
 jobs:
   prepare:
+    name: Prepare version
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -48,6 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   cli:
+    name: Build macOS ARM64
     needs: prepare
     if: >-
       ${{ !cancelled() &&
@@ -64,11 +67,13 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
-      - run: bash fork/cross/refresh.sh
+      - uses: ./.github/actions/fork-cargo
       - name: Cross-compile the Apple Silicon CLI
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
         run: bash fork/cross/build.sh
+      - name: Show compiler cache statistics
+        run: sccache --show-stats
       - uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-${{ github.job }}
@@ -83,6 +88,7 @@ jobs:
           overwrite: true
 
   sign:
+    name: Sign and notarize macOS ARM64
     needs: [prepare, cli]
     runs-on: ubuntu-24.04-arm
     environment: release
@@ -132,8 +138,67 @@ jobs:
                 steps.notarization.outcome == 'failure' && 'notarization' ||
                 steps.verify.outcome == 'failure' && 'verification' || 'artifact transfer' }}
 
+  linux:
+    name: Build Linux ${{ matrix.arch }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - arch: ARM64
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      x86_64: ${{ steps.verify.outputs.x86_64 }}
+      aarch64: ${{ steps.verify.outputs.aarch64 }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_RELEASE_DEBUG: "none"
+      RUSTC_WRAPPER: sccache
+    steps:
+      - *checkout
+      - uses: ./.github/actions/fork-rust-cache
+        with:
+          cargo-home: .cargo-home
+      - uses: ./.github/actions/fork-cargo
+        env:
+          CARGO_HOME: ${{ github.workspace }}/.cargo-home
+      - run: ruby fork/release/linux.rb prepare
+      - uses: ./.github/actions/build-cargo-package-binaries
+        with:
+          target: ${{ matrix.target }}
+          binaries: codex
+      - name: Show compiler cache statistics
+        run: sccache --show-stats
+      - id: verify
+        run: ruby fork/release/linux.rb package
+      - uses: ./.github/actions/linux-code-sign
+        with:
+          target: ${{ env.TARGET }}
+          artifacts-dir: ${{ github.workspace }}
+          binaries: codex-${{ env.TARGET }}.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-${{ env.TARGET }}
+          path: codex-${{ env.TARGET }}.tar.gz*
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+
   publish:
-    needs: [prepare, sign]
+    name: Publish packages
+    needs: [prepare, sign, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -141,16 +206,20 @@ jobs:
       - *checkout
       - uses: actions/download-artifact@v8
         with:
-          name: verified
+          pattern: verified*
+          merge-multiple: true
       - run: ruby fork/release/release.rb publish
         env:
           GH_TOKEN: ${{ github.token }}
           CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+          VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
+          VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
 
   status:
+    name: Update release status
     if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [prepare, cli, sign, publish]
+    needs: [prepare, cli, sign, linux, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write

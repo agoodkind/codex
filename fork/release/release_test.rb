@@ -4,6 +4,7 @@
 require "minitest/autorun"
 require "tmpdir"
 require_relative "release"
+require_relative "linux"
 
 class ReleaseTest < Minitest::Test
   include Release
@@ -54,6 +55,16 @@ class ReleaseTest < Minitest::Test
 
     assert_equal %w[gh release create], command.first(3)
     assert_includes command, "--latest"
+    metadata = JSON.parse(File.read("manifest.json"))
+    assert_equal Digest::SHA256.file(ARCHIVE).hexdigest, metadata.fetch("sha256")
+    LINUX.each do |target|
+      archive = "codex-#{target}.tar.gz"
+      assert_includes command, archive
+      assert_includes command, "#{archive}.sigstore"
+      digest = Digest::SHA256.file(archive).hexdigest
+      assert_equal digest, metadata.fetch("linux").fetch(target)
+      assert_includes File.readlines("SHA256SUMS", chomp: true), "#{digest}  #{archive}"
+    end
     @releases[command.fetch(3)] = command.fetch(command.index("--target") + 1)
   end
 
@@ -64,9 +75,79 @@ class ReleaseTest < Minitest::Test
     ENV["CODEX_FORK_REVISION"] = File.read(ENV.fetch("GITHUB_OUTPUT")).strip.delete_prefix("revision=")
     File.write(ARCHIVE, commit)
     ENV["VERIFIED_SHA"] = Digest::SHA256.hexdigest(commit)
+    LINUX.each do |target|
+      archive = "codex-#{target}.tar.gz"
+      File.write(archive, "#{commit}-#{target}")
+      File.write("#{archive}.sigstore", "bundle")
+      ENV["VERIFIED_SHA_#{target.split('-').first.upcase}"] = Digest::SHA256.file(archive).hexdigest
+    end
+    yield if block_given?
     publish
     ENV["JOBS"] = JSON.generate(publish: { result: "success" })
     report
+  end
+
+  def prepare_linux_package(target)
+    build = File.join(ENV.fetch("CARGO_TARGET_DIR"), target, "release")
+    FileUtils.mkdir_p(build)
+    File.write("#{build}/codex", "built cli")
+    File.write("#{build}/bwrap", "built sandbox")
+    File.chmod(0o755, "#{build}/codex", "#{build}/bwrap")
+    [Package::CLI, *Package::HELPERS.keys].each do |path|
+      FileUtils.mkdir_p(File.dirname("upstream/#{path}"))
+      File.write("upstream/#{path}", "upstream")
+      File.chmod(0o755, "upstream/#{path}")
+    end
+    hashes = [Package::CLI, "#{Package::VOICE}/bin/codex-voice-host"].to_h do |path|
+      [path, Digest::SHA256.hexdigest("upstream")]
+    end
+    File.write("upstream/#{Package::MANIFEST}", JSON.generate(sha256: hashes))
+    File.write("upstream/codex-package.json", JSON.generate(target: target))
+    build
+  end
+
+  def test_linux_archive_uses_the_cli_and_sandbox_from_the_same_build
+    # Exclude macOS resource forks from the Linux archive.
+    ENV["COPYFILE_DISABLE"] = "1"
+    ENV["CODEX_FORK_REVISION"] = "7"
+    ENV["CODEX_BWRAP_SHA256"] = Digest::SHA256.hexdigest("built sandbox")
+    LINUX.each do |target|
+      Dir.mktmpdir do |dir|
+        Dir.chdir(dir) do
+          ENV["CARGO_TARGET_DIR"] = File.join(dir, "cargo-target")
+          ENV["GITHUB_OUTPUT"] = File.join(dir, "outputs")
+          build = prepare_linux_package(target)
+          version = lambda do |*command|
+            assert_equal ["bin/codex", "--version"], command
+            "codex-cli #{Release.upstream}+ag.7"
+          end
+          LinuxPackage.package(target, capture: version)
+          digest = Digest::SHA256.file("codex-#{target}.tar.gz").hexdigest
+          assert_equal "#{target.split('-').first}=#{digest}", File.read(ENV.fetch("GITHUB_OUTPUT")).strip
+          assert_equal "built cli", File.read("package/bin/codex")
+          metadata = JSON.parse(File.read("package/codex-package.json"))
+          assert_equal target, metadata.fetch("target")
+          assert_equal "bin/codex-exec-server", metadata.fetch("execServer")
+          assert_equal "upstream", File.read("package/#{Package::VOICE}/bin/codex-voice-host")
+          File.rename("package", "first-build")
+          File.write("#{build}/bwrap", "unexpected sandbox")
+          error = assert_raises(RuntimeError) { LinuxPackage.package(target) }
+          assert_equal "Wrong sandbox helper", error.message
+        end
+      end
+    end
+  end
+
+  def test_modified_linux_archive_blocks_publication
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        error = assert_raises(RuntimeError) do
+          build("first") { File.write("codex-#{LINUX.first}.tar.gz", "changed") }
+        end
+        assert_includes error.message, "differs from the verified build"
+        assert_equal ["v1.0.0+ag.9"], @releases.keys
+      end
+    end
   end
 
   def test_queued_pushes_publish_consecutive_revisions_at_their_own_commits

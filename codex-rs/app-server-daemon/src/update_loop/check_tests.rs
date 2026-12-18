@@ -27,7 +27,7 @@ fn daemon(dir: &Path) -> Daemon {
 async fn ag_fork_schedule_respects_custom_intervals_and_disabled_updates() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let daemon = daemon(dir.path());
-    let default = if crate::APPLE_SILICON {
+    let default = if crate::FORK_UPDATES {
         INTERVAL
     } else {
         Duration::from_secs(3600)

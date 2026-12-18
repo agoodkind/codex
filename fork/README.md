@@ -116,7 +116,7 @@ The **Updates** tab in `/status` shows the CLI’s upstream base. **This session
 
 The **Updates** tab also reports the last daemon update. It shows the original and target versions, outcome, and elapsed time. When the daemon recorded a forced stop or conversation counts, the tab includes those details.
 
-On Macs with Apple silicon, open terminals that use the managed server check GitHub every minute. Terminals and the daemon share a file lock and the last attempt time for each source. Startup, opening **Updates**, and changes to local versions respect the same one-minute limit. Manual update commands can check sooner. All processes honor GitHub’s `Retry-After` response.
+On Apple silicon Macs and Linux x86-64 and ARM64 systems, open terminals that use the managed server check GitHub every minute. Terminals and the daemon share a file lock and the last attempt time for each source. Startup, opening **Updates**, and changes to local versions respect the same one-minute limit. Manual update commands can check sooner. All processes honor GitHub’s `Retry-After` response.
 
 The release manifest determines which version Codex can install. The header and **Updates** ignore build notices for versions that GitHub already published. If a local version exceeds the published version, Codex hides the older release link. A failed check shows the reason and retains the last successful check time. Codex reuses unchanged responses when GitHub confirms their `ETag` and looks up publication times when the release changes.
 
@@ -186,27 +186,41 @@ During a transfer, the daemon buffers up to 128 requests and 16 MiB across all c
 
 Codex stops an ownership check after four unsuccessful attempts. The updater increases the delay between failed recovery attempts and counts repeated failures in the journal. It reuses an executable digest within one update attempt only while the file and process identities still match.
 
-Both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
+On Linux, the CLI and daemon check the archive against the SHA-256 checksum for the machine’s architecture in the public release manifest. They verify the package metadata and read the version from the executable before selecting it. These checks do not require GitHub credentials.
+
+During cleanup, Linux may deny access to a process’s executable. Codex continues checking other processes and keeps older packages if it cannot confirm that they are idle.
+
+On macOS, both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
 
 ## Upstream integration
 
-The [sync workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
+The [Upstream workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
 
 GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
 
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
 
-The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release tests and Linux-compatible `ag_` Rust unit tests on Linux. The Keychain tests require macOS. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
+Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. The [comparison tool](compare_tests.rs) checks for `ok` even when a daemon log record separates it from the test name. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the base run is unavailable.
+The fork uses major version tags for GitHub Actions. GitHub Actions prints compiler cache statistics after the fork-only tests or the CLI build succeed.
 
-The [Apple Silicon release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
+The [Tests workflow](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job tests upstream imports, release packaging, and Linux-compatible `ag_` Rust unit tests.
+
+On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares passing Rust tests against the successful fork-only job for the pull request base commit on `main`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the baseline job is unavailable. The comparison does not wait for the full suites.
+
+Only pushes to `main` also run the full Rust suite. Linux x86-64, Linux ARM64, and Apple silicon runners each run the workspace and voice suites separately. Nextest reports unit and integration results in JUnit format. Cargo runs documentation tests. Each platform queues each suite independently.
+
+The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
 When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
 
-Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
+OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the verified voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
 
-The [release tests](release/release_test.rb) verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
+Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. On Linux, OpenAI’s Cargo build action compiles the sandbox helper and embeds its checksum in the CLI. Each package includes both executables from that build and reuses the other helpers and voice runtime from OpenAI’s release. The fork publishes a Sigstore signature bundle alongside each Linux archive.
+
+For Apple silicon, Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
+
+The [release tests](release/release_test.rb) require Python 3.10 or later on the executable search path as `python3`. They verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
 
 ## Rust test index
 
@@ -296,7 +310,7 @@ Fork Rust tests:
 | [Temporary follow-ups](../codex-rs/tui/src/chatwidget/tests/composer_submission.rs) | `ag_live_temporary_follow_up_waits_in_the_terminal` |
 | [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
 | [Status menu](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_shows_the_server_running_this_conversation`, `ag_status_yields_mouse_to_terminal_until_dismissed` |
-| [Embedded executable version (Apple silicon only)](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
+| [Embedded executable version](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
 
 The [enterprise login tests](../codex-rs/app-server/tests/suite/v2/account_enterprise_tests.rs) check that file mode on macOS skips both MCP Keychain services during status checks, sign-in and account logout.
 

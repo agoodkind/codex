@@ -78,7 +78,6 @@ pub(crate) async fn diagnostics(daemon: &Daemon) -> Result<Option<Value>> {
 }
 
 // [ag] Read the same journal as daemon version without probing a socket from the terminal.
-#[cfg(any(target_os = "macos", test))]
 pub(crate) fn replacement(home: &std::path::Path, selected: &str) -> Result<Option<String>> {
     let path = home
         .join(crate::STATE_DIR_NAME)
@@ -269,12 +268,13 @@ mod tests {
             digest: [1; 32],
             path_digest: None,
         };
+        let previous = format!("0.177.4+ag.15-{}", crate::FORK_TARGET);
         let plan = Handoff {
             daemon: &daemon,
             root: home.path(),
-            previous: std::path::Path::new("0.177.4+ag.15-aarch64-apple-darwin"),
+            previous: std::path::Path::new(&previous),
             stage: home.path(),
-            name: "0.177.4+ag.16-aarch64-apple-darwin",
+            name: &format!("0.177.4+ag.16-{}", crate::FORK_TARGET),
             identity: exe.clone(),
             target: exe,
             settings: DaemonSettings::default(),

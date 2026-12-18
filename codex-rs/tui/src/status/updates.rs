@@ -23,7 +23,7 @@ pub(super) struct Versions {
 
 impl Versions {
     pub(super) fn read(home: &std::path::Path, connection: Option<RemoteConnectionStatus>) -> Self {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let (server, successor) =
                 match codex_app_server_daemon::fork_release::installed_daemon_versions(home) {
@@ -50,7 +50,7 @@ impl Versions {
                 last_upgrade,
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = home;
             Self {

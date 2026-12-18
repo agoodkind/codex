@@ -96,7 +96,7 @@ impl Countdown {
 }
 
 pub(super) struct Updates {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     _monitor: Option<crate::fork_update::Monitor>,
     receiver: mpsc::UnboundedReceiver<PathBuf>,
     countdown: Option<Countdown>,
@@ -112,8 +112,8 @@ pub(super) struct Updates {
 impl Updates {
     pub(super) fn new(app: &App) -> Self {
         let (tx, receiver) = mpsc::unbounded_channel::<PathBuf>();
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let monitor = if app.config.check_for_update_on_startup {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let monitor = if crate::uses_fork_updates() && app.config.check_for_update_on_startup {
             let sender = app.app_event_tx.clone();
             let redraw = move || sender.send(crate::app_event::AppEvent::ForkStatusChanged);
             let result = if matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
@@ -145,10 +145,10 @@ impl Updates {
         } else {
             None
         };
-        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = (tx, app);
         Self {
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             _monitor: monitor,
             receiver,
             countdown: None,
@@ -349,7 +349,7 @@ impl Updates {
 }
 
 fn notice(app: &mut App, text: Option<String>) {
-    #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if crate::fork_update::set_restart_notice(text.clone()) {
         app.app_event_tx
             .send(crate::app_event::AppEvent::ForkStatusChanged);
@@ -357,7 +357,7 @@ fn notice(app: &mut App, text: Option<String>) {
             app.chat_widget.show_restart_notice(text);
         }
     }
-    #[cfg(not(any(target_os = "macos", all(test, target_os = "linux"))))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = (app, text);
 }
 
@@ -663,7 +663,7 @@ fn snapshot(
     Ok(Some(Restart::new(path, session)?))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) async fn restore(
     app: &mut App,
     tui: &mut crate::tui::Tui,
@@ -820,7 +820,7 @@ pub(super) async fn restore(
 }
 
 // Temporary history belongs to the terminal. The server replies with its live turn.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn restore_temporary(
     store: &mut super::thread_events::ThreadEventStore,
     mut memory: crate::cli_restart::Temporary,

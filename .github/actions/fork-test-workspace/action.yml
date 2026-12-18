@@ -1,0 +1,31 @@
+# [ag] Run workspace and documentation tests.
+name: Run workspace and documentation tests
+description: Run workspace and documentation tests for the Codex fork.
+inputs:
+  target:
+    description: Native Rust target for the runner.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Run workspace tests
+      id: workspace
+      working-directory: codex-rs
+      env:
+        CODEX_HOME: ${{ runner.temp }}/codex-home
+        CODEX_BUNDLED_STATSIG_CLIENT_KEY: client-launch-fixture
+      shell: bash
+      run: >-
+        cargo nextest run --locked --cargo-profile dev-small --target ${{ inputs.target }}
+        --workspace --exclude codex-voice-host --features codex-v8-poc/sandbox
+        --no-fail-fast
+    - name: Run Rust documentation tests
+      if: ${{ !cancelled() && steps.workspace.outcome != 'skipped' }}
+      working-directory: codex-rs
+      env:
+        CODEX_HOME: ${{ runner.temp }}/codex-home
+      shell: bash
+      run: >-
+        cargo test --doc --locked --profile dev-small --target ${{ inputs.target }}
+        --workspace --exclude codex-voice-host --features codex-v8-poc/sandbox
+        --no-fail-fast

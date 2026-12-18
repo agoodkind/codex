@@ -472,34 +472,53 @@ fn manual_update_daemon(home: &TempDir) -> (Daemon, String) {
     )
 }
 
-// [ag] Scheduled checks on Apple silicon require a managed fork release.
+// [ag] Exercise scheduled fork updates on supported platforms.
 #[cfg(unix)]
 fn scheduled_update_daemon(home: &TempDir) -> anyhow::Result<(Daemon, String)> {
     let (daemon, original) = manual_update_daemon(home);
-    if !crate::APPLE_SILICON {
+    if !crate::FORK_UPDATES {
         return Ok((daemon, original));
     }
     let root = home.path().join("packages/standalone");
-    let release = "1.0.0+ag.1-aarch64-apple-darwin";
+    let release = format!("1.0.0+ag.1-{}", crate::FORK_TARGET);
     std::fs::rename(
         root.join("releases").join(original),
-        root.join("releases").join(release),
+        root.join("releases").join(&release),
     )?;
     std::fs::remove_file(root.join("current"))?;
-    std::os::unix::fs::symlink(root.join("releases").join(release), root.join("current"))?;
-    std::fs::write(root.join("auto-update-version"), release)?;
-    Ok((daemon, release.to_owned()))
+    std::os::unix::fs::symlink(root.join("releases").join(&release), root.join("current"))?;
+    std::fs::write(root.join("auto-update-version"), &release)?;
+    Ok((daemon, release))
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )
+))]
 fn current_fork_manifest() -> anyhow::Result<Vec<u8>> {
     Ok(serde_json::to_vec(&serde_json::json!({
-        "upstream":"1.0.0","revision":1,"tag":"v1.0.0+ag.1","sha256":"a".repeat(64)
+        "upstream": "1.0.0",
+        "revision": 1,
+        "tag": "v1.0.0+ag.1",
+        "sha256": "a".repeat(64),
+        "linux": {
+            "x86_64-unknown-linux-musl": "a".repeat(64),
+            "aarch64-unknown-linux-musl": "a".repeat(64)
+        }
     }))?)
 }
 
 // [ag] The updater uses the same installation reservation for scheduled and manual checks.
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )
+))]
 #[tokio::test(start_paused = true)]
 async fn ag_manual_update_can_run_during_manifest_backoff() -> anyhow::Result<()> {
     use anyhow::Context;
@@ -808,7 +827,13 @@ async fn background_request_advances_first_check_and_coalesces_launches() {
     struct Fetches(tokio::sync::Notify);
 
     impl InstallerHttp for Fetches {
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        #[cfg(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(
+                target_os = "linux",
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            )
+        ))]
         async fn manifest(&self, manual: bool) -> anyhow::Result<Vec<u8>> {
             assert!(!manual);
             self.0.notify_one();
@@ -816,7 +841,7 @@ async fn background_request_advances_first_check_and_coalesces_launches() {
         }
 
         async fn get(&self, url: &str) -> anyhow::Result<InstallerResponse> {
-            assert!(!crate::APPLE_SILICON);
+            assert!(!crate::FORK_UPDATES);
             assert_eq!(url, INSTALL_URL);
             self.0.notify_one();
             Ok(InstallerResponse::Success(Vec::new()))

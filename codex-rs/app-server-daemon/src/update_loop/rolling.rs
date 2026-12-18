@@ -6,7 +6,6 @@ mod journal;
 use journal::Journal;
 pub(crate) use journal::diagnostics;
 pub(crate) use journal::pending;
-#[cfg(target_os = "macos")]
 pub(crate) use journal::replacement;
 
 use super::Source;

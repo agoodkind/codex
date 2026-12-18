@@ -24,11 +24,8 @@ readonly PACKAGES=(
 )
 
 run_tests() {
-    : "${V8_PATCH:?Run fork/cross/refresh.sh to set V8_PATCH.}"
-
     local package
     local cargo_args=(
-        --config "$V8_PATCH"
         # Cargo reads CARGO_LOG before it starts sccache, which hashes the variable.
         --config 'env.CARGO_LOG.value=""' --config env.CARGO_LOG.force=true
         --locked
@@ -49,25 +46,35 @@ compare_tests() {
     : "${BASE_SHA:?Set BASE_SHA to a pull request base commit.}"
 
     local run_file="$RUNNER_TEMP/base-run"
-    local run_id
+    local job_file="$RUNNER_TEMP/base-job"
+    local run_id job_id
 
     gh run list \
         --workflow fork-check.yml \
         --branch main \
         --event push \
         --commit "$BASE_SHA" \
-        --status success \
         --limit 1 \
         --json databaseId \
         --jq '.[].databaseId' > "$run_file"
 
     if [[ ! -s "$run_file" ]]; then
-        echo "Wait for Fork tests to pass on main at $BASE_SHA, then rerun this check." >&2
+        echo "Cannot find a Tests push run on main at $BASE_SHA." >&2
         exit 1
     fi
 
     read -r run_id < "$run_file"
-    gh run view "$run_id" --log > "$BASE_LOG"
+    # [ag] The full suites can still be running when the fork job succeeds.
+    gh api "repos/${GH_REPO:?Set GH_REPO}/actions/runs/$run_id/jobs?per_page=100" > "$job_file"
+    jq -r --arg name "${FORK_TEST_NAME:?Set FORK_TEST_NAME}" \
+        '.jobs[] | select(.name == $name and .conclusion == "success") | .id' \
+        "$job_file" > "$RUNNER_TEMP/base-job-id"
+    if ! read -r job_id < "$RUNNER_TEMP/base-job-id"; then
+        echo "Wait for $FORK_TEST_NAME to pass on main at $BASE_SHA, then rerun this check." >&2
+        exit 1
+    fi
+    # Terminal tests write escape sequences. Only the comparison tool reads this file.
+    gh api --allow-escape-sequences "repos/$GH_REPO/actions/jobs/$job_id/logs" > "$BASE_LOG"
 
     rustc --edition=2024 --test ../fork/compare_tests.rs -o "$COMPARE_BIN-test"
     "$COMPARE_BIN-test"

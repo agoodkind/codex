@@ -1,0 +1,19 @@
+# [ag] Use the pinned V8 source for every Cargo invocation in the job.
+name: Configure fork Cargo builds
+description: Configure the workspace to use the pinned Rust V8 crate.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+    - name: Stage the locked V8 source without Chromium submodules
+      shell: bash
+      run: python3 .github/scripts/prebuilt_v8_source.py --metadata-only
+    - name: Use the verified source for all Cargo invocations
+      shell: bash
+      run: cat "$RUNNER_TEMP/v8-metadata.toml" >> .cargo/config.toml
+    - name: Refresh workspace versions
+      shell: bash
+      working-directory: codex-rs
+      run: cargo update --workspace

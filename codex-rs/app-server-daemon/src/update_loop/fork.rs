@@ -23,7 +23,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const TARGET: &str = "aarch64-apple-darwin";
+const TARGET: &str = crate::FORK_TARGET;
 
 // [ag] Only busy servers need a second process during an update.
 #[path = "rolling.rs"]
@@ -32,7 +32,6 @@ mod rolling;
 pub(crate) use rolling::diagnostics;
 pub(crate) use rolling::pending;
 pub(crate) use rolling::recover;
-#[cfg(target_os = "macos")]
 pub(crate) use rolling::replacement;
 
 // [ag] Exclude competing updates across CLI and updater processes without
@@ -78,7 +77,8 @@ impl Source {
 // [ag] Version 0.177.4+ag.13 introduced the managed handoff protocol.
 fn supports_handoff(release: &str) -> bool {
     release
-        .strip_suffix("-aarch64-apple-darwin")
+        .strip_suffix(TARGET)
+        .and_then(|name| name.strip_suffix('-'))
         .and_then(release_version)
         .is_some_and(|(upstream, revision)| {
             revision != 0 && (upstream, revision) >= (semver::Version::new(0, 177, 4), 13)
@@ -179,21 +179,8 @@ fn stage(root: &Path, version: &str, manifest: &Manifest) -> Result<(tempfile::T
     let payload = stage.path().join("payload");
     fork_release::unpack(&payload, manifest, archive, fork_release::verify)
         .context(Operation::Verify)?;
-    verify_package(&payload, version).context(Operation::Verify)?;
     symlink("bin/codex", payload.join("codex"))?;
     Ok((stage, format!("{version}-{TARGET}")))
-}
-
-fn verify_package(payload: &Path, version: &str) -> Result<()> {
-    let package: serde_json::Value =
-        serde_json::from_slice(&fs::read(payload.join("codex-package.json"))?)?;
-    ensure!(
-        package["version"] == version
-            && package["target"] == TARGET
-            && package["entrypoint"] == "bin/codex",
-        "Fork package metadata does not match the verified release"
-    );
-    Ok(())
 }
 
 pub(super) async fn download(
@@ -478,19 +465,19 @@ mod tests {
 
     #[test]
     fn ag_manual_updates_use_handoff_without_enabling_scheduled_updates() {
-        let previous = "0.177.4+ag.13-aarch64-apple-darwin";
-        let target = "0.177.4+ag.14-aarch64-apple-darwin";
+        let previous = &format!("0.177.4+ag.13-{TARGET}");
+        let target = &format!("0.177.4+ag.14-{TARGET}");
         let source = download_source(UpdateTrigger::Manual, previous, target).unwrap();
         assert_eq!(source, Source::Manual);
         assert!(source.enabled(false));
         assert!(!Source::Scheduled.enabled(false));
         assert!(supports_pair(Path::new(previous), target));
         for unsupported in [
-            "0.177.4+ag.12-aarch64-apple-darwin",
-            "0.177.4-aarch64-apple-darwin",
-            "0.178.0-aarch64-apple-darwin",
-            "0.177.4+ag.14-x86_64-apple-darwin",
-            "local-build-aarch64-apple-darwin",
+            &format!("0.177.4+ag.12-{TARGET}"),
+            &format!("0.177.4-{TARGET}"),
+            &format!("0.178.0-{TARGET}"),
+            &String::from("0.177.4+ag.14-x86_64-apple-darwin"),
+            &format!("local-build-{TARGET}"),
         ] {
             assert_eq!(
                 download_source(UpdateTrigger::Manual, unsupported, target),

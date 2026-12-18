@@ -5,7 +5,6 @@ set -euo pipefail
 : "${CODEX_FORK_TEAM_ID:?Set CODEX_FORK_TEAM_ID to the Apple signing team ID}"
 : "${CODEX_FORK_REVISION:?Set CODEX_FORK_REVISION to the release revision}"
 : "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory}"
-: "${V8_PATCH:?Run fork/cross/refresh.sh in an earlier workflow step}"
 : "${GITHUB_STEP_SUMMARY:?Set GITHUB_STEP_SUMMARY to the job summary file}"
 
 readonly OSXCROSS_REVISION=b33c43447090a204d16faa54b0cbeccd063b8c5c
@@ -50,7 +49,7 @@ rustup target add "$TARGET"
 # The release binary stores only a debug map to runner object files that the job
 # discards. Skip line tables to lower ThinLTO memory and time.
 readonly BUILD_ARGS=(
-    --config "$V8_PATCH" --locked --release --timings
+    --locked --release --timings
     --config 'env.CARGO_LOG.value=""' --config env.CARGO_LOG.force=true
     --config 'profile.release.debug="none"'
     --target "$TARGET" --package codex-cli

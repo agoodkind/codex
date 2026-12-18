@@ -1,6 +1,6 @@
 #!/usr/bin/env ruby
 
-# [ag] Sign, notarize, and verify the fork package for Apple Silicon.
+# [ag] Assemble fork packages and sign Apple silicon releases.
 require "base64"
 require "fileutils"
 require "rubygems/package"
@@ -10,11 +10,11 @@ require "zlib"
 require_relative "release"
 
 module Package
+  ROOT = File.expand_path("../..", __dir__)
   TOOL = "apple-codesign-0.29.0-aarch64-unknown-linux-musl"
   TOOL_URL = "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/#{TOOL}.tar.gz"
   TOOL_SHA256 = "4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f"
   RCODESIGN = File.expand_path("signing-tools/#{TOOL}/rcodesign")
-  UPSTREAM = "codex-package-#{Release::TARGET}.tar.gz"
   OPENAI_TEAM = "2DC432GLL2"
   CLI = "bin/codex"
   IDENTIFIER = "com.agoodkind.codex.codex"
@@ -79,21 +79,28 @@ module Package
     end
   end
 
-  def prepare
-    download(TOOL_URL, TOOL_SHA256, "signing-tools")
+  def prepare_package(target)
+    upstream = "codex-package-#{target}.tar.gz"
     base = "https://github.com/openai/codex/releases/download/rust-v#{Release.upstream}"
     sums = Release.capture("curl", "--proto", "=https", "-fsSL", "--retry", "3", "#{base}/codex-package_SHA256SUMS")
-    digest = sums[/^([0-9a-f]{64})  #{Regexp.escape(UPSTREAM)}$/, 1]
-    raise "Missing upstream digest for #{UPSTREAM}" unless digest
+    digest = sums[/^([0-9a-f]{64})  #{Regexp.escape(upstream)}$/, 1]
+    raise "Missing upstream digest for #{upstream}" unless digest
 
-    download("#{base}/#{UPSTREAM}", digest, "package")
-    Dir.chdir("package") do
+    download("#{base}/#{upstream}", digest, "upstream")
+    Dir.chdir("upstream") do
       metadata = JSON.parse(File.read("codex-package.json"))
       raise "Wrong upstream package version" unless metadata.fetch("version") == Release.upstream
-      raise "Wrong upstream package architecture" unless metadata.fetch("target") == Release::TARGET
+      raise "Wrong upstream package architecture" unless metadata.fetch("target") == target
       raise "Wrong upstream package entrypoint" unless metadata.fetch("entrypoint") == CLI
 
       verify_manifest
+    end
+  end
+
+  def prepare
+    download(TOOL_URL, TOOL_SHA256, "signing-tools")
+    prepare_package(Release::TARGET)
+    Dir.chdir("upstream") do
       libraries = Dir.glob("#{VOICE}/{lib,plugins}/*.dylib")
       raise "Missing voice libraries" if libraries.empty?
 
@@ -166,16 +173,25 @@ module Package
 
   def assemble
     verify_signature("signed-codex", team, IDENTIFIER)
+    File.chmod(0o755, "signed-codex")
+    build_package(Release::TARGET, "signed-codex")
+    Dir.chdir("package") { run("zip", "-q", "../notary.zip", CLI) }
+  end
+
+  # [ag] OpenAI's builder validates the standard layout before we add voice resources.
+  def build_package(target, entrypoint, *resources)
+    manifest = Dir.chdir("upstream") { verify_manifest }
+    version = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
+    system({ "CODEX_REPO_ROOT" => ROOT }, "python3", "#{ROOT}/scripts/build_codex_package.py",
+           "--target", target, "--package-version", version, "--package-dir", "package",
+           "--entrypoint-bin", entrypoint, "--strip", "none",
+           "--code-mode-host-bin", "upstream/bin/codex-code-mode-host",
+           "--exec-server-bin", "upstream/bin/codex-exec-server",
+           "--rg-bin", "upstream/codex-path/rg", *resources, exception: true)
+    FileUtils.cp_r("upstream/#{VOICE}", "package/#{VOICE}", preserve: true)
     Dir.chdir("package") do
-      manifest = verify_manifest
-      FileUtils.copy_file("../signed-codex", CLI)
-      File.chmod(0o755, CLI)
-      metadata = JSON.parse(File.read("codex-package.json"))
-      metadata["version"] = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
-      File.write("codex-package.json", JSON.pretty_generate(metadata) + "\n")
       manifest.fetch("sha256")[CLI] = Digest::SHA256.file(CLI).hexdigest
       File.write(MANIFEST, JSON.pretty_generate(manifest) + "\n")
-      run("zip", "-q", "../notary.zip", CLI)
     end
   end
 
@@ -192,24 +208,30 @@ module Package
   end
 
   def archive
-    run("tar", "-czf", Release::ARCHIVE, "-C", "package",
+    digest = verify_archive(Release::ARCHIVE, [CLI, *HELPERS.keys]) do
+      verify_signature(CLI, team, IDENTIFIER)
+    end
+    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "sha256=#{digest}" }
+  end
+
+  def verify_archive(archive, required)
+    run("tar", "-czf", archive, "-C", "package",
         "bin", "codex-package.json", "codex-resources", "codex-path")
     Dir.mktmpdir do |dir|
-      extract(Release::ARCHIVE, "#{dir}/check")
+      extract(archive, "#{dir}/check")
       run("diff", "-qr", "package", "#{dir}/check")
       Dir.chdir("#{dir}/check") do
         expected = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
         raise "Wrong fork package version" unless JSON.parse(File.read("codex-package.json")).fetch("version") == expected
 
         verify_manifest
-        verify_signature(CLI, team, IDENTIFIER)
-        [CLI, *HELPERS.keys].each do |path|
+        yield expected
+        required.each do |path|
           raise "Missing executable permission on #{path}" unless File.executable?(path)
         end
       end
     end
-    digest = Digest::SHA256.file(Release::ARCHIVE).hexdigest
-    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "sha256=#{digest}" }
+    Digest::SHA256.file(archive).hexdigest
   end
 end
 

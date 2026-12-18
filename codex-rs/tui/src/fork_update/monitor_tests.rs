@@ -59,7 +59,8 @@ fn ag_restart_uses_attempt_time_instead_of_server_version() -> Result<()> {
 fn package(root: &Path, version: &str) -> Result<PathBuf> {
     let package = root.join("package-abc123").join(format!("v{version}"));
     for name in install::REQUIRED
-        .into_iter()
+        .iter()
+        .copied()
         .chain(["codex-resources/voice/lib/helper.dylib"])
     {
         let file = package.join(name);
@@ -70,7 +71,7 @@ fn package(root: &Path, version: &str) -> Result<PathBuf> {
         }
     }
     let manifest = serde_json::json!({
-        "version": version, "target": "aarch64-apple-darwin", "entrypoint": "bin/codex"
+        "version": version, "target": codex_app_server_daemon::FORK_TARGET, "entrypoint": "bin/codex"
     });
     fs::write(
         package.join("codex-package.json"),
@@ -126,7 +127,10 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
         Some(candidate.clone())
     );
     assert_eq!(selection.changed(&root, &source, validate)?, None);
-    assert_eq!((signatures.get(), versions.get()), (6, 1));
+    assert_eq!(
+        (signatures.get(), versions.get()),
+        (if cfg!(target_os = "macos") { 6 } else { 0 }, 1)
+    );
     select(&root, &source)?;
     assert!(validate(&candidate).is_err());
     Ok(())
@@ -165,7 +169,11 @@ fn ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification() ->
         );
     }
     let running = "0.177.3+ag.9";
-    for check_version in [false, true] {
+    for check_version in [
+        #[cfg(target_os = "macos")]
+        false,
+        true,
+    ] {
         let result = verify_selected(&root, &candidate, running, |cli, expected| {
             verify_package(cli, expected, |check| {
                 ensure!(

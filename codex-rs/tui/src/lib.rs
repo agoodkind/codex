@@ -181,9 +181,14 @@ mod terminal_program_status;
 use app::terminal_resume;
 pub use insert_history::insert_history_lines;
 mod footer_hint;
-// [ag] Expose the fork updater to the CLI and Linux tests.
-#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+// [ag] Linux builds select the updater from the running executable's version.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod fork_update;
+
+pub fn uses_fork_updates() -> bool {
+    codex_app_server_daemon::APPLE_SILICON
+        || (codex_app_server_daemon::FORK_UPDATES && cli_version().contains("+ag."))
+}
 mod key_hint;
 mod keymap;
 mod keymap_setup;
@@ -1332,9 +1337,9 @@ async fn run_ratatui_app(
     }));
     let (mut tui, mut terminal_restore_guard, mut startup_draft) = startup_draft.into_parts();
 
-    // [ag] Skip the upstream update prompt on Apple Silicon.
+    // [ag] Skip the upstream update prompt for fork releases.
     #[cfg(not(debug_assertions))]
-    if !codex_app_server_daemon::APPLE_SILICON {
+    if !uses_fork_updates() {
         use crate::update_prompt::UpdatePromptOutcome;
 
         let skip_update_prompt = cli.prompt.as_ref().is_some_and(|prompt| !prompt.is_empty());

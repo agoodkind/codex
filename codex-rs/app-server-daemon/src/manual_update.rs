@@ -235,13 +235,11 @@ pub(super) async fn handle_request(
         return Ok(RequestDisposition::Checked(attempt, result));
     }
     // An unsuccessful request before discovery cannot change the retry deadline.
-    Ok(
-        if unsupported || (crate::APPLE_SILICON && result.is_err()) {
-            RequestDisposition::Unchanged
-        } else {
-            RequestDisposition::Continue
-        },
-    )
+    Ok(if unsupported || (crate::FORK_UPDATES && result.is_err()) {
+        RequestDisposition::Unchanged
+    } else {
+        RequestDisposition::Continue
+    })
 }
 
 pub(super) enum RequestDisposition {
@@ -317,7 +315,7 @@ async fn run_observed(
     let message = match restart {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         Some(RestartIfRunningOutcome::Restarted)
-            if crate::APPLE_SILICON
+            if crate::FORK_UPDATES
                 && trigger == UpdateTrigger::Manual
                 && previous_release != current_release
                 && super::fork::supports_pair(&previous_release, &_name) =>

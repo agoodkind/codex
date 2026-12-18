@@ -133,22 +133,6 @@ fn selected(root: &Path) -> Result<PathBuf> {
     Ok(root.join("current").canonicalize()?.join("bin/codex"))
 }
 
-pub(super) fn verify_metadata(cli: &Path, expected: &str) -> Result<()> {
-    let package = cli
-        .parent()
-        .and_then(Path::parent)
-        .context("Missing fork package")?;
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(package.join("codex-package.json"))?)?;
-    ensure!(
-        manifest["version"] == expected
-            && manifest["target"] == "aarch64-apple-darwin"
-            && manifest["entrypoint"] == "bin/codex",
-        "Invalid fork package metadata"
-    );
-    Ok(())
-}
-
 fn verify_package(
     cli: &Path,
     expected: &str,
@@ -158,13 +142,7 @@ fn verify_package(
         .parent()
         .and_then(Path::parent)
         .context("Missing fork package")?;
-    for relative in install::REQUIRED {
-        let metadata = fs::symlink_metadata(package.join(relative))?;
-        ensure!(
-            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
-            "Missing executable {relative}"
-        );
-    }
+    install::verify_package(package, expected)?;
     for entry in walkdir::WalkDir::new(package) {
         let entry = entry?;
         if entry.file_type().is_dir() {
@@ -178,12 +156,13 @@ fn verify_package(
         let library = file
             .extension()
             .is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"dylib"));
-        if library || entry.metadata()?.permissions().mode() & 0o111 != 0 {
+        if cfg!(target_os = "macos")
+            && (library || entry.metadata()?.permissions().mode() & 0o111 != 0)
+        {
             let signer = install::Signer::for_path(file.strip_prefix(package)?)?;
             verify(install::Check::Signature(file, signer))?;
         }
     }
-    verify_metadata(cli, expected)?;
     verify(install::Check::Version(cli, expected))
 }
 
@@ -224,7 +203,7 @@ pub(super) fn failed_release(root: &Path, tag: &str) -> Result<bool> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn rollback(previous: &Path, candidate: &Path) -> Result<()> {
     let root = location()?.canonicalize()?;
     restore_selection(&root, previous, candidate, |cli, expected| {
@@ -421,11 +400,11 @@ pub(crate) fn monitor(
     let (stop, stopped) = mpsc::channel();
     let guard = Monitor { _stop: stop };
     let root = location()?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let executable = crate::cli_restart::original_executable()
         .context("The CLI has not initialized")?
         .to_path_buf();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let executable = std::env::current_exe()?.canonicalize()?;
     let running_version = crate::cli_version();
     if !root.is_dir()

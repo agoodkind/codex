@@ -182,11 +182,11 @@ impl PidBackend {
             matches!(self.command_kind, super::PidCommandKind::AppServer { .. });
         // [ag] Fork releases require managed mode for update notices and thread recovery.
         // A slow help command must not disable either feature.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let fork_server = managed_app_server
             && crate::fork_release::executable_version(&codex_bin)
                 .is_ok_and(|version| version.contains("+ag."));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let fork_server = false;
         if successor.is_some() {
             command.env("CODEX_HANDOFF_SUCCESSOR", "1");

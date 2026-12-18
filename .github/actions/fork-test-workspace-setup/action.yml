@@ -1,0 +1,15 @@
+# [ag] Prepare workspace tests.
+name: Prepare workspace tests
+description: Prepare workspace tests for the Codex fork.
+inputs:
+  target:
+    description: Native Rust target for the runner.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-ci
+    - uses: ./.github/actions/fork-test-cargo
+    - uses: ./.github/actions/setup-rusty-v8
+      with:
+        target: ${{ inputs.target }}

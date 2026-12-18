@@ -1,28 +1,32 @@
 # [ag] Share Cargo downloads and cache compiler outputs per job on Linux.
 name: Cache Rust builds
 description: Install sccache and restore Cargo downloads and compiler outputs.
+inputs:
+  cargo-home:
+    description: Directory where Cargo stores downloads.
+    default: "~/.cargo"
 runs:
   using: composite
   steps:
-    - uses: mozilla-actions/sccache-action@v0.0.11
+    - uses: taiki-e/install-action@v2
       with:
-        version: v0.21.0
+        tool: sccache@0.21.0
     - uses: actions/cache@v6
       if: github.ref == 'refs/heads/main'
       with:
         path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
+          ${{ inputs.cargo-home }}/registry/index
+          ${{ inputs.cargo-home }}/registry/cache
+          ${{ inputs.cargo-home }}/git/db
         key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
         restore-keys: cargo-home-
     - uses: actions/cache/restore@v6
       if: github.ref != 'refs/heads/main'
       with:
         path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
+          ${{ inputs.cargo-home }}/registry/index
+          ${{ inputs.cargo-home }}/registry/cache
+          ${{ inputs.cargo-home }}/git/db
         key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
         restore-keys: cargo-home-
     - uses: actions/cache@v6
