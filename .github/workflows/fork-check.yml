@@ -42,8 +42,7 @@ jobs:
         run: node --test ../fork/import.test.mjs
       - name: Test release ordering
         run: ruby ../fork/release/release_test.rb
-      - id: cache
-        uses: ./.github/actions/fork-rust-cache
+      - uses: ./.github/actions/fork-rust-cache
       - run: sudo apt-get update
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
       - uses: ./.github/actions/fork-cargo
@@ -52,7 +51,6 @@ jobs:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
         run: /usr/bin/time -v bash ../fork/tests.sh run
       - name: Show compiler cache statistics
-        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: sccache --show-stats
       - uses: actions/upload-artifact@v7
         with:

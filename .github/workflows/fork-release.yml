@@ -66,15 +66,13 @@ jobs:
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - *checkout
-      - id: cache
-        uses: ./.github/actions/fork-rust-cache
+      - uses: ./.github/actions/fork-rust-cache
       - uses: ./.github/actions/fork-cargo
       - name: Cross-compile the Apple Silicon CLI
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
         run: bash fork/cross/build.sh
       - name: Show compiler cache statistics
-        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: sccache --show-stats
       - uses: actions/upload-artifact@v7
         with:
@@ -170,8 +168,7 @@ jobs:
       RUSTC_WRAPPER: sccache
     steps:
       - *checkout
-      - id: cache
-        uses: ./.github/actions/fork-rust-cache
+      - uses: ./.github/actions/fork-rust-cache
         with:
           cargo-home: .cargo-home
       - uses: ./.github/actions/fork-cargo
@@ -183,7 +180,6 @@ jobs:
           target: ${{ matrix.target }}
           binaries: codex
       - name: Show compiler cache statistics
-        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: sccache --show-stats
       - id: verify
         run: ruby fork/release/linux.rb package

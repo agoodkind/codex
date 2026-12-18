@@ -7,7 +7,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - Tests and releases use OpenAI’s V8 source helper to verify the locked crate without fetching Chromium submodules.
 - Release builds use OpenAI’s package builder and layout checks. CLI and daemon updates reuse the standalone installer’s file checks.
 
-- GitHub Actions groups jobs under Tests, Release, and Upstream. Linux and macOS use separate runner setup actions. Fork workflows use major version tags for external actions.
+- GitHub Actions groups jobs under Tests, Release, and Upstream. Linux and macOS use separate runner setup actions. Fork workflows use major version tags for external actions. GitHub Actions skips compiler cache statistics after a failed step.
 
 - Linux builds use OpenAI’s Cargo action. Archive tests check both architectures and reject a mismatched sandbox helper.
 - Linux x86-64 and ARM64 packages support CLI and managed daemon updates. The updater checks the archive checksum for the selected architecture before installation.

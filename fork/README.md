@@ -202,7 +202,7 @@ When Git reports a conflict, the importer leaves the candidate open for manual r
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-The fork uses major version tags for GitHub Actions. The fork-only tests and release builds report compiler cache statistics in their job logs.
+The fork uses major version tags for GitHub Actions. GitHub Actions prints compiler cache statistics after the fork-only tests or the CLI build succeed.
 
 The [Tests workflow](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job tests upstream imports, release packaging, and Linux-compatible `ag_` Rust unit tests.
 
