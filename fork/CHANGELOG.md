@@ -4,7 +4,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
-- GitHub Actions groups jobs under Tests, Release, and Upstream. Linux and macOS use separate runner setup actions. Fork workflows pin external actions to exact release versions.
+- GitHub Actions groups jobs under Tests, Release, and Upstream. Linux and macOS use separate runner setup actions. Fork workflows use major version tags for external actions.
 
 - Linux builds use OpenAI’s Cargo action. Archive tests check both architectures and reject a mismatched sandbox helper.
 - Linux x86-64 and ARM64 packages support CLI and managed daemon updates. The updater checks the archive checksum for the selected architecture before installation.

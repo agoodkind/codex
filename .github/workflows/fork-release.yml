@@ -40,7 +40,7 @@ jobs:
       revision: ${{ steps.prepare.outputs.revision }}
     steps:
       - &checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - id: prepare
@@ -65,19 +65,23 @@ jobs:
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - *checkout
-      - uses: ./.github/actions/fork-rust-cache
+      - id: cache
+        uses: ./.github/actions/fork-rust-cache
       - run: bash fork/cross/refresh.sh
       - name: Cross-compile the Apple Silicon CLI
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
         run: bash fork/cross/build.sh
-      - uses: actions/upload-artifact@v7.0.2
+      - name: Show compiler cache statistics
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: sccache --show-stats
+      - uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-${{ github.job }}
           path: codex-rs/target/cargo-timings/cargo-timing-*.html
           if-no-files-found: error
           overwrite: true
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: cli
           path: cli/
@@ -98,7 +102,7 @@ jobs:
       - *checkout
       - id: upstream
         run: ruby fork/release/package.rb prepare
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@v8
         with:
           name: cli
           path: cli
@@ -117,7 +121,7 @@ jobs:
           APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
       - id: verify
         run: ruby fork/release/package.rb archive
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: verified
           path: codex-aarch64-apple-darwin.tar.gz
@@ -165,7 +169,8 @@ jobs:
       RUSTC_WRAPPER: sccache
     steps:
       - *checkout
-      - uses: ./.github/actions/fork-rust-cache
+      - id: cache
+        uses: ./.github/actions/fork-rust-cache
         with:
           cargo-home: .cargo-home
       - uses: ./.github/actions/fork-cargo
@@ -176,6 +181,9 @@ jobs:
         with:
           target: ${{ matrix.target }}
           binaries: codex
+      - name: Show compiler cache statistics
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: sccache --show-stats
       - id: verify
         run: ruby fork/release/linux.rb package
       - uses: ./.github/actions/linux-code-sign
@@ -183,7 +191,7 @@ jobs:
           target: ${{ env.TARGET }}
           artifacts-dir: ${{ github.workspace }}
           binaries: codex-${{ env.TARGET }}.tar.gz
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: verified-${{ env.TARGET }}
           path: codex-${{ env.TARGET }}.tar.gz*
@@ -199,7 +207,7 @@ jobs:
       contents: write
     steps:
       - *checkout
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@v8
         with:
           pattern: verified*
           merge-multiple: true

@@ -35,14 +35,15 @@ jobs:
         working-directory: codex-rs
     steps:
       - &checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Test upstream imports
         run: node --test ../fork/import.test.mjs
       - name: Test release ordering
         run: ruby ../fork/release/release_test.rb
-      - uses: ./.github/actions/fork-rust-cache
+      - id: cache
+        uses: ./.github/actions/fork-rust-cache
       - run: sudo apt-get update
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
       - working-directory: .
@@ -51,7 +52,10 @@ jobs:
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
         run: /usr/bin/time -v bash ../fork/tests.sh run
-      - uses: actions/upload-artifact@v7.0.2
+      - name: Show compiler cache statistics
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: sccache --show-stats
+      - uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-${{ github.job }}
           path: codex-rs/target/cargo-timings/cargo-timing.html
@@ -101,7 +105,7 @@ jobs:
       - &report
         name: Upload test results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ matrix.target }}-${{ github.job }}
           path: codex-rs/target/nextest/default/junit.xml

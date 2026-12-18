@@ -8,10 +8,10 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: mozilla-actions/sccache-action@v0.0.11
+    - uses: taiki-e/install-action@v2
       with:
-        version: v0.21.0
-    - uses: actions/cache@v6.1.0
+        tool: sccache@0.21.0
+    - uses: actions/cache@v6
       if: github.ref == 'refs/heads/main'
       with:
         path: |
@@ -20,7 +20,7 @@ runs:
           ${{ inputs.cargo-home }}/git/db
         key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
         restore-keys: cargo-home-
-    - uses: actions/cache/restore@v6.1.0
+    - uses: actions/cache/restore@v6
       if: github.ref != 'refs/heads/main'
       with:
         path: |
@@ -29,7 +29,7 @@ runs:
           ${{ inputs.cargo-home }}/git/db
         key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
         restore-keys: cargo-home-
-    - uses: actions/cache@v6.1.0
+    - uses: actions/cache@v6
       if: github.ref == 'refs/heads/main'
       with:
         path: ~/.cache/sccache
@@ -37,7 +37,7 @@ runs:
         restore-keys: |
           sccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
           sccache-${{ runner.arch }}-${{ github.job }}-
-    - uses: actions/cache/restore@v6.1.0
+    - uses: actions/cache/restore@v6
       if: github.ref != 'refs/heads/main'
       with:
         path: ~/.cache/sccache
