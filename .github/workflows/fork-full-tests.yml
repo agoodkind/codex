@@ -1,5 +1,5 @@
 # [ag] Keep optional failures out of the workflow that supplies the upstream import baseline.
-name: Full Rust tests
+name: Tests
 
 on:
   push:
@@ -12,57 +12,90 @@ concurrency:
   group: full-rust-tests-main
   queue: max
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CODEX_FORK_REVISION: "1"
+  CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+  INSTA_UPDATE: "no"
+  RUST_MIN_STACK: "8388608"
+
 jobs:
-  workspace:
-    name: Workspace and documentation (${{ matrix.target }})
+  linux:
+    name: Linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
-    strategy: &platforms
+    strategy: &linux
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - arch: x86-64
+            runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - runner: macos-15
-            target: aarch64-apple-darwin
-    env: &rust
-      CARGO_BUILD_JOBS: "2"
-      CARGO_INCREMENTAL: "0"
-      CODEX_FORK_REVISION: "1"
-      CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-      INSTA_UPDATE: "no"
-      RUST_MIN_STACK: "8388608"
     steps:
       - &checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - &prepare
-        uses: ./.github/actions/fork-test-runner
-      - uses: ./.github/actions/fork-test-workspace
-        with:
+      - &linux_setup
+        uses: ./.github/actions/fork-test-linux
+      - &workspace_setup
+        uses: ./.github/actions/fork-test-workspace-setup
+        with: &target
           target: ${{ matrix.target }}
+      - name: Build the Linux sandbox helper
+        working-directory: codex-rs
+        run: bash ../fork/build-sandbox.sh "${{ matrix.target }}"
+      - &workspace
+        uses: ./.github/actions/fork-test-workspace
+        with: *target
       - &report
         name: Upload test results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: test-results-${{ matrix.target }}-${{ github.job }}
           path: codex-rs/target/nextest/default/junit.xml
           if-no-files-found: warn
 
-  voice:
-    name: Voice (${{ matrix.target }})
-    runs-on: ${{ matrix.runner }}
+  macos:
+    name: macOS ARM64
+    runs-on: macos-15
     timeout-minutes: 180
-    strategy: *platforms
-    env: *rust
+    strategy: &macos
+      matrix:
+        target: [aarch64-apple-darwin]
     steps:
       - *checkout
-      - *prepare
-      - uses: ./.github/actions/fork-test-voice
-        with:
-          target: ${{ matrix.target }}
+      - &macos_setup
+        uses: ./.github/actions/fork-test-macos
+      - *workspace_setup
+      - *workspace
+      - *report
+
+  voice_linux:
+    name: Voice on Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy: *linux
+    steps:
+      - *checkout
+      - *linux_setup
+      - &voice
+        uses: ./.github/actions/fork-test-voice
+        with: *target
+      - *report
+
+  voice_macos:
+    name: Voice on macOS ARM64
+    runs-on: macos-15
+    timeout-minutes: 180
+    strategy: *macos
+    steps:
+      - *checkout
+      - *macos_setup
+      - *voice
       - *report
