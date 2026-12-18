@@ -8,6 +8,7 @@ require "open3"
 module Release
   TARGET = "aarch64-apple-darwin"
   ARCHIVE = "codex-#{TARGET}.tar.gz"
+  LINUX = %w[x86_64-unknown-linux-musl aarch64-unknown-linux-musl].freeze
   TAG = /\Av(\d+\.\d+\.\d+)\+ag\.([1-9]\d*)\z/
 
   module_function
@@ -92,12 +93,27 @@ module Release
     raise "Archive differs from the verified build" unless digest == ENV.fetch("VERIFIED_SHA")
 
     metadata = manifest(upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")), digest)
+    assets = [ARCHIVE]
+    sums = ["#{digest}  #{ARCHIVE}"]
+    metadata[:linux] = LINUX.to_h do |target|
+      archive = "codex-#{target}.tar.gz"
+      sha = Digest::SHA256.file(archive).hexdigest
+      key = "VERIFIED_SHA_#{target.split('-').first.upcase}"
+      raise "#{archive} differs from the verified build" unless sha == ENV.fetch(key)
+
+      signature = "#{archive}.sigstore"
+      raise "Missing signature for #{archive}" unless File.size?(signature)
+
+      assets.push(archive, signature)
+      sums << "#{sha}  #{archive}"
+      [target, sha]
+    end
     tag = metadata.fetch(:tag)
     File.write("manifest.json", JSON.pretty_generate(metadata) + "\n")
-    File.write("SHA256SUMS", "#{digest}  #{ARCHIVE}\n")
-    system("gh", "release", "create", tag, ARCHIVE, "manifest.json", "SHA256SUMS",
+    File.write("SHA256SUMS", sums.join("\n") + "\n")
+    system("gh", "release", "create", tag, *assets, "manifest.json", "SHA256SUMS",
            "--target", ENV.fetch("GITHUB_SHA"), "--latest", "--title", tag,
-           "--notes", "Codex for Apple Silicon. #{ENV.fetch('RUN_URL')}", exception: true)
+           "--notes", "Codex for Apple silicon and Linux (x86-64 and ARM64). #{ENV.fetch('RUN_URL')}", exception: true)
   end
 
   def report

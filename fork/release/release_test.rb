@@ -54,6 +54,16 @@ class ReleaseTest < Minitest::Test
 
     assert_equal %w[gh release create], command.first(3)
     assert_includes command, "--latest"
+    metadata = JSON.parse(File.read("manifest.json"))
+    assert_equal Digest::SHA256.file(ARCHIVE).hexdigest, metadata.fetch("sha256")
+    LINUX.each do |target|
+      archive = "codex-#{target}.tar.gz"
+      assert_includes command, archive
+      assert_includes command, "#{archive}.sigstore"
+      digest = Digest::SHA256.file(archive).hexdigest
+      assert_equal digest, metadata.fetch("linux").fetch(target)
+      assert_includes File.readlines("SHA256SUMS", chomp: true), "#{digest}  #{archive}"
+    end
     @releases[command.fetch(3)] = command.fetch(command.index("--target") + 1)
   end
 
@@ -64,9 +74,28 @@ class ReleaseTest < Minitest::Test
     ENV["CODEX_FORK_REVISION"] = File.read(ENV.fetch("GITHUB_OUTPUT")).strip.delete_prefix("revision=")
     File.write(ARCHIVE, commit)
     ENV["VERIFIED_SHA"] = Digest::SHA256.hexdigest(commit)
+    LINUX.each do |target|
+      archive = "codex-#{target}.tar.gz"
+      File.write(archive, "#{commit}-#{target}")
+      File.write("#{archive}.sigstore", "bundle")
+      ENV["VERIFIED_SHA_#{target.split('-').first.upcase}"] = Digest::SHA256.file(archive).hexdigest
+    end
+    yield if block_given?
     publish
     ENV["JOBS"] = JSON.generate(publish: { result: "success" })
     report
+  end
+
+  def test_modified_linux_archive_blocks_publication
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        error = assert_raises(RuntimeError) do
+          build("first") { File.write("codex-#{LINUX.first}.tar.gz", "changed") }
+        end
+        assert_includes error.message, "differs from the verified build"
+        assert_equal ["v1.0.0+ag.9"], @releases.keys
+      end
+    end
   end
 
   def test_queued_pushes_publish_consecutive_revisions_at_their_own_commits
