@@ -10,6 +10,7 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 - Linux x86-64 and ARM64 packages support CLI and managed daemon updates. The updater checks the archive checksum for the selected architecture before installation.
 - Linux cleanup continues looking for the running executable after a permission error. Restart tests check version failures on both platforms and signature failures on macOS.
 - Every push to `main` queues full Rust tests on both Linux architectures and Apple silicon. Pull requests require **Fork-only Linux x86-64**. Upstream imports compare that job’s results independently of the full suites.
+- In full-screen mode, opening `/status` lets the terminal handle mouse selection and link clicks on every tab.
 
 - Regression tests check that the integration job recognizes a pass before or after a daemon log record and rejects a missing result.
 
