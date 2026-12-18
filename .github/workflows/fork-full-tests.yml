@@ -13,26 +13,21 @@ concurrency:
   queue: max
 
 jobs:
-  full:
-    name: Full tests (${{ matrix.platform }}, ${{ matrix.suite }})
+  workspace:
+    name: Workspace and documentation (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
-    strategy:
+    strategy: &platforms
       fail-fast: false
       matrix:
-        platform: [Linux, Linux-ARM64, macOS]
-        suite: [workspace, voice]
         include:
-          - platform: Linux
-            runner: ubuntu-24.04
+          - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-          - platform: Linux-ARM64
-            runner: ubuntu-24.04-arm
+          - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - platform: macOS
-            runner: macos-15
+          - runner: macos-15
             target: aarch64-apple-darwin
-    env:
+    env: &rust
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
       CODEX_FORK_REVISION: "1"
@@ -40,94 +35,34 @@ jobs:
       INSTA_UPDATE: "no"
       RUST_MIN_STACK: "8388608"
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Free space for test binaries on hosted Linux runners
-        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
-        run: sudo rm -rf /usr/local/lib/android/sdk
-      - name: Free space for test binaries on hosted Macs
-        if: runner.environment == 'github-hosted' && runner.os == 'macOS'
-        run: sudo rm -rf /Users/runner/Library/Android/sdk
-
-      - name: Install Linux build and sandbox dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev bubblewrap
-
-      # Voice production already runs setup-ci. Keep its native build independent.
-      - uses: ./.github/actions/setup-ci
-        if: matrix.suite == 'workspace'
-      - uses: ./third_party/voice/cargo-ci/produce
-        if: matrix.suite == 'voice'
+      - &prepare
+        uses: ./.github/actions/fork-test-runner
+      - uses: ./.github/actions/fork-test-workspace
         with:
           target: ${{ matrix.target }}
-      - uses: ./third_party/voice/cargo-ci/setup
-        if: matrix.suite == 'voice'
-        with:
-          target: ${{ matrix.target }}
-
-      - uses: taiki-e/install-action@44c6d64aa62cd779e873306675c7a58e86d6d532 # v2.62.49
-        with:
-          tool: nextest
-          version: 0.9.103
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        if: matrix.suite == 'workspace'
-        with:
-          python-version: "3.12"
-      - run: bash fork/cross/refresh.sh
-      - uses: ./.github/actions/setup-rusty-v8
-        if: matrix.suite == 'workspace'
-        with:
-          target: ${{ matrix.target }}
-      - name: Configure Cargo for both Nextest discovery and compilation
-        run: |
-          printf '%s\n' "${V8_PATCH:?Missing V8 patch}" > "$RUNNER_TEMP/test-config.toml"
-          cat .cargo/config.toml >> "$RUNNER_TEMP/test-config.toml"
-          cp "$RUNNER_TEMP/test-config.toml" .cargo/config.toml
-          mkdir -p "$RUNNER_TEMP/codex-home"
-
-      - name: Build the Linux sandbox helper
-        if: runner.os == 'Linux' && matrix.suite == 'workspace'
-        working-directory: codex-rs
-        run: |
-          cargo build --locked --profile dev-small --target ${{ matrix.target }} -p codex-linux-sandbox --bin codex-linux-sandbox
-          echo "CARGO_BIN_EXE_codex-linux-sandbox=$CARGO_TARGET_DIR/${{ matrix.target }}/dev-small/codex-linux-sandbox" >> "$GITHUB_ENV"
-          echo "CARGO_BIN_EXE_codex_linux_sandbox=$CARGO_TARGET_DIR/${{ matrix.target }}/dev-small/codex-linux-sandbox" >> "$GITHUB_ENV"
-      - name: Run workspace tests
-        id: workspace
-        if: matrix.suite == 'workspace'
-        working-directory: codex-rs
-        env:
-          CODEX_HOME: ${{ runner.temp }}/codex-home
-          CODEX_BUNDLED_STATSIG_CLIENT_KEY: client-launch-fixture
-        run: >-
-          cargo nextest run --locked --cargo-profile dev-small --target ${{ matrix.target }}
-          --workspace --exclude codex-voice-host --features codex-v8-poc/sandbox
-          --no-fail-fast
-      - name: Run Rust documentation tests
-        if: ${{ !cancelled() && steps.workspace.outcome != 'skipped' && matrix.suite == 'workspace' }}
-        working-directory: codex-rs
-        env:
-          CODEX_HOME: ${{ runner.temp }}/codex-home
-        run: >-
-          cargo test --doc --locked --profile dev-small --target ${{ matrix.target }}
-          --workspace --exclude codex-voice-host --features codex-v8-poc/sandbox
-          --no-fail-fast
-      - name: Run voice tests
-        if: matrix.suite == 'voice'
-        working-directory: codex-rs
-        env:
-          CODEX_HOME: ${{ runner.temp }}/codex-home
-        run: >-
-          cargo nextest run --locked --cargo-profile dev-small --target ${{ matrix.target }}
-          -p codex-voice-host --no-fail-fast
-      - name: Upload test results
+      - &report
+        name: Upload test results
         if: ${{ !cancelled() && hashFiles('codex-rs/target/nextest/default/junit.xml') != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-${{ matrix.platform }}-${{ matrix.suite }}
+          name: test-results-${{ matrix.target }}-${{ github.job }}
           path: codex-rs/target/nextest/default/junit.xml
           if-no-files-found: error
+
+  voice:
+    name: Voice (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy: *platforms
+    env: *rust
+    steps:
+      - *checkout
+      - *prepare
+      - uses: ./.github/actions/fork-test-voice
+        with:
+          target: ${{ matrix.target }}
+      - *report
