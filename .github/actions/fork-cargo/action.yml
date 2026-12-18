@@ -7,22 +7,12 @@ runs:
     - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
-    - name: Validate the V8 revision against Cargo.lock
-      id: v8
+    - name: Stage the locked V8 source without Chromium submodules
       shell: bash
-      working-directory: codex-rs
-      run: python "$GITHUB_ACTION_PATH/revision.py" >> "$GITHUB_OUTPUT"
-    - name: Check out the V8 crate without Chromium
-      uses: actions/checkout@v7
-      with:
-        repository: openai-oss-forks/rusty_v8
-        ref: ${{ steps.v8.outputs.revision }}
-        path: .fork/rusty_v8
-        submodules: false
-        persist-credentials: false
-    - name: Configure Cargo to use the local V8 crate
+      run: python3 .github/scripts/prebuilt_v8_source.py --metadata-only
+    - name: Use the verified source for all Cargo invocations
       shell: bash
-      run: cat "$GITHUB_ACTION_PATH/patch.toml" >> .cargo/config.toml
+      run: cat "$RUNNER_TEMP/v8-metadata.toml" >> .cargo/config.toml
     - name: Refresh workspace versions
       shell: bash
       working-directory: codex-rs

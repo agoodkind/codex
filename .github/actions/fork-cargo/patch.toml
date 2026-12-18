@@ -1,3 +1,0 @@
-# [ag] Cargo resolves this path from the workspace checkout.
-[patch.crates-io]
-v8 = { path = ".fork/rusty_v8" }
