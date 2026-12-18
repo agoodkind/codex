@@ -17,10 +17,10 @@ fn passed(log: &str, source: &str) -> Result<BTreeSet<String>> {
                 .next()
                 .and_then(|file| file.rsplit_once('-'));
         }
-        // Split from the right because TUI tests can print terminal control sequences before "test ".
-        if let Some((_, name)) = line
-            .strip_suffix(" ... ok")
-            .and_then(|s| s.rsplit_once("test "))
+        // The TUI can print before the test name. The daemon can append JSON before the newline.
+        if let Some((prefix, suffix)) = line.split_once(" ... ok")
+            && (suffix.is_empty() || suffix.starts_with('{'))
+            && let Some((_, name)) = prefix.rsplit_once("test ")
             && name.contains("::ag_")
         {
             let (crate_name, _) = library.ok_or("Cannot identify the Rust test binary")?;
@@ -59,5 +59,18 @@ fn main() -> Result<()> {
         return Err("Restore the missing fork tests before merging the upstream release.".into());
     }
     println!("All {} fork tests from main passed.", expected.len());
+    Ok(())
+}
+
+#[test]
+fn counts_a_pass_before_a_daemon_log_record() -> Result<()> {
+    let log = r#"Running unittests src/lib.rs (target/dev-small/deps/codex_app_server_daemon-1234)
+test update_loop::tests::ag_schedule ... ok{"event":"daemon_handoff"}
+test result: ok. 1 passed; 0 failed
+"#;
+    assert_eq!(
+        passed(log, "Integration PR")?,
+        BTreeSet::from(["codex_app_server_daemon::update_loop::tests::ag_schedule".to_owned()])
+    );
     Ok(())
 }

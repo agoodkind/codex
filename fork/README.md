@@ -178,7 +178,7 @@ When Git reports a conflict, the importer leaves the candidate open for manual r
 
 The [Fork tests workflow](../.github/workflows/fork-check.yml) runs the release tests and all `ag_` Rust unit tests on Linux. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
 
-On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. A missing test or an unavailable base run fails the check and blocks automatic merging.
+On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. The [comparison tool](compare_tests.rs) counts a pass even when the daemon prints JSON immediately after `ok`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the base run is unavailable.
 
 The [Apple Silicon release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
