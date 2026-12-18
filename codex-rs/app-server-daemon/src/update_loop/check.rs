@@ -232,19 +232,14 @@ impl Schedule {
         }
     }
 
-    pub(super) fn initial_delay(&self, default: Duration) -> Duration {
-        self.remaining(default, timestamp())
+    pub(super) fn initial_delay(&self) -> Option<Duration> {
+        self.remaining(timestamp())
     }
 
-    fn remaining(&self, default: Duration, now: u64) -> Duration {
-        let Some(report) = &self.last else {
-            return default;
-        };
-        let deadline = report.next_check_at_ms.max(report.retry_after_until_ms);
-        match deadline {
-            Some(until) => Duration::from_millis(until.saturating_sub(now)),
-            None => default,
-        }
+    fn remaining(&self, now: u64) -> Option<Duration> {
+        let report = self.last.as_ref()?;
+        let deadline = report.next_check_at_ms.max(report.retry_after_until_ms)?;
+        Some(Duration::from_millis(deadline.saturating_sub(now)))
     }
 
     pub(super) async fn record(

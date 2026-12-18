@@ -235,7 +235,7 @@ impl CodexAppsStartupReconnect {
                     Err(error) => {
                         state.last_error = Some(error.clone());
                         state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-                        let retry_after = codex_apps_reconnect_backoff(state.consecutive_failures);
+                        let retry_after = reconnect_backoff(state.consecutive_failures);
                         state.retry_not_before = Some(TokioInstant::now() + retry_after);
                         warn!(
                             error = %error,
@@ -307,7 +307,7 @@ impl StartupMeasurement {
     }
 }
 
-fn codex_apps_reconnect_backoff(consecutive_failures: u32) -> Duration {
+pub(crate) fn reconnect_backoff(consecutive_failures: u32) -> Duration {
     let exponent = consecutive_failures.saturating_sub(1).min(5);
     CODEX_APPS_RECONNECT_INITIAL_BACKOFF
         .saturating_mul(1 << exponent)
@@ -334,6 +334,7 @@ struct ManagedClientStartup {
     client_mcp_extensions: ClientMcpExtensions,
     auth_changes: Option<watch::Receiver<AuthChangeState>>,
     protocol_mode: McpProtocolMode,
+    session_tags: DiscoveryTags,
     catalog_item_limit: usize,
     cancel_token: CancellationToken,
     startup_complete: Arc<AtomicBool>,
@@ -371,6 +372,7 @@ impl ManagedClientStartup {
             client_mcp_extensions,
             auth_changes,
             protocol_mode,
+            session_tags,
             catalog_item_limit,
             cancel_token,
             startup_complete,
@@ -434,6 +436,7 @@ impl ManagedClientStartup {
                         sharing_declined,
                         publish_apps,
                         is_codex_apps_mcp_server,
+                        session_tags,
                         startup_timeout,
                         tx_event,
                         elicitation_requests,
@@ -577,6 +580,7 @@ impl AsyncManagedClient {
         client_mcp_extensions: ClientMcpExtensions,
         auth_changes: Option<watch::Receiver<AuthChangeState>>,
         protocol_mode: McpProtocolMode,
+        session_tags: DiscoveryTags,
         defer_startup: bool,
         catalog_item_limit: usize,
         connection_pool: Option<(crate::McpConnectionPool, ConnectionKey)>,
@@ -626,6 +630,7 @@ impl AsyncManagedClient {
             client_mcp_extensions,
             auth_changes,
             protocol_mode,
+            session_tags,
             catalog_item_limit,
             cancel_token: cancel_token.clone(),
             startup_complete: Arc::clone(&startup_complete),
@@ -895,6 +900,7 @@ pub(crate) enum StartupOutcomeError {
     Failed {
         error: String,
         http_status: Option<u16>,
+        retryable_since: Option<TokioInstant>,
         is_authentication_required: bool,
         is_ema_authentication_required: bool,
         shutdown: Option<StartupShutdown>,
@@ -931,6 +937,8 @@ impl From<anyhow::Error> for StartupOutcomeError {
         Self::Failed {
             error: format!("{error:#}"),
             http_status: startup_http_status(&error),
+            retryable_since: RmcpClient::is_transient_http_initialize_error(&error)
+                .then(TokioInstant::now),
             is_authentication_required,
             is_ema_authentication_required: is_authentication_required
                 && (error.downcast_ref::<EmaTokenSourceError>().is_some()
@@ -1275,6 +1283,7 @@ async fn start_server_task(
         sharing_declined,
         publish_apps,
         is_codex_apps_mcp_server,
+        session_tags,
         startup_timeout,
         tx_event,
         elicitation_requests,
@@ -1329,6 +1338,7 @@ async fn start_server_task(
     record_protocol_discovery_metrics(
         client.protocol_mode(),
         is_codex_apps_mcp_server,
+        session_tags,
         started_at,
         &initialize_result,
     );
@@ -1466,9 +1476,24 @@ async fn start_server_task(
     Ok(managed)
 }
 
+type DiscoveryTags = [(&'static str, &'static str); 2];
+
+pub(crate) fn discovery_tags(default: McpProtocolMode, server: &McpServerConfig) -> DiscoveryTags {
+    let enabled = match default {
+        McpProtocolMode::V20260728 => "true",
+        McpProtocolMode::Legacy | McpProtocolMode::DiscoverLocalStdio => "false",
+    };
+    let transport = match &server.transport {
+        McpServerTransportConfig::StreamableHttp { .. } => "http",
+        McpServerTransportConfig::Stdio { .. } => "stdio",
+    };
+    [("protocol_flag_enabled", enabled), ("transport", transport)]
+}
+
 fn record_protocol_discovery_metrics(
     mode: McpProtocolMode,
     is_codex_apps_mcp_server: bool,
+    session_tags: DiscoveryTags,
     started_at: Instant,
     result: &Result<ServerPeerInfo>,
 ) {
@@ -1488,6 +1513,8 @@ fn record_protocol_discovery_metrics(
     let mut tags = vec![("mode", mode), ("outcome", outcome)];
     if is_codex_apps_mcp_server {
         tags.push(("server_kind", "openai_codex_apps"));
+    } else {
+        tags.extend(session_tags);
     }
     let _ = metrics.counter("codex.mcp.protocol_discovery", /*inc*/ 1, &tags);
     let _ = metrics.record_duration(
@@ -1556,6 +1583,7 @@ struct StartServerTaskParams {
     sharing_declined: Option<CancellationToken>,
     server_capabilities: Arc<StdMutex<Option<serde_json::Value>>>,
     is_codex_apps_mcp_server: bool,
+    session_tags: DiscoveryTags,
     startup_timeout: Duration,
     tx_event: Option<Sender<Event>>,
     elicitation_requests: ElicitationRequestManager,
@@ -1858,6 +1886,29 @@ mod tests {
     use rmcp::model::JsonObject;
     use rmcp::model::MetaObject;
     use rmcp::transport::auth::AuthError;
+
+    #[test]
+    fn discovery_tags_follow_session_default_and_transport() -> Result<()> {
+        use McpProtocolMode::DiscoverLocalStdio;
+        use McpProtocolMode::Legacy;
+        use McpProtocolMode::V20260728;
+
+        let http = serde_json::from_value(serde_json::json!({"url": "https://example.invalid"}))?;
+        let stdio = serde_json::from_value(serde_json::json!({"command": "example"}))?;
+        for (mode, config, enabled, transport) in [
+            (Legacy, &stdio, "false", "stdio"),
+            (DiscoverLocalStdio, &stdio, "false", "stdio"),
+            (V20260728, &stdio, "true", "stdio"),
+            (Legacy, &http, "false", "http"),
+            (V20260728, &http, "true", "http"),
+        ] {
+            assert_eq!(
+                discovery_tags(mode, config),
+                [("protocol_flag_enabled", enabled), ("transport", transport)]
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn failed_startup_timing_does_not_describe_a_recovered_connection() {

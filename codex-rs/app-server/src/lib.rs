@@ -488,6 +488,8 @@ pub enum PluginStartupTasks {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppServerRuntimeOptions {
+    pub log_dir_requested: bool,
+    pub legacy_option_warnings: Vec<String>,
     /// Optional host-owned frozen cloud skill catalog and resources, loaded once at startup.
     pub cloud_skills_snapshot: Option<std::path::PathBuf>,
     pub code_mode_host_transport: CodeModeHostTransport,
@@ -501,6 +503,8 @@ pub struct AppServerRuntimeOptions {
 impl Default for AppServerRuntimeOptions {
     fn default() -> Self {
         Self {
+            log_dir_requested: false,
+            legacy_option_warnings: Vec::new(),
             cloud_skills_snapshot: None,
             code_mode_host_transport: CodeModeHostTransport::Local,
             plugin_startup_tasks: PluginStartupTasks::Start,
@@ -766,11 +770,19 @@ pub async fn run_main_with_transport_options(
     // SQLx enters the caller's span for each command. Skip enter/exit records
     // that can block its worker on stderr while holding a write transaction.
     // Preserve span boundaries, busy/idle timings, and explicit events.
-    // [ag] Keep update failures and ownership changes in the managed daemon log.
-    let mut stderr_filter = EnvFilter::from_default_env();
-    if managed_daemon && std::env::var_os("RUST_LOG").is_none() {
-        stderr_filter = EnvFilter::new("error,codex_app_server::handoff=info");
-    }
+    let stderr_filter = if std::env::var_os("RUST_LOG").is_some_and(|filter| !filter.is_empty()) {
+        EnvFilter::from_default_env()
+    } else {
+        let mut directives = String::from("error,codex_app_server::legacy_cli=warn");
+        if runtime_options.log_dir_requested {
+            directives.push_str(",codex_app_server::log_dir=warn");
+        }
+        // [ag] Log ownership changes in the managed daemon.
+        if managed_daemon {
+            directives.push_str(",codex_app_server::handoff=info");
+        }
+        EnvFilter::new(directives)
+    };
     let stderr_fmt: StderrLogLayer = match log_format_from_env() {
         LogFormat::Json => tracing_subscriber::fmt::layer()
             .json()
@@ -808,8 +820,8 @@ pub async fn run_main_with_transport_options(
         .try_init();
     if let Some(error) = state_db.as_ref().and_then(|db| db.diagnostic_logs_error()) {
         tracing::warn!(
-            event.name = "diagnostic_database_unavailable",
-            error,
+            target: "codex_app_server::log_dir",
+            { event.name = "diagnostic_database_unavailable", error },
             "diagnostic database unavailable"
         );
     }
@@ -817,6 +829,9 @@ pub async fn run_main_with_transport_options(
     #[cfg(unix)]
     if let Some(Err(err)) = nofile_limit_result {
         warn!(%err, "failed to raise managed app-server file descriptor limit");
+    }
+    for warning in runtime_options.legacy_option_warnings {
+        warn!(target: "codex_app_server::legacy_cli", "{warning}");
     }
     for warning in &config_warnings {
         match &warning.details {

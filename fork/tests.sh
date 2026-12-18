@@ -69,6 +69,8 @@ compare_tests() {
     read -r run_id < "$run_file"
     gh run view "$run_id" --log > "$BASE_LOG"
 
+    rustc --edition=2024 --test ../fork/compare_tests.rs -o "$COMPARE_BIN-test"
+    "$COMPARE_BIN-test"
     rustc --edition=2024 ../fork/compare_tests.rs -o "$COMPARE_BIN"
     "$COMPARE_BIN" "$BASE_LOG" "$RESULTS_LOG"
 }

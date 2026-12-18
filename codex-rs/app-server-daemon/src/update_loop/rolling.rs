@@ -181,7 +181,7 @@ impl Handoff<'_> {
 
     pub(super) async fn run(
         self,
-        terminate: &mut Signal,
+        cancellation: impl Future<Output = Option<()>>,
     ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
         let release = self.root.join("releases").join(self.name);
         let payload = self.stage.join("payload");
@@ -229,7 +229,7 @@ impl Handoff<'_> {
                 }
             }
         }
-        self.drive(terminate, journal).await
+        self.drive(cancellation, journal).await
     }
 
     async fn verify_worker(
@@ -263,9 +263,10 @@ impl Handoff<'_> {
 
     async fn drive(
         &self,
-        terminate: &mut Signal,
+        cancellation: impl Future<Output = Option<()>>,
         mut journal: Journal,
     ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
+        tokio::pin!(cancellation);
         let version = self
             .name
             .strip_suffix(&format!("-{TARGET}"))
@@ -338,7 +339,7 @@ impl Handoff<'_> {
                     // original server to take back conversations during rollback.
                     let permit = tokio::select! {
                         biased;
-                        _ = terminate.recv() => {
+                        _ = &mut cancellation => {
                             stopped = true;
                             operation = "updater_terminated";
                             anyhow::bail!("The updater stopped during the handoff");
@@ -663,7 +664,7 @@ pub(crate) async fn recover(daemon: &Daemon, root: &Path, terminate: &mut Signal
         current == previous,
         "The selected release no longer matches the interrupted update"
     );
-    let (control, _) = plan.drive(terminate, journal).await?;
+    let (control, _) = plan.drive(terminate.recv(), journal).await?;
     ensure!(
         matches!(control, UpdateLoopControl::Continue),
         "Interrupted daemon recovery"

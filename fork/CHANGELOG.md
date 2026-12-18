@@ -4,6 +4,12 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Regression tests check that the integration job recognizes a pass before or after a daemon log record and rejects a missing result.
+
+- The daemon startup test checks that repeated launches respect the configured update interval. On Apple silicon, the test uses a fork release manifest.
+
+- Codex 0.179.0 keeps the Chrome session open when it retries a failed connection to another MCP server. The browser test checks that the same session handles the next call and requests approval.
+
 - On macOS, the fork saves separate MCP logins and can renew shared OpenAI logins with permission. The next interactive launch offers Keychain access when a background check needs permission. **Deny** stops further requests. **Configuration > Sessions > Keychain access** allows a retry.
 - A failed Keychain save no longer writes plaintext credentials on macOS. File mode skips Keychain even for enterprise MCP servers. Tests cover simultaneous launches, permission choices, renewal, logout and file storage.
 

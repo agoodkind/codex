@@ -63,6 +63,7 @@ pub(super) fn applies(key: &McpServerKey, config: &McpServerConfig) -> bool {
             .is_some_and(|names| names.split(',').any(|name| name.trim() == "chrome"))
 }
 
+#[derive(Clone)]
 pub(super) struct BrowserHost {
     pub(super) key: McpServerKey,
     environment: EnvironmentSnapshot,
