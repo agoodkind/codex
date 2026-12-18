@@ -706,7 +706,7 @@ fn stable_version(value: &str) -> Option<semver::Version> {
         .then_some(version)
 }
 
-fn validate_package(root: &Path, entrypoint: &str) -> Result<()> {
+pub(super) fn validate_package(root: &Path, entrypoint: &str) -> Result<()> {
     let code_mode_host = Path::new(entrypoint).with_file_name(if cfg!(windows) {
         "codex-code-mode-host.exe"
     } else {

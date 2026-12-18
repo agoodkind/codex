@@ -10,6 +10,7 @@ require "zlib"
 require_relative "release"
 
 module Package
+  ROOT = File.expand_path("../..", __dir__)
   TOOL = "apple-codesign-0.29.0-aarch64-unknown-linux-musl"
   TOOL_URL = "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/#{TOOL}.tar.gz"
   TOOL_SHA256 = "4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f"
@@ -85,8 +86,8 @@ module Package
     digest = sums[/^([0-9a-f]{64})  #{Regexp.escape(upstream)}$/, 1]
     raise "Missing upstream digest for #{upstream}" unless digest
 
-    download("#{base}/#{upstream}", digest, "package")
-    Dir.chdir("package") do
+    download("#{base}/#{upstream}", digest, "upstream")
+    Dir.chdir("upstream") do
       metadata = JSON.parse(File.read("codex-package.json"))
       raise "Wrong upstream package version" unless metadata.fetch("version") == Release.upstream
       raise "Wrong upstream package architecture" unless metadata.fetch("target") == target
@@ -99,7 +100,7 @@ module Package
   def prepare
     download(TOOL_URL, TOOL_SHA256, "signing-tools")
     prepare_package(Release::TARGET)
-    Dir.chdir("package") do
+    Dir.chdir("upstream") do
       libraries = Dir.glob("#{VOICE}/{lib,plugins}/*.dylib")
       raise "Missing voice libraries" if libraries.empty?
 
@@ -172,19 +173,23 @@ module Package
 
   def assemble
     verify_signature("signed-codex", team, IDENTIFIER)
-    install_binaries(CLI => File.expand_path("signed-codex"))
+    File.chmod(0o755, "signed-codex")
+    build_package(Release::TARGET, "signed-codex")
     Dir.chdir("package") { run("zip", "-q", "../notary.zip", CLI) }
   end
 
-  def install_binaries(binaries)
+  # [ag] OpenAI's builder validates the standard layout before we add voice resources.
+  def build_package(target, entrypoint, *resources)
+    manifest = Dir.chdir("upstream") { verify_manifest }
+    version = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
+    system({ "CODEX_REPO_ROOT" => ROOT }, "python3", "#{ROOT}/scripts/build_codex_package.py",
+           "--target", target, "--package-version", version, "--package-dir", "package",
+           "--entrypoint-bin", entrypoint, "--strip", "none",
+           "--code-mode-host-bin", "upstream/bin/codex-code-mode-host",
+           "--exec-server-bin", "upstream/bin/codex-exec-server",
+           "--rg-bin", "upstream/codex-path/rg", *resources, exception: true)
+    FileUtils.cp_r("upstream/#{VOICE}", "package/#{VOICE}", preserve: true)
     Dir.chdir("package") do
-      manifest = verify_manifest
-      binaries.each do |destination, source|
-        FileUtils.install(source, destination, mode: 0o755)
-      end
-      metadata = JSON.parse(File.read("codex-package.json"))
-      metadata["version"] = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
-      File.write("codex-package.json", JSON.pretty_generate(metadata) + "\n")
       manifest.fetch("sha256")[CLI] = Digest::SHA256.file(CLI).hexdigest
       File.write(MANIFEST, JSON.pretty_generate(manifest) + "\n")
     end

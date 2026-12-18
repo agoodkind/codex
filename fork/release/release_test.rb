@@ -92,16 +92,17 @@ class ReleaseTest < Minitest::Test
     FileUtils.mkdir_p(build)
     File.write("#{build}/codex", "built cli")
     File.write("#{build}/bwrap", "built sandbox")
-    [Package::CLI, LinuxPackage::BWRAP, *Package::HELPERS.keys].each do |path|
-      FileUtils.mkdir_p(File.dirname("package/#{path}"))
-      File.write("package/#{path}", "upstream")
-      File.chmod(0o755, "package/#{path}")
+    File.chmod(0o755, "#{build}/codex", "#{build}/bwrap")
+    [Package::CLI, *Package::HELPERS.keys].each do |path|
+      FileUtils.mkdir_p(File.dirname("upstream/#{path}"))
+      File.write("upstream/#{path}", "upstream")
+      File.chmod(0o755, "upstream/#{path}")
     end
     hashes = [Package::CLI, "#{Package::VOICE}/bin/codex-voice-host"].to_h do |path|
       [path, Digest::SHA256.hexdigest("upstream")]
     end
-    File.write("package/#{Package::MANIFEST}", JSON.generate(sha256: hashes))
-    File.write("package/codex-package.json", JSON.generate(target: target))
+    File.write("upstream/#{Package::MANIFEST}", JSON.generate(sha256: hashes))
+    File.write("upstream/codex-package.json", JSON.generate(target: target))
     build
   end
 
@@ -116,12 +117,19 @@ class ReleaseTest < Minitest::Test
           ENV["CARGO_TARGET_DIR"] = File.join(dir, "cargo-target")
           ENV["GITHUB_OUTPUT"] = File.join(dir, "outputs")
           build = prepare_linux_package(target)
-          Release.stub(:capture, "codex-cli #{Release.upstream}+ag.7") do
-            LinuxPackage.package(target)
+          version = lambda do |*command|
+            assert_equal ["bin/codex", "--version"], command
+            "codex-cli #{Release.upstream}+ag.7"
           end
+          LinuxPackage.package(target, capture: version)
           digest = Digest::SHA256.file("codex-#{target}.tar.gz").hexdigest
           assert_equal "#{target.split('-').first}=#{digest}", File.read(ENV.fetch("GITHUB_OUTPUT")).strip
           assert_equal "built cli", File.read("package/bin/codex")
+          metadata = JSON.parse(File.read("package/codex-package.json"))
+          assert_equal target, metadata.fetch("target")
+          assert_equal "bin/codex-exec-server", metadata.fetch("execServer")
+          assert_equal "upstream", File.read("package/#{Package::VOICE}/bin/codex-voice-host")
+          File.rename("package", "first-build")
           File.write("#{build}/bwrap", "unexpected sandbox")
           error = assert_raises(RuntimeError) { LinuxPackage.package(target) }
           assert_equal "Wrong sandbox helper", error.message

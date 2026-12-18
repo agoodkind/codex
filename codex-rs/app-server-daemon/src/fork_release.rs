@@ -272,12 +272,15 @@ pub fn download(url: &str) -> Result<File> {
     Ok(archive)
 }
 
+const EXECUTOR: &str = "bin/codex-exec-server";
+const VOICE_HOST: &str = "codex-resources/voice/bin/codex-voice-host";
+
 pub const REQUIRED: &[&str] = &[
     "bin/codex",
-    "bin/codex-exec-server",
+    EXECUTOR,
     "bin/codex-code-mode-host",
     "codex-path/rg",
-    "codex-resources/voice/bin/codex-voice-host",
+    VOICE_HOST,
     #[cfg(target_os = "linux")]
     "codex-resources/bwrap",
 ];
@@ -572,12 +575,20 @@ pub(crate) fn unpack(
 
 // [ag] Apply the same checks before installation, restart, and rollback.
 pub fn verify_package(payload: &Path, expected: &str) -> Result<()> {
-    for required in REQUIRED {
+    // The standalone installer also accepts packages without the executor or voice host.
+    for required in [EXECUTOR, VOICE_HOST] {
         let metadata = fs::symlink_metadata(payload.join(required))
             .with_context(|| format!("Missing {required}"))?;
         ensure!(
             metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
             "Invalid executable {required}"
+        );
+    }
+    crate::prepare_install::validate_package(payload, "bin/codex")?;
+    for path in REQUIRED {
+        ensure!(
+            !payload.join(path).is_symlink(),
+            "Unexpected symlink at {path}"
         );
     }
     let metadata: serde_json::Value =

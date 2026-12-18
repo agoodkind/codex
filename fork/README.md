@@ -200,7 +200,7 @@ GitHub squashes each integration into one commit on `main`. The importer records
 
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
 
-Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). It checks that the workspace and lockfile select the same V8 commit, then checks out the Rust crate without Chromium submodules.
+Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
 The fork uses major version tags for GitHub Actions. The fork-only tests and release builds report compiler cache statistics in their job logs.
 
@@ -214,11 +214,13 @@ The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `
 
 When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
 
+OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the verified voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
+
 Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. On Linux, OpenAI’s Cargo build action compiles the sandbox helper and embeds its checksum in the CLI. Each package includes both executables from that build and reuses the other helpers and voice runtime from OpenAI’s release. The fork publishes a Sigstore signature bundle alongside each Linux archive.
 
 For Apple silicon, Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
 
-The [release tests](release/release_test.rb) verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
+The [release tests](release/release_test.rb) require Python 3.10 or later on the executable search path as `python3`. They verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
 
 ## Rust test index
 

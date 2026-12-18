@@ -4,7 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
-- Tests and releases use one Cargo setup action to verify the V8 revision and configure the local crate.
+- Tests and releases use OpenAI’s V8 source helper to verify the locked crate without fetching Chromium submodules.
+- Release builds use OpenAI’s package builder and layout checks. CLI and daemon updates reuse the standalone installer’s file checks.
 
 - GitHub Actions groups jobs under Tests, Release, and Upstream. Linux and macOS use separate runner setup actions. Fork workflows use major version tags for external actions.
 

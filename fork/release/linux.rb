@@ -5,25 +5,24 @@ require_relative "package"
 
 module LinuxPackage
   BWRAP = "codex-resources/bwrap"
-  BINARIES = { Package::CLI => "codex", BWRAP => "bwrap" }.freeze
 
   module_function
 
   def assemble(target, cargo_target_dir)
     release = File.expand_path(File.join(cargo_target_dir, target, "release"))
-    Package.install_binaries(BINARIES.transform_values { |name| File.join(release, name) })
+    Package.build_package(target, "#{release}/codex", "--bwrap-bin", "#{release}/bwrap")
   end
 
   def verify_sandbox
     raise "Wrong sandbox helper" unless Digest::SHA256.file(BWRAP).hexdigest == ENV.fetch("CODEX_BWRAP_SHA256")
   end
 
-  def package(target)
+  def package(target, capture: Release.method(:capture))
     assemble(target, ENV.fetch("CARGO_TARGET_DIR"))
-    required = [*BINARIES.keys, *Package::HELPERS.keys]
+    required = [Package::CLI, BWRAP, *Package::HELPERS.keys]
     digest = Package.verify_archive("codex-#{target}.tar.gz", required) do |expected|
       verify_sandbox
-      raise "Wrong Linux CLI version" unless Release.capture(Package::CLI, "--version") == "codex-cli #{expected}"
+      raise "Wrong Linux CLI version" unless capture.call(Package::CLI, "--version") == "codex-cli #{expected}"
     end
     architecture = target.split("-").first
     File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "#{architecture}=#{digest}" }
