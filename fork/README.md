@@ -196,11 +196,11 @@ GitHub squashes each integration into one commit on `main`. The importer records
 
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
 
-The [CI workflow](../.github/workflows/fork-check.yml) runs the release tests and Linux-compatible `ag_` Rust unit tests on Linux. The Keychain tests require macOS. Each pull request has its own test queue. Pushes to `main` share a separate test queue.
+The [Tests workflow](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job tests upstream imports, release packaging, and Linux-compatible `ag_` Rust unit tests.
 
-On `integrate/*` branches, the **Fork tests** job compares the passing Rust test list against the successful Linux run for the pull request base commit on `main`. The [comparison tool](compare_tests.rs) checks for `ok` even when a daemon log record separates it from the test name. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the base run is unavailable.
+On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares passing Rust tests against the successful fork-only job for the pull request base commit on `main`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the baseline job is unavailable. The comparison does not wait for the full suites.
 
-The [Tests workflow](../.github/workflows/fork-full-tests.yml) runs the full Rust suite only after pushes to `main`. Linux x86-64, Linux ARM64, and Apple silicon runners each run the workspace and voice suites separately. Nextest reports unit and integration results in JUnit format. Cargo runs documentation tests. Each push waits for earlier runs to finish.
+Only pushes to `main` also run the full Rust suite. Linux x86-64, Linux ARM64, and Apple silicon runners each run the workspace and voice suites separately. Nextest reports unit and integration results in JUnit format. Cargo runs documentation tests. Each platform queues each suite independently.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
