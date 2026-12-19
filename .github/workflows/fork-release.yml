@@ -198,19 +198,27 @@ jobs:
 
   publish:
     name: Publish packages
+    if: github.event_name == 'push'
     needs: [prepare, sign, linux]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    environment: sync
     steps:
       - *checkout
       - uses: actions/download-artifact@v8
         with:
           pattern: verified*
           merge-multiple: true
+      # [ag] A queued commit can predate workflow changes on main.
+      - uses: actions/create-github-app-token@v3
+        id: publisher
+        with:
+          app-id: ${{ vars.SYNC_APP_ID }}
+          private-key: ${{ secrets.SYNC_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
       - run: ruby fork/release/release.rb publish
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
           CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
           VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
           VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
