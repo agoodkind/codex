@@ -5,6 +5,58 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    set_chatgpt_auth(&mut chat);
+    chat.thread_id = Some(ThreadId::new());
+    let preset = get_available_model(&chat, "gpt-5.5");
+    chat.model_catalog = Arc::new(ModelCatalog::new(
+        vec![preset.clone()],
+        Some("openai".into()),
+    ));
+    chat.open_model_popup();
+    let request = chat.model_popup_request_id.unwrap();
+    chat.on_picker_providers(
+        request,
+        vec![
+            ("work".into(), "Work".into()),
+            ("openai".into(), "OpenAI".into()),
+            ("personal".into(), "Personal".into()),
+        ],
+    );
+    chat.on_picker_models(request, "work".into(), Ok(vec![preset.clone()]));
+    let labels = render_bottom_popup(&chat, 120);
+    assert!(labels.contains("ChatGPT ·"), "{labels}");
+    assert!(labels.contains("Work ·"), "{labels}");
+    for ch in "work".chars() {
+        chat.handle_key_event(KeyCode::Char(ch).into());
+    }
+    chat.on_picker_models(request, "personal".into(), Err("Missing key".into()));
+    let filtered = render_bottom_popup(&chat, 120);
+    assert!(filtered.contains("Work ·"), "{filtered}");
+    assert!(!filtered.contains("ChatGPT ·"), "{filtered}");
+    chat.handle_key_event(KeyCode::Enter.into());
+    let (provider, model) = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::ProviderReasoning {
+                provider, model, ..
+            } => Some((provider, model)),
+            _ => None,
+        })
+        .expect("show the selected provider’s reasoning options");
+    assert_eq!(provider, "work");
+    chat.open_provider_reasoning_popup(model, Some(provider));
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
+            AppEvent::SelectProviderModel { provider, model, effort: Some(_) }
+                if provider == "work" && model == preset.model
+        ))
+    );
+    assert_eq!(chat.model_catalog.provider(), Some("openai"));
+}
+
+#[tokio::test]
 async fn model_picker_compact_hint_and_actions_follow_configured_bindings() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let mut keymap = crate::keymap::RuntimeKeymap::defaults();

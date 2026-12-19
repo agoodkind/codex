@@ -1004,6 +1004,9 @@ pub(super) async fn submission_loop(
                     };
                     match thread_settings::update(&sess, thread_settings, reply.is_some()).await {
                         Ok(commit) => {
+                            if commit.configuration.provider_update.is_some() {
+                                catalog_updates = commit.configuration.models_manager(&sess).model_catalog_updates();
+                            }
                             match (reply, commit.host_acceptance) {
                                 (Some(mut reply), Some(acceptance)) => {
                                     // Leave the submission loop free to process interrupts.

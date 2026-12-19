@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 #[derive(Clone, Default)]
 pub(crate) struct Draft {
     pub(super) provider: Option<ModelProviderSummary>,
+    model_list: Option<String>,
     pub(super) changes: BTreeMap<Field, String>,
     pub(super) variables: BTreeSet<String>,
     pub(super) selected: usize,
@@ -36,6 +37,10 @@ impl Draft {
             .filter_map(|(_, name)| name.map(str::to_owned))
             .collect();
         Self {
+            model_list: provider
+                .as_ref()
+                .and_then(|p| p.models.as_ref())
+                .map(|ids| ids.join(", ")),
             provider,
             variables,
             ..Self::default()
@@ -44,11 +49,15 @@ impl Draft {
 
     pub(super) fn fields(&self) -> Vec<(Field, Option<&str>)> {
         let Some(p) = &self.provider else {
-            return [Field::Name, Field::Url, Field::Variable]
+            return [Field::Name, Field::Url, Field::Variable, Field::Models]
                 .map(|field| (field, None))
                 .into();
         };
-        provider_fields(p)
+        let mut fields = provider_fields(p);
+        if fields.iter().any(|(field, _)| *field == Field::Variable) {
+            fields.push((Field::Models, self.model_list.as_deref()));
+        }
+        fields
             .into_iter()
             .filter(|(field, value)| match field {
                 // With no reported profile, preserve possible credential-export authentication.
@@ -109,6 +118,14 @@ impl Draft {
                     name: self.changes.get(&Field::Name).cloned(),
                     base_url: changed(Field::Url),
                     env_key: changed(Field::Variable),
+                    models: self.changes.get(&Field::Models).map(|value| {
+                        value
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    }),
                 })
             }
             Some(ProviderSettings::Bedrock { .. }) => {

@@ -164,9 +164,23 @@ impl ModelCatalog {
         self.config_manager
             .check_thread_model_provider(&config)
             .await?;
-        let catalog = models_manager
-            .model_catalog_with_origins(refresh_strategy, config.http_client_factory())
-            .await;
+        let catalog = if config.model_provider.env_key.is_some() {
+            config
+                .model_provider
+                .api_key()
+                .map_err(std::io::Error::other)?;
+            models_manager
+                .try_model_catalog_with_origins(refresh_strategy, config.http_client_factory())
+                .await
+                .map_err(|_| std::io::Error::other(format!(
+                    "Cannot list models for {}. Check the endpoint and API key or configure models.",
+                    config.model_provider_id
+                )))?
+        } else {
+            models_manager
+                .model_catalog_with_origins(refresh_strategy, config.http_client_factory())
+                .await
+        };
         // The first-party catalog supplies picker rows in display order. Bundled,
         // configured and third-party catalogs rely on the manager's priority order.
         let use_catalog_order = config.model_provider_id == OPENAI_PROVIDER_ID

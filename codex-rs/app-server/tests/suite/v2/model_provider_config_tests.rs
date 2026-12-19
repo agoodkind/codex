@@ -58,6 +58,11 @@ async fn create_and_patch_gateway_providers_without_changing_the_default() -> Re
         ),
         (json!({"name":"Latest"}), "name", json!("Latest")),
         (
+            json!({"models":["one","two"]}),
+            "models",
+            json!(["one", "two"]),
+        ),
+        (
             json!({"envKey":null}),
             "settings",
             json!({"type":"customGateway", "auth":{"mode":"none"}}),
@@ -97,7 +102,7 @@ async fn create_and_patch_gateway_providers_without_changing_the_default() -> Re
     let persisted: Value = toml::from_str(&before)?;
     assert_eq!(
         persisted["model_providers"]["team-gateway"],
-        json!({"name":"Latest", "wire_api":"responses"})
+        json!({"name":"Latest", "wire_api":"responses", "models":["one","two"]})
     );
     Ok(())
 }

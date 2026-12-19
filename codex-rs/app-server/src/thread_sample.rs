@@ -77,6 +77,10 @@ pub(crate) struct SampleTask {
     pub(crate) parent: Arc<CodexThread>,
     pub(crate) samples: Arc<SampleResponseRegistry>,
     pub(crate) params: ThreadSampleParams,
+    pub(crate) provider: Option<(
+        Arc<codex_core::config::Config>,
+        codex_models_manager::manager::SharedModelsManager,
+    )>,
     pub(crate) trace: Option<W3cTraceContext>,
     pub(crate) cancellation: CancellationToken,
 }
@@ -151,6 +155,7 @@ impl SampleTask {
             parent,
             samples,
             params,
+            provider,
             trace,
             cancellation,
         } = self;
@@ -216,16 +221,35 @@ impl SampleTask {
         })
         .await
         .map_err(|error| internal_error(error.to_string()))?;
-        let model = parent
-            .model_info(
-                params
-                    .model
-                    .as_deref()
-                    .or(options.config.model.as_deref())
-                    .unwrap_or(&snapshot.model),
-                &options.config.to_models_manager_config(),
-            )
-            .await;
+        let model_id = params.model.as_deref().unwrap_or(&snapshot.model);
+        let model = if let Some((target, catalog)) = provider {
+            if options.config.model_provider_id != target.model_provider_id {
+                options
+                    .thread_extension_init
+                    .insert(codex_core::ProviderChanged);
+                options.config.service_tier = None;
+            }
+            options
+                .config
+                .model_provider_id
+                .clone_from(&target.model_provider_id);
+            options
+                .config
+                .model_provider
+                .clone_from(&target.model_provider);
+            options
+                .config
+                .model_catalog
+                .clone_from(&target.model_catalog);
+            options.config.model = Some(model_id.to_owned());
+            catalog
+                .get_model_info(model_id, &options.config.to_models_manager_config())
+                .await
+        } else {
+            parent
+                .model_info(model_id, &options.config.to_models_manager_config())
+                .await
+        };
         options.config.ephemeral = true;
         if params.allow_in_progress_turn {
             // Mid-turn copy receives a custom interruption marker THREAD_SNAPSHOT_NOTE

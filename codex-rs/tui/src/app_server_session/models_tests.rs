@@ -11,6 +11,62 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
+#[tokio::test(start_paused = true)]
+async fn ag_provider_picker_lists_keys_concurrently_and_isolates_failures() {
+    let (client, mut commands, _events) = CloudClient::channel(4);
+    let session = AppServerSession::new(
+        BackendId::new(),
+        AppServerClient::Cloud(client),
+        ThreadParamsMode::Remote,
+    );
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    session.fetch_picker_providers(Uuid::new_v4(), "openai", false, AppEventSender::new(tx));
+    let list = commands.recv().await.unwrap();
+    let page = json!({
+        "data": [
+            {"id":"openai", "name":"OpenAI", "canEdit":false, "settings":{"type":"openai"}},
+            {"id":"work", "name":"Work", "canEdit":true, "settings":{"type":"customGateway", "auth":{"mode":"environmentVariable","envKey":"WORK_KEY"}}},
+            {"id":"personal", "name":"Personal", "canEdit":true, "settings":{"type":"customGateway", "auth":{"mode":"environmentVariable","envKey":"PERSONAL_KEY"}}}
+        ],
+        "defaultProviderId":"openai", "canChangeDefault":true, "supportsProviderSwitch":true
+    });
+    list.response.send(Ok(Ok(page))).unwrap();
+    assert_matches!(events.recv().await, Some(AppEvent::ProviderModels { providers, .. }) if providers.len() == 3);
+    let first = commands.recv().await.unwrap();
+    let second = commands.recv().await.unwrap();
+    for command in [first, second] {
+        let CloudOperation::Request(request) = command.operation else {
+            panic!("expected request")
+        };
+        let ClientRequest::ModelList { params, .. } = *request else {
+            panic!("expected model/list")
+        };
+        match params.model_provider.as_deref() {
+            Some("work") => command
+                .response
+                .send(Err(std::io::Error::other("missing key")))
+                .unwrap(),
+            Some("personal") => command
+                .response
+                .send(Ok(Ok(json!({"data":[], "nextCursor":null}))))
+                .unwrap(),
+            _ => panic!("must only request the two other providers"),
+        }
+    }
+    let mut replies = std::collections::HashMap::new();
+    for _ in 0..2 {
+        let AppEvent::ProviderModelsLoaded {
+            provider, result, ..
+        } = events.recv().await.unwrap()
+        else {
+            panic!("expected provider results")
+        };
+        replies.insert(provider, result.is_ok());
+    }
+    assert_eq!(replies.get("personal"), Some(&true));
+    assert_eq!(replies.get("work"), Some(&false));
+}
+
 #[tokio::test]
 async fn model_catalog_prefetch_and_refresh_use_server_discovery() -> color_eyre::Result<()> {
     let model = json!({

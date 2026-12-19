@@ -1448,6 +1448,85 @@ network.transparent_tcp = true
 }
 
 #[tokio::test]
+async fn ag_provider_history_detects_a_switch_back_to_the_initial_provider() {
+    let (session, _) = make_session_and_context().await;
+    let snapshot = session.thread_settings_snapshot().await;
+    let applied = |id: &str| {
+        let mut settings = snapshot.clone();
+        settings.model_provider_id = id.to_string();
+        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(
+            ThreadSettingsAppliedEvent {
+                thread_id: Some(session.thread_id()),
+                thread_settings: settings,
+            },
+        ))
+    };
+    assert!(!Session::provider_history_changed(
+        &[applied("openai")],
+        "openai"
+    ));
+    assert!(Session::provider_history_changed(
+        &[applied("openai"), applied("work"), applied("openai")],
+        "openai"
+    ));
+}
+
+#[tokio::test]
+async fn ag_provider_update_preserves_running_turn_and_replaces_future_client() {
+    let (session, running) = make_session_and_context().await;
+    let old_client = running.model_client.new_session();
+    let config = session.get_config().await;
+    let provider = create_model_provider(
+        codex_model_provider_info::create_oss_provider_with_base_url(
+            "https://work.example/v1",
+            codex_model_provider_info::WireApi::Responses,
+        ),
+        None,
+    );
+    let mut init = codex_extension_api::ExtensionDataInit::new();
+    init.insert(crate::codex_thread::ProviderUpdate {
+        id: "work".into(),
+        client: session
+            .services
+            .model_client
+            .for_provider(Arc::clone(&provider), &config),
+        provider,
+        catalog: Arc::clone(&session.services.models_manager),
+        configured_catalog: None,
+        inherit_extensions: true,
+    });
+    let settings = ThreadSettingsOverrides {
+        model: Some("work-model".into()),
+        ..Default::default()
+    };
+    let commit = super::thread_settings::update(
+        &session,
+        crate::WithTurnExtensionData::new(settings, init),
+        false,
+    )
+    .await
+    .expect("switch provider");
+    assert_eq!(commit.snapshot.model_provider_id, "work");
+    assert_eq!(commit.snapshot.model, "work-model");
+    let next = session.new_default_turn().await;
+    assert_eq!(next.config.model_provider_id, "work");
+    assert_eq!(
+        next.provider.info().base_url.as_deref(),
+        Some("https://work.example/v1")
+    );
+    assert!(!old_client.belongs_to(&next.model_client));
+    assert!(old_client.belongs_to(&running.model_client));
+    assert_ne!(
+        running.config.model_provider_id,
+        next.config.model_provider_id
+    );
+    assert_eq!(
+        session.thread_settings_snapshot().await.model_provider_id,
+        "work"
+    );
+}
+
+#[tokio::test]
 async fn refresh_clears_disabled_managed_network_proxy() -> anyhow::Result<()> {
     let permission_profile = PermissionProfile::workspace_write();
     let enabled_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
@@ -5158,6 +5237,7 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
 
     SessionConfiguration {
         turn_extension_init: Default::default(),
+        provider_update: None,
         provider: create_model_provider(config.model_provider.clone(), /*auth_manager*/ None),
         environments: Vec::new(),
         step_settings: Arc::new(StepSettings {
@@ -6822,6 +6902,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
     let session_configuration = SessionConfiguration {
         turn_extension_init: Default::default(),
         environments: default_environments.clone(),
+        provider_update: None,
         provider: create_model_provider(
             config.model_provider.clone(),
             Some(Arc::clone(&auth_manager)),
@@ -7185,6 +7266,7 @@ async fn make_session_with_config_and_rx(
     let session_configuration = SessionConfiguration {
         turn_extension_init: Default::default(),
         environments: default_environments.clone(),
+        provider_update: None,
         provider: create_model_provider(
             config.model_provider.clone(),
             Some(Arc::clone(&auth_manager)),
@@ -7331,6 +7413,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
     let session_configuration = SessionConfiguration {
         turn_extension_init: Default::default(),
         environments: default_environments.clone(),
+        provider_update: None,
         provider: create_model_provider(
             config.model_provider.clone(),
             Some(Arc::clone(&auth_manager)),
@@ -9129,6 +9212,7 @@ where
     let session_configuration = SessionConfiguration {
         turn_extension_init: Default::default(),
         environments: default_environments.clone(),
+        provider_update: None,
         provider: create_model_provider(
             config.model_provider.clone(),
             Some(Arc::clone(&auth_manager)),

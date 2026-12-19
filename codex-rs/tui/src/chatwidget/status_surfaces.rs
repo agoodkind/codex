@@ -1077,7 +1077,7 @@ impl ChatWidget {
 
     fn status_model_display_name(&self) -> String {
         let (model, _) = self.selected_model_and_effort();
-        self.model_display_name_for(&model).to_owned()
+        self.provider_model_label(&model)
     }
 
     pub(super) fn accepted_reasoning_effort(&self) -> Option<ReasoningEffortConfig> {
@@ -1094,7 +1094,7 @@ impl ChatWidget {
 
     fn model_with_reasoning_display_name(&self, service_tier: Option<&str>) -> String {
         let (selected, effort) = self.selected_model_and_effort();
-        let model = self.model_display_name_for(&selected);
+        let model = self.provider_model_label(&selected);
         let label = Self::status_line_reasoning_effort_label(effort.as_ref());
         let service_tier_label = service_tier
             .filter(|_| selected == self.accepted_model())

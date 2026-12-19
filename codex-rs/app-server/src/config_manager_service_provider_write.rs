@@ -121,8 +121,17 @@ fn provider_edits(
             };
             let mut fields =
                 patch_fields([("base_url", &patch.base_url), ("env_key", &patch.env_key)]);
+            if let Some(ids) = &patch.models {
+                if ids
+                    .iter()
+                    .any(|id| id.trim().is_empty() || id.contains(','))
+                {
+                    return Err(invalid("Enter model IDs separated by commas."));
+                }
+                fields.push(("models", (!ids.is_empty()).then(|| serde_json::json!(ids))));
+            }
             if patch.name.is_some() {
-                fields.push(("name", Some(name)));
+                fields.push(("name", Some(name.into())));
             }
             (id, fields)
         }
@@ -151,7 +160,10 @@ fn provider_edits(
             )
         }
     };
-    if fields.iter().any(|(_, value)| *value == Some("")) {
+    if fields
+        .iter()
+        .any(|(_, value)| value.as_ref().and_then(serde_json::Value::as_str) == Some(""))
+    {
         return Err(invalid(
             "Configuration values must not be empty; use null to clear a field.",
         ));
@@ -185,17 +197,17 @@ fn provider_edits(
             .is_none()
         && let Some(name) = existing.and_then(|provider| provider.get("name")?.as_str())
     {
-        fields.push(("name", Some(name)));
+        fields.push(("name", Some(name.into())));
     }
     if builtin.is_none() && existing.is_none() {
-        fields.push(("wire_api", Some("responses")));
+        fields.push(("wire_api", Some("responses".into())));
     }
     let escaped_id = provider_id.replace('\\', "\\\\").replace('"', "\\\"");
     let edits = fields
         .into_iter()
         .map(|(field, value)| ApiConfigEdit {
             key_path: format!(r#"model_providers."{escaped_id}".{field}"#),
-            value: value.into(),
+            value: value.unwrap_or(serde_json::Value::Null),
             merge_strategy: MergeStrategy::Replace,
         })
         .collect();
@@ -203,17 +215,17 @@ fn provider_edits(
 }
 
 // Missing fields are excluded. A field with no value clears its TOML key.
-type PatchField<'a> = (&'static str, Option<&'a str>);
+type PatchField = (&'static str, Option<serde_json::Value>);
 
-fn patch_fields<'a, const N: usize>(
-    requested: [(&'static str, &'a Option<Option<String>>); N],
-) -> Vec<PatchField<'a>> {
+fn patch_fields<const N: usize>(
+    requested: [(&'static str, &Option<Option<String>>); N],
+) -> Vec<PatchField> {
     requested
         .into_iter()
         .filter_map(|(field, value)| {
             value
                 .as_ref()
-                .map(|value| (field, value.as_deref().map(str::trim)))
+                .map(|value| (field, value.as_deref().map(|s| s.trim().into())))
         })
         .collect()
 }

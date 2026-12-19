@@ -17684,6 +17684,11 @@
           },
           "defaultProviderId": {
             "type": "string"
+          },
+          "supportsProviderSwitch": {
+            "default": false,
+            "description": "This server can update the provider of an existing thread.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -17709,6 +17714,15 @@
           },
           "id": {
             "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -20370,6 +20384,16 @@
               "envKey": {
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "models": {
+                "description": "Omit to preserve the list. An empty list restores discovery.",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
                   "null"
                 ]
               },
@@ -27436,6 +27460,10 @@
               }
             ],
             "description": "@deprecated `friendly` and `pragmatic` no longer select a style. Changing this does not rewrite the thread's existing instructions."
+          },
+          "replaceMissingProvider": {
+            "description": "[ag] Allow an explicit replacement when the saved provider no longer exists.",
+            "type": "boolean"
           },
           "sandbox": {
             "anyOf": [

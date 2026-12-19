@@ -51,6 +51,28 @@ const DEFAULT_MODEL_CACHE_TTL: Duration = Duration::from_secs(300);
 static BUNDLED_MODELS: LazyLock<Vec<ModelInfo>> =
     LazyLock::new(|| load_remote_models_from_file().unwrap_or_default());
 
+// [ag] Public model lists and explicit IDs supply names without capability metadata.
+pub fn models_from_ids(ids: impl IntoIterator<Item = String>) -> ModelsResponse {
+    let models = ids
+        .into_iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let mut model = BUNDLED_MODELS
+                .iter()
+                .find(|model| model.slug == id)
+                .cloned()
+                .unwrap_or_else(|| model_info::text_model_from_slug(&id));
+            model.priority = i32::try_from(index).unwrap_or(i32::MAX);
+            model.visibility = ModelVisibility::List;
+            model.display_name.clone_from(&model.slug);
+            model.upgrade = None;
+            model.availability_nux = None;
+            model
+        })
+        .collect();
+    ModelsResponse { models }
+}
+
 /// Remote endpoint used by the OpenAI-compatible model manager.
 ///
 /// Implementations own provider-specific auth and transport details. The model
@@ -266,6 +288,20 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
         http_client_factory: HttpClientFactory,
     ) -> ModelsManagerFuture<'_, Vec<CatalogModel>>;
 
+    /// [ag] Report discovery errors to clients that distinguish unavailable providers
+    /// from successful catalog responses with zero models.
+    fn try_model_catalog_with_origins(
+        &self,
+        refresh_strategy: RefreshStrategy,
+        http_client_factory: HttpClientFactory,
+    ) -> ModelsManagerFuture<'_, CoreResult<Vec<CatalogModel>>> {
+        Box::pin(async move {
+            Ok(self
+                .model_catalog_with_origins(refresh_strategy, http_client_factory)
+                .await)
+        })
+    }
+
     /// Best-effort refresh when the in-memory catalog belongs to different credentials.
     /// Static catalogs need no refresh. Failures follow the catalog's fallback policy.
     fn refresh_after_auth_change(
@@ -416,6 +452,16 @@ impl ModelCatalogSettings {
             cache: Some(cache),
             ..Self::default()
         }
+    }
+
+    /// [ag] Keep the session catalog separate from each provider's credential identity.
+    pub fn for_api_key(mut self, identity: Option<String>) -> Self {
+        self.cache = self
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.for_api_key(identity.as_deref()?));
+        self.skip_bundled_seed = true;
+        self
     }
 
     pub fn set_api_key_model_discovery_enabled(&self, enabled: bool) {
@@ -639,6 +685,25 @@ impl ModelsManager for OpenAiModelsManager {
         http_client_factory: HttpClientFactory,
     ) -> ModelsManagerFuture<'_, Vec<CatalogModel>> {
         Box::pin(async move {
+            match self
+                .try_model_catalog_with_origins(refresh_strategy, http_client_factory)
+                .await
+            {
+                Ok(catalog) => catalog,
+                Err(err) => {
+                    error!("failed to refresh available models: {err}");
+                    self.catalog_snapshot(Resolution::Failed).await
+                }
+            }
+        })
+    }
+
+    fn try_model_catalog_with_origins(
+        &self,
+        refresh_strategy: RefreshStrategy,
+        http_client_factory: HttpClientFactory,
+    ) -> ModelsManagerFuture<'_, CoreResult<Vec<CatalogModel>>> {
+        Box::pin(async move {
             let resolution = if refresh_strategy == RefreshStrategy::InMemory {
                 Resolution::Snapshot
             } else {
@@ -646,19 +711,9 @@ impl ModelsManager for OpenAiModelsManager {
                     CatalogLoadMode::Refresh(refresh_strategy),
                     &http_client_factory,
                 )
-                .await
-                .unwrap_or_else(|err| {
-                    error!("failed to refresh available models: {err}");
-                    Resolution::Failed
-                })
+                .await?
             };
-            let state = self.remote_models.read().await;
-            let selected = self.models_for_entry(&state.entry);
-            let outcome = resolution.selected(&state, selected.selection);
-            let catalog = state.model_catalog(selected);
-            drop(state);
-            outcome.record();
-            catalog
+            Ok(self.catalog_snapshot(resolution).await)
         })
     }
 
@@ -791,6 +846,16 @@ impl ModelsManager for OpenAiModelsManager {
 }
 
 impl OpenAiModelsManager {
+    async fn catalog_snapshot(&self, resolution: Resolution) -> Vec<CatalogModel> {
+        let state = self.remote_models.read().await;
+        let selected = self.models_for_entry(&state.entry);
+        let outcome = resolution.selected(&state, selected.selection);
+        let catalog = state.model_catalog(selected);
+        drop(state);
+        outcome.record();
+        catalog
+    }
+
     fn read_snapshot(
         &self,
         state: tokio::sync::RwLockReadGuard<'_, CatalogState>,

@@ -33,9 +33,12 @@ use codex_models_manager::ModelCatalogOriginator;
 use codex_models_manager::manager::ModelsEndpointClient;
 use codex_models_manager::manager::ModelsEndpointFuture;
 use codex_models_manager::manager::ModelsEndpointResponse;
+use codex_models_manager::manager::models_from_ids;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CoreResult;
+use codex_protocol::openai_models::ModelInfo;
+use codex_protocol::openai_models::ModelsResponse;
 use codex_response_debug_context::extract_response_debug_context;
 use codex_response_debug_context::telemetry_transport_error_message;
 use codex_runtime_agent_instance::RuntimeAuthManager;
@@ -105,7 +108,65 @@ fn supports_gateway_catalog(info: &ModelProviderInfo) -> bool {
 }
 
 fn is_provider_catalog(info: &ModelProviderInfo) -> bool {
-    info.model_catalog_url.is_some() || supports_gateway_catalog(info)
+    info.model_catalog_url.is_some() || supports_gateway_catalog(info) || info.env_key.is_some()
+}
+
+// [ag] A gateway can serve the public models API or a Codex catalog at /models.
+fn decode_api_key_models(body: &[u8]) -> Result<Vec<ModelInfo>, codex_api::ApiError> {
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        id: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Catalog {
+        Native(ModelsResponse),
+        Public { data: Vec<Entry> },
+    }
+    let catalog = serde_json::from_slice(body).map_err(|_| {
+        codex_api::ApiError::InvalidRequest {
+            message: "Expected a Codex catalog or a list of models in data. Configure models for this provider.".into()
+        }
+    })?;
+    match catalog {
+        Catalog::Native(response) => Ok(response.models),
+        Catalog::Public { data } => {
+            let ids = data
+                .into_iter()
+                .map(|entry| entry.id)
+                .filter(|id| supports_text_responses(id));
+            Ok(models_from_ids(ids).models)
+        }
+    }
+}
+
+fn supports_text_responses(id: &str) -> bool {
+    let name = id.rsplit('/').next().unwrap_or(id).to_ascii_lowercase();
+    ![
+        "text-embedding-",
+        "dall-e-",
+        "gpt-image-",
+        "chatgpt-image-",
+        "whisper-",
+        "tts-",
+        "sora-",
+        "omni-moderation",
+        "text-moderation",
+        "gpt-audio",
+        "gpt-realtime",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+        && ![
+            "-transcribe",
+            "-tts",
+            "-realtime",
+            "-audio",
+            "-image-only",
+            "-embedding-",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
 }
 
 /// Provider-owned OpenAI-compatible `/models` endpoint.
@@ -198,6 +259,12 @@ impl OpenAiModelsEndpoint {
         client_version: &str,
         http_client_factory: HttpClientFactory,
     ) -> CoreResult<ModelsEndpointResponse> {
+        let public_catalog =
+            self.provider_info.model_catalog_url.is_none() && self.provider_info.env_key.is_some();
+        if public_catalog && let Some(base) = &self.provider_info.base_url {
+            codex_http_client::validate_endpoint_url(base, "base_url")
+                .map_err(CodexErr::InvalidRequest)?;
+        }
         let resolved = resolve_request_auth(
             self.provider_info.clone(),
             self.auth_manager.clone(),
@@ -231,6 +298,7 @@ impl OpenAiModelsEndpoint {
         if (auth.as_ref().is_some_and(CodexAuth::is_api_key_auth) || self.has_provider_api_key())
             && self.supports_api_key_models()
             && self.provider_info.base_url.is_none()
+            && self.provider_info.env_key.is_none()
             && self.provider_info.model_catalog_url.is_none()
         {
             // Codex metadata is served by the Codex backend, not the public /v1/models API.
@@ -285,37 +353,42 @@ impl OpenAiModelsEndpoint {
                 .await?;
             let client = ModelsClient::new(transport, api_provider, api_auth)
                 .with_telemetry(Some(request_telemetry));
-            client
-                .list_models(
-                    request_url,
-                    HeaderMap::new(),
-                    (provider_catalog && self.provider_info.model_catalog_url.is_none())
-                        .then_some(1024 * 1024),
-                )
-                .await
-                .map_err(|mut error| {
-                    if provider_catalog
-                        && let codex_api::ApiError::Transport(TransportError::Http {
-                            url,
-                            headers,
-                            body,
-                            ..
-                        }) = &mut error
-                    {
-                        // Provider diagnostics may echo URL credentials or other secrets.
-                        *url = None;
-                        *headers = None;
-                        *body = None;
-                    }
-                    map_api_error(error)
-                })
+            let implicit = self.provider_info.model_catalog_url.is_none();
+            let limit = (provider_catalog && implicit).then_some(1024 * 1024);
+            let result = if public_catalog {
+                client
+                    .list_models_raw(request_url, HeaderMap::new(), limit)
+                    .await
+                    .and_then(|(body, etag)| Ok((decode_api_key_models(&body)?, etag)))
+            } else {
+                client
+                    .list_models(request_url, HeaderMap::new(), limit)
+                    .await
+            };
+            result.map_err(|mut error| {
+                if provider_catalog
+                    && let codex_api::ApiError::Transport(TransportError::Http {
+                        url,
+                        headers,
+                        body,
+                        ..
+                    }) = &mut error
+                {
+                    // Provider diagnostics may echo URL credentials or other secrets.
+                    *url = None;
+                    *headers = None;
+                    *body = None;
+                }
+                map_api_error(error)
+            })
         }?;
         if provider_catalog {
             let mut slugs = HashSet::new();
-            if models
-                .iter()
-                .any(|model| model.slug.trim().is_empty() || !slugs.insert(&model.slug))
-            {
+            if models.iter().any(|model| {
+                model.slug.trim().is_empty()
+                    || model.slug.chars().any(char::is_control)
+                    || !slugs.insert(&model.slug)
+            }) {
                 return Err(CodexErr::InvalidRequest(
                     "model catalog must contain unique, non-empty model slugs".to_string(),
                 ));

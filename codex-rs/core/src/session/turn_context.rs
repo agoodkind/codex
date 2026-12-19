@@ -437,6 +437,9 @@ pub struct TurnContext {
     /// Turn-wide telemetry; model-attributed step work should use `StepContext::session_telemetry`.
     pub(crate) session_telemetry: SessionTelemetry,
     pub(crate) provider: SharedModelProvider,
+    // [ag] Running turns retain the client and catalog selected at admission.
+    pub(crate) model_client: Arc<crate::client::ModelClient>,
+    pub(crate) models_manager: SharedModelsManager,
     pub(crate) session_source: SessionSource,
     pub(crate) root_capabilities_restricted: bool,
     pub(crate) history_mode: ThreadHistoryMode,
@@ -548,6 +551,8 @@ impl TurnContext {
             next_step_settings: ArcSwap::from(step_settings),
             session_telemetry,
             provider: self.provider.clone(),
+            model_client: Arc::clone(&self.model_client),
+            models_manager: Arc::clone(&self.models_manager),
             session_source: self.session_source.clone(),
             root_capabilities_restricted: self.root_capabilities_restricted,
             history_mode: self.history_mode,
@@ -1021,6 +1026,8 @@ impl TurnContext {
             next_step_settings: ArcSwap::from(step_settings),
             session_telemetry,
             provider: self.provider.clone(),
+            model_client: Arc::clone(&self.model_client),
+            models_manager: Arc::clone(&self.models_manager),
             session_source: self.session_source.clone(),
             root_capabilities_restricted: self.root_capabilities_restricted,
             history_mode: self.history_mode,
@@ -1318,6 +1325,8 @@ impl Session {
             next_step_settings: ArcSwap::from(step_settings),
             session_telemetry: session_telemetry_for_context,
             provider,
+            model_client: Arc::new(session_configuration.model_client(self).clone()),
+            models_manager: Arc::clone(models_manager),
             session_source,
             root_capabilities_restricted: session_configuration.root_capabilities_restricted,
             history_mode: session_configuration.history_mode,
@@ -1385,8 +1394,8 @@ impl Session {
         };
         // An auth refresh may change allowed settings; finish it before capturing this turn.
         if let Some(http_client_factory) = refresh_client {
-            self.services
-                .models_manager
+            self.current_models_manager()
+                .await
                 .refresh_after_auth_change(http_client_factory)
                 .await;
         }
@@ -1501,7 +1510,7 @@ impl Session {
         let model_info = session_configuration
             .step_settings
             .resolve_model_info(
-                self.services.models_manager.as_ref(),
+                session_configuration.models_manager(self).as_ref(),
                 &session_configuration.model_info_overrides,
             )
             .await;
@@ -1603,7 +1612,7 @@ impl Session {
             multi_agent_version,
             per_turn_config,
             step_settings,
-            &self.services.models_manager,
+            session_configuration.models_manager(self),
             self.services
                 .network_proxy
                 .load_full()

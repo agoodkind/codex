@@ -2193,6 +2193,12 @@ enum ProviderResumeRoute {
     SameThread,
     Overview,
     Picker,
+    ReplaceMissing,
+}
+
+#[tokio::test]
+async fn ag_provider_picker_recovers_saved_chat_with_explicit_replacement() -> Result<()> {
+    check_provider_resume_retries(ProviderResumeRoute::ReplaceMissing).await
 }
 
 #[tokio::test]
@@ -2216,7 +2222,15 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
     let home = app.config.codex_home.clone();
     let definition = "[model_providers.missing_provider]\nname = 'Saved provider'\nbase_url = 'http://127.0.0.1:12345/v1'\nwire_api = 'responses'\n";
     let config = "[tui]\nresume_cwd = 'current'\n";
-    std::fs::write(home.join("config.toml"), config)?;
+    let initial = if matches!(reopen_via, ProviderResumeRoute::ReplaceMissing) {
+        // Cargo provides a nonsecret test value. A static list avoids catalog requests.
+        format!(
+            "{config}\n[model_providers.work]\nname = 'Work'\nbase_url = 'http://127.0.0.1:12345/v1'\nenv_key = 'CARGO_PKG_NAME'\nmodels = ['gpt-5.5']\n"
+        )
+    } else {
+        config.to_owned()
+    };
+    std::fs::write(home.join("config.toml"), initial)?;
     crate::legacy_core::config::set_project_trust_level(
         home.as_path(),
         app.config.cwd.as_path(),
@@ -2256,6 +2270,29 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
     assert!(!app.ignore_same_thread_resume(&target));
     app.chat_widget
         .apply_external_edit("Preserved draft".into());
+    if matches!(reopen_via, ProviderResumeRoute::ReplaceMissing) {
+        assert!(app.chat_widget.can_replace_missing_provider());
+        Box::pin(app.handle_event(
+            &mut tui,
+            &mut server,
+            AppEvent::SelectProviderModel {
+                provider: "work".into(),
+                model: "gpt-5.5".into(),
+                effort: Some(ReasoningEffortConfig::Medium),
+            },
+        ))
+        .await?;
+        assert!(!app.chat_widget.has_provider_error());
+        assert_eq!(app.chat_widget.thread_id(), Some(thread_id));
+        assert_eq!(app.chat_widget.config_ref().model_provider_id, "work");
+        assert_eq!(app.chat_widget.current_model(), "gpt-5.5");
+        assert_eq!(
+            app.chat_widget.composer_text_with_pending(),
+            "Preserved draft"
+        );
+        server.shutdown().await?;
+        return Ok(());
+    }
     for provider_configured in [false, true] {
         if !matches!(reopen_via, ProviderResumeRoute::SameThread) {
             let other_id = ThreadId::from_string(
@@ -2295,6 +2332,7 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
                 ))
                 .await?;
             }
+            ProviderResumeRoute::ReplaceMissing => unreachable!(),
             ProviderResumeRoute::SameThread => {
                 Box::pin(app.resume_target_session(&mut tui, &mut server, target.clone())).await?;
             }

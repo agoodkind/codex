@@ -17,6 +17,9 @@ pub struct ModelProviderListResponse {
     pub data: Vec<ModelProviderSummary>,
     pub default_provider_id: String,
     pub can_change_default: bool,
+    /// This server can update the provider of an existing thread.
+    #[serde(default)]
+    pub supports_provider_switch: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, JsonSchema, TS)]
@@ -29,6 +32,9 @@ pub struct ModelProviderSummary {
     pub can_edit: bool,
     /// Null when the endpoint is absent or cannot be safely displayed.
     pub base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub models: Option<Vec<String>>,
     pub settings: ProviderSettings,
 }
 
@@ -149,6 +155,10 @@ pub struct CustomGatewaySettingsParams {
     #[ts(type = "string | null")]
     #[ts(optional = nullable)]
     pub env_key: Option<Option<String>>,
+    /// Omit to preserve the list. An empty list restores discovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub models: Option<Vec<String>>,
 }
 
 /// AWS configuration fields for built-in Bedrock providers.

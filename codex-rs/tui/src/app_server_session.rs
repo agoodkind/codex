@@ -544,6 +544,12 @@ pub(crate) enum ResumeModelSettings {
         model: Option<String>,
         effort: Option<serde_json::Value>,
     },
+    // [ag] The user selected a replacement for a missing provider on a saved chat.
+    ReplaceMissingProvider {
+        provider: String,
+        model: String,
+        effort: Option<serde_json::Value>,
+    },
     /// Omits those overrides so app-server restores the settings saved with the thread.
     RestoreFromThread,
     /// The picker can select a directory, but launch flags belong to the initial conversation.
@@ -3500,6 +3506,23 @@ fn thread_resume_params_from_config(
         })
         .flatten();
     let (model, model_provider, effort) = match model_settings {
+        ResumeModelSettings::ReplaceMissingProvider {
+            provider,
+            model,
+            effort,
+        } => {
+            return ThreadResumeParams {
+                thread_id: thread_id.to_string(),
+                model: Some(model),
+                model_provider: Some(provider),
+                replace_missing_provider: true,
+                service_tier: Some(None),
+                config: effort.map(|value| {
+                    std::collections::HashMap::from([("model_reasoning_effort".to_owned(), value)])
+                }),
+                ..ThreadResumeParams::default()
+            };
+        }
         ResumeModelSettings::Launch { model, effort } => (
             model,
             provider_selection::explicit_provider(&config),

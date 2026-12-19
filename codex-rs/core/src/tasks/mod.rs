@@ -676,8 +676,8 @@ impl Session {
         let previous_options = reservation.previous_options;
 
         let daybreak_admission = DaybreakTurnAdmission::for_helper(self);
-        self.services
-            .models_manager
+        self.current_models_manager()
+            .await
             .refresh_after_auth_change(self.get_config().await.http_client_factory())
             .await;
         let Some(configuration) = self.pending_work_turn_configuration(&turn_state).await else {

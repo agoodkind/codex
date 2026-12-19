@@ -80,12 +80,24 @@ impl App {
         &self,
         model: String,
     ) -> Option<ThreadSettingsUpdateParams> {
+        self.provider_model_setting_update_params(model, None)
+    }
+
+    pub(super) fn provider_model_setting_update_params(
+        &self,
+        model: String,
+        provider: Option<&String>,
+    ) -> Option<ThreadSettingsUpdateParams> {
         let thread_id = self.active_thread_id()?;
-        let is_cyber_model = self.model_catalog.try_list_models().is_ok_and(|models| {
-            models.iter().any(|preset| {
-                preset.model == model
-                    && preset.model_specialty.as_deref() == Some(MODEL_SPECIALTY_CYBER)
-            })
+        let catalog = self.chat_widget.model_catalog();
+        let models = if let Some(provider) = provider {
+            catalog.models_for(&Some(provider.clone()))
+        } else {
+            self.model_catalog.models()
+        };
+        let is_cyber_model = models.iter().any(|preset| {
+            preset.model == model
+                && preset.model_specialty.as_deref() == Some(MODEL_SPECIALTY_CYBER)
         });
 
         let mut params = ThreadSettingsUpdateParams {
