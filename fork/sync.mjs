@@ -44,8 +44,27 @@ function prepareBranch(version, snapshot) {
   output("branch", branch);
 }
 
+function readPull(command, url, ...args) {
+  const result = execFileSync("gh", ["pr", command, url, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN },
+    stdio: "pipe",
+  });
+  return JSON.parse(result);
+}
+
+function requiredCheckFailed(url) {
+  try {
+    const checks = readPull("checks", url, "--required", "--json", "bucket");
+    return checks.some(check => check.bucket === "fail" || check.bucket === "cancel");
+  } catch (error) {
+    // GitHub CLI exits before writing JSON when checks have yet to start.
+    if (/^no (required )?checks reported on /.test(error.stderr)) return false;
+    throw error;
+  }
+}
+
 function monitor(version) {
-  const snapshot = process.env.SNAPSHOT;
   const pull = Number(process.env.PULL_NUMBER);
   const url = `https://github.com/${process.env.GITHUB_REPOSITORY}/pull/${pull}`;
   const fields = [
@@ -55,61 +74,32 @@ function monitor(version) {
     "autoMergeRequest",
     "state",
     "isDraft",
-    "statusCheckRollup",
   ];
-  const response = execFileSync("gh", [
-    "pr", "view", url,
-    "--json", fields.join(","),
-  ], {
-    encoding: "utf8",
-    env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN },
-  });
-  const pr = JSON.parse(response);
+  const pr = readPull("view", url, "--json", fields.join(","));
   if (pr.state === "MERGED") return;
   if (pr.state === "CLOSED") throw new Error(`Check closed integration request ${url}`);
-  const resolved = recordsSnapshot(pr.headRefOid, snapshot);
-  if (resolved && pr.mergeStateStatus === "BEHIND" && pr.mergeable === "MERGEABLE") {
+
+  function report(state, detail, skipUnchanged = true) {
+    queueStatus({ upstream: version, url, pull, state, detail, skipUnchanged });
+  }
+
+  if (
+    pr.mergeable === "CONFLICTING" ||
+    !recordsSnapshot(pr.headRefOid, process.env.SNAPSHOT)
+  ) {
+    return report("blocked", "Git found a merge conflict");
+  }
+
+  if (pr.mergeStateStatus === "BEHIND" && pr.mergeable === "MERGEABLE") {
     gh("pr", "update-branch", url, "--rebase");
-    queueStatus({
-      upstream: version,
-      state: "integrating",
-      detail: "Checking the updated branch",
-      url,
-      pull,
-    });
-    return;
+    return report("integrating", "Checking the updated branch", false);
   }
-  const rules = JSON.parse(process.env.MAIN_RULES);
-  const required = new Set();
-  for (const rule of rules) {
-    if (rule.type !== "required_status_checks") continue;
-    for (const check of rule.parameters.required_status_checks) {
-      required.add(check.context);
-    }
-  }
-  const failures = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"];
-  const failed = pr.statusCheckRollup.some(item =>
-    required.has(item.name ?? item.context) &&
-    failures.includes(item.conclusion ?? item.state)
-  );
 
-  let state = "integrating";
-  let detail = "Checking the update";
-  if (!resolved || pr.mergeable === "CONFLICTING" || failed) {
-    state = "blocked";
-    detail = failed ? "A required check failed" : "Git found a merge conflict";
-  }
   const args = squashArguments(url, pr);
-  if (state === "integrating" && args.length) gh(...args);
+  if (args.length) gh(...args);
 
-  queueStatus({
-    upstream: version,
-    state,
-    detail,
-    url,
-    pull,
-    skipUnchanged: true,
-  });
+  if (requiredCheckFailed(url)) return report("blocked", "A required check failed");
+  report("integrating", "Checking the update");
 }
 
 function prepare() {

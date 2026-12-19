@@ -64,19 +64,12 @@ jobs:
           title: Import OpenAI Codex ${{ steps.sync.outputs.version }}
           body: Merge the verified upstream release snapshot and retain the fork workflows.
         env: *appToken
-      - id: rules
-        if: *hasBranch
-        uses: octokit/request-action@v3.x
-        with:
-          route: GET /repos/${{ github.repository }}/rules/branches/main
-        env: *appToken
       - id: monitor
         if: *hasBranch
         run: node fork/sync.mjs monitor
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           CHECKS_TOKEN: ${{ github.token }}
-          MAIN_RULES: ${{ steps.rules.outputs.data }}
           UPSTREAM: ${{ steps.sync.outputs.version }}
           SNAPSHOT: ${{ steps.sync.outputs.snapshot }}
           PULL_NUMBER: ${{ fromJSON(steps.existing.outputs.data)[0].number || fromJSON(steps.create.outputs.data).number }}
