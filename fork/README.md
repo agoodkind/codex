@@ -227,15 +227,13 @@ Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml)
 
 The fork uses major version tags for GitHub Actions. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
 
-The [Tests workflow](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job tests upstream imports, release packaging, and Linux-compatible `ag_` Rust unit tests.
+[Tests](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job checks upstream imports and runs Linux-compatible `ag_` Rust unit tests.
 
 On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares passing Rust tests against the successful fork-only job for the pull request base commit on `main`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the baseline job is unavailable.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
 The publisher uses the upstream sync GitHub App to create the release tag at the original commit, even if a later push changes a workflow. It requests write access to contents and workflows for this repository.
-
-For a pre-merge build, open **Actions**, select [Manual Mac build](../.github/workflows/fork-macos.yml), and click **Run workflow**. Choose a pull request branch and click **Run workflow** again. GitHub uploads a Mac CLI binary and Cargo timings. Opening or updating a pull request does not start this build.
 
 After a successful run, [Release status](../.github/workflows/fork-release-status.yml) reads GitHub’s latest release tag and verifies that it points to the commit that triggered publication. After a failure, it reports which job and step failed. It skips canceled runs and superseded attempts.
 
@@ -244,8 +242,6 @@ OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the bi
 Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. On Linux, OpenAI’s Cargo build action compiles the sandbox helper and embeds its checksum in the CLI. Each package includes both executables from that build and reuses the other helpers and voice runtime from OpenAI’s release. The fork publishes a Sigstore signature bundle alongside each Linux archive.
 
 For Apple silicon, Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
-
-[Release tests](release/release_test.rb) require Python 3.10 or later as `python3`. They check revision numbers, published tags, failed steps, cancellations, and retries, including reports that run after another commit merges.
 
 ## Rust test index
 

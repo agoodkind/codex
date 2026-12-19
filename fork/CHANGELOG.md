@@ -4,8 +4,8 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## [PR #90](https://github.com/agoodkind/codex/pull/90)
 
-- Maintainers can start a full Apple Silicon build on a pull request branch from GitHub Actions. Pushes to `main` still start releases automatically.
-- Release status reads versions from GitHub Releases and checks that each tag matches its build commit. Tests cover failed steps, cancellations, and retries.
+- Only pushes to `main` start release builds. Pull requests run fork checks without Ruby release tests.
+- Release status reads versions from GitHub Releases and checks that each tag matches its build commit.
 
 ## [PR #88](https://github.com/agoodkind/codex/pull/88)
 
