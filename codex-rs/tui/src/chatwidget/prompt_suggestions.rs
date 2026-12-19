@@ -25,7 +25,7 @@ impl ChatWidget {
         self.bottom_pane.set_prompt_suggestion(request);
     }
 
-    fn has_inherited_prompt_context(&self) -> bool {
+    pub(crate) fn has_inherited_prompt_context(&self) -> bool {
         self.side_conversation_active() || self.forked_from.is_some()
     }
 

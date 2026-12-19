@@ -3973,20 +3973,33 @@ impl App {
                 destination,
                 result,
             } => {
-                if let Some(temporary_thread_id) = temporary_thread_id {
-                    self.threads.temporary_structured_requests.remove(&temporary_thread_id);
+                let rename = matches!(destination, ThreadTitleDestination::RenameSuggestion { .. });
+                if let Some(id) = temporary_thread_id {
+                    if rename {
+                        self.threads.prompt_requests.remove(&app_server.backend_id().thread(id));
+                    } else {
+                        self.threads.temporary_structured_requests.remove(&id);
+                    }
                 }
-
                 if cancellation.is_cancelled() {
                     return Ok(AppRunControl::Continue);
                 }
                 self.finish_thread_title_generation(thread_id, destination);
-                if let ThreadTitleDestination::RenameSuggestion { request_id } = destination {
-                    let suggestion = result.ok()
-                        .and_then(|response| super::thread_title::parse_thread_title(&response));
-                    self.chat_widget.apply_thread_name_suggestion(
-                        thread_id, request_id, suggestion.as_deref(),
-                    );
+                if rename {
+                    cancellation.cancel();
+                    let active = self.chat_widget.thread_id() == Some(thread_id);
+                    if active { self.chat_widget.set_generating_title(false); }
+                    if let Some(title) = result.as_deref().ok().and_then(super::thread_title::parse_thread_title) {
+                        self.rename_thread(app_server, thread_id, title, RenameOrigin::Chat);
+                    } else {
+                        let error = result.err().unwrap_or_else(|| "Codex returned an invalid title. Try /rename again or specify a title.".into());
+                        if active {
+                            self.chat_widget.add_error_message(error);
+                            self.chat_widget.maybe_send_next_queued_input();
+                        } else {
+                            self.threads.rename_errors.insert(app_server.backend_id().thread(thread_id), error);
+                        }
+                    }
                 }
             }
             AppEvent::HideAgentsOverviewThread { thread_id } => {

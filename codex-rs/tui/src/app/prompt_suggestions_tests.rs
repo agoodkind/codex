@@ -17,6 +17,86 @@ use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 use tokio::sync::mpsc::unbounded_channel;
 
+#[tokio::test(start_paused = true)]
+async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread()
+-> color_eyre::Result<()> {
+    use crate::app::tests::make_test_app_with_channels;
+    use crate::app::tests::test_thread_session;
+    use crate::app::tests::test_turn;
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_client::CloudOperation;
+
+    let (client, mut commands, _events) = CloudClient::channel(8);
+    let mut server = AppServerSession::new(
+        crate::backend_id::BackendId::new(),
+        AppServerClient::Cloud(client),
+        crate::app_server_session::ThreadParamsMode::Cloud,
+    );
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    app.bind_test_backend(server.backend_id());
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let id = ThreadId::new();
+    let session = test_thread_session(id, app.config.cwd.to_path_buf());
+    app.enqueue_primary_thread_session(
+        session,
+        vec![test_turn("current", TurnStatus::InProgress, vec![])],
+    )
+    .await?;
+    let mut replies = Vec::new();
+    for title in ["Stale title", "Fix daemon updates"] {
+        app.suggest_thread_name(&mut server, id, uuid::Uuid::new_v4())
+            .await;
+        let sample = commands.recv().await.expect("sample");
+        let CloudOperation::Request(request) = sample.operation else {
+            panic!("expected request")
+        };
+        let ClientRequest::ThreadSample { params, .. } = *request else {
+            panic!("expected sample")
+        };
+        assert_eq!(params.thread_id, id.to_string());
+        assert_eq!(params.expected_turn_id, "current");
+        assert!(params.allow_in_progress_turn);
+        assert_eq!(params.effort, Some(ReasoningEffortConfig::Low));
+        let text = json!({"title":title}).to_string();
+        sample
+            .response
+            .send(Ok(Ok(
+                json!({"sourceTurnId":"current","responseId":"response","text":text}),
+            )))
+            .expect("sample response");
+        loop {
+            let event = events.recv().await.expect("title completion");
+            if matches!(event, AppEvent::GeneratedThreadTitle { .. }) {
+                replies.push(event);
+                break;
+            }
+        }
+    }
+    let other = ThreadId::new();
+    app.bind_thread_view(Some(other));
+    app.configure_test_thread(other);
+    for event in replies {
+        app.handle_event(&mut tui, &mut server, event).await?;
+    }
+    let write = commands.recv().await.expect("save title");
+    let CloudOperation::Request(request) = write.operation else {
+        panic!("expected request")
+    };
+    let ClientRequest::ThreadSetName { params, .. } = *request else {
+        panic!("expected title write")
+    };
+    assert_eq!(params.thread_id, id.to_string());
+    assert_eq!(params.name, "Fix daemon updates");
+    assert_ne!(
+        app.chat_widget.thread_name().as_deref(),
+        Some("Fix daemon updates")
+    );
+    write.response.send(Ok(Ok(json!({})))).expect("title saved");
+    assert!(app.threads.pending_thread_titles.is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Result<()> {
     use crate::app::tests::make_test_app_with_channels;
@@ -106,7 +186,9 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
         let cancellation = request.cancellation.clone();
         let thread = request.thread_id;
         let task =
-            tokio::spawn(async move { sample_suggestion(&handle, &request, "latest").await });
+            tokio::spawn(
+                async move { sample_suggestion(&handle, &request, "latest", false).await },
+            );
         let pending = commands.recv().await.expect("sample request");
         let CloudOperation::Request(sample) = pending.operation else {
             panic!("expected a sample request");
@@ -141,6 +223,7 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Scenario {
+    Rename,
     Success,
     SavedSide,
     TemporarySide,
@@ -168,7 +251,14 @@ async fn ag_prompt_suggestion_timeout_detaches_the_pending_fork() -> color_eyre:
     check_suggestion(Scenario::Timeout).await
 }
 
+#[tokio::test]
+async fn ag_rename_samples_and_saves_title() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::Rename).await
+}
+
 async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
+    let rename = scenario == Scenario::Rename;
+    let scenario = if rename { Scenario::Success } else { scenario };
     let server = wiremock::MockServer::start().await;
     let parent_response = responses::mount_sse_once(
         &server,
@@ -420,5 +510,49 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         crate::chatwidget::tests::helpers::render_bottom_popup(&app.chat_widget, /*width*/ 80)
             .contains("Add a regression test")
     );
+    if rename {
+        app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
+        for text in ["invalid", r#"{"title":"Fix daemon updates."}"#] {
+            let sample = responses::mount_sse_once(
+                &server,
+                responses::sse(vec![
+                    responses::ev_response_created("title"),
+                    responses::ev_assistant_message("name", text),
+                    responses::ev_completed("title"),
+                ]),
+            )
+            .await;
+            app.suggest_thread_name(&mut app_server, thread_id, uuid::Uuid::new_v4())
+                .await;
+            loop {
+                tokio::select! {
+                    Some(event) = event_rx.recv() => {
+                        app.handle_event(&mut tui, &mut app_server, event).await?;
+                        if app.threads.pending_thread_titles.is_empty() && app.threads.renames.is_empty() { break; }
+                    }
+                    Some(event) = app_server.next_event() => {
+                        app.handle_backend_event(&app_server, event).await;
+                        app.drain_active_thread_events(&mut tui).await?;
+                    }
+                }
+            }
+            let input = sample.single_request().body_json()["input"].to_string();
+            assert!(input.contains("Fixed the timeout."));
+            assert!(input.contains("current task"));
+            let expected = if text == "invalid" {
+                "Timeout fix"
+            } else {
+                "Fix daemon updates"
+            };
+            assert_eq!(
+                app_server
+                    .thread_read(thread_id, /*include_turns*/ false)
+                    .await?
+                    .name
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+    }
     Ok(())
 }

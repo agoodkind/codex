@@ -52,6 +52,18 @@ impl App {
             return;
         };
         let key = self.thread_view_key(id);
+        let pending = self
+            .threads
+            .pending_thread_titles
+            .keys()
+            .any(|(thread, destination)| {
+                *thread == id
+                    && matches!(
+                        destination,
+                        crate::app_event::ThreadTitleDestination::RenameSuggestion { .. }
+                    )
+            });
+        self.chat_widget.set_generating_title(pending);
         if let Some((_, edits)) = self.threads.renames.get(&key) {
             let name = edits.value().cloned();
             self.chat_widget.display_thread_name(id, name);
@@ -74,6 +86,9 @@ impl App {
         }
         self.threads.rename_errors.remove(&key);
         self.cancel_thread_title_generation(thread_id);
+        if self.chat_widget.thread_id() == Some(thread_id) {
+            self.chat_widget.set_generating_title(false);
+        }
         let tx = self.backend_completion_sender(key.backend_id);
         let shutdown = self.cloud_title_shutdown.subscribe();
         let frames = self.chat_widget.frame_requester();

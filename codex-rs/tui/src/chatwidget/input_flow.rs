@@ -366,6 +366,9 @@ impl ChatWidget {
 
     // [ag] Transfer ordinary follow-ups in order. Commands still wait for the new server.
     fn can_dispatch_queued_input(&self) -> bool {
+        if self.generating_title {
+            return false;
+        }
         // Temporary chats queue prompts in the terminal and never in the shared database.
         if self.queues_locally() || !self.server_retiring() {
             return !self.is_user_turn_pending_or_running();

@@ -449,7 +449,7 @@ impl ChatWidget {
             SlashCommand::Rename => {
                 self.session_telemetry
                     .counter("codex.thread.rename", /*inc*/ 1, &[]);
-                self.show_rename_prompt();
+                self.request_thread_title();
             }
             SlashCommand::Model => {
                 self.open_model_popup();

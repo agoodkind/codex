@@ -5,7 +5,6 @@
 //! renames cancel pending requests; canceled events cannot affect newer requests.
 
 use super::App;
-use super::thread_events::ThreadBufferedEvent;
 use crate::app_event::AppEvent;
 use crate::app_event::ThreadTitleDestination;
 use crate::app_server_session::AppServerSession;
@@ -16,14 +15,11 @@ use crate::temporary_structured_request::start_temporary_thread;
 use crate::temporary_structured_request::unsubscribe_temporary_thread;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::ClientRequest;
-use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadItemsListResponse;
-use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::UserInput;
 use codex_protocol::ThreadId;
-use codex_protocol::models::MessagePhase;
 use codex_protocol::openai_models::ReasoningEffort;
 use pulldown_cmark::Event;
 use pulldown_cmark::Parser;
@@ -38,7 +34,6 @@ use tokio_util::sync::CancellationToken;
 pub(super) const THREAD_TITLE_MAX_CHARS: usize = 36;
 const THREAD_TITLE_MODEL: &str = "gpt-5.6-luna";
 pub(super) const THREAD_TITLE_PROMPT_MAX_BYTES: usize = 960;
-const THREAD_TITLE_RECENT_MESSAGES: usize = 8;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,13 +76,6 @@ impl App {
         expected_name: Option<String>,
     ) {
         let request_handle = app_server.request_handle();
-        if let AppServerRequestHandle::Cloud(_) = &request_handle
-            && let ThreadTitleDestination::RenameSuggestion { request_id } = destination
-        {
-            self.chat_widget
-                .apply_thread_name_suggestion(thread_id, request_id, /*suggestion*/ None);
-            return;
-        }
         let std::collections::hash_map::Entry::Vacant(entry) = self
             .threads
             .pending_thread_titles
@@ -173,7 +161,7 @@ impl App {
                 (thread_title_prompt(source_text), fallback)
             }
             ThreadTitleDestination::RenameSuggestion { .. } => {
-                (recent_conversation_thread_title_prompt(source_text), None)
+                unreachable!("explicit renames sample the conversation")
             }
         };
         let config = self.chat_widget.config_ref();
@@ -244,11 +232,7 @@ impl App {
                 if let (Some(writer), Some(title)) = (save_name, fallback_title) {
                     tokio::spawn(async move { writer.save(title, &cancellation).await });
                 }
-                if let ThreadTitleDestination::RenameSuggestion { request_id } = destination {
-                    self.chat_widget.apply_thread_name_suggestion(
-                        thread_id, request_id, /*suggestion*/ None,
-                    );
-                }
+
                 return;
             }
         };
@@ -304,63 +288,6 @@ impl App {
                 result,
             });
         });
-    }
-
-    /// Suggest a title from stored and live conversation items without persisting it.
-    pub(super) async fn suggest_thread_name(
-        &mut self,
-        app_server: &mut AppServerSession,
-        thread_id: ThreadId,
-        request_id: uuid::Uuid,
-    ) {
-        if self.chat_widget.thread_id() != Some(thread_id) {
-            return;
-        }
-
-        let Some(channel) = self.threads.thread_event_channels.get(&thread_id) else {
-            self.chat_widget
-                .apply_thread_name_suggestion(thread_id, request_id, /*suggestion*/ None);
-            return;
-        };
-
-        let conversation = {
-            let store = channel.store.lock().await;
-            let mut seen = std::collections::HashSet::new();
-
-            recent_conversation_messages(
-                store
-                    .turns
-                    .iter()
-                    .flat_map(Turn::item_payloads)
-                    .chain(store.buffer.iter().filter_map(|event| {
-                        let ThreadBufferedEvent::Notification(notification) = event else {
-                            return None;
-                        };
-
-                        let ServerNotification::ItemCompleted(notification) = notification.as_ref()
-                        else {
-                            return None;
-                        };
-
-                        Some(&notification.item.payload)
-                    }))
-                    .filter(|item| seen.insert(item.id().to_string())),
-            )
-        };
-
-        let Some(conversation) = conversation else {
-            self.chat_widget
-                .apply_thread_name_suggestion(thread_id, request_id, /*suggestion*/ None);
-            return;
-        };
-
-        self.generate_thread_title(
-            app_server,
-            thread_id,
-            ThreadTitleDestination::RenameSuggestion { request_id },
-            &conversation,
-            /*expected_name*/ None,
-        );
     }
 }
 
@@ -495,110 +422,12 @@ pub(super) fn user_message_text(content: &[UserInput]) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// Format recent substantive messages chronologically without trusting their markup.
-pub(super) fn recent_conversation_messages<'a, I>(items: I) -> Option<String>
-where
-    I: IntoIterator<Item = &'a ThreadItemPayload>,
-    I::IntoIter: DoubleEndedIterator,
-{
-    let mut messages = items
-        .into_iter()
-        .rev()
-        .filter_map(|item| match item {
-            ThreadItemPayload::UserMessage { content, .. } => {
-                let text = content
-                    .iter()
-                    .filter_map(|input| match input {
-                        UserInput::Text { text, .. } => {
-                            Some(crate::user_prompt::extract_prompt_request_with_offset(text).0)
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-
-                (!text.trim().is_empty()).then_some(("user", text))
-            }
-            ThreadItemPayload::AgentMessage { text, phase, .. }
-                if !matches!(phase, Some(MessagePhase::Commentary)) && !text.trim().is_empty() =>
-            {
-                Some(("assistant", text.clone()))
-            }
-            _ => None,
-        })
-        .take(THREAD_TITLE_RECENT_MESSAGES)
-        .map(|(role, text)| {
-            let escaped = text
-                .trim()
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;");
-
-            (role, escaped)
-        })
-        .collect::<Vec<_>>();
-
-    if messages.is_empty() {
-        return None;
-    }
-
-    messages.reverse();
-
-    let conversation_bytes = THREAD_TITLE_PROMPT_MAX_BYTES
-        .saturating_sub(recent_conversation_thread_title_prompt("").len());
-    let markup_bytes = "<conversation>\n".len()
-        + "\n</conversation>".len()
-        + messages.len().saturating_sub(/*rhs*/ 1)
-        + messages
-            .iter()
-            .map(|(role, _)| "<message role=\"\"></message>".len() + role.len())
-            .sum::<usize>();
-    let message_bytes = conversation_bytes.saturating_sub(markup_bytes) / messages.len();
-    let content_bytes = messages.iter().map(|(_, text)| text.len()).sum::<usize>();
-    let should_truncate = content_bytes > conversation_bytes.saturating_sub(markup_bytes);
-    let messages = messages
-        .into_iter()
-        .map(|(role, mut text)| {
-            if should_truncate && text.len() > message_bytes {
-                let mut end = message_bytes;
-                while !text.is_char_boundary(end) {
-                    end -= 1;
-                }
-                if let Some(entity_start) = text[..end].rfind('&')
-                    && !text[entity_start..end].contains(';')
-                {
-                    end = entity_start;
-                }
-                text.truncate(end);
-            }
-
-            format!("<message role=\"{role}\">{text}</message>")
-        })
-        .collect::<Vec<_>>();
-
-    Some(format!(
-        "<conversation>\n{}\n</conversation>",
-        messages.join("\n")
-    ))
-}
-
-/// Bound the entire suggestion prompt while preserving complete Unicode characters.
-pub(super) fn recent_conversation_thread_title_prompt(conversation: &str) -> String {
-    let instructions = thread_title_instructions();
-    let prefix = format!(
-        "{instructions}\n\
-Prioritize the current task and latest substantive user request.\n\n\
-Recent conversation messages:\n"
-    );
-    let conversation = conversation.trim();
-    let remaining_bytes = THREAD_TITLE_PROMPT_MAX_BYTES.saturating_sub(prefix.len());
-    let mut start = conversation.len().saturating_sub(remaining_bytes);
-    while !conversation.is_char_boundary(start) {
-        start += 1;
-    }
-    let conversation = &conversation[start..];
-
-    format!("{prefix}{conversation}")
+// [ag] Use the model context already available to the sampler.
+pub(super) fn rename_prompt() -> String {
+    format!(
+        "{} Prioritize the current task and latest substantive user request. Return only a JSON object with a single string field called title.",
+        thread_title_instructions()
+    )
 }
 
 /// Normalize a generated title and truncate it without splitting Unicode characters.

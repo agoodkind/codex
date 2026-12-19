@@ -35,6 +35,7 @@ async fn sample_suggestion(
     handle: &AppServerRequestHandle,
     request: &SuggestionRequest,
     turn_id: &str,
+    rename: bool,
 ) -> Option<String> {
     let request_id = RequestId::String(format!("suggestion-sample-{}", request.id));
     let sample = handle.request_typed::<ThreadSampleResponse>(ClientRequest::ThreadSample {
@@ -42,12 +43,24 @@ async fn sample_suggestion(
         params: ThreadSampleParams {
             thread_id: request.thread_id.to_string(),
             expected_turn_id: turn_id.to_owned(),
-            prompt: format!(
-                "{}Return only the suggested message.",
-                crate::prompt_suggestions::PROMPT
-            ),
+            allow_in_progress_turn: rename,
+            prompt: if rename {
+                super::thread_title::rename_prompt()
+            } else {
+                format!(
+                    "{}Return only the suggested message.",
+                    crate::prompt_suggestions::PROMPT
+                )
+            },
             effort: Some(ReasoningEffortConfig::Low),
-            thread_source: Some(ThreadSource::Feature("prompt_suggestion".to_owned())),
+            thread_source: Some(ThreadSource::Feature(
+                if rename {
+                    "thread_title"
+                } else {
+                    "prompt_suggestion"
+                }
+                .to_owned(),
+            )),
             ..Default::default()
         },
     });
@@ -63,6 +76,7 @@ async fn sample_suggestion(
             if response.source_turn_id != turn_id {
                 return None;
             }
+            if rename { return response.text; }
             return crate::prompt_suggestions::validate_suggestion(response.text.as_deref()?);
         }
     }
@@ -154,6 +168,60 @@ impl App {
         self.threads.hidden_prompt_threads.contains(&key)
     }
 
+    // [ag] A rename is independent of automatic prompt suggestions and their cache.
+    pub(super) async fn suggest_thread_name(
+        &mut self,
+        app_server: &mut AppServerSession,
+        thread_id: ThreadId,
+        request_id: uuid::Uuid,
+    ) {
+        if self.chat_widget.thread_id() != Some(thread_id) {
+            return;
+        }
+        self.cancel_thread_title_generation(thread_id);
+        let turn_id = if let Some(channel) = self.threads.thread_event_channels.get(&thread_id) {
+            let store = channel.store.lock().await;
+            store
+                .active_turn_id()
+                .map(str::to_owned)
+                .or_else(|| store.latest_turn_id.clone())
+        } else {
+            None
+        };
+        if turn_id.is_none() && !self.chat_widget.has_inherited_prompt_context() {
+            self.chat_widget.set_generating_title(false);
+            self.chat_widget
+                .add_error_message("Start a conversation before running /rename.".into());
+            self.chat_widget.maybe_send_next_queued_input();
+            return;
+        }
+        let destination = ThreadTitleDestination::RenameSuggestion { request_id };
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        self.threads
+            .pending_thread_titles
+            .insert((thread_id, destination), cancellation.clone());
+        let request = SuggestionRequest {
+            thread_id,
+            turn_id,
+            id: request_id,
+            summary: None,
+            generating: Default::default(),
+            keys: Default::default(),
+            cancellation: cancellation.child_token(),
+            generation_finished: Default::default(),
+        };
+        let events = self.backend_completion_sender(app_server.backend_id());
+        Self::start_generation(
+            app_server,
+            events,
+            &self.chat_widget,
+            request,
+            self.chat_widget.frame_requester(),
+            Some(cancellation),
+            false,
+        );
+    }
+
     pub(super) async fn generate_prompt_suggestion(
         &mut self,
         app_server: &AppServerSession,
@@ -171,7 +239,6 @@ impl App {
             .side_threads
             .get(&request.thread_id)
             .is_some_and(|side| side.storage == SideChatStorage::Temporary);
-        let handle = app_server.request_handle();
         let backend_id = app_server.backend_id();
         let events = self.backend_completion_sender(backend_id);
         let Some(widget) = self
@@ -184,15 +251,55 @@ impl App {
             .generating
             .store(true, std::sync::atomic::Ordering::Relaxed);
         frame_requester.schedule_frame();
-        if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
-            tokio::spawn(async move {
-                let text = sample_suggestion(&handle, &request, &turn_id).await;
-                events.send(AppEvent::PromptSuggestionFinished {
+        Self::start_generation(
+            app_server,
+            events,
+            widget,
+            request,
+            frame_requester,
+            None,
+            temporary_side,
+        );
+    }
+
+    fn start_generation(
+        app_server: &AppServerSession,
+        events: AppEventSender,
+        widget: &ChatWidget,
+        request: SuggestionRequest,
+        frame_requester: crate::tui::FrameRequester,
+        title_cancel: Option<tokio_util::sync::CancellationToken>,
+        temporary_side: bool,
+    ) {
+        let handle = app_server.request_handle();
+        let backend_id = app_server.backend_id();
+        let rename = title_cancel.is_some();
+        let completion = events.clone();
+        let finish = move |request: SuggestionRequest,
+                           temporary_thread_id,
+                           text: Option<String>| {
+            if let Some(cancellation) = title_cancel {
+                completion.send(AppEvent::GeneratedThreadTitle {
+                    backend_id,
+                    cancellation,
+                    thread_id: request.thread_id,
+                    temporary_thread_id,
+                    destination: ThreadTitleDestination::RenameSuggestion { request_id: request.id },
+                    result: text.ok_or_else(|| "Could not generate a thread title. Try /rename again or specify a title.".to_owned()),
+                });
+            } else {
+                completion.send(AppEvent::PromptSuggestionFinished {
                     backend_id,
                     request,
-                    temporary_thread_id: None,
+                    temporary_thread_id,
                     text,
                 });
+            }
+        };
+        if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
+            tokio::spawn(async move {
+                let text = sample_suggestion(&handle, &request, &turn_id, rename).await;
+                finish(request, None, text);
             });
             return;
         }
@@ -221,14 +328,22 @@ impl App {
             thread_source: Some(ThreadSource::Feature("prompt_suggestion".to_string())),
             ..Default::default()
         };
-        let effort = widget.current_reasoning_effort();
+        let effort = if rename {
+            Some(ReasoningEffortConfig::Low)
+        } else {
+            widget.current_reasoning_effort()
+        };
         let cancellation = request.cancellation.clone();
         let finished = request.generation_finished.clone();
+        let failure = rename.then(|| (finish.clone(), request.clone()));
         tokio::spawn(async move {
             tokio::select! {
                 _ = cancellation.cancelled() => {},
                 _ = finished.cancelled() => return,
                 _ = tokio::time::sleep(SUGGESTION_TIMEOUT) => cancellation.cancel(),
+            }
+            if let Some((finish, request)) = failure {
+                finish(request, None, None);
             }
             // Restore the placeholder even if a late fork still needs cleanup.
             frame_requester.schedule_frame();
@@ -297,17 +412,26 @@ impl App {
                 unsubscribe_temporary_thread(&handle, thread).await;
                 None
             } else {
-                let mut turn = TemporaryThreadKind::PromptSuggestion.turn_params(
-                    thread,
-                    format!("{}Return the message in the suggestion field.", crate::prompt_suggestions::PROMPT),
-                    json!({
+                let (prompt, schema) = if rename {
+                    (
+                        super::thread_title::rename_prompt(),
+                        super::thread_title::thread_title_output_schema(),
+                    )
+                } else {
+                    let prompt = format!(
+                        "{}Return the message in the suggestion field.",
+                        crate::prompt_suggestions::PROMPT
+                    );
+                    let schema = json!({
                         "type": "object",
                         "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},
                         "required": ["suggestion"],
                         "additionalProperties": false,
-                    }),
-                    effort,
-                );
+                    });
+                    (prompt, schema)
+                };
+                let mut turn = TemporaryThreadKind::PromptSuggestion
+                    .turn_params(thread, prompt, schema, effort);
                 turn.environments = Some(Vec::new());
                 turn.summary = request.summary;
                 let result = run_temporary_structured_turn(
@@ -318,16 +442,15 @@ impl App {
                 )
                 .await;
                 request.generation_finished.cancel();
-                result
-                    .ok()
-                    .and_then(|text| crate::prompt_suggestions::parse_suggestion(&text))
+                if rename {
+                    result.ok()
+                } else {
+                    result
+                        .ok()
+                        .and_then(|text| crate::prompt_suggestions::parse_suggestion(&text))
+                }
             };
-            events.send(AppEvent::PromptSuggestionFinished {
-                backend_id,
-                request,
-                temporary_thread_id: Some(temporary_thread_id),
-                text,
-            });
+            finish(request, Some(temporary_thread_id), text);
         });
     }
 }

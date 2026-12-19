@@ -286,12 +286,12 @@ pub(crate) enum TranscriptExportDestination {
     ReplaceFile(crate::app::ExportConflict),
 }
 
-/// Deliver a generated title to its originating automatic rename or editable prompt.
+/// Deliver a generated title to its originating automatic or requested rename.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ThreadTitleDestination {
     /// Name the thread only if the user has not already named it.
     Automatic,
-    /// Prefill only the still-active rename prompt with the matching request ID.
+    /// Apply only the latest explicit rename request.
     RenameSuggestion { request_id: Uuid },
 }
 
@@ -472,7 +472,7 @@ pub(crate) enum AppEvent {
             crate::app::agents_overview_pins::PinError,
         >,
     },
-    /// Generate an editable title suggestion for the active rename prompt.
+    /// Generate and save a new title from the current conversation.
     SuggestThreadName {
         thread_id: ThreadId,
         request_id: Uuid,
