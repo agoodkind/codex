@@ -39,6 +39,12 @@ jobs:
         run: ruby fork/release/release.rb prepare
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Record build status
+        run: node fork/status.mjs "$UPSTREAM" integrating "Building $VERSION" "$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: ${{ steps.prepare.outputs.upstream }}
+          VERSION: ${{ steps.prepare.outputs.version }}
 
   cli:
     name: Build macOS ARM64
@@ -177,6 +183,16 @@ jobs:
         with:
           pattern: verified*
           merge-multiple: true
+      - name: Generate update manifest and checksums
+        run: ruby fork/release/release.rb manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
+          VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
+          VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
+      - name: Verify downloaded packages
+        run: sha256sum --check --strict SHA256SUMS
       # [ag] A queued commit can predate workflow changes on main.
       - uses: actions/create-github-app-token@v3
         id: publisher
@@ -185,10 +201,21 @@ jobs:
           private-key: ${{ secrets.SYNC_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
-      - run: ruby fork/release/release.rb publish
-        env:
-          GH_TOKEN: ${{ steps.publisher.outputs.token }}
-          CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
-          VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
-          VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
+      - uses: ncipollo/release-action@v1
+        with:
+          token: ${{ steps.publisher.outputs.token }}
+          commit: ${{ github.sha }}
+          tag: v${{ needs.prepare.outputs.version }}
+          name: v${{ needs.prepare.outputs.version }}
+          body: Codex for Apple silicon and Linux (x86-64 and ARM64). ${{ env.RUN_URL }}
+          makeLatest: true
+          immutableCreate: true
+          artifactErrorsFailBuild: true
+          artifacts: |-
+            codex-aarch64-apple-darwin.tar.gz
+            codex-x86_64-unknown-linux-musl.tar.gz
+            codex-x86_64-unknown-linux-musl.tar.gz.sigstore
+            codex-aarch64-unknown-linux-musl.tar.gz
+            codex-aarch64-unknown-linux-musl.tar.gz.sigstore
+            manifest.json
+            SHA256SUMS

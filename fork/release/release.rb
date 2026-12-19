@@ -1,6 +1,6 @@
 #!/usr/bin/env ruby
 
-# [ag] Publish fork revisions and report the build status.
+# [ag] Check fork versions, package metadata, and release results.
 require "digest"
 require "json"
 require "open3"
@@ -73,22 +73,14 @@ module Release
 
   def prepare
     check_release_commit
-    pages = capture("gh", "api", "--paginate", "--slurp", "repos/agoodkind/codex/releases?per_page=100")
-    tags = JSON.parse(pages).flatten.map { |release| release.fetch("tag_name") }
+    tags = capture("gh", "api", "--paginate", "repos/agoodkind/codex/releases?per_page=100",
+                   "--jq", ".[].tag_name")
     base = upstream
-    version = fork_version(base, next_revision(base, tags))
-    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "version=#{version}" }
-    status("integrating", "Building #{version}")
-  end
-
-  def status(state, detail)
-    system("fork/status.sh", upstream, state, detail, ENV.fetch("RUN_URL"), exception: true)
-  end
-
-  def fork_version(version, revision)
-    raise "Expected a positive revision" unless revision.positive?
-
-    "#{version}+ag.#{revision}"
+    revision = next_revision(base, tags.lines(chomp: true))
+    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
+      file.puts "upstream=#{base}"
+      file.puts "version=#{base}+ag.#{revision}"
+    end
   end
 
   def build_version
@@ -99,44 +91,27 @@ module Release
     version
   end
 
-  def manifest(version, digest)
-    tag = TAG.match("v#{version}")
-    { upstream: tag[1], revision: Integer(tag[2]), tag: tag[0], sha256: digest }
-  end
-
-  def test_version
-    File.open(ENV.fetch("GITHUB_ENV"), "a") do |file|
-      file.puts "CODEX_RELEASE_VERSION=#{fork_version(upstream, 1)}"
-    end
-  end
-
-  def publish
+  def manifest
     check_release_commit
-    digest = Digest::SHA256.file(ARCHIVE).hexdigest
-    raise "Archive differs from the verified build" unless digest == ENV.fetch("VERIFIED_SHA")
-
-    metadata = manifest(build_version, digest)
-    assets = [ARCHIVE]
+    tag = "v#{build_version}"
+    base, revision = TAG.match(tag).captures
+    digest = ENV.fetch("VERIFIED_SHA")
     sums = ["#{digest}  #{ARCHIVE}"]
-    metadata[:linux] = LINUX.to_h do |target|
+    linux = LINUX.to_h do |target|
       archive = "codex-#{target}.tar.gz"
-      sha = Digest::SHA256.file(archive).hexdigest
-      key = "VERIFIED_SHA_#{target.split('-').first.upcase}"
-      raise "#{archive} differs from the verified build" unless sha == ENV.fetch(key)
+      raise "Missing signature for #{archive}" unless File.size?("#{archive}.sigstore")
 
-      signature = "#{archive}.sigstore"
-      raise "Missing signature for #{archive}" unless File.size?(signature)
-
-      assets.push(archive, signature)
+      sha = ENV.fetch("VERIFIED_SHA_#{target.split('-').first.upcase}")
       sums << "#{sha}  #{archive}"
       [target, sha]
     end
-    tag = metadata.fetch(:tag)
+    metadata = { upstream: base, revision: Integer(revision), tag: tag, sha256: digest, linux: linux }
     File.write("manifest.json", JSON.pretty_generate(metadata) + "\n")
     File.write("SHA256SUMS", sums.join("\n") + "\n")
-    system("gh", "release", "create", tag, *assets, "manifest.json", "SHA256SUMS",
-           "--target", ENV.fetch("GITHUB_SHA"), "--latest", "--title", tag,
-           "--notes", "Codex for Apple silicon and Linux (x86-64 and ARM64). #{ENV.fetch('RUN_URL')}", exception: true)
+  end
+
+  def status(state, detail)
+    system("node", "fork/status.mjs", upstream, state, detail, ENV.fetch("RUN_URL"), exception: true)
   end
 
   def report
@@ -176,9 +151,10 @@ end
 if $PROGRAM_NAME == __FILE__
   case ARGV.fetch(0)
   when "prepare" then Release.prepare
-  when "publish" then Release.publish
+  when "manifest" then Release.manifest
   when "report" then Release.report
-  when "test-version" then Release.test_version
-  else abort "Use prepare, publish, report, or test-version"
+  when "test-version"
+    File.open(ENV.fetch("GITHUB_ENV"), "a") { |file| file.puts "CODEX_RELEASE_VERSION=#{Release.upstream}+ag.1" }
+  else abort "Use prepare, manifest, report, or test-version"
   end
 end

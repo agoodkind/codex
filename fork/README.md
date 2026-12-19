@@ -233,7 +233,7 @@ On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares pass
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
-The publisher uses the upstream sync GitHub App to create the release tag at the original commit, even if a later push changes a workflow. It requests write access to contents and workflows for this repository.
+Before publication, GitHub Actions checks downloaded packages against checksums from each build. [Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 
 After a successful run, [Release status](../.github/workflows/fork-release-status.yml) reads GitHub’s latest release tag and verifies that it points to the commit that triggered publication. After a failure, it reports which job and step failed. It skips canceled runs and superseded attempts.
 
