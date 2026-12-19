@@ -61,6 +61,9 @@ runs:
       with:
         version: 0.14.0
         use-cache: false
+        # [ag] Install Zig at the same path in every run. sccache hashes the
+        # compiler wrapper and the header paths, and both include this path.
+        use-tool-cache: true
 
     - name: Install musl build tools
       if: ${{ runner.os == 'Linux' }}
