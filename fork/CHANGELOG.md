@@ -5,6 +5,7 @@ Each entry links to the pull request that introduced the change. Entries follow 
 ## Unreleased
 
 - Linux release builds install Zig at the same path in every run. This lets `sccache` reuse C, C++, and assembly results between release runs.
+- Tests and releases limit each `sccache` folder to 2 GiB. GitHub deleted a saved cache on `main` after the repository’s caches passed 10 GB.
 
 - `tui.prompt_suggestion_model` selects the model for next-message suggestions. `tui.thread_title_model` selects the model for automatic titles and `/rename` without arguments. Tests check model selection in saved and temporary chats and failure handling when a model is unavailable.
 
