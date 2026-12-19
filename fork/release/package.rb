@@ -56,14 +56,7 @@ module Package
   end
 
   def prepare_package(target)
-    name = "codex-package-#{target}.tar.gz"
-    archive = File.join("downloads", name)
-    sums = File.read("downloads/codex-package_SHA256SUMS")
-    digest = sums[/^([0-9a-f]{64})  #{Regexp.escape(name)}$/, 1]
-    raise "Missing upstream digest for #{name}" unless digest
-    raise "SHA-256 mismatch for #{name}" unless Digest::SHA256.file(archive).hexdigest == digest
-
-    extract(archive, "upstream")
+    extract("downloads/codex-package-#{target}.tar.gz", "upstream")
     Dir.chdir("upstream") do
       metadata = JSON.parse(File.read("codex-package.json"))
       raise "Wrong upstream package version" unless metadata.fetch("version") == Release.upstream

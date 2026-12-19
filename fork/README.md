@@ -236,7 +236,7 @@ The fork uses major version tags for GitHub Actions when available. Tests and re
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. Mac and Linux packages and update metadata all use that version.
 
-For each target, [Release Downloader](https://github.com/robinraju/release-downloader) downloads the OpenAI package and its checksum list for the workspace version. Ruby verifies the archive before extraction. For Mac builds, [Install GitHub Release](https://github.com/jaxxstorm/action-install-gh-release) verifies the pinned SHA-256 digest before installing `rcodesign` on Linux ARM64.
+For each target, [Release Downloader](https://github.com/robinraju/release-downloader) downloads the OpenAI package for the workspace version. For Mac builds, [Install GitHub Release](https://github.com/jaxxstorm/action-install-gh-release) verifies the pinned SHA-256 digest before installing `rcodesign` on Linux ARM64.
 
 [Create Archive](https://github.com/ksm2/archive-action) packages the signed Mac CLI for notarization and creates release archives for all three targets. Each build calculates a SHA-256 checksum for its compressed archive. Before publication, GitHub Actions compares downloaded archives against those checksums.
 

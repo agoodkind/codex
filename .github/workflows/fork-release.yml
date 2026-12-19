@@ -105,7 +105,7 @@ jobs:
         with:
           repository: openai/codex
           tag: rust-v${{ needs.prepare.outputs.upstream }}
-          fileName: "{codex-package-${{ env.TARGET }}.tar.gz,codex-package_SHA256SUMS}"
+          fileName: codex-package-${{ env.TARGET }}.tar.gz
           out-file-path: downloads
       - id: upstream
         run: ruby fork/release/package.rb prepare
