@@ -1059,6 +1059,10 @@ pub struct Tui {
     /// Choose the model for automatic titles and /rename without arguments.
     pub thread_title_model: Option<String>,
 
+    /// Use this provider for prompt suggestions and generated titles.
+    /// Omit to use the conversation's provider.
+    pub background_provider: Option<String>,
+
     /// The 2026 recap has been watched or explicitly dismissed on this device.
     #[serde(default)]
     pub recap_2026_seen: bool,

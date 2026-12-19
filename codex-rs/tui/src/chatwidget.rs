@@ -338,6 +338,7 @@ use self::plan_implementation::PLAN_IMPLEMENTATION_TITLE;
 mod model_command;
 mod model_popup_state;
 mod model_popups;
+mod provider_models;
 mod notifications;
 pub(crate) mod quick_dials;
 mod session_model_selection;
@@ -594,6 +595,7 @@ pub(crate) struct ChatWidget {
     has_codex_backend_auth: bool,
     model_catalog: Arc<ModelCatalog>,
     model_popup_request_id: Option<uuid::Uuid>,
+    provider_picker: provider_models::ProviderPicker,
     /// The inherited or invalidated catalog needs a forwarding check before starting a turn.
     pub(crate) daybreak_refresh_pending: bool,
     /// Cloud settings accepted for future turns. Serving model metadata comes from the session.

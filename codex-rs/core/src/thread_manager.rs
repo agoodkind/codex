@@ -1415,7 +1415,7 @@ impl ThreadManager {
         )
     }
 
-    fn catalog_auth_context(&self, config: &Config) -> ProviderAuthContext {
+    pub(crate) fn catalog_auth_context(&self, config: &Config) -> ProviderAuthContext {
         self.state
             .thread_provider_auth(config, &self.state.auth_manager, &self.state.runtime_auth)
     }

@@ -68,7 +68,6 @@ pub(crate) async fn prepare_agent_spawn_config(
         reject_full_fork_agent_type_override(options.role_name)?;
     }
     apply_requested_spawn_agent_model_overrides(
-        session,
         step_context,
         &mut config,
         options.model,
@@ -244,7 +243,6 @@ fn apply_spawn_agent_runtime_overrides(
 }
 
 async fn apply_requested_spawn_agent_model_overrides(
-    session: &Session,
     step_context: &StepContext,
     config: &mut Config,
     requested_model: Option<&str>,
@@ -259,8 +257,7 @@ async fn apply_requested_spawn_agent_model_overrides(
     }
 
     if let Some(requested_model) = requested_model {
-        let available_models = session
-            .services
+        let available_models = turn
             .models_manager
             .list_models(RefreshStrategy::Offline, config.http_client_factory())
             .await;
@@ -269,8 +266,7 @@ async fn apply_requested_spawn_agent_model_overrides(
             requested_model,
             turn.multi_agent_version,
         )?;
-        let selected_model_info = session
-            .services
+        let selected_model_info = turn
             .models_manager
             .get_model_info(&selected_model_name, &config.to_models_manager_config())
             .await;
@@ -322,8 +318,8 @@ pub(crate) async fn apply_spawn_agent_service_tier(
         "spawn_agent could not resolve the child model for service tier validation".to_string()
     })?;
     let model_info = session
-        .services
-        .models_manager
+        .current_models_manager()
+        .await
         .get_model_info(model.as_str(), &config.to_models_manager_config())
         .await;
 
@@ -367,8 +363,8 @@ async fn apply_spawn_agent_role(
         "spawn_agent could not resolve the child model for reasoning effort validation".to_string()
     })?;
     let model_info = session
-        .services
-        .models_manager
+        .current_models_manager()
+        .await
         .get_model_info(&model, &config.to_models_manager_config())
         .await;
     if model_info.origin == ModelOrigin::Synthetic {

@@ -766,6 +766,7 @@ impl ConfigManager {
     pub(crate) async fn load_for_resume(
         &self,
         saved_provider: Option<&str>,
+        replace_missing_provider: bool,
         request_overrides: Option<HashMap<String, serde_json::Value>>,
         mut typesafe_overrides: ConfigOverrides,
         cwd: Option<PathBuf>,
@@ -777,7 +778,14 @@ impl ConfigManager {
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned)
         });
-        if let Some(saved) = saved_provider {
+        if replace_missing_provider {
+            if typesafe_overrides.model_provider.is_none() || typesafe_overrides.model.is_none() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Select a provider and model to resume the chat.",
+                ));
+            }
+        } else if let Some(saved) = saved_provider {
             typesafe_overrides.model_provider = Some(saved.to_owned());
         }
         self.load_with_validation(
@@ -791,6 +799,17 @@ impl ConfigManager {
                     .or(saved_provider)
                     .or(config.model_provider.as_deref())
                     .unwrap_or("openai");
+                if replace_missing_provider {
+                    let saved = saved_provider.ok_or_else(|| std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput, "This chat has no saved provider."))?;
+                    match validate_provider_selection(config, layers, saved) {
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound =>
+                            return validate_provider_selection(config, layers, requested_provider),
+                        Err(err) => return Err(err),
+                        Ok(()) => return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput, "The saved provider is available. Resume the chat normally.")),
+                    }
+                }
                 // Validate the saved route even when a client sends a provider override.
                 for provider in [
                     saved_provider.unwrap_or(requested_provider),

@@ -201,6 +201,7 @@ impl ChatWidget {
             has_codex_backend_auth,
             model_catalog,
             model_popup_request_id: None,
+            provider_picker: Default::default(),
             daybreak_refresh_pending: false,
             cloud_picker_selection: None,
             pending_cloud_turn_settings: None,

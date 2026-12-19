@@ -83,6 +83,18 @@ fn test_api_provider_applies_current_managed_residency() {
 }
 
 #[test]
+fn ag_provider_models_require_unique_nonempty_ids() {
+    for models in ["[]", "['']", "[' gpt']", "['a', 'a']"] {
+        let provider: ModelProviderInfo = toml::from_str(&format!("models = {models}")).unwrap();
+        assert!(provider.validate().is_err(), "{models}");
+    }
+    let provider: ModelProviderInfo =
+        toml::from_str("models = ['gateway/a', 'gateway/b']").unwrap();
+    provider.validate().unwrap();
+    assert_eq!(provider.models.unwrap(), ["gateway/a", "gateway/b"]);
+}
+
+#[test]
 fn test_deserialize_ollama_model_provider_toml() {
     let azure_provider_toml = r#"
 name = "Ollama"
@@ -92,6 +104,7 @@ base_url = "http://localhost:11434/v1"
         name: "Ollama".into(),
         base_url: Some("http://localhost:11434/v1".into()),
         model_catalog_url: None,
+        models: None,
         usage_url: None,
         env_key: None,
         env_key_instructions: None,
@@ -133,6 +146,7 @@ query_params = { api-version = "2025-04-01-preview" }
         name: "Azure".into(),
         base_url: Some("https://xxxxx.openai.azure.com/openai".into()),
         model_catalog_url: None,
+        models: None,
         usage_url: None,
         env_key: Some("AZURE_OPENAI_API_KEY".into()),
         env_key_instructions: None,
@@ -178,6 +192,7 @@ supports_standalone_web_search = true
         name: "Example".into(),
         base_url: Some("https://example.com".into()),
         model_catalog_url: None,
+        models: None,
         usage_url: None,
         env_key: Some("API_KEY".into()),
         env_key_instructions: None,
@@ -370,6 +385,7 @@ fn test_create_amazon_bedrock_provider() {
             name: "Amazon Bedrock".to_string(),
             base_url: None,
             model_catalog_url: None,
+            models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,

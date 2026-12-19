@@ -61,6 +61,7 @@ mod tests {
         let provider = ModelProviderInfo {
             name: "Custom".to_string(),
             base_url: None,
+            models: None,
             model_catalog_url: None,
             usage_url: None,
             env_key: Some("sk-should-not-leak".to_string()),

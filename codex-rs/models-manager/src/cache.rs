@@ -30,6 +30,11 @@ pub type SourcedCacheLoad<'a> =
 /// Cache failures are non-fatal. The models manager logs them and falls back to the configured
 /// models endpoint.
 pub trait ModelsCache: fmt::Debug + Send + Sync {
+    /// [ag] Isolate a named API key from the default catalog and other keys.
+    fn for_api_key(&self, _identity: &str) -> Option<Arc<dyn ModelsCache>> {
+        None
+    }
+
     /// Return a separate cache partition, or `None` to disable storage for this originator.
     /// Implementations must isolate loads, writes, and TTL renewal from the default catalog.
     fn for_originator(&self, _originator: ModelCatalogOriginator) -> Option<Arc<dyn ModelsCache>> {
@@ -164,6 +169,16 @@ impl FileModelsCache {
 }
 
 impl ModelsCache for FileModelsCache {
+    fn for_api_key(&self, identity: &str) -> Option<Arc<dyn ModelsCache>> {
+        if identity.len() != 64 || !identity.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(Arc::new(Self::new(
+            self.cache_path.with_extension(format!("{identity}.json")),
+            self.cache_ttl,
+        )))
+    }
+
     fn load_with_source<'a>(&'a self, client_version: &'a str) -> SourcedCacheLoad<'a> {
         Box::pin(async move {
             Ok(self

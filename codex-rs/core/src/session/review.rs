@@ -14,16 +14,14 @@ pub(super) async fn spawn_review_thread(
         .review_model
         .clone()
         .unwrap_or_else(|| parent_turn_context.model_info().slug.clone());
-    let available_models = sess
-        .services
+    let available_models = parent_turn_context
         .models_manager
         .list_models(
             RefreshStrategy::OnlineIfUncached,
             config.http_client_factory(),
         )
         .await;
-    let review_model_info = sess
-        .services
+    let review_model_info = parent_turn_context
         .models_manager
         .get_model_info(&model, &config.to_models_manager_config())
         .await;

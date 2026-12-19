@@ -298,6 +298,7 @@ mod tests {
         ModelProviderInfo {
             name: name.to_string(),
             base_url: Some("http://127.0.0.1:8061/api/codex".to_string()),
+            models: None,
             model_catalog_url: None,
             usage_url: None,
             env_key: None,

@@ -170,6 +170,10 @@ pub struct ModelProviderInfo {
     /// Setting this URL does not grant catalog access or guarantee that the endpoint
     /// accepts a regional API key. Existing discovery gates and entitlement checks apply.
     pub model_catalog_url: Option<RedactedString>,
+    // [ag] Allow explicit selection when a provider lacks a catalog endpoint.
+    /// List these model IDs in the picker instead of requesting a catalog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<String>>,
     /// Full URL of the provider's current-user spend endpoint (typically /v1/usage/me).
     /// Only configure a trusted endpoint. Reads use the provider's credentials.
     /// When omitted, account/rateLimits/read keeps its existing account backend.
@@ -363,6 +367,19 @@ other non-default provider fields are not supported"
     }
 
     pub fn validate(&self) -> std::result::Result<(), String> {
+        if let Some(models) = &self.models {
+            let mut ids = std::collections::HashSet::new();
+            if models.is_empty()
+                || models.iter().any(|id| {
+                    id.is_empty()
+                        || id.trim() != id
+                        || id.chars().any(char::is_control)
+                        || !ids.insert(id)
+                })
+            {
+                return Err("provider models must list unique, non-empty model IDs without surrounding whitespace or control characters".into());
+            }
+        }
         if self.is_gcp() {
             self.validate_gcp_credential_file()?;
         }
@@ -588,6 +605,7 @@ other non-default provider fields are not supported"
             name: OPENAI_PROVIDER_NAME.into(),
             base_url,
             model_catalog_url: None,
+            models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -645,6 +663,7 @@ other non-default provider fields are not supported"
             // endpoint override.
             base_url: None,
             model_catalog_url: None,
+            models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -692,6 +711,7 @@ other non-default provider fields are not supported"
             name: GCP_PROVIDER_NAME.into(),
             base_url: None,
             model_catalog_url: None,
+            models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -951,6 +971,7 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         name: "gpt-oss".into(),
         base_url: Some(base_url.into()),
         model_catalog_url: None,
+        models: None,
         usage_url: None,
         env_key: None,
         env_key_instructions: None,

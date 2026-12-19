@@ -54,7 +54,11 @@ async fn fresh_step_metadata_retires_only_incompatible_pins(
     );
     assert_eq!(
         session
-            .reasoning_effort_for_request(&old_step, RequestEffortUsage::Sampling)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &old_step,
+                RequestEffortUsage::Sampling
+            )
             .await,
         Some(original.clone())
     );
@@ -74,7 +78,11 @@ async fn fresh_step_metadata_retires_only_incompatible_pins(
         ResolvedStepSettings::new(Arc::new(choice), Arc::new(model), &Default::default());
     assert_eq!(
         session
-            .reasoning_effort_for_request(&fresh_step, RequestEffortUsage::Compaction)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &fresh_step,
+                RequestEffortUsage::Compaction
+            )
             .await,
         Some(expected.clone())
     );
@@ -89,13 +97,21 @@ async fn fresh_step_metadata_retires_only_incompatible_pins(
     );
     assert_eq!(
         session
-            .reasoning_effort_for_request(&old_step, RequestEffortUsage::Sampling)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &old_step,
+                RequestEffortUsage::Sampling
+            )
             .await,
         Some(original)
     );
     assert_eq!(
         session
-            .reasoning_effort_for_request(&fresh_step, RequestEffortUsage::Sampling)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &fresh_step,
+                RequestEffortUsage::Sampling
+            )
             .await,
         Some(expected)
     );
@@ -133,7 +149,11 @@ async fn initial_replay_preserves_prewarmed_effort(history: InitialHistory) {
     // Force the ordering where prewarm pins its request before initial replay finishes.
     assert_eq!(
         session
-            .reasoning_effort_for_request(&prewarm_settings, RequestEffortUsage::Sampling)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &prewarm_settings,
+                RequestEffortUsage::Sampling
+            )
             .await,
         Some(ReasoningEffort::Medium),
     );
@@ -147,7 +167,11 @@ async fn initial_replay_preserves_prewarmed_effort(history: InitialHistory) {
     );
     assert_eq!(
         session
-            .reasoning_effort_for_request(&turn_settings, RequestEffortUsage::Sampling)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &turn_settings,
+                RequestEffortUsage::Sampling
+            )
             .await,
         Some(ReasoningEffort::Medium),
     );
@@ -181,7 +205,11 @@ async fn compaction_effort_lookup_preserves_pin_for_fallback_models() {
 
     assert_eq!(
         session
-            .reasoning_effort_for_request(&settings, RequestEffortUsage::Compaction)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &settings,
+                RequestEffortUsage::Compaction
+            )
             .await,
         Some(effort)
     );
@@ -221,7 +249,11 @@ async fn unsupported_model_compaction_uses_selected_effort_without_mutating_pin(
 
     assert_eq!(
         session
-            .reasoning_effort_for_request(&settings, RequestEffortUsage::Compaction)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &settings,
+                RequestEffortUsage::Compaction
+            )
             .await,
         Some(ReasoningEffort::High),
     );
@@ -237,14 +269,22 @@ async fn unsupported_model_compaction_uses_selected_effort_without_mutating_pin(
     // Sampling retires the old baseline, so a later supported request starts afresh.
     assert_eq!(
         session
-            .reasoning_effort_for_request(&settings, RequestEffortUsage::Sampling)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &settings,
+                RequestEffortUsage::Sampling
+            )
             .await,
         Some(ReasoningEffort::High),
     );
     Arc::make_mut(&mut settings.model_info).supports_reasoning_effort_updates = true;
     assert_eq!(
         session
-            .reasoning_effort_for_request(&settings, RequestEffortUsage::Sampling)
+            .reasoning_effort_for_request(
+                &session.services.model_client,
+                &settings,
+                RequestEffortUsage::Sampling
+            )
             .await,
         Some(ReasoningEffort::High),
     );

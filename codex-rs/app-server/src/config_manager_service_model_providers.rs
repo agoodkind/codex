@@ -156,6 +156,7 @@ impl ConfigManager {
             })
             .collect();
         Ok(ModelProviderListResponse {
+            supports_provider_switch: true,
             data,
             default_provider_id: default_id.to_owned(),
             can_change_default,
@@ -219,6 +220,14 @@ pub(super) fn summarize_provider(
             && field_is_writable(layers, writable_user_layer, id, field)
     });
     ModelProviderSummary {
+        models: config
+            .and_then(|table| table.get("models")?.as_array())
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(TomlValue::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            }),
         id: id.to_owned(),
         name: display_name.to_owned(),
         can_edit,
@@ -254,7 +263,7 @@ pub(super) fn supported_fields(
         }
         (Some(_), GCP_PROVIDER_ID) => &["project_id", "location", "credential_file"],
         (Some(_), _) => &[],
-        (None, _) => &["name", "base_url", "env_key"],
+        (None, _) => &["name", "base_url", "env_key", "models"],
     }
 }
 

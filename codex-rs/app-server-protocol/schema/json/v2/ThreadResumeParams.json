@@ -1701,6 +1701,10 @@
       ],
       "description": "@deprecated `friendly` and `pragmatic` no longer select a style. Changing this does not rewrite the thread's existing instructions."
     },
+    "replaceMissingProvider": {
+      "description": "[ag] Allow an explicit replacement when the saved provider no longer exists.",
+      "type": "boolean"
+    },
     "sandbox": {
       "anyOf": [
         {

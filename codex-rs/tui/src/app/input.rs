@@ -702,6 +702,10 @@ impl App {
             && key_event.modifiers == KeyModifiers::NONE
         {
             match key_event.code {
+                KeyCode::Char('m') if self.chat_widget.can_replace_missing_provider() => {
+                    self.chat_widget.open_model_popup();
+                    return;
+                }
                 KeyCode::Char('c') if self.chat_widget.rollout_path().is_some() => {
                     if let Some(thread_id) = self.chat_widget.thread_id() {
                         self.app_event_tx

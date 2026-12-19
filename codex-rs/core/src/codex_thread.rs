@@ -108,6 +108,19 @@ use codex_rollout::state_db::StateDbHandle;
 
 static LIVE_THREADS: Gauge = Gauge::new("core.threads.live");
 
+/// [ag] This fork inherits history from a different provider.
+pub struct ProviderChanged;
+
+#[derive(Debug)]
+pub(crate) struct ProviderUpdate {
+    pub(crate) id: String,
+    pub(crate) provider: codex_model_provider::SharedModelProvider,
+    pub(crate) catalog: crate::SharedModelsManager,
+    pub(crate) configured_catalog: Option<codex_protocol::openai_models::ModelsResponse>,
+    pub(crate) client: crate::client::ModelClient,
+    pub(crate) inherit_extensions: bool,
+}
+
 /// The live settings needed to display a thread list or search result.
 #[derive(Debug, PartialEq)]
 pub struct ThreadViewSettings {
@@ -1150,6 +1163,37 @@ impl CodexThread {
         self.session.preview_settings(&updates).await
     }
 
+    /// [ag] Prepare the new client before admitting a single settings update.
+    pub async fn update_thread_settings_with_provider(
+        &self,
+        thread_settings: impl Into<WithTurnExtensionData<ThreadSettingsOverrides>>,
+        manager: &crate::ThreadManager,
+        config: &crate::config::Config,
+        catalog: crate::SharedModelsManager,
+    ) -> CodexResult<()> {
+        let mut settings = thread_settings.into();
+        let provider = manager
+            .catalog_auth_context(config)
+            .model_provider(config.model_provider.clone());
+        let update = ProviderUpdate {
+            id: config.model_provider_id.clone(),
+            client: self
+                .session
+                .services
+                .model_client
+                .for_provider(Arc::clone(&provider), config),
+            provider,
+            catalog,
+            configured_catalog: config.model_catalog.clone(),
+            inherit_extensions: settings.turn_extension_init.is_none(),
+        };
+        settings
+            .turn_extension_init
+            .get_or_insert_default()
+            .insert(update);
+        self.update_thread_settings(settings).await
+    }
+
     /// Queues settings for future turns and waits for Core to accept or reject them.
     /// Rejections are returned to the caller instead of emitted as thread errors. A host-root
     /// service-tier update also waits for local host acceptance outside Core's submission loop.
@@ -1652,8 +1696,8 @@ impl CodexThread {
     /// Looks up a named model in the catalog selected for this thread's provider and credentials.
     pub async fn model_info(&self, model: &str, config: &ModelsManagerConfig) -> CatalogModel {
         self.session
-            .services
-            .models_manager
+            .current_models_manager()
+            .await
             .get_model_info(model, config)
             .await
     }

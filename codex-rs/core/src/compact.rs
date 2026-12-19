@@ -307,7 +307,7 @@ async fn run_compact_task_inner_impl(
         crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
     // Reuse one client session so turn-scoped state (sticky routing and websocket incremental
     // request tracking) survives retries within this compact turn.
-    let mut client_session = sess.services.model_client.new_session();
+    let mut client_session = turn_context.model_client.new_session();
     let compaction_response = loop {
         // Clone is required because of the loop
         let mut turn_input = history
@@ -915,6 +915,7 @@ async fn drain_to_completed(
                 SamplingOptions {
                     reasoning_effort: sess
                         .reasoning_effort_for_request(
+                            &turn_context.model_client,
                             &turn_context.initial_settings,
                             RequestEffortUsage::Compaction,
                         )

@@ -1211,7 +1211,32 @@ impl TurnRequestProcessor {
             )
             .await?;
 
-        if thread_settings != codex_protocol::protocol::ThreadSettingsOverrides::default() {
+        if let Some(id) = params.model_provider.as_deref() {
+            let model = thread_settings
+                .model
+                .as_deref()
+                .ok_or_else(|| invalid_request("Select a model when switching providers."))?;
+            if thread_settings
+                .collaboration_mode
+                .as_ref()
+                .is_some_and(|mode| mode.settings.model != model)
+            {
+                return Err(invalid_request(
+                    "The collaboration mode and provider selection must use the same model.",
+                ));
+            }
+            let (config, catalog) =
+                provider_for_model(&self.config_manager, &self.thread_manager, id, model).await?;
+            thread
+                .update_thread_settings_with_provider(
+                    thread_settings,
+                    &self.thread_manager,
+                    &config,
+                    catalog,
+                )
+                .await
+                .map_err(|err| invalid_request(format!("Could not switch to {id}: {err}")))?;
+        } else if thread_settings != codex_protocol::protocol::ThreadSettingsOverrides::default() {
             let (reply, outcome) = oneshot::channel();
             self.submit_core_op(
                 request_id,

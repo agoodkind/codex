@@ -3680,7 +3680,7 @@ async fn model_provider_list_allows_user_overrides_of_system_defaults() -> Resul
                 ("model_providers.team.env_key", "SYSTEM_KEY"),
             ],
             false,
-            false,
+            true, // The model list remains editable.
             true,
             "System gateway",
             "environmentVariable",
@@ -3803,6 +3803,7 @@ async fn model_provider_list_checks_builtin_configuration_fields() -> Result<()>
             assert_eq!(
                 list.data.into_iter().find(|provider| provider.id == id),
                 Some(ModelProviderSummary {
+                    models: None,
                     id: id.to_owned(),
                     name: name.to_owned(),
                     can_edit: pinned_fields < settings.len(),

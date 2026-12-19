@@ -117,6 +117,7 @@ impl ChatWidget {
             BlockedThreadView::ProviderError(_) => {
                 key.modifiers.is_empty()
                     && (matches!(key.code, KeyCode::Esc | KeyCode::Char('n'))
+                        || (key.code == KeyCode::Char('m') && self.can_replace_missing_provider())
                         || (key.code == KeyCode::Char('c') && self.rollout_path().is_some()))
             }
             BlockedThreadView::ReadOnly(reason) => match key.code {

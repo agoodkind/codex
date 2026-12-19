@@ -308,10 +308,14 @@ impl Session {
             });
         }
 
-        if !self.services.model_client.responses_websocket_enabled() {
+        if !state
+            .session_configuration
+            .model_client(self)
+            .responses_websocket_enabled()
+        {
             // Without websocket prewarm, resolve auth once so Agent Identity bootstrap can
             // register or engage this session's bearer fallback before the first user request.
-            let model_client = self.services.model_client.clone();
+            let model_client = state.session_configuration.model_client(self).clone();
             tokio::spawn(async move {
                 if let Err(err) = model_client.prewarm_auth().await {
                     warn!("startup auth prewarm failed: {err:#}");
@@ -323,7 +327,7 @@ impl Session {
         let session_telemetry = self.services.session_telemetry.clone();
         let started_at = Instant::now();
         let startup_prewarm_session = Arc::clone(self);
-        let client_session = self.services.model_client.new_session();
+        let client_session = state.session_configuration.model_client(self).new_session();
         let input_label = input.as_str();
         let prewarm_span = info_span!(
             "startup_prewarm",
@@ -416,6 +420,9 @@ async fn schedule_startup_prewarm_inner(
     let startup_turn_context = session
         .new_startup_prewarm_turn_with_sub_id(INITIAL_SUBMIT_ID.to_owned())
         .await;
+    if !client_session.belongs_to(&startup_turn_context.model_client) {
+        return Ok(client_session);
+    }
     startup_turn_context.session_telemetry.record_startup_phase(
         "startup_prewarm_create_turn_context",
         prewarm_started_at.elapsed(),
@@ -570,7 +577,11 @@ async fn schedule_startup_prewarm_inner(
     }
     // A skipped warmup must leave the first real request free to set the effort baseline.
     let effort = session
-        .reasoning_effort_for_request(&step_context.settings, RequestEffortUsage::Sampling)
+        .reasoning_effort_for_request(
+            &step_context.turn.model_client,
+            &step_context.settings,
+            RequestEffortUsage::Sampling,
+        )
         .await;
     let websocket_warmup_started_at = Instant::now();
     client_session

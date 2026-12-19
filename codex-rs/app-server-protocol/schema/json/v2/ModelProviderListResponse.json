@@ -78,6 +78,15 @@
         "id": {
           "type": "string"
         },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -209,6 +218,11 @@
     },
     "defaultProviderId": {
       "type": "string"
+    },
+    "supportsProviderSwitch": {
+      "default": false,
+      "description": "This server can update the provider of an existing thread.",
+      "type": "boolean"
     }
   },
   "required": [

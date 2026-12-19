@@ -907,6 +907,176 @@ async fn turn_start_settings_override_emits_thread_settings_updated() -> Result<
     Ok(())
 }
 
+#[tokio::test]
+async fn ag_provider_change_preserves_history_and_resumes_with_the_selected_key() -> Result<()> {
+    let server = create_mock_responses_server_sequence_unchecked(vec![
+        create_final_assistant_message_sse_response("first answer")?,
+        create_final_assistant_message_sse_response("second answer")?,
+        create_final_assistant_message_sse_response("third answer")?,
+        create_final_assistant_message_sse_response("fourth answer")?,
+        create_final_assistant_message_sse_response("ChatGPT answer")?,
+        create_final_assistant_message_sse_response("personal answer")?,
+    ])
+    .await;
+    // The mock serves HTTP responses. Decline the ChatGPT WebSocket upgrade immediately.
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/v1/responses"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer oauth-fixture",
+        ))
+        .respond_with(wiremock::ResponseTemplate::new(426))
+        .mount(&server)
+        .await;
+    let home = TempDir::new()?;
+    let catalog = home.path().join("catalog.json");
+    let model = codex_models_manager::model_info::model_info_from_slug("mock-model");
+    std::fs::write(&catalog, serde_json::to_vec(&json!({"models":[model]}))?)?;
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            r#"
+openai_base_url = "{0}/v1"
+model_catalog_json = {1}
+chatgpt_base_url = "{0}"
+model_provider = "personal"
+model = "mock-model"
+[model_providers.personal]
+name = "Personal"
+env_key = "PERSONAL_TEST_KEY"
+base_url = "{0}/v1"
+models = ["mock-model"]
+[model_providers.work]
+name = "Work"
+env_key = "WORK_TEST_KEY"
+base_url = "{0}/v1"
+models = ["mock-model"]
+"#,
+            server.uri(),
+            serde_json::to_string(&catalog)?
+        ),
+    )?;
+    app_test_support::write_chatgpt_auth(
+        home.path(),
+        app_test_support::ChatGptAuthFixture::new("oauth-fixture").account_id("chatgpt-workspace"),
+        codex_config::types::AuthCredentialsStoreMode::File,
+    )?;
+    let app = || {
+        TestAppServer::builder()
+            .with_codex_home(home.path())
+            .with_env_overrides(&[
+                ("OPENAI_API_KEY", None),
+                ("CODEX_API_KEY", None),
+                ("PERSONAL_TEST_KEY", Some("personal-fixture")),
+                ("WORK_TEST_KEY", Some("work-fixture")),
+            ])
+    };
+    let mut mcp = app().build_initialized().await?;
+    let thread_id = start_thread(&mut mcp).await?.thread.id;
+    let turn = || TurnStartParams {
+        thread_id: thread_id.clone(),
+        input: vec![V2UserInput::Text {
+            text: "continue".into(),
+            text_elements: vec![],
+        }],
+        ..Default::default()
+    };
+    let first = mcp.start_turn_and_wait_for_completion(turn()).await?;
+    let sample: codex_app_server_protocol::ThreadSampleResponse = mcp
+        .request(|request_id| ClientRequest::ThreadSample {
+            request_id,
+            params: codex_app_server_protocol::ThreadSampleParams {
+                thread_id: thread_id.clone(),
+                expected_turn_id: first.turn.id.clone(),
+                model_provider: Some("work".to_owned()),
+                model: Some("mock-model".to_owned()),
+                prompt: "Suggest a follow-up".into(),
+                ..Default::default()
+            },
+        })
+        .await?;
+    assert_eq!(sample.text.as_deref(), Some("second answer"));
+    let current: ThreadReadResponse = mcp
+        .request(|request_id| ClientRequest::ThreadRead {
+            request_id,
+            params: ThreadReadParams {
+                thread_id: thread_id.clone(),
+                include_turns: false,
+            },
+        })
+        .await?;
+    assert_eq!(current.thread.model_provider, "personal");
+    let selection = |model: &str| ThreadSettingsUpdateParams {
+        thread_id: thread_id.clone(),
+        model_provider: Some("work".into()),
+        model: Some(model.to_owned()),
+        ..Default::default()
+    };
+    let invalid = mcp
+        .send_thread_settings_update_request(selection("unavailable"))
+        .await?;
+    let error = mcp
+        .read_stream_until_error_message(RequestId::Integer(invalid))
+        .await?;
+    assert!(error.error.message.contains("unavailable"));
+    send_thread_settings_update(&mut mcp, selection("mock-model")).await?;
+    let updated = read_thread_settings_updated(&mut mcp).await?;
+    assert_eq!(updated.thread_settings.model_provider, "work");
+    mcp.start_turn_and_wait_for_completion(turn()).await?;
+    mcp.shutdown_gracefully().await?;
+    let mut mcp = app().build_initialized().await?;
+    let resumed: ThreadResumeResponse = mcp
+        .request(|request_id| ClientRequest::ThreadResume {
+            request_id,
+            params: ThreadResumeParams {
+                thread_id: thread_id.clone(),
+                ..Default::default()
+            },
+        })
+        .await?;
+    assert_eq!(resumed.model_provider, "work");
+    mcp.start_turn_and_wait_for_completion(turn()).await?;
+    for provider in ["openai", "personal"] {
+        let mut params = selection("mock-model");
+        params.model_provider = Some(provider.into());
+        send_thread_settings_update(&mut mcp, params).await?;
+        mcp.start_turn_and_wait_for_completion(turn()).await?;
+    }
+    let requests = server.received_requests().await.context("requests")?;
+    let turns: Vec<_> = requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path().ends_with("/responses"))
+        .collect();
+    assert_eq!(turns.len(), 6);
+    assert_eq!(turns[4].headers["authorization"], "Bearer oauth-fixture");
+    assert_eq!(turns[4].headers["chatgpt-account-id"], "chatgpt-workspace");
+    assert_eq!(turns[5].headers["authorization"], "Bearer personal-fixture");
+    assert!(!turns[5].headers.contains_key("chatgpt-account-id"));
+    for (request, key) in turns.iter().zip([
+        "personal-fixture",
+        "work-fixture",
+        "work-fixture",
+        "work-fixture",
+    ]) {
+        assert_eq!(
+            request.headers["authorization"].to_str()?,
+            format!("Bearer {key}")
+        );
+        assert!(!request.headers.contains_key("chatgpt-account-id"));
+    }
+    assert!(
+        turns[2].body_json::<Value>()?["input"]
+            .to_string()
+            .contains("first answer")
+    );
+    assert!(
+        turns[3].body_json::<Value>()?["input"]
+            .to_string()
+            .contains("third answer")
+    );
+    Ok(())
+}
+
 async fn send_thread_settings_update(
     mcp: &mut TestAppServer,
     params: ThreadSettingsUpdateParams,

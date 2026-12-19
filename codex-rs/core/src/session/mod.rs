@@ -1218,6 +1218,7 @@ impl Session {
         let session_configuration = SessionConfiguration {
             turn_extension_init,
             provider: provider_auth.model_provider(config.model_provider.clone()),
+            provider_update: None,
             step_settings: Arc::new(StepSettings {
                 request_country,
                 collaboration_mode,
@@ -2424,7 +2425,7 @@ impl Session {
                     }
                 };
 
-            if let Some(catalog) = self.services.models_manager.refreshed_model_catalog() {
+            if let Some(catalog) = updated.models_manager(self).refreshed_model_catalog() {
                 model_catalog_settings::normalize(&mut updated.step_settings, &catalog);
             }
 
@@ -2556,17 +2557,23 @@ impl Session {
             .await)
     }
 
+    pub(crate) async fn current_models_manager(&self) -> SharedModelsManager {
+        let state = self.state.lock().await;
+        Arc::clone(state.session_configuration.models_manager(self))
+    }
+
     pub(crate) async fn selected_model_info(&self) -> Arc<ModelInfo> {
-        let (settings, overrides) = {
+        let (settings, overrides, catalog) = {
             let state = self.state.lock().await;
             let config = &state.session_configuration;
             (
                 Arc::clone(&config.step_settings),
                 config.model_info_overrides.clone(),
+                Arc::clone(config.models_manager(self)),
             )
         };
         settings
-            .resolve_model_info(self.services.models_manager.as_ref(), &overrides)
+            .resolve_model_info(catalog.as_ref(), &overrides)
             .await
             .model
     }
@@ -2714,7 +2721,7 @@ impl Session {
             let model = configuration
                 .step_settings
                 .resolve_model_info(
-                    self.services.models_manager.as_ref(),
+                    configuration.models_manager(self).as_ref(),
                     &configuration.model_info_overrides,
                 )
                 .await;
@@ -5684,12 +5691,10 @@ impl Session {
                     }
                 }
                 CompactedHistoryInstallation::Prefix(prefix) => {
-                    let Some(replacement) = prefix.assemble_replacement(
-                        &mut state,
-                        items,
-                        world_state_baseline,
-                        self.services.model_client.auth_owner(),
-                    ) else {
+                    let owner = state.session_configuration.model_client(self).auth_owner();
+                    let Some(replacement) =
+                        prefix.assemble_replacement(&mut state, items, world_state_baseline, owner)
+                    else {
                         return false;
                     };
                     replacement

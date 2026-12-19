@@ -48,7 +48,7 @@ async fn list_without_provider_definitions_only_returns_openai() -> Result<()> {
             json!({
                 "data": [{"id":"openai", "name":"OpenAI", "canEdit":false,
                     "baseUrl":base_url, "settings":{"type":"openai"}}],
-                "defaultProviderId":default_id, "canChangeDefault":true,
+                "defaultProviderId":default_id, "canChangeDefault":true, "supportsProviderSwitch":true,
             })
         );
     }
@@ -108,7 +108,7 @@ base_url = "https://managed.example.test"
     assert_eq!(
         all,
         json!({
-            "defaultProviderId":"corp.gateway", "canChangeDefault":false,
+            "defaultProviderId":"corp.gateway", "canChangeDefault":false, "supportsProviderSwitch":true,
             "data": [
                 {
                     "id":"amazon-bedrock", "name":"Amazon Bedrock Mantle", "canEdit":true,

@@ -724,6 +724,70 @@ async fn config_for_provider(
         .map_err(|err| config_load_error(&err))
 }
 
+// [ag] Resolve only server-configured destinations before using another provider with chat history.
+async fn provider_for_model(
+    manager: &ConfigManager,
+    threads: &ThreadManager,
+    id: &str,
+    model: &str,
+) -> Result<
+    (
+        Arc<Config>,
+        codex_models_manager::manager::SharedModelsManager,
+    ),
+    JSONRPCErrorError,
+> {
+    if model.trim().is_empty() {
+        return Err(invalid_request("Select a model for the provider."));
+    }
+    let config = config_for_provider(manager, Some(id)).await?;
+    if config.model_provider_id != id {
+        return Err(invalid_request("The selected provider is unavailable."));
+    }
+    manager
+        .check_thread_model_provider(&config)
+        .await
+        .map_err(|err| config_load_error(&err))?;
+    if id == codex_model_provider_info::OPENAI_PROVIDER_ID {
+        if !threads
+            .auth_manager()
+            .auth_cached()
+            .is_some_and(|auth| auth.is_chatgpt_auth())
+        {
+            return Err(invalid_request(
+                "Sign in with ChatGPT to select the ChatGPT provider.",
+            ));
+        }
+    } else if config
+        .model_provider
+        .api_key()
+        .map_err(|err| invalid_request(err.to_string()))?
+        .is_none()
+    {
+        return Err(invalid_request(
+            "Configure an API key variable for this provider.",
+        ));
+    }
+    let catalog = threads.models_manager_for_config(&config);
+    let models = catalog
+        .try_model_catalog_with_origins(
+            codex_models_manager::manager::RefreshStrategy::OnlineIfUncached,
+            config.http_client_factory(),
+        )
+        .await
+        .map_err(|_| {
+            invalid_request(format!(
+                "Cannot load models for {id}. Check the provider settings."
+            ))
+        })?;
+    if !models.iter().any(|entry| entry.slug == model) {
+        return Err(invalid_request(format!(
+            "Model {model} is not available from {id}."
+        )));
+    }
+    Ok((config, catalog))
+}
+
 fn resolve_runtime_workspace_roots(workspace_roots: Vec<AbsolutePathBuf>) -> Vec<AbsolutePathBuf> {
     let mut resolved_roots = Vec::new();
     for root in workspace_roots {

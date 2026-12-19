@@ -33,6 +33,16 @@
                 "null"
               ]
             },
+            "models": {
+              "description": "Omit to preserve the list. An empty list restores discovery.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "name": {
               "type": "string"
             },

@@ -337,6 +337,7 @@ impl AppServerSession {
         let mut launch = super::LaunchOverrides::for_session(&config, self.thread_params_mode());
         let model = match &model_settings {
             ResumeModelSettings::Launch { model, .. } => model.as_deref(),
+            ResumeModelSettings::ReplaceMissingProvider { model, .. } => Some(model.as_str()),
             ResumeModelSettings::RestoreFromThread
             | ResumeModelSettings::Navigate
             | ResumeModelSettings::PreserveExistingThread
@@ -362,11 +363,12 @@ impl AppServerSession {
         {
             params.model_provider = self.explicit_model_provider(&config);
         }
-        let expected_provider = if self.has_daemon_provider_override() {
-            params.model_provider.clone()
-        } else {
-            None
-        };
+        let expected_provider =
+            if self.has_daemon_provider_override() || params.replace_missing_provider {
+                params.model_provider.clone()
+            } else {
+                None
+            };
         if self.thread_params_mode().settings_owner() == ThreadSettingsOwner::Client {
             self.thread_tool_transport()
                 .configure_mcp(&mut params.config);

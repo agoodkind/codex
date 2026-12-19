@@ -79,6 +79,10 @@ impl ModelCatalog {
             .insert(self.provider.clone(), models.into());
     }
 
+    pub(crate) fn set_provider_models(&mut self, provider: String, models: Vec<ModelPreset>) {
+        self.models_by_provider.insert(Some(provider), models.into());
+    }
+
     pub(crate) fn provider(&self) -> Option<&str> {
         self.provider.as_deref()
     }
