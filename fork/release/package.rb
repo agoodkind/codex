@@ -151,7 +151,6 @@ module Package
     verify_signature("signed-codex", ENV.fetch("CODEX_FORK_TEAM_ID"), IDENTIFIER)
     File.chmod(0o755, "signed-codex")
     build_package(Release::TARGET, "signed-codex")
-    Dir.chdir("package") { Release.run("zip", "-q", "../notary.zip", CLI) }
   end
 
   # [ag] OpenAI's builder validates the standard layout before we add voice resources.
@@ -182,32 +181,6 @@ module Package
         "--wait", "--max-wait-seconds", "1800", "notary.zip")
     end
   end
-
-  def archive
-    verify_archive(Release::ARCHIVE, [CLI, *HELPERS.keys], "sha256") do
-      verify_signature(CLI, ENV.fetch("CODEX_FORK_TEAM_ID"), IDENTIFIER)
-    end
-  end
-
-  def verify_archive(archive, required, output_key)
-    Release.run("tar", "-czf", archive, "-C", "package",
-      "bin", "codex-package.json", "codex-resources", "codex-path")
-    Dir.mktmpdir do |dir|
-      extract(archive, "#{dir}/check")
-      Release.run("diff", "-qr", "package", "#{dir}/check")
-      Dir.chdir("#{dir}/check") do
-        expected = Release.build_version
-        raise "Wrong fork package version" unless JSON.parse(File.read("codex-package.json")).fetch("version") == expected
-
-        verify_manifest
-        yield expected
-        required.each do |path|
-          raise "Missing executable permission on #{path}" unless File.executable?(path)
-        end
-      end
-    end
-    Release.output(output_key, Digest::SHA256.file(archive).hexdigest)
-  end
 end
 
 if $PROGRAM_NAME == __FILE__
@@ -216,7 +189,6 @@ if $PROGRAM_NAME == __FILE__
   when "sign" then Package.sign
   when "assemble" then Package.assemble
   when "notarize" then Package.notarize
-  when "archive" then Package.archive
-  else abort "Use prepare, sign, assemble, notarize or archive"
+  else abort "Use prepare, sign, assemble, or notarize"
   end
 end

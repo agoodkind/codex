@@ -56,6 +56,12 @@ module Release
     ENV.fetch("CODEX_RELEASE_VERSION")
   end
 
+  def checksum
+    target = ENV.fetch("TARGET")
+    architecture = target.split("-").first
+    output(architecture, Digest::SHA256.file("codex-#{target}.tar.gz").hexdigest)
+  end
+
   def manifest
     version = build_version
     base, revision = version.split(REVISION_SEPARATOR, 2)
@@ -150,6 +156,8 @@ if $PROGRAM_NAME == __FILE__
   case ARGV.fetch(0)
   when "prepare"
     Release.prepare
+  when "checksum"
+    Release.checksum
   when "manifest"
     Release.manifest
   when "report"
@@ -157,6 +165,6 @@ if $PROGRAM_NAME == __FILE__
   when "test-version"
     Release.test_version
   else
-    abort "Use prepare, manifest, report, or test-version"
+    abort "Use prepare, checksum, manifest, report, or test-version"
   end
 end

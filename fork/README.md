@@ -238,7 +238,9 @@ The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `
 
 For each target, [Release Downloader](https://github.com/robinraju/release-downloader) downloads the OpenAI package and its checksum list for the workspace version. Ruby verifies the archive before extraction. For Mac builds, [Install GitHub Release](https://github.com/jaxxstorm/action-install-gh-release) verifies the pinned SHA-256 digest before installing `rcodesign` on Linux ARM64.
 
-Before publication, GitHub Actions checks downloaded packages against checksums from each build. [Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
+[Create Archive](https://github.com/ksm2/archive-action) packages the signed Mac CLI for notarization and creates release archives for all three targets. Each build calculates a SHA-256 checksum for its compressed archive. Before publication, GitHub Actions compares downloaded archives against those checksums.
+
+[Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 
 Upstream imports and releases share [Record Codex status](../.github/actions/fork-status/action.yml). It reads the current status and checks for an integration pull request. GitHub rejects a write if another run updated the file since that read.
 

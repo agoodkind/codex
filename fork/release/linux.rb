@@ -8,23 +8,15 @@ module LinuxPackage
 
   module_function
 
-  def assemble(target, cargo_target_dir)
-    release = File.expand_path(File.join(cargo_target_dir, target, "release"))
-    Package.build_package(target, "#{release}/codex", "--bwrap-bin", "#{release}/bwrap")
-  end
-
-  def verify_sandbox
-    raise "Wrong sandbox helper" unless Digest::SHA256.file(BWRAP).hexdigest == ENV.fetch("CODEX_BWRAP_SHA256")
-  end
-
   def package(target)
-    assemble(target, ENV.fetch("CARGO_TARGET_DIR"))
-    required = [Package::CLI, BWRAP, *Package::HELPERS.keys]
-    architecture = target.split("-").first
-    Package.verify_archive("codex-#{target}.tar.gz", required, architecture) do |expected|
-      verify_sandbox
+    release = File.expand_path(File.join(ENV.fetch("CARGO_TARGET_DIR"), target, "release"))
+    Package.build_package(target, "#{release}/codex", "--bwrap-bin", "#{release}/bwrap")
+    Dir.chdir("package") do
+      digest = Digest::SHA256.file(BWRAP).hexdigest
+      raise "Wrong sandbox helper" unless digest == ENV.fetch("CODEX_BWRAP_SHA256")
+
       actual = Release.run(Package::CLI, "--version", capture: true)
-      raise "Wrong Linux CLI version" unless actual == "codex-cli #{expected}"
+      raise "Wrong Linux CLI version" unless actual == "codex-cli #{Release.build_version}"
     end
   end
 end

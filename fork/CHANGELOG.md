@@ -10,6 +10,7 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 - Only pushes to `main` start release builds. All pull requests run `ag_` Rust tests. Integration pull requests no longer compare results with `main`. CI no longer runs tests for import or release tools.
 - Queued builds calculate a version once from GitHub’s latest published tag. GitHub Actions verifies package checksums and publishes a draft after all uploads succeed.
+- GitHub Actions creates the notarization ZIP and release archives. Each build calculates a checksum directly from its compressed archive.
 - GitHub Actions downloads upstream packages for Mac and Linux builds and verifies `rcodesign` before installation. Ruby checks each package against OpenAI’s published checksums before extraction.
 - Upstream sync imports GitHub’s latest stable Codex release and skips intermediate versions. Idle runs leave previous failures visible.
 - One action finds or opens an integration pull request and monitors it. Octokit also reads failed release jobs and updates Codex status.

@@ -90,7 +90,7 @@ jobs:
     env:
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     outputs:
-      sha256: ${{ steps.verify.outputs.sha256 }}
+      sha256: ${{ steps.checksum.outputs.aarch64 }}
     steps:
       - *checkout
       - uses: jaxxstorm/action-install-gh-release@v4.0.0
@@ -120,14 +120,27 @@ jobs:
           APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
       - id: packaging
         run: ruby fork/release/package.rb assemble
+      - uses: ksm2/archive-action@v1
+        with:
+          root-directory: package
+          include: bin/codex
+          format: zip
+          name: notary
       - id: notarization
         run: ruby fork/release/package.rb notarize
         env:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
           APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
           APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
-      - id: verify
-        run: ruby fork/release/package.rb archive
+      - &archive
+        uses: ksm2/archive-action@v1
+        with:
+          root-directory: package
+          format: tar.gz
+          name: codex-${{ env.TARGET }}
+      - &checksum
+        id: checksum
+        run: ruby fork/release/release.rb checksum
       - uses: actions/upload-artifact@v7
         with:
           name: verified
@@ -155,8 +168,8 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      x86_64: ${{ steps.verify.outputs.x86_64 }}
-      aarch64: ${{ steps.verify.outputs.aarch64 }}
+      x86_64: ${{ steps.checksum.outputs.x86_64 }}
+      aarch64: ${{ steps.checksum.outputs.aarch64 }}
     env:
       TARGET: ${{ matrix.target }}
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -178,8 +191,9 @@ jobs:
           binaries: codex
       - name: Show compiler cache statistics
         run: sccache --show-stats
-      - id: verify
-        run: ruby fork/release/linux.rb package
+      - run: ruby fork/release/linux.rb package
+      - *archive
+      - *checksum
       - uses: ./.github/actions/linux-code-sign
         with:
           target: ${{ env.TARGET }}
