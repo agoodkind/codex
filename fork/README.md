@@ -232,7 +232,7 @@ Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml)
 
 The fork uses major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
 
-Two workflows named **Fork tests** run **Fork-only Linux x86-64**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
+Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. Mac and Linux packages and update metadata all use that version.
 

@@ -1,5 +1,5 @@
 # [ag] Check fork behavior on pull requests.
-name: Fork tests
+name: Checks
 on:
   pull_request:
     branches: [main]
@@ -17,7 +17,7 @@ env:
 
 jobs:
   tests:
-    name: Fork-only Linux x86-64
+    name: Fork Tests (x86-64)
     concurrency:
       group: fork-check-${{ github.event.pull_request.number }}
       cancel-in-progress: true

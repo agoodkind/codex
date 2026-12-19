@@ -1,5 +1,5 @@
 # [ag] Test pushes to main and refresh the compiler cache that pull requests restore.
-name: Fork tests
+name: Checks
 on:
   push:
     branches: [main]
@@ -18,7 +18,7 @@ env:
 
 jobs:
   tests:
-    name: Fork-only Linux x86-64
+    name: Fork Tests (x86-64)
     concurrency:
       group: fork-check-${{ github.ref }}
       queue: max
