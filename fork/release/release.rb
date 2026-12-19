@@ -54,16 +54,18 @@ module Release
     capture("gh", "api", "repos/agoodkind/codex/compare/#{base}...#{head}", "--jq", ".status")
   end
 
-  def check_release_commit(commit: ENV.fetch("GITHUB_SHA"), published_tag: nil)
+  def check_release_commit(commit: ENV.fetch("GITHUB_SHA"), published: false)
     unless %w[ahead identical].include?(compare(commit, "main"))
       raise "Cannot release #{commit} outside the history of main"
     end
 
     latest = capture("gh", "api", "repos/agoodkind/codex/releases/latest", "--jq", ".tag_name")
-    if published_tag
-      raise "The latest release is #{latest}, expected #{published_tag}" unless latest == published_tag
+    if published
+      match = TAG.match(latest)
+      raise "Unexpected release tag #{latest}" unless match && match[1] == upstream
       raise "#{latest} does not point to #{commit}" unless compare(latest, commit) == "identical"
-      return
+
+      return latest
     end
 
     raise "Release commit #{commit} must follow #{latest}" unless compare(latest, commit) == "ahead"
@@ -151,20 +153,13 @@ module Release
     raise "Unexpected release commit" unless run.fetch("head_sha") == commit
 
     ENV["RELEASE_STARTED_AT"] = run.fetch("run_started_at")
-    jobs = JSON.parse(capture("gh", "api", "#{endpoint}/attempts/#{attempt}/jobs?per_page=100")).fetch("jobs")
     if run.fetch("conclusion") == "success"
-      publish = jobs.find { |job| job.fetch("name").start_with?("Publish packages v") }
-      raise "Missing successful publish job" unless publish && publish.fetch("conclusion") == "success"
-
-      tag = publish.fetch("name").delete_prefix("Publish packages ")
-      match = TAG.match(tag)
-      raise "Unexpected release tag #{tag}" unless match && match[1] == upstream
-
-      check_release_commit(commit: commit, published_tag: tag)
+      tag = check_release_commit(commit: commit, published: true)
       return status("published", "Published #{tag}")
     end
 
     check_release_commit(commit: commit)
+    jobs = JSON.parse(capture("gh", "api", "#{endpoint}/attempts/#{attempt}/jobs?per_page=100")).fetch("jobs")
     failures = []
     jobs.each do |job|
       next if %w[success skipped neutral].include?(job.fetch("conclusion"))

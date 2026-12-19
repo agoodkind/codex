@@ -41,6 +41,7 @@ class ReleaseTest < Minitest::Test
     when "repos/agoodkind/codex/actions/runs/1"
       JSON.generate(@run)
     when "repos/agoodkind/codex/actions/runs/1/attempts/2/jobs?per_page=100"
+      flunk "Successful reports must read GitHub Releases directly" if @run[:conclusion] == "success"
       JSON.generate(jobs: @jobs)
     when "repos/agoodkind/codex/releases?per_page=100"
       JSON.generate([@releases.keys.map { |tag| { tag_name: tag } }])
@@ -97,7 +98,7 @@ class ReleaseTest < Minitest::Test
     end
     yield if block_given?
     publish
-    completed_run(commit, "success", [{ name: "Publish packages #{@releases.keys.last}", conclusion: "success" }])
+    completed_run(commit, "success", [])
     ENV["GITHUB_SHA"] = "third"
     ENV.delete("CODEX_RELEASE_VERSION")
     report
@@ -217,7 +218,7 @@ class ReleaseTest < Minitest::Test
     @releases["v1.0.0+ag.10"] = "second"
     ENV["GITHUB_SHA"] = "first"
     ENV["CODEX_RELEASE_VERSION"] = fork_version(upstream, 10)
-    completed_run("first", "success", [{ name: "Publish packages v1.0.0+ag.10", conclusion: "success" }])
+    completed_run("first", "success", [])
     error = assert_raises(RuntimeError) { report }
     assert_includes error.message, "does not point to first"
     assert_empty @statuses

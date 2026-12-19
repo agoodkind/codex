@@ -1,4 +1,4 @@
-# [ag] Report the outcome of the completed release.
+# [ag] Report release results.
 name: Release status
 
 on:
@@ -13,7 +13,8 @@ permissions:
   pull-requests: read
 
 jobs:
-  report:
+  status:
+    name: Update release status
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

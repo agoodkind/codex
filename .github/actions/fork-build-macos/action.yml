@@ -1,12 +1,12 @@
-# [ag] Build the Apple Silicon CLI and upload its artifacts.
-name: Build the Apple Silicon CLI
-description: Cross-compile Codex on Linux and upload the CLI and Cargo timings.
+# [ag] Share Mac build steps across workflows.
+name: Build macOS ARM64
+description: Cross-compile Codex on Linux and upload CLI binaries and Cargo timings.
 runs:
   using: composite
   steps:
     - uses: ./.github/actions/fork-rust-cache
     - uses: ./.github/actions/fork-cargo
-    - name: Cross-compile the Apple Silicon CLI
+    - name: Cross-compile Apple Silicon CLI
       shell: bash
       env:
         CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}

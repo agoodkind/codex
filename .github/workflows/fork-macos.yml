@@ -1,4 +1,4 @@
-# [ag] Build the Apple Silicon CLI on request.
+# [ag] Build Codex for Apple silicon on request.
 name: Manual Mac build
 
 on:
@@ -26,6 +26,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Set the test build version
+      - name: Set pull request build version
         run: ruby fork/release/release.rb test-version
       - uses: ./.github/actions/fork-build-macos
