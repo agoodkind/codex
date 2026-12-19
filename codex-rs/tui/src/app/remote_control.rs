@@ -287,7 +287,8 @@ async fn verified_daemon_session(
         .and_then(|v| semver::Version::parse(v).ok())
         .is_some_and(|v| {
             v == semver::Version::new(0, 0, 0)
-                || semver::Version::parse("0.163.0-alpha.2").is_ok_and(|minimum| v >= minimum)
+                || semver::Version::parse("0.163.0-alpha.2")
+                    .is_ok_and(|minimum| v.cmp_precedence(&minimum).is_ge())
         });
     if !supported {
         return Err(if updates_allowed {

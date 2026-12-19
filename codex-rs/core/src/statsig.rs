@@ -127,7 +127,7 @@ impl Config {
             StatsigBootstrapContext {
                 target_app: "PUBLIC-EVERYTHING-LEAKS-codex-cli",
                 stable_id,
-                app_version: env!("CARGO_PKG_VERSION").into(),
+                app_version: codex_build_info::UPSTREAM_VERSION.into(),
                 locale: sys_locale::get_locale(),
                 system_name: std::env::consts::OS.into(),
                 system_version: os_info::get().version().to_string(),

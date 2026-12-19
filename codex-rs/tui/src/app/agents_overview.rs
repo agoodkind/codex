@@ -1374,7 +1374,7 @@ impl App {
             }
             self.capture_root_for_navigation().await;
             self.local_settings = local_settings;
-            self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
+            self.refresh_server_version_overview_notice(codex_build_info::runtime_version());
             self.config = resume_config;
             if fresh_start {
                 self.prepare_fresh_permission_overrides(/*preset*/ None);

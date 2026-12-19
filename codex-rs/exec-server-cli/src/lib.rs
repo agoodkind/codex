@@ -15,7 +15,7 @@ mod exec_server_telemetry;
 pub use command::ExecServerCommand;
 
 #[derive(Debug, Parser)]
-#[command(name = "codex-exec-server", bin_name = "codex-exec-server", version)]
+#[command(name = "codex-exec-server", bin_name = "codex-exec-server", version = codex_build_info::runtime_version())]
 struct ExecServerCli {
     #[command(flatten)]
     config_overrides: CliConfigOverrides,

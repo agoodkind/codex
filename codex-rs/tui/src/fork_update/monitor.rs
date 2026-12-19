@@ -242,7 +242,7 @@ fn restore_selection(
 
 /// Recheck the current selection just before replacing the running CLI.
 pub fn revalidate(candidate: &Path) -> Result<()> {
-    revalidate_for(candidate, crate::cli_version())
+    revalidate_for(candidate, codex_build_info::runtime_version())
 }
 
 /// A supervisor may have already launched a newer CLI than its own executable.
@@ -305,10 +305,11 @@ fn automatic(root: &Path, now: DateTime<Utc>, notify: &impl Fn()) -> Result<Opti
         if !root.join(CACHE).is_file() {
             change_notice(ForkNotice::Checking, notify);
         }
+        let (version, revision) = running()?;
         check_locked(
             root,
             Mode::Startup,
-            running()?,
+            (&version, revision),
             now,
             |url| metadata(url, false),
             |url| {
@@ -406,7 +407,7 @@ pub(crate) fn monitor(
         .to_path_buf();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let executable = std::env::current_exe()?.canonicalize()?;
-    let running_version = crate::cli_version();
+    let running_version = codex_build_info::runtime_version();
     if !root.is_dir()
         || version(running_version).is_err()
         || package_version(&root.canonicalize()?, &executable).ok() != Some(running_version)

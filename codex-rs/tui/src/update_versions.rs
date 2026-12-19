@@ -48,16 +48,24 @@ pub(crate) fn server_version_notice_kind(
     client: &str,
     server: &str,
 ) -> Option<ServerVersionNoticeKind> {
+    let client_fork = codex_build_info::fork_version(client);
+    let server_fork = codex_build_info::fork_version(server);
+    if let (Some(client), Some(server)) = (&client_fork, &server_fork) {
+        return (client > server).then_some(ServerVersionNoticeKind::Older);
+    }
     let client = semver::Version::parse(client).ok()?;
     let server = semver::Version::parse(server).ok()?;
     let client_release = (client.major, client.minor, client.patch);
     let server_release = (server.major, server.minor, server.patch);
-    let client_is_local = client_release == (0, 0, 0) || !client.build.is_empty();
+    let client_is_local =
+        client_release == (0, 0, 0) || (!client.build.is_empty() && client_fork.is_none());
     if client_is_local || (!client.pre.is_empty() && client_release != server_release) {
         return (client != server).then_some(ServerVersionNoticeKind::Different);
     }
-    (server.build.is_empty() && server_release != (0, 0, 0) && client > server)
-        .then_some(ServerVersionNoticeKind::Older)
+    ((server.build.is_empty() || server_fork.is_some())
+        && server_release != (0, 0, 0)
+        && client.cmp_precedence(&server).is_gt())
+    .then_some(ServerVersionNoticeKind::Older)
 }
 
 #[cfg(any(not(debug_assertions), test))]
@@ -73,6 +81,23 @@ fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn ag_server_notice_orders_fork_revisions_and_accepts_legacy_peers() {
+        assert_eq!(
+            server_version_notice_kind("0.179.0+ag.10", "0.179.0+ag.9"),
+            Some(ServerVersionNoticeKind::Older)
+        );
+        assert_eq!(
+            server_version_notice_kind("0.179.0+ag.9", "0.179.0+ag.10"),
+            None
+        );
+        assert_eq!(server_version_notice_kind("0.179.0+ag.10", "0.179.0"), None);
+        assert_eq!(
+            server_version_notice_kind("0.179.0", "0.178.0+ag.10"),
+            Some(ServerVersionNoticeKind::Older)
+        );
+    }
 
     #[test]
     fn search_mcp_requires_a_compatible_daemon() {

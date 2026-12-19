@@ -114,7 +114,7 @@ use codex_protocol::user_input::UserInput;
 #[clap(
     author,
     // [ag] Include the fork revision in --version.
-    version = codex_tui::cli_version(),
+    version = codex_build_info::runtime_version(),
     // If a sub‑command is given, ignore requirements of the default args.
     subcommand_negates_reqs = true,
     // The executable is sometimes invoked via a platform‑specific name like
@@ -1099,8 +1099,7 @@ fn stage_str(stage: Stage) -> &'static str {
 }
 
 fn main() -> anyhow::Result<()> {
-    codex_build_info::initialize!();
-    codex_tui::initialize_cli_version!();
+    codex_build_info::initialize!(embed_version);
     // [ag] A launcher needs the new executable's version before supervising the next update.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     codex_tui::cli_restart::initialize()?;

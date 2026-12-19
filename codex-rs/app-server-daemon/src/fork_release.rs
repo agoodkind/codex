@@ -31,6 +31,8 @@ use tar::Archive;
 
 pub const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
 pub const UPSTREAM: &str = "https://github.com/openai/codex/releases/latest";
+pub const MANIFEST_URL: &str =
+    "https://github.com/agoodkind/codex/releases/latest/download/manifest.json";
 pub const TAG_PREFIX: &str = "https://github.com/openai/codex/releases/tag/rust-v";
 
 #[derive(Deserialize)]
@@ -82,10 +84,17 @@ impl TryFrom<PublishedManifest> for Manifest {
 }
 
 impl Manifest {
+    /// Return the validated release version without the Git tag prefix.
+    pub fn version(&self) -> &str {
+        self.tag
+            .strip_prefix('v')
+            .expect("validated fork manifest tag")
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         let version = stable(&self.upstream)?;
         ensure!(
-            self.revision > 0 && self.tag == format!("v{version}+ag.{}", self.revision),
+            self.tag.starts_with('v') && fork_version(&self.tag) == Some((version, self.revision)),
             "Fork release tag does not match its manifest"
         );
         ensure!(
@@ -100,12 +109,7 @@ impl Manifest {
     }
 }
 
-// [ag] Use the daemon's numeric revision ordering for CLI release checks as well.
-pub fn fork_version(value: &str) -> Option<(Version, u64)> {
-    let version =
-        crate::managed_install::release_version(value.strip_prefix('v').unwrap_or(value))?;
-    (version.1 > 0).then_some(version)
-}
+pub use codex_build_info::fork_version;
 
 pub fn installed_daemon_versions(home: &Path) -> Result<(String, Option<String>)> {
     let current = executable_version(&crate::managed_install::managed_codex_bin(home))?;
@@ -568,9 +572,9 @@ pub(crate) fn unpack(
                 .context(VerificationFailure::Signature)?;
         }
     }
-    let expected = format!("{}+ag.{}", manifest.upstream, manifest.revision);
-    verify_package(payload, &expected)?;
-    verify_file(Check::Version(&payload.join("bin/codex"), &expected))
+    let expected = manifest.version();
+    verify_package(payload, expected)?;
+    verify_file(Check::Version(&payload.join("bin/codex"), expected))
 }
 
 // [ag] Apply the same checks before installation, restart, and rollback.

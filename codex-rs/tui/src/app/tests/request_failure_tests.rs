@@ -85,7 +85,7 @@ async fn ag_request_failure_shows_and_logs_side_chat_owner_and_server_details() 
     for detail in [
         "thread/fork",
         "0.178.0+ag.4",
-        crate::cli_version(),
+        codex_build_info::runtime_version(),
         "-32600",
         "serverUpdating",
         "Update in progress, please wait.",

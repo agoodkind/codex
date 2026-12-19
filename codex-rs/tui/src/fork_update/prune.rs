@@ -110,15 +110,9 @@ fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> 
     let Some(full_version) = tag.to_str().and_then(|tag| tag.strip_prefix('v')) else {
         return Ok(None);
     };
-    let Some((base, revision)) = full_version.split_once("+ag.") else {
+    let Some((version, number)) = tag.to_str().and_then(codex_build_info::fork_version) else {
         return Ok(None);
     };
-    let (Ok(version), Ok(number)) = (stable(base), revision.parse::<u64>()) else {
-        return Ok(None);
-    };
-    if number == 0 || revision != number.to_string() {
-        return Ok(None);
-    }
     let path = child.path();
     let metadata = path.join("codex-package.json");
     for relative in REQUIRED.iter().copied().chain(["codex-package.json"]) {
@@ -129,7 +123,7 @@ fn package(container: &fs::DirEntry) -> Result<Option<(PathBuf, Version, u64)>> 
     }
     let package: serde_json::Value = serde_json::from_slice(&fs::read(metadata)?)?;
     // Early fork releases recorded only the upstream version.
-    if (package["version"] != full_version && package["version"] != base)
+    if (package["version"] != full_version && package["version"] != version.to_string())
         || package["target"] != codex_app_server_daemon::FORK_TARGET
         || package["entrypoint"] != "bin/codex"
     {
@@ -147,7 +141,13 @@ pub(super) fn obsolete(
     let selected = root.join("current").canonicalize()?;
     let current = (stable(running.0)?, running.1);
     ensure!(
-        selected.ends_with(format!("v{}+ag.{}", current.0, current.1)),
+        selected
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| name.starts_with('v'))
+            .and_then(codex_build_info::fork_version)
+            .as_ref()
+            == Some(&current),
         "Selected version changed"
     );
     let mut candidates = Vec::new();

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 : "${CODEX_FORK_TEAM_ID:?Set CODEX_FORK_TEAM_ID to the Apple signing team ID}"
-: "${CODEX_FORK_REVISION:?Set CODEX_FORK_REVISION to the release revision}"
+: "${CODEX_RELEASE_VERSION:?Set CODEX_RELEASE_VERSION to the full fork version}"
 : "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory}"
 : "${GITHUB_STEP_SUMMARY:?Set GITHUB_STEP_SUMMARY to the job summary file}"
 

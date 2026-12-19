@@ -43,7 +43,6 @@ use crate::tui::FrameRequester;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
 // [ag] Use the fork version during startup.
-use crate::version::cli_version;
 
 const STARTUP_EVENT_BATCH_SIZE: usize = 64;
 const STARTUP_PASTE_NEWLINE_TIMEOUT: Duration = Duration::from_millis(120);
@@ -617,7 +616,7 @@ fn startup_session_header(cwd: Option<&Path>) -> Box<dyn HistoryCell> {
         /*reasoning_effort*/ None,
         cwd.map_or_else(|| PathBuf::from("loading"), Path::to_path_buf),
         // [ag] Show the fork revision while the session loads.
-        cli_version(),
+        codex_build_info::runtime_version(),
     ))
 }
 

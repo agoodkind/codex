@@ -683,7 +683,7 @@ pub async fn run_main_with_transport_options(
 
     let otel = codex_core::otel_init::build_provider(
         &config,
-        env!("CARGO_PKG_VERSION"),
+        codex_build_info::runtime_version(),
         Some(OTEL_SERVICE_NAME),
         default_analytics_enabled,
     )

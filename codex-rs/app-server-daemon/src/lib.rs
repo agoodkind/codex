@@ -645,18 +645,19 @@ impl Daemon {
             {
                 return Ok(RestartIfRunningOutcome::AlreadyCurrent);
             }
-            // [ag] Compare executables to detect changes in the fork revision.
-            let mode = if mode == RestartMode::IfBinaryOrVersionChanged {
+            // [ag] Older fork servers report only the upstream release.
+            let legacy_fork_report = info.as_ref().is_some_and(|info| {
+                managed_version
+                    .as_deref()
+                    .and_then(codex_build_info::fork_version)
+                    .is_some_and(|(base, _)| info.app_server_version == base.to_string())
+            });
+            let mode = if mode == RestartMode::IfBinaryOrVersionChanged || legacy_fork_report {
                 let managed_identity =
                     managed_install::executable_identity(managed_codex_bin).await?;
                 if backend.running_executable_identity().await?.as_ref() == Some(&managed_identity)
                 {
-                    // The wire version omits the revision. Matching executable identities suffice.
-                    if APPLE_SILICON
-                        || managed_version
-                            .as_deref()
-                            .is_some_and(|v| v.contains("+ag."))
-                    {
+                    if legacy_fork_report {
                         return Ok(RestartIfRunningOutcome::AlreadyCurrent);
                     }
                     RestartMode::IfVersionChanged
@@ -1061,7 +1062,7 @@ impl Daemon {
             managed_codex_path: managed.managed_codex_bin,
             managed_codex_version,
             socket_path: self.socket_path.clone(),
-            cli_version: env!("CARGO_PKG_VERSION").to_string(),
+            cli_version: codex_build_info::runtime_version().to_string(),
             app_server_version: info.app_server_version,
         })
     }
@@ -1301,7 +1302,7 @@ impl Daemon {
             managed_codex_path: self.managed_codex_bin.clone(),
             managed_codex_version,
             socket_path: self.socket_path.clone(),
-            cli_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            cli_version: Some(codex_build_info::runtime_version().to_string()),
             app_server_version,
             handoff: None,
             update_check: None,
@@ -1320,7 +1321,7 @@ impl Daemon {
             backend,
             remote_control_enabled,
             socket_path: self.socket_path.clone(),
-            cli_version: env!("CARGO_PKG_VERSION").to_string(),
+            cli_version: codex_build_info::runtime_version().to_string(),
             app_server_version,
         }
     }

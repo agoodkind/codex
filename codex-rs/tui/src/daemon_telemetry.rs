@@ -61,7 +61,7 @@ pub(super) async fn record_start(config: &Config, result: &Result<LifecycleOutpu
     let Ok(Ok(Some(otel))) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         codex_app_server_client::build_otel_provider(
             config,
-            env!("CARGO_PKG_VERSION"),
+            codex_build_info::runtime_version(),
             /*service_name_override*/ None,
             /*default_analytics_enabled*/ true,
         )

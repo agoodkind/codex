@@ -7415,7 +7415,7 @@ fn build_thread_from_loaded_snapshot(
         status: ThreadStatus::NotLoaded,
         path: loaded_thread.rollout_path(),
         cwd: thread_cwd_for_api(config_snapshot.cwd())?,
-        cli_version: env!("CARGO_PKG_VERSION").to_string(),
+        cli_version: metadata.cli_version.clone(),
         originator: (!config_snapshot.originator.is_empty())
             .then(|| config_snapshot.originator.clone()),
         agent_nickname: config_snapshot.session_source.get_nickname(),

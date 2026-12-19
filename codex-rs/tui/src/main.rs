@@ -22,8 +22,7 @@ struct TopCli {
 }
 
 fn main() -> anyhow::Result<()> {
-    codex_build_info::initialize!();
-    codex_tui::initialize_cli_version!();
+    codex_build_info::initialize!(embed_version);
     arg0_dispatch_or_else(|arg0_paths: Arg0DispatchPaths| async move {
         let top_cli = TopCli::parse();
         let mut inner = top_cli.inner;

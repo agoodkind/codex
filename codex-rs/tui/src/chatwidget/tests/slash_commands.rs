@@ -2185,7 +2185,7 @@ async fn status_copies_the_open_report_from_any_tab() {
         "slash_copy_whole_status",
         whole_status
             .replace(&directory, "[[workspace]]")
-            .replace(crate::version::CODEX_CLI_VERSION, "VERSION"),
+            .replace(codex_build_info::runtime_version(), "VERSION"),
     );
     chat.handle_key_event(KeyCode::Down.into());
     chat.handle_key_event(KeyCode::Enter.into());

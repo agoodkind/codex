@@ -78,7 +78,6 @@ use crate::terminal_title::set_terminal_title;
 use crate::text_formatting::proper_join;
 use crate::token_usage::TokenUsage;
 use crate::token_usage::TokenUsageInfo;
-use crate::version::CODEX_CLI_VERSION;
 use codex_app_server_client::CloudRecoverySignInChanged;
 use codex_app_server_client::TypedRequestError;
 use codex_app_server_protocol::AddCreditsNudgeCreditType;
@@ -1699,7 +1698,7 @@ impl ChatWidget {
                 /*reasoning_effort*/ None,
                 config.cwd.to_path_buf(),
                 // [ag] Show the fork revision in the session header.
-                crate::version::cli_version(),
+                codex_build_info::runtime_version(),
             )
             .with_yolo_mode(history_cell::is_yolo_mode(config)),
         )

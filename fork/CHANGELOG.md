@@ -9,6 +9,8 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## [PR #87](https://github.com/agoodkind/codex/pull/87) · [0.179.0+ag.5](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.5) · 2026-12-19
 
+- Codex reports the full fork version in CLI flags, terminal displays, shell environments, diagnostics, and server reports. Doctor reads the fork release manifest. Tests compare executable and startup response versions and check ordering across fork revisions.
+
 - `/rename` now generates and saves a title from the current conversation without opening a dialog. `/rename <title>` still saves the supplied title. Tests cover repeated requests, saving the generated title, and resuming queued input.
 
 ## [PR #86](https://github.com/agoodkind/codex/pull/86) · [0.179.0+ag.4](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.4) · 2026-12-19

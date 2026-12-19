@@ -74,7 +74,10 @@ async fn startup_catalog_provider(
     // Older remote servers (including local daemons) silently ignore modelProvider.
     // Even 0.168 supports modelProvider/list without supporting the selector.
     let version = semver::Version::parse(server_version?).ok()?;
-    if version < semver::Version::new(0, 169, 0) {
+    if version
+        .cmp_precedence(&semver::Version::new(0, 169, 0))
+        .is_lt()
+    {
         return None;
     }
     if launch_provider.is_some() {

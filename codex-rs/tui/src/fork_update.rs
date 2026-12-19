@@ -64,8 +64,8 @@ fn failure_banner(error: &anyhow::Error, previous: &ForkStatus) -> ForkStatus {
         status.latest = Some(tag.clone());
         status.upstream = tag
             .strip_prefix('v')
-            .and_then(|tag| tag.split_once("+ag."))
-            .map(|(base, _)| base.to_owned());
+            .and_then(install::fork_version)
+            .map(|(base, _)| base.to_string());
         if status.upstream != previous.upstream {
             status.published = None;
         }
@@ -171,7 +171,8 @@ impl Health {
                 ForkNotice::Outdated
             };
         }
-        let base = running.trim_start_matches('v').split('+').next();
+        let base = codex_build_info::release_version(running.strip_prefix('v').unwrap_or(running))
+            .map(|(base, _)| base.to_string());
         match status.state {
             State::Blocked if status.detail.to_ascii_lowercase().contains("conflict") => {
                 ForkNotice::Conflict(status.upstream.clone())
@@ -181,7 +182,7 @@ impl Health {
             State::Integrating if status.url.contains("/pull/") => {
                 ForkNotice::Testing(status.upstream.clone())
             }
-            State::Integrating if base == Some(status.upstream.as_str()) => {
+            State::Integrating if base.as_deref() == Some(status.upstream.as_str()) => {
                 ForkNotice::BuildingRevision(build.map(|(tag, _)| tag.to_owned()))
             }
             State::Integrating => ForkNotice::Building(status.upstream.clone()),
@@ -375,24 +376,14 @@ fn check_locked(
         published_at: None,
         fork_published_at: None,
     };
-    let manifest = || -> Result<Manifest> {
-        let manifest: Manifest = serde_json::from_slice(&fetch(&format!(
-            "{RELEASES}/latest/download/manifest.json"
-        ))?)
-        .context("Invalid fork release manifest")?;
-        let version = stable(&manifest.upstream)?;
-        ensure!(
-            manifest.tag == format!("v{version}+ag.{}", manifest.revision)
-                && manifest.revision > 0
-                && version <= latest,
-            "Inconsistent fork release manifest"
-        );
-        Ok(manifest)
-    };
-    // [ag] GitHub can serve a published revision while it builds the next one.
     let current = (stable(running.0)?, running.1);
-    let manifest = manifest().context("Cannot read the published fork release")?;
-    let target = (stable(&manifest.upstream)?, manifest.revision);
+    let manifest: Manifest = serde_json::from_slice(&fetch(install::MANIFEST_URL)?)
+        .context("Cannot read the published fork release")?;
+    let target = install::fork_version(manifest.version()).context("Invalid fork release")?;
+    ensure!(
+        target.0 <= latest,
+        "Fork release is ahead of OpenAI {latest}"
+    );
     health.latest = Some(manifest.tag.clone());
     if target >= current {
         let tag = &manifest.tag;
@@ -403,11 +394,11 @@ fn check_locked(
                         .file_name()
                         .and_then(|part| part.to_str())
                         .context("Invalid current package")?;
-                    let (base, revision) = selected_tag
-                        .strip_prefix('v')
-                        .and_then(|tag| tag.split_once("+ag."))
-                        .context("Invalid current package version")?;
-                    Some((stable(base)?, revision.parse::<u64>()?))
+                    ensure!(selected_tag.starts_with('v'), "Invalid current package tag");
+                    Some(
+                        install::fork_version(selected_tag)
+                            .context("Invalid current package version")?,
+                    )
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error.into()),
@@ -470,11 +461,10 @@ fn location() -> Result<PathBuf> {
     install::package_root()
 }
 
-fn running() -> Result<(&'static str, u64)> {
-    match crate::cli_version().split_once("+ag.") {
-        Some((version, revision)) => Ok((version, revision.parse()?)),
-        None => Ok((crate::version::CODEX_CLI_VERSION, 0)),
-    }
+fn running() -> Result<(String, u64)> {
+    codex_build_info::release_version(codex_build_info::runtime_version())
+        .map(|(version, revision)| (version.to_string(), revision))
+        .context("Invalid running release version")
 }
 
 fn refresh(root: &Path, mode: Mode) -> Result<Health> {
@@ -483,7 +473,7 @@ fn refresh(root: &Path, mode: Mode) -> Result<Health> {
     check(
         root,
         mode,
-        (version, revision),
+        (&version, revision),
         Utc::now(),
         |url| metadata(url, mode == Mode::Install),
         download,
@@ -496,7 +486,7 @@ pub fn update() -> Result<String> {
     let health = refresh(&root, Mode::Install)?;
     Ok(health.display(
         Utc::now(),
-        &format!("v{}", crate::cli_version()),
+        &format!("v{}", codex_build_info::runtime_version()),
         Mode::Install,
     ))
 }
@@ -514,7 +504,7 @@ static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
     let status = match cached {
         Ok(health) if monitor::fresh(health.checked, Utc::now()) => health.banner(
             Utc::now(),
-            &format!("v{}", crate::cli_version()),
+            &format!("v{}", codex_build_info::runtime_version()),
             Mode::Inspect,
         ),
         Ok(health) => ForkStatus {
@@ -596,7 +586,11 @@ fn refresh_banner(root: PathBuf, mode: Mode, redraw: impl FnOnce() + Send + 'sta
             let next = match result {
                 Ok(health) => {
                     let mode = monitor::banner_mode(&root, health.latest.as_deref());
-                    health.banner(Utc::now(), &format!("v{}", crate::cli_version()), mode)
+                    health.banner(
+                        Utc::now(),
+                        &format!("v{}", codex_build_info::runtime_version()),
+                        mode,
+                    )
                 }
                 Err(error) => {
                     tracing::warn!("Cannot refresh fork status. {error:#}");

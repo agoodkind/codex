@@ -12,7 +12,7 @@ pub(super) fn supports_server(app_server: &AppServerSession) -> bool {
     let Some(version) = app_server.server_version() else {
         return app_server.uses_embedded_app_server();
     };
-    semver::Version::parse(version).is_ok_and(|version| version >= minimum)
+    semver::Version::parse(version).is_ok_and(|version| version.cmp_precedence(&minimum).is_ge())
 }
 
 pub(super) async fn continue_with_rewrite(

@@ -181,7 +181,7 @@ module Package
   # [ag] OpenAI's builder validates the standard layout before we add voice resources.
   def build_package(target, entrypoint, *resources)
     manifest = Dir.chdir("upstream") { verify_manifest }
-    version = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
+    version = Release.build_version
     system({ "CODEX_REPO_ROOT" => ROOT }, "python3", "#{ROOT}/scripts/build_codex_package.py",
            "--target", target, "--package-version", version, "--package-dir", "package",
            "--entrypoint-bin", entrypoint, "--strip", "none",
@@ -221,7 +221,7 @@ module Package
       extract(archive, "#{dir}/check")
       run("diff", "-qr", "package", "#{dir}/check")
       Dir.chdir("#{dir}/check") do
-        expected = Release.fork_version(Release.upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")))
+        expected = Release.build_version
         raise "Wrong fork package version" unless JSON.parse(File.read("codex-package.json")).fetch("version") == expected
 
         verify_manifest

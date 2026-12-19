@@ -494,7 +494,7 @@ impl App {
     }
 
     pub(super) fn refresh_live_preferences(&mut self) {
-        self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
+        self.refresh_server_version_overview_notice(codex_build_info::runtime_version());
         // Copy preferences read directly by the live widget. Other preferences have runtime
         // caches and are adopted when the widget is replaced.
         let terminal_width = self.transcript_reflow.last_observed_width();

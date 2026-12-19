@@ -216,7 +216,8 @@ async fn prepare_from_package(
     let automatic = stable
         && (crate::APPLE_SILICON
             || mode == InstallMode::Missing
-            || (version.contains("+ag.") && target == crate::FORK_TARGET));
+            || (codex_build_info::fork_version(&version).is_some()
+                && target == crate::FORK_TARGET));
     let mut metadata: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
     let entrypoint = if cfg!(windows) {
         "bin/codex.exe"

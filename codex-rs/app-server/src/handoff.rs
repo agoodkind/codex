@@ -47,14 +47,6 @@ use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) fn version() -> String {
-    let upstream = env!("CARGO_PKG_VERSION");
-    match option_env!("CODEX_FORK_REVISION") {
-        Some(revision) if !revision.is_empty() => format!("{upstream}+ag.{revision}"),
-        _ => upstream.to_string(),
-    }
-}
-
 // [ag] Only temporary conversations restored in memory support reattachment.
 pub(crate) struct MigratedTemporary;
 
@@ -620,7 +612,15 @@ impl Router {
         let subscribers = &processor.thread_processor.thread_state_manager;
         let mut clients = subscribers.subscribed_connection_ids(id).await;
         self.record_chat("preparing", id, None).await;
-        Self::notice(processor, &clients, id, version(), true, false).await;
+        Self::notice(
+            processor,
+            &clients,
+            id,
+            codex_build_info::runtime_version().to_owned(),
+            true,
+            false,
+        )
+        .await;
         let started = tokio::time::Instant::now();
         let mut status = processor
             .thread_processor
@@ -878,7 +878,15 @@ impl Router {
                 .thread_state_manager
                 .subscribed_connection_ids(id)
                 .await;
-            Self::notice(processor, &clients, id, version(), false, false).await;
+            Self::notice(
+                processor,
+                &clients,
+                id,
+                codex_build_info::runtime_version().to_owned(),
+                false,
+                false,
+            )
+            .await;
         }
         for batch in pending.into_values() {
             self.replay_local(batch, &processor.thread_processor.outgoing)
@@ -902,7 +910,7 @@ impl Router {
             peer.owns_successor_chat = false;
             peer.bridge = Arc::default();
         }
-        tracing::info!(owner = %version(), "Finished daemon rollback");
+        tracing::info!(owner = %codex_build_info::runtime_version(), "Finished daemon rollback");
     }
 
     pub(super) async fn run(

@@ -187,7 +187,8 @@ pub mod fork_update;
 
 pub fn uses_fork_updates() -> bool {
     codex_app_server_daemon::APPLE_SILICON
-        || (codex_app_server_daemon::FORK_UPDATES && cli_version().contains("+ag."))
+        || (codex_app_server_daemon::FORK_UPDATES
+            && codex_build_info::fork_version(codex_build_info::runtime_version()).is_some())
 }
 mod key_hint;
 mod keymap;
@@ -302,10 +303,6 @@ mod updates;
 #[cfg(any(not(debug_assertions), test))]
 mod updates_cache;
 mod user_prompt;
-#[doc(hidden)]
-pub mod version;
-// [ag] Expose the full CLI version to the launcher.
-pub use version::cli_version;
 mod vim_search;
 mod width;
 mod windows_sandbox;
@@ -447,7 +444,7 @@ impl AppServerTarget {
             && config.features.enabled(Feature::PreferSearchMcp)
             && let AppServerClient::Remote(daemon) = &mut client
             && update_versions::daemon_supports_search_mcp(
-                env!("CARGO_PKG_VERSION"),
+                codex_build_info::UPSTREAM_VERSION,
                 daemon.server_version(),
             )
         {
@@ -495,7 +492,7 @@ async fn connect_remote_app_server(
         required_human_approval: true,
         endpoint,
         client_name: "codex-tui".to_string(),
-        client_version: env!("CARGO_PKG_VERSION").to_string(),
+        client_version: codex_build_info::runtime_version().to_string(),
         experimental_api: true,
         mcp_server_openai_form_elicitation: false,
         opt_out_notification_methods: Vec::new(),
@@ -734,7 +731,7 @@ where
             .unwrap_or_else(|err| panic!("cli session source should deserialize: {err}")),
         enable_codex_api_key_env: false,
         client_name: "codex-tui".to_string(),
-        client_version: env!("CARGO_PKG_VERSION").to_string(),
+        client_version: codex_build_info::runtime_version().to_string(),
         experimental_api: true,
         mcp_server_openai_form_elicitation: false,
         opt_out_notification_methods: Vec::new(),

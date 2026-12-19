@@ -884,6 +884,12 @@ impl InitialHistory {
         None
     }
 
+    pub fn resumed_cli_version(&self) -> Option<&str> {
+        self.get_resumed_session_meta()
+            .map(|meta| meta.cli_version.as_str())
+            .filter(|version| !version.is_empty())
+    }
+
     fn get_resumed_session_meta(&self) -> Option<&SessionMeta> {
         match self {
             Self::New | Self::Cleared | Self::Forked(_) => None,

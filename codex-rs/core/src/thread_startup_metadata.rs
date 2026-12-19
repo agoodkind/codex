@@ -19,6 +19,7 @@ use std::path::PathBuf;
 pub struct ThreadStartupMetadata {
     pub session_id: SessionId,
     pub thread_id: ThreadId,
+    pub cli_version: String,
     forked_from_id: Option<ThreadId>,
     parent_thread_id: Option<ThreadId>,
     thread_source: Option<ThreadSource>,
@@ -60,6 +61,7 @@ impl From<&SessionConfiguredEvent> for ThreadStartupMetadata {
         Self {
             session_id: *session_id,
             thread_id: *thread_id,
+            cli_version: String::new(),
             forked_from_id: *forked_from_id,
             parent_thread_id: *parent_thread_id,
             thread_source: thread_source.clone(),

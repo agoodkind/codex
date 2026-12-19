@@ -41,7 +41,7 @@ jobs:
       contents: write
       pull-requests: read
     outputs:
-      revision: ${{ steps.prepare.outputs.revision }}
+      version: ${{ steps.prepare.outputs.version }}
     steps:
       - &checkout
         uses: actions/checkout@v7
@@ -61,13 +61,14 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
-      # Pull request builds do not publish, and fork tests also build revision 1.
-      CODEX_FORK_REVISION: >-
-        ${{ github.event_name == 'pull_request' && '1' || needs.prepare.outputs.revision }}
+      CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
       - uses: ./.github/actions/fork-cargo
+      - name: Set the pull request build version
+        if: github.event_name == 'pull_request'
+        run: ruby fork/release/release.rb test-version
       - name: Cross-compile the Apple Silicon CLI
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
@@ -93,7 +94,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     environment: release
     env:
-      CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+      CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     outputs:
       sha256: ${{ steps.verify.outputs.sha256 }}
       stage: ${{ steps.failure.outputs.stage }}
@@ -161,7 +162,7 @@ jobs:
       aarch64: ${{ steps.verify.outputs.aarch64 }}
     env:
       TARGET: ${{ matrix.target }}
-      CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+      CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_RELEASE_DEBUG: "none"
     steps:
@@ -216,7 +217,7 @@ jobs:
       - run: ruby fork/release/release.rb publish
         env:
           GH_TOKEN: ${{ steps.publisher.outputs.token }}
-          CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+          CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
           VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
@@ -234,5 +235,5 @@ jobs:
       - run: ruby fork/release/release.rb report
         env:
           GH_TOKEN: ${{ github.token }}
-          CODEX_FORK_REVISION: ${{ needs.prepare.outputs.revision }}
+          CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           JOBS: ${{ toJSON(needs) }}

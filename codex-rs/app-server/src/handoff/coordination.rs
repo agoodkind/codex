@@ -277,7 +277,7 @@ impl Router {
         let event = json!({
             "timestampMs": chrono::Utc::now().timestamp_millis(), "elapsedMs": state.elapsed(),
             "updateId":state.update_id(), "generation":state.epoch.map(|e|e.generation),
-            "processPid":std::process::id(), "release":super::version(), "reverse":state.reverse,
+            "processPid":std::process::id(), "release":codex_build_info::runtime_version().to_owned(), "reverse":state.reverse,
             "previousStage":previous, "stage":phase, "occurrences":count, "threadId":id, "turnId":turn, "failure":failure,
         });
         drop(routes);
@@ -590,7 +590,7 @@ impl Router {
             "transfer:cutover" if standby => "cutover/v1".into(),
             #[cfg(unix)]
             "transfer:counts" if standby => self.cutover_counts(processor).await,
-            "transfer:version" => super::version(),
+            "transfer:version" => codex_build_info::runtime_version().to_owned(),
             "transfer:identity" => std::process::id().to_string(),
             "transfer:questions" => "question/v1".into(),
             "transfer:permissions" => "permissions/v1".into(),

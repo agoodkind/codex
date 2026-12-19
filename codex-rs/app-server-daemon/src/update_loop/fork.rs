@@ -163,10 +163,10 @@ pub(crate) async fn handoff_cli(
 
 fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>> {
     let current = release_version(installed).context("Invalid installed daemon version")?;
-    let version = format!("{}+ag.{}", manifest.upstream, manifest.revision);
-    let target = release_version(&version).context("Invalid fork release version")?;
     manifest.validate()?;
-    Ok((target > current).then_some(version))
+    let version = manifest.version();
+    let target = release_version(version).context("Invalid fork release version")?;
+    Ok((target > current).then(|| version.to_owned()))
 }
 
 fn stage(root: &Path, version: &str, manifest: &Manifest) -> Result<(tempfile::TempDir, String)> {

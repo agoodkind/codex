@@ -690,7 +690,7 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
         &mut session,
         &mut events,
         connected,
-        CODEX_CLI_VERSION,
+        codex_build_info::runtime_version(),
     )
     .await?;
     assert!(app.threads.pending_server_profiles.contains_key(&primary));

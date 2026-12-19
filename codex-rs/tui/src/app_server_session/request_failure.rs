@@ -137,7 +137,7 @@ impl AppServerSession {
         let connection = self
             .server_version()
             .or(self.request_status.connection.as_deref());
-        let cli = crate::cli_version();
+        let cli = codex_build_info::runtime_version();
         let mut details = format!("{explanation}\nMethod: {method}");
         if let Some(server) = server {
             let _ = write!(details, "\nServer: {server}");

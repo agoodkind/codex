@@ -12,7 +12,10 @@ use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 
-pub(crate) const MCP_USER_AGENT: &str = concat!("codex-mcp-client/", env!("CARGO_PKG_VERSION"));
+pub(crate) fn mcp_user_agent() -> &'static str {
+    static USER_AGENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    USER_AGENT.get_or_init(|| format!("codex-mcp-client/{}", codex_build_info::runtime_version()))
+}
 
 // [ag] Read managed exports directly so removed variables stay unset.
 pub fn mcp_env_var(snapshot: Option<&EnvironmentSnapshot>, name: &str) -> Option<OsString> {
@@ -144,7 +147,7 @@ pub(crate) fn build_default_headers_from(
     env_http_headers: Option<HashMap<String, String>>,
 ) -> Result<HeaderMap> {
     let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static(MCP_USER_AGENT));
+    headers.insert(USER_AGENT, HeaderValue::from_static(mcp_user_agent()));
 
     if let Some(static_headers) = http_headers {
         for (name, value) in static_headers {
