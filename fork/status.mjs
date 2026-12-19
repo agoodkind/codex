@@ -44,9 +44,13 @@ export function updateStatus(upstream, state, detail, url) {
   }
   const { sha, value } = readStatus();
   if (compareVersions(upstream, value.upstream) < 0) return;
+  const releaseRun = process.env.RELEASE_RUN_ID;
+  // A later release can start while GitHub schedules the previous report.
+  if (releaseRun && value.run !== releaseRun &&
+      Date.parse(value.updated_at) > Date.parse(process.env.RELEASE_STARTED_AT)) return;
   const integration_pr = state === "published" ? undefined : integrationPullRequest(upstream, url);
   const next = { upstream, state, detail, url, integration_pr,
-    run: process.env.GITHUB_RUN_ID, updated_at: new Date().toISOString() };
+    run: releaseRun ?? process.env.GITHUB_RUN_ID, updated_at: new Date().toISOString() };
   const content = Buffer.from(JSON.stringify(next) + "\n").toString("base64");
   request(endpoint, "-X", "PUT", "-f", "branch=status", "-f", "sha=" + sha,
     "-f", "message=Record " + state + " status for Codex " + upstream, "-f", "content=" + content);

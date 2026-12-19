@@ -25,9 +25,23 @@ class ReleaseTest < Minitest::Test
     "1.0.0"
   end
 
+  def completed_run(commit, conclusion, jobs)
+    ENV["RELEASE_COMMIT"] = commit
+    ENV["RELEASE_RUN_ID"] = "1"
+    ENV["RELEASE_ATTEMPT"] = "2"
+    @run = { event: "push", head_branch: "main", path: ".github/workflows/fork-release.yml",
+             head_sha: commit, status: "completed", conclusion: conclusion, run_attempt: 2,
+             run_started_at: "2026-12-19T06:00:00Z" }
+    @jobs = jobs
+  end
+
   def capture(*command)
     endpoint = command.find { |arg| arg.start_with?("repos/agoodkind/codex/") }
     case endpoint
+    when "repos/agoodkind/codex/actions/runs/1"
+      JSON.generate(@run)
+    when "repos/agoodkind/codex/actions/runs/1/attempts/2/jobs?per_page=100"
+      JSON.generate(jobs: @jobs)
     when "repos/agoodkind/codex/releases?per_page=100"
       JSON.generate([@releases.keys.map { |tag| { tag_name: tag } }])
     when "repos/agoodkind/codex/releases/latest"
@@ -83,7 +97,9 @@ class ReleaseTest < Minitest::Test
     end
     yield if block_given?
     publish
-    ENV["JOBS"] = JSON.generate(publish: { result: "success" })
+    completed_run(commit, "success", [{ name: "Publish packages #{@releases.keys.last}", conclusion: "success" }])
+    ENV["GITHUB_SHA"] = "third"
+    ENV.delete("CODEX_RELEASE_VERSION")
     report
   end
 
@@ -163,9 +179,10 @@ class ReleaseTest < Minitest::Test
 
   def test_failed_build_reports_the_stage_and_leaves_the_revision_available
     ENV["GITHUB_SHA"] = "first"
-    ENV["JOBS"] = JSON.generate(cli: { result: "failure" }, publish: { result: "skipped" })
+    completed_run("first", "failure", [{ name: "Build macOS ARM64", conclusion: "failure",
+                                         steps: [{ name: "Compile", conclusion: "failure" }] }])
     report
-    assert_equal ["blocked", "Release failed during cli"], @statuses.last
+    assert_equal ["blocked", "Release failed during Build macOS ARM64 / Compile"], @statuses.last
     Dir.mktmpdir { |dir| Dir.chdir(dir) { build("second") } }
     assert_equal "second", @releases.fetch("v1.0.0+ag.10")
   end
@@ -173,11 +190,20 @@ class ReleaseTest < Minitest::Test
   def test_old_rerun_cannot_replace_a_newer_release_or_its_status
     @releases["v1.0.0+ag.10"] = "second"
     ENV["GITHUB_SHA"] = "first"
-    ENV["JOBS"] = JSON.generate(publish: { result: "failure" })
+    completed_run("first", "failure", [{ name: "Publish packages", conclusion: "failure" }])
     %i[prepare publish report].each do |job|
       error = assert_raises(RuntimeError) { send(job) }
       assert_includes error.message, "must follow v1.0.0+ag.10"
     end
+    assert_empty @statuses
+  end
+
+  def test_cancelled_or_superseded_attempt_skips_status
+    completed_run("first", "cancelled", [])
+    report
+    completed_run("first", "success", [])
+    ENV["RELEASE_ATTEMPT"] = "1"
+    report
     assert_empty @statuses
   end
 
@@ -191,7 +217,7 @@ class ReleaseTest < Minitest::Test
     @releases["v1.0.0+ag.10"] = "second"
     ENV["GITHUB_SHA"] = "first"
     ENV["CODEX_RELEASE_VERSION"] = fork_version(upstream, 10)
-    ENV["JOBS"] = JSON.generate(publish: { result: "success" })
+    completed_run("first", "success", [{ name: "Publish packages v1.0.0+ag.10", conclusion: "success" }])
     error = assert_raises(RuntimeError) { report }
     assert_includes error.message, "does not point to first"
     assert_empty @statuses

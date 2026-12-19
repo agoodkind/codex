@@ -235,7 +235,9 @@ The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `
 
 The publisher uses the upstream sync GitHub App to create the release tag at the original commit, even if a later push changes a workflow. It requests write access to contents and workflows for this repository.
 
-When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
+To build the Apple Silicon CLI before merging, open **Actions**, select [Manual Mac build](../.github/workflows/fork-macos.yml), and click **Run workflow**. Select the pull request branch and click **Run workflow** again. The build uploads the CLI and Cargo timings. Opening or updating a pull request does not start this build.
+
+When a release finishes, [Release status](../.github/workflows/fork-release-status.yml) checks the original run and commit. It verifies the published tag on success or reports the failed job and step. It skips canceled runs and attempts that a newer retry replaced.
 
 OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the verified voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
 
@@ -243,7 +245,7 @@ Cargo builds each release with the upstream optimization settings and skips debu
 
 For Apple silicon, Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
 
-The [release tests](release/release_test.rb) require Python 3.10 or later on the executable search path as `python3`. They verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
+The [release tests](release/release_test.rb) require Python 3.10 or later on the executable search path as `python3`. They verify revision numbers and tag targets across consecutive pushes. They check failed steps, cancellations, and retries, including reports that run after another commit merges.
 
 ## Rust test index
 

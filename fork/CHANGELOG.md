@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## Manual Mac builds and release status
+
+- Maintainers can start a full Apple Silicon build on a pull request branch from GitHub Actions. Pushes to `main` still start releases automatically.
+- A separate workflow reports the result of each release. Release tests cover failed steps, cancellations, and retries.
+
 ## [PR #88](https://github.com/agoodkind/codex/pull/88)
 
 - Fork tests and Linux releases now keep compiler cache statistics during long builds, as macOS releases already do.

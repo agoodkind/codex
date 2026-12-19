@@ -1,0 +1,28 @@
+# [ag] Build the Apple Silicon CLI and upload its artifacts.
+name: Build the Apple Silicon CLI
+description: Cross-compile Codex on Linux and upload the CLI and Cargo timings.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/fork-rust-cache
+    - uses: ./.github/actions/fork-cargo
+    - name: Cross-compile the Apple Silicon CLI
+      shell: bash
+      env:
+        CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
+      run: bash fork/cross/build.sh
+    - name: Show compiler cache statistics
+      shell: bash
+      run: sccache --show-stats
+    - uses: actions/upload-artifact@v7
+      with:
+        name: cargo-timings-${{ github.job }}
+        path: codex-rs/target/cargo-timings/cargo-timing-*.html
+        if-no-files-found: error
+        overwrite: true
+    - uses: actions/upload-artifact@v7
+      with:
+        name: cli
+        path: cli/
+        if-no-files-found: error
+        overwrite: true

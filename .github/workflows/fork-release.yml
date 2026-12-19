@@ -4,20 +4,9 @@ name: Release
 on:
   push:
     branches: [main]
-  # Pull requests that change the release build only cross-compile the CLI.
-  pull_request:
-    branches: [main]
-    paths:
-      - .github/actions/fork-rust-cache/**
-      - .github/actions/fork-cargo/**
-      - .github/workflows/fork-release.yml
-      - fork/cross/**
 
-# Each pull request builds in its own group and never waits for a release.
 concurrency:
-  group: >-
-    ${{ github.event_name == 'pull_request' &&
-        format('fork-release-pr-{0}', github.event.pull_request.number) || 'fork-release' }}
+  group: fork-release
   queue: max
 
 permissions:
@@ -35,7 +24,6 @@ env:
 jobs:
   prepare:
     name: Prepare version
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -55,38 +43,13 @@ jobs:
   cli:
     name: Build macOS ARM64
     needs: prepare
-    if: >-
-      ${{ !cancelled() &&
-          (github.event_name == 'pull_request' || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - *checkout
-      - uses: ./.github/actions/fork-rust-cache
-      - uses: ./.github/actions/fork-cargo
-      - name: Set the pull request build version
-        if: github.event_name == 'pull_request'
-        run: ruby fork/release/release.rb test-version
-      - name: Cross-compile the Apple Silicon CLI
-        env:
-          CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
-        run: bash fork/cross/build.sh
-      - name: Show compiler cache statistics
-        run: sccache --show-stats
-      - uses: actions/upload-artifact@v7
-        with:
-          name: cargo-timings-${{ github.job }}
-          path: codex-rs/target/cargo-timings/cargo-timing-*.html
-          if-no-files-found: error
-          overwrite: true
-      - uses: actions/upload-artifact@v7
-        with:
-          name: cli
-          path: cli/
-          if-no-files-found: error
-          overwrite: true
+      - uses: ./.github/actions/fork-build-macos
 
   sign:
     name: Sign and notarize macOS ARM64
@@ -97,23 +60,22 @@ jobs:
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     outputs:
       sha256: ${{ steps.verify.outputs.sha256 }}
-      stage: ${{ steps.failure.outputs.stage }}
     steps:
       - *checkout
-      - id: upstream
+      - name: Verify the upstream package
         run: ruby fork/release/package.rb prepare
       - uses: actions/download-artifact@v8
         with:
           name: cli
           path: cli
-      - id: signing
+      - name: Sign the CLI
         run: ruby fork/release/package.rb sign
         env:
           APPLE_P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
           APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
-      - id: packaging
+      - name: Assemble the package
         run: ruby fork/release/package.rb assemble
-      - id: notarization
+      - name: Notarize the package
         run: ruby fork/release/package.rb notarize
         env:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
@@ -128,16 +90,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
           compression-level: 0
-      - id: failure
-        if: failure()
-        run: echo "stage=$STAGE" >> "$GITHUB_OUTPUT"
-        env:
-          STAGE: >-
-            ${{ steps.upstream.outcome == 'failure' && 'upstream package verification' ||
-                steps.signing.outcome == 'failure' && 'signing' ||
-                steps.packaging.outcome == 'failure' && 'packaging' ||
-                steps.notarization.outcome == 'failure' && 'notarization' ||
-                steps.verify.outcome == 'failure' && 'verification' || 'artifact transfer' }}
 
   linux:
     name: Build Linux ${{ matrix.arch }}
@@ -196,7 +148,7 @@ jobs:
           compression-level: 0
 
   publish:
-    name: Publish packages
+    name: Publish packages v${{ needs.prepare.outputs.version }}
     needs: [prepare, sign, linux]
     runs-on: ubuntu-latest
     environment: sync
@@ -221,19 +173,3 @@ jobs:
           VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
           VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
-
-  status:
-    name: Update release status
-    if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [prepare, cli, sign, linux, publish]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: read
-    steps:
-      - *checkout
-      - run: ruby fork/release/release.rb report
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          JOBS: ${{ toJSON(needs) }}

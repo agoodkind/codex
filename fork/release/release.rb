@@ -21,7 +21,13 @@ module Release
   end
 
   def upstream
-    workspace = File.read(File.join(__dir__, "../../codex-rs/Cargo.toml")).split("[workspace.package]").fetch(1)
+    manifest = if ENV.key?("RELEASE_RUN_ID")
+                 capture("gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+                         "repos/agoodkind/codex/contents/codex-rs/Cargo.toml?ref=#{ENV.fetch('RELEASE_COMMIT')}")
+               else
+                 File.read(File.join(__dir__, "../../codex-rs/Cargo.toml"))
+               end
+    workspace = manifest.split("[workspace.package]").fetch(1)
     version = workspace.split(/^\[/).first[/^version = "(\d+\.\d+\.\d+)"$/, 1]
     raise "Set a stable workspace version in codex-rs/Cargo.toml" unless version
 
@@ -48,8 +54,7 @@ module Release
     capture("gh", "api", "repos/agoodkind/codex/compare/#{base}...#{head}", "--jq", ".status")
   end
 
-  def check_release_commit(published_tag: nil)
-    commit = ENV.fetch("GITHUB_SHA")
+  def check_release_commit(commit: ENV.fetch("GITHUB_SHA"), published_tag: nil)
     unless %w[ahead identical].include?(compare(commit, "main"))
       raise "Cannot release #{commit} outside the history of main"
     end
@@ -133,24 +138,42 @@ module Release
   end
 
   def report
-    jobs = JSON.parse(ENV.fetch("JOBS"))
-    if jobs.fetch("publish").fetch("result") == "success"
-      tag = "v#{build_version}"
-      check_release_commit(published_tag: tag)
+    endpoint = "repos/agoodkind/codex/actions/runs/#{Integer(ENV.fetch('RELEASE_RUN_ID'))}"
+    attempt = Integer(ENV.fetch("RELEASE_ATTEMPT"))
+    commit = ENV.fetch("RELEASE_COMMIT")
+    run = JSON.parse(capture("gh", "api", endpoint))
+    return unless run.fetch("event") == "push"
+    return unless run.fetch("head_branch") == "main"
+    return unless run.fetch("path") == ".github/workflows/fork-release.yml"
+    return unless run.fetch("run_attempt") == attempt
+    return unless run.fetch("status") == "completed"
+    return if run.fetch("conclusion") == "cancelled"
+    raise "Unexpected release commit" unless run.fetch("head_sha") == commit
 
+    ENV["RELEASE_STARTED_AT"] = run.fetch("run_started_at")
+    jobs = JSON.parse(capture("gh", "api", "#{endpoint}/attempts/#{attempt}/jobs?per_page=100")).fetch("jobs")
+    if run.fetch("conclusion") == "success"
+      publish = jobs.find { |job| job.fetch("name").start_with?("Publish packages v") }
+      raise "Missing successful publish job" unless publish && publish.fetch("conclusion") == "success"
+
+      tag = publish.fetch("name").delete_prefix("Publish packages ")
+      match = TAG.match(tag)
+      raise "Unexpected release tag #{tag}" unless match && match[1] == upstream
+
+      check_release_commit(commit: commit, published_tag: tag)
       return status("published", "Published #{tag}")
     end
 
-    check_release_commit
-    stages = jobs.select { |_, job| %w[failure cancelled].include?(job.fetch("result")) }
-    raise "Missing failed release stage" if stages.empty?
+    check_release_commit(commit: commit)
+    failures = []
+    jobs.each do |job|
+      next if %w[success skipped neutral].include?(job.fetch("conclusion"))
 
-    failures = stages.map do |name, job|
-      stage = job.dig("outputs", "stage")
-      next name if stage.to_s.empty?
-
-      stage
+      step = job.fetch("steps", []).find { |item| item["conclusion"] == "failure" }
+      failures << [job.fetch("name"), step&.fetch("name")].compact.join(" / ")
     end
+    raise "Missing failed release stage" if failures.empty?
+
     status("blocked", "Release failed during #{failures.join(', ')}")
   end
 end
