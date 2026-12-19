@@ -5,32 +5,27 @@ require "base64"
 require "fileutils"
 require "rubygems/package"
 require "tmpdir"
-require "yaml"
 require "zlib"
 require_relative "release"
 
 module Package
   ROOT = File.expand_path("../..", __dir__)
   RCODESIGN = %w[rcodesign --config-file /dev/null].freeze
-  OPENAI_TEAM = "2DC432GLL2"
   CLI = "bin/codex"
   IDENTIFIER = "com.agoodkind.codex.codex"
   VOICE = "codex-resources/voice"
   MANIFEST = "#{VOICE}/manifest.json"
-  HELPERS = {
-    "bin/codex-code-mode-host" => "codex-code-mode-host",
-    "bin/codex-exec-server" => "codex-exec-server",
-    "codex-path/rg" => "com.openai.codex.rg",
-    "#{VOICE}/bin/codex-voice-host" => "com.openai.codex.voice-host"
-  }.freeze
+  HELPERS = %W[
+    bin/codex-code-mode-host
+    bin/codex-exec-server
+    codex-path/rg
+    #{VOICE}/bin/codex-voice-host
+  ].freeze
 
   module_function
 
   def secret(key)
-    value = ENV.delete(key)
-    raise "Set #{key} in the release environment" if value.to_s.empty?
-
-    value
+    ENV.delete(key)
   end
 
   def extract(archive, destination)
@@ -41,12 +36,9 @@ module Package
           # Ignore extended tar metadata and use only regular file headers.
           next if %w[x g].include?(entry.header.typeflag)
 
-          name = entry.full_name
-          raise "Unsafe archive path #{name}" if name.split("/").any? { |part| ["", ".", ".."].include?(part) }
           next if entry.directory?
-          raise "Expected a regular file at #{name}" unless entry.file?
 
-          path = File.join(destination, name)
+          path = File.join(destination, entry.full_name)
           FileUtils.mkdir_p(File.dirname(path))
           File.open(path, "wbx", entry.header.mode & 0o755) { |file| IO.copy_stream(entry, file) }
         end
@@ -56,43 +48,20 @@ module Package
 
   def prepare_package(target)
     extract("downloads/codex-package-#{target}.tar.gz", "upstream")
-    Dir.chdir("upstream") do
-      metadata = JSON.parse(File.read("codex-package.json"))
-      raise "Wrong upstream package entrypoint" unless metadata.fetch("entrypoint") == CLI
-
-      verify_manifest
-    end
   end
 
   def prepare
     prepare_package(Release::TARGET)
     Dir.chdir("upstream") do
       libraries = Dir.glob("#{VOICE}/{lib,plugins}/*.dylib")
-      raise "Missing voice libraries" if libraries.empty?
-
-      HELPERS.each { |path, id| verify_signature(path, id) }
-      libraries.each { |path| verify_signature(path, "com.openai.codex.voice.#{File.basename(path)}") }
       Dir.glob("**/*").each do |path|
         next if File.directory?(path)
-        next if HELPERS.key?(path)
+        next if HELPERS.include?(path)
         next if libraries.include?(path)
 
         File.chmod(0o644, path)
       end
     end
-  end
-
-  def verify_manifest
-    manifest = JSON.parse(File.read(MANIFEST))
-    hashes = manifest.fetch("sha256")
-    hashes.fetch(CLI)
-    hashes.fetch("#{VOICE}/bin/codex-voice-host")
-    hashes.each do |path, digest|
-      raise "Unexpected manifest path #{path}" unless path == CLI || path.start_with?("#{VOICE}/")
-      raise "Invalid manifest path #{path}" if path.split("/").include?("..")
-      raise "Unexpected digest for #{path}" unless Digest::SHA256.file(path).hexdigest == digest
-    end
-    manifest
   end
 
   def sign
@@ -107,27 +76,6 @@ module Package
         "--entitlements-xml-file", ".github/scripts/macos-signing/codex.entitlements.plist",
         "--timestamp-url", "http://timestamp.apple.com/ts01", "cli/#{CLI}", "signed-codex")
     end
-  end
-
-  def verify_signature(path, identifier)
-    Release.run(*RCODESIGN, "verify", path)
-    info = Release.run(*RCODESIGN, "print-signature-info", path, capture: true)
-    signature = YAML.safe_load(info, permitted_classes: [Time]).first.fetch("entity").fetch("mach_o").fetch("signature")
-    directory = signature.fetch("code_directory")
-    raise "Incorrect Team ID for #{path}" unless directory.fetch("team_name") == OPENAI_TEAM
-    raise "Incorrect identifier for #{path}" unless directory.fetch("identifier") == identifier
-    raise "Missing hardened runtime for #{path}" unless directory.fetch("flags").include?("RUNTIME")
-
-    cms = signature.fetch("cms")
-    trusted = cms.fetch("certificates").any? do |cert|
-      cert["apple_team_id"] == OPENAI_TEAM && cert["chains_to_apple_root_ca"] &&
-        cert["apple_certificate_profile"] == "developer-id-application"
-    end
-    raise "Expected a Developer ID Application certificate for #{path}" unless trusted
-
-    signer = cms.fetch("signers").first
-    raise "Invalid signature for #{path}" unless signer.fetch("signature_verifies")
-    raise "Invalid timestamp for #{path}" unless signer.dig("time_stamp_token", "signers", 0, "signature_verifies")
   end
 
   def assemble

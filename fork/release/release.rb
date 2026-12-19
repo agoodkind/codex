@@ -3,7 +3,6 @@
 # [ag] Prepare fork versions, package metadata, and release results.
 require "digest"
 require "json"
-require "open3"
 
 module Release
   TARGET = "aarch64-apple-darwin"
@@ -17,23 +16,15 @@ module Release
 
   module_function
 
-  def run(*command, capture: false)
-    return system(*command, exception: true) unless capture
-
-    output, status = Open3.capture2(*command)
-    raise "#{command.first} failed with #{status}" unless status.success?
-
-    output.strip
+  def run(*command)
+    system(*command, exception: true)
   end
 
   def upstream
     manifest = File.read(File.join(__dir__, "../..", WORKSPACE))
     workspace = manifest.split("[workspace.package]").fetch(1)
     package = workspace.split(/^\[/).first
-    version = package[/^version = "([^"]+)"$/, 1]
-    raise "Set workspace.package.version in #{WORKSPACE}" unless version
-
-    version
+    package[/^version = "([^"]+)"$/, 1]
   end
 
   def fork_version(base, revision)

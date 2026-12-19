@@ -12,7 +12,7 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Queued builds calculate a version once from GitHub’s latest published tag. GitHub Actions publishes a draft after all uploads succeed.
 - GitHub Actions creates the notarization ZIP and release archives. Each build calculates a checksum directly from its compressed archive.
 - GitHub Actions downloads upstream packages for Mac and Linux builds and verifies `rcodesign` before installation.
-- Release scripts no longer recheck values that the fork’s own workflow produces: the signed Mac CLI’s signature and architecture, the Linux CLI version, the sandbox helper checksum, and the checksums of downloaded build archives.
+- Release scripts no longer check OpenAI’s package layout, voice file checksums, or Apple signatures. They also no longer recheck values that the fork’s own workflow produces: the signed Mac CLI’s signature and architecture, the Linux CLI version, the sandbox helper checksum, and the checksums of downloaded build archives.
 - Upstream sync imports GitHub’s latest stable Codex release and skips intermediate versions. Idle runs leave previous failures visible.
 - One action finds or opens an integration pull request and monitors it. Octokit also reads failed release jobs and updates Codex status.
 - Maintainers can run upstream sync manually from any branch. GitHub handles draft eligibility for automatic merges. Release status reports failures even when GitHub omits job details.
