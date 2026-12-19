@@ -40,7 +40,7 @@ export function recordsSnapshot(ref, snapshot) {
 }
 
 export function squashArguments(url, pr) {
-  if (pr.isDraft || pr.mergeable !== "MERGEABLE" || pr.autoMergeRequest) return [];
+  if (pr.mergeable !== "MERGEABLE" || pr.autoMergeRequest) return [];
   return ["pr", "merge", url, "--squash", "--auto", "--match-head-commit", pr.headRefOid];
 }
 

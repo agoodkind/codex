@@ -240,7 +240,7 @@ Before publication, GitHub Actions checks downloaded packages against checksums 
 
 Upstream imports and releases share [Record Codex status](../.github/actions/fork-status/action.yml). It reads the current status and checks for an integration pull request. GitHub rejects a write if another run updated the file since that read.
 
-[Release status](../.github/workflows/fork-release-status.yml) uses the commit and attempt from GitHub’s completion event. On success, it reports a published version when GitHub’s latest release targets that commit. On failure, it reports which job and step failed. It skips canceled runs.
+[Release status](../.github/workflows/fork-release-status.yml) uses the commit and attempt from GitHub’s completion event. On success, it reports a published version when GitHub’s latest release targets that commit. On failure, it reports **Release failed** and includes job and step details when available. It skips canceled runs.
 
 OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the verified voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
 

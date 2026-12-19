@@ -108,7 +108,7 @@ module Release
     output("update", JSON.generate(update))
   end
 
-  def failed_stages
+  def failure_detail
     jobs = JSON.parse(ENV.fetch("RELEASE_JOBS")).fetch("jobs")
     failures = []
 
@@ -123,9 +123,9 @@ module Release
       failures << stage
     end
 
-    raise "Missing failed release stage" if failures.empty?
+    return "Release failed" if failures.empty?
 
-    failures.join(", ")
+    "Release failed during #{failures.join(', ')}"
   end
 
   def report
@@ -133,7 +133,7 @@ module Release
       return status("published", nil, lookup: "releases/latest")
     end
 
-    status("blocked", "Release failed during #{failed_stages}")
+    status("blocked", failure_detail)
   end
 
   def test_version

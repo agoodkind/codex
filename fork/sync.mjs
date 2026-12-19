@@ -55,7 +55,6 @@ function monitor(version) {
     "headRefOid",
     "autoMergeRequest",
     "state",
-    "isDraft",
   ];
   const result = gh(CHECKS_TOKEN, "pr", "view", url, "--json", fields.join(","));
   const pr = JSON.parse(result);
