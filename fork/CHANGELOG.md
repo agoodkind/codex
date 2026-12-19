@@ -1,126 +1,353 @@
 # Codex fork changelog
 
-Each fork version combines the upstream OpenAI release number with a `+ag.` fork revision, such as `0.177.4+ag.1`. Release dates use UTC.
+Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
-## Unreleased
+## [PR #88](https://github.com/agoodkind/codex/pull/88)
+
+- Fork tests and Linux releases now keep compiler cache statistics during long builds, as macOS releases already do.
+- The changelog groups changes by pull request and links release tags to matching merge commits.
+
+## [PR #87](https://github.com/agoodkind/codex/pull/87) · [0.179.0+ag.5](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.5) · 2026-12-19
 
 - `/rename` now generates and saves a title from the current conversation without opening a dialog. `/rename <title>` still saves the supplied title. Tests cover repeated requests, saving the generated title, and resuming queued input.
 
+## [PR #86](https://github.com/agoodkind/codex/pull/86) · [0.179.0+ag.4](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.4) · 2026-12-19
+
 - Queued releases use the sync GitHub App to tag the commit that started each build.
+
+## [PR #85](https://github.com/agoodkind/codex/pull/85)
+
+- Pull requests require **Fork-only Linux x86-64**. Pushes to `main` run the same job for upstream import comparisons.
+- GitHub Actions stopped running the full Linux and macOS test suites after merges. This change restored the upstream daemon fixtures and terminal snapshots from before PRs #82 and #83.
+
+## [PR #83](https://github.com/agoodkind/codex/pull/83)
+
+- Terminal snapshot tests used a source build fixture to isolate the display from fork versions and cached update status.
+
+## [PR #84](https://github.com/agoodkind/codex/pull/84)
 
 - Local terminals can select environment variables with `tui.hook_context_env`. The first prompt and later turn starts supply those values to `UserPromptSubmit` hooks. Tests check local selection, queue storage, and isolation between prompts.
 
+## [PR #82](https://github.com/agoodkind/codex/pull/82)
+
+- Daemon installation tests read the version from each packaged executable and checked whether the platform supported automatic updates.
+
+## [PR #80](https://github.com/agoodkind/codex/pull/80) · [0.179.0+ag.3](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.3) · 2026-12-18
+
 - Tests and releases use OpenAI’s V8 source helper to verify the locked crate without fetching Chromium submodules.
 - Release builds use OpenAI’s package builder and layout checks. CLI and daemon updates reuse the standalone installer’s file checks.
-
-- GitHub Actions groups jobs under Tests, Release, and Upstream. Fork workflows use major version tags for external actions. GitHub Actions skips compiler cache statistics after a failed step.
-
+- GitHub Actions skips compiler cache statistics after a failed step.
 - Linux builds use OpenAI’s Cargo action. Archive tests check both architectures and reject a mismatched sandbox helper.
 - Linux x86-64 and ARM64 packages support CLI and managed daemon updates. The updater checks the archive checksum for the selected architecture before installation.
 - Linux cleanup continues looking for the running executable after a permission error. Restart tests check version failures on both platforms and signature failures on macOS.
-- Pull requests require **Fork-only Linux x86-64**. Pushes to `main` run the same job for upstream import comparisons.
+- GitHub Actions added full Linux and macOS test suites after merges. Tests, Release, and Upstream group the CI jobs. Fork workflows use major version tags for external actions.
+
+## [PR #81](https://github.com/agoodkind/codex/pull/81) · [0.179.0+ag.2](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.2) · 2026-12-18
+
 - In full-screen mode, opening `/status` lets the terminal handle mouse selection and link clicks on every tab.
 
+## [PR #77](https://github.com/agoodkind/codex/pull/77) · [0.179.0+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.1) · 2026-12-18
+
 - Regression tests check that the integration job recognizes a pass before or after a daemon log record and rejects a missing result.
-
 - The daemon startup test checks that repeated launches respect the configured update interval. On Apple silicon, the test uses a fork release manifest.
-
 - Codex 0.179.0 keeps the Chrome session open when it retries a failed connection to another MCP server. The browser test checks that the same session handles the next call and requests approval.
+
+## [PR #78](https://github.com/agoodkind/codex/pull/78) · [0.178.0+ag.13](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.13) · 2026-12-18
 
 - On macOS, the fork saves separate MCP logins and can renew shared OpenAI logins with permission. The next interactive launch offers Keychain access when a background check needs permission. **Deny** stops further requests. **Configuration > Sessions > Keychain access** allows a retry.
 - A failed Keychain save no longer writes plaintext credentials on macOS. File mode skips Keychain even for enterprise MCP servers. Tests cover simultaneous launches, permission choices, renewal, logout and file storage.
 
+## [PR #74](https://github.com/agoodkind/codex/pull/74) · [0.178.0+ag.12](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.12) · 2026-12-17
+
 - The macOS upgrade tests measure the time until the original daemon exits. They check two replacements and a separate upgrade from a release that cannot supply recovery context.
 
-- Codex checks saved tool results when it resumes interrupted work. Tests check which chats qualify for recovery and exclude credentials from command details.
+## [PR #73](https://github.com/agoodkind/codex/pull/73)
+
+- Codex explains server updates in saved chat history and reports forced stops in **Updates**. Tests check the message after reconnecting and older records that omit conversation counts.
+
+## [PR #72](https://github.com/agoodkind/codex/pull/72)
+
+- The CLI preserves unconfirmed messages and parked answers during a restart. A voice call ends when the client restarts. Tests cover pending input and completed captions.
+
+## [PR #71](https://github.com/agoodkind/codex/pull/71)
+
 - Codex preserves committed Code Mode values in memory across upgrades and client configuration changes on reconnect. Tests check the next cell ID and the release of an observed child after its parent unloads.
 - Managed updates limit the original daemon to five seconds after verification. Tests cover the deadline across updater restarts and exclude chats that already transferred from recovery.
 
+## [PR #70](https://github.com/agoodkind/codex/pull/70)
+
 - Codex stops launching separate workers for commands, network proxies, model responses, compaction and voice calls. The integration tests still check direct transfer of questions and approvals.
+
+## [PR #69](https://github.com/agoodkind/codex/pull/69)
+
+- Codex checks saved tool results when it resumes interrupted work. Tests check which chats qualify for recovery and exclude credentials from command details.
+
+## [PR #68](https://github.com/agoodkind/codex/pull/68) · [0.178.0+ag.11](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.11) · 2026-12-16
 
 - The updater hashes both executables before the server starts its confirmation timer. Tests check file replacement and path changes before confirmation.
 
+## [PR #67](https://github.com/agoodkind/codex/pull/67)
+
+- A worker keeps the first model response on a new WebSocket open across a server update when both servers support `responses/v2`.
+
+## [PR #66](https://github.com/agoodkind/codex/pull/66)
+
+- A worker keeps the live WebRTC connection open while the replacement server verifies the account and provider address.
+
+## [PR #63](https://github.com/agoodkind/codex/pull/63)
+
+- A macOS test exercises two consecutive managed updates while Codex processes live work.
+
+## [PR #62](https://github.com/agoodkind/codex/pull/62)
+
+- Codex can resume HTTP compaction during an update. Terminal commands can return available output and a session ID once the worker confirms launch and input.
+
+## [PR #61](https://github.com/agoodkind/codex/pull/61)
+
+- A worker keeps streaming HTTP responses open across managed server updates.
+
+## [PR #60](https://github.com/agoodkind/codex/pull/60)
+
+- A compatible replacement CLI can reconnect to the running WebRTC audio helper after it verifies the chat and call ID.
+
+## [PR #59](https://github.com/agoodkind/codex/pull/59)
+
 - Managed servers can transfer a local command awaiting its first approval before launch. Tests check the original command and count launches after approval and denial across two daemon exits.
-
 - Managed servers can transfer a pending local permission request. A regression test checks the grant after two daemon exits.
-
 - Compatible managed servers can transfer a single blocking question after the model finishes its response. Tests cover repeated updates, competing answers, disconnects and compatibility with older servers.
-- Codex accepts side conversations and ordinary forks during a rolling daemon update. Tests cover requests during transfer, rollback, and the first turn in a fork while the parent waits for a reply.
-- The replacement server now preserves the chat’s reasoning effort during a managed update. The daemon handoff tests can run different Codex releases and verify settings after the new server takes over.
-- Codex replaces the terminal launcher after a successful CLI update. It reopens side chats and reserves temporary chats in memory. Tests cover parent selection, the side draft, and the local daemon’s confirmation.
-- The CLI preserves unconfirmed messages and parked answers during a restart. A voice call ends when the client restarts. Tests cover pending input and completed captions.
-- During CLI updates, Codex preserves partial answers to tool forms and questions. Tests verify that Codex restores the matching draft without submitting an answer.
+
+## [PR #58](https://github.com/agoodkind/codex/pull/58)
+
+- Terminal workers keep remote commands and fixed local proxies running across server updates.
+
+## [PR #57](https://github.com/agoodkind/codex/pull/57)
+
+- Codex issues a new reconnect ticket when a replacement server takes control of a terminal.
+
+## [PR #65](https://github.com/agoodkind/codex/pull/65) · [0.178.0+ag.10](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.10) · 2026-12-16
+
 - The CLI explains fork and settings failures and logs the server’s response with the request and chat IDs. The update notice shows why the server refused a turn. Tests cover draft recovery, invalid settings, connection failures, unexpected server errors, and secret redaction.
 
-- On Macs with Apple silicon, the CLI waits five quiet seconds to restart in a focused terminal and skips that wait in the background. F6 postpones either restart for 15 minutes. Tests cover consecutive updates during an active turn, focus changes, drafts, pasted input, the external editor, and transcript search.
+## [PR #56](https://github.com/agoodkind/codex/pull/56) · [0.178.0+ag.9](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.9) · 2026-12-16
 
 - Open terminals check GitHub every minute and share manifest requests with the daemon. The CLI prioritizes published releases over outdated build notices and reports failed refreshes. Tests cover concurrent checks, interrupted requests, conditional responses, retry delays, and version ordering.
 
-- Codex explains server updates in saved chat history and reports forced stops in **Updates**. Tests check the message after reconnecting and older records that omit conversation counts.
-- The Updates tab separates session and installed versions and shows both servers during a handoff. Tests cover server selection, rollback, stale release links, and distinct publication times for OpenAI and the fork.
+## [PR #55](https://github.com/agoodkind/codex/pull/55) · [0.178.0+ag.8](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.8) · 2026-12-16
+
+- The replacement server now preserves the chat’s reasoning effort during a managed update. The daemon handoff tests can run different Codex releases and verify settings after the new server takes over.
+
+## [PR #53](https://github.com/agoodkind/codex/pull/53) · [0.178.0+ag.7](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.7) · 2026-12-16
+
+- On Macs with Apple silicon, the CLI waits five quiet seconds to restart in a focused terminal and skips that wait in the background. F6 postpones either restart for 15 minutes. Tests cover consecutive updates during an active turn, focus changes, drafts, pasted input, the external editor, and transcript search.
+
+## [PR #54](https://github.com/agoodkind/codex/pull/54) · [0.178.0+ag.6](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.6) · 2026-12-16
 
 - Codex starts generating a suggestion as soon as a background chat finishes a reply. Tests check that main chats, forks, and saved or temporary side chats request suggestions before anyone selects them. They also check that each chat displays its own suggestion when requests finish out of order.
+
+## [PR #51](https://github.com/agoodkind/codex/pull/51) · [0.178.0+ag.5](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.5) · 2026-12-16
+
+- Codex replaces the terminal launcher after a successful CLI update. It reopens side chats and reserves temporary chats in memory. Tests cover parent selection, the side draft, and the local daemon’s confirmation.
+- During CLI updates, Codex preserves partial answers to tool forms and questions. Tests verify that Codex restores the matching draft without submitting an answer.
+
+## [PR #50](https://github.com/agoodkind/codex/pull/50)
+
+- A private worker keeps each supported local command running across consecutive server updates.
+
+## [PR #49](https://github.com/agoodkind/codex/pull/49)
+
+- Codex accepts side conversations and ordinary forks during a rolling daemon update. Tests cover requests during transfer, rollback, and the first turn in a fork while the parent waits for a reply.
+
+## [PR #47](https://github.com/agoodkind/codex/pull/47) · [0.178.0+ag.4](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.4) · 2026-12-16
+
+- On Apple silicon, terminals that use the managed server can restart the CLI during an active turn. Sessions that use `--no-daemon` install the update on the next launch.
+
+## [PR #46](https://github.com/agoodkind/codex/pull/46)
+
+- Codex refreshes stale release information and shares CLI update checks across terminals.
+
+## [PR #45](https://github.com/agoodkind/codex/pull/45)
+
+- The Updates tab separates session and installed versions and shows both servers during a handoff. Tests cover server selection, rollback, stale release links, and distinct publication times for OpenAI and the fork.
+
+## [PR #44](https://github.com/agoodkind/codex/pull/44) · [0.178.0+ag.3](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.3) · 2026-12-16
+
 - Codex finishes prompt suggestions in the background during draft edits and chat switches. Saved chats restore the result after a restart. Escape dismisses the suggestion for that turn. Tests count requests while the model response is pending and check that Codex preserves drafts and displays each result in the correct chat.
+
+## [PR #43](https://github.com/agoodkind/codex/pull/43) · [0.178.0+ag.2](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.2) · 2026-12-16
+
+- Codex requests a suggestion as soon as a new side chat opens with an empty composer. A fullscreen test checks that the composer shows **Generating suggestion…** while tool servers start.
+
+## [PR #41](https://github.com/agoodkind/codex/pull/41) · [0.178.0+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.178.0%2Bag.1) · 2026-12-16
 
 - Codex 0.178.0 uses the MCP client’s native skill types for discovery and file verification. Tests cover paginated results and altered supporting files.
 
+## [PR #42](https://github.com/agoodkind/codex/pull/42) · [0.177.4+ag.23](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.23) · 2026-12-15
+
+- The importer requests squash merges and tracks the upstream snapshot across releases. Tests cover consecutive imports, workflow preservation, and conflicts that require manual resolution.
+
+## [PR #39](https://github.com/agoodkind/codex/pull/39)
+
 - On Apple silicon, the managed daemon checks for fork releases every five minutes by default. It retries temporary manifest failures and respects GitHub’s retry delay. The daemon version command reports the latest check and next attempt. Tests cover timeouts, rate limits, manual updates during retries, and log growth across 1,000 failures.
+
+## [PR #40](https://github.com/agoodkind/codex/pull/40) · [0.177.4+ag.22](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.22) · 2026-12-15
+
 - The empty composer shows **Generating suggestion…** while Codex prepares a follow-up. Saved chats use `thread/sample` to reuse the conversation’s prompt cache and request low reasoning effort. Tests cover saved side chat replies, cancellation, timeouts, and draft protection.
 
-- Codex keeps chats available when a daemon update fails after the replacement accepts a turn. Tests cover fresh connections, pending approvals, writer conflicts, and unsent drafts with attachments.
+## [PR #38](https://github.com/agoodkind/codex/pull/38) · [0.177.4+ag.21](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.21) · 2026-12-15
 
-- Cargo builds Apple Silicon releases without debug line tables to reduce memory use. Fork packages did not include those tables, and optimization settings still match upstream.
 - Cargo links the Apple Silicon `codex` binary with every runner core after it compiles the dependencies two at a time. The release job summary reports the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
 - Pull requests that change the release build cross-compile the Apple Silicon CLI without signing or publishing it.
-- GitHub Actions queues fork tests and Apple Silicon releases when another run is active. Each successful release build publishes its own revision. Tests cover consecutive pushes, failed builds, and older reruns.
-- Codex reports `codex resume <thread-id>` by name to terminals that support OSC 7577, including under `danger-full-access`. Rex can match its built-in rule and run the CLI that the restart shell finds on `PATH`. Tests cover the command, independent panes, conversation switches, executable location checks, and an unknown terminal brand.
-- The new `tools.experimental_request_user_input.blocking_only` setting makes Codex wait for an answer in the standard picker. Tests cover tool selection, question instructions, timeouts, and answers in Plan and Default modes.
-- Compatible managed servers migrate running chats and nested subagents during scheduled and manual updates. Unfinished turns retain their IDs, environment, pending tool results and unread command output.
-- On macOS, the fork can use the ChatGPT Chrome extension from a custom CLI or daemon session. It requires OpenAI’s standalone Codex installation. Tests cover registration selection, chat isolation, approval requests, and disconnects.
-- Cargo can reuse the terminal interface library when only the fork revision changes.
-- The CLI releases its update lock when the check finishes, even if a child process still has the file open.
-- Temporary chats transfer in memory without saving a transcript. The terminal accepts edits during migration. It restores unsent drafts and attachments and retries a temporary writer conflict during a confirmed update.
+
+## [PR #36](https://github.com/agoodkind/codex/pull/36) · [0.177.4+ag.20](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.20) · 2026-12-15
+
 - Compatible daemons keep chats accessible after the updater disconnects. A replacement updater can finish the update or return conversations to the original daemon. The daemon version command reports the update phase, ownership, and failures.
 - Codex releases obsolete ownership records after promotion, limits pending requests and retries, and combines repeated handoff diagnostics. Tests cover a second rollback, disconnected clients, late replies, and executable replacement.
 - Tests cover overlapping approvals, agent recovery, concurrent installers, cancellation, steering, queued messages, reconnecting during an active turn, and reversing a partial update.
+
+## [PR #37](https://github.com/agoodkind/codex/pull/37) · [0.177.4+ag.19](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.19) · 2026-12-15
+
+- Cargo builds Apple Silicon releases without debug line tables to reduce memory use. Fork packages did not include those tables, and optimization settings still match upstream.
+
+## [PR #34](https://github.com/agoodkind/codex/pull/34) · [0.177.4+ag.18](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.18) · 2026-12-15
+
+- Codex keeps chats available when a daemon update fails after the replacement accepts a turn. Tests cover fresh connections, pending approvals, writer conflicts, and unsent drafts with attachments.
+
+## [PR #33](https://github.com/agoodkind/codex/pull/33)
+
+- Compatible managed servers migrate running chats and nested subagents during scheduled and manual updates. Unfinished turns retain their IDs, environment, pending tool results and unread command output.
+- Temporary chats transfer in memory without saving a transcript. The terminal accepts edits during migration. It restores unsent drafts and attachments and retries a temporary writer conflict during a confirmed update.
+
+## [PR #30](https://github.com/agoodkind/codex/pull/30) · [0.177.4+ag.17](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.17) · 2026-12-15
+
+- Idle chats accept new messages until the server starts transferring the chat. Codex saves unread subagent results during the update.
+
+## [PR #31](https://github.com/agoodkind/codex/pull/31) · [0.177.4+ag.16](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.16) · 2026-12-15
+
+- GitHub Actions queues fork tests and Apple Silicon releases when another run is active. Each successful release build publishes its own revision. Tests cover consecutive pushes, failed builds, and older reruns.
+
+## [PR #28](https://github.com/agoodkind/codex/pull/28) · [0.177.4+ag.15](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.15) · 2026-12-15
+
+- Codex reports `codex resume <thread-id>` by name to terminals that support OSC 7577, including under `danger-full-access`. Rex can match its built-in rule and run the CLI that the restart shell finds on `PATH`. Tests cover the command, independent panes, conversation switches, executable location checks, and an unknown terminal brand.
+
+## [PR #29](https://github.com/agoodkind/codex/pull/29)
+
+- The new `tools.experimental_request_user_input.blocking_only` setting makes Codex wait for an answer in the standard picker. Tests cover tool selection, question instructions, timeouts, and answers in Plan and Default modes.
+
+## [PR #27](https://github.com/agoodkind/codex/pull/27) · [0.177.4+ag.14](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.14) · 2026-12-14
+
+- On macOS, the fork can use the ChatGPT Chrome extension from a custom CLI or daemon session. It requires OpenAI’s standalone Codex installation. Tests cover registration selection, chat isolation, approval requests, and disconnects.
+
+## [PR #26](https://github.com/agoodkind/codex/pull/26) · [0.177.4+ag.13](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.13) · 2026-12-14
+
+- The CLI releases its update lock when the check finishes, even if a child process still has the file open.
+- In the header, **update** opens the release runs during a build and the specific workflow run for a failed or stalled update. Codex hides this message while the server updates the conversation.
+- During an update, the replacement server accepts new chats and takes over idle chats while the original server finishes active work.
+
+## [PR #25](https://github.com/agoodkind/codex/pull/25) · [0.177.4+ag.12](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.12) · 2026-12-14
+
+- Cargo can reuse the terminal interface library when only the fork revision changes.
+
+## [PR #24](https://github.com/agoodkind/codex/pull/24) · [0.177.4+ag.11](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.11) · 2026-12-14
+
+- Test and release jobs upload Cargo timing reports and log CPU and memory use. Only builds on `main` save caches.
+
+## [PR #23](https://github.com/agoodkind/codex/pull/23) · [0.177.4+ag.10](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.10) · 2026-12-14
+
+- Codex opens saved chats in a locked view during server updates and retries the connection automatically.
+
+## [PR #22](https://github.com/agoodkind/codex/pull/22) · [0.177.4+ag.9](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.9) · 2026-12-14
+
+- Apple silicon release builds disable the `sccache` idle timeout to preserve compiler statistics during long builds.
+
+## [PR #20](https://github.com/agoodkind/codex/pull/20) · [0.177.4+ag.8](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.8) · 2026-12-14
+
+- Scheduled server updates let active turns finish and pause new turns during the update.
+
+## [PR #21](https://github.com/agoodkind/codex/pull/21) · [0.177.4+ag.7](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.7) · 2026-12-14
+
+- GitHub Actions archives the local `sccache` directory for fork tests and Apple silicon builds.
+
+## [PR #19](https://github.com/agoodkind/codex/pull/19)
+
+- Fork tests and Apple silicon releases use `sccache` to reuse compiler output.
+
+## [PR #18](https://github.com/agoodkind/codex/pull/18) · [0.177.4+ag.6](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.6) · 2026-12-13
+
+- On macOS, the CLI and background server can install updates even when the Mac has not yet cached Apple's notarization ticket.
+
+## [PR #17](https://github.com/agoodkind/codex/pull/17) · [0.177.4+ag.5](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.5) · 2026-12-13
+
 - The `$` picker lists prompts and skills from connected MCP servers. Codex loads the selected instructions on submission and restores the draft if loading fails.
 - Fork tests cover MCP discovery, picker selection, history recall, argument handling, and skill file verification.
-- On macOS, the CLI and background server can install updates even when the Mac has not yet cached Apple's notarization ticket.
+
+## [PR #16](https://github.com/agoodkind/codex/pull/16)
+
 - On macOS and Linux, Codex reads login shell exports at startup. Each interactive launch updates shell variables for every session’s next turn, including Remote Control.
 - A macOS installer registers a LaunchAgent to start Codex at login.
 - Fork tests check local socket access, turn isolation, variable removal, hooks, and MCP authentication and connection reuse.
-- In the header, **update** opens the release runs during a build and the specific workflow run for a failed or stalled update. Codex hides this message while the server updates the conversation.
-- At startup, Codex shows update progress below the running version and links the version to an active integration pull request when one exists.
-- Codex requests a suggestion as soon as a new side chat opens with an empty composer. A fullscreen test checks that the composer shows **Generating suggestion…** while tool servers start.
-- Forked conversations and side chats request a prompt suggestion from inherited history before their first local message, while new conversations with an empty history wait for the first reply.
+
+## [PR #15](https://github.com/agoodkind/codex/pull/15) · [0.177.4+ag.4](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.4) · 2026-12-13
+
+- The **Run** link in the header opens the release workflow during a build.
+
+## [PR #14](https://github.com/agoodkind/codex/pull/14) · [0.177.4+ag.3](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.3) · 2026-12-13
+
 - Automated tests verify that reopened, forked, and side chats display a prompt suggestion before their first local message.
 - On `integrate/*` branches, the **Fork tests** job blocks automatic merging if the pull request omits or ignores any `ag_` Rust test that passed on `main`.
-- The importer requests squash merges and tracks the upstream snapshot across releases. Tests cover consecutive imports, workflow preservation, and conflicts that require manual resolution.
 
-## [0.177.4+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.1) · December 13, 2026
+## [PR #13](https://github.com/agoodkind/codex/pull/13) · [0.177.4+ag.2](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.2) · 2026-12-13
 
-- Codex requests a prompt suggestion when a conversation reopens with an empty composer, and temporary side chats use their live conversation history.
+- Forked conversations and side chats request a prompt suggestion from inherited history before their first local message, while new conversations with an empty history wait for the first reply.
+- The composer hides suggestions during tool startup without canceling the request. A new turn cancels the previous request.
+
+## [PR #12](https://github.com/agoodkind/codex/pull/12)
+
+- At startup, Codex shows update progress below the running version and links the version to an active integration pull request when one exists.
+
+## [PR #11](https://github.com/agoodkind/codex/pull/11) · [0.177.4+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.177.4%2Bag.1) · 2026-12-13
+
+- The `[ag]` marker identifies fork changes during upstream imports.
+
+## [PR #10](https://github.com/agoodkind/codex/pull/10)
+
+- The fork imported OpenAI Codex 0.177.4.
+
+## [PR #9](https://github.com/agoodkind/codex/pull/9)
+
 - Upstream sync checks for the next stable OpenAI release while GitHub Actions builds an earlier version.
 
-## [0.177.3+ag.4](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.4) · December 12, 2026
+## [PR #8](https://github.com/agoodkind/codex/pull/8)
+
+- Codex requests a prompt suggestion when a conversation reopens with an empty composer, and temporary side chats use their live conversation history.
+
+## [PR #5](https://github.com/agoodkind/codex/pull/5) · [0.177.3+ag.4](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.4) · 2026-12-12
+
+- GitHub Actions originally canceled an active release build when a newer merge started another build. PR #31 later introduced a queue.
+
+## [PR #7](https://github.com/agoodkind/codex/pull/7)
+
+- On Macs with Apple silicon, managed background servers install verified fork updates automatically and wait until active work finishes before restarting.
+
+## [PR #6](https://github.com/agoodkind/codex/pull/6)
 
 - Opening the **Updates** tab in `/status` compares the background server version against the CLI upstream version and displays release links, integration progress, and the last update check.
-- Fork release packages include the full CLI version in their metadata so the background server accepts fork builds during installation.
-- On Macs with Apple silicon, managed background servers install verified fork updates automatically and wait until active work finishes before restarting.
-- GitHub Actions cancels an in-progress release build when a newer merge starts another build.
 
-## [0.177.3+ag.3](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.3) · December 12, 2026
+## [PR #4](https://github.com/agoodkind/codex/pull/4)
+
+- Fork release packages include the full CLI version in their metadata. The background server checks that version during installation.
+
+## [PR #3](https://github.com/agoodkind/codex/pull/3) · [0.177.3+ag.3](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.3) · 2026-12-12
 
 - Typing hides the active prompt suggestion, and clearing the draft restores that suggestion.
-- Tapping a prompt suggestion copies it into the composer for editing, Space also accepts it when a connected Rex mobile client owns the pane, and `tui.prompt_suggestion_key` configures the acceptance key.
+- Tapping a prompt suggestion copies it into the composer for editing. Space also accepts it when a connected Rex mobile client owns the pane. The `tui.prompt_suggestion_key` setting controls the acceptance key.
 - Startup headers show update status and link to the active integration pull request.
 - Codex removes older fork packages once running processes stop using them.
 
-## [0.177.3+ag.2](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.2) · December 12, 2026
+## [PR #2](https://github.com/agoodkind/codex/pull/2) · [0.177.3+ag.2](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.2) · 2026-12-12
 
 - GitHub Actions runs all fork tests in a single job and caches Cargo dependencies and build outputs.
 
-## [0.177.3+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.1) · December 12, 2026
+## [PR #1](https://github.com/agoodkind/codex/pull/1) · [0.177.3+ag.1](https://github.com/agoodkind/codex/releases/tag/v0.177.3%2Bag.1) · 2026-12-12
 
 - Codex displays a prompt suggestion after each successful reply. Pressing Tab copies the suggestion into the composer for editing, and pressing Escape dismisses it.
 - Both the startup header and `codex --version` display the fork revision.

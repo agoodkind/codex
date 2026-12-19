@@ -16,7 +16,9 @@ env:
   CARGO_INCREMENTAL: "0"
   CODEX_FORK_REVISION: "1"
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+  RUSTC_WRAPPER: sccache
   RUST_MIN_STACK: "8388608"
+  SCCACHE_IDLE_TIMEOUT: "0"
 
 jobs:
   tests:
@@ -26,8 +28,6 @@ jobs:
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    env:
-      RUSTC_WRAPPER: sccache
     defaults:
       run:
         working-directory: codex-rs
