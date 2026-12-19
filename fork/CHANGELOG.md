@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## Unreleased
+
+- `tui.prompt_suggestion_model` selects the model for next-message suggestions. `tui.thread_title_model` selects the model for automatic titles and `/rename` without arguments. Tests check model selection in saved and temporary chats and failure handling when a model is unavailable.
+
 ## [PR #88](https://github.com/agoodkind/codex/pull/88)
 
 - Fork tests and Linux releases now keep compiler cache statistics during long builds, as macOS releases already do.
