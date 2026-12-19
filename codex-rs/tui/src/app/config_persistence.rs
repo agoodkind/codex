@@ -520,6 +520,10 @@ impl App {
             self.local_settings.tui.prompt_suggestion_key;
         self.chat_widget.local_settings.tui.prompt_suggestions =
             self.local_settings.tui.prompt_suggestions;
+        self.chat_widget.local_settings.tui.prompt_suggestion_model =
+            self.local_settings.tui.prompt_suggestion_model.clone();
+        self.chat_widget.local_settings.tui.thread_title_model =
+            self.local_settings.tui.thread_title_model.clone();
         if !self.local_settings.tui.prompt_suggestions_enabled() {
             self.chat_widget.clear_prompt_suggestion();
             self.threads.suggestions.clear();

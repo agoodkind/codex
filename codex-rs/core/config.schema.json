@@ -6131,6 +6131,10 @@
           "default": "auto",
           "description": "Choose the key that accepts a suggestion for editing. Auto uses Tab and also accepts Space when a Rex mobile app owns the pane."
         },
+        "prompt_suggestion_model": {
+          "description": "Override the conversation model for next-message suggestions.",
+          "type": "string"
+        },
         "prompt_suggestions": {
           "default": true,
           "description": "Suggest a next message after successful turns. Defaults to `true`.",
@@ -6253,6 +6257,10 @@
         "theme": {
           "default": null,
           "description": "Syntax highlighting theme name (kebab-case).\n\nWhen set, overrides automatic light/dark theme detection. Use `/theme` in the TUI or see `$CODEX_HOME/themes` for custom themes.",
+          "type": "string"
+        },
+        "thread_title_model": {
+          "description": "Choose the model for automatic titles and /rename without arguments.",
           "type": "string"
         },
         "vim_mode_default": {

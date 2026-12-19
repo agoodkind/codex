@@ -1053,6 +1053,12 @@ pub struct Tui {
     #[schemars(default = "default_true")]
     pub prompt_suggestions: Option<bool>,
 
+    /// Override the conversation model for next-message suggestions.
+    pub prompt_suggestion_model: Option<String>,
+
+    /// Choose the model for automatic titles and /rename without arguments.
+    pub thread_title_model: Option<String>,
+
     /// The 2026 recap has been watched or explicitly dismissed on this device.
     #[serde(default)]
     pub recap_2026_seen: bool,

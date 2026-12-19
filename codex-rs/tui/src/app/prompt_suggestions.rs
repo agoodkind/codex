@@ -36,6 +36,7 @@ async fn sample_suggestion(
     request: &SuggestionRequest,
     turn_id: &str,
     rename: bool,
+    model: Option<String>,
 ) -> Option<String> {
     let request_id = RequestId::String(format!("suggestion-sample-{}", request.id));
     let sample = handle.request_typed::<ThreadSampleResponse>(ClientRequest::ThreadSample {
@@ -44,6 +45,7 @@ async fn sample_suggestion(
             thread_id: request.thread_id.to_string(),
             expected_turn_id: turn_id.to_owned(),
             allow_in_progress_turn: rename,
+            model,
             prompt: if rename {
                 super::thread_title::rename_prompt()
             } else {
@@ -69,9 +71,12 @@ async fn sample_suggestion(
         _ = request.cancellation.cancelled() => {},
         _ = tokio::time::sleep(SUGGESTION_TIMEOUT) => {},
         result = sample => {
-            let Ok(response) = result else {
-                tracing::debug!("prompt suggestion sample failed");
-                return None;
+            let response = match result {
+                Ok(response) => response,
+                Err(error) => {
+                    tracing::warn!(%error, rename, "thread/sample failed");
+                    return None;
+                }
             };
             if response.source_turn_id != turn_id {
                 return None;
@@ -274,6 +279,12 @@ impl App {
         let handle = app_server.request_handle();
         let backend_id = app_server.backend_id();
         let rename = title_cancel.is_some();
+        let settings = &widget.local_settings.tui;
+        let model = if rename {
+            settings.thread_title_model.clone()
+        } else {
+            settings.prompt_suggestion_model.clone()
+        };
         let completion = events.clone();
         let finish = move |request: SuggestionRequest,
                            temporary_thread_id,
@@ -298,13 +309,13 @@ impl App {
         };
         if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
             tokio::spawn(async move {
-                let text = sample_suggestion(&handle, &request, &turn_id, rename).await;
+                let text = sample_suggestion(&handle, &request, &turn_id, rename, model).await;
                 finish(request, None, text);
             });
             return;
         }
 
-        // [ag] Fork the original chat with its own model and workspace.
+        // [ag] Keep the original workspace and provider for both generation tasks.
         let config = widget.config_ref();
         let cwd = if app_server.uses_remote_workspace() {
             app_server
@@ -316,7 +327,7 @@ impl App {
         };
         let mut params = ThreadForkParams {
             thread_id: request.thread_id.to_string(),
-            model: Some(widget.current_model().to_string()),
+            model: Some(model.unwrap_or_else(|| widget.current_model().to_string())),
             model_provider: Some(config.model_provider_id.clone()),
             service_tier: Some(widget.current_service_tier().map(str::to_owned)),
             cwd: Some(cwd.clone()),
@@ -373,10 +384,13 @@ impl App {
                     params,
                 })
                 .await;
-            let Ok(fork) = fork else {
-                tracing::debug!("could not start prompt suggestion fork");
-                request.cancellation.cancel();
-                return;
+            let fork = match fork {
+                Ok(fork) => fork,
+                Err(error) => {
+                    tracing::warn!(%error, rename, "could not start generation fork");
+                    request.cancellation.cancel();
+                    return;
+                }
             };
             let thread = fork.thread.id;
             let Ok(temporary_thread_id) = ThreadId::from_string(&thread) else {
@@ -442,6 +456,11 @@ impl App {
                 )
                 .await;
                 request.generation_finished.cancel();
+                if let Err(error) = &result
+                    && !request.cancellation.is_cancelled()
+                {
+                    tracing::warn!(%error, rename, "generation fork failed");
+                }
                 if rename {
                     result.ok()
                 } else {

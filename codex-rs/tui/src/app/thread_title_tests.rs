@@ -443,6 +443,10 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
         /*initial_user_message*/ None,
     )
     .await?;
+    if matches!(scenario, TitleScenario::Automatic) {
+        app.chat_widget.local_settings.tui.thread_title_model = Some("gpt-5.4".into());
+        app.chat_widget.local_settings.tui.prompt_suggestion_model = Some("gpt-5.1".into());
+    }
     app.ensure_thread_channel(thread_id)
         .store
         .lock()
@@ -617,6 +621,11 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
     assert!(app.threads.pending_thread_titles.is_empty());
 
     let request = response.single_request();
+    if matches!(scenario, TitleScenario::Automatic) {
+        assert_eq!(request.body_json()["model"], "gpt-5.4");
+    } else {
+        assert_eq!(request.body_json()["model"], "gpt-5.2");
+    }
     assert!(
         request
             .message_input_texts("user")

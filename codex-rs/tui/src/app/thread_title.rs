@@ -84,7 +84,9 @@ impl App {
             return;
         };
         let cancellation = entry.insert(CancellationToken::new()).clone();
-        let model = if (matches!(&request_handle, AppServerRequestHandle::Cloud(_))
+        let model = if let Some(model) = &self.chat_widget.local_settings.tui.thread_title_model {
+            model.clone()
+        } else if (matches!(&request_handle, AppServerRequestHandle::Cloud(_))
             || self.chat_widget.config_ref().model_provider_id == "openai")
             && self.chat_widget.has_chatgpt_account()
             && self
@@ -227,7 +229,7 @@ impl App {
         {
             Ok(id) => id,
             Err(error) => {
-                tracing::debug!(%error, "failed to start title-generation thread");
+                tracing::warn!(%error, "failed to start title-generation thread");
                 self.finish_thread_title_generation(thread_id, destination);
                 if let (Some(writer), Some(title)) = (save_name, fallback_title) {
                     tokio::spawn(async move { writer.save(title, &cancellation).await });
