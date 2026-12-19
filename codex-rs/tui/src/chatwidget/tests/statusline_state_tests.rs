@@ -33,7 +33,7 @@ async fn statusline_state_projects_the_displayed_settings() {
         json!({
             "account": {"rate_limits": []},
             "app": {
-                "cli_version": codex_build_info::runtime_version(),
+                "cli_version": CODEX_CLI_VERSION,
                 "ui_extensions_version": UI_EXTENSIONS_VERSION,
                 "display_mode": "standard"
             },

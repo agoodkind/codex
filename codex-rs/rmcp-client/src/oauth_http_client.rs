@@ -36,7 +36,7 @@ use url::Url;
 
 use crate::auth_status::OAuthDiscoveryTimeout;
 use crate::http_client_adapter::StreamableHttpRedirectMode;
-use crate::utils::mcp_user_agent;
+use crate::utils::MCP_USER_AGENT;
 use crate::www_authenticate::discovery_challenges;
 
 const MAX_OAUTH_HTTP_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
@@ -247,11 +247,11 @@ impl OAuthHttpClientAdapter {
         }
         let has_resource_only_headers = is_resource_origin
             && headers.iter().any(|(name, value)| {
-                name != USER_AGENT || value != HeaderValue::from_static(mcp_user_agent())
+                name != USER_AGENT || value != HeaderValue::from_static(MCP_USER_AGENT)
             });
         headers.extend(parts.headers);
         if !is_resource_origin {
-            headers.insert(USER_AGENT, HeaderValue::from_static(mcp_user_agent()));
+            headers.insert(USER_AGENT, HeaderValue::from_static(MCP_USER_AGENT));
         }
         let redirect_policy = oauth_redirect_policy(
             self.redirect_mode,

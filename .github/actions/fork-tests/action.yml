@@ -9,11 +9,11 @@ runs:
       run: sudo apt-get update
     - shell: bash
       run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
-    - uses: ./.github/actions/fork-cargo
     - name: Set the fork test build version
       shell: bash
       working-directory: codex-rs
       run: ruby ../fork/release/release.rb test-version
+    - uses: ./.github/actions/fork-cargo
     - name: Run fork tests
       shell: bash
       working-directory: codex-rs

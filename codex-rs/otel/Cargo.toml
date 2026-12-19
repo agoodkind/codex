@@ -15,7 +15,6 @@ workspace = true
 [dependencies]
 arc-swap = { workspace = true }
 bytes = { workspace = true }
-codex-build-info = { workspace = true }
 codex-http-client = { workspace = true }
 opentelemetry-http = "0.31.0"
 chrono = { workspace = true }

@@ -665,7 +665,7 @@ impl SessionTelemetry {
                 service_tier: None,
                 model_reasoning_effort: None,
                 log_user_prompts,
-                app_version: codex_build_info::runtime_version(),
+                app_version: env!("CARGO_PKG_VERSION"),
                 terminal_type,
             },
             metrics: crate::metrics::global(),

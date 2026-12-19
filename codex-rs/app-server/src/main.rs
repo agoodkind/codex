@@ -29,7 +29,7 @@ const MANAGED_CONFIG_PATH_ENV_VAR: &str = "CODEX_APP_SERVER_MANAGED_CONFIG_PATH"
 const DISABLE_MANAGED_CONFIG_ENV_VAR: &str = "CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG";
 
 #[derive(Debug, Parser)]
-#[command(version = codex_build_info::runtime_version())]
+#[command(version)]
 struct AppServerArgs {
     #[command(flatten)]
     server_startup: codex_utils_cli::ServerStartupOptions,
@@ -87,7 +87,6 @@ struct AppServerArgs {
 }
 
 fn main() -> anyhow::Result<()> {
-    codex_build_info::initialize!();
     let remote_control_disabled = codex_app_server::take_remote_control_disabled_env();
     arg0_dispatch_or_else(move |arg0_paths: Arg0DispatchPaths| async move {
         let AppServerArgs {

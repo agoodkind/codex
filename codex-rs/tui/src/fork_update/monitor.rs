@@ -242,7 +242,7 @@ fn restore_selection(
 
 /// Recheck the current selection just before replacing the running CLI.
 pub fn revalidate(candidate: &Path) -> Result<()> {
-    revalidate_for(candidate, codex_build_info::runtime_version())
+    revalidate_for(candidate, env!("CARGO_PKG_VERSION"))
 }
 
 /// A supervisor may have already launched a newer CLI than its own executable.
@@ -407,7 +407,7 @@ pub(crate) fn monitor(
         .to_path_buf();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let executable = std::env::current_exe()?.canonicalize()?;
-    let running_version = codex_build_info::runtime_version();
+    let running_version = env!("CARGO_PKG_VERSION");
     if !root.is_dir()
         || version(running_version).is_err()
         || package_version(&root.canonicalize()?, &executable).ok() != Some(running_version)

@@ -462,7 +462,7 @@ fn location() -> Result<PathBuf> {
 }
 
 fn running() -> Result<(String, u64)> {
-    codex_build_info::release_version(codex_build_info::runtime_version())
+    codex_build_info::release_version(env!("CARGO_PKG_VERSION"))
         .map(|(version, revision)| (version.to_string(), revision))
         .context("Invalid running release version")
 }
@@ -486,7 +486,7 @@ pub fn update() -> Result<String> {
     let health = refresh(&root, Mode::Install)?;
     Ok(health.display(
         Utc::now(),
-        &format!("v{}", codex_build_info::runtime_version()),
+        &format!("v{}", env!("CARGO_PKG_VERSION")),
         Mode::Install,
     ))
 }
@@ -504,7 +504,7 @@ static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
     let status = match cached {
         Ok(health) if monitor::fresh(health.checked, Utc::now()) => health.banner(
             Utc::now(),
-            &format!("v{}", codex_build_info::runtime_version()),
+            &format!("v{}", env!("CARGO_PKG_VERSION")),
             Mode::Inspect,
         ),
         Ok(health) => ForkStatus {
@@ -586,11 +586,7 @@ fn refresh_banner(root: PathBuf, mode: Mode, redraw: impl FnOnce() + Send + 'sta
             let next = match result {
                 Ok(health) => {
                     let mode = monitor::banner_mode(&root, health.latest.as_deref());
-                    health.banner(
-                        Utc::now(),
-                        &format!("v{}", codex_build_info::runtime_version()),
-                        mode,
-                    )
+                    health.banner(Utc::now(), &format!("v{}", env!("CARGO_PKG_VERSION")), mode)
                 }
                 Err(error) => {
                     tracing::warn!("Cannot refresh fork status. {error:#}");

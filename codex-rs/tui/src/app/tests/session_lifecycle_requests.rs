@@ -9896,7 +9896,7 @@ async fn change_directory_scenario() -> Result<()> {
         let output = history().join("");
         assert!(output.contains("Failed to change: The server rejected the request."));
         assert!(output.contains("Method: thread/fork"));
-        assert!(output.contains(&format!("CLI: {}", codex_build_info::runtime_version())));
+        assert!(output.contains(&format!("CLI: {}", crate::version::CODEX_CLI_VERSION)));
         assert!(output.contains("Error: forced thread/name/set failure"));
         assert!(output.contains("Code: -32603"));
     }

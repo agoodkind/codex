@@ -3031,7 +3031,7 @@ impl ThreadManagerState {
                 .unwrap_or_default()
                 .to_owned()
         } else {
-            codex_build_info::runtime_version().to_owned()
+            env!("CARGO_PKG_VERSION").to_owned()
         };
         if reserved_thread_id.is_some() && matches!(&initial_history, InitialHistory::Resumed(_)) {
             return Err(CodexErr::InvalidRequest(

@@ -228,7 +228,9 @@ GitHub squashes each integration into one commit on `main`. The importer records
 
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. Sync requests automatic squash merging for a mergeable integration commit. GitHub enforces merge requirements. Codex uses `gh pr checks --required` to display failed or canceled checks.
 
-Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
+Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). Before Cargo refreshes the lockfile, the job writes the full fork version to the workspace manifest in its checkout. Tests use revision 1. Release builds use the revision that the preparation job selected.
+
+OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
 The fork uses major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
 

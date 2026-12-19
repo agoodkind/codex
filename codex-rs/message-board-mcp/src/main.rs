@@ -36,7 +36,6 @@ struct Args {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    codex_build_info::initialize!();
     let args = Args::parse();
     let token = std::env::var(&args.bearer_token_env).map_err(|_| {
         anyhow::anyhow!("MCP bearer token environment variable is missing or invalid")

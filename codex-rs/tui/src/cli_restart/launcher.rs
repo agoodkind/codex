@@ -372,7 +372,7 @@ fn supervise(first: Restart) -> Result<()> {
         .get()
         .context("Missing original CLI path")?
         .clone();
-    let mut version = codex_build_info::runtime_version().to_owned();
+    let mut version = crate::version::CODEX_CLI_VERSION.to_owned();
     let mut next = first;
     loop {
         let attempt =

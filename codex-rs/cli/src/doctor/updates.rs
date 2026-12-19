@@ -122,7 +122,7 @@ async fn fork_updates_check(config: &Config) -> DoctorCheck {
         Ok(Ok(manifest)) => {
             let latest = manifest.version();
             details.push(format!("latest version: {latest}"));
-            match fork_update_status(latest, codex_build_info::runtime_version()) {
+            match fork_update_status(latest, env!("CARGO_PKG_VERSION")) {
                 Some(true) => {
                     details.push("latest version status: newer version is available".to_owned());
                     CheckStatus::Ok
@@ -514,7 +514,7 @@ where
             .request(Method::GET, url)
             .header(
                 http::header::USER_AGENT,
-                format!("codex-doctor/{}", codex_build_info::runtime_version()),
+                concat!("codex-doctor/", env!("CARGO_PKG_VERSION")),
             )
             .send()
             .await

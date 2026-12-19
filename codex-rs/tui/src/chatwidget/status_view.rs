@@ -27,7 +27,7 @@ use crate::style::accent_color;
 use crate::style::selection_style;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::mark_buffer_hyperlinks;
-// [ag] Use the full fork version in the status header.
+use crate::version::CODEX_CLI_VERSION;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
@@ -210,10 +210,7 @@ impl StatusView {
         let title = Line::from(vec![">_ ".fg(accent_color()), "Session status".bold()]);
         let row = Rect { height: 1, ..area };
         let has_message = message.is_some();
-        // [ag] Show the fork revision when the header has room.
-        let info = message.unwrap_or_else(|| {
-            Line::from(format!("v{}", codex_build_info::runtime_version()).dim())
-        });
+        let info = message.unwrap_or_else(|| Line::from(format!("v{CODEX_CLI_VERSION}").dim()));
         if title.width() + 2 + info.width() <= usize::from(area.width) {
             title.render(row, buf);
             info.right_aligned().render(row, buf);
