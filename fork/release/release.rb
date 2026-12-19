@@ -92,18 +92,23 @@ module Release
     end
   end
 
-  def status(state, detail, base = upstream)
-    commit = ENV.fetch("RELEASE_COMMIT")
+  def status(
+    state,
+    detail,
+    base = upstream,
+    commit: ENV.fetch("RELEASE_COMMIT"),
+    lookup: "commits/#{commit}/pulls"
+  )
     update = {
       upstream: base,
       state: state,
       detail: detail,
       url: ENV.fetch("RUN_URL"),
       commit: commit,
+      lookup: lookup,
       run: ENV["RELEASE_RUN_ID"],
       startedAt: ENV["RELEASE_STARTED_AT"]
     }
-    update[:lookup] = state == "published" ? "releases/latest" : "commits/#{commit}/pulls"
 
     output("update", JSON.generate(update))
   end
@@ -129,7 +134,9 @@ module Release
   end
 
   def report
-    return status("published", nil) if ENV.fetch("RELEASE_RESULT") == "success"
+    if ENV.fetch("RELEASE_RESULT") == "success"
+      return status("published", nil, lookup: "releases/latest")
+    end
 
     status("blocked", "Release failed during #{failed_stages}")
   end

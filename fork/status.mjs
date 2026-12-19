@@ -13,23 +13,13 @@ export function compareVersions(left, right) {
   return 0;
 }
 
-function integrationPullRequest(update, lookup) {
-  if (update.state === "published") return;
-  if (!update.commit) return update.pull;
-
-  const merged = lookup.find(pr =>
-    pr.merge_commit_sha === update.commit &&
-    pr.head.ref === `integrate/${update.upstream}`
-  );
-  return merged?.number;
-}
-
 function prepareStatus() {
   const update = JSON.parse(process.env.STATUS_UPDATE);
   const content = Buffer.from(process.env.CURRENT_STATUS, "base64");
   const previous = JSON.parse(content.toString());
   const lookup = update.lookup && JSON.parse(process.env.LOOKUP_RESULT);
 
+  let integration_pr = update.pull;
   if (update.state === "published") {
     if (update.recover && !previous.detail.startsWith("Import failed")) return;
     if (update.commit && lookup.target_commitish !== update.commit) return;
@@ -40,6 +30,12 @@ function prepareStatus() {
     }
     update.detail = `Published ${tag}`;
     update.url ??= lookup.html_url;
+  } else if (update.commit) {
+    const merged = lookup.find(pr =>
+      pr.merge_commit_sha === update.commit &&
+      pr.head.ref === `integrate/${update.upstream}`
+    );
+    integration_pr = merged?.number;
   }
 
   const { upstream, state, detail, url } = update;
@@ -68,7 +64,7 @@ function prepareStatus() {
     state,
     detail,
     url,
-    integration_pr: integrationPullRequest(update, lookup),
+    integration_pr,
     run: update.run ?? process.env.GITHUB_RUN_ID,
     updated_at: new Date().toISOString(),
   };

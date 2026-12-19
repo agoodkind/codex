@@ -55,7 +55,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Check for missing fork tests
-        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'integrate/')
+        if: startsWith(github.head_ref, 'integrate/')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

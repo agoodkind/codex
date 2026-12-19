@@ -1,0 +1,37 @@
+# [ag] Reuse a pull request when retrying an upstream import.
+name: Monitor integration pull request
+description: Find or open a pull request for an integration branch and check its status.
+outputs:
+  update:
+    description: Codex status update for this import.
+    value: ${{ steps.monitor.outputs.update }}
+
+runs:
+  using: composite
+  steps:
+    - id: existing
+      uses: octokit/request-action@v3.x
+      with:
+        route: GET /repos/${{ github.repository }}/pulls
+        head: ${{ github.repository_owner }}:${{ env.BRANCH }}
+        base: main
+        state: all
+        per_page: 1
+
+    - id: create
+      if: ${{ !fromJSON(steps.existing.outputs.data)[0] }}
+      uses: octokit/request-action@v3.x
+      with:
+        route: POST /repos/${{ github.repository }}/pulls
+        head: ${{ env.BRANCH }}
+        base: main
+        title: Import OpenAI Codex ${{ env.UPSTREAM }}
+        body: Merge the verified upstream release snapshot and retain the fork workflows.
+
+    - id: monitor
+      shell: sh
+      run: node fork/sync.mjs monitor
+      env:
+        GH_TOKEN: ${{ env.GITHUB_TOKEN }}
+        CHECKS_TOKEN: ${{ github.token }}
+        PULL_NUMBER: ${{ fromJSON(steps.existing.outputs.data)[0].number || fromJSON(steps.create.outputs.data).number }}

@@ -15,7 +15,7 @@ permissions:
 jobs:
   status:
     name: Update release status
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion != 'cancelled'
+    if: github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ github.token }}

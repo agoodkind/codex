@@ -43,36 +43,14 @@ jobs:
           GIT_COMMITTER_NAME: *name
           GIT_COMMITTER_EMAIL: *email
         run: node fork/sync.mjs
-      - id: existing
-        if: &hasBranch steps.sync.outputs.branch
-        uses: octokit/request-action@v3.x
-        with:
-          route: GET /repos/${{ github.repository }}/pulls
-          head: ${{ github.repository_owner }}:${{ steps.sync.outputs.branch }}
-          base: main
-          state: all
-          per_page: 1
-        env: &appToken
-          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
-      - id: create
-        if: steps.sync.outputs.branch && !fromJSON(steps.existing.outputs.data)[0]
-        uses: octokit/request-action@v3.x
-        with:
-          route: POST /repos/${{ github.repository }}/pulls
-          head: ${{ steps.sync.outputs.branch }}
-          base: main
-          title: Import OpenAI Codex ${{ steps.sync.outputs.version }}
-          body: Merge the verified upstream release snapshot and retain the fork workflows.
-        env: *appToken
-      - id: monitor
-        if: *hasBranch
-        run: node fork/sync.mjs monitor
+      - id: integration
+        if: steps.sync.outputs.branch
+        uses: ./.github/actions/fork-integration
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          CHECKS_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          BRANCH: ${{ steps.sync.outputs.branch }}
           UPSTREAM: ${{ steps.sync.outputs.version }}
           SNAPSHOT: ${{ steps.sync.outputs.snapshot }}
-          PULL_NUMBER: ${{ fromJSON(steps.existing.outputs.data)[0].number || fromJSON(steps.create.outputs.data).number }}
       - uses: ./.github/actions/fork-status
         if: failure() && steps.sync.outputs.version
         with:
@@ -81,9 +59,10 @@ jobs:
              "state":"blocked",
              "detail":"Import failed. Check the synchronization run",
              "url":"${{ env.RUN_URL }}"}
-        env: *appToken
+        env: &appToken
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
       - uses: ./.github/actions/fork-status
-        if: steps.monitor.outputs.update || steps.sync.outputs.update
+        if: &update ${{ steps.integration.outputs.update || steps.sync.outputs.update }}
         with:
-          update: ${{ steps.monitor.outputs.update || steps.sync.outputs.update }}
+          update: *update
         env: *appToken
