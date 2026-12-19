@@ -230,7 +230,7 @@ When Git reports a conflict, the importer leaves the candidate open for manual r
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-The fork uses major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
+The fork uses major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds. For Linux release builds, the fork sets `use-tool-cache` on the Zig install step in OpenAI’s [Cargo build action](../.github/actions/build-cargo-package-binaries/action.yml). Zig then installs at the same path in every run, which lets `sccache` reuse C, C++, and assembly results between runs.
 
 Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
