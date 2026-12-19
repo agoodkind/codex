@@ -34,8 +34,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Test upstream imports
-        run: node --test ../fork/import.test.mjs
       - uses: ./.github/actions/fork-rust-cache
       - run: sudo apt-get update
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev

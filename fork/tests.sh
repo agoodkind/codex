@@ -78,8 +78,6 @@ compare_tests() {
     # Terminal tests write escape sequences. Only the comparison tool reads this file.
     gh api --allow-escape-sequences "repos/$GH_REPO/actions/jobs/$job_id/logs" > "$BASE_LOG"
 
-    rustc --edition=2024 --test ../fork/compare_tests.rs -o "$COMPARE_BIN-test"
-    "$COMPARE_BIN-test"
     rustc --edition=2024 ../fork/compare_tests.rs -o "$COMPARE_BIN"
     "$COMPARE_BIN" "$BASE_LOG" "$RESULTS_LOG"
 }

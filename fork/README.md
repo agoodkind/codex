@@ -232,7 +232,7 @@ Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml)
 
 The fork uses major version tags for GitHub Actions. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
 
-[Tests](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job checks upstream imports and runs Linux-compatible `ag_` Rust unit tests.
+[Tests](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
 On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares passing Rust tests against the successful fork-only job for the pull request base commit on `main`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the baseline job is unavailable.
 

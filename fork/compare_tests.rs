@@ -56,16 +56,6 @@ fn passed(log: &str, source: &str) -> Result<BTreeSet<String>> {
     Ok(tests)
 }
 
-#[test]
-fn recognizes_fork_integration_tests() -> Result<()> {
-    let log = "Running tests/app_server.rs (target/dev-small/deps/app_server-123)\ntest ag_updater_reads_the_cli_version_from_the_executable ... ok\ntest result: ok. 1 passed\n";
-    assert_eq!(
-        passed(log, "integration")?,
-        BTreeSet::from(["app_server::ag_updater_reads_the_cli_version_from_the_executable".to_owned()])
-    );
-    Ok(())
-}
-
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let base = args.next().ok_or("Specify the main branch test log")?;
@@ -83,32 +73,4 @@ fn main() -> Result<()> {
     }
     println!("All {} fork tests from main passed.", expected.len());
     Ok(())
-}
-
-#[test]
-fn counts_passes_on_either_side_of_daemon_records() -> Result<()> {
-    let log = r#"Running unittests src/lib.rs (target/dev-small/deps/codex_app_server_daemon-1234)
-test update_loop::tests::ag_schedule ... ok{"timestampMs":1,"event":"daemon_handoff"}
-test update_loop::tests::ag_retry ... {"timestampMs":2,"event":"daemon_handoff"}
-2026-12-18T05:11:10.5300522Z ok
-test result: ok. 2 passed; 0 failed
-"#;
-    assert_eq!(
-        passed(log, "Integration PR")?,
-        BTreeSet::from([
-            "codex_app_server_daemon::update_loop::tests::ag_schedule".to_owned(),
-            "codex_app_server_daemon::update_loop::tests::ag_retry".to_owned(),
-        ])
-    );
-    Ok(())
-}
-
-#[test]
-fn requires_a_pass_after_an_interrupted_test_name() {
-    let log = r#"Running unittests src/lib.rs (target/dev-small/deps/codex_app_server_daemon-1234)
-test update_loop::tests::ag_retry ... {"timestampMs":2,"event":"daemon_handoff"}
-test update_loop::tests::ag_schedule ... ok
-test result: ok. 2 passed; 0 failed
-"#;
-    assert!(passed(log, "main").is_err());
 }

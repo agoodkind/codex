@@ -8,9 +8,9 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## [PR #90](https://github.com/agoodkind/codex/pull/90)
 
-- Only pushes to `main` start release builds. Pull requests run fork checks without Ruby release tests.
+- Only pushes to `main` start release builds. Pull requests run fork Rust tests. CI no longer runs tests for import, release, or test comparison tools.
 - Queued builds calculate a version once from GitHub’s latest published tag. GitHub Actions verifies package checksums and publishes a draft after all uploads succeed.
-- Upstream sync imports GitHub’s latest stable Codex release and skips intermediate versions. Idle runs leave previous failures visible. Import tests cover version jumps and repeated runs.
+- Upstream sync imports GitHub’s latest stable Codex release and skips intermediate versions. Idle runs leave previous failures visible.
 - One action finds or opens an integration pull request and monitors it. Octokit also reads failed release jobs and updates Codex status.
 - GitHub enforces merge requirements for upstream imports. Codex reports failures and cancellations from `gh pr checks --required`.
 
