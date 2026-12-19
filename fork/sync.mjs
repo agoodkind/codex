@@ -6,8 +6,14 @@ import {
   squashArguments, versionOf
 } from "./import.mjs";
 
-function gh(...args) {
-  return execFileSync("gh", args, { encoding: "utf8" }).trim();
+const { CHECKS_TOKEN, GH_TOKEN } = process.env;
+
+function gh(token, ...args) {
+  return execFileSync("gh", args, {
+    encoding: "utf8",
+    env: { ...process.env, GH_TOKEN: token },
+    stdio: "pipe",
+  });
 }
 
 function output(key, value) {
@@ -19,7 +25,7 @@ function prepareBranch(version, snapshot) {
   const remote = "refs/heads/" + branch;
   const existing = git("ls-remote", "origin", remote);
   if (!existing) {
-    const candidate = prepareCandidate(snapshot, "origin/main");
+    const candidate = prepareCandidate(snapshot, "origin/main", version);
     git("push", "--atomic", "origin", snapshot + ":refs/heads/upstream", candidate + ":" + remote);
   } else {
     git("fetch", "origin", remote);
@@ -28,18 +34,10 @@ function prepareBranch(version, snapshot) {
   output("branch", branch);
 }
 
-function readPull(command, url, ...args) {
-  const result = execFileSync("gh", ["pr", command, url, ...args], {
-    encoding: "utf8",
-    env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN },
-    stdio: "pipe",
-  });
-  return JSON.parse(result);
-}
-
 function requiredCheckFailed(url) {
   try {
-    const checks = readPull("checks", url, "--required", "--json", "bucket");
+    const result = gh(CHECKS_TOKEN, "pr", "checks", url, "--required", "--json", "bucket");
+    const checks = JSON.parse(result);
     return checks.some(check => check.bucket === "fail" || check.bucket === "cancel");
   } catch (error) {
     // GitHub CLI exits before writing JSON when checks have yet to start.
@@ -59,7 +57,8 @@ function monitor(version) {
     "state",
     "isDraft",
   ];
-  const pr = readPull("view", url, "--json", fields.join(","));
+  const result = gh(CHECKS_TOKEN, "pr", "view", url, "--json", fields.join(","));
+  const pr = JSON.parse(result);
   if (pr.state === "MERGED") return;
   if (pr.state === "CLOSED") throw new Error(`Check closed integration request ${url}`);
 
@@ -76,12 +75,12 @@ function monitor(version) {
   }
 
   if (pr.mergeStateStatus === "BEHIND" && pr.mergeable === "MERGEABLE") {
-    gh("pr", "update-branch", url, "--rebase");
+    gh(GH_TOKEN, "pr", "update-branch", url, "--rebase");
     return report("integrating", "Checking the updated branch", false);
   }
 
   const args = squashArguments(url, pr);
-  if (args.length) gh(...args);
+  if (args.length) gh(GH_TOKEN, ...args);
 
   if (requiredCheckFailed(url)) return report("blocked", "A required check failed");
   report("integrating", "Checking the update");

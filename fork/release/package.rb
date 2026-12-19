@@ -211,7 +211,7 @@ module Package
     digest = verify_archive(Release::ARCHIVE, [CLI, *HELPERS.keys]) do
       verify_signature(CLI, team, IDENTIFIER)
     end
-    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "sha256=#{digest}" }
+    Release.output("sha256", digest)
   end
 
   def verify_archive(archive, required)

@@ -12,16 +12,9 @@ export function versionOf(ref) {
   return match[1];
 }
 
-export function compareVersions(left, right) {
-  const leftParts = left.split(".").map(Number);
-  const rightParts = right.split(".").map(Number);
-
-  for (const [index, part] of leftParts.entries()) {
-    const difference = part - rightParts[index];
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
+export const compareVersions = new Intl.Collator("en", {
+  numeric: true,
+}).compare;
 
 export function newerRelease(tag, current) {
   const match = /^rust-v(\d+\.\d+\.\d+)$/.exec(tag);
@@ -34,10 +27,8 @@ export function newerRelease(tag, current) {
 export function importRelease(previous, version, source) {
   const commit = git("rev-parse", source + "^{commit}");
   const tree = git("rev-parse", commit + "^{tree}");
-  const snapshot = git("commit-tree", tree, "-p", previous, "-m", "Import OpenAI Codex rust-v" + version,
+  return git("commit-tree", tree, "-p", previous, "-m", "Import OpenAI Codex rust-v" + version,
     "-m", "Upstream-Commit: " + commit);
-  if (git("rev-parse", snapshot + "^{tree}") !== tree) throw new Error("Upstream tree mismatch");
-  return snapshot;
 }
 
 // [ag] A squash merge preserves the tree but does not preserve the snapshot parent.
@@ -58,11 +49,10 @@ export function squashArguments(url, pr) {
 }
 
 // Use the previous upstream tree as the base even after GitHub squashes an import.
-export function prepareCandidate(snapshot, main) {
+export function prepareCandidate(snapshot, main, version) {
   git("read-tree", snapshot);
   git("restore", "--source=" + main, "--staged", "--", ".github/workflows");
   const tree = git("write-tree");
-  const version = versionOf(snapshot);
   const candidate = git("commit-tree", tree, "-p", snapshot, "-m", "Retain fork workflows for Codex " + version);
   let merged;
   try {

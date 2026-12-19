@@ -17,15 +17,16 @@ module LinuxPackage
     raise "Wrong sandbox helper" unless Digest::SHA256.file(BWRAP).hexdigest == ENV.fetch("CODEX_BWRAP_SHA256")
   end
 
-  def package(target, capture: Release.method(:capture))
+  def package(target)
     assemble(target, ENV.fetch("CARGO_TARGET_DIR"))
     required = [Package::CLI, BWRAP, *Package::HELPERS.keys]
     digest = Package.verify_archive("codex-#{target}.tar.gz", required) do |expected|
       verify_sandbox
-      raise "Wrong Linux CLI version" unless capture.call(Package::CLI, "--version") == "codex-cli #{expected}"
+      actual = Release.capture(Package::CLI, "--version")
+      raise "Wrong Linux CLI version" unless actual == "codex-cli #{expected}"
     end
     architecture = target.split("-").first
-    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "#{architecture}=#{digest}" }
+    Release.output(architecture, digest)
   end
 end
 

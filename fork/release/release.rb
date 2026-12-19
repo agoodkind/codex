@@ -34,13 +34,17 @@ module Release
     version
   end
 
+  def fork_version(base, revision)
+    "#{base}#{REVISION_SEPARATOR}#{revision}"
+  end
+
   def prepare
     base = upstream
     latest, previous_revision = ENV.fetch("LATEST_TAG").split(REVISION_SEPARATOR, 2)
     revision = 1
     revision += Integer(previous_revision) if latest == "v#{base}"
 
-    version = "#{base}#{REVISION_SEPARATOR}#{revision}"
+    version = fork_version(base, revision)
     output("version", version)
     status("integrating", "Building #{version}", base)
   end
@@ -134,7 +138,7 @@ module Release
 
   def test_version
     File.open(ENV.fetch("GITHUB_ENV"), "a") do |file|
-      file.puts "CODEX_RELEASE_VERSION=#{upstream}#{REVISION_SEPARATOR}1"
+      file.puts "CODEX_RELEASE_VERSION=#{fork_version(upstream, 1)}"
     end
   end
 end
