@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- Fork tests and Linux releases now keep compiler cache statistics during long builds, as macOS releases already do.
+
 - `/rename` now generates and saves a title from the current conversation without opening a dialog. `/rename <title>` still saves the supplied title. Tests cover repeated requests, saving the generated title, and resuming queued input.
 
 - Queued releases use the sync GitHub App to tag the commit that started each build.
