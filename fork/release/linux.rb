@@ -30,13 +30,10 @@ module LinuxPackage
   end
 end
 
-if $PROGRAM_NAME == __FILE__
-  target = ENV.fetch("TARGET")
-  abort "Unsupported Linux target #{target}" unless Release::LINUX.include?(target)
+target = ENV.fetch("TARGET")
 
-  case ARGV.fetch(0)
-  when "prepare" then Package.prepare_package(target)
-  when "package" then LinuxPackage.package(target)
-  else abort "Use prepare or package"
-  end
+case ARGV.fetch(0)
+when "prepare" then Package.prepare_package(target)
+when "package" then LinuxPackage.package(target)
+else abort "Use prepare or package"
 end

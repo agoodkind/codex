@@ -39,12 +39,8 @@ export function recordsSnapshot(ref, snapshot) {
     git("show", ref + ":" + marker) === snapshot;
 }
 
-export function includesSnapshot(ref, snapshot) {
-  return recordsSnapshot(ref, snapshot) || git("merge-base", snapshot, ref) === snapshot;
-}
-
 export function squashArguments(url, pr) {
-  if (pr.state !== "OPEN" || pr.isDraft || pr.mergeable !== "MERGEABLE" || pr.autoMergeRequest) return [];
+  if (pr.isDraft || pr.mergeable !== "MERGEABLE" || pr.autoMergeRequest) return [];
   return ["pr", "merge", url, "--squash", "--auto", "--match-head-commit", pr.headRefOid];
 }
 

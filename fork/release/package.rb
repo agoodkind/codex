@@ -35,10 +35,7 @@ module Package
   end
 
   def team
-    value = ENV.fetch("CODEX_FORK_TEAM_ID")
-    raise "Set APPLE_TEAM_ID to the ten character Apple Team ID" unless value.match?(/\A[A-Z0-9]{10}\z/)
-
-    value
+    ENV.fetch("CODEX_FORK_TEAM_ID")
   end
 
   def secret(key)
@@ -180,7 +177,6 @@ module Package
 
   # [ag] OpenAI's builder validates the standard layout before we add voice resources.
   def build_package(target, entrypoint, *resources)
-    manifest = Dir.chdir("upstream") { verify_manifest }
     version = Release.build_version
     system({ "CODEX_REPO_ROOT" => ROOT }, "python3", "#{ROOT}/scripts/build_codex_package.py",
            "--target", target, "--package-version", version, "--package-dir", "package",
@@ -190,6 +186,7 @@ module Package
            "--rg-bin", "upstream/codex-path/rg", *resources, exception: true)
     FileUtils.cp_r("upstream/#{VOICE}", "package/#{VOICE}", preserve: true)
     Dir.chdir("package") do
+      manifest = JSON.parse(File.read(MANIFEST))
       manifest.fetch("sha256")[CLI] = Digest::SHA256.file(CLI).hexdigest
       File.write(MANIFEST, JSON.pretty_generate(manifest) + "\n")
     end

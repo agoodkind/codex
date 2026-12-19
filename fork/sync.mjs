@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import {
-  git, importRelease, includesSnapshot, newerRelease, prepareCandidate, recordsSnapshot,
+  git, importRelease, newerRelease, prepareCandidate, recordsSnapshot,
   squashArguments, versionOf
 } from "./import.mjs";
 
@@ -89,7 +89,7 @@ function monitor(version) {
 function prepare() {
   const previous = git("rev-parse", "origin/upstream");
   const current = versionOf(previous);
-  if (!includesSnapshot("origin/main", previous)) {
+  if (!recordsSnapshot("origin/main", previous)) {
     output("version", current);
     return prepareBranch(current, previous);
   }
