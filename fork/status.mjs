@@ -1,17 +1,6 @@
 // [ag] Prepare Codex status updates for GitHub Actions.
 import { appendFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-
-export function compareVersions(left, right) {
-  const leftParts = left.split(".").map(Number);
-  const rightParts = right.split(".").map(Number);
-
-  for (const [index, part] of leftParts.entries()) {
-    const difference = part - rightParts[index];
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
+import { compareVersions } from "./import.mjs";
 
 function prepareStatus() {
   const update = JSON.parse(process.env.STATUS_UPDATE);
@@ -21,13 +10,11 @@ function prepareStatus() {
 
   let integration_pr = update.pull;
   if (update.state === "published") {
-    if (update.recover && !previous.detail.startsWith("Import failed")) return;
-    if (update.commit && lookup.target_commitish !== update.commit) return;
+    if (lookup.target_commitish !== update.commit) return;
 
     const tag = lookup.tag_name;
     update.upstream = tag.slice(1).split("+ag.", 1)[0];
     update.detail = `Published ${tag}`;
-    update.url ??= lookup.html_url;
   } else if (update.commit) {
     const merged = lookup.find(pr =>
       pr.merge_commit_sha === update.commit &&
@@ -71,6 +58,4 @@ function prepareStatus() {
   appendFileSync(process.env.GITHUB_OUTPUT, `content=${encoded}\n`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  prepareStatus();
-}
+prepareStatus();

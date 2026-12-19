@@ -1,6 +1,5 @@
 // [ag] Import stable release snapshots and preserve fork workflows.
 import { execFileSync } from "node:child_process";
-import { compareVersions } from "./status.mjs";
 
 export function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trimEnd();
@@ -13,16 +12,26 @@ export function versionOf(ref) {
   return match[1];
 }
 
-export function nextRelease(releases, current) {
-  const versions = releases
-    .filter(item => /^rust-v\d+\.\d+\.\d+$/.test(item.tagName))
-    .map(item => item.tagName.slice(6))
-    .filter(version => compareVersions(version, current) > 0);
-  return versions.sort(compareVersions)[0];
+export function compareVersions(left, right) {
+  const leftParts = left.split(".").map(Number);
+  const rightParts = right.split(".").map(Number);
+
+  for (const [index, part] of leftParts.entries()) {
+    const difference = part - rightParts[index];
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+export function newerRelease(tag, current) {
+  const match = /^rust-v(\d+\.\d+\.\d+)$/.exec(tag);
+  if (!match) throw new Error(`Expected a stable OpenAI Codex tag, received ${tag}`);
+
+  const version = match[1];
+  if (compareVersions(version, current) > 0) return version;
 }
 
 export function importRelease(previous, version, source) {
-  if (compareVersions(version, versionOf(previous)) <= 0) throw new Error("Release must advance upstream");
   const commit = git("rev-parse", source + "^{commit}");
   const tree = git("rev-parse", commit + "^{tree}");
   const snapshot = git("commit-tree", tree, "-p", previous, "-m", "Import OpenAI Codex rust-v" + version,

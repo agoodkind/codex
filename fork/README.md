@@ -220,7 +220,9 @@ On macOS, both updaters check each executable and library against its signing re
 
 ## Upstream integration
 
-[Upstream](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order and updates `upstream` with each unmodified source tree. When an integration branch exists, [Monitor integration pull request](../.github/actions/fork-integration/action.yml) finds its pull request against `main` or opens one. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
+[Upstream](../.github/workflows/fork-sync.yml) finishes any pending integration before importing GitHub’s latest stable OpenAI Codex release. When several releases are available, it skips intermediate versions. An idle run leaves any previous failure visible until another update replaces it.
+
+The importer records an unmodified source snapshot on `upstream`. [Monitor integration pull request](../.github/actions/fork-integration/action.yml) finds or opens a pull request against `main` for that snapshot. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
 
 GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
 

@@ -4,7 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { git, includesSnapshot, prepareCandidate, recordsSnapshot, squashArguments } from "./import.mjs";
+import { git, includesSnapshot, newerRelease, prepareCandidate, recordsSnapshot, squashArguments } from "./import.mjs";
+
+test("imports jump to the latest stable tag and skip current or older versions", () => {
+  assert.equal(newerRelease("rust-v1.10.0", "1.7.0"), "1.10.0");
+  assert.equal(newerRelease("rust-v1.10.0", "1.10.0"), undefined);
+  assert.equal(newerRelease("rust-v1.9.0", "1.10.0"), undefined);
+});
 
 function commit(parent, subject, changes) {
   if (parent) git("read-tree", parent);

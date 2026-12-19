@@ -1,4 +1,4 @@
-# [ag] Check stable OpenAI releases for the next integration.
+# [ag] Import GitHub's latest stable OpenAI Codex release.
 name: Upstream
 on:
   schedule:
@@ -34,10 +34,16 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
-      - name: Import next stable release
+      - id: latest
+        uses: octokit/request-action@v3.x
+        with:
+          route: GET /repos/openai/codex/releases/latest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Import latest stable release
         id: sync
         env:
-          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ fromJSON(steps.latest.outputs.data).tag_name }}
           GIT_AUTHOR_NAME: &name Codex release automation
           GIT_AUTHOR_EMAIL: &email actions@users.noreply.github.com
           GIT_COMMITTER_NAME: *name
@@ -62,7 +68,7 @@ jobs:
         env: &appToken
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
       - uses: ./.github/actions/fork-status
-        if: &update ${{ steps.integration.outputs.update || steps.sync.outputs.update }}
+        if: steps.integration.outputs.update
         with:
-          update: *update
+          update: ${{ steps.integration.outputs.update }}
         env: *appToken

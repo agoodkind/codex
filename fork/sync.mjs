@@ -1,8 +1,8 @@
-// [ag] Open and monitor the next upstream integration PR.
+// [ag] Import GitHub's latest stable Codex release and monitor integration.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import {
-  git, importRelease, includesSnapshot, nextRelease, prepareCandidate, recordsSnapshot,
+  git, importRelease, includesSnapshot, newerRelease, prepareCandidate, recordsSnapshot,
   squashArguments, versionOf
 } from "./import.mjs";
 
@@ -12,19 +12,6 @@ function gh(...args) {
 
 function output(key, value) {
   appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
-}
-
-function queueStatus(update) {
-  output("update", JSON.stringify(update));
-}
-
-function upcoming(current) {
-  for (let limit = 30; ; limit *= 2) {
-    const releases = JSON.parse(gh("release", "list", "--repo", "openai/codex",
-      "--exclude-drafts", "--exclude-pre-releases", "--limit", String(limit), "--json", "tagName"));
-    if (releases.some(item => item.tagName === "rust-v" + current)) return nextRelease(releases, current);
-    if (releases.length < limit) throw new Error("Cannot locate the last imported release");
-  }
 }
 
 function prepareBranch(version, snapshot) {
@@ -77,7 +64,8 @@ function monitor(version) {
   if (pr.state === "CLOSED") throw new Error(`Check closed integration request ${url}`);
 
   function report(state, detail, skipUnchanged = true) {
-    queueStatus({ upstream: version, url, pull, state, detail, skipUnchanged });
+    const update = { upstream: version, url, pull, state, detail, skipUnchanged };
+    output("update", JSON.stringify(update));
   }
 
   if (
@@ -101,35 +89,26 @@ function monitor(version) {
 
 function prepare() {
   const previous = git("rev-parse", "origin/upstream");
-  let version = versionOf(previous);
-  try {
-    if (!includesSnapshot("origin/main", previous)) {
-      return prepareBranch(version, previous);
-    }
-
-    const next = upcoming(version);
-    if (!next) {
-      return queueStatus({
-        upstream: version,
-        state: "published",
-        recover: true,
-        lookup: "releases/latest",
-      });
-    }
-
-    version = next;
-    git(
-      "fetch",
-      "--no-tags",
-      "--depth=1",
-      "https://github.com/openai/codex.git",
-      `refs/tags/rust-v${version}`,
-    );
-    const snapshot = importRelease(previous, version, "FETCH_HEAD");
-    prepareBranch(version, snapshot);
-  } finally {
-    output("version", version);
+  const current = versionOf(previous);
+  if (!includesSnapshot("origin/main", previous)) {
+    output("version", current);
+    return prepareBranch(current, previous);
   }
+
+  const tag = process.env.UPSTREAM_TAG;
+  const version = newerRelease(tag, current);
+  if (!version) return;
+
+  output("version", version);
+  git(
+    "fetch",
+    "--no-tags",
+    "--depth=1",
+    "https://github.com/openai/codex.git",
+    `refs/tags/${tag}`,
+  );
+  const snapshot = importRelease(previous, version, "FETCH_HEAD");
+  prepareBranch(version, snapshot);
 }
 
 if (process.argv[2] === "monitor") {
