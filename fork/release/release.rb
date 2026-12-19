@@ -8,8 +8,12 @@ require "open3"
 module Release
   TARGET = "aarch64-apple-darwin"
   ARCHIVE = "codex-#{TARGET}.tar.gz"
-  LINUX = %w[x86_64-unknown-linux-musl aarch64-unknown-linux-musl].freeze
-  TAG = /\Av(\d+\.\d+\.\d+)\+ag\.([1-9]\d*)\z/
+  LINUX = %w[
+    x86_64-unknown-linux-musl
+    aarch64-unknown-linux-musl
+  ].freeze
+  TAG = /\Av(?<upstream>\d+\.\d+\.\d+)\+ag\.(?<revision>[1-9]\d*)\z/
+  WORKSPACE = "codex-rs/Cargo.toml"
 
   module_function
 
@@ -20,111 +24,202 @@ module Release
     output.strip
   end
 
+  def api(path, *options)
+    capture(
+      "gh",
+      "api",
+      "repos/agoodkind/codex/#{path}",
+      *options
+    )
+  end
+
+  def workspace_manifest
+    # Status reports can run after another commit merges.
+    if ENV.key?("RELEASE_RUN_ID")
+      commit = ENV.fetch("RELEASE_COMMIT")
+      return api(
+        "contents/#{WORKSPACE}?ref=#{commit}",
+        "--header",
+        "Accept: application/vnd.github.raw+json"
+      )
+    end
+
+    File.read(File.join(__dir__, "../..", WORKSPACE))
+  end
+
   def upstream
-    manifest = if ENV.key?("RELEASE_RUN_ID")
-                 capture("gh", "api", "-H", "Accept: application/vnd.github.raw+json",
-                         "repos/agoodkind/codex/contents/codex-rs/Cargo.toml?ref=#{ENV.fetch('RELEASE_COMMIT')}")
-               else
-                 File.read(File.join(__dir__, "../../codex-rs/Cargo.toml"))
-               end
-    workspace = manifest.split("[workspace.package]").fetch(1)
-    version = workspace.split(/^\[/).first[/^version = "(\d+\.\d+\.\d+)"$/, 1]
-    raise "Set a stable workspace version in codex-rs/Cargo.toml" unless version
+    workspace = workspace_manifest.split("[workspace.package]").fetch(1)
+    package = workspace.split(/^\[/).first
+    version = package[/^version = "(\d+\.\d+\.\d+)"$/, 1]
+    raise "Set a stable workspace version in #{WORKSPACE}" unless version
 
     version
   end
 
   def next_revision(version, tags)
+    current = Gem::Version.new(version)
     latest = 0
+
     tags.each do |tag|
       match = TAG.match(tag)
       next unless match
 
-      if Gem::Version.new(match[1]) > Gem::Version.new(version)
+      base, revision = match.captures
+      if Gem::Version.new(base) > current
         raise "Refusing to replace #{tag} with older upstream #{version}"
       end
-      next unless match[1] == version
+      next unless base == version
 
-      latest = [latest, match[2].to_i].max
+      latest = [latest, Integer(revision)].max
     end
+
     latest + 1
   end
 
   def compare(base, head)
-    capture("gh", "api", "repos/agoodkind/codex/compare/#{base}...#{head}", "--jq", ".status")
+    api(
+      "compare/#{base}...#{head}",
+      "--jq",
+      ".status"
+    )
   end
 
   def check_release_commit(commit: ENV.fetch("GITHUB_SHA"), published: false)
-    unless %w[ahead identical].include?(compare(commit, "main"))
+    history = compare(commit, "main")
+    unless %w[ahead identical].include?(history)
       raise "Cannot release #{commit} outside the history of main"
     end
 
-    latest = capture("gh", "api", "repos/agoodkind/codex/releases/latest", "--jq", ".tag_name")
+    latest = api(
+      "releases/latest",
+      "--jq",
+      ".tag_name"
+    )
     if published
-      match = TAG.match(latest)
-      raise "Unexpected release tag #{latest}" unless match && match[1] == upstream
-      raise "#{latest} does not point to #{commit}" unless compare(latest, commit) == "identical"
+      raise "Unexpected release tag #{latest}" unless release_tag(latest)
+      relation = compare(latest, commit)
+      raise "#{latest} does not point to #{commit}" unless relation == "identical"
 
       return latest
     end
 
-    raise "Release commit #{commit} must follow #{latest}" unless compare(latest, commit) == "ahead"
+    return if compare(latest, commit) == "ahead"
+
+    raise "Release commit #{commit} must follow #{latest}"
   end
 
   def prepare
     check_release_commit
-    tags = capture("gh", "api", "--paginate", "repos/agoodkind/codex/releases?per_page=100",
-                   "--jq", ".[].tag_name")
+    tags = api(
+      "releases?per_page=100",
+      "--paginate",
+      "--jq",
+      ".[].tag_name"
+    )
     base = upstream
     revision = next_revision(base, tags.lines(chomp: true))
+
     File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
       file.puts "upstream=#{base}"
       file.puts "version=#{base}+ag.#{revision}"
     end
   end
 
-  def build_version
-    version = ENV.fetch("CODEX_RELEASE_VERSION")
-    tag = TAG.match("v#{version}")
-    raise "CODEX_RELEASE_VERSION must be a fork release of #{upstream}" unless tag && tag[1] == upstream
+  def release_tag(tag)
+    match = TAG.match(tag)
+    return unless match
+    return unless match[:upstream] == upstream
 
-    version
+    match
+  end
+
+  def build_tag
+    version = ENV.fetch("CODEX_RELEASE_VERSION")
+    match = release_tag("v#{version}")
+    raise "CODEX_RELEASE_VERSION must be a fork release of #{upstream}" unless match
+
+    match
+  end
+
+  def build_version
+    build_tag[0].delete_prefix("v")
   end
 
   def manifest
     check_release_commit
-    tag = "v#{build_version}"
-    base, revision = TAG.match(tag).captures
+    tag = build_tag
     digest = ENV.fetch("VERIFIED_SHA")
     sums = ["#{digest}  #{ARCHIVE}"]
+
     linux = LINUX.to_h do |target|
       archive = "codex-#{target}.tar.gz"
-      raise "Missing signature for #{archive}" unless File.size?("#{archive}.sigstore")
+      signature = "#{archive}.sigstore"
+      raise "Missing signature for #{archive}" unless File.size?(signature)
 
-      sha = ENV.fetch("VERIFIED_SHA_#{target.split('-').first.upcase}")
+      architecture = target.split("-").first.upcase
+      sha = ENV.fetch("VERIFIED_SHA_#{architecture}")
       sums << "#{sha}  #{archive}"
       [target, sha]
     end
-    metadata = { upstream: base, revision: Integer(revision), tag: tag, sha256: digest, linux: linux }
+
+    metadata = {
+      upstream: tag[:upstream],
+      revision: Integer(tag[:revision]),
+      tag: tag[0],
+      sha256: digest,
+      linux: linux
+    }
     File.write("manifest.json", JSON.pretty_generate(metadata) + "\n")
     File.write("SHA256SUMS", sums.join("\n") + "\n")
   end
 
   def status(state, detail)
-    system("node", "fork/status.mjs", upstream, state, detail, ENV.fetch("RUN_URL"), exception: true)
+    system(
+      "node",
+      "fork/status.mjs",
+      upstream,
+      state,
+      detail,
+      ENV.fetch("RUN_URL"),
+      exception: true
+    )
+  end
+
+  def failed_stages(endpoint, attempt)
+    response = api("#{endpoint}/attempts/#{attempt}/jobs?per_page=100")
+    jobs = JSON.parse(response).fetch("jobs")
+    failures = []
+
+    jobs.each do |job|
+      next if %w[success skipped neutral].include?(job.fetch("conclusion"))
+
+      steps = job.fetch("steps", [])
+      failed_step = steps.find { |step| step["conclusion"] == "failure" }
+      stage = job.fetch("name")
+      step_name = failed_step&.fetch("name")
+      stage = "#{stage} / #{step_name}" unless step_name.nil?
+      failures << stage
+    end
+
+    raise "Missing failed release stage" if failures.empty?
+
+    failures.join(", ")
   end
 
   def report
-    endpoint = "repos/agoodkind/codex/actions/runs/#{Integer(ENV.fetch('RELEASE_RUN_ID'))}"
+    run_id = Integer(ENV.fetch("RELEASE_RUN_ID"))
     attempt = Integer(ENV.fetch("RELEASE_ATTEMPT"))
     commit = ENV.fetch("RELEASE_COMMIT")
-    run = JSON.parse(capture("gh", "api", endpoint))
+    endpoint = "actions/runs/#{run_id}"
+    run = JSON.parse(api(endpoint))
+
     return unless run.fetch("event") == "push"
     return unless run.fetch("head_branch") == "main"
     return unless run.fetch("path") == ".github/workflows/fork-release.yml"
     return unless run.fetch("run_attempt") == attempt
     return unless run.fetch("status") == "completed"
     return if run.fetch("conclusion") == "cancelled"
+
     raise "Unexpected release commit" unless run.fetch("head_sha") == commit
 
     ENV["RELEASE_STARTED_AT"] = run.fetch("run_started_at")
@@ -134,27 +229,28 @@ module Release
     end
 
     check_release_commit(commit: commit)
-    jobs = JSON.parse(capture("gh", "api", "#{endpoint}/attempts/#{attempt}/jobs?per_page=100")).fetch("jobs")
-    failures = []
-    jobs.each do |job|
-      next if %w[success skipped neutral].include?(job.fetch("conclusion"))
+    failures = failed_stages(endpoint, attempt)
+    status("blocked", "Release failed during #{failures}")
+  end
 
-      step = job.fetch("steps", []).find { |item| item["conclusion"] == "failure" }
-      failures << [job.fetch("name"), step&.fetch("name")].compact.join(" / ")
+  def test_version
+    File.open(ENV.fetch("GITHUB_ENV"), "a") do |file|
+      file.puts "CODEX_RELEASE_VERSION=#{upstream}+ag.1"
     end
-    raise "Missing failed release stage" if failures.empty?
-
-    status("blocked", "Release failed during #{failures.join(', ')}")
   end
 end
 
 if $PROGRAM_NAME == __FILE__
   case ARGV.fetch(0)
-  when "prepare" then Release.prepare
-  when "manifest" then Release.manifest
-  when "report" then Release.report
+  when "prepare"
+    Release.prepare
+  when "manifest"
+    Release.manifest
+  when "report"
+    Release.report
   when "test-version"
-    File.open(ENV.fetch("GITHUB_ENV"), "a") { |file| file.puts "CODEX_RELEASE_VERSION=#{Release.upstream}+ag.1" }
-  else abort "Use prepare, manifest, report, or test-version"
+    Release.test_version
+  else
+    abort "Use prepare, manifest, report, or test-version"
   end
 end
