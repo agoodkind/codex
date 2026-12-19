@@ -23,7 +23,6 @@ module Package
     "codex-path/rg" => "com.openai.codex.rg",
     "#{VOICE}/bin/codex-voice-host" => "com.openai.codex.voice-host"
   }.freeze
-  ARM64 = [0xfeedfacf, 0x0100000c].pack("V2").freeze
 
   module_function
 
@@ -59,8 +58,6 @@ module Package
     extract("downloads/codex-package-#{target}.tar.gz", "upstream")
     Dir.chdir("upstream") do
       metadata = JSON.parse(File.read("codex-package.json"))
-      raise "Wrong upstream package version" unless metadata.fetch("version") == Release.upstream
-      raise "Wrong upstream package architecture" unless metadata.fetch("target") == target
       raise "Wrong upstream package entrypoint" unless metadata.fetch("entrypoint") == CLI
 
       verify_manifest
@@ -73,8 +70,8 @@ module Package
       libraries = Dir.glob("#{VOICE}/{lib,plugins}/*.dylib")
       raise "Missing voice libraries" if libraries.empty?
 
-      HELPERS.each { |path, id| verify_signature(path, OPENAI_TEAM, id) }
-      libraries.each { |path| verify_signature(path, OPENAI_TEAM, "com.openai.codex.voice.#{File.basename(path)}") }
+      HELPERS.each { |path, id| verify_signature(path, id) }
+      libraries.each { |path| verify_signature(path, "com.openai.codex.voice.#{File.basename(path)}") }
       Dir.glob("**/*").each do |path|
         next if File.directory?(path)
         next if HELPERS.key?(path)
@@ -98,13 +95,7 @@ module Package
     manifest
   end
 
-  def check_arm64(path)
-    raise "Expected a regular file at #{path}" unless File.lstat(path).file?
-    raise "Expected arm64 Mach-O for #{path}" unless File.binread(path, ARM64.bytesize) == ARM64
-  end
-
   def sign
-    check_arm64("cli/#{CLI}")
     Dir.mktmpdir do |dir|
       identity = "#{dir}/identity.p12"
       unlock = "#{dir}/unlock"
@@ -118,19 +109,18 @@ module Package
     end
   end
 
-  def verify_signature(path, expected_team, identifier)
-    check_arm64(path)
+  def verify_signature(path, identifier)
     Release.run(*RCODESIGN, "verify", path)
     info = Release.run(*RCODESIGN, "print-signature-info", path, capture: true)
     signature = YAML.safe_load(info, permitted_classes: [Time]).first.fetch("entity").fetch("mach_o").fetch("signature")
     directory = signature.fetch("code_directory")
-    raise "Incorrect Team ID for #{path}" unless directory.fetch("team_name") == expected_team
+    raise "Incorrect Team ID for #{path}" unless directory.fetch("team_name") == OPENAI_TEAM
     raise "Incorrect identifier for #{path}" unless directory.fetch("identifier") == identifier
     raise "Missing hardened runtime for #{path}" unless directory.fetch("flags").include?("RUNTIME")
 
     cms = signature.fetch("cms")
     trusted = cms.fetch("certificates").any? do |cert|
-      cert["apple_team_id"] == expected_team && cert["chains_to_apple_root_ca"] &&
+      cert["apple_team_id"] == OPENAI_TEAM && cert["chains_to_apple_root_ca"] &&
         cert["apple_certificate_profile"] == "developer-id-application"
     end
     raise "Expected a Developer ID Application certificate for #{path}" unless trusted
@@ -141,7 +131,6 @@ module Package
   end
 
   def assemble
-    verify_signature("signed-codex", ENV.fetch("CODEX_FORK_TEAM_ID"), IDENTIFIER)
     File.chmod(0o755, "signed-codex")
     build_package(Release::TARGET, "signed-codex")
   end

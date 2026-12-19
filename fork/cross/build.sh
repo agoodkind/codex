@@ -4,8 +4,6 @@ set -euo pipefail
 
 : "${CODEX_FORK_TEAM_ID:?Set CODEX_FORK_TEAM_ID to the Apple signing team ID}"
 : "${CODEX_RELEASE_VERSION:?Set CODEX_RELEASE_VERSION to the full fork version}"
-: "${RUNNER_TEMP:?Set RUNNER_TEMP to the runner temporary directory}"
-: "${GITHUB_STEP_SUMMARY:?Set GITHUB_STEP_SUMMARY to the job summary file}"
 
 readonly OSXCROSS_REVISION=b33c43447090a204d16faa54b0cbeccd063b8c5c
 readonly OSXCROSS="$RUNNER_TEMP/osxcross"

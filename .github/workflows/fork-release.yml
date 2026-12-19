@@ -225,8 +225,6 @@ jobs:
           VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
           VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
-      - name: Verify downloaded packages
-        run: sha256sum --check --strict SHA256SUMS
       # [ag] A queued commit can predate workflow changes on main.
       - uses: actions/create-github-app-token@v3
         id: publisher

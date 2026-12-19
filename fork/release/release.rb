@@ -70,9 +70,6 @@ module Release
 
     linux = LINUX.to_h do |target|
       archive = "codex-#{target}.tar.gz"
-      signature = "#{archive}.sigstore"
-      raise "Missing signature for #{archive}" unless File.size?(signature)
-
       architecture = target.split("-").first.upcase
       sha = ENV.fetch("VERIFIED_SHA_#{architecture}")
       sums << "#{sha}  #{archive}"

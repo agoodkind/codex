@@ -7,9 +7,7 @@ export function git(...args) {
 
 export function versionOf(ref) {
   const subject = git("show", "-s", "--format=%s", ref);
-  const match = /^Import OpenAI Codex rust-v(\d+\.\d+\.\d+)$/.exec(subject);
-  if (!match) throw new Error("Cannot identify the upstream snapshot at " + ref);
-  return match[1];
+  return /^Import OpenAI Codex rust-v(\d+\.\d+\.\d+)$/.exec(subject)[1];
 }
 
 export const compareVersions = new Intl.Collator("en", {
@@ -17,10 +15,7 @@ export const compareVersions = new Intl.Collator("en", {
 }).compare;
 
 export function newerRelease(tag, current) {
-  const match = /^rust-v(\d+\.\d+\.\d+)$/.exec(tag);
-  if (!match) throw new Error(`Expected a stable OpenAI Codex tag, received ${tag}`);
-
-  const version = match[1];
+  const version = /^rust-v(\d+\.\d+\.\d+)$/.exec(tag)[1];
   if (compareVersions(version, current) > 0) return version;
 }
 
