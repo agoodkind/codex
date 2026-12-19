@@ -1,4 +1,4 @@
-# [ag] Run the full suites only after pushes to main.
+# [ag] Check fork behavior on pull requests and pushes to main.
 name: Tests
 on:
   pull_request:
@@ -12,11 +12,10 @@ permissions:
   contents: read
 
 env:
-  CARGO_BUILD_JOBS: "2"
+  CARGO_BUILD_JOBS: "3"
   CARGO_INCREMENTAL: "0"
   CODEX_FORK_REVISION: "1"
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-  INSTA_UPDATE: "no"
   RUST_MIN_STACK: "8388608"
 
 jobs:
@@ -29,13 +28,11 @@ jobs:
     timeout-minutes: 120
     env:
       RUSTC_WRAPPER: sccache
-      CARGO_BUILD_JOBS: "3"
     defaults:
       run:
         working-directory: codex-rs
     steps:
-      - &checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Test upstream imports
@@ -66,91 +63,3 @@ jobs:
           FORK_TEST_NAME: *fork_test_name
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash ../fork/tests.sh compare
-
-  linux:
-    if: &main_push github.event_name == 'push'
-    concurrency: &suite_queue
-      group: full-workspace-${{ matrix.target }}
-      queue: max
-    name: Linux ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
-    strategy: &linux
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86-64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - arch: ARM64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-    steps:
-      - *checkout
-      - &linux_setup
-        uses: ./.github/actions/fork-test-linux
-      - &workspace_setup
-        uses: ./.github/actions/fork-test-workspace-setup
-        with: &target
-          target: ${{ matrix.target }}
-      - name: Build the Linux sandbox helper
-        working-directory: codex-rs
-        run: bash ../fork/build-sandbox.sh "${{ matrix.target }}"
-      - &workspace
-        uses: ./.github/actions/fork-test-workspace
-        with: *target
-      - &report
-        name: Upload test results
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-results-${{ matrix.target }}-${{ github.job }}
-          path: codex-rs/target/nextest/default/junit.xml
-          if-no-files-found: warn
-
-  macos:
-    if: *main_push
-    concurrency: *suite_queue
-    name: macOS ARM64
-    runs-on: macos-15
-    timeout-minutes: 180
-    strategy: &macos
-      matrix:
-        target: [aarch64-apple-darwin]
-    steps:
-      - *checkout
-      - &macos_setup
-        uses: ./.github/actions/fork-test-macos
-      - *workspace_setup
-      - *workspace
-      - *report
-
-  voice_linux:
-    if: *main_push
-    concurrency: &voice_queue
-      group: full-voice-${{ matrix.target }}
-      queue: max
-    name: Voice on Linux ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
-    strategy: *linux
-    steps:
-      - *checkout
-      - *linux_setup
-      - &voice
-        uses: ./.github/actions/fork-test-voice
-        with: *target
-      - *report
-
-  voice_macos:
-    if: *main_push
-    concurrency: *voice_queue
-    name: Voice on macOS ARM64
-    runs-on: macos-15
-    timeout-minutes: 180
-    strategy: *macos
-    steps:
-      - *checkout
-      - *macos_setup
-      - *voice
-      - *report

@@ -186,10 +186,6 @@ mod footer_hint;
 pub mod fork_update;
 
 pub fn uses_fork_updates() -> bool {
-    #[cfg(test)]
-    if version::source_build_fixture() {
-        return false;
-    }
     codex_app_server_daemon::APPLE_SILICON
         || (codex_app_server_daemon::FORK_UPDATES && cli_version().contains("+ag."))
 }

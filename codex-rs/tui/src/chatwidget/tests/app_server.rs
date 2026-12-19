@@ -89,7 +89,6 @@ pub(super) fn configured_thread_session(
 
 #[tokio::test]
 async fn session_header_uses_catalog_display_name_without_changing_model() {
-    let _source = crate::version::source_build();
     let slug = "us.openai.gpt-5.6-luna";
     for (name, first_event, display_name) in [
         ("startup", true, Some("GPT-5.6 Luna")),
@@ -115,7 +114,7 @@ async fn session_header_uses_catalog_display_name_without_changing_model() {
             .iter()
             .map(|lines| lines_to_single_string(lines))
             .collect::<String>()
-            .replace(crate::cli_version(), "<VERSION>")
+            .replace(CODEX_CLI_VERSION, "<VERSION>")
             .replace("C:\\tmp\\thread-settings", "/tmp/thread-settings");
         assert_chatwidget_snapshot!(format!("catalog_model_session_header_{name}"), rendered);
         assert_eq!(chat.current_model(), slug);

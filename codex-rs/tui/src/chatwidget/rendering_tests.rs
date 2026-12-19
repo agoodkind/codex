@@ -483,7 +483,6 @@ fn active_transcript_preserves_clipped_markdown_hyperlinks() {
 
 #[tokio::test]
 async fn initial_session_header_starts_at_the_top_of_the_viewport() {
-    let _source = crate::version::source_build();
     let (mut widget, _sender, _events, _operations) = make_chatwidget_manual_with_sender().await;
     widget.transcript.active_cell =
         Some(ChatWidget::placeholder_session_header_cell(&widget.config));
@@ -502,7 +501,7 @@ async fn initial_session_header_starts_at_the_top_of_the_viewport() {
         })
         .collect::<Vec<_>>()
         .join("\n")
-        .replace(crate::cli_version(), "<VERSION>");
+        .replace(crate::version::CODEX_CLI_VERSION, "<VERSION>");
 
     let cwd = widget.config.cwd.as_path().display().to_string();
 

@@ -38,47 +38,7 @@ pub fn initialize(version: &'static str) {
     assert_eq!(*VERSION.get_or_init(|| version), version);
 }
 
-// [ag] Use stable source-build inputs only in tests of the upstream layout.
-#[cfg(test)]
-thread_local! {
-    static SOURCE_BUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-pub(crate) fn source_build_fixture() -> bool {
-    SOURCE_BUILD.get()
-}
-
-#[cfg(test)]
-#[must_use]
-pub(crate) struct SourceBuild(std::marker::PhantomData<*const ()>);
-
-#[cfg(test)]
-impl Drop for SourceBuild {
-    fn drop(&mut self) {
-        SOURCE_BUILD.set(false);
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn source_build() -> SourceBuild {
-    assert!(!SOURCE_BUILD.replace(true));
-    SourceBuild(std::marker::PhantomData)
-}
-
-pub(crate) fn base_version() -> &'static str {
-    #[cfg(test)]
-    if source_build_fixture() {
-        return "0.0.0";
-    }
-    CODEX_CLI_VERSION
-}
-
 pub fn cli_version() -> &'static str {
-    #[cfg(test)]
-    if source_build_fixture() {
-        return base_version();
-    }
     // Rust unit tests bypass main.
     #[cfg(test)]
     initialize_cli_version!();
