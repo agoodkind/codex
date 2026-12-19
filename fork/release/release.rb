@@ -17,7 +17,9 @@ module Release
 
   module_function
 
-  def capture(*command)
+  def run(*command, capture: false)
+    return system(*command, exception: true) unless capture
+
     output, status = Open3.capture2(*command)
     raise "#{command.first} failed with #{status}" unless status.success?
 
@@ -45,6 +47,7 @@ module Release
     revision += Integer(previous_revision) if latest == "v#{base}"
 
     version = fork_version(base, revision)
+    output("upstream", base)
     output("version", version)
     status("integrating", "Building #{version}", base)
   end

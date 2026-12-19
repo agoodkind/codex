@@ -230,11 +230,13 @@ When Git reports a conflict, the importer leaves the candidate open for manual r
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-The fork uses major version tags for GitHub Actions. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
+The fork uses major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
 
 [Tests](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. Mac and Linux packages and update metadata all use that version.
+
+For each target, [Release Downloader](https://github.com/robinraju/release-downloader) downloads the OpenAI package and its checksum list for the workspace version. Ruby verifies the archive before extraction. For Mac builds, [Install GitHub Release](https://github.com/jaxxstorm/action-install-gh-release) verifies the pinned SHA-256 digest before installing `rcodesign` on Linux ARM64.
 
 Before publication, GitHub Actions checks downloaded packages against checksums from each build. [Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 

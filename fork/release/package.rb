@@ -11,10 +11,7 @@ require_relative "release"
 
 module Package
   ROOT = File.expand_path("../..", __dir__)
-  TOOL = "apple-codesign-0.29.0-aarch64-unknown-linux-musl"
-  TOOL_URL = "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/#{TOOL}.tar.gz"
-  TOOL_SHA256 = "4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f"
-  RCODESIGN = File.expand_path("signing-tools/#{TOOL}/rcodesign")
+  RCODESIGN = %w[rcodesign --config-file /dev/null].freeze
   OPENAI_TEAM = "2DC432GLL2"
   CLI = "bin/codex"
   IDENTIFIER = "com.agoodkind.codex.codex"
@@ -30,29 +27,11 @@ module Package
 
   module_function
 
-  def run(*command)
-    raise "#{command.first} failed" unless system(*command)
-  end
-
-  def team
-    ENV.fetch("CODEX_FORK_TEAM_ID")
-  end
-
   def secret(key)
     value = ENV.delete(key)
     raise "Set #{key} in the release environment" if value.to_s.empty?
 
     value
-  end
-
-  def download(url, digest, destination)
-    Dir.mktmpdir do |dir|
-      archive = "#{dir}/download.tar.gz"
-      run("curl", "--proto", "=https", "--fail", "--location", "--retry", "3", "--output", archive, url)
-      raise "SHA-256 mismatch for #{url}" unless Digest::SHA256.file(archive).hexdigest == digest
-
-      extract(archive, destination)
-    end
   end
 
   def extract(archive, destination)
@@ -77,13 +56,14 @@ module Package
   end
 
   def prepare_package(target)
-    upstream = "codex-package-#{target}.tar.gz"
-    base = "https://github.com/openai/codex/releases/download/rust-v#{Release.upstream}"
-    sums = Release.capture("curl", "--proto", "=https", "-fsSL", "--retry", "3", "#{base}/codex-package_SHA256SUMS")
-    digest = sums[/^([0-9a-f]{64})  #{Regexp.escape(upstream)}$/, 1]
-    raise "Missing upstream digest for #{upstream}" unless digest
+    name = "codex-package-#{target}.tar.gz"
+    archive = File.join("downloads", name)
+    sums = File.read("downloads/codex-package_SHA256SUMS")
+    digest = sums[/^([0-9a-f]{64})  #{Regexp.escape(name)}$/, 1]
+    raise "Missing upstream digest for #{name}" unless digest
+    raise "SHA-256 mismatch for #{name}" unless Digest::SHA256.file(archive).hexdigest == digest
 
-    download("#{base}/#{upstream}", digest, "upstream")
+    extract(archive, "upstream")
     Dir.chdir("upstream") do
       metadata = JSON.parse(File.read("codex-package.json"))
       raise "Wrong upstream package version" unless metadata.fetch("version") == Release.upstream
@@ -95,7 +75,6 @@ module Package
   end
 
   def prepare
-    download(TOOL_URL, TOOL_SHA256, "signing-tools")
     prepare_package(Release::TARGET)
     Dir.chdir("upstream") do
       libraries = Dir.glob("#{VOICE}/{lib,plugins}/*.dylib")
@@ -138,18 +117,18 @@ module Package
       unlock = "#{dir}/unlock"
       File.binwrite(identity, Base64.strict_decode64(secret("APPLE_P12_BASE64")))
       File.binwrite(unlock, secret("APPLE_P12_PASSWORD"))
-      run(RCODESIGN, "--config-file", "/dev/null", "sign", "--for-notarization",
-          "--p12-file", identity, "--p12-password-file", unlock,
-          "--binary-identifier", IDENTIFIER, "--code-signature-flags", "runtime",
-          "--entitlements-xml-file", ".github/scripts/macos-signing/codex.entitlements.plist",
-          "--timestamp-url", "http://timestamp.apple.com/ts01", "cli/#{CLI}", "signed-codex")
+      Release.run(*RCODESIGN, "sign", "--for-notarization",
+        "--p12-file", identity, "--p12-password-file", unlock,
+        "--binary-identifier", IDENTIFIER, "--code-signature-flags", "runtime",
+        "--entitlements-xml-file", ".github/scripts/macos-signing/codex.entitlements.plist",
+        "--timestamp-url", "http://timestamp.apple.com/ts01", "cli/#{CLI}", "signed-codex")
     end
   end
 
   def verify_signature(path, expected_team, identifier)
     check_arm64(path)
-    run(RCODESIGN, "--config-file", "/dev/null", "verify", path)
-    info = Release.capture(RCODESIGN, "--config-file", "/dev/null", "print-signature-info", path)
+    Release.run(*RCODESIGN, "verify", path)
+    info = Release.run(*RCODESIGN, "print-signature-info", path, capture: true)
     signature = YAML.safe_load(info, permitted_classes: [Time]).first.fetch("entity").fetch("mach_o").fetch("signature")
     directory = signature.fetch("code_directory")
     raise "Incorrect Team ID for #{path}" unless directory.fetch("team_name") == expected_team
@@ -169,21 +148,21 @@ module Package
   end
 
   def assemble
-    verify_signature("signed-codex", team, IDENTIFIER)
+    verify_signature("signed-codex", ENV.fetch("CODEX_FORK_TEAM_ID"), IDENTIFIER)
     File.chmod(0o755, "signed-codex")
     build_package(Release::TARGET, "signed-codex")
-    Dir.chdir("package") { run("zip", "-q", "../notary.zip", CLI) }
+    Dir.chdir("package") { Release.run("zip", "-q", "../notary.zip", CLI) }
   end
 
   # [ag] OpenAI's builder validates the standard layout before we add voice resources.
   def build_package(target, entrypoint, *resources)
     version = Release.build_version
-    system({ "CODEX_REPO_ROOT" => ROOT }, "python3", "#{ROOT}/scripts/build_codex_package.py",
-           "--target", target, "--package-version", version, "--package-dir", "package",
-           "--entrypoint-bin", entrypoint, "--strip", "none",
-           "--code-mode-host-bin", "upstream/bin/codex-code-mode-host",
-           "--exec-server-bin", "upstream/bin/codex-exec-server",
-           "--rg-bin", "upstream/codex-path/rg", *resources, exception: true)
+    Release.run({ "CODEX_REPO_ROOT" => ROOT }, "python3", "#{ROOT}/scripts/build_codex_package.py",
+      "--target", target, "--package-version", version, "--package-dir", "package",
+      "--entrypoint-bin", entrypoint, "--strip", "none",
+      "--code-mode-host-bin", "upstream/bin/codex-code-mode-host",
+      "--exec-server-bin", "upstream/bin/codex-exec-server",
+      "--rg-bin", "upstream/codex-path/rg", *resources)
     FileUtils.cp_r("upstream/#{VOICE}", "package/#{VOICE}", preserve: true)
     Dir.chdir("package") do
       manifest = JSON.parse(File.read(MANIFEST))
@@ -197,26 +176,25 @@ module Package
       key = "#{dir}/notary.p8"
       api = "#{dir}/api.json"
       File.binwrite(key, Base64.strict_decode64(secret("APPLE_API_KEY_BASE64")))
-      run(RCODESIGN, "--config-file", "/dev/null", "encode-app-store-connect-api-key",
-          "--output-path", api, secret("APPLE_ISSUER_ID"), secret("APPLE_KEY_ID"), key)
-      run(RCODESIGN, "--config-file", "/dev/null", "notary-submit", "--api-key-file", api,
-          "--wait", "--max-wait-seconds", "1800", "notary.zip")
+      Release.run(*RCODESIGN, "encode-app-store-connect-api-key",
+        "--output-path", api, secret("APPLE_ISSUER_ID"), secret("APPLE_KEY_ID"), key)
+      Release.run(*RCODESIGN, "notary-submit", "--api-key-file", api,
+        "--wait", "--max-wait-seconds", "1800", "notary.zip")
     end
   end
 
   def archive
-    digest = verify_archive(Release::ARCHIVE, [CLI, *HELPERS.keys]) do
-      verify_signature(CLI, team, IDENTIFIER)
+    verify_archive(Release::ARCHIVE, [CLI, *HELPERS.keys], "sha256") do
+      verify_signature(CLI, ENV.fetch("CODEX_FORK_TEAM_ID"), IDENTIFIER)
     end
-    Release.output("sha256", digest)
   end
 
-  def verify_archive(archive, required)
-    run("tar", "-czf", archive, "-C", "package",
-        "bin", "codex-package.json", "codex-resources", "codex-path")
+  def verify_archive(archive, required, output_key)
+    Release.run("tar", "-czf", archive, "-C", "package",
+      "bin", "codex-package.json", "codex-resources", "codex-path")
     Dir.mktmpdir do |dir|
       extract(archive, "#{dir}/check")
-      run("diff", "-qr", "package", "#{dir}/check")
+      Release.run("diff", "-qr", "package", "#{dir}/check")
       Dir.chdir("#{dir}/check") do
         expected = Release.build_version
         raise "Wrong fork package version" unless JSON.parse(File.read("codex-package.json")).fetch("version") == expected
@@ -228,7 +206,7 @@ module Package
         end
       end
     end
-    Digest::SHA256.file(archive).hexdigest
+    Release.output(output_key, Digest::SHA256.file(archive).hexdigest)
   end
 end
 

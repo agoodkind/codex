@@ -20,13 +20,12 @@ module LinuxPackage
   def package(target)
     assemble(target, ENV.fetch("CARGO_TARGET_DIR"))
     required = [Package::CLI, BWRAP, *Package::HELPERS.keys]
-    digest = Package.verify_archive("codex-#{target}.tar.gz", required) do |expected|
+    architecture = target.split("-").first
+    Package.verify_archive("codex-#{target}.tar.gz", required, architecture) do |expected|
       verify_sandbox
-      actual = Release.capture(Package::CLI, "--version")
+      actual = Release.run(Package::CLI, "--version", capture: true)
       raise "Wrong Linux CLI version" unless actual == "codex-cli #{expected}"
     end
-    architecture = target.split("-").first
-    Release.output(architecture, digest)
   end
 end
 

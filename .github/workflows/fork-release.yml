@@ -29,6 +29,7 @@ jobs:
       contents: write
       pull-requests: read
     outputs:
+      upstream: ${{ steps.prepare.outputs.upstream }}
       version: ${{ steps.prepare.outputs.version }}
     steps:
       - &checkout
@@ -92,6 +93,20 @@ jobs:
       sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
       - *checkout
+      - uses: jaxxstorm/action-install-gh-release@v4.0.0
+        with:
+          repo: indygreg/apple-platform-rs
+          tag: apple-codesign/0.29.0
+          asset-name: apple-codesign-0.29.0-aarch64-unknown-linux-musl.tar.gz
+          binaries-location: apple-codesign-0.29.0-aarch64-unknown-linux-musl
+          digest: 4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f
+      - &download-package
+        uses: robinraju/release-downloader@v1
+        with:
+          repository: openai/codex
+          tag: rust-v${{ needs.prepare.outputs.upstream }}
+          fileName: "{codex-package-${{ env.TARGET }}.tar.gz,codex-package_SHA256SUMS}"
+          out-file-path: downloads
       - id: upstream
         run: ruby fork/release/package.rb prepare
       - uses: actions/download-artifact@v8
@@ -155,6 +170,7 @@ jobs:
       - uses: ./.github/actions/fork-cargo
         env:
           CARGO_HOME: ${{ github.workspace }}/.cargo-home
+      - *download-package
       - run: ruby fork/release/linux.rb prepare
       - uses: ./.github/actions/build-cargo-package-binaries
         with:
