@@ -1883,6 +1883,8 @@ mod tests {
                     output_tokens: 42,
                     reasoning_output_tokens: 5,
                     total_tokens: 123_498,
+                    by_model: None,
+                    reported_details: None,
                     codex_rollout_budget_units: None,
                 }),
                 usage_metadata: Some(codex_protocol::ResponseUsageMetadata {
@@ -1929,6 +1931,8 @@ mod tests {
                 output_tokens: 42,
                 reasoning_output_tokens: 5,
                 total_tokens: 123_498,
+                by_model: None,
+                reported_details: None,
                 codex_rollout_budget_units: None,
             })
         );

@@ -3288,6 +3288,20 @@ class ModelServiceTier(BaseModel):
     name: str
 
 
+class ModelTokenUsage(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    cache_write_input_tokens: Annotated[int | None, Field(alias="cacheWriteInputTokens")] = None
+    cached_input_tokens: Annotated[int | None, Field(alias="cachedInputTokens")] = None
+    input_tokens: Annotated[int, Field(alias="inputTokens")]
+    model: str
+    output_tokens: Annotated[int, Field(alias="outputTokens")]
+    provider: str
+    reasoning_output_tokens: Annotated[int | None, Field(alias="reasoningOutputTokens")] = None
+    total_tokens: Annotated[int, Field(alias="totalTokens")]
+
+
 class ModelUpgradeInfo(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12372,6 +12386,7 @@ class ThreadTokenUsage(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    by_model: Annotated[list[ModelTokenUsage] | None, Field(alias="byModel")] = None
     last: TokenUsageBreakdown
     model_context_window: Annotated[int | None, Field(alias="modelContextWindow")] = None
     total: TokenUsageBreakdown

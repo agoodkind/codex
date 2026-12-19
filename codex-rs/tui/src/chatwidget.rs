@@ -636,6 +636,8 @@ pub(crate) struct ChatWidget {
     #[cfg(any(target_os = "windows", test))]
     pub(crate) windows_sandbox_elevated_setup_complete: bool,
     token_info: Option<TokenUsageInfo>,
+    provider_usage: Vec<codex_protocol::protocol::ModelTokenUsage>,
+    pub(crate) background_usage: crate::token_usage::BackgroundUsage,
     token_usage_pending: bool,
     // ChatGPT limits are shared across chats. Gateway spend belongs to this widget's thread.
     rate_limit_snapshots_by_limit_id: BTreeMap<String, RateLimitSnapshotDisplay>,

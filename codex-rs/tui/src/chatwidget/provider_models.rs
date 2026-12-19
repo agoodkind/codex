@@ -11,11 +11,20 @@ use uuid::Uuid;
 pub(super) struct ProviderPicker {
     request: Option<Uuid>,
     labels: Vec<(String, String)>,
+    efforts: HashMap<(String, String), Option<ReasoningEffortConfig>>,
     // Pending providers do not participate in selection until their own request completes.
     results: HashMap<String, Result<(), String>>,
 }
 
 impl ProviderPicker {
+    pub(super) fn previous_effort(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> Option<&Option<ReasoningEffortConfig>> {
+        self.efforts.get(&(provider.to_owned(), model.to_owned()))
+    }
+
     pub(super) fn reset(&mut self) {
         self.request = None;
         self.results.clear();
@@ -32,11 +41,16 @@ impl ProviderPicker {
 
 impl ChatWidget {
     pub(super) fn start_provider_picker(&mut self, request_id: Uuid) {
-        self.provider_picker = ProviderPicker::default();
+        self.provider_picker.reset();
+        self.provider_picker.labels.clear();
         if self.thread_params_mode != crate::ThreadParamsMode::Cloud
             && self.model_catalog.provider().is_some()
             && !self.restrict_model_picker_to_luna_reserve()
         {
+            let (model, effort) = self.selected_model_and_effort();
+            self.provider_picker
+                .efforts
+                .insert((self.config.model_provider_id.clone(), model), effort);
             self.provider_picker.request = Some(request_id);
         }
     }
@@ -174,7 +188,10 @@ impl ChatWidget {
                 ids.push(format!("{provider}\0{}", preset.model));
                 let direct = match preset.supported_reasoning_efforts.as_slice() {
                     [] => !Self::is_advanced_reasoning_effort(&preset.default_reasoning_effort),
-                    [one] => !Self::is_advanced_reasoning_effort(&one.effort),
+                    [one] => {
+                        provider == OPENAI_PROVIDER_ID
+                            && !Self::is_advanced_reasoning_effort(&one.effort)
+                    }
                     _ => false,
                 };
                 let scoped = self.scope_model_picker_event();

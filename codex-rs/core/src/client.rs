@@ -775,6 +775,10 @@ impl ModelClient {
         self
     }
 
+    pub(crate) fn crossed_provider_boundary(&self) -> bool {
+        self.state.local_outputs.get().is_some()
+    }
+
     /// A newly selected provider cannot compact using the previous provider's model.
     pub(crate) fn pending_provider_change(&self) -> bool {
         self.state.local_outputs.get().is_some_and(|outputs| {
@@ -1373,11 +1377,23 @@ impl ModelClient {
         effort: Option<ReasoningEffortConfig>,
         summary: ReasoningSummaryConfig,
     ) -> Reasoning {
+        // [ag] A missing selection lets the API choose. "none" explicitly disables reasoning.
+        let effort = if self.state.provider.info().env_key.is_some() {
+            effort.filter(|selected| {
+                model_info
+                    .supported_reasoning_levels
+                    .iter()
+                    .any(|level| &level.effort == selected)
+                    || model_info.default_reasoning_level.as_ref() == Some(selected)
+            })
+        } else {
+            effort.or_else(|| model_info.default_reasoning_level.clone())
+        };
+        let disabled = effort == Some(ReasoningEffortConfig::None);
         Reasoning {
-            effort: effort
-                .or_else(|| model_info.default_reasoning_level.clone())
-                .map(|effort| model_info.resolve_reasoning_effort(effort)),
-            summary: (self.state.provider.capabilities().reasoning_summaries
+            effort: effort.map(|effort| model_info.resolve_reasoning_effort(effort)),
+            summary: (!disabled
+                && self.state.provider.capabilities().reasoning_summaries
                 && model_info.supports_reasoning_summary_parameter
                 && summary != ReasoningSummaryConfig::None)
                 .then_some(summary),
@@ -1432,7 +1448,7 @@ impl ModelClient {
             let outputs = outputs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            filter_inherited_items(&mut input, &outputs);
+            filter_inherited_items(&mut input, &outputs, model_info.use_responses_lite);
         }
         if !self.reasoning_effort_override_enabled(model_info) {
             // Unsupported models and disabled overrides must also accept saved history.
@@ -1525,7 +1541,15 @@ impl ModelClient {
         .then_some(StreamOptions {
             reasoning_summary_delivery: codex_api::ReasoningSummaryDelivery::SequentialCutoff,
         });
-        let mut include = vec!["reasoning.encrypted_content".to_string()];
+        let has_reasoning = reasoning.effort.is_some()
+            || reasoning.summary.is_some()
+            || reasoning.context.is_some();
+        let mut include = Vec::new();
+        if self.state.provider.info().env_key.is_none()
+            || (has_reasoning && reasoning.effort != Some(ReasoningEffortConfig::None))
+        {
+            include.push("reasoning.encrypted_content".to_string());
+        }
         if self.state.output_token_replay_enabled && is_openai {
             include.push("output.encrypted_content".to_string());
         }
@@ -1573,7 +1597,7 @@ impl ModelClient {
             tools,
             tool_choice: "auto".to_string(),
             parallel_tool_calls: prompt.parallel_tool_calls && !model_info.use_responses_lite,
-            reasoning: Some(reasoning),
+            reasoning: has_reasoning.then_some(reasoning),
             store: false,
             stream: true,
             stream_options,
@@ -2498,6 +2522,10 @@ impl ResponsesHttpExecutor<'_> {
                 kind,
                 &mut request.client_metadata,
             );
+            // [ag] Standard Responses servers reject private Codex request fields.
+            if self.client.state.provider.info().env_key.is_some() && !include_internal {
+                request.client_metadata = None;
+            }
             let inference_trace_attempt = inference_trace.start_attempt();
             inference_trace_attempt.add_request_headers(&mut options.extra_headers);
             if let Some(input) = tool_metadata::bounded_input(&request, &request.input) {
@@ -2879,6 +2907,9 @@ impl ModelClientSession {
                 kind,
                 &mut ws_payload.client_metadata,
             );
+            if self.client.state.provider.info().env_key.is_some() && !include_internal {
+                ws_payload.client_metadata = None;
+            }
             let mut ws_request = ResponsesWsRequest::ResponseCreate(ws_payload);
             stamp_ws_stream_request_start_ms(&mut ws_request);
             let ResponsesWsRequest::ResponseCreate(payload) = &ws_request;
@@ -3444,12 +3475,45 @@ impl OpenedModelResponse {
 }
 
 /// [ag] Strip provider-owned artifacts from request copies, preserving call IDs and tool results.
-fn filter_inherited_items(input: &mut Vec<ResponseItem>, local: &HashSet<ResponseItemId>) {
+fn filter_inherited_items(
+    input: &mut Vec<ResponseItem>,
+    local: &HashSet<ResponseItemId>,
+    lite: bool,
+) {
     use codex_protocol::models::AgentMessageInputContent;
     use codex_protocol::models::FunctionCallOutputContentItem;
     input.retain_mut(|item| {
         if item.id().is_some_and(|id| local.contains(id)) {
             return true;
+        }
+        // [ag] Standard requests already supply the active tools and base instructions.
+        if !lite
+            && matches!(
+                item,
+                ResponseItem::AdditionalTools { .. } | ResponseItem::ConfigurationUpdate { .. }
+            )
+        {
+            return false;
+        }
+        if !lite
+            && matches!(item, ResponseItem::Message {role, ..} if role == "developer")
+            && let Some(mut content) = codex_context_fragments::to_annotated_content(item)
+        {
+            content.retain(|part| {
+                !matches!(
+                    part.kind().as_str(),
+                    BaseInstructionsFragment::KIND
+                        | crate::context::world_state::IncrementalToolsUpdate::KIND
+                        | "model_switch.instructions"
+                        | "model.instructions"
+                        | "tools.deferred_namespaces"
+                )
+            });
+            if content.is_empty()
+                || codex_context_fragments::set_annotated_content(item, content).is_none()
+            {
+                return false;
+            }
         }
         item.set_id(None);
         item.clear_tool_result_ids();

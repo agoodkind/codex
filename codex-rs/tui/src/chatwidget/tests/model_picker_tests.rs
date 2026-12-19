@@ -5,6 +5,76 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn ag_provider_picker_remembers_effort_for_each_provider_and_model() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let mut preset = get_available_model(&chat, "gpt-5.5");
+    preset.default_reasoning_effort = ReasoningEffortConfig::Low;
+    preset.supported_reasoning_efforts = [ReasoningEffortConfig::Low, ReasoningEffortConfig::High]
+        .into_iter()
+        .map(
+            |effort| codex_protocol::openai_models::ReasoningEffortPreset {
+                effort,
+                description: String::new(),
+            },
+        )
+        .collect();
+    chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset.clone()], Some("work".into())));
+    chat.config.model_provider_id = "work".into();
+    chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
+    chat.open_model_popup();
+    chat.dismiss_stale_model_picker();
+    chat.config.model_provider_id = "personal".into();
+    chat.set_reasoning_effort(Some(ReasoningEffortConfig::Low));
+    chat.open_provider_reasoning_popup(preset, Some("work".into()));
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
+        AppEvent::SelectProviderModel { provider, effort: Some(ReasoningEffortConfig::High), .. }
+            if provider == "work"
+    )));
+}
+
+#[tokio::test]
+async fn ag_provider_picker_distinguishes_omitted_effort_from_none() {
+    for (configured, select_none) in [(false, false), (true, false), (true, true)] {
+        let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+        chat.thread_id = Some(ThreadId::new());
+        let mut preset = get_available_model(&chat, "gpt-5.5");
+        preset.default_reasoning_effort = ReasoningEffortConfig::None;
+        preset.supported_reasoning_efforts.clear();
+        if configured {
+            preset.supported_reasoning_efforts.push(
+                codex_protocol::openai_models::ReasoningEffortPreset {
+                    effort: ReasoningEffortConfig::None,
+                    description: String::new(),
+                },
+            );
+        }
+        chat.open_provider_reasoning_popup(preset, Some("work".into()));
+        if configured {
+            let popup = render_bottom_popup(&chat, 100);
+            assert!(
+                popup.contains("Default") && popup.contains("None"),
+                "{popup}"
+            );
+            if select_none {
+                chat.handle_key_event(KeyCode::Down.into());
+            }
+            chat.handle_key_event(KeyCode::Enter.into());
+        }
+        let effort = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                AppEvent::SelectProviderModel {
+                    provider, effort, ..
+                } if provider == "work" => Some(effort),
+                _ => None,
+            })
+            .expect("provider model selection");
+        assert_eq!(effort, select_none.then_some(ReasoningEffortConfig::None));
+    }
+}
+
+#[tokio::test]
 async fn ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     set_chatgpt_auth(&mut chat);

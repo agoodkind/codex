@@ -76,6 +76,25 @@ Codex uses the explicit list for Work and requests the Personal catalog from the
 
 If a provider fails to list its models, the picker still shows other providers. If a saved provider no longer exists, open the chat and press **M** to choose a replacement. Codex keeps the chat read-only until the selection succeeds.
 
+### Choose reasoning effort
+
+Codex uses the public OpenAI model list without requiring additional capability fields. For an unfamiliar model, Codex omits reasoning effort and model-specific instructions unless the provider supplies a template or the configuration specifies an override. Explicit user instructions and workspace rules still apply.
+
+Use a model ID under the provider to configure its supported reasoning levels.
+
+```toml
+[model_providers.work.model_settings."work-coder"]
+reasoning_efforts = ["none", "low", "medium", "high"]
+default_reasoning_effort = "medium"
+supports_reasoning_summary = true
+```
+
+**Default** lets the provider choose. **None** sends the explicit value `none` when available. Codex remembers effort choices separately for each provider and model in the current chat.
+
+### Check token usage
+
+Open `/status` to compare each provider and model. The cache hit percentage divides total cached input by total input. Reasoning tokens count toward output. Codex shows **unknown** for missing measurements. Suggestions and titles have separate totals for the current client view.
+
 ### Choose a shared background provider
 
 Set `tui.background_provider` to send next-message suggestions and generated titles to a single provider. This includes `/rename` without arguments. That provider receives the conversation context for each request. Omit this setting to use the conversation’s provider.
@@ -298,6 +317,9 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
+| Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
+| Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |
 | Provider search and switching | `ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery`, `ag_provider_picker_lists_keys_concurrently_and_isolates_failures`, `ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement` |
 | Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |
 | Provider model discovery | `ag_provider_models_require_unique_nonempty_ids`, `ag_explicit_models_override_discovery_and_the_session_catalog`, `ag_api_key_picker_uses_provider_ids_with_text_capabilities`, `ag_api_key_picker_keeps_native_catalog_metadata`, `ag_api_keys_keep_separate_catalogs_on_disk`, `ag_provider_list_distinguishes_access_denied_from_empty_catalog` |

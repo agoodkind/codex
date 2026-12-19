@@ -158,6 +158,7 @@ pub(crate) struct StatusReport {
     session_id: Option<String>,
     forked_from: Option<String>,
     token_usage: StatusTokenUsageData,
+    pub(crate) provider_usage: Vec<(&'static str, String)>,
     rate_limit_state: RwLock<StatusRateLimitState>,
     thread_usage: StatusThreadUsage,
 }
@@ -286,9 +287,15 @@ impl StatusReport {
             let effort_value = reasoning_effort_override
                 .unwrap_or_else(|| config.model_reasoning_effort.clone())
                 .map(|effort| effort.to_string())
-                .unwrap_or_else(|| "none".to_string());
+                .unwrap_or_else(|| {
+                    if config.model_provider.env_key.is_some() {
+                        "default".to_string()
+                    } else {
+                        "none".to_string()
+                    }
+                });
             config_entries.push(("reasoning effort", effort_value));
-            if remote_connection.is_none() {
+            if remote_connection.is_none() && config.model_provider.env_key.is_none() {
                 config_entries.push((
                     "reasoning summaries",
                     config
@@ -386,6 +393,7 @@ impl StatusReport {
             thread_name,
             session_id,
             forked_from,
+            provider_usage: Vec::new(),
             token_usage,
             agents_summary,
             rate_limit_state: RwLock::new(rate_limit_state),
@@ -988,6 +996,10 @@ impl StatusReport {
             && let Some(forked_from) = self.forked_from.as_ref()
         {
             session.push(formatter.row("Forked from", vec![Span::from(forked_from.clone())]));
+        }
+
+        for (name, value) in &self.provider_usage {
+            overview.push(formatter.row(name, vec![Span::from(value.clone())]));
         }
 
         // Hide token usage only for ChatGPT subscribers

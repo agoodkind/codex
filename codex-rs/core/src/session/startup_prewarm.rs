@@ -416,10 +416,13 @@ async fn schedule_startup_prewarm_inner(
     if websocket_ready {
         return Ok(client_session);
     }
-    let base_instructions = session.get_prompt_base_instructions().await.text;
     let startup_turn_context = session
         .new_startup_prewarm_turn_with_sub_id(INITIAL_SUBMIT_ID.to_owned())
         .await;
+    let base_instructions = session
+        .instructions_for_turn(&startup_turn_context, startup_turn_context.model_info())
+        .await
+        .text;
     if !client_session.belongs_to(&startup_turn_context.model_client) {
         return Ok(client_session);
     }

@@ -38,6 +38,7 @@ async fn sample_suggestion(
     rename: bool,
     model: Option<String>,
     model_provider: Option<String>,
+    usage: crate::token_usage::BackgroundUsage,
 ) -> Option<String> {
     if model_provider.is_some()
         && matches!(handle, AppServerRequestHandle::Remote(_))
@@ -89,6 +90,9 @@ async fn sample_suggestion(
                     return None;
                 }
             };
+            if let Some(row) = response.model_usage {
+                usage.record(if rename { "Titles" } else { "Suggestions" }, row);
+            }
             if response.source_turn_id != turn_id {
                 return None;
             }
@@ -174,7 +178,9 @@ impl App {
         if let Some(sender) = self.threads.prompt_requests.get(&key) {
             if matches!(
                 notification,
-                ServerNotification::ItemCompleted(_) | ServerNotification::TurnCompleted(_)
+                ServerNotification::ItemCompleted(_)
+                    | ServerNotification::TurnCompleted(_)
+                    | ServerNotification::ThreadTokenUsageUpdated(_)
             ) && sender.send(notification.clone()).is_err()
             {
                 self.threads.prompt_requests.remove(&key);
@@ -303,6 +309,7 @@ impl App {
                 .map(|_| widget.current_model().to_owned())
         });
         let provider = settings.background_provider.clone();
+        let usage = widget.background_usage.clone();
         let completion = events.clone();
         let finish = move |request: SuggestionRequest,
                            temporary_thread_id,
@@ -333,7 +340,8 @@ impl App {
         if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
             tokio::spawn(async move {
                 let text =
-                    sample_suggestion(&handle, &request, &turn_id, rename, model, provider).await;
+                    sample_suggestion(&handle, &request, &turn_id, rename, model, provider, usage)
+                        .await;
                 finish(request, None, text);
             });
             return;
@@ -484,6 +492,7 @@ impl App {
                     turn,
                     receiver,
                     request.cancellation.clone(),
+                    Some((usage, if rename { "Titles" } else { "Suggestions" })),
                 )
                 .await;
                 request.generation_finished.cancel();

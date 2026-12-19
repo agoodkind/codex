@@ -65,6 +65,9 @@ pub fn models_from_ids(ids: impl IntoIterator<Item = String>) -> ModelsResponse 
             model.priority = i32::try_from(index).unwrap_or(i32::MAX);
             model.visibility = ModelVisibility::List;
             model.display_name.clone_from(&model.slug);
+            // Public model IDs do not advertise the Codex configuration-update protocol.
+            model.supports_reasoning_effort_updates = false;
+            model.use_responses_lite = false;
             model.upgrade = None;
             model.availability_nux = None;
             model

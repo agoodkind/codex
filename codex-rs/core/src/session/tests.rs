@@ -3358,6 +3358,8 @@ async fn record_initial_history_seeds_token_info_from_rollout() {
             output_tokens: 20,
             reasoning_output_tokens: 0,
             total_tokens: 30,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         },
         last_usage_includes_reasoning: None,
@@ -3368,6 +3370,8 @@ async fn record_initial_history_seeds_token_info_from_rollout() {
             output_tokens: 4,
             reasoning_output_tokens: 0,
             total_tokens: 7,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         },
         model_context_window: Some(1_000),
@@ -3380,6 +3384,8 @@ async fn record_initial_history_seeds_token_info_from_rollout() {
             output_tokens: 200,
             reasoning_output_tokens: 25,
             total_tokens: 375,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         },
         last_usage_includes_reasoning: None,
@@ -3390,6 +3396,8 @@ async fn record_initial_history_seeds_token_info_from_rollout() {
             output_tokens: 20,
             reasoning_output_tokens: 5,
             total_tokens: 35,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         },
         model_context_window: Some(2_000),
@@ -3620,6 +3628,8 @@ async fn record_token_usage_info_notifies_extension_contributors(
         output_tokens: 20,
         reasoning_output_tokens: 3,
         total_tokens: 33,
+        by_model: None,
+        reported_details: None,
         codex_rollout_budget_units: None,
     };
     let second_usage = TokenUsage {
@@ -3629,6 +3639,8 @@ async fn record_token_usage_info_notifies_extension_contributors(
         output_tokens: 8,
         reasoning_output_tokens: 5,
         total_tokens: 20,
+        by_model: None,
+        reported_details: None,
         codex_rollout_budget_units: None,
     };
 
@@ -3786,6 +3798,8 @@ async fn turn_start_lifecycle_exposes_turn_metadata_and_token_baseline() {
         output_tokens: 25,
         reasoning_output_tokens: 5,
         total_tokens: 130,
+        by_model: None,
+        reported_details: None,
         codex_rollout_budget_units: None,
     };
     set_total_token_usage(&session, token_usage_at_turn_start.clone()).await;

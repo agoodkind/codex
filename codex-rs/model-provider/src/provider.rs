@@ -29,7 +29,9 @@ use codex_protocol::account::ProviderAccount;
 use codex_protocol::auth::RefreshTokenFailedError;
 use codex_protocol::error::CodexErr;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelsResponse;
+use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 
 use crate::ProviderCapabilities;
@@ -499,6 +501,36 @@ struct ConfiguredModelProvider {
     catalog_runtime_auth: Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
 }
 
+// [ag] Exact provider settings override both remote and bundled capability metadata.
+pub(crate) fn apply_model_settings(provider: &ModelProviderInfo, models: &mut [ModelInfo]) {
+    for model in models {
+        let Some(settings) = provider.model_settings.get(&model.slug) else {
+            continue;
+        };
+        model.supported_reasoning_levels = settings
+            .reasoning_efforts
+            .iter()
+            .map(|effort| {
+                model
+                    .supported_reasoning_levels
+                    .iter()
+                    .find(|preset| &preset.effort == effort)
+                    .cloned()
+                    .unwrap_or_else(|| ReasoningEffortPreset {
+                        effort: effort.clone(),
+                        description: String::new(),
+                    })
+            })
+            .collect();
+        model
+            .default_reasoning_level
+            .clone_from(&settings.default_reasoning_effort);
+        if let Some(summaries) = settings.supports_reasoning_summary {
+            model.supports_reasoning_summary_parameter = summaries;
+        }
+    }
+}
+
 impl ConfiguredModelProvider {
     fn new(
         info: ModelProviderInfo,
@@ -787,13 +819,16 @@ impl ModelProvider for ConfiguredModelProvider {
             self.auth_manager.clone()
         };
         if let Some(ids) = &self.info.models {
+            let mut catalog = models_from_ids(ids.iter().cloned());
+            apply_model_settings(&self.info, &mut catalog.models);
             return Arc::new(StaticModelsManager::new(
                 auth_manager,
-                models_from_ids(ids.iter().cloned()),
+                catalog,
                 codex_models_manager::ModelOrigin::ExplicitConfig,
             ));
         }
-        if !byok && let Some(model_catalog) = config_model_catalog {
+        if !byok && let Some(mut model_catalog) = config_model_catalog {
+            apply_model_settings(&self.info, &mut model_catalog.models);
             return Arc::new(StaticModelsManager::new(
                 auth_manager,
                 model_catalog,

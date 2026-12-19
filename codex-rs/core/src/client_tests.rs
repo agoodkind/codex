@@ -16,6 +16,8 @@ use super::sampling_result_destination;
 use crate::AttestationContext;
 use crate::AttestationProvider;
 use crate::GenerateAttestationFuture;
+use crate::context::BaseInstructionsFragment;
+use crate::context::ContextualUserFragment;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::test_support::TestCodexResponsesRequestKind;
 use crate::test_support::responses_metadata as test_responses_metadata;
@@ -1055,6 +1057,52 @@ fn websocket_incremental_reuse_tracks_raw_result_metadata() -> anyhow::Result<()
 }
 
 #[test]
+fn ag_provider_switch_removes_only_generated_legacy_instructions() {
+    let client = test_model_client(SessionSource::Cli).with_provider_history_boundary(true);
+    let prompt = Prompt {
+        input: vec![
+            ContextualUserFragment::into(BaseInstructionsFragment("old model".to_owned())),
+            serde_json::from_value(json!({
+                "type":"message","role":"developer","content":[{"type":"input_text","text":"workspace rules"}]
+            })).unwrap(),
+        ],
+        base_instructions: codex_protocol::models::BaseInstructions {
+            text: "custom instructions".into(),
+            provenance: Some(codex_protocol::models::BaseInstructionsProvenance::Custom),
+        },
+        ..Default::default()
+    };
+    let request = client
+        .build_responses_request(
+            &prompt,
+            &test_model_info(),
+            None,
+            codex_protocol::config_types::ReasoningSummary::None,
+            None,
+            &test_responses_metadata_for_client(
+                &client,
+                None,
+                format!("{}:0", client.state.thread_id),
+                None,
+                TestCodexResponsesRequestKind::Turn,
+            ),
+            false,
+        )
+        .unwrap();
+    let body = serde_json::to_value(request).unwrap();
+    assert_eq!(
+        body["input"][0]["content"][0]["text"],
+        "custom instructions"
+    );
+    assert_eq!(body["input"][1]["content"][0]["text"], "workspace rules");
+    assert_eq!(body["input"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        BaseInstructionsFragment::text_from_item(&prompt.input[0]),
+        Some("old model")
+    );
+}
+
+#[test]
 fn ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history() {
     let client = test_model_client(SessionSource::Cli).with_provider_history_boundary(true);
     let prompt = Prompt {
@@ -1402,6 +1450,64 @@ fn reasoning_effort_in_request(
         .expect("request should include reasoning")
         .effort
         .expect("request should include reasoning effort")
+}
+
+#[test]
+fn ag_api_key_requests_omit_unknown_effort_and_send_explicit_none() {
+    let mut client = test_model_client(SessionSource::Cli);
+    let mut provider = client.state.provider.info().clone();
+    provider.env_key = Some("CODEX_TEST_REASONING_KEY".into());
+    Arc::get_mut(&mut client.state).unwrap().provider =
+        codex_model_provider::create_model_provider(provider, None);
+    let build = |model: &ModelInfo, effort| {
+        let request = client
+            .build_responses_request(
+                &Prompt::default(),
+                model,
+                effort,
+                codex_protocol::config_types::ReasoningSummary::Auto,
+                None,
+                &test_responses_metadata_for_client(
+                    &client,
+                    None,
+                    format!("{}:0", client.state.thread_id),
+                    None,
+                    TestCodexResponsesRequestKind::Turn,
+                ),
+                false,
+            )
+            .unwrap();
+        serde_json::to_value(request).unwrap()
+    };
+    let mut model = codex_models_manager::manager::models_from_ids(["unlisted".to_owned()])
+        .models
+        .remove(0);
+    for choice in [
+        None,
+        Some(ReasoningEffort::None),
+        Some(ReasoningEffort::Low),
+    ] {
+        let request = build(&model, choice);
+        assert!(request.get("reasoning").is_none());
+        assert_eq!(request["include"], serde_json::json!([]));
+    }
+    model.default_reasoning_level = Some(ReasoningEffort::Low);
+    model
+        .supported_reasoning_levels
+        .push(ReasoningEffortPreset {
+            effort: ReasoningEffort::None,
+            description: String::new(),
+        });
+    assert!(build(&model, None).get("reasoning").is_none());
+    model.supports_reasoning_summary_parameter = true;
+    assert_eq!(
+        build(&model, Some(ReasoningEffort::None))["reasoning"],
+        serde_json::json!({"effort":"none"})
+    );
+    assert_eq!(
+        build(&model, Some(ReasoningEffort::Low))["reasoning"],
+        serde_json::json!({"effort":"low","summary":"auto"})
+    );
 }
 
 #[test]

@@ -282,9 +282,30 @@ impl SampleTask {
                 .insert(codex_core::McpServersDisabled);
         }
         options.thread_extension_init.insert(SampleThread);
-        let effort = params.effort.filter(|_| {
-            model.supports_reasoning_effort_updates && options.config.model_provider.is_openai()
-        });
+        let changed = options.config.model_provider_id != snapshot.model_provider_id
+            || model_id != snapshot.model;
+        let effort = if changed && options.config.model_provider.env_key.is_some() {
+            // A different target cannot inherit the parent's effort or cache baseline.
+            Some(
+                params
+                    .effort
+                    .filter(|effort| {
+                        model
+                            .supported_reasoning_levels
+                            .iter()
+                            .any(|level| &level.effort == effort)
+                    })
+                    .or_else(|| model.default_reasoning_level.clone()),
+            )
+        } else {
+            params
+                .effort
+                .filter(|_| {
+                    model.supports_reasoning_effort_updates
+                        && options.config.model_provider.is_openai()
+                })
+                .map(Some)
+        };
         options.session_source = Some(SessionSource::Custom("thread_sample".to_string()));
         options.thread_source = Some(
             params
@@ -293,6 +314,8 @@ impl SampleTask {
                 .unwrap_or_else(|| ThreadSource::Feature("thread_sample".to_string())),
         );
         options.parent_trace = trace.clone();
+        let usage_provider = options.config.model_provider_id.clone();
+        let usage_model = model_id.to_owned();
         if cancellation.is_cancelled() {
             return Err(internal_error("sample canceled"));
         }
@@ -334,7 +357,7 @@ impl SampleTask {
             }])
             .with_thread_settings(ThreadSettingsOverrides {
                 model: params.model,
-                effort: effort.map(Some),
+                effort,
                 ..Default::default()
             })
             .on_start(TurnStartOptions {
@@ -418,6 +441,10 @@ impl SampleTask {
                 != revision
         {
             return Err(invalid_request("sample source changed"));
+        }
+        if let Some(usage) = &mut response.model_usage {
+            usage.provider = usage_provider;
+            usage.model = usage_model;
         }
         response.source_turn_id = params.expected_turn_id;
         Ok(response)
@@ -556,6 +583,13 @@ async fn collect_response(
                 ..
             } => {
                 return Ok(ThreadSampleResponse {
+                    model_usage: token_usage.as_ref().map(|usage| {
+                        codex_protocol::protocol::ModelTokenUsage::from_response(
+                            String::new(),
+                            String::new(),
+                            usage,
+                        )
+                    }),
                     source_turn_id: String::new(),
                     response_id,
                     text: (text_only && !text.trim().is_empty()).then_some(text),

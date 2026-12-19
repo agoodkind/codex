@@ -53,6 +53,9 @@ pub struct ThreadSampleParams {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadSampleResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub model_usage: Option<codex_protocol::protocol::ModelTokenUsage>,
     pub source_turn_id: String,
     pub response_id: String,
     /// Assistant text from the response, or null if it attempted a tool call or completed without text.

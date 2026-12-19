@@ -2295,7 +2295,9 @@ async fn run_sampling_request(
     } else {
         None
     };
-    let base_instructions = sess.get_prompt_base_instructions().await;
+    let base_instructions = sess
+        .instructions_for_turn(&turn_context, &step_context.settings.model_info)
+        .await;
 
     let mut tool_runtime = ToolCallRuntime::new(
         Arc::clone(&sess),

@@ -1063,6 +1063,14 @@ models = ["mock-model"]
             format!("Bearer {key}")
         );
         assert!(!request.headers.contains_key("chatgpt-account-id"));
+        let body = request.body_json::<Value>()?;
+        assert!(body.get("client_metadata").is_none());
+        assert!(body.get("reasoning").is_none());
+        assert!(
+            body["prompt_cache_key"]
+                .as_str()
+                .is_some_and(|key| !key.is_empty())
+        );
     }
     assert!(
         turns[2].body_json::<Value>()?["input"]

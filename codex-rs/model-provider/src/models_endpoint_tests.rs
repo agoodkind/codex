@@ -52,6 +52,13 @@ fn ag_api_key_picker_uses_provider_ids_with_text_capabilities() {
         vec![codex_protocol::openai_models::InputModality::Text]
     );
     assert!(!models[1].supports_reasoning_summary_parameter);
+    assert_eq!(
+        models[1]
+            .model_messages
+            .as_ref()
+            .and_then(|messages| messages.instructions_template.as_deref()),
+        Some("")
+    );
     assert!(models[1].supported_reasoning_levels.is_empty());
 }
 

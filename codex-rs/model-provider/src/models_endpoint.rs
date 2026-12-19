@@ -346,7 +346,7 @@ impl OpenAiModelsEndpoint {
             agent_identity_telemetry,
             auth_env: self.auth_env(),
         });
-        let (models, etag) = {
+        let (mut models, etag) = {
             let transport = self
                 .transport_builder
                 .build(http_client_factory, request_url.clone())
@@ -394,6 +394,7 @@ impl OpenAiModelsEndpoint {
                 ));
             }
         }
+        crate::provider::apply_model_settings(&self.provider_info, &mut models);
         Ok(ModelsEndpointResponse {
             models,
             etag,

@@ -598,6 +598,14 @@ impl ChatWidget {
             .iter()
             .map(|option| option.effort.clone())
             .collect();
+        // [ag] Without a declared effort list, an API key provider chooses its own default.
+        let provider_default = provider.as_deref().is_some_and(|id| id != "openai");
+        if all_choices.is_empty() && provider_default {
+            for action in self.provider_effort_actions(provider.as_deref(), preset.model, None) {
+                action(&self.app_event_tx);
+            }
+            return;
+        }
         if all_choices.is_empty() {
             all_choices.push(default_effort.clone());
         }
@@ -605,7 +613,7 @@ impl ChatWidget {
             .into_iter()
             .partition(|effort| !Self::is_advanced_reasoning_effort(effort));
 
-        if choices.len() == 1 && advanced_choices.is_empty() {
+        if !provider_default && choices.len() == 1 && advanced_choices.is_empty() {
             for action in self.provider_effort_actions(
                 provider.as_deref(),
                 preset.model,
@@ -616,8 +624,8 @@ impl ChatWidget {
             return;
         }
 
-        let default_choice = choices
-            .contains(&default_effort)
+        let default_choice = (choices.contains(&default_effort)
+            && !(provider_default && default_effort == ReasoningEffortConfig::None))
             .then(|| default_effort.clone());
 
         let model_slug = preset.model.to_string();
@@ -636,19 +644,54 @@ impl ChatWidget {
             } else {
                 current_effort
             }
+        } else if let Some(previous) = provider
+            .as_deref()
+            .and_then(|id| self.provider_picker.previous_effort(id, &model_slug))
+            .filter(|effort| {
+                effort
+                    .as_ref()
+                    .map_or(provider_default, |level| choices.contains(level))
+            })
+        {
+            previous.clone()
         } else {
-            default_choice.clone().or_else(|| choices.first().cloned())
+            default_choice
+                .clone()
+                .or_else(|| choices.first().filter(|_| !provider_default).cloned())
         };
-        let selection_choice = highlight_choice.clone().or_else(|| default_choice.clone());
+        let selection_choice = if provider_default {
+            highlight_choice.clone()
+        } else {
+            highlight_choice.clone().or_else(|| default_choice.clone())
+        };
+        let mut items: Vec<SelectionItem> = Vec::new();
+        if provider_default {
+            items.push(SelectionItem {
+                name: "Default".into(),
+                description: Some("Let the provider choose the reasoning effort.".into()),
+                is_current: is_current_model && highlight_choice.is_none(),
+                actions: self.provider_effort_actions(
+                    provider.as_deref(),
+                    model_slug.clone(),
+                    None,
+                ),
+                dismiss_on_select: true,
+                ..Default::default()
+            });
+        }
         let initial_selected_idx = choices
             .iter()
-            .position(|choice| Some(choice) == selection_choice.as_ref());
-        let mut items: Vec<SelectionItem> = Vec::new();
+            .position(|choice| Some(choice) == selection_choice.as_ref())
+            .map(|idx| idx + items.len());
         for choice in choices.iter() {
             let effort = choice.clone();
             let mut effort_label = Self::reasoning_effort_label(&effort);
             if Some(choice) == default_choice.as_ref() {
-                effort_label.push_str(" (default)");
+                effort_label.push_str(if provider_default {
+                    " (preset)"
+                } else {
+                    " (default)"
+                });
             }
 
             let description = supported

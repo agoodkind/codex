@@ -270,6 +270,10 @@ impl App {
             .insert(temporary_thread_id, (TemporaryThreadKind::Title, sender));
 
         let backend_id = app_server.backend_id();
+        let usage = self
+            .thread_views
+            .get_mut(backend_id.thread(thread_id))
+            .map(|view| (view.chat_widget.background_usage.clone(), "Titles"));
         let event_sender = self.backend_completion_sender(backend_id);
         tokio::spawn(async move {
             let result = run_temporary_structured_turn(
@@ -282,6 +286,7 @@ impl App {
                 ),
                 receiver,
                 cancellation.clone(),
+                usage,
             )
             .await
             .map_err(|error| error.to_string());

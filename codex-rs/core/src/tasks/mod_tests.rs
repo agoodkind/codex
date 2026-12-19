@@ -432,6 +432,8 @@ async fn turn_completion_metrics_follow_model_switch(scenario: UsageScenario) {
             output_tokens: 70,
             reasoning_output_tokens: 40,
             total_tokens: 170,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         };
         // Local pre-turn compaction records usage with the previous model's context.
@@ -463,6 +465,8 @@ async fn turn_completion_metrics_follow_model_switch(scenario: UsageScenario) {
             output_tokens: 7,
             reasoning_output_tokens: 4,
             total_tokens: 17,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         };
         // Multiple requests for one model must still produce one turn histogram sample.

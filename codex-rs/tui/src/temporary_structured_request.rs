@@ -213,10 +213,22 @@ impl TemporaryThreadKind {
 }
 
 /// Return the latest assistant message when the requested turn completes.
+#[cfg(test)]
 pub(crate) async fn collect_structured_response(
-    mut notifications: UnboundedReceiver<ServerNotification>,
+    notifications: UnboundedReceiver<ServerNotification>,
     turn_id: &str,
 ) -> color_eyre::Result<String> {
+    collect_with_usage(notifications, turn_id, None).await
+}
+
+type UsageTarget = (crate::token_usage::BackgroundUsage, &'static str);
+
+async fn collect_with_usage(
+    mut notifications: UnboundedReceiver<ServerNotification>,
+    turn_id: &str,
+    target: Option<UsageTarget>,
+) -> color_eyre::Result<String> {
+    let mut usage = None;
     let mut response = None;
 
     while let Some(notification) = notifications.recv().await {
@@ -231,7 +243,15 @@ pub(crate) async fn collect_structured_response(
                     response = Some(text);
                 }
             }
+            ServerNotification::ThreadTokenUsageUpdated(event) if event.turn_id == turn_id => {
+                usage = event.token_usage.by_model;
+            }
             ServerNotification::TurnCompleted(completed) if completed.turn.id == turn_id => {
+                if let (Some((sink, task)), Some(entries)) = (&target, usage) {
+                    for row in entries {
+                        sink.record(task, row);
+                    }
+                }
                 if completed.turn.status != TurnStatus::Completed {
                     return Err(eyre!(
                         "temporary structured turn ended with status {:?}",
@@ -287,6 +307,7 @@ pub(crate) async fn run_temporary_structured_turn(
     params: TurnStartParams,
     notifications: UnboundedReceiver<ServerNotification>,
     cancellation: CancellationToken,
+    usage: Option<UsageTarget>,
 ) -> color_eyre::Result<String> {
     let thread_id = params.thread_id.clone();
     let mut turn_id = None;
@@ -310,7 +331,7 @@ pub(crate) async fn run_temporary_structured_turn(
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(eyre!("temporary structured turn cancelled")),
-            result = collect_structured_response(notifications, &turn.turn.id) => result,
+            result = collect_with_usage(notifications, &turn.turn.id, usage) => result,
         }
     })
     .await;

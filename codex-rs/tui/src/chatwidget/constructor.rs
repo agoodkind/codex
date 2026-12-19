@@ -234,6 +234,8 @@ impl ChatWidget {
             #[cfg(any(target_os = "windows", test))]
             windows_sandbox_elevated_setup_complete: false,
             token_info: None,
+            provider_usage: Vec::new(),
+            background_usage: Default::default(),
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),
             provider_usage_unavailable_for: None,

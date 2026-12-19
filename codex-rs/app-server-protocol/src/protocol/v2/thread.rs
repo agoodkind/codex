@@ -2398,6 +2398,9 @@ impl From<codex_protocol::ResponseUsageMetadata> for ResponseUsageMetadata {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadTokenUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by_model: Option<Vec<codex_protocol::protocol::ModelTokenUsage>>,
     pub total: TokenUsageBreakdown,
     pub last: TokenUsageBreakdown,
     // TODO(aibrahim): make this not optional
@@ -2408,6 +2411,7 @@ pub struct ThreadTokenUsage {
 impl From<CoreTokenUsageInfo> for ThreadTokenUsage {
     fn from(value: CoreTokenUsageInfo) -> Self {
         Self {
+            by_model: value.total_token_usage.by_model.clone(),
             total: value.total_token_usage.into(),
             last: value.last_token_usage.into(),
             model_context_window: value.model_context_window,

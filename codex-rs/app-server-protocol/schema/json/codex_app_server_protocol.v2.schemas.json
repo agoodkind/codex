@@ -13641,6 +13641,57 @@
       ],
       "type": "object"
     },
+    "ModelTokenUsage": {
+      "properties": {
+        "cacheWriteInputTokens": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cachedInputTokens": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "inputTokens": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "outputTokens": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reasoningOutputTokens": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "totalTokens": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "inputTokens",
+        "model",
+        "outputTokens",
+        "provider",
+        "totalTokens"
+      ],
+      "type": "object"
+    },
     "ModelUpgradeInfo": {
       "properties": {
         "migrationMarkdown": {
@@ -26305,6 +26356,15 @@
     },
     "ThreadTokenUsage": {
       "properties": {
+        "byModel": {
+          "items": {
+            "$ref": "#/definitions/ModelTokenUsage"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "last": {
           "$ref": "#/definitions/TokenUsageBreakdown"
         },

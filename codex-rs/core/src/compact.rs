@@ -290,7 +290,9 @@ async fn run_compact_task_inner_impl(
         &[prompt.into()],
         turn_context.model_info().truncation_policy.into(),
     );
-    let mut fallback_instructions = sess.get_prompt_base_instructions().await;
+    let mut fallback_instructions = sess
+        .instructions_for_turn(&turn_context, turn_context.model_info())
+        .await;
     if let Some(text) = history
         .raw_items()
         .find_map(BaseInstructionsFragment::text_from_item)

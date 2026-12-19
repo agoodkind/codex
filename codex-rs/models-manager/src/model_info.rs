@@ -105,6 +105,12 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
 // [ag] An ID alone does not establish image or reasoning support.
 pub(crate) fn text_model_from_slug(slug: &str) -> ModelInfo {
     ModelInfo {
+        // [ag] Public model IDs do not specify an instruction template.
+        // Keep the user's explicit instructions and the workspace context separate.
+        model_messages: Some(ModelMessages {
+            instructions_template: Some(String::new().into()),
+            ..Default::default()
+        }),
         input_modalities: vec![codex_protocol::openai_models::InputModality::Text],
         supports_reasoning_summary_parameter: false,
         ..fallback_model(slug)

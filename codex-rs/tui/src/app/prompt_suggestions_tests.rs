@@ -212,7 +212,16 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
         let cancellation = request.cancellation.clone();
         let thread = request.thread_id;
         let task = tokio::spawn(async move {
-            sample_suggestion(&handle, &request, "latest", false, None, None).await
+            sample_suggestion(
+                &handle,
+                &request,
+                "latest",
+                false,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
         });
         let pending = commands.recv().await.expect("sample request");
         let CloudOperation::Request(sample) = pending.operation else {

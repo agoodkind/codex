@@ -267,7 +267,9 @@ impl App {
                         self.threads.temporary_structured_requests.get(&thread_id)
                     && matches!(
                         notification,
-                        ServerNotification::ItemCompleted(_) | ServerNotification::TurnCompleted(_)
+                        ServerNotification::ItemCompleted(_)
+                            | ServerNotification::TurnCompleted(_)
+                            | ServerNotification::ThreadTokenUsageUpdated(_)
                     )
                 {
                     let _ = sender.send(notification.clone());

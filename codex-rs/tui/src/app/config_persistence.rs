@@ -1118,7 +1118,7 @@ impl App {
 
     pub(super) fn reasoning_label(reasoning_effort: Option<&ReasoningEffortConfig>) -> String {
         match reasoning_effort {
-            None | Some(ReasoningEffortConfig::None) => "default".to_string(),
+            None => "default".to_string(),
             Some(reasoning_effort) => reasoning_effort.as_str().to_string(),
         }
     }

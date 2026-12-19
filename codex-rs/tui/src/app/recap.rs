@@ -355,6 +355,7 @@ impl App {
                 ),
                 receiver,
                 CancellationToken::new(),
+                None,
             )
             .await
             .map_err(|error| error.to_string());

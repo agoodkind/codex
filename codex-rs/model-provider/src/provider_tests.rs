@@ -65,6 +65,7 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         base_url: Some(base_url),
         model_catalog_url: None,
         models: None,
+        model_settings: Default::default(),
         usage_url: None,
         env_key: None,
         env_key_instructions: None,
@@ -935,6 +936,14 @@ async fn ag_explicit_models_override_discovery_and_the_session_catalog() {
     info.env_key = Some("CODEX_TEST_UNUSED_PROVIDER_KEY".into());
     info.model_catalog_url = Some(format!("{}/catalog", server.uri()).into());
     info.models = Some(vec!["work-coder".into(), "work-reviewer".into()]);
+    info.model_settings.insert(
+        "work-coder".into(),
+        codex_model_provider_info::ModelReasoningSettings {
+            reasoning_efforts: vec![codex_protocol::openai_models::ReasoningEffort::Low],
+            default_reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::Low),
+            supports_reasoning_summary: Some(true),
+        },
+    );
     let provider = create_model_provider(info, None);
     let manager = provider.models_manager_without_cache(Some(ModelsResponse {
         models: vec![remote_model("session-default")],
@@ -953,6 +962,13 @@ async fn ag_explicit_models_override_discovery_and_the_session_catalog() {
             .collect::<Vec<_>>(),
         ["work-coder", "work-reviewer"]
     );
+    assert_eq!(
+        models[0].default_reasoning_level,
+        Some(codex_protocol::openai_models::ReasoningEffort::Low)
+    );
+    assert!(models[0].supports_reasoning_summary_parameter);
+    assert!(models[1].supported_reasoning_levels.is_empty());
+    assert!(!models[1].supports_reasoning_summary_parameter);
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 

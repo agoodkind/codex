@@ -544,7 +544,9 @@ impl App {
         {
             if matches!(
                 &notification,
-                ServerNotification::ItemCompleted(_) | ServerNotification::TurnCompleted(_)
+                ServerNotification::ItemCompleted(_)
+                    | ServerNotification::TurnCompleted(_)
+                    | ServerNotification::ThreadTokenUsageUpdated(_)
             ) && sender.send(notification).is_err()
             {
                 self.threads
