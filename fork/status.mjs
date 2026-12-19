@@ -1,31 +1,9 @@
-// [ag] Record integration and release status for Codex.
-import { execFileSync } from "node:child_process";
+// [ag] Prepare Codex status updates for GitHub Actions.
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const repository = "agoodkind/codex";
+export const repository = "agoodkind/codex";
 const repositoryUrl = `https://github.com/${repository}/`;
-const statusPath = "contents/status.json";
-const states = new Set([
-  "integrating",
-  "blocked",
-  "published",
-]);
-
-function request(path, fields) {
-  const args = [
-    "api",
-    `repos/${repository}/${path}`,
-  ];
-  if (fields) {
-    args.push("--method", "PUT");
-    for (const [key, value] of Object.entries(fields)) {
-      args.push("--raw-field", `${key}=${value}`);
-    }
-  }
-
-  const response = execFileSync("gh", args, { encoding: "utf8" });
-  return JSON.parse(response);
-}
 
 function versionParts(version) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) {
@@ -46,15 +24,6 @@ export function compareVersions(left, right) {
   return 0;
 }
 
-export function readStatus() {
-  const file = request(`${statusPath}?ref=status`);
-  const content = Buffer.from(file.content, "base64");
-  return {
-    sha: file.sha,
-    value: JSON.parse(content.toString()),
-  };
-}
-
 function isIntegration(pr, upstream) {
   return (
     pr.user.type === "Bot" &&
@@ -64,23 +33,17 @@ function isIntegration(pr, upstream) {
   );
 }
 
-function integrationPullRequest(upstream, url) {
-  const path = url.slice(repositoryUrl.length);
-  const match = path.match(/^pull\/(\d+)$/);
-  if (match) {
-    const pr = request(`pulls/${match[1]}`);
-    if (pr.state !== "open") return;
-    if (!isIntegration(pr, upstream)) return;
-    return pr.number;
+function integrationPullRequest(update, pulls) {
+  if (!pulls) return;
+  if (update.recover) return;
+
+  const { upstream, commit } = update;
+  if (!commit) {
+    if (pulls.state !== "open") return;
+    if (!isIntegration(pulls, upstream)) return;
+    return pulls.number;
   }
 
-  const commit = process.env.RELEASE_COMMIT;
-  if (!commit) return;
-  if (!/^[0-9a-f]{40}$/.test(commit)) {
-    throw new Error("Expected a release commit");
-  }
-
-  const pulls = request(`commits/${commit}/pulls`);
   const merged = pulls.find(pr =>
     isIntegration(pr, upstream) &&
     pr.merged_at &&
@@ -89,55 +52,67 @@ function integrationPullRequest(upstream, url) {
   return merged?.number;
 }
 
-function writeStatus(sha, status) {
-  const json = JSON.stringify(status) + "\n";
-  const content = Buffer.from(json).toString("base64");
-  request(statusPath, {
-    branch: "status",
-    sha,
-    message: `Record ${status.state} status for Codex ${status.upstream}`,
-    content,
-  });
-}
+function prepareStatus() {
+  const update = JSON.parse(process.env.STATUS_UPDATE);
+  const content = Buffer.from(process.env.CURRENT_STATUS, "base64");
+  const previous = JSON.parse(content.toString());
+  const lookup = update.lookup && JSON.parse(process.env.LOOKUP_RESULT);
 
-export function updateStatus(upstream, state, detail, url) {
+  if (update.recover) {
+    if (!previous.detail.startsWith("Import failed")) return;
+    const tag = /^v(\d+\.\d+\.\d+)\+ag\.[1-9]\d*$/.exec(lookup.tag_name);
+    if (tag?.[1] !== update.upstream) throw new Error("Check current fork release");
+
+    update.detail = `Published ${lookup.tag_name}`;
+    update.url = lookup.html_url;
+  }
+
+  const { upstream, state, detail, url } = update;
   if (
-    !states.has(state) ||
+    !["integrating", "blocked", "published"].includes(state) ||
     !detail ||
     !url?.startsWith(repositoryUrl)
   ) {
     throw new Error("Invalid integration status");
   }
 
-  const { sha, value } = readStatus();
-  if (compareVersions(upstream, value.upstream) < 0) return;
+  if (compareVersions(upstream, previous.upstream) < 0) return;
 
-  // A later release can start while GitHub schedules an earlier report.
-  const releaseRun = process.env.RELEASE_RUN_ID;
+  // Automatic merging may finish before GitHub runs this step.
+  if (lookup?.merged_at) return;
+
   if (
-    releaseRun &&
-    value.run !== releaseRun &&
-    Date.parse(value.updated_at) > Date.parse(process.env.RELEASE_STARTED_AT)
+    update.skipUnchanged &&
+    previous.state === state &&
+    previous.detail === detail &&
+    previous.url === url
   ) {
     return;
   }
 
-  let integration_pr;
-  if (state !== "published") {
-    integration_pr = integrationPullRequest(upstream, url);
+  // A later release can start while GitHub schedules an earlier report.
+  if (
+    update.run &&
+    previous.run !== update.run &&
+    Date.parse(previous.updated_at) > Date.parse(update.startedAt)
+  ) {
+    return;
   }
 
-  writeStatus(sha, {
+  const next = {
     upstream,
     state,
     detail,
     url,
-    integration_pr,
-    run: releaseRun ?? process.env.GITHUB_RUN_ID,
+    integration_pr: integrationPullRequest(update, lookup),
+    run: update.run ?? process.env.GITHUB_RUN_ID,
     updated_at: new Date().toISOString(),
-  });
+  };
+  const json = JSON.stringify(next) + "\n";
+  const encoded = Buffer.from(json).toString("base64");
+  appendFileSync(process.env.GITHUB_OUTPUT, `content=${encoded}\n`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  updateStatus(...process.argv.slice(2));
+  prepareStatus();
 }

@@ -20,10 +20,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: ruby fork/release/release.rb report
+      - id: report
+        run: ruby fork/release/release.rb report
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
           RELEASE_RUN_ID: ${{ github.event.workflow_run.id }}
           RELEASE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
+      - uses: ./.github/actions/fork-status
+        if: steps.report.outputs.update
+        with:
+          update: ${{ steps.report.outputs.update }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

@@ -39,12 +39,11 @@ jobs:
         run: ruby fork/release/release.rb prepare
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Record build status
-        run: node fork/status.mjs "$UPSTREAM" integrating "Building $VERSION" "$RUN_URL"
+      - uses: ./.github/actions/fork-status
+        with:
+          update: ${{ steps.prepare.outputs.update }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          UPSTREAM: ${{ steps.prepare.outputs.upstream }}
-          VERSION: ${{ steps.prepare.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   cli:
     name: Build macOS ARM64

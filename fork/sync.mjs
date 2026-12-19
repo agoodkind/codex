@@ -1,15 +1,24 @@
 // [ag] Open and monitor the next upstream integration PR.
 import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import {
   git, importRelease, includesSnapshot, nextRelease, prepareCandidate, recordsSnapshot,
   squashArguments, versionOf
 } from "./import.mjs";
-import { readStatus, updateStatus } from "./status.mjs";
+import { repository } from "./status.mjs";
 
-const repo = "agoodkind/codex";
-const runUrl = "https://github.com/" + repo + "/actions/runs/" + process.env.GITHUB_RUN_ID;
-const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" }).trim();
-const api = path => JSON.parse(gh("api", path));
+const runUrl = `https://github.com/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+
+function gh(...args) {
+  return execFileSync("gh", args, { encoding: "utf8" }).trim();
+}
+
+function queueStatus(update) {
+  const pull = update.url?.match(/\/pull\/(\d+)$/);
+  if (pull) update.lookup = `pulls/${pull[1]}`;
+
+  appendFileSync(process.env.GITHUB_OUTPUT, `update=${JSON.stringify(update)}\n`);
+}
 
 function upcoming(current) {
   for (let limit = 30; ; limit *= 2) {
@@ -33,7 +42,7 @@ function openRequest(version, snapshot) {
       throw new Error("The integration branch does not include the expected upstream snapshot");
     }
   }
-  const args = ["--repo", repo, "--base", "main", "--head", branch];
+  const args = ["--repo", repository, "--base", "main", "--head", branch];
   const [pull] = JSON.parse(gh("pr", "list", ...args, "--state", "all", "--json", "url,state"));
   if (pull && pull.state !== "OPEN") throw new Error("Check closed integration request " + pull.url);
   return pull?.url ?? gh("pr", "create", ...args, "--title", "Import OpenAI Codex " + version,
@@ -46,29 +55,51 @@ function monitor(version, url, snapshot) {
   const resolved = recordsSnapshot(pr.headRefOid, snapshot);
   if (resolved && pr.mergeStateStatus === "BEHIND" && pr.mergeable === "MERGEABLE") {
     gh("pr", "update-branch", url, "--rebase");
-    updateStatus(version, "integrating", "Checking the updated branch", url);
+    queueStatus({
+      upstream: version,
+      state: "integrating",
+      detail: "Checking the updated branch",
+      url,
+    });
     return;
   }
-  const checks = JSON.parse(execFileSync("gh", ["pr", "view", url, "--json", "statusCheckRollup"],
-    { encoding: "utf8", env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN } }));
-  const rules = api("repos/" + repo + "/rules/branches/main");
-  const required = new Set(rules.filter(rule => rule.type === "required_status_checks")
-    .flatMap(rule => rule.parameters.required_status_checks.map(check => check.context)));
-  const failed = checks.statusCheckRollup.some(item =>
+  const checks = execFileSync("gh", [
+    "pr", "view", url,
+    "--json", "statusCheckRollup",
+  ], {
+    encoding: "utf8",
+    env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN },
+  });
+  const rules = JSON.parse(process.env.MAIN_RULES);
+  const required = new Set();
+  for (const rule of rules) {
+    if (rule.type !== "required_status_checks") continue;
+    for (const check of rule.parameters.required_status_checks) {
+      required.add(check.context);
+    }
+  }
+  const failures = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"];
+  const failed = JSON.parse(checks).statusCheckRollup.some(item =>
     required.has(item.name ?? item.context) &&
-    ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(item.conclusion ?? item.state));
+    failures.includes(item.conclusion ?? item.state)
+  );
+
   let state = "integrating";
   let detail = "Checking the update";
   if (!resolved || pr.mergeable === "CONFLICTING" || failed) {
     state = "blocked";
     detail = failed ? "A required check failed" : "Git found a merge conflict";
   }
-  const previous = readStatus().value;
-  if (previous.state !== state || previous.detail !== detail || previous.url !== url) {
-    updateStatus(version, state, detail, url);
-  }
   const args = squashArguments(url, pr);
   if (state === "integrating" && args.length) gh(...args);
+
+  queueStatus({
+    upstream: version,
+    state,
+    detail,
+    url,
+    skipUnchanged: true,
+  });
 }
 
 if (process.env.GITHUB_REF !== "refs/heads/main") {
@@ -82,12 +113,12 @@ try {
   if (integrated) {
     const next = upcoming(version);
     if (!next) {
-      if (readStatus().value.detail.startsWith("Import failed")) {
-        const release = api("repos/agoodkind/codex/releases/latest");
-        const tag = /^v(\d+\.\d+\.\d+)\+ag\.[1-9]\d*$/.exec(release.tag_name);
-        if (tag?.[1] !== version) throw new Error("Check the current fork release");
-        updateStatus(version, "published", "Published " + release.tag_name, release.html_url);
-      }
+      queueStatus({
+        upstream: version,
+        state: "published",
+        recover: true,
+        lookup: "releases/latest",
+      });
       process.exit(0);
     }
     version = next;
@@ -96,6 +127,11 @@ try {
   }
   monitor(version, openRequest(version, snapshot), snapshot);
 } catch (error) {
-  updateStatus(version, "blocked", "Import failed. Check the synchronization run", runUrl);
+  queueStatus({
+    upstream: version,
+    state: "blocked",
+    detail: "Import failed. Check the synchronization run",
+    url: runUrl,
+  });
   throw error;
 }

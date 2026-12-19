@@ -119,10 +119,9 @@ module Release
     base = upstream
     revision = next_revision(base, tags.lines(chomp: true))
 
-    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
-      file.puts "upstream=#{base}"
-      file.puts "version=#{base}+ag.#{revision}"
-    end
+    version = "#{base}+ag.#{revision}"
+    output("version", version)
+    status("integrating", "Building #{version}", base)
   end
 
   def release_tag(tag)
@@ -173,16 +172,26 @@ module Release
     File.write("SHA256SUMS", sums.join("\n") + "\n")
   end
 
-  def status(state, detail)
-    system(
-      "node",
-      "fork/status.mjs",
-      upstream,
-      state,
-      detail,
-      ENV.fetch("RUN_URL"),
-      exception: true
-    )
+  def output(key, value)
+    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
+      file.puts "#{key}=#{value}"
+    end
+  end
+
+  def status(state, detail, base = upstream)
+    commit = ENV.fetch("RELEASE_COMMIT")
+    update = {
+      upstream: base,
+      state: state,
+      detail: detail,
+      url: ENV.fetch("RUN_URL"),
+      commit: commit,
+      run: ENV["RELEASE_RUN_ID"],
+      startedAt: ENV["RELEASE_STARTED_AT"]
+    }
+    update[:lookup] = "commits/#{commit}/pulls" unless state == "published"
+
+    output("update", JSON.generate(update))
   end
 
   def failed_stages(endpoint, attempt)
