@@ -2,26 +2,30 @@
 # [ag] Run fork Rust unit tests and CLI integration tests.
 set -euo pipefail
 
+# Both commands select the same packages. Cargo picks dependency features from
+# the selected packages, and a different selection compiles shared crates again.
 # Cargo reads CARGO_LOG before it starts sccache, which hashes the variable.
-cargo test \
-    --config 'env.CARGO_LOG.value=""' \
-    --config env.CARGO_LOG.force=true \
-    --locked \
-    --profile dev-small \
-    --timings \
-    -p codex-app-server-protocol \
-    -p codex-build-info \
-    -p codex-utils-cli \
-    -p codex-config \
-    -p codex-tui \
-    -p codex-app-server \
-    -p codex-app-server-daemon \
-    -p codex-app-server-transport \
-    -p codex-protocol \
-    -p codex-core \
-    -p codex-hooks \
-    -p codex-mcp \
-    -p codex-rmcp-client \
-    --lib -- ::ag_ --color never
+readonly BUILD_ARGS=(
+    --config 'env.CARGO_LOG.value=""'
+    --config env.CARGO_LOG.force=true
+    --locked
+    --profile dev-small
+    -p codex-app-server-protocol
+    -p codex-build-info
+    -p codex-utils-cli
+    -p codex-config
+    -p codex-tui
+    -p codex-app-server
+    -p codex-app-server-daemon
+    -p codex-app-server-transport
+    -p codex-protocol
+    -p codex-core
+    -p codex-hooks
+    -p codex-mcp
+    -p codex-rmcp-client
+    -p codex-cli
+)
 
-cargo test --locked --profile dev-small -p codex-cli --test app_server -- ag_ --color never
+cargo test "${BUILD_ARGS[@]}" --timings --lib -- ::ag_ --color never
+
+cargo test "${BUILD_ARGS[@]}" --test app_server -- ag_ --color never

@@ -8,6 +8,7 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - `/status` separates chat, suggestion, and title usage. The app server reports optional per-model totals and sample usage. Tests cover reasoning selection, missing counts, and cache hit percentages.
 - `/model` lists ChatGPT and API key providers together. Changing providers preserves the current chat and its history. Set `models` on a provider to override discovery or `tui.background_provider` to select one provider for suggestions and titles.
 - App servers advertise `supportsProviderSwitch`. Thread settings and sampling accept `modelProvider`. A resume can replace a missing provider after an explicit selection. Integration tests check credential isolation, history, and resume. Gateway discovery reports rejected keys and lists the gateway’s models instead of substituting bundled models.
+- Both test commands select the same packages. Cargo then uses one feature set and no longer compiles 262 shared crates a second time.
 
 ## [PR #95](https://github.com/agoodkind/codex/pull/95) · [0.179.0+ag.9](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.9) · 2026-12-19
 
