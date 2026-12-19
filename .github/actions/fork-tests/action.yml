@@ -1,0 +1,31 @@
+# [ag] Run the fork tests for pull requests and pushes to main.
+name: Run fork tests
+description: Restore the Rust caches and run the fork Rust unit tests and CLI integration tests.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/fork-rust-cache
+    - shell: bash
+      run: sudo apt-get update
+    - shell: bash
+      run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
+    - uses: ./.github/actions/fork-cargo
+    - name: Set the fork test build version
+      shell: bash
+      working-directory: codex-rs
+      run: ruby ../fork/release/release.rb test-version
+    - name: Run fork tests
+      shell: bash
+      working-directory: codex-rs
+      env:
+        CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
+      run: /usr/bin/time -v bash ../fork/tests.sh
+    - name: Show compiler cache statistics
+      shell: bash
+      run: sccache --show-stats
+    - uses: actions/upload-artifact@v7
+      with:
+        name: cargo-timings-${{ github.job }}
+        path: codex-rs/target/cargo-timings/cargo-timing.html
+        if-no-files-found: error
+        overwrite: true

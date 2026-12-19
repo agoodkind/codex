@@ -1,12 +1,8 @@
-# [ag] Check fork behavior on pull requests and pushes to main.
+# [ag] Check fork behavior on pull requests.
 name: Tests
 on:
   pull_request:
     branches: [main]
-  # Test runs on main refresh the compiler cache that pull requests restore.
-  push:
-    branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,32 +19,12 @@ jobs:
   tests:
     name: Fork-only Linux x86-64
     concurrency:
-      group: fork-check-${{ github.event.pull_request.number || github.ref }}
-      queue: max
+      group: fork-check-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    defaults:
-      run:
-        working-directory: codex-rs
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/fork-rust-cache
-      - run: sudo apt-get update
-      - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
-      - uses: ./.github/actions/fork-cargo
-      - name: Set the fork test build version
-        run: ruby ../fork/release/release.rb test-version
-      - name: Run fork tests
-        env:
-          CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
-        run: /usr/bin/time -v bash ../fork/tests.sh
-      - name: Show compiler cache statistics
-        run: sccache --show-stats
-      - uses: actions/upload-artifact@v7
-        with:
-          name: cargo-timings-${{ github.job }}
-          path: codex-rs/target/cargo-timings/cargo-timing.html
-          if-no-files-found: error
-          overwrite: true
+      - uses: ./.github/actions/fork-tests
