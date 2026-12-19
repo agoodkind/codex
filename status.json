@@ -1,1 +1,1 @@
-{"upstream":"0.179.0","state":"integrating","detail":"Building 0.179.0+ag.7","url":"https://github.com/agoodkind/codex/actions/runs/50452447595","run":"50452447595","updated_at":"2026-12-19T06:06:57.455Z"}
+{"upstream":"0.179.0","state":"blocked","detail":"Release failed during linux","url":"https://github.com/agoodkind/codex/actions/runs/50452447595","run":"50452447595","updated_at":"2026-12-19T06:47:10.985Z"}
