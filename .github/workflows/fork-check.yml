@@ -3,6 +3,7 @@ name: Tests
 on:
   pull_request:
     branches: [main]
+  # Test runs on main refresh the compiler cache that pull requests restore.
   push:
     branches: [main]
   workflow_dispatch:
