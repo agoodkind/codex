@@ -1,5 +1,5 @@
 # [ag] Check fork behavior on pull requests.
-name: Tests
+name: Fork tests
 on:
   pull_request:
     branches: [main]

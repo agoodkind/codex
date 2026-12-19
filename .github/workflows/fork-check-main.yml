@@ -1,5 +1,5 @@
 # [ag] Test pushes to main and refresh the compiler cache that pull requests restore.
-name: Main tests
+name: Fork tests
 on:
   push:
     branches: [main]
