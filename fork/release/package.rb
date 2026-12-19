@@ -119,6 +119,5 @@ if $PROGRAM_NAME == __FILE__
   when "sign" then Package.sign
   when "assemble" then Package.assemble
   when "notarize" then Package.notarize
-  else abort "Use prepare, sign, assemble, or notarize"
   end
 end

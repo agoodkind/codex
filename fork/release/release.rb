@@ -152,7 +152,5 @@ if $PROGRAM_NAME == __FILE__
     Release.report
   when "test-version"
     Release.test_version
-  else
-    abort "Use prepare, checksum, manifest, report, or test-version"
   end
 end

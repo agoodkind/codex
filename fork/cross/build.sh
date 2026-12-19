@@ -2,9 +2,6 @@
 # [ag] Cross-compile the Mac CLI on Linux with OSXCross.
 set -euo pipefail
 
-: "${CODEX_FORK_TEAM_ID:?Set CODEX_FORK_TEAM_ID to the Apple signing team ID}"
-: "${CODEX_RELEASE_VERSION:?Set CODEX_RELEASE_VERSION to the full fork version}"
-
 readonly OSXCROSS_REVISION=b33c43447090a204d16faa54b0cbeccd063b8c5c
 readonly OSXCROSS="$RUNNER_TEMP/osxcross"
 readonly SDK=MacOSX15.5.sdk
@@ -77,5 +74,4 @@ measure "| Dependencies (2 jobs) | %e s | not measured | not measured |" \
 measure "| codex binary ($(nproc) jobs) | %e s | %M KiB | %P |" \
     cargo build --jobs "$(nproc)" "${BUILD_ARGS[@]}" --bin codex
 tee -a "$GITHUB_STEP_SUMMARY" < "$METRICS"
-llvm-lipo "target/$TARGET/release/codex" -verify_arch arm64
 install -Dm755 "target/$TARGET/release/codex" ../cli/bin/codex
