@@ -2949,6 +2949,8 @@ fn websocket_provider_with_connect_timeout(
     ModelProviderInfo {
         name: "mock-ws".into(),
         base_url: Some(format!("{}/v1", server.uri())),
+        models: None,
+        model_settings: Default::default(),
         model_catalog_url: None,
         usage_url: None,
         env_key: None,

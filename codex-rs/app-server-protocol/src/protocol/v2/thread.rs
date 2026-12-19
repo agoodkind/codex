@@ -291,6 +291,10 @@ pub struct ThreadSettingsUpdateParams {
     #[experimental("thread/settings/update.permissions")]
     #[ts(optional = nullable)]
     pub permissions: Option<String>,
+    /// Select a configured provider for this thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub model_provider: Option<String>,
     /// Override the model for subsequent turns.
     #[ts(optional = nullable)]
     pub model: Option<String>,
@@ -436,6 +440,10 @@ pub struct ThreadResumeParams {
     )]
     #[ts(optional = nullable)]
     pub path: Option<PathBuf>,
+
+    /// [ag] Allow an explicit replacement when the saved provider no longer exists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace_missing_provider: bool,
 
     /// Configuration overrides for the resumed thread, if any.
     #[ts(optional = nullable)]
@@ -2390,6 +2398,9 @@ impl From<codex_protocol::ResponseUsageMetadata> for ResponseUsageMetadata {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadTokenUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by_model: Option<Vec<codex_protocol::protocol::ModelTokenUsage>>,
     pub total: TokenUsageBreakdown,
     pub last: TokenUsageBreakdown,
     // TODO(aibrahim): make this not optional
@@ -2400,6 +2411,7 @@ pub struct ThreadTokenUsage {
 impl From<CoreTokenUsageInfo> for ThreadTokenUsage {
     fn from(value: CoreTokenUsageInfo) -> Self {
         Self {
+            by_model: value.total_token_usage.by_model.clone(),
             total: value.total_token_usage.into(),
             last: value.last_token_usage.into(),
             model_context_window: value.model_context_window,

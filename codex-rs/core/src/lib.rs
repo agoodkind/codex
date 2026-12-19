@@ -38,6 +38,7 @@ pub use session::PendingAction;
 pub use session::PendingQuestion;
 pub use turn_metadata::detached_memory_responses_metadata;
 mod codex_thread;
+pub use codex_thread::ProviderChanged;
 mod thread_input;
 pub use thread_input::InputWaitOutcome;
 mod turn_extension_data;

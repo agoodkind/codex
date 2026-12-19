@@ -404,6 +404,9 @@ fn details(provider: &ModelProviderSummary) -> Vec<Line<'static>> {
     if matches!(provider.settings, ProviderSettings::OpenAi) {
         field("Type", "Built-in OpenAI provider");
     }
+    if let Some(models) = &provider.models {
+        field("Models", &models.join(", "));
+    }
     for (kind, value) in provider_fields(provider) {
         let absent = match kind {
             Field::Url | Field::ManagedUrl => "Not reported",

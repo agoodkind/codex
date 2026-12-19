@@ -100,6 +100,7 @@ async fn provider_views_show_reported_endpoints_and_ids_outside_the_catalog() ->
     let mut tui = make_test_tui()?;
     let server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let provider = ModelProviderSummary {
+        models: None,
         id: "openai".into(),
         name: "OpenAI".into(),
         can_edit: false,
@@ -109,6 +110,7 @@ async fn provider_views_show_reported_endpoints_and_ids_outside_the_catalog() ->
         settings: ProviderSettings::OpenAi,
     };
     let page = ModelProviderListResponse {
+        supports_provider_switch: true,
         data: vec![provider],
         default_provider_id: "lmstudio".into(),
         can_change_default: true,
@@ -487,6 +489,7 @@ async fn adding_a_custom_provider_saves_to_the_server_and_preserves_the_default(
     › Name*  Team gateway
       Base URL*  https://gateway.example/v1
       API key variable  $TEAM_API_KEY
+      Models  Auto-discover or enter IDs separated by commas
       Save
 
     * Required
@@ -501,6 +504,8 @@ async fn adding_a_custom_provider_saves_to_the_server_and_preserves_the_default(
     chat.handle_key_event(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
     assert!(render_bottom_popup(chat, /*width*/ 19).contains("$CATALOG_KEY"));
     chat.handle_key_event(KeyCode::Tab.into());
+    chat.handle_paste("small, large".into());
+    chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_key_event(KeyCode::Enter.into());
     // Process the write, its completion, and the subsequent catalog reload.
     for _ in 0..4 {
@@ -513,6 +518,15 @@ async fn adding_a_custom_provider_saves_to_the_server_and_preserves_the_default(
     }
     let list = render_bottom_popup(&app.chat_widget, /*width*/ 100);
     assert!(list.contains("Team gateway"));
+    let providers = rpc::list_providers(&server.request_handle())
+        .await
+        .map_err(color_eyre::Report::msg)?;
+    let saved = providers
+        .data
+        .iter()
+        .find(|p| p.name == "Team gateway")
+        .expect("saved gateway");
+    assert_eq!(saved.models, Some(vec!["small".into(), "large".into()]));
     assert!(list.contains("Default for new chats: openai"));
     server.shutdown().await?;
     Ok(())

@@ -676,8 +676,8 @@ impl Session {
         let previous_options = reservation.previous_options;
 
         let daybreak_admission = DaybreakTurnAdmission::for_helper(self);
-        self.services
-            .models_manager
+        self.current_models_manager()
+            .await
             .refresh_after_auth_change(self.get_config().await.http_client_factory())
             .await;
         let Some(configuration) = self.pending_work_turn_configuration(&turn_state).await else {
@@ -1085,6 +1085,8 @@ impl Session {
                 total_tokens: (total_token_usage.total_tokens
                     - token_usage_at_turn_start.total_tokens)
                     .max(0),
+                by_model: None,
+                reported_details: None,
                 codex_rollout_budget_units: None,
             };
             let current_span = Span::current();

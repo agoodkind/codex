@@ -106,7 +106,8 @@ pub(super) async fn run_remote_compact_v2_attempt(
                     provenance: None,
                 }
             } else {
-                sess.get_prompt_base_instructions().await
+                sess.instructions_for_turn(&turn_context, turn_context.model_info())
+                    .await
             };
             let (rewritten_outputs, estimated_deleted_tokens) =
                 trim_function_call_history_to_fit_context_window(
@@ -147,7 +148,7 @@ pub(super) async fn run_remote_compact_v2_attempt(
                 .executed_tool_calls
                 .attach_to_compaction_prompt(&mut input);
             let client_session = client_session.unwrap_or_else(|| {
-                owned_client_session.insert(sess.services.model_client.new_session())
+                owned_client_session.insert(turn_context.model_client.new_session())
             });
             (
                 model_info,

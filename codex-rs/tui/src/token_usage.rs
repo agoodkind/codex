@@ -75,6 +75,119 @@ pub(crate) struct TokenUsageInfo {
     pub(crate) model_context_window: Option<i64>,
 }
 
+// [ag] Keep helper usage separate from the parent thread's cumulative totals.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct BackgroundUsage(
+    std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::BTreeMap<
+                &'static str,
+                Vec<codex_protocol::protocol::ModelTokenUsage>,
+            >,
+        >,
+    >,
+);
+
+impl BackgroundUsage {
+    pub(crate) fn record(
+        &self,
+        task: &'static str,
+        usage: codex_protocol::protocol::ModelTokenUsage,
+    ) {
+        let mut tasks = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        usage.accumulate(tasks.entry(task).or_default());
+    }
+
+    pub(crate) fn rows(
+        &self,
+        foreground: &[codex_protocol::protocol::ModelTokenUsage],
+    ) -> Vec<(&'static str, String)> {
+        let tasks = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut rows = Vec::new();
+        let number = |v: Option<i64>| {
+            v.map(format_with_separators)
+                .unwrap_or_else(|| "unknown".into())
+        };
+        for (task, usage) in std::iter::once(("Chat", foreground)).chain(
+            tasks
+                .iter()
+                .map(|(name, entries)| (*name, entries.as_slice())),
+        ) {
+            for u in usage {
+                let rate = u
+                    .cached_input_tokens
+                    .filter(|_| u.input_tokens > 0)
+                    .map(|cached| format!("{:.1}%", 100.0 * cached as f64 / u.input_tokens as f64))
+                    .unwrap_or_else(|| "unknown".into());
+                rows.push((task, format!("{} · {}", u.provider, u.model)));
+                rows.push((
+                    "Tokens".into(),
+                    format!(
+                        "{} input · {} output · {} total",
+                        number(Some(u.input_tokens)),
+                        number(Some(u.output_tokens)),
+                        number(Some(u.total_tokens))
+                    ),
+                ));
+                rows.push((
+                    "Cache".into(),
+                    format!(
+                        "{} read · {} written · {} hit",
+                        number(u.cached_input_tokens),
+                        number(u.cache_write_input_tokens),
+                        rate
+                    ),
+                ));
+                rows.push(("Reasoning".into(), number(u.reasoning_output_tokens)));
+            }
+        }
+        rows
+    }
+}
+
+#[test]
+fn ag_usage_aggregates_cached_inputs_by_provider_and_task() {
+    use codex_protocol::protocol::ModelTokenUsage;
+
+    let background = BackgroundUsage::default();
+    let first = ModelTokenUsage {
+        provider: "work".into(),
+        model: "same".into(),
+        input_tokens: 100,
+        cached_input_tokens: Some(80),
+        cache_write_input_tokens: None,
+        output_tokens: 20,
+        reasoning_output_tokens: Some(7),
+        total_tokens: 120,
+    };
+    let second = ModelTokenUsage {
+        input_tokens: 300,
+        cached_input_tokens: Some(0),
+        total_tokens: 320,
+        ..first.clone()
+    };
+    background.record("Suggestions", first.clone());
+    background.record("Suggestions", second);
+    background.record("Titles", first.clone());
+    let rows = background.rows(&[ModelTokenUsage {
+        provider: "personal".into(),
+        ..first
+    }]);
+    assert_eq!(rows[0], ("Chat", "personal · same".into()));
+    assert_eq!(rows[4], ("Suggestions", "work · same".into()));
+    assert_eq!(rows[5].1, "400 input · 40 output · 440 total");
+    assert_eq!(rows[6].1, "80 read · unknown written · 20.0% hit");
+    assert_eq!(rows[7].1, "14");
+    assert_eq!(rows[8].0, "Titles");
+    assert_eq!(rows[10].1, "80 read · unknown written · 80.0% hit");
+}
+
 impl fmt::Display for TokenUsage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(

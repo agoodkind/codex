@@ -981,6 +981,22 @@ impl Session {
             allow_provider_model_fallback,
         )
         .await?;
+        // [ag] Seed fresh chats from the selected provider. A resumed chat may have explicitly cleared effort.
+        if config.model_provider.env_key.is_some()
+            && matches!(&conversation_history, InitialHistory::New)
+        {
+            let config = Arc::make_mut(&mut config);
+            config.model_reasoning_effort = config
+                .model_reasoning_effort
+                .take()
+                .filter(|effort| {
+                    model_info
+                        .supported_reasoning_levels
+                        .iter()
+                        .any(|level| &level.effort == effort)
+                })
+                .or_else(|| model_info.default_reasoning_level.clone());
+        }
         // A side fork can inherit Persistent from either the parent or the server config.
         // Leave the effort unset so the resolved model supplies its default, if any.
         if matches!(&conversation_history, InitialHistory::Forked(_))
@@ -1218,6 +1234,7 @@ impl Session {
         let session_configuration = SessionConfiguration {
             turn_extension_init,
             provider: provider_auth.model_provider(config.model_provider.clone()),
+            provider_update: None,
             step_settings: Arc::new(StepSettings {
                 request_country,
                 collaboration_mode,
@@ -1949,6 +1966,31 @@ impl Session {
     }
 
     /// Render the request copy without changing instructions persisted or inherited by forks.
+    // [ag] Use the admitted turn's model without changing the original rollout.
+    pub(crate) async fn instructions_for_turn(
+        &self,
+        turn: &TurnContext,
+        model: &codex_protocol::openai_models::ModelInfo,
+    ) -> BaseInstructions {
+        let mut base = self.get_prompt_base_instructions().await;
+        if turn.model_client.crossed_provider_boundary()
+            && let Some(BaseInstructionsProvenance::Model { model: original }) =
+                &mut base.provenance
+        {
+            original.clone_from(&model.slug);
+            base.text = render_model_instructions(model);
+            if turn.config.model_catalog.is_none() {
+                if !turn.config.update_plan_enabled {
+                    base.text = codex_prompts::without_update_plan_instructions(&base.text);
+                }
+                if turn.config.request_user_input_blocking_only {
+                    base.text = crate::context::blocking_questions::instructions(&base.text);
+                }
+            }
+        }
+        base
+    }
+
     pub(crate) async fn get_prompt_base_instructions(&self) -> BaseInstructions {
         let config = self.get_config().await;
         let mut instructions = self.get_base_instructions().await;
@@ -2108,7 +2150,11 @@ impl Session {
 
                 // Seed usage info from the recorded rollout so UIs can show token counts
                 // immediately on resume/fork.
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
+                if let Some(mut info) = Self::last_token_info_from_rollout(&rollout_items) {
+                    // A temporary helper inherits context but must only report its own usage.
+                    if turn_context.config.ephemeral {
+                        info.total_token_usage.by_model = None;
+                    }
                     let mut state = self.state.lock().await;
                     state.set_token_info(Some(info));
                 }
@@ -2424,7 +2470,7 @@ impl Session {
                     }
                 };
 
-            if let Some(catalog) = self.services.models_manager.refreshed_model_catalog() {
+            if let Some(catalog) = updated.models_manager(self).refreshed_model_catalog() {
                 model_catalog_settings::normalize(&mut updated.step_settings, &catalog);
             }
 
@@ -2556,17 +2602,23 @@ impl Session {
             .await)
     }
 
+    pub(crate) async fn current_models_manager(&self) -> SharedModelsManager {
+        let state = self.state.lock().await;
+        Arc::clone(state.session_configuration.models_manager(self))
+    }
+
     pub(crate) async fn selected_model_info(&self) -> Arc<ModelInfo> {
-        let (settings, overrides) = {
+        let (settings, overrides, catalog) = {
             let state = self.state.lock().await;
             let config = &state.session_configuration;
             (
                 Arc::clone(&config.step_settings),
                 config.model_info_overrides.clone(),
+                Arc::clone(config.models_manager(self)),
             )
         };
         settings
-            .resolve_model_info(self.services.models_manager.as_ref(), &overrides)
+            .resolve_model_info(catalog.as_ref(), &overrides)
             .await
             .model
     }
@@ -2714,7 +2766,7 @@ impl Session {
             let model = configuration
                 .step_settings
                 .resolve_model_info(
-                    self.services.models_manager.as_ref(),
+                    configuration.models_manager(self).as_ref(),
                     &configuration.model_info_overrides,
                 )
                 .await;
@@ -5684,12 +5736,10 @@ impl Session {
                     }
                 }
                 CompactedHistoryInstallation::Prefix(prefix) => {
-                    let Some(replacement) = prefix.assemble_replacement(
-                        &mut state,
-                        items,
-                        world_state_baseline,
-                        self.services.model_client.auth_owner(),
-                    ) else {
+                    let owner = state.session_configuration.model_client(self).auth_owner();
+                    let Some(replacement) =
+                        prefix.assemble_replacement(&mut state, items, world_state_baseline, owner)
+                    else {
                         return false;
                     };
                     replacement
@@ -6675,6 +6725,17 @@ impl Session {
         context: TokenUsageContext,
     ) -> CodexResult<()> {
         let token_info = if let Some(token_usage) = usage.provider.as_ref() {
+            let mut attributed = token_usage.clone();
+            if token_usage.reported_details.is_some() {
+                attributed.by_model = Some(vec![
+                    codex_protocol::protocol::ModelTokenUsage::from_response(
+                        turn_context.config.model_provider_id.clone(),
+                        settings.model_info.slug.clone(),
+                        token_usage,
+                    ),
+                ]);
+            }
+            let token_usage = &attributed;
             let token_info = {
                 let mut state = self.state.lock().await;
                 match context {
@@ -6773,6 +6834,8 @@ impl Session {
                 output_tokens: 0,
                 reasoning_output_tokens: 0,
                 total_tokens: estimated_total_tokens.max(0),
+                by_model: None,
+                reported_details: None,
                 codex_rollout_budget_units: None,
             };
 

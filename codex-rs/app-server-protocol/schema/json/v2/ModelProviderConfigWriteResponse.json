@@ -78,6 +78,15 @@
         "id": {
           "type": "string"
         },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
         },

@@ -10432,6 +10432,7 @@ fn token_usage_notification(
         thread_id: thread_id.to_string(),
         turn_id: turn_id.to_string(),
         token_usage: ThreadTokenUsage {
+            by_model: None,
             total: TokenUsageBreakdown {
                 total_tokens: 10,
                 input_tokens: 4,

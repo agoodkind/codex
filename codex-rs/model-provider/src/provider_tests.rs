@@ -64,6 +64,8 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         name: "mock".into(),
         base_url: Some(base_url),
         model_catalog_url: None,
+        models: None,
+        model_settings: Default::default(),
         usage_url: None,
         env_key: None,
         env_key_instructions: None,
@@ -911,6 +913,63 @@ async fn configured_bedrock_catalog_preserves_service_tiers() {
             assert_eq!(catalog, expected);
         }
     }
+}
+
+#[tokio::test]
+async fn ag_missing_provider_key_does_not_expose_the_chatgpt_login() {
+    let login =
+        AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing());
+    let mut info = provider_for("https://gateway.example/v1".into());
+    info.env_key = Some("CODEX_TEST_MISSING_BYOK_KEY".into());
+    let provider = create_model_provider(info, Some(login.clone()));
+    assert!(!provider.supports_attestation());
+    assert!(provider.auth_manager().is_none());
+    assert!(provider.auth().await.is_none());
+    assert!(provider.request_auth(None).await.is_err());
+    assert!(login.auth_cached().unwrap().is_chatgpt_auth());
+}
+
+#[tokio::test]
+async fn ag_explicit_models_override_discovery_and_the_session_catalog() {
+    let server = MockServer::start().await;
+    let mut info = provider_for(server.uri());
+    info.env_key = Some("CODEX_TEST_UNUSED_PROVIDER_KEY".into());
+    info.model_catalog_url = Some(format!("{}/catalog", server.uri()).into());
+    info.models = Some(vec!["work-coder".into(), "work-reviewer".into()]);
+    info.model_settings.insert(
+        "work-coder".into(),
+        codex_model_provider_info::ModelReasoningSettings {
+            reasoning_efforts: vec![codex_protocol::openai_models::ReasoningEffort::Low],
+            default_reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::Low),
+            supports_reasoning_summary: Some(true),
+        },
+    );
+    let provider = create_model_provider(info, None);
+    let manager = provider.models_manager_without_cache(Some(ModelsResponse {
+        models: vec![remote_model("session-default")],
+    }));
+    let models = manager
+        .try_model_catalog_with_origins(
+            RefreshStrategy::Online,
+            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        models
+            .iter()
+            .map(|model| model.slug.as_str())
+            .collect::<Vec<_>>(),
+        ["work-coder", "work-reviewer"]
+    );
+    assert_eq!(
+        models[0].default_reasoning_level,
+        Some(codex_protocol::openai_models::ReasoningEffort::Low)
+    );
+    assert!(models[0].supports_reasoning_summary_parameter);
+    assert!(models[1].supported_reasoning_levels.is_empty());
+    assert!(!models[1].supports_reasoning_summary_parameter);
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

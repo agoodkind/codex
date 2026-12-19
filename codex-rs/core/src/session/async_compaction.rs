@@ -24,6 +24,7 @@ use tracing::debug;
 
 #[derive(PartialEq, Eq)]
 struct CompactionAttempt {
+    provider_id: String,
     history_version: u64,
     model_slug: String,
     compaction_hash: Option<String>,
@@ -89,11 +90,14 @@ pub(super) async fn maybe_start(
         return;
     }
 
-    let base_instructions = sess.get_prompt_base_instructions().await;
+    let base_instructions = sess
+        .instructions_for_turn(&step_context.turn, &step_context.settings.model_info)
+        .await;
     let (prepared_input, tasks, shutdown_cancellation, launch, send) = {
         let mut state = sess.state.lock().await;
         let model_info = &step_context.settings.model_info;
         let attempt = CompactionAttempt {
+            provider_id: turn_context.config.model_provider_id.clone(),
             history_version: state.history.history_version(),
             model_slug: model_info.slug.clone(),
             compaction_hash: model_info.comp_hash.clone(),
@@ -104,7 +108,7 @@ pub(super) async fn maybe_start(
             || state.shutting_down
             || state.async_compaction.last_attempt.as_ref() == Some(&attempt)
             || state.history.annotated_items().is_empty()
-            || sess.services.model_client.auth_owner() != auth_owner
+            || turn_context.model_client.auth_owner() != auth_owner
         {
             return;
         }
@@ -167,6 +171,11 @@ pub(super) async fn take_ready(
         return None;
     }
     let mut state = sess.state.lock().await;
+    if state.async_compaction.last_attempt.as_ref()?.provider_id
+        != turn_context.config.model_provider_id
+    {
+        return None;
+    }
     let mut result = state.async_compaction.result.take()?;
     let candidate = match result.try_recv() {
         Ok(candidate) => candidate,
@@ -195,7 +204,8 @@ pub(crate) async fn wait_for_pending(
         if attempt.history_version != state.history.history_version()
             || attempt.model_slug != model.slug
             || attempt.compaction_hash != model.comp_hash
-            || attempt.auth_owner != sess.services.model_client.auth_owner()
+            || attempt.provider_id != step_context.turn.config.model_provider_id
+            || attempt.auth_owner != step_context.turn.model_client.auth_owner()
         {
             return None;
         }

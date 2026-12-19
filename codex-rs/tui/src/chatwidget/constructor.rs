@@ -201,6 +201,7 @@ impl ChatWidget {
             has_codex_backend_auth,
             model_catalog,
             model_popup_request_id: None,
+            provider_picker: Default::default(),
             daybreak_refresh_pending: false,
             cloud_picker_selection: None,
             pending_cloud_turn_settings: None,
@@ -233,6 +234,8 @@ impl ChatWidget {
             #[cfg(any(target_os = "windows", test))]
             windows_sandbox_elevated_setup_complete: false,
             token_info: None,
+            provider_usage: Vec::new(),
+            background_usage: Default::default(),
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),
             provider_usage_unavailable_for: None,

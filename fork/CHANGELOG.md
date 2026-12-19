@@ -2,14 +2,20 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
-## Unreleased
+## [PR #94](https://github.com/agoodkind/codex/pull/94)
+
+- Configure supported reasoning levels per provider and model. The picker distinguishes the provider default from explicit `none`. Codex omits private request metadata on standard API key requests and replaces obsolete model instructions when switching providers.
+- `/status` separates chat, suggestion, and title usage. The app server reports optional per-model totals and sample usage. Tests cover reasoning selection, missing counts, and cache hit percentages.
+- `/model` lists ChatGPT and API key providers together. Changing providers preserves the current chat and its history. Set `models` on a provider to override discovery or `tui.background_provider` to select one provider for suggestions and titles.
+- App servers advertise `supportsProviderSwitch`. Thread settings and sampling accept `modelProvider`. A resume can replace a missing provider after an explicit selection. Integration tests check credential isolation, history, and resume. Gateway discovery reports rejected keys and lists the gateway’s models instead of substituting bundled models.
+- Both test commands select the same packages. Cargo then uses one feature set and no longer compiles 262 shared crates a second time.
+
+## [PR #95](https://github.com/agoodkind/codex/pull/95) · [0.179.0+ag.9](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.9) · 2026-12-19
 
 - Linux release builds install Zig at the same path in every run. This lets `sccache` reuse C, C++, and assembly results between release runs.
 - Tests and releases limit each `sccache` folder to 2 GiB. GitHub deleted a saved cache on `main` after the repository’s caches passed 10 GB.
 
-- `tui.prompt_suggestion_model` selects the model for next-message suggestions. `tui.thread_title_model` selects the model for automatic titles and `/rename` without arguments. Tests check model selection in saved and temporary chats and failure handling when a model is unavailable.
-
-## [PR #90](https://github.com/agoodkind/codex/pull/90)
+## [PR #90](https://github.com/agoodkind/codex/pull/90) · [0.179.0+ag.8](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.8) · 2026-12-19
 
 - Only pushes to `main` start release builds. All pull requests run `ag_` Rust tests. Integration pull requests no longer compare results with `main`. CI no longer runs tests for import or release tools.
 - A new push to a pull request cancels earlier test runs for that pull request. A separate workflow queues tests for pushes to `main`. Both workflows share one action.
@@ -23,14 +29,20 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Maintainers can run upstream sync manually from any branch. GitHub handles draft eligibility for automatic merges. Release status reports failures even when GitHub omits job details.
 - GitHub enforces merge requirements for upstream imports. Codex reports failures and cancellations from `gh pr checks --required`.
 
-## [PR #88](https://github.com/agoodkind/codex/pull/88)
+## [PR #91](https://github.com/agoodkind/codex/pull/91) · [0.179.0+ag.7](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.7) · 2026-12-19
+
+- `tui.prompt_suggestion_model` selects the model for next-message suggestions. `tui.thread_title_model` selects the model for automatic titles and `/rename` without arguments. Tests check model selection in saved and temporary chats and failure handling when a model is unavailable.
+
+## [PR #89](https://github.com/agoodkind/codex/pull/89)
+
+- Codex reports the full fork version in CLI flags, terminal displays, shell environments, diagnostics, and server reports. Doctor reads the fork release manifest. Tests compare executable and startup response versions and check ordering across fork revisions.
+
+## [PR #88](https://github.com/agoodkind/codex/pull/88) · [0.179.0+ag.6](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.6) · 2026-12-19
 
 - Fork tests and Linux releases now keep compiler cache statistics during long builds, as macOS releases already do.
 - The changelog groups changes by pull request and links release tags to matching merge commits.
 
 ## [PR #87](https://github.com/agoodkind/codex/pull/87) · [0.179.0+ag.5](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.5) · 2026-12-19
-
-- Codex reports the full fork version in CLI flags, terminal displays, shell environments, diagnostics, and server reports. Doctor reads the fork release manifest. Tests compare executable and startup response versions and check ordering across fork revisions.
 
 - `/rename` now generates and saves a title from the current conversation without opening a dialog. `/rename <title>` still saves the supplied title. Tests cover repeated requests, saving the generated title, and resuming queued input.
 

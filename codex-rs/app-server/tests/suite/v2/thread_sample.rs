@@ -431,9 +431,14 @@ async fn sample_preserves_context_and_keeps_source_unchanged(
         },
     )
     .await?;
+    let usage = result.model_usage.as_ref().expect("sample usage");
+    assert_eq!(usage.cached_input_tokens, Some(80));
+    assert_eq!(usage.reasoning_output_tokens, None);
+    assert_eq!(usage.cache_write_input_tokens, None);
     assert_eq!(
         result,
         ThreadSampleResponse {
+            model_usage: result.model_usage.clone(),
             source_turn_id: completed.turn.id,
             response_id: "sample".to_string(),
             text: Some("Continue".to_string()),
@@ -1119,6 +1124,7 @@ async fn sample_returns_null_for_custom_tool_calls(stream: bool) -> Result<()> {
         response,
         ThreadSampleResponse {
             source_turn_id: turn_id,
+            model_usage: response.model_usage.clone(),
             response_id: "blocked".to_string(),
             text: None,
             input_tokens: Some(100),
@@ -1634,6 +1640,7 @@ async fn unsupported_effort_updates_keep_inherited_effort(
         ThreadSampleResponse {
             source_turn_id: turn_id,
             response_id: "sample".to_string(),
+            model_usage: None,
             text: Some("Completed without usage".to_string()),
             input_tokens: None,
             cached_input_tokens: None,

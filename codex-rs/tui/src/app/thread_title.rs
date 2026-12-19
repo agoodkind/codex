@@ -76,6 +76,18 @@ impl App {
         expected_name: Option<String>,
     ) {
         let request_handle = app_server.request_handle();
+        let background_provider = self
+            .chat_widget
+            .local_settings
+            .tui
+            .background_provider
+            .clone();
+        if background_provider.is_some()
+            && matches!(&request_handle, AppServerRequestHandle::Cloud(_))
+        {
+            tracing::warn!("Configured background providers require a local or remote app server.");
+            return;
+        }
         let std::collections::hash_map::Entry::Vacant(entry) = self
             .threads
             .pending_thread_titles
@@ -86,6 +98,8 @@ impl App {
         let cancellation = entry.insert(CancellationToken::new()).clone();
         let model = if let Some(model) = &self.chat_widget.local_settings.tui.thread_title_model {
             model.clone()
+        } else if background_provider.is_some() {
+            self.chat_widget.current_model().to_owned()
         } else if (matches!(&request_handle, AppServerRequestHandle::Cloud(_))
             || self.chat_widget.config_ref().model_provider_id == "openai")
             && self.chat_widget.has_chatgpt_account()
@@ -170,7 +184,7 @@ impl App {
         let options = TemporaryStructuredThreadOptions {
             kind: TemporaryThreadKind::Title,
             model,
-            model_provider: config.model_provider_id.clone(),
+            model_provider: background_provider.unwrap_or_else(|| config.model_provider_id.clone()),
             cwd: config.cwd.display().to_string(),
             active_permission_profile: config
                 .permissions
@@ -256,6 +270,10 @@ impl App {
             .insert(temporary_thread_id, (TemporaryThreadKind::Title, sender));
 
         let backend_id = app_server.backend_id();
+        let usage = self
+            .thread_views
+            .get_mut(backend_id.thread(thread_id))
+            .map(|view| (view.chat_widget.background_usage.clone(), "Titles"));
         let event_sender = self.backend_completion_sender(backend_id);
         tokio::spawn(async move {
             let result = run_temporary_structured_turn(
@@ -268,6 +286,7 @@ impl App {
                 ),
                 receiver,
                 cancellation.clone(),
+                usage,
             )
             .await
             .map_err(|error| error.to_string());

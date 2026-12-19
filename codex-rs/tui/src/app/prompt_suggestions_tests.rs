@@ -212,7 +212,16 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
         let cancellation = request.cancellation.clone();
         let thread = request.thread_id;
         let task = tokio::spawn(async move {
-            sample_suggestion(&handle, &request, "latest", false, None).await
+            sample_suggestion(
+                &handle,
+                &request,
+                "latest",
+                false,
+                None,
+                None,
+                Default::default(),
+            )
+            .await
         });
         let pending = commands.recv().await.expect("sample request");
         let CloudOperation::Request(sample) = pending.operation else {
@@ -303,6 +312,11 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
              model_provider = \"{provider_id}\"\n\n\
              [agents]\nenabled = true\n\
              [features]\nmulti_agent = true\n\
+             [model_providers.background]\n\
+             name = \"Background\"\n\
+             base_url = \"{0}/v1\"\n\
+             env_key = \"CARGO_PKG_NAME\"\n\
+             models = [\"gpt-5.1\", \"gpt-5.4\"]\n\
              [model_providers.{provider_id}]\n\
              name = \"Suggestion test\"\n\
              base_url = \"{}/v1\"\n\
@@ -392,6 +406,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
 
     let override_model = matches!(scenario, Scenario::SavedSide | Scenario::TemporarySide);
     if override_model {
+        app.chat_widget.local_settings.tui.background_provider = Some("background".into());
         app.chat_widget.local_settings.tui.prompt_suggestion_model = Some("gpt-5.1".into());
     }
     app.chat_widget.local_settings.tui.thread_title_model = Some("gpt-5.4".into());
@@ -517,6 +532,14 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     assert_eq!(parent["model"], "gpt-5.2");
     if override_model {
         assert_eq!(fork["model"], "gpt-5.1");
+        assert_eq!(
+            requests[1].header("authorization").as_deref(),
+            Some("Bearer codex-tui")
+        );
+        assert_ne!(
+            requests[0].header("authorization"),
+            requests[1].header("authorization")
+        );
     } else {
         assert_eq!(fork["model"], parent["model"]);
     }
@@ -547,6 +570,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     );
     if rename {
         app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
+        app.chat_widget.local_settings.tui.background_provider = Some("background".into());
         for text in ["invalid", r#"{"title":"Fix daemon updates."}"#] {
             let sample = responses::mount_sse_once(
                 &server,
@@ -571,7 +595,12 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                     }
                 }
             }
-            let body = sample.single_request().body_json();
+            let request = sample.single_request();
+            assert_eq!(
+                request.header("authorization").as_deref(),
+                Some("Bearer codex-tui")
+            );
+            let body = request.body_json();
             assert_eq!(body["model"], "gpt-5.4");
             let input = body["input"].to_string();
             assert!(input.contains("Fixed the timeout."));

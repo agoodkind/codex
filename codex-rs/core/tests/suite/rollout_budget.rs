@@ -965,6 +965,8 @@ async fn host_accounting_reports_raw_usage_and_preserves_error_semantics(
                 output_tokens: 15,
                 reasoning_output_tokens: 5,
                 total_tokens: 75,
+                by_model: None,
+                reported_details: None,
                 codex_rollout_budget_units: Some(
                     serde_json::Number::from_f64(40.5).expect("finite budget units"),
                 ),

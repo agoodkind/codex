@@ -194,6 +194,7 @@ impl ProviderForm {
                 Field::Name => "Team gateway",
                 Field::Url => "https://gateway.example/v1",
                 Field::Variable => "TEAM_API_KEY",
+                Field::Models => "Auto-discover or enter IDs separated by commas",
                 _ => "",
             };
             let mut line = Line::from(label);

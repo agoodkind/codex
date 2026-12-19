@@ -627,6 +627,7 @@ async fn spawn_agent_service_tier_inheritance_uses_root_preference_and_child_mod
             service_tier_test_catalog(),
             codex_models_manager::ModelOrigin::ExplicitConfig,
         ));
+        turn.models_manager = Arc::clone(&session.services.models_manager);
         session.thread_id = root.thread_id;
 
         let output = SpawnAgentHandler::default()
@@ -684,6 +685,7 @@ async fn spawn_agent_service_tier_inheritance_uses_root_preference_and_child_mod
             service_tier_test_catalog(),
             codex_models_manager::ModelOrigin::ExplicitConfig,
         ));
+        turn.models_manager = Arc::clone(&session.services.models_manager);
         session.thread_id = root.thread_id;
 
         let output = SpawnAgentHandler::default()

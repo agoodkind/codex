@@ -405,6 +405,11 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
         format!(
             "model = \"gpt-5.2\"\n\
              model_provider = \"{provider_id}\"\n\n\
+             [model_providers.background]\n\
+             name = \"Background\"\n\
+             base_url = \"{0}/v1\"\n\
+             env_key = \"CARGO_PKG_NAME\"\n\
+             models = [\"gpt-5.1\", \"gpt-5.4\"]\n\
              [model_providers.{provider_id}]\n\
              name = \"Thread title test\"\n\
              base_url = \"{}/v1\"\n\
@@ -444,6 +449,7 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
     )
     .await?;
     if matches!(scenario, TitleScenario::Automatic) {
+        app.chat_widget.local_settings.tui.background_provider = Some("background".into());
         app.chat_widget.local_settings.tui.thread_title_model = Some("gpt-5.4".into());
         app.chat_widget.local_settings.tui.prompt_suggestion_model = Some("gpt-5.1".into());
     }
@@ -623,6 +629,10 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
     let request = response.single_request();
     if matches!(scenario, TitleScenario::Automatic) {
         assert_eq!(request.body_json()["model"], "gpt-5.4");
+        assert_eq!(
+            request.header("authorization").as_deref(),
+            Some("Bearer codex-tui")
+        );
     } else {
         assert_eq!(request.body_json()["model"], "gpt-5.2");
     }

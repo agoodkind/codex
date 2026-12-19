@@ -316,6 +316,8 @@ pub(super) fn sample_turn_token_usage_fact(thread_id: &str, turn_id: &str) -> Tu
             cache_write_input_tokens: 7,
             output_tokens: 140,
             reasoning_output_tokens: 13,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         },
     }

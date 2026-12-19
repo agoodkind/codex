@@ -26,6 +26,56 @@ use wiremock::matchers::path;
 use wiremock::matchers::query_param;
 
 #[test]
+fn ag_api_key_picker_uses_provider_ids_with_text_capabilities() {
+    let known = codex_models_manager::bundled_models_response()
+        .unwrap()
+        .models
+        .into_iter()
+        .find(|model| model.supported_in_api && !model.supported_reasoning_levels.is_empty())
+        .unwrap();
+    let body = serde_json::json!({"object": "list", "data": [
+        {"id": known.slug}, {"id": "gateway-coder"}, {"id": "text-embedding-3-small"},
+        {"id": "openai/whisper-1"}, {"id": "gpt-image-1"}, {"id": "gateway-image-only"},
+        {"id": "gpt-4o-mini-transcribe"}
+    ]});
+    let models = decode_api_key_models(&serde_json::to_vec(&body).unwrap()).unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].slug, known.slug);
+    assert_eq!(
+        models[0].supported_reasoning_levels,
+        known.supported_reasoning_levels
+    );
+    assert_eq!(models[1].slug, "gateway-coder");
+    assert_eq!(models[1].visibility, ModelVisibility::List);
+    assert_eq!(
+        models[1].input_modalities,
+        vec![codex_protocol::openai_models::InputModality::Text]
+    );
+    assert!(!models[1].supports_reasoning_summary_parameter);
+    assert_eq!(
+        models[1]
+            .model_messages
+            .as_ref()
+            .and_then(|messages| messages.instructions_template.as_deref()),
+        Some("")
+    );
+    assert!(models[1].supported_reasoning_levels.is_empty());
+}
+
+#[test]
+fn ag_api_key_picker_keeps_native_catalog_metadata() {
+    let mut model = model_info_from_slug("native-coder");
+    model.visibility = ModelVisibility::List;
+    model.context_window = Some(8192);
+    let catalog = ModelsResponse {
+        models: vec![model],
+    };
+    let body = serde_json::to_vec(&catalog).unwrap();
+    assert_eq!(decode_api_key_models(&body).unwrap(), catalog.models);
+    assert!(decode_api_key_models(br#"{"data":[{"name":"missing id"}]}"#).is_err());
+}
+
+#[test]
 fn tool_search_fallback_requires_the_default_codex_inference_route() {
     let auth =
         AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing());

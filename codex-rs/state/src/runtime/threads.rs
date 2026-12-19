@@ -4059,6 +4059,8 @@ mod tests {
                         output_tokens: 0,
                         reasoning_output_tokens: 0,
                         total_tokens: 321,
+                        by_model: None,
+                        reported_details: None,
                         codex_rollout_budget_units: None,
                     },
                     last_usage_includes_reasoning: None,

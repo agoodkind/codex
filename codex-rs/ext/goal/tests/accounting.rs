@@ -282,6 +282,8 @@ fn token_usage(
         output_tokens,
         reasoning_output_tokens,
         total_tokens,
+        by_model: None,
+        reported_details: None,
         codex_rollout_budget_units: None,
     }
 }

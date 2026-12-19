@@ -268,8 +268,9 @@ pub(crate) async fn run_turn(
     // Record results from hooks that finished after the previous turn before this turn's user prompt.
     drain_async_hook_results(&sess, &turn_context, /*before_user_prompt*/ true).await;
 
-    let mut client_session =
-        prewarmed_client_session.unwrap_or_else(|| sess.services.model_client.new_session());
+    let mut client_session = prewarmed_client_session
+        .filter(|client| client.belongs_to(&turn_context.model_client))
+        .unwrap_or_else(|| turn_context.model_client.new_session());
     let reads_host_roster = sess.host_roster_reader(&turn_context).is_some();
     // TODO(ccunningham): Pre-turn compaction runs before context updates and the
     // new user message are recorded. Estimate pending incoming items (context
@@ -1957,6 +1958,9 @@ async fn maybe_run_previous_model_inline_compact(
     client_session: &mut ModelClientSession,
     cancellation_token: &CancellationToken,
 ) -> CodexResult<()> {
+    if turn_context.model_client.pending_provider_change() {
+        return Ok(());
+    }
     let Some(previous_turn_settings) = sess.previous_turn_settings().await else {
         return Ok(());
     };
@@ -1969,7 +1973,7 @@ async fn maybe_run_previous_model_inline_compact(
         return Ok(());
     }
     let mut previous_model_turn_context = turn_context
-        .with_model(previous_model.clone(), &sess.services.models_manager)
+        .with_model(previous_model.clone(), &turn_context.models_manager)
         .await;
     // `with_model` preserves the current turn's access program. Restore the previous
     // turn's program so compaction uses the same model/cyber_access_program pair as that turn.
@@ -2291,7 +2295,9 @@ async fn run_sampling_request(
     } else {
         None
     };
-    let base_instructions = sess.get_prompt_base_instructions().await;
+    let base_instructions = sess
+        .instructions_for_turn(&turn_context, &step_context.settings.model_info)
+        .await;
 
     let mut tool_runtime = ToolCallRuntime::new(
         Arc::clone(&sess),
@@ -3433,7 +3439,11 @@ async fn try_run_sampling_request(
         && turn_context.provider.info().is_openai();
     let mut preempt = step_context.preempt.clone().unwrap_or_default();
     let effort = sess
-        .reasoning_effort_for_request(&step_context.settings, super::RequestEffortUsage::Sampling)
+        .reasoning_effort_for_request(
+            &step_context.turn.model_client,
+            &step_context.settings,
+            super::RequestEffortUsage::Sampling,
+        )
         .await;
     let mut sampling_timing_guard = turn_context
         .turn_timing_state
@@ -4039,7 +4049,7 @@ async fn try_run_sampling_request(
             }
             ResponseEvent::ModelsEtag(etag) => {
                 // Update internal state with latest models etag
-                sess.services
+                turn_context
                     .models_manager
                     .refresh_if_new_etag(etag, turn_context.config.http_client_factory())
                     .await;

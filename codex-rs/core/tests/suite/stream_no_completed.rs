@@ -48,6 +48,8 @@ async fn retries_on_early_close() {
     let model_provider = ModelProviderInfo {
         name: "openai".into(),
         base_url: Some(format!("{}/v1", server.uri())),
+        models: None,
+        model_settings: Default::default(),
         model_catalog_url: None,
         usage_url: None,
         // Environment variable that should exist in the test environment.

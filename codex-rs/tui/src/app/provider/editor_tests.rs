@@ -17,6 +17,7 @@ fn wire(params: ModelProviderConfigWriteParams) -> serde_json::Value {
 
 fn gateway(auth: GatewayAuth) -> ModelProviderSummary {
     ModelProviderSummary {
+        models: None,
         id: "team".into(),
         name: "Team".into(),
         can_edit: true,
@@ -57,12 +58,12 @@ async fn clearing_configured_url_keeps_the_form_open_until_corrected() {
     assert_eq!(buf[form.cursor_pos(area).unwrap()].symbol(), "h");
     let chat = &mut app.chat_widget;
     chat.show_bottom_pane_view(form);
-    for key in [KeyCode::Tab, KeyCode::Tab, KeyCode::Enter] {
+    for key in [KeyCode::Tab, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter] {
         chat.handle_key_event(key.into());
     }
     assert!(rx.try_recv().is_err());
     assert!(render_bottom_popup(chat, /*width*/ 72).contains("Enter a base URL."));
-    for _ in 0..2 {
+    for _ in 0..3 {
         let back = KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT);
         chat.handle_key_event(back);
         chat.handle_key_event(KeyEvent {
@@ -71,6 +72,7 @@ async fn clearing_configured_url_keeps_the_form_open_until_corrected() {
         });
     }
     chat.handle_paste("https://new.example".into());
+    chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_key_event(KeyEvent {
@@ -127,6 +129,7 @@ async fn entering_a_key_for_a_legacy_gateway_prompts_for_its_address() {
     chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_paste("TEAM_KEY".into());
     chat.handle_key_event(KeyCode::Tab.into());
+    chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_key_event(KeyCode::Enter.into());
     insta::assert_snapshot!(render_bottom_popup(chat, /*width*/ 72), @r"
     Edit Team
@@ -134,6 +137,7 @@ async fn entering_a_key_for_a_legacy_gateway_prompts_for_its_address() {
       Name*  Team
       Base URL*  https://gateway.example/v1
       API key variable  $TEAM_KEY
+      Models  Auto-discover or enter IDs separated by commas
     › Save
     Enter a base URL to use this API key variable.
 

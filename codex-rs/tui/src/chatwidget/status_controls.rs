@@ -242,11 +242,13 @@ impl ChatWidget {
             } else {
                 None
             };
-        let reasoning_effort_override = Some(
+        let reasoning_effort_override = Some(if self.config.model_provider.env_key.is_some() {
+            self.accepted_reasoning_effort()
+        } else {
             self.accepted_reasoning_effort()
                 .or(configured_reasoning_effort)
-                .or(model_default_reasoning_effort),
-        );
+                .or(model_default_reasoning_effort)
+        });
         let rate_limit_snapshots: Vec<RateLimitSnapshotDisplay> = self
             .rate_limit_snapshots_by_limit_id
             .values()
@@ -259,7 +261,7 @@ impl ChatWidget {
         if let (Some(connection), Some(server)) = (&mut connection, self.thread_server()) {
             connection.version = Some(format!("v{}", server.version));
         }
-        let report = Arc::new(StatusReport::new(
+        let mut report = StatusReport::new(
             &self.config,
             model.to_owned(),
             self.confirmed_permissions.as_deref(),
@@ -281,7 +283,9 @@ impl ChatWidget {
             reasoning_effort_override,
             agents_summary,
             quota_request.is_some(),
-        ));
+        );
+        report.provider_usage = self.background_usage.rows(&self.provider_usage);
+        let report = Arc::new(report);
         self.dismiss_status_view();
         self.active_status = Arc::downgrade(&report);
         // [ag] The server serving this conversation can change while the tab is open.
@@ -474,7 +478,7 @@ impl ChatWidget {
         effort: Option<&ReasoningEffortConfig>,
     ) -> String {
         match effort {
-            None | Some(ReasoningEffortConfig::None) => "default".to_string(),
+            None => "default".to_string(),
             Some(effort) => effort.as_str().to_string(),
         }
     }

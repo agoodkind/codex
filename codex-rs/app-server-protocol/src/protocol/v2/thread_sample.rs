@@ -23,6 +23,10 @@ pub struct ThreadSampleParams {
     /// Send provisional assistant text via `thread/sample/textDelta` before the RPC completes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stream: bool,
+    /// Select a configured provider for this sample only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub model_provider: Option<String>,
     /// Override the model for this sample.
     /// Omit or pass `null` to inherit the source thread's model.
     #[ts(optional = nullable)]
@@ -49,6 +53,9 @@ pub struct ThreadSampleParams {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadSampleResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub model_usage: Option<codex_protocol::protocol::ModelTokenUsage>,
     pub source_turn_id: String,
     pub response_id: String,
     /// Assistant text from the response, or null if it attempted a tool call or completed without text.

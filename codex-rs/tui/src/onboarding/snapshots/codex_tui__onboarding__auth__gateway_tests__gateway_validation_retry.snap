@@ -2,8 +2,8 @@
 source: tui/src/onboarding/gateway_tests.rs
 expression: "screen(&widget, 8)"
 ---
-  Base URL*  https://team.example.test/v1?
   API key variable  $TEAM_KEY
+  Models  Auto-discover or enter IDs separated by commas
 › Save
 Enter an HTTP(S) base URL without credentials, a query, or a fragment.
 

@@ -127,7 +127,10 @@ impl Session {
         &self,
         step_context: &StepContext,
     ) -> bool {
-        if step_context.incremental_tools_feature().is_none() {
+        if step_context.incremental_tools_feature().is_none()
+            || (step_context.turn.model_client.crossed_provider_boundary()
+                && !step_context.settings.model_info.use_responses_lite)
+        {
             return false;
         }
         let state = self.state.lock().await;

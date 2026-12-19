@@ -419,6 +419,7 @@ pub struct ResponsesApiRequest {
     pub tools: Option<ResponsesApiTools>,
     pub tool_choice: String,
     pub parallel_tool_calls: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Reasoning>,
     pub store: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -483,6 +484,7 @@ pub struct ResponseCreateWsRequest<'a> {
     pub tools: Option<&'a RawValue>,
     pub tool_choice: &'a str,
     pub parallel_tool_calls: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<&'a Reasoning>,
     pub store: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

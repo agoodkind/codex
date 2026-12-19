@@ -6,4 +6,8 @@ export type CustomGatewaySettingsParams = {
 /**
  * Omit or pass null to allocate a new custom provider ID.
  */
-providerId?: string | null, name?: string, baseUrl?: string | null, envKey?: string | null, };
+providerId?: string | null, name?: string, baseUrl?: string | null, envKey?: string | null,
+/**
+ * Omit to preserve the list. An empty list restores discovery.
+ */
+models?: Array<string> | null, };

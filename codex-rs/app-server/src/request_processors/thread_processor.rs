@@ -767,8 +767,18 @@ impl ThreadRequestProcessor {
             .check_thread_model_provider(parent.config().await.as_ref())
             .await
             .map_err(|error| config_load_error(&error))?;
+        let provider = if let Some(id) = params.model_provider.as_deref() {
+            let model = params
+                .model
+                .as_deref()
+                .ok_or_else(|| invalid_request("Select a model for the sample provider."))?;
+            Some(provider_for_model(&self.config_manager, &self.thread_manager, id, model).await?)
+        } else {
+            None
+        };
         generate_sample(
             SampleTask {
+                provider,
                 manager: Arc::clone(&self.thread_manager),
                 store: Arc::clone(&self.thread_store),
                 parent,
@@ -4321,6 +4331,7 @@ impl ThreadRequestProcessor {
 
         let ThreadResumeParams {
             use_search_mcp,
+            replace_missing_provider,
             thread_id,
             history,
             path,
@@ -4342,6 +4353,11 @@ impl ThreadRequestProcessor {
         } = params.clone();
         let include_turns = !exclude_turns;
 
+        if replace_missing_provider && (model_provider.is_none() || model.is_none()) {
+            return Err(invalid_request(
+                "Select a provider and model to resume this chat.",
+            ));
+        }
         let prepared_model_context = retry
             .prepared_config
             .as_mut()
@@ -4635,6 +4651,10 @@ impl ThreadRequestProcessor {
             )
             .await;
 
+        if !has_explicit_model_resume_override && let Some(settings) = persisted_model_settings {
+            typesafe_overrides.model_provider = Some(settings.model_provider_id.clone());
+            typesafe_overrides.model = Some(settings.model.clone());
+        }
         let clear_reasoning_effort = !has_explicit_model_resume_override
             && persisted_metadata
                 .as_ref()
@@ -4654,9 +4674,13 @@ impl ThreadRequestProcessor {
                 let config = self
                     .config_manager
                     .load_for_resume(
-                        resume_source_thread
-                            .as_ref()
-                            .map(|thread| thread.model_provider.as_str())
+                        persisted_model_settings
+                            .map(|settings| settings.model_provider_id.as_str())
+                            .or_else(|| {
+                                resume_source_thread
+                                    .as_ref()
+                                    .map(|thread| thread.model_provider.as_str())
+                            })
                             .filter(|provider| !provider.is_empty())
                             .or_else(|| {
                                 config_state
@@ -4675,12 +4699,22 @@ impl ThreadRequestProcessor {
                                 }
                                 _ => None,
                             }),
+                        replace_missing_provider,
                         request_overrides,
                         typesafe_overrides,
                         history_cwd,
                     )
                     .await
                     .map_err(|err| config_load_error(&err))?;
+                if replace_missing_provider {
+                    provider_for_model(
+                        &self.config_manager,
+                        &self.thread_manager,
+                        &config.model_provider_id,
+                        config.model.as_deref().unwrap_or_default(),
+                    )
+                    .await?;
+                }
                 retry.prepared_config = Some(PreparedResumeConfig {
                     state: config_state,
                     config,
@@ -5998,6 +6032,14 @@ impl ThreadRequestProcessor {
                     })?,
             )
         };
+        let source_selection = if let Some(parent) = &loaded_parent {
+            let snapshot = parent.config_snapshot().await;
+            Some((snapshot.model_provider_id, Some(snapshot.model)))
+        } else {
+            source_thread
+                .as_ref()
+                .map(|source| (source.model_provider.clone(), source.model.clone()))
+        };
         // [ag] Use the saved working directory only when available.
         let history_cwd = source_thread.as_ref().map(|source| source.cwd.clone());
 
@@ -6041,6 +6083,22 @@ impl ThreadRequestProcessor {
         );
         typesafe_overrides.use_search_mcp = use_search_mcp;
         typesafe_overrides.ephemeral = ephemeral.then_some(true);
+        if let Some((id, parent_model)) = &source_selection
+            && !id.is_empty()
+            && typesafe_overrides.model_provider.is_none()
+            && !request_overrides
+                .as_ref()
+                .is_some_and(|values| values.contains_key("model_provider"))
+        {
+            typesafe_overrides.model_provider = Some(id.clone());
+            if typesafe_overrides.model.is_none()
+                && !request_overrides
+                    .as_ref()
+                    .is_some_and(|values| values.contains_key("model"))
+            {
+                typesafe_overrides.model.clone_from(parent_model);
+            }
+        }
         let restore_approval_policy = typesafe_overrides.approval_policy.is_none();
         let restore_approvals_reviewer = typesafe_overrides.approvals_reviewer.is_none()
             && !request_overrides
@@ -6113,7 +6171,7 @@ impl ThreadRequestProcessor {
             );
         }
         let (inherited_options, inherited_settings) = inherited_fork.unzip();
-        let options = if let Some(options) = inherited_options {
+        let mut options = if let Some(options) = inherited_options {
             *options
         } else {
             // Derive a Config using the same logic as new conversation, honoring overrides if provided.
@@ -6127,6 +6185,11 @@ impl ThreadRequestProcessor {
                 ..StartThreadOptions::new(config)
             }
         };
+        if source_selection.is_some_and(|(id, _)| id != options.config.model_provider_id) {
+            options
+                .thread_extension_init
+                .insert(codex_core::ProviderChanged);
+        }
         let goals_enabled = options.config.features.enabled(Feature::Goals);
 
         let fallback_model_provider = options.config.model_provider_id.clone();

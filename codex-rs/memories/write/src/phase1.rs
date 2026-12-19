@@ -762,6 +762,8 @@ mod tests {
                     output_tokens: 3,
                     reasoning_output_tokens: 1,
                     total_tokens: 13,
+                    by_model: None,
+                    reported_details: None,
                     codex_rollout_budget_units: None,
                 }),
             },
@@ -774,6 +776,8 @@ mod tests {
                     output_tokens: 2,
                     reasoning_output_tokens: 0,
                     total_tokens: 9,
+                    by_model: None,
+                    reported_details: None,
                     codex_rollout_budget_units: None,
                 }),
             },
@@ -796,6 +800,8 @@ mod tests {
                 output_tokens: 5,
                 reasoning_output_tokens: 1,
                 total_tokens: 22,
+                by_model: None,
+                reported_details: None,
                 codex_rollout_budget_units: None,
             })
         );

@@ -42,7 +42,8 @@ impl ChatWidget {
         };
         let request_id = uuid::Uuid::new_v4();
         self.model_popup_request_id = Some(request_id);
-        if presets.is_empty() {
+        self.start_provider_picker(request_id);
+        if presets.is_empty() || self.can_replace_missing_provider() {
             self.bottom_pane.show_selection_view(SelectionViewParams {
                 view_id: Some(MODEL_LOADING_VIEW_ID),
                 title: Some("Loading models…".into()),
@@ -123,6 +124,10 @@ impl ChatWidget {
     pub(crate) fn open_model_popup_with_presets(&mut self, presets: Vec<ModelPreset>) {
         if self.restrict_model_picker_to_luna_reserve() {
             self.open_luna_reserve_model_popup(presets, MODEL_SELECTION_VIEW_ID);
+            return;
+        }
+        if self.provider_picker.has_providers() {
+            self.refresh_provider_picker();
             return;
         }
         let presets: Vec<ModelPreset> = presets
@@ -522,11 +527,47 @@ impl ChatWidget {
         });
     }
 
+    fn provider_effort_actions(
+        &self,
+        provider: Option<&str>,
+        model: String,
+        effort: Option<ReasoningEffortConfig>,
+    ) -> Vec<SelectionAction> {
+        let Some(provider) = provider else {
+            return self.model_selection_actions(model, effort);
+        };
+        let scoped = self.scope_model_picker_event();
+        let provider = provider.to_owned();
+        let warning = effort
+            .as_ref()
+            .and_then(|effort| self.ultra_reasoning_concurrency_warning(effort));
+        vec![Box::new(move |tx| {
+            tx.send(scoped(AppEvent::SelectProviderModel {
+                provider: provider.clone(),
+                model: model.clone(),
+                effort: effort.clone(),
+            }));
+            if let Some(warning) = warning.clone() {
+                tx.send(scoped(AppEvent::InsertHistoryCell(Box::new(
+                    history_cell::new_warning_event(warning),
+                ))));
+            }
+        })]
+    }
+
     /// Open a popup to choose the standard reasoning effort for the given model.
     ///
     /// Max and Ultra require an explicit second step so expensive efforts cannot
     /// be selected accidentally while moving through the normal effort scale.
     pub(crate) fn open_reasoning_popup(&mut self, preset: ModelPreset) {
+        self.open_provider_reasoning_popup(preset, None);
+    }
+
+    pub(crate) fn open_provider_reasoning_popup(
+        &mut self,
+        preset: ModelPreset,
+        provider: Option<String>,
+    ) {
         let default_effort = preset.default_reasoning_effort.clone();
         let supported = &preset.supported_reasoning_efforts;
         let in_plan_mode =
@@ -557,6 +598,14 @@ impl ChatWidget {
             .iter()
             .map(|option| option.effort.clone())
             .collect();
+        // [ag] Without a declared effort list, an API key provider chooses its own default.
+        let provider_default = provider.as_deref().is_some_and(|id| id != "openai");
+        if all_choices.is_empty() && provider_default {
+            for action in self.provider_effort_actions(provider.as_deref(), preset.model, None) {
+                action(&self.app_event_tx);
+            }
+            return;
+        }
         if all_choices.is_empty() {
             all_choices.push(default_effort.clone());
         }
@@ -564,21 +613,28 @@ impl ChatWidget {
             .into_iter()
             .partition(|effort| !Self::is_advanced_reasoning_effort(effort));
 
-        if choices.len() == 1 && advanced_choices.is_empty() {
-            for action in self.model_selection_actions(preset.model, choices.first().cloned()) {
+        if !provider_default && choices.len() == 1 && advanced_choices.is_empty() {
+            for action in self.provider_effort_actions(
+                provider.as_deref(),
+                preset.model,
+                choices.first().cloned(),
+            ) {
                 action(&self.app_event_tx);
             }
             return;
         }
 
-        let default_choice = choices
-            .contains(&default_effort)
+        let default_choice = (choices.contains(&default_effort)
+            && !(provider_default && default_effort == ReasoningEffortConfig::None))
             .then(|| default_effort.clone());
 
         let model_slug = preset.model.to_string();
         let model_label = preset.display_name.clone();
         let (current_model, current_effort) = self.selected_model_and_effort();
-        let is_current_model = current_model == preset.model;
+        let is_current_model = current_model == preset.model
+            && provider
+                .as_ref()
+                .is_none_or(|p| p == &self.config.model_provider_id);
         let highlight_choice = if is_current_model {
             if in_plan_mode {
                 self.config
@@ -588,19 +644,54 @@ impl ChatWidget {
             } else {
                 current_effort
             }
+        } else if let Some(previous) = provider
+            .as_deref()
+            .and_then(|id| self.provider_picker.previous_effort(id, &model_slug))
+            .filter(|effort| {
+                effort
+                    .as_ref()
+                    .map_or(provider_default, |level| choices.contains(level))
+            })
+        {
+            previous.clone()
         } else {
-            default_choice.clone().or_else(|| choices.first().cloned())
+            default_choice
+                .clone()
+                .or_else(|| choices.first().filter(|_| !provider_default).cloned())
         };
-        let selection_choice = highlight_choice.clone().or_else(|| default_choice.clone());
+        let selection_choice = if provider_default {
+            highlight_choice.clone()
+        } else {
+            highlight_choice.clone().or_else(|| default_choice.clone())
+        };
+        let mut items: Vec<SelectionItem> = Vec::new();
+        if provider_default {
+            items.push(SelectionItem {
+                name: "Default".into(),
+                description: Some("Let the provider choose the reasoning effort.".into()),
+                is_current: is_current_model && highlight_choice.is_none(),
+                actions: self.provider_effort_actions(
+                    provider.as_deref(),
+                    model_slug.clone(),
+                    None,
+                ),
+                dismiss_on_select: true,
+                ..Default::default()
+            });
+        }
         let initial_selected_idx = choices
             .iter()
-            .position(|choice| Some(choice) == selection_choice.as_ref());
-        let mut items: Vec<SelectionItem> = Vec::new();
+            .position(|choice| Some(choice) == selection_choice.as_ref())
+            .map(|idx| idx + items.len());
         for choice in choices.iter() {
             let effort = choice.clone();
             let mut effort_label = Self::reasoning_effort_label(&effort);
             if Some(choice) == default_choice.as_ref() {
-                effort_label.push_str(" (default)");
+                effort_label.push_str(if provider_default {
+                    " (preset)"
+                } else {
+                    " (default)"
+                });
             }
 
             let description = supported
@@ -609,7 +700,9 @@ impl ChatWidget {
                 .map(|option| option.description.to_string())
                 .filter(|text| !text.is_empty());
 
-            let show_warning = warn_for_model && warn_effort.as_ref() == Some(&effort);
+            let show_warning = provider.as_deref().is_none_or(|id| id == "openai")
+                && warn_for_model
+                && warn_effort.as_ref() == Some(&effort);
             let selected_description = if show_warning {
                 warning_text.as_ref().map(|warning_message| {
                     description.as_ref().map_or_else(
@@ -622,14 +715,21 @@ impl ChatWidget {
             };
 
             let choice_effort = Some(effort);
-            let actions = self.model_selection_actions(model_slug.clone(), choice_effort.clone());
+            let actions = self.provider_effort_actions(
+                provider.as_deref(),
+                model_slug.clone(),
+                choice_effort.clone(),
+            );
 
             items.push(SelectionItem {
                 name: effort_label,
                 description,
                 selected_description,
                 is_current: is_current_model && Some(choice) == highlight_choice.as_ref(),
-                secondary_action: self.session_model_shortcut(model_slug.clone(), choice_effort),
+                secondary_action: provider
+                    .is_none()
+                    .then(|| self.session_model_shortcut(model_slug.clone(), choice_effort))
+                    .flatten(),
                 actions,
                 dismiss_on_select: true,
                 ..Default::default()
@@ -650,9 +750,18 @@ impl ChatWidget {
             let preset_for_action = preset;
             let scoped = self.scope_model_picker_event();
             let actions: Vec<SelectionAction> = vec![Box::new(move |tx| {
-                tx.send(scoped(AppEvent::OpenAdvancedReasoningPopup {
-                    model: preset_for_action.clone(),
-                }));
+                let event = if let Some(provider) = &provider {
+                    AppEvent::ProviderReasoning {
+                        provider: provider.clone(),
+                        model: preset_for_action.clone(),
+                        advanced: true,
+                    }
+                } else {
+                    AppEvent::OpenAdvancedReasoningPopup {
+                        model: preset_for_action.clone(),
+                    }
+                };
+                tx.send(scoped(event));
             })];
             items.push(SelectionItem {
                 name: "More reasoning…".to_string(),
@@ -682,6 +791,14 @@ impl ChatWidget {
 
     /// Open the explicit Max/Ultra effort picker for the given model.
     pub(crate) fn open_advanced_reasoning_popup(&mut self, preset: ModelPreset) {
+        self.open_provider_advanced_reasoning_popup(preset, None);
+    }
+
+    pub(crate) fn open_provider_advanced_reasoning_popup(
+        &mut self,
+        preset: ModelPreset,
+        provider: Option<String>,
+    ) {
         let mut choices = preset
             .supported_reasoning_efforts
             .iter()
@@ -700,7 +817,10 @@ impl ChatWidget {
 
         let model_slug = preset.model.to_string();
         let (current_model, highlight_choice) = self.selected_model_and_effort();
-        let is_current_model = current_model == preset.model;
+        let is_current_model = current_model == preset.model
+            && provider
+                .as_ref()
+                .is_none_or(|p| p == &self.config.model_provider_id);
         let mut items = Vec::new();
         for effort in choices {
             let description = match &effort {
@@ -712,14 +832,20 @@ impl ChatWidget {
                 }
                 _ => unreachable!("advanced choices are limited to Max and Ultra"),
             };
-            let actions = self.model_selection_actions(model_slug.clone(), Some(effort.clone()));
+            let actions = self.provider_effort_actions(
+                provider.as_deref(),
+                model_slug.clone(),
+                Some(effort.clone()),
+            );
 
             items.push(SelectionItem {
                 name: Self::reasoning_effort_label(&effort),
                 description: Some(description.to_string()),
                 is_current: is_current_model && Some(&effort) == highlight_choice.as_ref(),
-                secondary_action: self
-                    .session_model_shortcut(model_slug.clone(), Some(effort.clone())),
+                secondary_action: provider
+                    .is_none()
+                    .then(|| self.session_model_shortcut(model_slug.clone(), Some(effort.clone())))
+                    .flatten(),
                 actions,
                 dismiss_on_select: true,
                 ..Default::default()

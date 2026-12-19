@@ -37,7 +37,18 @@ async fn sample_suggestion(
     turn_id: &str,
     rename: bool,
     model: Option<String>,
+    model_provider: Option<String>,
+    usage: crate::token_usage::BackgroundUsage,
 ) -> Option<String> {
+    if model_provider.is_some()
+        && matches!(handle, AppServerRequestHandle::Remote(_))
+        && !super::provider::rpc::list_providers(handle)
+            .await
+            .is_ok_and(|page| page.supports_provider_switch)
+    {
+        tracing::warn!("Update the app server to select a background provider.");
+        return None;
+    }
     let request_id = RequestId::String(format!("suggestion-sample-{}", request.id));
     let sample = handle.request_typed::<ThreadSampleResponse>(ClientRequest::ThreadSample {
         request_id: request_id.clone(),
@@ -45,6 +56,7 @@ async fn sample_suggestion(
             thread_id: request.thread_id.to_string(),
             expected_turn_id: turn_id.to_owned(),
             allow_in_progress_turn: rename,
+            model_provider,
             model,
             prompt: if rename {
                 super::thread_title::rename_prompt()
@@ -78,6 +90,9 @@ async fn sample_suggestion(
                     return None;
                 }
             };
+            if let Some(row) = response.model_usage {
+                usage.record(if rename { "Titles" } else { "Suggestions" }, row);
+            }
             if response.source_turn_id != turn_id {
                 return None;
             }
@@ -163,7 +178,9 @@ impl App {
         if let Some(sender) = self.threads.prompt_requests.get(&key) {
             if matches!(
                 notification,
-                ServerNotification::ItemCompleted(_) | ServerNotification::TurnCompleted(_)
+                ServerNotification::ItemCompleted(_)
+                    | ServerNotification::TurnCompleted(_)
+                    | ServerNotification::ThreadTokenUsageUpdated(_)
             ) && sender.send(notification.clone()).is_err()
             {
                 self.threads.prompt_requests.remove(&key);
@@ -284,7 +301,15 @@ impl App {
             settings.thread_title_model.clone()
         } else {
             settings.prompt_suggestion_model.clone()
-        };
+        }
+        .or_else(|| {
+            settings
+                .background_provider
+                .as_ref()
+                .map(|_| widget.current_model().to_owned())
+        });
+        let provider = settings.background_provider.clone();
+        let usage = widget.background_usage.clone();
         let completion = events.clone();
         let finish = move |request: SuggestionRequest,
                            temporary_thread_id,
@@ -307,9 +332,16 @@ impl App {
                 });
             }
         };
+        if provider.is_some() && matches!(&handle, AppServerRequestHandle::Cloud(_)) {
+            tracing::warn!("Configured background providers require a local or remote app server.");
+            finish(request, None, None);
+            return;
+        }
         if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
             tokio::spawn(async move {
-                let text = sample_suggestion(&handle, &request, &turn_id, rename, model).await;
+                let text =
+                    sample_suggestion(&handle, &request, &turn_id, rename, model, provider, usage)
+                        .await;
                 finish(request, None, text);
             });
             return;
@@ -328,8 +360,15 @@ impl App {
         let mut params = ThreadForkParams {
             thread_id: request.thread_id.to_string(),
             model: Some(model.unwrap_or_else(|| widget.current_model().to_string())),
-            model_provider: Some(config.model_provider_id.clone()),
-            service_tier: Some(widget.current_service_tier().map(str::to_owned)),
+            service_tier: if provider
+                .as_deref()
+                .is_some_and(|id| id != config.model_provider_id)
+            {
+                Some(None)
+            } else {
+                Some(widget.current_service_tier().map(str::to_owned))
+            },
+            model_provider: Some(provider.unwrap_or_else(|| config.model_provider_id.clone())),
             cwd: Some(cwd.clone()),
             runtime_workspace_roots: Some(Vec::new()),
             permissions: Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
@@ -453,6 +492,7 @@ impl App {
                     turn,
                     receiver,
                     request.cancellation.clone(),
+                    Some((usage, if rename { "Titles" } else { "Suggestions" })),
                 )
                 .await;
                 request.generation_finished.cancel();

@@ -65,12 +65,11 @@ impl ToolExecutor<ToolInvocation> for ListAgentModelsHandler {
 impl CoreToolRuntime for ListAgentModelsHandler {}
 
 pub(crate) async fn agent_model_listing(
-    session: &Session,
+    _session: &Session,
     turn: &TurnContext,
     refresh: RefreshStrategy,
 ) -> String {
-    let mut models = session
-        .services
+    let mut models = turn
         .models_manager
         .list_models(refresh, turn.config.http_client_factory())
         .await;

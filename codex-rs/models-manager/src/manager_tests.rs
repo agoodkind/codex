@@ -365,6 +365,50 @@ fn static_manager_for_tests(model_catalog: ModelsResponse) -> StaticModelsManage
 }
 
 #[tokio::test]
+async fn ag_api_keys_keep_separate_catalogs_on_disk() {
+    let home = tempdir().unwrap();
+    let settings = ModelCatalogSettings::disk(home.path().to_owned());
+    let version = crate::client_version_to_whole();
+    let identities = ["1".repeat(64), "2".repeat(64)];
+    for identity in &identities {
+        let cache = settings
+            .clone()
+            .for_api_key(Some(identity.clone()))
+            .cache
+            .unwrap();
+        let entry = ModelsCacheEntry {
+            identity: Some(identity.clone()),
+            fetched_at: Utc::now(),
+            etag: None,
+            client_version: Some(version.clone()),
+            models: vec![remote_model("shared", "Shared", 0)],
+        };
+        cache.store(&entry).await.unwrap();
+    }
+    assert!(
+        settings
+            .cache
+            .as_ref()
+            .unwrap()
+            .load(&version)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for identity in identities {
+        let cache = settings
+            .clone()
+            .for_api_key(Some(identity.clone()))
+            .cache
+            .unwrap();
+        assert_eq!(
+            cache.load(&version).await.unwrap().unwrap().identity,
+            Some(identity)
+        );
+    }
+}
+
+#[tokio::test]
 async fn file_cache_implements_models_cache_contract() {
     let codex_home = tempdir().expect("temp dir");
     let cache = FileModelsCache::new(
@@ -1279,6 +1323,21 @@ async fn authoritative_catalog_preserves_hidden_models_and_matches_exact_ids() {
             }
         );
     }
+}
+
+#[tokio::test]
+async fn ag_provider_list_distinguishes_access_denied_from_empty_catalog() {
+    let endpoint =
+        TestModelsEndpoint::with_command_auth(vec![Err(catalog_http_error(403)), Ok(vec![])]);
+    let manager = OpenAiModelsManager::new_without_cache(endpoint, None).with_provider_catalog();
+    let read = || {
+        manager.try_model_catalog_with_origins(RefreshStrategy::Online, DEFAULT_HTTP_CLIENT_FACTORY)
+    };
+    assert_eq!(
+        read().await.unwrap_err().http_status_code_value(),
+        Some(403)
+    );
+    assert_eq!(read().await.unwrap(), vec![]);
 }
 
 #[tokio::test]

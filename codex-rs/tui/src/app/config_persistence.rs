@@ -524,6 +524,8 @@ impl App {
             self.local_settings.tui.prompt_suggestion_model.clone();
         self.chat_widget.local_settings.tui.thread_title_model =
             self.local_settings.tui.thread_title_model.clone();
+        self.chat_widget.local_settings.tui.background_provider =
+            self.local_settings.tui.background_provider.clone();
         if !self.local_settings.tui.prompt_suggestions_enabled() {
             self.chat_widget.clear_prompt_suggestion();
             self.threads.suggestions.clear();
@@ -1116,7 +1118,7 @@ impl App {
 
     pub(super) fn reasoning_label(reasoning_effort: Option<&ReasoningEffortConfig>) -> String {
         match reasoning_effort {
-            None | Some(ReasoningEffortConfig::None) => "default".to_string(),
+            None => "default".to_string(),
             Some(reasoning_effort) => reasoning_effort.as_str().to_string(),
         }
     }

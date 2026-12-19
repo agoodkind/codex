@@ -32,6 +32,8 @@ pub fn token_usage_delta(start: &TokenUsage, end: &TokenUsage) -> TokenUsage {
         reasoning_output_tokens: (end.reasoning_output_tokens - start.reasoning_output_tokens)
             .max(0),
         total_tokens: (end.total_tokens - start.total_tokens).max(0),
+        by_model: None,
+        reported_details: None,
         codex_rollout_budget_units: None,
     }
 }
@@ -321,6 +323,8 @@ mod tests {
             output_tokens: 6,
             reasoning_output_tokens: 4,
             total_tokens: 28,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         };
         let end = TokenUsage {
@@ -330,6 +334,8 @@ mod tests {
             output_tokens: 10,
             reasoning_output_tokens: 2,
             total_tokens: 34,
+            by_model: None,
+            reported_details: None,
             codex_rollout_budget_units: None,
         };
 
@@ -342,6 +348,8 @@ mod tests {
                 output_tokens: 4,
                 reasoning_output_tokens: 0,
                 total_tokens: 6,
+                by_model: None,
+                reported_details: None,
                 codex_rollout_budget_units: None,
             }
         );
@@ -549,6 +557,8 @@ mod tests {
                 output_tokens: 3,
                 reasoning_output_tokens: 2,
                 total_tokens: 15,
+                by_model: None,
+                reported_details: None,
                 codex_rollout_budget_units: None,
             }),
             time_to_first_token_ms: Some(123),

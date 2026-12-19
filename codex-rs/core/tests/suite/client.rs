@@ -1914,6 +1914,8 @@ async fn send_provider_auth_request(server: &MockServer, auth: ModelProviderAuth
     let provider = ModelProviderInfo {
         name: "corp".into(),
         base_url: Some(format!("{}/v1", server.uri())),
+        models: None,
+        model_settings: Default::default(),
         model_catalog_url: None,
         usage_url: None,
         env_key: None,
@@ -3626,6 +3628,8 @@ async fn azure_responses_request_does_not_store_and_preserves_prefixed_item_ids(
     let provider = ModelProviderInfo {
         name: "azure".into(),
         base_url: Some(format!("{}/openai", server.uri())),
+        models: None,
+        model_settings: Default::default(),
         model_catalog_url: None,
         usage_url: None,
         env_key: None,
@@ -4472,6 +4476,8 @@ async fn azure_overrides_assign_properties_used_for_responses_url() {
     let provider = ModelProviderInfo {
         name: "custom".to_string(),
         base_url: Some(format!("{}/openai", server.uri())),
+        models: None,
+        model_settings: Default::default(),
         model_catalog_url: None,
         usage_url: None,
         // Reuse the existing environment variable to avoid using unsafe code
@@ -4564,6 +4570,8 @@ async fn env_var_overrides_loaded_auth() {
     let provider = ModelProviderInfo {
         name: ModelProviderInfo::create_openai_provider(/*base_url*/ None).name,
         base_url: Some(format!("{}/openai", server.uri())),
+        models: None,
+        model_settings: Default::default(),
         model_catalog_url: None,
         usage_url: None,
         // Reuse the existing environment variable to avoid using unsafe code

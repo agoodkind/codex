@@ -20,14 +20,18 @@ use codex_model_provider_info::GatewayOAuthConfig;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_models_manager::cache::ModelsCache;
 use codex_models_manager::manager::ModelCatalogSettings;
+use codex_models_manager::manager::ModelsEndpointClient;
 use codex_models_manager::manager::OpenAiModelsManager;
 use codex_models_manager::manager::SharedModelsManager;
 use codex_models_manager::manager::StaticModelsManager;
+use codex_models_manager::manager::models_from_ids;
 use codex_protocol::account::ProviderAccount;
 use codex_protocol::auth::RefreshTokenFailedError;
 use codex_protocol::error::CodexErr;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelsResponse;
+use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 
 use crate::ProviderCapabilities;
@@ -497,6 +501,36 @@ struct ConfiguredModelProvider {
     catalog_runtime_auth: Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
 }
 
+// [ag] Exact provider settings override both remote and bundled capability metadata.
+pub(crate) fn apply_model_settings(provider: &ModelProviderInfo, models: &mut [ModelInfo]) {
+    for model in models {
+        let Some(settings) = provider.model_settings.get(&model.slug) else {
+            continue;
+        };
+        model.supported_reasoning_levels = settings
+            .reasoning_efforts
+            .iter()
+            .map(|effort| {
+                model
+                    .supported_reasoning_levels
+                    .iter()
+                    .find(|preset| &preset.effort == effort)
+                    .cloned()
+                    .unwrap_or_else(|| ReasoningEffortPreset {
+                        effort: effort.clone(),
+                        description: String::new(),
+                    })
+            })
+            .collect();
+        model
+            .default_reasoning_level
+            .clone_from(&settings.default_reasoning_effort);
+        if let Some(summaries) = settings.supports_reasoning_summary {
+            model.supports_reasoning_summary_parameter = summaries;
+        }
+    }
+}
+
 impl ConfiguredModelProvider {
     fn new(
         info: ModelProviderInfo,
@@ -510,7 +544,17 @@ impl ConfiguredModelProvider {
                 .ok_or_else(|| "gateway_oauth requires auth runtime configuration".to_string())?;
             GatewayAuthManager::new(&info, config, manager).map(Arc::new)
         });
-        let auth_manager = auth_manager_for_provider(auth_manager, &info);
+        // [ag] Keep account recovery and attestation scoped to the selected key.
+        // A missing variable must not expose the ambient account. Request setup
+        // resolves the key again and reports the missing variable to the caller.
+        let auth_manager = if info.env_key.is_some() {
+            auth_manager.and_then(|manager| match info.api_key() {
+                Ok(Some(key)) => Some(AuthManager::from_api_key(&key, manager.runtime_config())),
+                Ok(None) | Err(_) => None,
+            })
+        } else {
+            auth_manager_for_provider(auth_manager, &info)
+        };
         let runtime_for_destination = |destination: Option<&str>| {
             runtime_auth.clone().filter(|_| {
                 destination.is_none_or(|destination| {
@@ -767,9 +811,26 @@ impl ModelProvider for ConfiguredModelProvider {
         config_model_catalog: Option<ModelsResponse>,
         settings: ModelCatalogSettings,
     ) -> SharedModelsManager {
-        if let Some(model_catalog) = config_model_catalog {
+        // [ag] Keep a named API key independent of the signed-in account's catalog.
+        let byok = self.info.env_key.is_some();
+        let auth_manager = if byok {
+            None
+        } else {
+            self.auth_manager.clone()
+        };
+        if let Some(ids) = &self.info.models {
+            let mut catalog = models_from_ids(ids.iter().cloned());
+            apply_model_settings(&self.info, &mut catalog.models);
             return Arc::new(StaticModelsManager::new(
-                self.auth_manager.clone(),
+                auth_manager,
+                catalog,
+                codex_models_manager::ModelOrigin::ExplicitConfig,
+            ));
+        }
+        if !byok && let Some(mut model_catalog) = config_model_catalog {
+            apply_model_settings(&self.info, &mut model_catalog.models);
+            return Arc::new(StaticModelsManager::new(
+                auth_manager,
                 model_catalog,
                 codex_models_manager::ModelOrigin::ExplicitConfig,
             ));
@@ -782,11 +843,16 @@ impl ModelProvider for ConfiguredModelProvider {
             )
             .with_runtime_auth(self.catalog_runtime_auth.clone()),
         );
-        let auth_manager = self.auth_manager.clone();
+        let settings = if byok {
+            settings.for_api_key(endpoint.identity())
+        } else {
+            settings
+        };
         let manager = OpenAiModelsManager::with_settings(settings, endpoint, auth_manager);
-        match &self.info.model_catalog_url {
-            Some(_) => Arc::new(manager.with_provider_catalog()),
-            None => Arc::new(manager),
+        if byok || self.info.model_catalog_url.is_some() {
+            Arc::new(manager.with_provider_catalog())
+        } else {
+            Arc::new(manager)
         }
     }
 

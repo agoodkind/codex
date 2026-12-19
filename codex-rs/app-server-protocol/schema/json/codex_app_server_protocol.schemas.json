@@ -17684,6 +17684,11 @@
           },
           "defaultProviderId": {
             "type": "string"
+          },
+          "supportsProviderSwitch": {
+            "default": false,
+            "description": "This server can update the provider of an existing thread.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -17709,6 +17714,15 @@
           },
           "id": {
             "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -17821,6 +17835,57 @@
           "description",
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "ModelTokenUsage": {
+        "properties": {
+          "cacheWriteInputTokens": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cachedInputTokens": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "inputTokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "outputTokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "reasoningOutputTokens": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "totalTokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inputTokens",
+          "model",
+          "outputTokens",
+          "provider",
+          "totalTokens"
         ],
         "type": "object"
       },
@@ -20370,6 +20435,16 @@
               "envKey": {
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "models": {
+                "description": "Omit to preserve the list. An empty list restores discovery.",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
                   "null"
                 ]
               },
@@ -27437,6 +27512,10 @@
             ],
             "description": "@deprecated `friendly` and `pragmatic` no longer select a style. Changing this does not rewrite the thread's existing instructions."
           },
+          "replaceMissingProvider": {
+            "description": "[ag] Allow an explicit replacement when the saved provider no longer exists.",
+            "type": "boolean"
+          },
           "sandbox": {
             "anyOf": [
               {
@@ -28652,6 +28731,15 @@
       },
       "ThreadTokenUsage": {
         "properties": {
+          "byModel": {
+            "items": {
+              "$ref": "#/definitions/v2/ModelTokenUsage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "last": {
             "$ref": "#/definitions/v2/TokenUsageBreakdown"
           },

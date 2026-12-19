@@ -38,7 +38,9 @@ impl Session {
     /// Establishes the selected effort in surviving history, independent of replayed settings.
     pub(crate) async fn record_reasoning_effort_override(&self, step_context: &StepContext) {
         let settings = &step_context.settings;
-        let Some(effort) = self.effort_for_configuration_update(settings) else {
+        let Some(effort) =
+            Self::effort_for_configuration_update(&step_context.turn.model_client, settings)
+        else {
             return;
         };
         let should_skip = {
@@ -104,21 +106,18 @@ impl Session {
     /// Sampling and compaction share the original request effort for this context window.
     pub(crate) async fn reasoning_effort_for_request(
         &self,
+        client: &crate::client::ModelClient,
         settings: &ResolvedStepSettings,
         usage: RequestEffortUsage,
     ) -> Option<ReasoningEffort> {
         let selected_effort = settings.reasoning_effort().cloned();
-        if !self
-            .services
-            .model_client
-            .reasoning_effort_override_enabled(&settings.model_info)
-        {
+        if !client.reasoning_effort_override_enabled(&settings.model_info) {
             if usage == RequestEffortUsage::Sampling {
                 self.state.lock().await.reasoning_effort_pin = ReasoningEffortPin::Unset;
             }
             return selected_effort;
         }
-        let effort = self.effort_for_configuration_update(settings);
+        let effort = Self::effort_for_configuration_update(client, settings);
         let mut state = self.state.lock().await;
         if let Some(pinned) = state.reasoning_effort_pin.get(&settings.model_info.slug) {
             let model = &settings.model_info;
@@ -154,14 +153,10 @@ impl Session {
     }
 
     fn effort_for_configuration_update(
-        &self,
+        client: &crate::client::ModelClient,
         settings: &ResolvedStepSettings,
     ) -> Option<ReasoningEffort> {
-        if !self
-            .services
-            .model_client
-            .reasoning_effort_override_enabled(&settings.model_info)
-        {
+        if !client.reasoning_effort_override_enabled(&settings.model_info) {
             return None;
         }
         let effort = settings

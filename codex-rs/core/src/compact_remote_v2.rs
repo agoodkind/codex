@@ -321,12 +321,16 @@ async fn run_remote_compaction_request_v2(
             let settings = &step_context.settings;
             let cancellation = crate::session::async_compaction::shutdown_cancellation(sess).await;
             let effort = sess
-                .reasoning_effort_for_request(settings, RequestEffortUsage::Compaction)
+                .reasoning_effort_for_request(
+                    &turn_context.model_client,
+                    settings,
+                    RequestEffortUsage::Compaction,
+                )
                 .await;
             let trace = InferenceTraceContext::disabled();
             // Replay the routing token without letting this request change foreground routing.
             let mut turn_state = ResponsesTurnState::new(auth_owner.clone(), turn_state.clone());
-            let http_executor = ResponsesHttpExecutor::new(&sess.services.model_client);
+            let http_executor = ResponsesHttpExecutor::new(&turn_context.model_client);
             let send = http_executor.stream_responses_http(
                 &mut turn_state,
                 auth_owner.clone(),
@@ -373,7 +377,11 @@ async fn run_remote_compaction_request_v2(
             &turn_context.session_telemetry,
             SamplingOptions {
                 reasoning_effort: sess
-                    .reasoning_effort_for_request(settings, RequestEffortUsage::Compaction)
+                    .reasoning_effort_for_request(
+                        &turn_context.model_client,
+                        settings,
+                        RequestEffortUsage::Compaction,
+                    )
                     .await,
                 reasoning_summary: settings.reasoning_summary,
                 service_tier: step_context.settings.service_tier.clone(),
@@ -1875,6 +1883,8 @@ mod tests {
                     output_tokens: 42,
                     reasoning_output_tokens: 5,
                     total_tokens: 123_498,
+                    by_model: None,
+                    reported_details: None,
                     codex_rollout_budget_units: None,
                 }),
                 usage_metadata: Some(codex_protocol::ResponseUsageMetadata {
@@ -1921,6 +1931,8 @@ mod tests {
                 output_tokens: 42,
                 reasoning_output_tokens: 5,
                 total_tokens: 123_498,
+                by_model: None,
+                reported_details: None,
                 codex_rollout_budget_units: None,
             })
         );

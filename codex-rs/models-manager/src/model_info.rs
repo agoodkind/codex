@@ -99,6 +99,25 @@ fn is_h1_heading(line: &str) -> bool {
 /// Build a minimal fallback model descriptor for missing/unknown slugs.
 pub fn model_info_from_slug(slug: &str) -> ModelInfo {
     warn!("Unknown model {slug} is used. This will use fallback model metadata.");
+    fallback_model(slug)
+}
+
+// [ag] An ID alone does not establish image or reasoning support.
+pub(crate) fn text_model_from_slug(slug: &str) -> ModelInfo {
+    ModelInfo {
+        // [ag] Public model IDs do not specify an instruction template.
+        // Keep the user's explicit instructions and the workspace context separate.
+        model_messages: Some(ModelMessages {
+            instructions_template: Some(String::new().into()),
+            ..Default::default()
+        }),
+        input_modalities: vec![codex_protocol::openai_models::InputModality::Text],
+        supports_reasoning_summary_parameter: false,
+        ..fallback_model(slug)
+    }
+}
+
+fn fallback_model(slug: &str) -> ModelInfo {
     ModelInfo {
         slug: slug.to_string(),
         display_name: slug.to_string(),

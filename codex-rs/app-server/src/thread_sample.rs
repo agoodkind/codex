@@ -77,6 +77,10 @@ pub(crate) struct SampleTask {
     pub(crate) parent: Arc<CodexThread>,
     pub(crate) samples: Arc<SampleResponseRegistry>,
     pub(crate) params: ThreadSampleParams,
+    pub(crate) provider: Option<(
+        Arc<codex_core::config::Config>,
+        codex_models_manager::manager::SharedModelsManager,
+    )>,
     pub(crate) trace: Option<W3cTraceContext>,
     pub(crate) cancellation: CancellationToken,
 }
@@ -151,6 +155,7 @@ impl SampleTask {
             parent,
             samples,
             params,
+            provider,
             trace,
             cancellation,
         } = self;
@@ -216,16 +221,35 @@ impl SampleTask {
         })
         .await
         .map_err(|error| internal_error(error.to_string()))?;
-        let model = parent
-            .model_info(
-                params
-                    .model
-                    .as_deref()
-                    .or(options.config.model.as_deref())
-                    .unwrap_or(&snapshot.model),
-                &options.config.to_models_manager_config(),
-            )
-            .await;
+        let model_id = params.model.as_deref().unwrap_or(&snapshot.model);
+        let model = if let Some((target, catalog)) = provider {
+            if options.config.model_provider_id != target.model_provider_id {
+                options
+                    .thread_extension_init
+                    .insert(codex_core::ProviderChanged);
+                options.config.service_tier = None;
+            }
+            options
+                .config
+                .model_provider_id
+                .clone_from(&target.model_provider_id);
+            options
+                .config
+                .model_provider
+                .clone_from(&target.model_provider);
+            options
+                .config
+                .model_catalog
+                .clone_from(&target.model_catalog);
+            options.config.model = Some(model_id.to_owned());
+            catalog
+                .get_model_info(model_id, &options.config.to_models_manager_config())
+                .await
+        } else {
+            parent
+                .model_info(model_id, &options.config.to_models_manager_config())
+                .await
+        };
         options.config.ephemeral = true;
         if params.allow_in_progress_turn {
             // Mid-turn copy receives a custom interruption marker THREAD_SNAPSHOT_NOTE
@@ -258,9 +282,30 @@ impl SampleTask {
                 .insert(codex_core::McpServersDisabled);
         }
         options.thread_extension_init.insert(SampleThread);
-        let effort = params.effort.filter(|_| {
-            model.supports_reasoning_effort_updates && options.config.model_provider.is_openai()
-        });
+        let changed = options.config.model_provider_id != snapshot.model_provider_id
+            || model_id != snapshot.model;
+        let effort = if changed && options.config.model_provider.env_key.is_some() {
+            // A different target cannot inherit the parent's effort or cache baseline.
+            Some(
+                params
+                    .effort
+                    .filter(|effort| {
+                        model
+                            .supported_reasoning_levels
+                            .iter()
+                            .any(|level| &level.effort == effort)
+                    })
+                    .or_else(|| model.default_reasoning_level.clone()),
+            )
+        } else {
+            params
+                .effort
+                .filter(|_| {
+                    model.supports_reasoning_effort_updates
+                        && options.config.model_provider.is_openai()
+                })
+                .map(Some)
+        };
         options.session_source = Some(SessionSource::Custom("thread_sample".to_string()));
         options.thread_source = Some(
             params
@@ -269,6 +314,8 @@ impl SampleTask {
                 .unwrap_or_else(|| ThreadSource::Feature("thread_sample".to_string())),
         );
         options.parent_trace = trace.clone();
+        let usage_provider = options.config.model_provider_id.clone();
+        let usage_model = model_id.to_owned();
         if cancellation.is_cancelled() {
             return Err(internal_error("sample canceled"));
         }
@@ -310,7 +357,7 @@ impl SampleTask {
             }])
             .with_thread_settings(ThreadSettingsOverrides {
                 model: params.model,
-                effort: effort.map(Some),
+                effort,
                 ..Default::default()
             })
             .on_start(TurnStartOptions {
@@ -394,6 +441,10 @@ impl SampleTask {
                 != revision
         {
             return Err(invalid_request("sample source changed"));
+        }
+        if let Some(usage) = &mut response.model_usage {
+            usage.provider = usage_provider;
+            usage.model = usage_model;
         }
         response.source_turn_id = params.expected_turn_id;
         Ok(response)
@@ -532,6 +583,13 @@ async fn collect_response(
                 ..
             } => {
                 return Ok(ThreadSampleResponse {
+                    model_usage: token_usage.as_ref().map(|usage| {
+                        codex_protocol::protocol::ModelTokenUsage::from_response(
+                            String::new(),
+                            String::new(),
+                            usage,
+                        )
+                    }),
                     source_turn_id: String::new(),
                     response_id,
                     text: (text_only && !text.trim().is_empty()).then_some(text),
