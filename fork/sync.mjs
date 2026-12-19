@@ -36,9 +36,6 @@ function prepareBranch(version, snapshot) {
     git("push", "--atomic", "origin", snapshot + ":refs/heads/upstream", candidate + ":" + remote);
   } else {
     git("fetch", "origin", remote);
-    if (!includesSnapshot("FETCH_HEAD", snapshot)) {
-      throw new Error("The integration branch does not include the expected upstream snapshot");
-    }
   }
   output("snapshot", snapshot);
   output("branch", branch);

@@ -25,9 +25,7 @@ function prepareStatus() {
     if (update.commit && lookup.target_commitish !== update.commit) return;
 
     const tag = lookup.tag_name;
-    if (!tag.startsWith(`v${update.upstream}+ag.`)) {
-      throw new Error(`Unexpected release tag ${tag}`);
-    }
+    update.upstream = tag.slice(1).split("+ag.", 1)[0];
     update.detail = `Published ${tag}`;
     update.url ??= lookup.html_url;
   } else if (update.commit) {

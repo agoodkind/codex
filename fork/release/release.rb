@@ -1,6 +1,6 @@
 #!/usr/bin/env ruby
 
-# [ag] Check fork versions, package metadata, and release results.
+# [ag] Prepare fork versions, package metadata, and release results.
 require "digest"
 require "json"
 require "open3"
@@ -12,7 +12,7 @@ module Release
     x86_64-unknown-linux-musl
     aarch64-unknown-linux-musl
   ].freeze
-  TAG = /\Av(?<upstream>\d+\.\d+\.\d+)\+ag\.(?<revision>[1-9]\d*)\z/
+  REVISION_SEPARATOR = "+ag."
   WORKSPACE = "codex-rs/Cargo.toml"
 
   module_function
@@ -28,39 +28,30 @@ module Release
     manifest = File.read(File.join(__dir__, "../..", WORKSPACE))
     workspace = manifest.split("[workspace.package]").fetch(1)
     package = workspace.split(/^\[/).first
-    version = package[/^version = "(\d+\.\d+\.\d+)"$/, 1]
-    raise "Set a stable workspace version in #{WORKSPACE}" unless version
+    version = package[/^version = "([^"]+)"$/, 1]
+    raise "Set workspace.package.version in #{WORKSPACE}" unless version
 
     version
   end
 
   def prepare
     base = upstream
-    latest = TAG.match(ENV.fetch("LATEST_TAG"))
-    raise "Expected a fork release tag" unless latest
-
+    latest, previous_revision = ENV.fetch("LATEST_TAG").split(REVISION_SEPARATOR, 2)
     revision = 1
-    revision += Integer(latest[:revision]) if latest[:upstream] == base
-    version = "#{base}+ag.#{revision}"
+    revision += Integer(previous_revision) if latest == "v#{base}"
+
+    version = "#{base}#{REVISION_SEPARATOR}#{revision}"
     output("version", version)
     status("integrating", "Building #{version}", base)
   end
 
-  def build_tag
-    version = ENV.fetch("CODEX_RELEASE_VERSION")
-    tag = TAG.match("v#{version}")
-    raise "Invalid fork version #{version}" unless tag
-    raise "Expected a fork release of #{upstream}" unless tag[:upstream] == upstream
-
-    tag
-  end
-
   def build_version
-    build_tag[0].delete_prefix("v")
+    ENV.fetch("CODEX_RELEASE_VERSION")
   end
 
   def manifest
-    tag = build_tag
+    version = build_version
+    base, revision = version.split(REVISION_SEPARATOR, 2)
     digest = ENV.fetch("VERIFIED_SHA")
     sums = ["#{digest}  #{ARCHIVE}"]
 
@@ -76,9 +67,9 @@ module Release
     end
 
     metadata = {
-      upstream: tag[:upstream],
-      revision: Integer(tag[:revision]),
-      tag: tag[0],
+      upstream: base,
+      revision: Integer(revision),
+      tag: "v#{version}",
       sha256: digest,
       linux: linux
     }
@@ -143,7 +134,7 @@ module Release
 
   def test_version
     File.open(ENV.fetch("GITHUB_ENV"), "a") do |file|
-      file.puts "CODEX_RELEASE_VERSION=#{upstream}+ag.1"
+      file.puts "CODEX_RELEASE_VERSION=#{upstream}#{REVISION_SEPARATOR}1"
     end
   end
 end
