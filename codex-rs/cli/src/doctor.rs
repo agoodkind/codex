@@ -592,7 +592,7 @@ fn report_from_checks(checks: Vec<DoctorCheck>) -> DoctorReport {
         schema_version: 1,
         generated_at: generated_at(),
         overall_status,
-        codex_version: codex_build_info::runtime_version().to_string(),
+        codex_version: env!("CARGO_PKG_VERSION").to_string(),
         checks,
     }
 }

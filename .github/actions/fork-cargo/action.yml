@@ -13,6 +13,9 @@ runs:
     - name: Use the verified source for all Cargo invocations
       shell: bash
       run: cat "$RUNNER_TEMP/v8-metadata.toml" >> .cargo/config.toml
+    - name: Set the Cargo workspace version for this build
+      shell: bash
+      run: ruby fork/release/release.rb workspace
     - name: Refresh workspace versions
       shell: bash
       working-directory: codex-rs

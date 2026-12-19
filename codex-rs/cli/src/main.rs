@@ -113,8 +113,7 @@ use codex_protocol::user_input::UserInput;
 #[derive(Debug, Parser)]
 #[clap(
     author,
-    // [ag] Include the fork revision in --version.
-    version = codex_build_info::runtime_version(),
+    version,
     // If a sub‑command is given, ignore requirements of the default args.
     subcommand_negates_reqs = true,
     // The executable is sometimes invoked via a platform‑specific name like

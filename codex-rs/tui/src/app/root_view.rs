@@ -404,7 +404,7 @@ impl App {
         self.adopt_runtime_overrides(prepared.runtime);
         self.switch_resident_view(tui, key, retain_previous);
         self.reconcile_local_permissions().await;
-        self.refresh_server_version_overview_notice(codex_build_info::runtime_version());
+        self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
         let notify = &self.local_settings.tui.notification_settings;
         tui.set_notification_settings(notify.method, notify.condition);
         self.file_search

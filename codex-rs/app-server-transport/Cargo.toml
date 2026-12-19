@@ -14,7 +14,6 @@ workspace = true
 
 [dependencies]
 codex-app-server-remote-client = { workspace = true }
-codex-build-info = { workspace = true }
 codex-http-client = { workspace = true }
 codex-websocket-client = { workspace = true }
 axum = { workspace = true, default-features = false, features = [

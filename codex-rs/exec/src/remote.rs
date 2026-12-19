@@ -74,7 +74,7 @@ pub(super) async fn run(cli: Cli, endpoint: RemoteAppServerEndpoint) -> anyhow::
             required_human_approval: false,
             endpoint,
             client_name: "codex_exec".into(),
-            client_version: codex_build_info::runtime_version().into(),
+            client_version: env!("CARGO_PKG_VERSION").into(),
             experimental_api: true,
             mcp_server_openai_form_elicitation: false,
             opt_out_notification_methods: Vec::new(),

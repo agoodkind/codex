@@ -497,7 +497,7 @@ fn agent_identity_authapi_url(agent_identity_authapi_base_url: &str, api_path: &
 
 pub fn build_abom(session_source: SessionSource) -> AgentBillOfMaterials {
     AgentBillOfMaterials {
-        agent_version: codex_build_info::runtime_version().to_string(),
+        agent_version: env!("CARGO_PKG_VERSION").to_string(),
         agent_harness_id: match &session_source {
             SessionSource::VSCode => "codex-app".to_string(),
             SessionSource::Cli

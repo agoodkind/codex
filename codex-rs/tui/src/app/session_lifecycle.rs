@@ -1712,7 +1712,7 @@ impl App {
         self.detach_idle_threads_for_navigation(app_server, key)
             .await;
         self.local_settings = local_settings;
-        self.refresh_server_version_overview_notice(codex_build_info::runtime_version());
+        self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
         self.config = config;
         self.prepare_fresh_permission_overrides(/*preset*/ None);
 
@@ -2311,7 +2311,7 @@ impl App {
         self.detach_idle_threads_for_navigation(app_server, key)
             .await;
         self.local_settings = local_settings;
-        self.refresh_server_version_overview_notice(codex_build_info::runtime_version());
+        self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
         self.config = resume_config;
         if view.is_interactive() {
             self.clear_runtime_permission_overrides();

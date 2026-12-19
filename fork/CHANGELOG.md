@@ -4,6 +4,8 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## Unreleased
 
+- Fork builds use Cargo’s workspace version for CLI and server reports. Cargo setup rejects a fork version that targets a different upstream release.
+
 - `tui.prompt_suggestion_model` selects the model for next-message suggestions. `tui.thread_title_model` selects the model for automatic titles and `/rename` without arguments. Tests check model selection in saved and temporary chats and failure handling when a model is unavailable.
 
 ## [PR #90](https://github.com/agoodkind/codex/pull/90)

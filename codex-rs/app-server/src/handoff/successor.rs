@@ -142,7 +142,7 @@ impl Successor {
 
     pub(crate) async fn command(&self, processor: &MessageProcessor, request: &str) -> String {
         if request == "transfer:version" {
-            return codex_build_info::runtime_version().to_owned();
+            return env!("CARGO_PKG_VERSION").to_owned();
         }
         // [ag] Include chats opened directly on the successor after migration began.
         if request == "transfer:owners" {

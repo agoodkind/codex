@@ -10,48 +10,13 @@ use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
 
-// [ag] Keep runtime identity with build provenance, independently of the selected package.
-static BUILD_INFO: OnceLock<RuntimeBuild> = OnceLock::new();
-
-/// The workspace release used for upstream compatibility checks.
-pub const UPSTREAM_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-struct RuntimeBuild {
-    info: BuildInfo,
-    version: &'static str,
-}
-
-/// Initialize build information from the stamps in the calling executable.
-///
-/// The environment lookup intentionally expands at the macro call site so Git
-/// changes invalidate only final binary actions, not this shared library.
-/// Cargo builds must supply STABLE_GIT_COMMIT in the build environment.
-#[macro_export]
-macro_rules! initialize {
-    () => {{
-        $crate::BuildInfo::initialize(
-            option_env!("STABLE_GIT_COMMIT").unwrap_or("dev"),
-            option_env!("CODEX_RELEASE_VERSION"),
-        );
-    }};
-    (embed_version) => {{
-        const VERSION: &str = match option_env!("CODEX_RELEASE_VERSION") {
-            Some(version) => version,
-            None => $crate::UPSTREAM_VERSION,
-        };
-        // [ag] Released updaters read this section before launching a candidate.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        #[used]
-        #[cfg_attr(target_os = "macos", unsafe(link_section = "__TEXT,__codex_version"))]
-        #[cfg_attr(target_os = "linux", unsafe(link_section = ".codex_version"))]
-        static VERSION_BYTES: [u8; VERSION.len()] = {
-            let mut bytes = [0; VERSION.len()];
-            bytes.copy_from_slice(VERSION.as_bytes());
-            bytes
-        };
-        $crate::initialize!();
-    }};
-}
+pub const UPSTREAM_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_PATCH")
+);
 
 /// Parse a stable upstream or fork release for numeric update ordering.
 pub fn release_version(value: &str) -> Option<(Version, u64)> {
@@ -77,11 +42,32 @@ pub fn fork_version(value: &str) -> Option<(Version, u64)> {
     (release.1 > 0).then_some(release)
 }
 
-/// Return the executable version reported by Codex commands and protocol clients.
-pub fn runtime_version() -> &'static str {
-    BUILD_INFO
-        .get()
-        .map_or(UPSTREAM_VERSION, |build| build.version)
+static BUILD_INFO: OnceLock<BuildInfo> = OnceLock::new();
+
+/// Initialize build information from the commit stamped into the calling executable.
+///
+/// The environment lookup intentionally expands at the macro call site so Git
+/// changes invalidate only final binary actions, not this shared library.
+/// Cargo builds must supply STABLE_GIT_COMMIT in the build environment.
+#[macro_export]
+macro_rules! initialize {
+    (embed_version) => {{
+        const VERSION: &str = env!("CARGO_PKG_VERSION");
+        // [ag] Released updaters read this section before launching a candidate.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[used]
+        #[cfg_attr(target_os = "macos", unsafe(link_section = "__TEXT,__codex_version"))]
+        #[cfg_attr(target_os = "linux", unsafe(link_section = ".codex_version"))]
+        static VERSION_BYTES: [u8; VERSION.len()] = {
+            let mut bytes = [0; VERSION.len()];
+            bytes.copy_from_slice(VERSION.as_bytes());
+            bytes
+        };
+        $crate::initialize!();
+    }};
+    () => {
+        $crate::BuildInfo::initialize(option_env!("STABLE_GIT_COMMIT").unwrap_or("dev"));
+    };
 }
 
 /// The packaged release version and build provenance for the current runtime.
@@ -97,11 +83,7 @@ impl BuildInfo {
     /// Return build information for the current Codex runtime.
     pub fn get() -> Self {
         BUILD_INFO
-            .get_or_init(|| RuntimeBuild {
-                info: Self::resolve(InstallContext::current(), "dev"),
-                version: UPSTREAM_VERSION,
-            })
-            .info
+            .get_or_init(|| Self::resolve(InstallContext::current(), "dev"))
             .clone()
     }
 
@@ -110,26 +92,8 @@ impl BuildInfo {
     /// Keeping the stamp in the executable prevents Git operations from
     /// invalidating the shared Rust library graph.
     #[doc(hidden)]
-    pub fn initialize(build_commit: &'static str, release: Option<&'static str>) {
-        let version = release.unwrap_or(UPSTREAM_VERSION);
-        let build = BUILD_INFO.get_or_init(|| {
-            let mut info = Self::resolve(InstallContext::current(), build_commit);
-            if let Some(release) = release {
-                let (base, revision) = release_version(release).expect("Invalid CODEX_RELEASE_VERSION");
-                assert!(revision > 0, "CODEX_RELEASE_VERSION must include a fork revision");
-                assert_eq!(
-                    base.to_string(),
-                    UPSTREAM_VERSION,
-                    "Fork release base differs from the workspace version"
-                );
-                info.version = Version::parse(release).expect("Invalid executable version");
-            } else if fork_version(&info.version.to_string()).is_some() {
-                // [ag] Fork packages include upstream helper executables.
-                info.version = Version::parse(UPSTREAM_VERSION).expect("Invalid workspace version");
-            }
-            RuntimeBuild { info, version }
-        });
-        assert_eq!(build.version, version);
+    pub fn initialize(build_commit: &'static str) {
+        let _ = BUILD_INFO.get_or_init(|| Self::resolve(InstallContext::current(), build_commit));
     }
 
     /// Recover structured release information from a persisted version string.
@@ -163,7 +127,7 @@ impl BuildInfo {
 
     /// Format the version for a user-facing Codex header.
     pub fn display_version(&self) -> String {
-        if self.build_commit == "dev" && self.is_source_build() {
+        if self.build_commit == "dev" {
             "dev".to_string()
         } else if self.is_source_build() {
             format!("v{}", self.build_commit)

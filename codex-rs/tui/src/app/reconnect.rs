@@ -543,7 +543,7 @@ impl App {
             if self.pending_server_version_notice.take().is_some() {
                 self.reconnect.seen_version_notice = None;
                 self.update_server_version_overview_notice(
-                    codex_build_info::runtime_version(),
+                    CODEX_CLI_VERSION,
                     /*server_version*/ None,
                 );
             }

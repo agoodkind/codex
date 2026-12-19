@@ -179,7 +179,7 @@ async fn notify_release(
         processor,
         clients,
         id,
-        codex_build_info::runtime_version().to_owned(),
+        env!("CARGO_PKG_VERSION").to_owned(),
         true,
         true,
     )

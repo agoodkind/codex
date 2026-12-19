@@ -235,8 +235,7 @@ pub(crate) fn new_session_info(
         model_display_name.to_string(),
         session.reasoning_effort.clone(),
         session.cwd.to_path_buf(),
-        // [ag] Include the fork revision in the session title.
-        codex_build_info::runtime_version(),
+        CODEX_CLI_VERSION,
     )
     .with_yolo_mode(has_yolo_permissions(
         session.approval_policy,
@@ -502,9 +501,8 @@ impl SessionHeaderHistoryCell {
             update_status: None,
             // [ag] Attach the live update check for fork releases.
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            fork_status: (crate::uses_fork_updates()
-                && version == codex_build_info::runtime_version())
-            .then(crate::fork_update::banner),
+            fork_status: (crate::uses_fork_updates() && version == CODEX_CLI_VERSION)
+                .then(crate::fork_update::banner),
             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             fork_status: None,
             version,

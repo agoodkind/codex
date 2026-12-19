@@ -187,16 +187,14 @@ impl App {
     }
 
     pub(super) fn clear_ui_header_lines(&self, width: u16) -> Vec<Line<'static>> {
-        self.clear_ui_header_lines_with_version(width, codex_build_info::runtime_version())
+        self.clear_ui_header_lines_with_version(width, CODEX_CLI_VERSION)
     }
 
     pub(super) fn start_cleared_display(&mut self, tui: &mut tui::Tui) {
         self.reset_terminal_display_state();
         self.transcript_cells
             .retain(|cell| !cell.as_any().is::<history_cell::ClearScreenHeader>());
-        let header = history_cell::ClearScreenHeader(
-            self.clear_ui_header_cell(codex_build_info::runtime_version()),
-        );
+        let header = history_cell::ClearScreenHeader(self.clear_ui_header_cell(CODEX_CLI_VERSION));
         self.insert_history_cell(tui, Box::new(header));
     }
 
@@ -207,7 +205,7 @@ impl App {
                     || cell.as_any().is::<history_cell::SessionHeaderHistoryCell>()
             }) {
                 let header: Arc<dyn HistoryCell> =
-                    Arc::new(self.clear_ui_header_cell(codex_build_info::runtime_version()));
+                    Arc::new(self.clear_ui_header_cell(CODEX_CLI_VERSION));
                 self.transcript_cells.insert(/*index*/ 0, header);
             }
             tui.frame_requester().schedule_frame();

@@ -152,7 +152,7 @@ async fn connect(url: &Url) -> anyhow::Result<Connection> {
             auth_token: None,
         },
         client_name: MESSAGE_BOARD_CLIENT_NAME.into(),
-        client_version: codex_build_info::runtime_version().into(),
+        client_version: env!("CARGO_PKG_VERSION").into(),
         experimental_api: true,
         mcp_server_openai_form_elicitation: false,
         opt_out_notification_methods: Vec::new(),

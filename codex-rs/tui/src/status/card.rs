@@ -2,10 +2,10 @@ use crate::legacy_core::config::Config;
 use crate::line_truncation::line_width;
 use crate::session_state::ConfirmedPermissions;
 use crate::style::accent_color;
-// [ag] Render the full fork version and links in the report.
 use crate::terminal_hyperlinks::visible_lines;
 use crate::token_usage::TokenUsage;
 use crate::token_usage::TokenUsageInfo;
+use crate::version::CODEX_CLI_VERSION;
 use chrono::DateTime;
 use chrono::Local;
 use codex_app_server_protocol::AskForApproval;
@@ -809,7 +809,7 @@ impl StatusReport {
                     .versions
                     .read()
                     .unwrap_or_else(std::sync::PoisonError::into_inner),
-                codex_build_info::runtime_version(),
+                CODEX_CLI_VERSION,
             ));
         }
         None
@@ -1025,10 +1025,7 @@ impl StatusReport {
         let mut rendered = Vec::new();
         if !tabbed {
             let mut title = vec![indent.into()];
-            // [ag] Include the fork revision in the report title.
-            title.extend(crate::history_cell::codex_title(
-                codex_build_info::runtime_version(),
-            ));
+            title.extend(crate::history_cell::codex_title(CODEX_CLI_VERSION));
             rendered = word_wrap_lines(
                 [Line::from(title)],
                 RtOptions::new(available_width).subsequent_indent(indent.into()),

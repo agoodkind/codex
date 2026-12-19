@@ -735,10 +735,8 @@ impl App {
                 && config.check_for_update_on_startup
                 && config.features.enabled(Feature::DaemonUpdates)
                 && app_server.server_version().is_some_and(|server| {
-                    crate::update_versions::server_version_notice_kind(
-                        codex_build_info::runtime_version(),
-                        server,
-                    ) == Some(crate::update_versions::ServerVersionNoticeKind::Older)
+                    crate::update_versions::server_version_notice_kind(CODEX_CLI_VERSION, server)
+                        == Some(crate::update_versions::ServerVersionNoticeKind::Older)
                 });
         let initial_server_version_notice =
             if !matches!(app_server_target, AppServerTarget::Embedded) {
@@ -747,7 +745,7 @@ impl App {
                     &app_server_target,
                     config.features.enabled(Feature::DaemonUpdates),
                     app_server.server_codex_home(),
-                    codex_build_info::runtime_version(),
+                    CODEX_CLI_VERSION,
                     app_server.server_version(),
                     /*last_shown*/ None,
                 )
@@ -1507,13 +1505,11 @@ See the Codex keymap documentation for supported actions and examples."
         if !tui.is_terminal_focused() {
             app.recap.note_focus_lost(Instant::now());
         }
-        let _ = app.initialize_server_version_notice(
-            codex_build_info::runtime_version(),
-            app_server.server_version(),
-        );
+        let _ =
+            app.initialize_server_version_notice(CODEX_CLI_VERSION, app_server.server_version());
         if initial_server_version_notice.is_none() {
             app.update_server_version_overview_notice(
-                codex_build_info::runtime_version(),
+                CODEX_CLI_VERSION,
                 /*server_version*/ None,
             );
         }
@@ -2361,7 +2357,7 @@ See the Codex keymap documentation for supported actions and examples."
                             }
                             Err(_) if reconnect_owner != displayed_owner => {}
                             Ok(connected) => {
-                                if let Err(err) = Box::pin(app.finish_reconnect(tui, backends.session_at_mut(displayed_session), &mut app_event_rx, connected, codex_build_info::runtime_version())).await {
+                                if let Err(err) = Box::pin(app.finish_reconnect(tui, backends.session_at_mut(displayed_session), &mut app_event_rx, connected, CODEX_CLI_VERSION)).await {
                                     break Err(err);
                                 }
                                 backends.resume_events(displayed_owner);

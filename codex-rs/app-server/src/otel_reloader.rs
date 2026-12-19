@@ -86,7 +86,7 @@ where
             };
             let next_provider = match codex_core::otel_init::build_provider(
                 &config,
-                codex_build_info::runtime_version(),
+                env!("CARGO_PKG_VERSION"),
                 Some(OTEL_SERVICE_NAME),
                 default_analytics_enabled,
             ) {

@@ -7,7 +7,7 @@ use crate::protocol::EnvironmentInfo;
 pub(super) fn local_environment_info() -> EnvironmentInfo {
     let build = BuildInfo::get();
     let executor_version = if build.is_source_build() {
-        codex_build_info::runtime_version().to_owned()
+        env!("CARGO_PKG_VERSION").to_owned()
     } else {
         build.version().to_string()
     };

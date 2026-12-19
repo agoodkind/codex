@@ -616,7 +616,7 @@ impl Router {
             processor,
             &clients,
             id,
-            codex_build_info::runtime_version().to_owned(),
+            env!("CARGO_PKG_VERSION").to_owned(),
             true,
             false,
         )
@@ -882,7 +882,7 @@ impl Router {
                 processor,
                 &clients,
                 id,
-                codex_build_info::runtime_version().to_owned(),
+                env!("CARGO_PKG_VERSION").to_owned(),
                 false,
                 false,
             )
@@ -910,7 +910,7 @@ impl Router {
             peer.owns_successor_chat = false;
             peer.bridge = Arc::default();
         }
-        tracing::info!(owner = %codex_build_info::runtime_version(), "Finished daemon rollback");
+        tracing::info!(owner = %env!("CARGO_PKG_VERSION"), "Finished daemon rollback");
     }
 
     pub(super) async fn run(

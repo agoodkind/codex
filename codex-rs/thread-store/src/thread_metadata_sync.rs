@@ -78,7 +78,7 @@ impl ThreadMetadataSync {
             agent_role: Some(params.source.get_agent_role()),
             agent_path: Some(params.source.get_agent_path().map(Into::into)),
             cwd: Some(cwd.clone()),
-            cli_version: Some(codex_build_info::runtime_version().to_string()),
+            cli_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             git_info: git_info.clone().map(git_info_patch_from_observation),
             memory_mode: Some(params.metadata.memory_mode),
             ..Default::default()

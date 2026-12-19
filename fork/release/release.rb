@@ -12,7 +12,8 @@ module Release
     aarch64-unknown-linux-musl
   ].freeze
   REVISION_SEPARATOR = "+ag."
-  WORKSPACE = "codex-rs/Cargo.toml"
+  WORKSPACE = File.expand_path("../../codex-rs/Cargo.toml", __dir__)
+  WORKSPACE_VERSION = /^(\[workspace\.package\]\nversion = ")(\d+\.\d+\.\d+)(?:\+ag\.[1-9]\d*)?"$/
 
   module_function
 
@@ -21,10 +22,17 @@ module Release
   end
 
   def upstream
-    manifest = File.read(File.join(__dir__, "../..", WORKSPACE))
-    workspace = manifest.split("[workspace.package]").fetch(1)
-    package = workspace.split(/^\[/).first
-    package[/^version = "([^"]+)"$/, 1]
+    File.read(WORKSPACE)[WORKSPACE_VERSION, 2]
+  end
+
+  def configure_workspace
+    version = build_version
+    base, revision = version.split(REVISION_SEPARATOR, 2)
+    raise "Workspace and fork release differ" unless base == upstream
+    raise "Expected a positive fork revision" unless revision&.match?(/\A[1-9]\d*\z/)
+
+    manifest = File.read(WORKSPACE)
+    File.write(WORKSPACE, manifest.sub(WORKSPACE_VERSION) { %(#{Regexp.last_match(1)}#{version}") })
   end
 
   def fork_version(base, revision)
@@ -152,5 +160,7 @@ if $PROGRAM_NAME == __FILE__
     Release.report
   when "test-version"
     Release.test_version
+  when "workspace"
+    Release.configure_workspace
   end
 end

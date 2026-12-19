@@ -29,7 +29,7 @@ pub(crate) fn init(
     let otel = match config {
         Some(config) => codex_core::otel_init::build_provider(
             config,
-            codex_build_info::runtime_version(),
+            env!("CARGO_PKG_VERSION"),
             Some(OTEL_SERVICE_NAME),
             DEFAULT_ANALYTICS_ENABLED,
         )

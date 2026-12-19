@@ -11,6 +11,7 @@ use crate::app_server_session::AppServerSession;
 use crate::bottom_pane::StatusLineItem;
 use crate::session_state::ConfirmedPermissions;
 use crate::ui_tree::UI_EXTENSIONS_VERSION;
+use crate::version::CODEX_CLI_VERSION;
 use codex_protocol::config_types::ApprovalsReviewer as ConfigReviewer;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::models::ManagedFileSystemPermissions as ManagedFileSystem;
@@ -310,7 +311,7 @@ impl ChatWidget {
                 )
                 || tier_display_name.is_some());
         let app = StatuslineStateApp {
-            cli_version: codex_build_info::runtime_version(),
+            cli_version: CODEX_CLI_VERSION,
             ui_extensions_version: UI_EXTENSIONS_VERSION,
             display_mode: self.history_render_mode(),
         };
