@@ -214,7 +214,7 @@ async fn build_and_install_compaction(
         &ActiveInputContext::from_history(&sess.clone_history().await),
         (prompt_input, prompt_input_metadata),
         compaction_output,
-        sess.services.model_client.quotes_guardian_replies(),
+        turn_context.model_client.quotes_guardian_replies(),
         sess.features().get(),
         if sess.enabled(Feature::CompactionImageBudget) {
             RetainedImageBudget::Enabled

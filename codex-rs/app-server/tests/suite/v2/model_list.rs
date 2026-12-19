@@ -261,23 +261,19 @@ fn expected_visible_models() -> Vec<Model> {
 }
 
 #[tokio::test]
-async fn model_list_discovers_https_gateway_preserves_picker_without_catalog() -> Result<()> {
-    let bundled: Vec<_> = expected_visible_models()
-        .into_iter()
-        .map(|model| model.id)
-        .collect();
-    for response in [
-        ResponseTemplate::new(200).set_body_json(json!({
-            "object": "list",
-            "data": [
-                {"id": "gateway-coder", "object": "model", "created": 1, "owned_by": "gateway"},
-                {"id": "gateway-image-only", "object": "model", "created": 1, "owned_by": "gateway"}
-            ]
-        })),
-        ResponseTemplate::new(403),
-    ] {
-        assert_eq!(https_gateway_picker_ids(response).await?, bundled);
-    }
+async fn ag_gateway_lists_only_supported_models_and_reports_rejected_keys() -> Result<()> {
+    let response = ResponseTemplate::new(200).set_body_json(json!({
+        "object": "list",
+        "data": [
+            {"id": "gateway-coder", "object": "model"},
+            {"id": "gateway-image-only", "object": "model"}
+        ]
+    }));
+    assert_eq!(https_gateway_picker_ids(response).await?, ["gateway-coder"]);
+    let error = https_gateway_picker_ids(ResponseTemplate::new(403))
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("Cannot list models for gateway"));
     Ok(())
 }
 

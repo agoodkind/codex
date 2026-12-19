@@ -397,6 +397,8 @@ impl ThreadView {
             | AppEvent::UpdateActivePermissionProfile(_)
             | AppEvent::UpdateApprovalsReviewer(_)
             | AppEvent::ScopedModelPicker { .. }
+            | AppEvent::ProviderModels { .. }
+            | AppEvent::ProviderModelsLoaded { .. }
             | AppEvent::UpdateModel(_)
             | AppEvent::DisableUnavailableDaybreak { .. }
             | AppEvent::SwitchToDaybreakModel { .. }

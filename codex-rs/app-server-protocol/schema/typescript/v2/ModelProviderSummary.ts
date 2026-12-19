@@ -11,4 +11,4 @@ canEdit: boolean,
 /**
  * Null when the endpoint is absent or cannot be safely displayed.
  */
-baseUrl: string | null, settings: ProviderSettings, };
+baseUrl: string | null, models?: Array<string> | null, settings: ProviderSettings, };

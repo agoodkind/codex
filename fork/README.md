@@ -51,13 +51,51 @@ default_mode_request_user_input = true
 
 The `blocking_only` setting defaults to `false`. Enabling it removes both asynchronous questions and freeform asynchronous messages from the available tools. Agents can still post progress updates in commentary. Shift+Left still edits queued messages.
 
+## Choose a provider and model
+
+Open `/model` to search by provider or model. Codex lists each provider and model pair separately and shows the active selection in the status line.
+
+The next turn sends the conversation history to the selected provider. A running turn finishes on its original provider. Codex remembers the selection for this chat. Switching providers leaves ChatGPT signed in and preserves the default for new chats. Forks and side chats inherit the selection and can change it independently.
+
+Configure one provider per API key. Set each environment variable on the machine that runs the app server. This example adds an OpenAI key and a gateway that implements the Responses API.
+
+```toml
+[model_providers.personal]
+name = "Personal"
+base_url = "https://api.openai.com/v1"
+env_key = "OPENAI_PERSONAL_KEY"
+
+[model_providers.work]
+name = "Work"
+base_url = "https://gateway.example.com/v1"
+env_key = "WORK_API_KEY"
+models = ["work-coder", "work-fast"]
+```
+
+Codex uses the explicit list for Work and requests the Personal catalog from the provider’s models endpoint. A provider can also specify `model_catalog_url` for a Codex catalog. A standard model list supplies IDs only. Codex filters known incompatible model families and treats unfamiliar models as text models. An explicit list takes precedence over discovery.
+
+If a provider fails to list its models, the picker still shows other providers. If a saved provider no longer exists, open the chat and press **M** to choose a replacement. Codex keeps the chat read-only until the selection succeeds.
+
+### Choose a shared background provider
+
+Set `tui.background_provider` to send next-message suggestions and generated titles to a single provider. This includes `/rename` without arguments. That provider receives the conversation context for each request. Omit this setting to use the conversation’s provider.
+
+```toml
+[tui]
+background_provider = "work"
+prompt_suggestion_model = "work-fast"
+thread_title_model = "work-fast"
+```
+
+When a background provider is set, each task uses the conversation’s model ID unless its own setting specifies a model. If that provider rejects a request, Codex does not retry with another key.
+
 ## Rename a conversation
 
 Enter `/rename` to generate and save a new title from the current conversation. Codex shows **Generating title…** while the model works. If generation fails, Codex reports the error and keeps the existing title.
 
 Run `/rename` again to generate a fresh title, even when `tui.prompt_suggestions` is off. Enter `/rename Fix daemon updates` to save **Fix daemon updates** directly.
 
-Set `tui.thread_title_model` to choose one model for automatic titles and `/rename` without arguments. Both use the conversation’s provider. Without this setting, `/rename` uses the conversation’s model. For automatic titles, Codex prefers `gpt-5.6-luna` when the OpenAI or cloud model list includes it and a ChatGPT account is active. Otherwise, Codex uses the conversation’s model.
+Set `tui.thread_title_model` to choose one model for automatic titles and `/rename` without arguments. With the default settings, `/rename` uses the conversation’s model. For automatic titles, Codex prefers `gpt-5.6-luna` when the OpenAI or cloud model list includes it and a ChatGPT account is active. Otherwise, Codex uses the conversation’s model.
 
 ## Prompt suggestions
 
@@ -85,7 +123,7 @@ Prompt suggestion controls:
 | Escape | Cancels a pending request or dismisses a completed suggestion for the rest of the turn. |
 | Enter | Submits the edited draft. |
 
-Codex uses the conversation’s provider for suggestions in main chats, forks, and side chats.
+The same suggestion settings apply to main chats, forks, and side chats.
 
 Prompt suggestion settings:
 
@@ -260,6 +298,9 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| Provider search and switching | `ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery`, `ag_provider_picker_lists_keys_concurrently_and_isolates_failures`, `ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement` |
+| Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |
+| Provider model discovery | `ag_provider_models_require_unique_nonempty_ids`, `ag_explicit_models_override_discovery_and_the_session_catalog`, `ag_api_key_picker_uses_provider_ids_with_text_capabilities`, `ag_api_key_picker_keeps_native_catalog_metadata`, `ag_api_keys_keep_separate_catalogs_on_disk`, `ag_provider_list_distinguishes_access_denied_from_empty_catalog` |
 | [Keychain interaction on macOS](../codex-rs/keyring-store/src/macos_tests.rs) | `ag_silent_operations_restore_keychain_interaction`, `ag_detects_native_keychain_permission_errors` |
 | [MCP login storage](../codex-rs/rmcp-client/src/oauth/tests/keychain_tests.rs) | `ag_keychain_refresh_stays_with_the_original_login_and_logout_preserves_openai`, `ag_keychain_save_failure_never_writes_plaintext`, `ag_file_logout_skips_both_keychains`, `ag_logout_stops_existing_clients_from_renewing_file_credentials_in_auto_mode` |
 | [Enterprise login isolation](../codex-rs/rmcp-client/src/oauth/ema_identity_tests.rs) | `ag_independent_logout_preserves_openai_enterprise_grants` |

@@ -103,8 +103,7 @@ pub(crate) async fn run_codex_thread_interactive(
     };
     let mut thread_extension_init = codex_extension_api::ExtensionDataInit::default();
     thread_extension_init.insert(isolation);
-    parent_session
-        .services
+    parent_ctx
         .model_client
         .inherit_websocket_settings(&mut config.model_provider, &mut thread_extension_init);
     if config.guardian_model_provider.is_some()
@@ -122,10 +121,7 @@ pub(crate) async fn run_codex_thread_interactive(
         startup: Some(Arc::clone(&startup)),
         config,
         request_country: parent_ctx.request_country().clone(),
-        prompt_cache_key: parent_session
-            .services
-            .model_client
-            .prompt_cache_key_policy(),
+        prompt_cache_key: parent_ctx.model_client.prompt_cache_key_policy(),
         allow_provider_model_fallback: false,
         instructions,
         installation_id: parent_session.installation_id.clone(),

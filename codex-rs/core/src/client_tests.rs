@@ -1055,6 +1055,54 @@ fn websocket_incremental_reuse_tracks_raw_result_metadata() -> anyhow::Result<()
 }
 
 #[test]
+fn ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history() {
+    let client = test_model_client(SessionSource::Cli).with_provider_history_boundary(true);
+    let prompt = Prompt {
+        input: serde_json::from_value(json!([
+            {"type":"message", "id":"msg_old", "role":"user", "content":[{"type":"input_text","text":"check"}]},
+            {"type":"reasoning", "id":"rs_old", "summary":[], "encrypted_content":"old"},
+            {"type":"function_call", "id":"fc_old", "call_id":"tool", "name":"inspect", "arguments":"{}", "encrypted_content":"old"},
+            {"type":"function_call_output", "call_id":"tool", "output":"ok"}
+        ])).expect("valid input"),
+        base_instructions: codex_protocol::models::BaseInstructions {
+            text: String::new(),
+            provenance: None,
+        },
+        ..Default::default()
+    };
+    let request = client
+        .build_responses_request(
+            &prompt,
+            &test_model_info(),
+            None,
+            codex_protocol::config_types::ReasoningSummary::None,
+            None,
+            &test_responses_metadata_for_client(
+                &client,
+                None,
+                format!("{}:0", client.state.thread_id),
+                None,
+                TestCodexResponsesRequestKind::Turn,
+            ),
+            false,
+        )
+        .expect("build request");
+    let body = serde_json::to_value(request).expect("request JSON");
+    let input = body["input"].as_array().expect("request input");
+    assert_eq!(input.len(), 3);
+    assert_eq!(input[0]["content"][0]["text"], "check");
+    assert_eq!(input[1]["call_id"], "tool");
+    assert_eq!(input[2]["call_id"], "tool");
+    assert_eq!(input[2]["output"], "ok");
+    assert!(
+        input
+            .iter()
+            .all(|item| item.get("id").is_none() && item.get("encrypted_content").is_none())
+    );
+    assert_eq!(prompt.input.len(), 4);
+}
+
+#[test]
 fn websocket_continuation_reports_unavailable_response_state() {
     let client = test_model_client(SessionSource::Cli);
     let request = client

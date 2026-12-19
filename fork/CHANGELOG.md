@@ -4,6 +4,8 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## Unreleased
 
+- `/model` lists ChatGPT and API key providers together. Changing providers preserves the current chat and its history. Set `models` on a provider to override discovery or `tui.background_provider` to select one provider for suggestions and titles.
+- App servers advertise `supportsProviderSwitch`. Thread settings and sampling accept `modelProvider`. A resume can replace a missing provider after an explicit selection. Integration tests check credential isolation, history, and resume. Gateway discovery reports rejected keys and lists the gateway’s models instead of substituting bundled models.
 - Linux release builds install Zig at the same path in every run. This lets `sccache` reuse C, C++, and assembly results between release runs.
 - Tests and releases limit each `sccache` folder to 2 GiB. GitHub deleted a saved cache on `main` after the repository’s caches passed 10 GB.
 

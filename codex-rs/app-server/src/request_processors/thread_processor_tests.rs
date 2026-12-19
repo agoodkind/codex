@@ -896,6 +896,7 @@ mod thread_processor_behavior_tests {
         let session_provider = ModelProviderInfo {
             name: "session".to_string(),
             base_url: Some("http://127.0.0.1:8061/api/codex".to_string()),
+            models: None,
             model_catalog_url: None,
             usage_url: None,
             env_key: None,
@@ -970,6 +971,7 @@ mod thread_processor_behavior_tests {
         let cwd = test_path_buf("/tmp").abs();
         let request = ThreadResumeParams {
             use_search_mcp: None,
+            replace_missing_provider: false,
             thread_id: "thread-1".to_string(),
             history: None,
             path: None,

@@ -291,6 +291,10 @@ pub struct ThreadSettingsUpdateParams {
     #[experimental("thread/settings/update.permissions")]
     #[ts(optional = nullable)]
     pub permissions: Option<String>,
+    /// Select a configured provider for this thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub model_provider: Option<String>,
     /// Override the model for subsequent turns.
     #[ts(optional = nullable)]
     pub model: Option<String>,
@@ -436,6 +440,10 @@ pub struct ThreadResumeParams {
     )]
     #[ts(optional = nullable)]
     pub path: Option<PathBuf>,
+
+    /// [ag] Allow an explicit replacement when the saved provider no longer exists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace_missing_provider: bool,
 
     /// Configuration overrides for the resumed thread, if any.
     #[ts(optional = nullable)]

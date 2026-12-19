@@ -68,6 +68,7 @@ impl ChatWidget {
 
     pub(crate) fn dismiss_stale_model_picker(&mut self) {
         self.model_popup_request_id = None;
+        self.provider_picker.reset();
         self.daybreak_refresh_pending = false;
         if let Some((fork_id, prompt)) = self.pending_safety_rewrite.take()
             && self.thread_id == Some(fork_id)
@@ -92,7 +93,12 @@ impl ChatWidget {
         }
     }
 
-    pub(super) fn set_model_provider(&mut self, provider: &str) {
+    pub(crate) fn set_model_provider(&mut self, provider: &str) {
+        if self.config.model_provider_id != provider
+            && let Some(info) = self.config.model_providers.get(provider)
+        {
+            self.config.model_provider = info.clone();
+        }
         self.config.model_provider_id = provider.to_owned();
         if self.thread_params_mode == crate::ThreadParamsMode::Cloud
             || self.model_catalog.provider().is_none()
@@ -168,11 +174,15 @@ impl ChatWidget {
             return false;
         }
         self.model_popup_request_id = None;
+        self.record_picker_result(request_id, &result);
         let updated =
             !self.model_catalog.provider_may_have_changed() && self.apply_model_list(result);
         // A failed or empty discovery keeps automatic treatment. Only the current
         // request can release input, after its forwarding policy has been applied.
         self.finish_daybreak_refresh();
+        if !updated {
+            self.refresh_provider_picker();
+        }
         updated
     }
 
@@ -187,8 +197,17 @@ impl ChatWidget {
 
     fn apply_model_list(&mut self, result: Result<Vec<ModelPreset>, String>) -> bool {
         let loading = self.bottom_pane.active_view_id() == Some(MODEL_LOADING_VIEW_ID);
+        // Another provider may still be usable when the current one fails.
+        if loading
+            && self.provider_picker.waiting_for_providers()
+            && !result
+                .as_ref()
+                .is_ok_and(|models| models.iter().any(|m| m.show_in_picker))
+        {
+            return false;
+        }
         self.bottom_pane.dismiss_view_by_id(MODEL_LOADING_VIEW_ID);
-        if loading {
+        if loading && !self.provider_picker.has_providers() {
             match &result {
                 Ok(presets) => self.open_model_popup_with_presets(presets.clone()),
                 Err(_) => self.add_error_message("Could not load models. Try /model again.".into()),
@@ -241,7 +260,10 @@ impl ChatWidget {
             .iter()
             .position(|model| Some(model) == selected_model);
         self.model_popup_model_ids = model_ids;
-        if let Some(view_id) = params.view_id.filter(|_| selected_index.is_some()) {
+        if let Some(view_id) = params
+            .view_id
+            .filter(|id| selected_index.is_some() || self.bottom_pane.active_view_id() == Some(id))
+        {
             self.bottom_pane
                 .replace_selection_view_if_present(view_id, params);
         } else {

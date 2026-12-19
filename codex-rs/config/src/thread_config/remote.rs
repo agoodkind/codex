@@ -175,6 +175,7 @@ fn model_provider_from_proto(
     let info = ModelProviderInfo {
         name: provider.name,
         base_url: provider.base_url,
+        models: None,
         model_catalog_url: provider.model_catalog_url.map(Into::into),
         usage_url: provider.usage_url.map(Into::into),
         env_key: provider.env_key,
@@ -219,6 +220,7 @@ fn model_provider_to_proto(
     let ModelProviderInfo {
         name,
         base_url,
+        models: _,
         model_catalog_url,
         usage_url,
         env_key,
@@ -600,6 +602,7 @@ mod tests {
         ModelProviderInfo {
             name: "Local".to_string(),
             base_url: Some("http://127.0.0.1:8061/api/codex".to_string()),
+            models: None,
             model_catalog_url: Some("http://127.0.0.1:8061/api/codex/models".into()),
             usage_url: Some("http://127.0.0.1:8061/api/codex/usage/me".into()),
             env_key: None,

@@ -2989,7 +2989,13 @@ impl App {
                     self.model_catalog = self.chat_widget.model_catalog();
                     // Only a refresh blocking turn submission needs a bounded wait.
                     let timeout = self.chat_widget.daybreak_refresh_pending.then_some(Duration::from_secs(/*secs*/ 5));
-                    app_server.fetch_models(request_id, &self.model_catalog, timeout, self.chat_widget.event_sender().clone());
+                    let replace_missing = self.chat_widget.can_replace_missing_provider();
+                    if let Some(active) = self.chat_widget.picker_provider(request_id) {
+                        app_server.fetch_picker_providers(request_id, active, replace_missing, self.chat_widget.event_sender().clone());
+                    }
+                    if !replace_missing || self.chat_widget.picker_provider(request_id).is_none() {
+                        app_server.fetch_models(request_id, &self.model_catalog, timeout, self.chat_widget.event_sender().clone());
+                    }
                 }
             }
             AppEvent::ModelsLoaded { request_id, result: Ok(models) }
@@ -3030,6 +3036,25 @@ impl App {
                     }
                     self.sync_active_thread_service_tier_to_cached_session().await;
                 }
+            }
+            AppEvent::ProviderModels { request_id, providers } => {
+                self.chat_widget.on_picker_providers(request_id, providers);
+            }
+            AppEvent::ProviderModelsLoaded { request_id, provider, result } => {
+                self.chat_widget.on_picker_models(request_id, provider, result);
+            }
+            AppEvent::ProviderReasoning { provider, model, advanced } => {
+                if advanced {
+                    self.chat_widget.open_provider_advanced_reasoning_popup(model, Some(provider));
+                } else {
+                    self.chat_widget.open_provider_reasoning_popup(model, Some(provider));
+                }
+            }
+            AppEvent::SelectProviderModel { provider, model, effort } => {
+                if self.chat_widget.can_replace_missing_provider() {
+                    return Box::pin(self.replace_missing_provider(tui, app_server, provider, model, effort)).await;
+                }
+                Box::pin(self.select_provider_model(app_server, provider, model, effort)).await;
             }
             AppEvent::OpenReasoningPopup { model } => {
                 self.chat_widget.open_reasoning_popup(model);

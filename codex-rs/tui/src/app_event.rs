@@ -1842,6 +1842,27 @@ pub(crate) enum AppEvent {
         result: Result<crate::permission_discovery::PermissionDiscovery, String>,
     },
 
+    // [ag] Keep independent catalog replies scoped to the originating picker.
+    ProviderModels {
+        request_id: uuid::Uuid,
+        providers: Vec<(String, String)>,
+    },
+    ProviderModelsLoaded {
+        request_id: uuid::Uuid,
+        provider: String,
+        result: Result<Vec<ModelPreset>, String>,
+    },
+    ProviderReasoning {
+        provider: String,
+        model: ModelPreset,
+        advanced: bool,
+    },
+    SelectProviderModel {
+        provider: String,
+        model: String,
+        effort: Option<ReasoningEffort>,
+    },
+
     /// Open the reasoning selection popup after picking a model.
     OpenReasoningPopup {
         model: ModelPreset,

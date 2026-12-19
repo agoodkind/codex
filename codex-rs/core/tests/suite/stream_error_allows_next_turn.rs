@@ -66,6 +66,7 @@ async fn continue_after_stream_error() {
     let provider = ModelProviderInfo {
         name: "mock-openai".into(),
         base_url: Some(format!("{}/v1", server.uri())),
+        models: None,
         model_catalog_url: None,
         usage_url: None,
         env_key: Some("PATH".into()),

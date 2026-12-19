@@ -191,11 +191,17 @@ impl CatalogRequestProcessor {
                 } else {
                     let config =
                         config_for_provider(&self.config_manager, Some(provider_id)).await?;
-                    // A named catalog must not replace the default provider's disk cache.
-                    let manager = self.thread_manager.temporary_models_manager_for_config(
-                        &config,
-                        &codex_models_manager::manager::ModelCatalogSettings::default(),
-                    );
+                    // [ag] API key catalogs use a separate cache for each credential.
+                    let settings = if config.model_provider.env_key.is_some() {
+                        codex_models_manager::manager::ModelCatalogSettings::disk(
+                            config.codex_home.to_path_buf(),
+                        )
+                    } else {
+                        codex_models_manager::manager::ModelCatalogSettings::default()
+                    };
+                    let manager = self
+                        .thread_manager
+                        .temporary_models_manager_for_config(&config, &settings);
                     (config, manager)
                 }
             }

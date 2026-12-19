@@ -70,10 +70,7 @@ impl SamplingRequest {
                 SamplingKind::Sampling | SamplingKind::ForegroundCompaction
             )
         {
-            session
-                .services
-                .model_client
-                .retry_websocket_at_request_start();
+            step.turn.model_client.retry_websocket_at_request_start();
         }
         let sampling_turn = match self.kind {
             SamplingKind::Sampling => Some(Arc::clone(&step.turn)),

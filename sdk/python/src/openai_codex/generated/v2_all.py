@@ -4162,6 +4162,10 @@ class CustomGatewayProviderSettingsPatch(BaseModel):
     )
     base_url: Annotated[str | None, Field(alias="baseUrl")] = None
     env_key: Annotated[str | None, Field(alias="envKey")] = None
+    models: Annotated[
+        list[str] | None,
+        Field(description="Omit to preserve the list. An empty list restores discovery."),
+    ] = None
     name: str | None = None
     provider_id: Annotated[
         str | None,
@@ -6873,6 +6877,13 @@ class ThreadResumeParams(BaseModel):
         Personality | None,
         Field(
             description="@deprecated `friendly` and `pragmatic` no longer select a style. Changing this does not rewrite the thread's existing instructions."
+        ),
+    ] = None
+    replace_missing_provider: Annotated[
+        bool | None,
+        Field(
+            alias="replaceMissingProvider",
+            description="[ag] Allow an explicit replacement when the saved provider no longer exists.",
         ),
     ] = None
     sandbox: SandboxMode | None = None
@@ -10401,6 +10412,7 @@ class ModelProviderSummary(BaseModel):
         ),
     ]
     id: str
+    models: list[str] | None = None
     name: str
     settings: ProviderSettings
 
@@ -13154,6 +13166,13 @@ class ModelProviderListResponse(BaseModel):
     can_change_default: Annotated[bool, Field(alias="canChangeDefault")]
     data: list[ModelProviderSummary]
     default_provider_id: Annotated[str, Field(alias="defaultProviderId")]
+    supports_provider_switch: Annotated[
+        bool | None,
+        Field(
+            alias="supportsProviderSwitch",
+            description="This server can update the provider of an existing thread.",
+        ),
+    ] = False
 
 
 class ModelsRequirements(BaseModel):

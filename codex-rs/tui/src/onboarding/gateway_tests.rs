@@ -105,6 +105,7 @@ async fn create_highlights_the_saved_gateway_until_explicitly_selected() -> colo
     › Name*  Team gateway
       Base URL*  https://gateway.example/v1
       API key variable  $TEAM_API_KEY
+      Models  Auto-discover or enter IDs separated by commas
       Save
 
     * Required
@@ -117,11 +118,14 @@ async fn create_highlights_the_saved_gateway_until_explicitly_selected() -> colo
     widget.handle_key_event(KeyCode::Down.into());
     widget.handle_paste("TEAM_KEY-".into());
     widget.handle_key_event(KeyCode::Down.into());
+    widget.handle_key_event(KeyCode::Down.into());
     insta::assert_snapshot!("gateway_save_focused_short", screen(&widget, /*height*/ 4));
     widget.handle_key_event(KeyCode::Enter.into());
     insta::assert_snapshot!("gateway_save_error_short", screen(&widget, /*height*/ 4));
     widget.handle_key_event(KeyCode::Up.into());
+    widget.handle_key_event(KeyCode::Up.into());
     widget.handle_key_event(KeyCode::Backspace.into());
+    widget.handle_key_event(KeyCode::Down.into());
     widget.handle_key_event(KeyCode::Down.into());
     widget.handle_key_event(KeyCode::Enter.into());
     widget.advance_gateway_request().await;
@@ -130,7 +134,9 @@ async fn create_highlights_the_saved_gateway_until_explicitly_selected() -> colo
     // Correct the invalid URL and keep the other fields.
     widget.handle_key_event(KeyCode::Up.into());
     widget.handle_key_event(KeyCode::Up.into());
+    widget.handle_key_event(KeyCode::Up.into());
     widget.handle_key_event(KeyCode::Backspace.into());
+    widget.handle_key_event(KeyCode::Down.into());
     widget.handle_key_event(KeyCode::Down.into());
     widget.handle_key_event(KeyCode::Down.into());
     widget.handle_key_event(KeyCode::Enter.into());

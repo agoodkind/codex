@@ -26,6 +26,11 @@ impl ChatWidget {
             }
             ModelProviderError::ModelProviderNotConfigured { model_provider } => {
                 let provider = provider_name(model_provider);
+                if self.can_replace_missing_provider() {
+                    return format!(
+                        "Codex cannot find provider “{provider}”. Press M to choose another model and provider for this chat."
+                    );
+                }
                 format!(
                     "This chat uses model provider “{provider}”, which is no longer configured. Restore this provider’s configuration to continue."
                 )
@@ -42,6 +47,18 @@ impl ChatWidget {
             }
             ModelProviderError::ModelProviderPolicyConflict { .. } => error.to_string(),
         }
+    }
+
+    // [ag] Only a missing provider on a saved, detached chat permits reselection.
+    pub(crate) fn can_replace_missing_provider(&self) -> bool {
+        self.read_only_history
+            && self.thread_id.is_some()
+            && self.thread_params_mode != crate::ThreadParamsMode::Cloud
+            && self.model_catalog.provider().is_some()
+            && matches!(
+                self.provider_error,
+                Some(ModelProviderError::ModelProviderNotConfigured { .. })
+            )
     }
 
     pub(crate) fn has_provider_error(&self) -> bool {

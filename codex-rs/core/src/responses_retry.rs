@@ -206,7 +206,7 @@ pub(crate) async fn handle_response_stream_error(
 
         // Keep quick reconnects quiet. Explain long server-directed waits before sleeping.
         let first_websocket_retry =
-            retry_count == 1 && sess.services.model_client.responses_websocket_enabled();
+            retry_count == 1 && turn_context.model_client.responses_websocket_enabled();
         let long_first_wait =
             first_websocket_retry && should_report_first_websocket_retry(&err, delay);
         if long_first_wait && matches!(err.details(), CodexErrorDetails::ServerOverloaded) {
