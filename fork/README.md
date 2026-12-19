@@ -225,6 +225,8 @@ On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares pass
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
 
+The publisher uses the upstream sync GitHub App to create the release tag at the original commit, even if a later push changes a workflow. It requests write access to contents and workflows for this repository.
+
 When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
 
 OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the verified voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
