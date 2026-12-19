@@ -1,0 +1,39 @@
+# [ag] Update status only against a known file revision.
+name: Record Codex status
+description: Check release order and update status.json on branch status.
+inputs:
+  update:
+    description: JSON status from an import or release.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - id: current
+      uses: octokit/request-action@v3.x
+      with:
+        route: GET /repos/${{ github.repository }}/contents/status.json?ref=status
+
+    - id: lookup
+      if: fromJSON(inputs.update).lookup
+      uses: octokit/request-action@v3.x
+      with:
+        route: GET /repos/${{ github.repository }}/${{ fromJSON(inputs.update).lookup }}
+
+    - id: prepare
+      shell: bash
+      run: node fork/status.mjs
+      env:
+        CURRENT_STATUS: ${{ fromJSON(steps.current.outputs.data).content }}
+        LOOKUP_RESULT: ${{ steps.lookup.outputs.data }}
+        STATUS_UPDATE: ${{ inputs.update }}
+
+    - name: Write status
+      if: steps.prepare.outputs.content
+      uses: octokit/request-action@v3.x
+      with:
+        route: PUT /repos/${{ github.repository }}/contents/status.json
+        branch: status
+        sha: ${{ toJSON(fromJSON(steps.current.outputs.data).sha) }}
+        content: ${{ toJSON(steps.prepare.outputs.content) }}
+        message: Record ${{ fromJSON(inputs.update).state }} status for Codex ${{ fromJSON(inputs.update).upstream }}

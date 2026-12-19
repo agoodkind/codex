@@ -220,33 +220,37 @@ On macOS, both updaters check each executable and library against its signing re
 
 ## Upstream integration
 
-The [Upstream workflow](../.github/workflows/fork-sync.yml) imports stable OpenAI release tags in order, updates the `upstream` branch with the unmodified source tree, and opens an integration pull request (`integrate/*`) against `main`. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
+[Upstream](../.github/workflows/fork-sync.yml) finishes any pending integration before importing GitHub’s latest stable OpenAI Codex release. When several releases are available, it skips intermediate versions. An idle run leaves any previous failure visible until another update replaces it.
+
+The importer records an unmodified source snapshot on `upstream`. [Monitor integration pull request](../.github/actions/fork-integration/action.yml) finds or opens a pull request against `main` for that snapshot. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
 
 GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
 
-When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. The sync job requests automatic squash merging only after GitHub confirms that the branch can merge.
+When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. Sync requests automatic squash merging for a mergeable integration commit. GitHub enforces merge requirements. Codex uses `gh pr checks --required` to display failed or canceled checks.
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-The fork uses major version tags for GitHub Actions. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
+The fork uses major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds.
 
-The [Tests workflow](../.github/workflows/fork-check.yml) runs **Fork-only Linux x86-64** on pull requests, pushes to `main`, and manual runs. This required job tests upstream imports, release packaging, and Linux-compatible `ag_` Rust unit tests.
+Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
-On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares passing Rust tests against the successful fork-only job for the pull request base commit on `main`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the baseline job is unavailable.
+The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. Mac and Linux packages and update metadata all use that version.
 
-The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
+For each target, [Release Downloader](https://github.com/robinraju/release-downloader) downloads the OpenAI package for the workspace version. For Mac builds, [Install GitHub Release](https://github.com/jaxxstorm/action-install-gh-release) verifies the pinned SHA-256 digest before installing `rcodesign` on Linux ARM64.
 
-The publisher uses the upstream sync GitHub App to create the release tag at the original commit, even if a later push changes a workflow. It requests write access to contents and workflows for this repository.
+[Create Archive](https://github.com/ksm2/archive-action) packages the signed Mac CLI for notarization and creates release archives for all three targets. Each build calculates a SHA-256 checksum for its compressed archive.
 
-When a pull request changes the release build, the workflow cross-compiles the CLI without signing or publishing it. Each pull request has its own build queue, and the build is not a required check.
+[Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 
-OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the verified voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
+Upstream imports and releases share [Record Codex status](../.github/actions/fork-status/action.yml). It reads the current status and checks for an integration pull request. GitHub rejects a write if another run updated the file since that read.
+
+[Release status](../.github/workflows/fork-release-status.yml) uses the commit and attempt from GitHub’s completion event. On success, it reports a published version when GitHub’s latest release targets that commit. On failure, it reports **Release failed** and includes job and step details when available. It skips canceled runs.
+
+OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
 
 Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. On Linux, OpenAI’s Cargo build action compiles the sandbox helper and embeds its checksum in the CLI. Each package includes both executables from that build and reuses the other helpers and voice runtime from OpenAI’s release. The fork publishes a Sigstore signature bundle alongside each Linux archive.
 
 For Apple silicon, Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
-
-The [release tests](release/release_test.rb) require Python 3.10 or later on the executable search path as `python3`. They verify revision numbers and tag targets across consecutive pushes. They also check failure reports and verify that an older rerun cannot replace a newer release or its status.
 
 ## Rust test index
 

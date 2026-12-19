@@ -1,100 +1,136 @@
 #!/usr/bin/env ruby
 
-# [ag] Publish fork revisions and report the build status.
+# [ag] Prepare fork versions, package metadata, and release results.
 require "digest"
 require "json"
-require "open3"
 
 module Release
   TARGET = "aarch64-apple-darwin"
   ARCHIVE = "codex-#{TARGET}.tar.gz"
-  LINUX = %w[x86_64-unknown-linux-musl aarch64-unknown-linux-musl].freeze
-  TAG = /\Av(\d+\.\d+\.\d+)\+ag\.([1-9]\d*)\z/
+  LINUX = %w[
+    x86_64-unknown-linux-musl
+    aarch64-unknown-linux-musl
+  ].freeze
+  REVISION_SEPARATOR = "+ag."
+  WORKSPACE = "codex-rs/Cargo.toml"
 
   module_function
 
-  def capture(*command)
-    output, status = Open3.capture2(*command)
-    raise "#{command.first} failed with #{status}" unless status.success?
-
-    output.strip
+  def run(*command)
+    system(*command, exception: true)
   end
 
   def upstream
-    workspace = File.read(File.join(__dir__, "../../codex-rs/Cargo.toml")).split("[workspace.package]").fetch(1)
-    version = workspace.split(/^\[/).first[/^version = "(\d+\.\d+\.\d+)"$/, 1]
-    raise "Set a stable workspace version in codex-rs/Cargo.toml" unless version
-
-    version
+    manifest = File.read(File.join(__dir__, "../..", WORKSPACE))
+    workspace = manifest.split("[workspace.package]").fetch(1)
+    package = workspace.split(/^\[/).first
+    package[/^version = "([^"]+)"$/, 1]
   end
 
-  def next_revision(version, tags)
-    latest = 0
-    tags.each do |tag|
-      match = TAG.match(tag)
-      next unless match
-
-      if Gem::Version.new(match[1]) > Gem::Version.new(version)
-        raise "Refusing to replace #{tag} with older upstream #{version}"
-      end
-      next unless match[1] == version
-
-      latest = [latest, match[2].to_i].max
-    end
-    latest + 1
-  end
-
-  def compare(base, head)
-    capture("gh", "api", "repos/agoodkind/codex/compare/#{base}...#{head}", "--jq", ".status")
-  end
-
-  def check_release_commit(published_tag: nil)
-    commit = ENV.fetch("GITHUB_SHA")
-    unless %w[ahead identical].include?(compare(commit, "main"))
-      raise "Cannot release #{commit} outside the history of main"
-    end
-
-    latest = capture("gh", "api", "repos/agoodkind/codex/releases/latest", "--jq", ".tag_name")
-    if published_tag
-      raise "The latest release is #{latest}, expected #{published_tag}" unless latest == published_tag
-      raise "#{latest} does not point to #{commit}" unless compare(latest, commit) == "identical"
-      return
-    end
-
-    raise "Release commit #{commit} must follow #{latest}" unless compare(latest, commit) == "ahead"
+  def fork_version(base, revision)
+    "#{base}#{REVISION_SEPARATOR}#{revision}"
   end
 
   def prepare
-    check_release_commit
-    pages = capture("gh", "api", "--paginate", "--slurp", "repos/agoodkind/codex/releases?per_page=100")
-    tags = JSON.parse(pages).flatten.map { |release| release.fetch("tag_name") }
     base = upstream
-    version = fork_version(base, next_revision(base, tags))
-    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "version=#{version}" }
-    status("integrating", "Building #{version}")
-  end
+    latest, previous_revision = ENV.fetch("LATEST_TAG").split(REVISION_SEPARATOR, 2)
+    revision = 1
+    revision += Integer(previous_revision) if latest == "v#{base}"
 
-  def status(state, detail)
-    system("fork/status.sh", upstream, state, detail, ENV.fetch("RUN_URL"), exception: true)
-  end
-
-  def fork_version(version, revision)
-    raise "Expected a positive revision" unless revision.positive?
-
-    "#{version}+ag.#{revision}"
+    version = fork_version(base, revision)
+    output("upstream", base)
+    output("version", version)
+    status("integrating", "Building #{version}", base)
   end
 
   def build_version
-    version = ENV.fetch("CODEX_RELEASE_VERSION")
-    tag = TAG.match("v#{version}")
-    raise "CODEX_RELEASE_VERSION must be a fork release of #{upstream}" unless tag && tag[1] == upstream
-
-    version
+    ENV.fetch("CODEX_RELEASE_VERSION")
   end
 
-  def manifest(version, digest)
-    tag = TAG.match("v#{version}")
-    { upstream: tag[1], revision: Integer(tag[2]), tag: tag[0], sha256: digest }
+  def checksum
+    target = ENV.fetch("TARGET")
+    architecture = target.split("-").first
+    output(architecture, Digest::SHA256.file("codex-#{target}.tar.gz").hexdigest)
+  end
+
+  def manifest
+    version = build_version
+    base, revision = version.split(REVISION_SEPARATOR, 2)
+    digest = ENV.fetch("VERIFIED_SHA")
+    sums = ["#{digest}  #{ARCHIVE}"]
+
+    linux = LINUX.to_h do |target|
+      archive = "codex-#{target}.tar.gz"
+      architecture = target.split("-").first.upcase
+      sha = ENV.fetch("VERIFIED_SHA_#{architecture}")
+      sums << "#{sha}  #{archive}"
+      [target, sha]
+    end
+
+    metadata = {
+      upstream: base,
+      revision: Integer(revision),
+      tag: "v#{version}",
+      sha256: digest,
+      linux: linux
+    }
+    File.write("manifest.json", JSON.pretty_generate(metadata) + "\n")
+    File.write("SHA256SUMS", sums.join("\n") + "\n")
+  end
+
+  def output(key, value)
+    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
+      file.puts "#{key}=#{value}"
+    end
+  end
+
+  def status(
+    state,
+    detail,
+    base = upstream,
+    commit: ENV.fetch("RELEASE_COMMIT"),
+    lookup: "commits/#{commit}/pulls"
+  )
+    update = {
+      upstream: base,
+      state: state,
+      detail: detail,
+      url: ENV.fetch("RUN_URL"),
+      commit: commit,
+      lookup: lookup,
+      run: ENV["RELEASE_RUN_ID"],
+      startedAt: ENV["RELEASE_STARTED_AT"]
+    }
+
+    output("update", JSON.generate(update))
+  end
+
+  def failure_detail
+    jobs = JSON.parse(ENV.fetch("RELEASE_JOBS")).fetch("jobs")
+    failures = []
+
+    jobs.each do |job|
+      next if %w[success skipped neutral].include?(job.fetch("conclusion"))
+
+      steps = job.fetch("steps", [])
+      failed_step = steps.find { |step| step["conclusion"] == "failure" }
+      stage = job.fetch("name")
+      step_name = failed_step&.fetch("name")
+      stage = "#{stage} / #{step_name}" unless step_name.nil?
+      failures << stage
+    end
+
+    return "Release failed" if failures.empty?
+
+    "Release failed during #{failures.join(', ')}"
+  end
+
+  def report
+    if ENV.fetch("RELEASE_RESULT") == "success"
+      return status("published", nil, lookup: "releases/latest")
+    end
+
+    status("blocked", failure_detail)
   end
 
   def test_version
@@ -102,65 +138,19 @@ module Release
       file.puts "CODEX_RELEASE_VERSION=#{fork_version(upstream, 1)}"
     end
   end
-
-  def publish
-    check_release_commit
-    digest = Digest::SHA256.file(ARCHIVE).hexdigest
-    raise "Archive differs from the verified build" unless digest == ENV.fetch("VERIFIED_SHA")
-
-    metadata = manifest(build_version, digest)
-    assets = [ARCHIVE]
-    sums = ["#{digest}  #{ARCHIVE}"]
-    metadata[:linux] = LINUX.to_h do |target|
-      archive = "codex-#{target}.tar.gz"
-      sha = Digest::SHA256.file(archive).hexdigest
-      key = "VERIFIED_SHA_#{target.split('-').first.upcase}"
-      raise "#{archive} differs from the verified build" unless sha == ENV.fetch(key)
-
-      signature = "#{archive}.sigstore"
-      raise "Missing signature for #{archive}" unless File.size?(signature)
-
-      assets.push(archive, signature)
-      sums << "#{sha}  #{archive}"
-      [target, sha]
-    end
-    tag = metadata.fetch(:tag)
-    File.write("manifest.json", JSON.pretty_generate(metadata) + "\n")
-    File.write("SHA256SUMS", sums.join("\n") + "\n")
-    system("gh", "release", "create", tag, *assets, "manifest.json", "SHA256SUMS",
-           "--target", ENV.fetch("GITHUB_SHA"), "--latest", "--title", tag,
-           "--notes", "Codex for Apple silicon and Linux (x86-64 and ARM64). #{ENV.fetch('RUN_URL')}", exception: true)
-  end
-
-  def report
-    jobs = JSON.parse(ENV.fetch("JOBS"))
-    if jobs.fetch("publish").fetch("result") == "success"
-      tag = "v#{build_version}"
-      check_release_commit(published_tag: tag)
-
-      return status("published", "Published #{tag}")
-    end
-
-    check_release_commit
-    stages = jobs.select { |_, job| %w[failure cancelled].include?(job.fetch("result")) }
-    raise "Missing failed release stage" if stages.empty?
-
-    failures = stages.map do |name, job|
-      stage = job.dig("outputs", "stage")
-      next name if stage.to_s.empty?
-
-      stage
-    end
-    status("blocked", "Release failed during #{failures.join(', ')}")
-  end
 end
 
 if $PROGRAM_NAME == __FILE__
   case ARGV.fetch(0)
-  when "prepare" then Release.prepare
-  when "publish" then Release.publish
-  when "report" then Release.report
-  when "test-version" then Release.test_version
-  else abort "Use prepare, publish, report, or test-version"
+  when "prepare"
+    Release.prepare
+  when "checksum"
+    Release.checksum
+  when "manifest"
+    Release.manifest
+  when "report"
+    Release.report
+  when "test-version"
+    Release.test_version
   end
 end

@@ -4,20 +4,9 @@ name: Release
 on:
   push:
     branches: [main]
-  # Pull requests that change the release build only cross-compile the CLI.
-  pull_request:
-    branches: [main]
-    paths:
-      - .github/actions/fork-rust-cache/**
-      - .github/actions/fork-cargo/**
-      - .github/workflows/fork-release.yml
-      - fork/cross/**
 
-# Each pull request builds in its own group and never waits for a release.
 concurrency:
-  group: >-
-    ${{ github.event_name == 'pull_request' &&
-        format('fork-release-pr-{0}', github.event.pull_request.number) || 'fork-release' }}
+  group: fork-release
   queue: max
 
 permissions:
@@ -35,29 +24,37 @@ env:
 jobs:
   prepare:
     name: Prepare version
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: read
     outputs:
+      upstream: ${{ steps.prepare.outputs.upstream }}
       version: ${{ steps.prepare.outputs.version }}
     steps:
       - &checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - id: latest
+        uses: octokit/request-action@v3.x
+        with:
+          route: GET /repos/${{ github.repository }}/releases/latest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - id: prepare
         run: ruby fork/release/release.rb prepare
         env:
-          GH_TOKEN: ${{ github.token }}
+          LATEST_TAG: ${{ fromJSON(steps.latest.outputs.data).tag_name }}
+      - uses: ./.github/actions/fork-status
+        with:
+          update: ${{ steps.prepare.outputs.update }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   cli:
-    name: Build macOS ARM64
+    name: Build macOS (ARM64)
     needs: prepare
-    if: >-
-      ${{ !cancelled() &&
-          (github.event_name == 'pull_request' || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
@@ -66,10 +63,7 @@ jobs:
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
       - uses: ./.github/actions/fork-cargo
-      - name: Set the pull request build version
-        if: github.event_name == 'pull_request'
-        run: ruby fork/release/release.rb test-version
-      - name: Cross-compile the Apple Silicon CLI
+      - name: Cross-compile Apple Silicon CLI
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
         run: bash fork/cross/build.sh
@@ -89,17 +83,30 @@ jobs:
           overwrite: true
 
   sign:
-    name: Sign and notarize macOS ARM64
+    name: Sign and notarize macOS (ARM64)
     needs: [prepare, cli]
     runs-on: ubuntu-24.04-arm
     environment: release
     env:
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     outputs:
-      sha256: ${{ steps.verify.outputs.sha256 }}
-      stage: ${{ steps.failure.outputs.stage }}
+      sha256: ${{ steps.checksum.outputs.aarch64 }}
     steps:
       - *checkout
+      - uses: jaxxstorm/action-install-gh-release@v4.0.0
+        with:
+          repo: indygreg/apple-platform-rs
+          tag: apple-codesign/0.29.0
+          asset-name: apple-codesign-0.29.0-aarch64-unknown-linux-musl.tar.gz
+          binaries-location: apple-codesign-0.29.0-aarch64-unknown-linux-musl
+          digest: 4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f
+      - &download-package
+        uses: robinraju/release-downloader@v1
+        with:
+          repository: openai/codex
+          tag: rust-v${{ needs.prepare.outputs.upstream }}
+          fileName: codex-package-${{ env.TARGET }}.tar.gz
+          out-file-path: downloads
       - id: upstream
         run: ruby fork/release/package.rb prepare
       - uses: actions/download-artifact@v8
@@ -113,14 +120,27 @@ jobs:
           APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
       - id: packaging
         run: ruby fork/release/package.rb assemble
+      - uses: ksm2/archive-action@v1
+        with:
+          root-directory: package
+          include: bin/codex
+          format: zip
+          name: notary
       - id: notarization
         run: ruby fork/release/package.rb notarize
         env:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
           APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
           APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
-      - id: verify
-        run: ruby fork/release/package.rb archive
+      - &archive
+        uses: ksm2/archive-action@v1
+        with:
+          root-directory: package
+          format: tar.gz
+          name: codex-${{ env.TARGET }}
+      - &checksum
+        id: checksum
+        run: ruby fork/release/release.rb checksum
       - uses: actions/upload-artifact@v7
         with:
           name: verified
@@ -128,19 +148,9 @@ jobs:
           if-no-files-found: error
           overwrite: true
           compression-level: 0
-      - id: failure
-        if: failure()
-        run: echo "stage=$STAGE" >> "$GITHUB_OUTPUT"
-        env:
-          STAGE: >-
-            ${{ steps.upstream.outcome == 'failure' && 'upstream package verification' ||
-                steps.signing.outcome == 'failure' && 'signing' ||
-                steps.packaging.outcome == 'failure' && 'packaging' ||
-                steps.notarization.outcome == 'failure' && 'notarization' ||
-                steps.verify.outcome == 'failure' && 'verification' || 'artifact transfer' }}
 
   linux:
-    name: Build Linux ${{ matrix.arch }}
+    name: Build Linux (${{ matrix.arch }})
     needs: prepare
     strategy:
       fail-fast: false
@@ -158,8 +168,8 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      x86_64: ${{ steps.verify.outputs.x86_64 }}
-      aarch64: ${{ steps.verify.outputs.aarch64 }}
+      x86_64: ${{ steps.checksum.outputs.x86_64 }}
+      aarch64: ${{ steps.checksum.outputs.aarch64 }}
     env:
       TARGET: ${{ matrix.target }}
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -173,6 +183,7 @@ jobs:
       - uses: ./.github/actions/fork-cargo
         env:
           CARGO_HOME: ${{ github.workspace }}/.cargo-home
+      - *download-package
       - run: ruby fork/release/linux.rb prepare
       - uses: ./.github/actions/build-cargo-package-binaries
         with:
@@ -180,8 +191,9 @@ jobs:
           binaries: codex
       - name: Show compiler cache statistics
         run: sccache --show-stats
-      - id: verify
-        run: ruby fork/release/linux.rb package
+      - run: ruby fork/release/linux.rb package
+      - *archive
+      - *checksum
       - uses: ./.github/actions/linux-code-sign
         with:
           target: ${{ env.TARGET }}
@@ -206,6 +218,13 @@ jobs:
         with:
           pattern: verified*
           merge-multiple: true
+      - name: Generate update manifest and checksums
+        run: ruby fork/release/release.rb manifest
+        env:
+          CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
+          VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
+          VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
       # [ag] A queued commit can predate workflow changes on main.
       - uses: actions/create-github-app-token@v3
         id: publisher
@@ -214,26 +233,21 @@ jobs:
           private-key: ${{ secrets.SYNC_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
-      - run: ruby fork/release/release.rb publish
-        env:
-          GH_TOKEN: ${{ steps.publisher.outputs.token }}
-          CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
-          VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
-          VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
-
-  status:
-    name: Update release status
-    if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [prepare, cli, sign, linux, publish]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: read
-    steps:
-      - *checkout
-      - run: ruby fork/release/release.rb report
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          JOBS: ${{ toJSON(needs) }}
+      - uses: ncipollo/release-action@v1
+        with:
+          token: ${{ steps.publisher.outputs.token }}
+          commit: ${{ github.sha }}
+          tag: v${{ needs.prepare.outputs.version }}
+          name: v${{ needs.prepare.outputs.version }}
+          body: Codex for Apple silicon and Linux (x86-64 and ARM64). ${{ env.RUN_URL }}
+          makeLatest: true
+          immutableCreate: true
+          artifactErrorsFailBuild: true
+          artifacts: |-
+            codex-aarch64-apple-darwin.tar.gz
+            codex-x86_64-unknown-linux-musl.tar.gz
+            codex-x86_64-unknown-linux-musl.tar.gz.sigstore
+            codex-aarch64-unknown-linux-musl.tar.gz
+            codex-aarch64-unknown-linux-musl.tar.gz.sigstore
+            manifest.json
+            SHA256SUMS

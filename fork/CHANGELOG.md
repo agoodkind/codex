@@ -6,6 +6,20 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 - `tui.prompt_suggestion_model` selects the model for next-message suggestions. `tui.thread_title_model` selects the model for automatic titles and `/rename` without arguments. Tests check model selection in saved and temporary chats and failure handling when a model is unavailable.
 
+## [PR #90](https://github.com/agoodkind/codex/pull/90)
+
+- Only pushes to `main` start release builds. All pull requests run `ag_` Rust tests. Integration pull requests no longer compare results with `main`. CI no longer runs tests for import or release tools.
+- A new push to a pull request cancels earlier test runs for that pull request. A separate workflow queues tests for pushes to `main`. Both workflows share one action.
+- GitHub shows both test workflows as **Checks** and the test job as **Fork Tests (x86-64)**. Release build jobs show the architecture in parentheses, such as **Build Linux (x86-64)**.
+- Queued builds calculate a version once from GitHub’s latest published tag. GitHub Actions publishes a draft after all uploads succeed.
+- GitHub Actions creates the notarization ZIP and release archives. Each build calculates a checksum directly from its compressed archive.
+- GitHub Actions downloads upstream packages for Mac and Linux builds and verifies `rcodesign` before installation.
+- Release scripts no longer check OpenAI’s package layout, voice file checksums, or Apple signatures. They also no longer recheck values that the fork’s own workflow produces: the signed Mac CLI’s signature and architecture, the Linux CLI version, the sandbox helper checksum, and the checksums of downloaded build archives.
+- Upstream sync imports GitHub’s latest stable Codex release and skips intermediate versions. Idle runs leave previous failures visible.
+- One action finds or opens an integration pull request and monitors it. Octokit also reads failed release jobs and updates Codex status.
+- Maintainers can run upstream sync manually from any branch. GitHub handles draft eligibility for automatic merges. Release status reports failures even when GitHub omits job details.
+- GitHub enforces merge requirements for upstream imports. Codex reports failures and cancellations from `gh pr checks --required`.
+
 ## [PR #88](https://github.com/agoodkind/codex/pull/88)
 
 - Fork tests and Linux releases now keep compiler cache statistics during long builds, as macOS releases already do.

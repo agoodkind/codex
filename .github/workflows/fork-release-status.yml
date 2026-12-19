@@ -1,0 +1,43 @@
+# [ag] Report release results.
+name: Release status
+
+on:
+  workflow_run:
+    workflows: [Release]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+  pull-requests: read
+
+jobs:
+  status:
+    name: Update release status
+    if: github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
+      RELEASE_RESULT: ${{ github.event.workflow_run.conclusion }}
+      RELEASE_RUN_ID: ${{ github.event.workflow_run.id }}
+      RELEASE_STARTED_AT: ${{ github.event.workflow_run.run_started_at }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_COMMIT }}
+          persist-credentials: false
+      - id: jobs
+        if: env.RELEASE_RESULT != 'success'
+        uses: octokit/request-action@v3.x
+        with:
+          route: GET /repos/${{ github.repository }}/actions/runs/${{ env.RELEASE_RUN_ID }}/attempts/${{ github.event.workflow_run.run_attempt }}/jobs?per_page=100
+      - id: report
+        run: ruby fork/release/release.rb report
+        env:
+          RELEASE_JOBS: ${{ steps.jobs.outputs.data }}
+      - uses: ./.github/actions/fork-status
+        with:
+          update: ${{ steps.report.outputs.update }}

@@ -1,0 +1,31 @@
+# [ag] Test pushes to main and refresh the compiler cache that pull requests restore.
+name: Checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: "3"
+  CARGO_INCREMENTAL: "0"
+  CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+  RUSTC_WRAPPER: sccache
+  RUST_MIN_STACK: "8388608"
+  SCCACHE_IDLE_TIMEOUT: "0"
+
+jobs:
+  tests:
+    name: Fork Tests (x86-64)
+    concurrency:
+      group: fork-check-${{ github.ref }}
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fork-tests

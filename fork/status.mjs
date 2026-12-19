@@ -1,55 +1,61 @@
-// [ag] Record integration and release status for the CLI.
-import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+// [ag] Prepare Codex status updates for GitHub Actions.
+import { appendFileSync } from "node:fs";
+import { compareVersions } from "./import.mjs";
 
-const endpoint = "repos/agoodkind/codex/contents/status.json";
-const request = (...args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8" }));
+function prepareStatus() {
+  const update = JSON.parse(process.env.STATUS_UPDATE);
+  const content = Buffer.from(process.env.CURRENT_STATUS, "base64");
+  const previous = JSON.parse(content.toString());
+  const lookup = update.lookup && JSON.parse(process.env.LOOKUP_RESULT);
 
-export function compareVersions(left, right) {
-  for (const version of [left, right]) {
-    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Expected a stable Codex version");
+  let integration_pr = update.pull;
+  if (update.state === "published") {
+    if (lookup.target_commitish !== update.commit) return;
+
+    const tag = lookup.tag_name;
+    update.upstream = tag.slice(1).split("+ag.", 1)[0];
+    update.detail = `Published ${tag}`;
+  } else if (update.commit) {
+    const merged = lookup.find(pr =>
+      pr.merge_commit_sha === update.commit &&
+      pr.head.ref === `integrate/${update.upstream}`
+    );
+    integration_pr = merged?.number;
   }
-  const parts = right.split(".");
-  for (const [index, value] of left.split(".").entries()) {
-    const difference = Number(value) - Number(parts[index]);
-    if (difference !== 0) return difference;
+
+  const { upstream, state, detail, url } = update;
+  if (compareVersions(upstream, previous.upstream) < 0) return;
+
+  if (
+    update.skipUnchanged &&
+    previous.state === state &&
+    previous.detail === detail &&
+    previous.url === url
+  ) {
+    return;
   }
-  return 0;
+
+  // A later release can start while GitHub schedules an earlier report.
+  if (
+    update.run &&
+    previous.run !== update.run &&
+    Date.parse(previous.updated_at) > Date.parse(update.startedAt)
+  ) {
+    return;
+  }
+
+  const next = {
+    upstream,
+    state,
+    detail,
+    url,
+    integration_pr,
+    run: update.run ?? process.env.GITHUB_RUN_ID,
+    updated_at: new Date().toISOString(),
+  };
+  const json = JSON.stringify(next) + "\n";
+  const encoded = Buffer.from(json).toString("base64");
+  appendFileSync(process.env.GITHUB_OUTPUT, `content=${encoded}\n`);
 }
 
-export function readStatus() {
-  const file = request(endpoint + "?ref=status");
-  return { sha: file.sha, value: JSON.parse(Buffer.from(file.content, "base64").toString()) };
-}
-
-function integrationPullRequest(upstream, url) {
-  const match = url.match(/^https:\/\/github\.com\/agoodkind\/codex\/pull\/(\d+)$/);
-  const isIntegration = pr => pr.user.type === "Bot" && pr.base.ref === "main" &&
-    pr.head.repo?.full_name === "agoodkind/codex" && pr.head.ref === "integrate/" + upstream;
-  if (match) {
-    const pr = request("repos/agoodkind/codex/pulls/" + match[1]);
-    return pr.state === "open" && isIntegration(pr) ? pr.number : undefined;
-  }
-  const commit = process.env.RELEASE_COMMIT;
-  if (!commit) return undefined;
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("Expected a release commit");
-  const pulls = request("repos/agoodkind/codex/commits/" + commit + "/pulls");
-  return pulls.find(pr => isIntegration(pr) && pr.merged_at && pr.merge_commit_sha === commit)?.number;
-}
-
-export function updateStatus(upstream, state, detail, url) {
-  if (!["integrating", "blocked", "published"].includes(state) || !detail ||
-      !url?.startsWith("https://github.com/agoodkind/codex/")) {
-    throw new Error("Invalid integration status");
-  }
-  const { sha, value } = readStatus();
-  if (compareVersions(upstream, value.upstream) < 0) return;
-  const integration_pr = state === "published" ? undefined : integrationPullRequest(upstream, url);
-  const next = { upstream, state, detail, url, integration_pr,
-    run: process.env.GITHUB_RUN_ID, updated_at: new Date().toISOString() };
-  const content = Buffer.from(JSON.stringify(next) + "\n").toString("base64");
-  request(endpoint, "-X", "PUT", "-f", "branch=status", "-f", "sha=" + sha,
-    "-f", "message=Record " + state + " status for Codex " + upstream, "-f", "content=" + content);
-}
-
-if (import.meta.url === pathToFileURL(process.argv[1]).href) updateStatus(...process.argv.slice(2));
+prepareStatus();
