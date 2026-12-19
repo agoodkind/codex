@@ -698,60 +698,28 @@ impl ChatWidget {
         self.transcript.last_agent_markdown.as_deref()
     }
 
-    pub(super) fn show_rename_prompt(&mut self) {
+    // [ag] Request a fresh title without opening an editor.
+    pub(super) fn request_thread_title(&mut self) {
         if !self.ensure_thread_rename_allowed() {
             return;
         }
-        let tx = self.app_event_tx.clone();
-        let existing_name = self.thread_name.as_deref().filter(|name| !name.is_empty());
-        let title = if existing_name.is_some() {
-            "Rename thread"
-        } else {
-            "Name thread"
+        let Some(thread_id) = self.thread_id else {
+            self.add_error_message("Start a conversation before running /rename.".into());
+            return;
         };
-        let suggestion_request = self
-            .thread_id
-            .map(|thread_id| (thread_id, uuid::Uuid::new_v4()));
-        let mut view = CustomPromptView::new(
-            title.to_string(),
-            "Type a name and press Enter".to_string(),
-            /*initial_text*/ existing_name.unwrap_or_default().to_string(),
-            /*context_label*/ None,
-            Box::new(move |name: String| {
-                let Some(name) = normalize_thread_name(&name) else {
-                    tx.send(AppEvent::InsertHistoryCell(Box::new(
-                        history_cell::new_error_event("Thread name cannot be empty.".to_string()),
-                    )));
-                    return;
-                };
-                tx.set_thread_name(name);
-            }),
-        );
-        if let Some((_, request_id)) = suggestion_request {
-            view = view.with_text_suggestion(
-                request_id,
-                "Generating a title suggestion…".to_string(),
-                "Suggested from this conversation".to_string(),
-            );
-        }
-        self.bottom_pane.show_text_prompt(view);
-        if let Some((thread_id, request_id)) = suggestion_request {
-            self.app_event_tx.send(AppEvent::SuggestThreadName {
-                thread_id,
-                request_id,
-            });
-        }
+        self.set_generating_title(true);
+        self.app_event_tx.send(AppEvent::SuggestThreadName {
+            thread_id,
+            request_id: uuid::Uuid::new_v4(),
+        });
     }
 
-    pub(crate) fn apply_thread_name_suggestion(
-        &mut self,
-        thread_id: ThreadId,
-        request_id: uuid::Uuid,
-        suggestion: Option<&str>,
-    ) {
-        if self.thread_id == Some(thread_id) {
-            self.bottom_pane
-                .apply_text_suggestion(request_id, suggestion);
+    pub(crate) fn set_generating_title(&mut self, active: bool) {
+        if self.generating_title != active {
+            self.generating_title = active;
+            self.set_footer_hint_override(
+                active.then(|| vec![(String::new(), "Generating title…".into())]),
+            );
         }
     }
 

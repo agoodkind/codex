@@ -4,6 +4,8 @@ Each fork version combines the upstream OpenAI release number with a `+ag.` fork
 
 ## Unreleased
 
+- `/rename` now generates and saves a title from the current conversation without opening a dialog. `/rename <title>` still saves the supplied title. Tests cover repeated requests, saving the generated title, and resuming queued input.
+
 - Queued releases use the sync GitHub App to tag the commit that started each build.
 
 - Local terminals can select environment variables with `tui.hook_context_env`. The first prompt and later turn starts supply those values to `UserPromptSubmit` hooks. Tests check local selection, queue storage, and isolation between prompts.

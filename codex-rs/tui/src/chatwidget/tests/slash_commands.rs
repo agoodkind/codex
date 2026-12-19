@@ -631,7 +631,7 @@ async fn queued_settings_selection_applies_before_next_input() {
 }
 
 #[tokio::test]
-async fn queued_bare_rename_drains_next_input_after_name_update() {
+async fn ag_queued_bare_rename_drains_next_input_after_name_update() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
@@ -643,21 +643,15 @@ async fn queued_bare_rename_drains_next_input_after_name_update() {
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
     assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
-    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Name thread"));
     assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
-
-    chat.handle_paste("Queued rename".to_string());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
     assert!(
-        events.iter().any(|event| matches!(
+        std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
             event,
-            AppEvent::CodexOp(Op::SetThreadName { name }) if name == "Queued rename"
-        )),
-        "expected rename prompt to submit thread name; events: {events:?}"
+            AppEvent::SuggestThreadName { thread_id: id, .. } if id == thread_id
+        ))
     );
 
+    chat.set_generating_title(false);
     chat.handle_server_notification(
         ServerNotification::ThreadNameUpdated(
             codex_app_server_protocol::ThreadNameUpdatedNotification {
@@ -1683,108 +1677,29 @@ async fn interrupted_merged_message_history_encodes_mentions_once() {
 }
 
 #[tokio::test]
-async fn slash_rename_prefills_existing_thread_name() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.thread_name = Some("Current project title".to_string());
-
-    chat.dispatch_command(SlashCommand::Rename);
-
-    let popup = render_bottom_popup(&chat, /*width*/ 80);
-    assert_chatwidget_snapshot!("slash_rename_prefilled_prompt", popup);
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    assert_matches!(
-        rx.try_recv(),
-        Ok(AppEvent::CodexOp(Op::SetThreadName { name })) if name == "Current project title"
-    );
-}
-
-#[tokio::test]
-async fn slash_rename_requests_and_prefills_an_editable_title_suggestion() {
+async fn ag_bare_rename_generates_a_fresh_title_without_a_dialog() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
     chat.thread_name = Some("Current project title".to_string());
 
-    chat.dispatch_command(SlashCommand::Rename);
-
-    let popup = render_bottom_popup(&chat, /*width*/ 80);
-    assert_chatwidget_snapshot!("slash_rename_suggestion_loading", popup);
-
-    let request_id = match rx.try_recv() {
-        Ok(AppEvent::SuggestThreadName {
-            thread_id: requested_thread_id,
+    let mut previous = None;
+    for _ in 0..2 {
+        chat.dispatch_command(SlashCommand::Rename);
+        assert!(!chat.bottom_pane.has_active_view());
+        assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Generating title…"));
+        assert_eq!(chat.thread_name.as_deref(), Some("Current project title"));
+        let Ok(AppEvent::SuggestThreadName {
+            thread_id: requested,
             request_id,
-        }) => {
-            assert_eq!(requested_thread_id, thread_id);
-            request_id
-        }
-        other => panic!("expected title suggestion request, got {other:?}"),
-    };
-
-    chat.apply_thread_name_suggestion(thread_id, request_id, Some("Fix login timeout"));
-
-    let popup = render_bottom_popup(&chat, /*width*/ 80);
-    assert_chatwidget_snapshot!("slash_rename_suggestion_prefilled", popup);
-    assert_eq!(chat.thread_name.as_deref(), Some("Current project title"));
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    assert_matches!(
-        rx.try_recv(),
-        Ok(AppEvent::CodexOp(Op::SetThreadName { name })) if name == "Fix login timeout"
-    );
-}
-
-#[tokio::test]
-async fn slash_rename_preserves_manual_edits_when_suggestion_arrives() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    let thread_id = ThreadId::new();
-    chat.thread_id = Some(thread_id);
-
-    chat.dispatch_command(SlashCommand::Rename);
-
-    let request_id = match rx.try_recv() {
-        Ok(AppEvent::SuggestThreadName {
-            thread_id: requested_thread_id,
-            request_id,
-        }) => {
-            assert_eq!(requested_thread_id, thread_id);
-            request_id
-        }
-        other => panic!("expected title suggestion request, got {other:?}"),
-    };
-
-    chat.handle_paste("My own title".to_string());
-    chat.apply_thread_name_suggestion(thread_id, request_id, Some("Generated title"));
-
-    let popup = render_bottom_popup(&chat, /*width*/ 80);
-    assert!(popup.contains("My own title"));
-    assert!(!popup.contains("Generated title"));
-    assert!(!popup.contains("Generating a title suggestion"));
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    assert_matches!(
-        rx.try_recv(),
-        Ok(AppEvent::CodexOp(Op::SetThreadName { name })) if name == "My own title"
-    );
-}
-
-#[tokio::test]
-async fn slash_rename_without_existing_thread_name_starts_empty() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-
-    chat.dispatch_command(SlashCommand::Rename);
-
-    let popup = render_bottom_popup(&chat, /*width*/ 80);
-    assert!(popup.contains("Name thread"));
-    assert!(popup.contains("Type a name and press Enter"));
-
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    assert_matches!(rx.try_recv(), Err(TryRecvError::Empty));
+        }) = rx.try_recv()
+        else {
+            panic!("expected a title request");
+        };
+        assert_eq!(requested, thread_id);
+        assert_ne!(previous, Some(request_id));
+        previous = Some(request_id);
+    }
 }
 
 #[tokio::test]

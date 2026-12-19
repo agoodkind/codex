@@ -756,6 +756,7 @@ pub(crate) struct ChatWidget {
     pending_cloud_thread: Option<ThreadId>,
     pub(crate) cloud_task_login: std::sync::Weak<()>,
     thread_name: Option<String>,
+    generating_title: bool,
     thread_rename_block_message: Option<String>,
     side_storage: Option<crate::app_server_session::SideChatStorage>,
     pub(crate) opening_dot: Option<crate::dot::Opening>,

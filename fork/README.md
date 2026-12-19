@@ -51,6 +51,12 @@ default_mode_request_user_input = true
 
 The `blocking_only` setting defaults to `false`. Enabling it removes both asynchronous questions and freeform asynchronous messages from the available tools. Agents can still post progress updates in commentary. Shift+Left still edits queued messages.
 
+## Rename a conversation
+
+Enter `/rename` to generate and save a new title from the current conversation. Codex shows **Generating title…** while the model works. If generation fails, Codex reports the error and keeps the existing title.
+
+Run `/rename` again to generate a fresh title, even when `tui.prompt_suggestions` is off. Enter `/rename Fix daemon updates` to save **Fix daemon updates** directly.
+
 ## Prompt suggestions
 
 When a reply finishes successfully, Codex immediately requests a follow-up suggestion if the chat accepts input, the composer is empty, and the chat does not have a queued follow-up. Main chats, forks, and saved or temporary side chats can generate suggestions at the same time, even when another chat or window has focus.
@@ -263,7 +269,8 @@ Fork Rust tests:
 | [MCP invocation](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
 | [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection` |
-| [Suggestion generation and isolation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_saved_side_chat_samples_after_a_reply`, `ag_prompt_sample_cancels_only_the_pending_request` |
+| [Rename commands](../codex-rs/tui/src/chatwidget/tests/slash_commands.rs) | `ag_bare_rename_generates_a_fresh_title_without_a_dialog`, `ag_queued_bare_rename_drains_next_input_after_name_update` |
+| [Title and prompt suggestion generation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_rename_samples_and_saves_title`, `ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread`, `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_saved_side_chat_samples_after_a_reply`, `ag_prompt_sample_cancels_only_the_pending_request` |
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_only_follows_enabled_successful_live_turns` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_escape_and_typing_discard_late_suggestions`, `ag_progress_never_becomes_a_draft`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |

@@ -1,9 +1,6 @@
 use super::THREAD_TITLE_MAX_CHARS;
 use super::THREAD_TITLE_PROMPT_MAX_BYTES;
-use super::THREAD_TITLE_RECENT_MESSAGES;
 use super::parse_thread_title;
-use super::recent_conversation_messages;
-use super::recent_conversation_thread_title_prompt;
 use super::thread_title_prompt;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
 use crate::app::test_support::make_test_app;
@@ -28,11 +25,8 @@ use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::ThreadId;
-use codex_protocol::models::MessagePhase;
 use core_test_support::responses;
 use crossterm::event::KeyCode;
-use crossterm::event::KeyEvent;
-use crossterm::event::KeyModifiers;
 use futures::FutureExt;
 use pretty_assertions::assert_eq;
 use tempfile::tempdir;
@@ -351,12 +345,6 @@ async fn automatic_thread_title_respects_origin_metadata_after_switching() -> co
 }
 
 #[tokio::test]
-async fn slash_rename_generates_editable_title_through_embedded_app_server()
--> color_eyre::Result<()> {
-    check_thread_title_generation(TitleScenario::Suggestion).await
-}
-
-#[tokio::test]
 async fn automatic_thread_title_replaces_the_provisional_name() -> color_eyre::Result<()> {
     check_thread_title_generation(TitleScenario::Automatic).await
 }
@@ -381,13 +369,11 @@ async fn overview_rename_cancels_running_thread_title() -> color_eyre::Result<()
 enum TitleScenario {
     Automatic,
     Fallback,
-    Suggestion,
     ManualRename,
     OverviewRename,
 }
 
 async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::Result<()> {
-    let automatic = !matches!(scenario, TitleScenario::Suggestion);
     let cancel = matches!(
         scenario,
         TitleScenario::ManualRename | TitleScenario::OverviewRename
@@ -479,54 +465,47 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
         });
     while event_rx.try_recv().is_ok() {}
 
-    if automatic {
-        for _ in 0..2 {
-            app.handle_active_thread_event(
-                &mut tui,
-                &mut app_server,
-                ThreadBufferedEvent::Notification(Box::new(ServerNotification::ItemCompleted(
-                    ItemCompletedNotification::new(
-                        thread_id.to_string(),
-                        "existing-turn".to_string(),
-                        title_user_message("user-message", user_message),
-                        /*started_at_ms*/ None,
-                        /*completed_at_ms*/ 0,
-                    ),
-                ))),
-            )
-            .await?;
-        }
-        assert_eq!(
-            app.chat_widget.thread_name().as_deref(),
-            Some("Fix the login timeout")
-        );
-        if matches!(scenario, TitleScenario::Automatic) {
-            app.chat_widget.refresh_status_surfaces();
-            insta::assert_snapshot!(
-                "automatic_thread_title_pending",
-                normalize_snapshot_paths(format!(
-                    "terminal title: {}\nfooter:\n{}",
-                    app.chat_widget
-                        .last_terminal_title
-                        .as_deref()
-                        .unwrap_or_default(),
-                    render_bottom_popup(&app.chat_widget, /*width*/ 120)
-                ))
-            );
-        }
-        assert_eq!(
-            app_server
-                .thread_read(thread_id, /*include_turns*/ false)
-                .await?
-                .name,
-            None
-        );
-    } else {
-        app.chat_widget.apply_external_edit("/rename".to_string());
-        app.chat_widget
-            .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("Generating"));
+    for _ in 0..2 {
+        app.handle_active_thread_event(
+            &mut tui,
+            &mut app_server,
+            ThreadBufferedEvent::Notification(Box::new(ServerNotification::ItemCompleted(
+                ItemCompletedNotification::new(
+                    thread_id.to_string(),
+                    "existing-turn".to_string(),
+                    title_user_message("user-message", user_message),
+                    /*started_at_ms*/ None,
+                    /*completed_at_ms*/ 0,
+                ),
+            ))),
+        )
+        .await?;
     }
+    assert_eq!(
+        app.chat_widget.thread_name().as_deref(),
+        Some("Fix the login timeout")
+    );
+    if matches!(scenario, TitleScenario::Automatic) {
+        app.chat_widget.refresh_status_surfaces();
+        insta::assert_snapshot!(
+            "automatic_thread_title_pending",
+            normalize_snapshot_paths(format!(
+                "terminal title: {}\nfooter:\n{}",
+                app.chat_widget
+                    .last_terminal_title
+                    .as_deref()
+                    .unwrap_or_default(),
+                render_bottom_popup(&app.chat_widget, /*width*/ 120)
+            ))
+        );
+    }
+    assert_eq!(
+        app_server
+            .thread_read(thread_id, /*include_turns*/ false)
+            .await?
+            .name,
+        None
+    );
 
     enum TitleDriveEvent {
         Ui(Box<AppEvent>),
@@ -589,9 +568,7 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
                     TitleScenario::OverviewRename => {
                         AppEvent::RenameAgentsOverviewThread { thread_id, name }
                     }
-                    TitleScenario::Automatic
-                    | TitleScenario::Fallback
-                    | TitleScenario::Suggestion => unreachable!(),
+                    TitleScenario::Automatic | TitleScenario::Fallback => unreachable!(),
                 };
                 app.handle_event(&mut tui, &mut app_server, event).await?;
                 assert!(app.threads.pending_thread_titles.is_empty());
@@ -606,7 +583,7 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
                 renamed = true;
             }
         }
-        if generated && automatic && !cancel {
+        if generated && !cancel {
             app.drain_active_thread_events(&mut tui).await?;
         }
         if generated
@@ -618,38 +595,24 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
         }
     }
 
-    if automatic {
-        let expected_name = if cancel {
-            "Keep this title"
-        } else if matches!(scenario, TitleScenario::Fallback) {
-            "Fix the login timeout"
-        } else {
-            "Fix login timeout"
-        };
-        assert_eq!(
-            app.chat_widget.thread_name(),
-            Some(expected_name.to_string())
-        );
-        assert_eq!(
-            app_server
-                .thread_read(thread_id, /*include_turns*/ false)
-                .await?
-                .name,
-            Some(expected_name.to_string())
-        );
-        assert!(app.threads.pending_thread_titles.is_empty());
+    let expected_name = if cancel {
+        "Keep this title"
+    } else if matches!(scenario, TitleScenario::Fallback) {
+        "Fix the login timeout"
     } else {
-        let popup = render_bottom_popup(&app.chat_widget, /*width*/ 80);
-        assert!(popup.contains("Fix login timeout"));
-        assert!(!popup.contains("Generating a title suggestion"));
-        assert_eq!(
-            app_server
-                .thread_read(thread_id, /*include_turns*/ false)
-                .await?
-                .name,
-            None
-        );
-    }
+        "Fix login timeout"
+    };
+    assert_eq!(
+        app.chat_widget.thread_name(),
+        Some(expected_name.to_string())
+    );
+    assert_eq!(
+        app_server
+            .thread_read(thread_id, /*include_turns*/ false)
+            .await?
+            .name,
+        Some(expected_name.to_string())
+    );
     assert!(app.threads.temporary_structured_requests.is_empty());
     assert!(app.threads.pending_thread_titles.is_empty());
 
@@ -837,159 +800,6 @@ async fn cloud_manual_rename_can_retry_after_an_in_flight_automatic_write() -> c
 }
 
 #[test]
-fn recent_conversation_messages_escape_markup_and_ignore_commentary() {
-    let items = vec![
-        title_user_message("user-1", "  Investigate <flaky> & slow tests  "),
-        title_agent_message(
-            "commentary",
-            "Checking files",
-            Some(MessagePhase::Commentary),
-        ),
-        title_user_message("user-2", "Fix > flaky tests"),
-        title_agent_message(
-            "answer",
-            "  Tests now pass  ",
-            Some(MessagePhase::FinalAnswer),
-        ),
-    ];
-
-    assert_eq!(
-        recent_conversation_messages(&items),
-        Some(
-            "<conversation>\n<message role=\"user\">Investigate &lt;flaky&gt; &amp; slow tests</message>\n<message role=\"user\">Fix &gt; flaky tests</message>\n<message role=\"assistant\">Tests now pass</message>\n</conversation>"
-                .to_string()
-        )
-    );
-}
-
-#[test]
-fn recent_conversation_messages_strip_ide_context_before_escaping() {
-    let ide_context = "x".repeat(THREAD_TITLE_PROMPT_MAX_BYTES + 1);
-    let user_message = format!(
-        "# Context from my IDE setup:\n{ide_context}\n## My request for Codex:\n\nEarlier request\n## My request for Codex:\n  Fix <login> & retries  "
-    );
-    let items = vec![title_user_message("user-1", &user_message)];
-
-    assert_eq!(
-        recent_conversation_messages(&items),
-        Some(
-            "<conversation>\n<message role=\"user\">Fix &lt;login&gt; &amp; retries</message>\n</conversation>"
-                .to_string()
-        )
-    );
-}
-
-#[test]
-fn recent_conversation_messages_keep_only_the_latest_substantive_items() {
-    let items = (0..THREAD_TITLE_RECENT_MESSAGES + 2)
-        .map(|index| title_user_message(&index.to_string(), &format!("message-{index}")))
-        .collect::<Vec<_>>();
-
-    let expected_messages = (2..THREAD_TITLE_RECENT_MESSAGES + 2)
-        .map(|index| format!("<message role=\"user\">message-{index}</message>"))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    assert_eq!(
-        recent_conversation_messages(&items),
-        Some(format!(
-            "<conversation>\n{expected_messages}\n</conversation>"
-        ))
-    );
-}
-
-#[test]
-fn recent_conversation_messages_require_substantive_content() {
-    assert_eq!(recent_conversation_messages(&[]), None);
-
-    let items = vec![
-        title_user_message("blank", " \n\t "),
-        title_agent_message("commentary", "Thinking", Some(MessagePhase::Commentary)),
-    ];
-
-    assert_eq!(recent_conversation_messages(&items), None);
-}
-
-#[test]
-fn recent_conversation_prompt_trims_messages_and_prioritizes_latest_request() {
-    let prompt = recent_conversation_thread_title_prompt(
-        "  User: Fix login\nAssistant: Investigating the auth flow  \n",
-    );
-
-    assert_eq!(
-        prompt,
-        format!(
-            "{EXPECTED_THREAD_TITLE_INSTRUCTIONS}\nPrioritize the current task and latest substantive user request.\n\nRecent conversation messages:\nUser: Fix login\nAssistant: Investigating the auth flow"
-        )
-    );
-}
-
-#[test]
-fn recent_conversation_prompt_keeps_latest_unicode_characters() {
-    let conversation = format!("discarded-{}x", "🚀".repeat(THREAD_TITLE_PROMPT_MAX_BYTES));
-    let prompt = recent_conversation_thread_title_prompt(&conversation);
-    let expected_instructions = format!(
-        "{EXPECTED_THREAD_TITLE_INSTRUCTIONS}\nPrioritize the current task and latest substantive user request.\n\n"
-    );
-    let prefix = format!("{expected_instructions}Recent conversation messages:\n");
-    let remaining_bytes = THREAD_TITLE_PROMPT_MAX_BYTES - prefix.len();
-    let expected = format!("{}x", "🚀".repeat((remaining_bytes - 1) / '🚀'.len_utf8()));
-
-    assert_eq!(
-        prompt.rsplit_once("Recent conversation messages:\n"),
-        Some((expected_instructions.as_str(), expected.as_str()))
-    );
-    assert!(prompt.len() <= THREAD_TITLE_PROMPT_MAX_BYTES);
-}
-
-#[test]
-fn recent_conversation_prompt_preserves_latest_user_request_and_complete_markup() {
-    let items = vec![
-        title_user_message("user", "Fix <authentication> & login regressions"),
-        title_agent_message(
-            "assistant",
-            &format!("{}&<>", "🚀".repeat(THREAD_TITLE_PROMPT_MAX_BYTES)),
-            Some(MessagePhase::FinalAnswer),
-        ),
-    ];
-    let conversation = recent_conversation_messages(&items).expect("substantive conversation");
-    let prompt = recent_conversation_thread_title_prompt(&conversation);
-
-    assert!(prompt.len() <= THREAD_TITLE_PROMPT_MAX_BYTES);
-    assert!(prompt.contains("<conversation>\n"));
-    assert!(prompt.contains("</conversation>"));
-    assert!(prompt.contains(
-        "<message role=\"user\">Fix &lt;authentication&gt; &amp; login regressions</message>"
-    ));
-    assert!(prompt.contains("<message role=\"assistant\">"));
-    assert_eq!(prompt.matches("<message role=").count(), 2);
-    assert_eq!(prompt.matches("</message>").count(), 2);
-}
-
-#[test]
-fn recent_conversation_prompt_never_splits_an_escaped_markup_entity() {
-    let items = vec![title_user_message(
-        "user",
-        &"<&>".repeat(THREAD_TITLE_PROMPT_MAX_BYTES),
-    )];
-    let conversation = recent_conversation_messages(&items).expect("substantive conversation");
-    let prompt = recent_conversation_thread_title_prompt(&conversation);
-
-    assert!(prompt.len() <= THREAD_TITLE_PROMPT_MAX_BYTES);
-    let text = conversation
-        .strip_prefix("<conversation>\n<message role=\"user\">")
-        .and_then(|text| text.strip_suffix("</message>\n</conversation>"))
-        .expect("complete message markup");
-    for fragment in text.split('&').skip(/*n*/ 1) {
-        assert!(
-            fragment.starts_with("lt;")
-                || fragment.starts_with("gt;")
-                || fragment.starts_with("amp;")
-        );
-    }
-}
-
-#[test]
 fn normalizes_generated_title_whitespace() {
     assert_eq!(
         parse_thread_title(r#"{"title":"  Fix  \n\t login   errors  "}"#),
@@ -1068,18 +878,6 @@ fn title_user_message(id: &str, text: &str) -> ThreadItemPayload {
             text: text.to_string(),
             text_elements: Vec::new(),
         }],
-    }
-}
-
-fn title_agent_message(id: &str, text: &str, phase: Option<MessagePhase>) -> ThreadItemPayload {
-    ThreadItemPayload::AgentMessage {
-        moderation: None,
-        id: id.to_string(),
-        text: text.to_string(),
-        phase,
-        memory_citation: None,
-        delivery: None,
-        questions: None,
     }
 }
 
