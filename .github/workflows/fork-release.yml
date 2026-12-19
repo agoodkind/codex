@@ -198,7 +198,6 @@ jobs:
 
   publish:
     name: Publish packages
-    if: github.event_name == 'push'
     needs: [prepare, sign, linux]
     runs-on: ubuntu-latest
     environment: sync
