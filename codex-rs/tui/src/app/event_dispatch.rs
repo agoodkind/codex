@@ -3985,6 +3985,9 @@ impl App {
                     return Ok(AppRunControl::Continue);
                 }
                 self.finish_thread_title_generation(thread_id, destination);
+                if !rename && let Err(error) = &result {
+                    tracing::warn!(%error, %thread_id, "automatic title generation failed");
+                }
                 if rename {
                     cancellation.cancel();
                     let active = self.chat_widget.thread_id() == Some(thread_id);

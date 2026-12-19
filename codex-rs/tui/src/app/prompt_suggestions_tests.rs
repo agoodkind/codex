@@ -43,6 +43,31 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
         vec![test_turn("current", TurnStatus::InProgress, vec![])],
     )
     .await?;
+    app.chat_widget.local_settings.tui.thread_title_model = Some("missing-model".into());
+    app.suggest_thread_name(&mut server, id, uuid::Uuid::new_v4())
+        .await;
+    let failed = commands.recv().await.expect("title request");
+    let CloudOperation::Request(request) = failed.operation else {
+        panic!("expected request")
+    };
+    let ClientRequest::ThreadSample { params, .. } = *request else {
+        panic!("expected sample")
+    };
+    assert_eq!(params.model.as_deref(), Some("missing-model"));
+    failed
+        .response
+        .send(Err(std::io::Error::other("model unavailable")))
+        .unwrap();
+    loop {
+        let event = events.recv().await.expect("failed title");
+        if let AppEvent::GeneratedThreadTitle { ref result, .. } = event {
+            assert!(result.is_err());
+            app.handle_event(&mut tui, &mut server, event).await?;
+            break;
+        }
+    }
+    assert!(commands.try_recv().is_err());
+    app.chat_widget.local_settings.tui.thread_title_model = None;
     let mut replies = Vec::new();
     for title in ["Stale title", "Fix daemon updates"] {
         app.suggest_thread_name(&mut server, id, uuid::Uuid::new_v4())
@@ -56,6 +81,7 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
         };
         assert_eq!(params.thread_id, id.to_string());
         assert_eq!(params.expected_turn_id, "current");
+        assert_eq!(params.model, None);
         assert!(params.allow_in_progress_turn);
         assert_eq!(params.effort, Some(ReasoningEffortConfig::Low));
         let text = json!({"title":title}).to_string();
@@ -185,10 +211,9 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
         };
         let cancellation = request.cancellation.clone();
         let thread = request.thread_id;
-        let task =
-            tokio::spawn(
-                async move { sample_suggestion(&handle, &request, "latest", false).await },
-            );
+        let task = tokio::spawn(async move {
+            sample_suggestion(&handle, &request, "latest", false, None).await
+        });
         let pending = commands.recv().await.expect("sample request");
         let CloudOperation::Request(sample) = pending.operation else {
             panic!("expected a sample request");
@@ -365,6 +390,11 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     )
     .await?;
 
+    let override_model = matches!(scenario, Scenario::SavedSide | Scenario::TemporarySide);
+    if override_model {
+        app.chat_widget.local_settings.tui.prompt_suggestion_model = Some("gpt-5.1".into());
+    }
+    app.chat_widget.local_settings.tui.thread_title_model = Some("gpt-5.4".into());
     if scenario != Scenario::Success {
         let mut side = crate::app::side::SideThreadState::new(parent.expect("side chat parent"));
         side.storage = storage;
@@ -484,7 +514,12 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     ];
     let parent = requests[0].body_json();
     let fork = requests[1].body_json();
-    assert_eq!(fork["model"], parent["model"]);
+    assert_eq!(parent["model"], "gpt-5.2");
+    if override_model {
+        assert_eq!(fork["model"], "gpt-5.1");
+    } else {
+        assert_eq!(fork["model"], parent["model"]);
+    }
     assert_eq!(fork["service_tier"], parent["service_tier"]);
     assert_eq!(fork["reasoning"]["effort"], parent["reasoning"]["effort"]);
     assert!(parent["tools"].to_string().contains("spawn_agent"));
@@ -536,7 +571,9 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                     }
                 }
             }
-            let input = sample.single_request().body_json()["input"].to_string();
+            let body = sample.single_request().body_json();
+            assert_eq!(body["model"], "gpt-5.4");
+            let input = body["input"].to_string();
             assert!(input.contains("Fixed the timeout."));
             assert!(input.contains("current task"));
             let expected = if text == "invalid" {
