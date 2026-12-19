@@ -24,31 +24,9 @@ module Release
     output.strip
   end
 
-  def api(path, *options)
-    capture(
-      "gh",
-      "api",
-      "repos/agoodkind/codex/#{path}",
-      *options
-    )
-  end
-
-  def workspace_manifest
-    # Status reports can run after another commit merges.
-    if ENV.key?("RELEASE_RUN_ID")
-      commit = ENV.fetch("RELEASE_COMMIT")
-      return api(
-        "contents/#{WORKSPACE}?ref=#{commit}",
-        "--header",
-        "Accept: application/vnd.github.raw+json"
-      )
-    end
-
-    File.read(File.join(__dir__, "../..", WORKSPACE))
-  end
-
   def upstream
-    workspace = workspace_manifest.split("[workspace.package]").fetch(1)
+    manifest = File.read(File.join(__dir__, "../..", WORKSPACE))
+    workspace = manifest.split("[workspace.package]").fetch(1)
     package = workspace.split(/^\[/).first
     version = package[/^version = "(\d+\.\d+\.\d+)"$/, 1]
     raise "Set a stable workspace version in #{WORKSPACE}" unless version
@@ -56,88 +34,25 @@ module Release
     version
   end
 
-  def next_revision(version, tags)
-    current = Gem::Version.new(version)
-    latest = 0
-
-    tags.each do |tag|
-      match = TAG.match(tag)
-      next unless match
-
-      base, revision = match.captures
-      if Gem::Version.new(base) > current
-        raise "Refusing to replace #{tag} with older upstream #{version}"
-      end
-      next unless base == version
-
-      latest = [latest, Integer(revision)].max
-    end
-
-    latest + 1
-  end
-
-  def compare(base, head)
-    api(
-      "compare/#{base}...#{head}",
-      "--jq",
-      ".status"
-    )
-  end
-
-  def check_release_commit(commit: ENV.fetch("GITHUB_SHA"), published: false)
-    history = compare(commit, "main")
-    unless %w[ahead identical].include?(history)
-      raise "Cannot release #{commit} outside the history of main"
-    end
-
-    latest = api(
-      "releases/latest",
-      "--jq",
-      ".tag_name"
-    )
-    if published
-      raise "Unexpected release tag #{latest}" unless release_tag(latest)
-      relation = compare(latest, commit)
-      raise "#{latest} does not point to #{commit}" unless relation == "identical"
-
-      return latest
-    end
-
-    return if compare(latest, commit) == "ahead"
-
-    raise "Release commit #{commit} must follow #{latest}"
-  end
-
   def prepare
-    check_release_commit
-    tags = api(
-      "releases?per_page=100",
-      "--paginate",
-      "--jq",
-      ".[].tag_name"
-    )
     base = upstream
-    revision = next_revision(base, tags.lines(chomp: true))
+    latest = TAG.match(ENV.fetch("LATEST_TAG"))
+    raise "Expected a fork release tag" unless latest
 
+    revision = 1
+    revision += Integer(latest[:revision]) if latest[:upstream] == base
     version = "#{base}+ag.#{revision}"
     output("version", version)
     status("integrating", "Building #{version}", base)
   end
 
-  def release_tag(tag)
-    match = TAG.match(tag)
-    return unless match
-    return unless match[:upstream] == upstream
-
-    match
-  end
-
   def build_tag
     version = ENV.fetch("CODEX_RELEASE_VERSION")
-    match = release_tag("v#{version}")
-    raise "CODEX_RELEASE_VERSION must be a fork release of #{upstream}" unless match
+    tag = TAG.match("v#{version}")
+    raise "Invalid fork version #{version}" unless tag
+    raise "Expected a fork release of #{upstream}" unless tag[:upstream] == upstream
 
-    match
+    tag
   end
 
   def build_version
@@ -145,7 +60,6 @@ module Release
   end
 
   def manifest
-    check_release_commit
     tag = build_tag
     digest = ENV.fetch("VERIFIED_SHA")
     sums = ["#{digest}  #{ARCHIVE}"]
@@ -189,14 +103,13 @@ module Release
       run: ENV["RELEASE_RUN_ID"],
       startedAt: ENV["RELEASE_STARTED_AT"]
     }
-    update[:lookup] = "commits/#{commit}/pulls" unless state == "published"
+    update[:lookup] = state == "published" ? "releases/latest" : "commits/#{commit}/pulls"
 
     output("update", JSON.generate(update))
   end
 
-  def failed_stages(endpoint, attempt)
-    response = api("#{endpoint}/attempts/#{attempt}/jobs?per_page=100")
-    jobs = JSON.parse(response).fetch("jobs")
+  def failed_stages
+    jobs = JSON.parse(ENV.fetch("RELEASE_JOBS")).fetch("jobs")
     failures = []
 
     jobs.each do |job|
@@ -216,30 +129,9 @@ module Release
   end
 
   def report
-    run_id = Integer(ENV.fetch("RELEASE_RUN_ID"))
-    attempt = Integer(ENV.fetch("RELEASE_ATTEMPT"))
-    commit = ENV.fetch("RELEASE_COMMIT")
-    endpoint = "actions/runs/#{run_id}"
-    run = JSON.parse(api(endpoint))
+    return status("published", nil) if ENV.fetch("RELEASE_RESULT") == "success"
 
-    return unless run.fetch("event") == "push"
-    return unless run.fetch("head_branch") == "main"
-    return unless run.fetch("path") == ".github/workflows/fork-release.yml"
-    return unless run.fetch("run_attempt") == attempt
-    return unless run.fetch("status") == "completed"
-    return if run.fetch("conclusion") == "cancelled"
-
-    raise "Unexpected release commit" unless run.fetch("head_sha") == commit
-
-    ENV["RELEASE_STARTED_AT"] = run.fetch("run_started_at")
-    if run.fetch("conclusion") == "success"
-      tag = check_release_commit(commit: commit, published: true)
-      return status("published", "Published #{tag}")
-    end
-
-    check_release_commit(commit: commit)
-    failures = failed_stages(endpoint, attempt)
-    status("blocked", "Release failed during #{failures}")
+    status("blocked", "Release failed during #{failed_stages}")
   end
 
   def test_version

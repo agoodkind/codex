@@ -2,20 +2,9 @@
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export const repository = "agoodkind/codex";
-const repositoryUrl = `https://github.com/${repository}/`;
-
-function versionParts(version) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error("Expected a stable Codex version");
-  }
-
-  return version.split(".").map(Number);
-}
-
 export function compareVersions(left, right) {
-  const leftParts = versionParts(left);
-  const rightParts = versionParts(right);
+  const leftParts = left.split(".").map(Number);
+  const rightParts = right.split(".").map(Number);
 
   for (const [index, part] of leftParts.entries()) {
     const difference = part - rightParts[index];
@@ -24,30 +13,13 @@ export function compareVersions(left, right) {
   return 0;
 }
 
-function isIntegration(pr, upstream) {
-  return (
-    pr.user.type === "Bot" &&
-    pr.base.ref === "main" &&
-    pr.head.repo?.full_name === repository &&
-    pr.head.ref === `integrate/${upstream}`
-  );
-}
+function integrationPullRequest(update, lookup) {
+  if (update.state === "published") return;
+  if (!update.commit) return update.pull;
 
-function integrationPullRequest(update, pulls) {
-  if (!pulls) return;
-  if (update.recover) return;
-
-  const { upstream, commit } = update;
-  if (!commit) {
-    if (pulls.state !== "open") return;
-    if (!isIntegration(pulls, upstream)) return;
-    return pulls.number;
-  }
-
-  const merged = pulls.find(pr =>
-    isIntegration(pr, upstream) &&
-    pr.merged_at &&
-    pr.merge_commit_sha === commit
+  const merged = lookup.find(pr =>
+    pr.merge_commit_sha === update.commit &&
+    pr.head.ref === `integrate/${update.upstream}`
   );
   return merged?.number;
 }
@@ -58,28 +30,20 @@ function prepareStatus() {
   const previous = JSON.parse(content.toString());
   const lookup = update.lookup && JSON.parse(process.env.LOOKUP_RESULT);
 
-  if (update.recover) {
-    if (!previous.detail.startsWith("Import failed")) return;
-    const tag = /^v(\d+\.\d+\.\d+)\+ag\.[1-9]\d*$/.exec(lookup.tag_name);
-    if (tag?.[1] !== update.upstream) throw new Error("Check current fork release");
+  if (update.state === "published") {
+    if (update.recover && !previous.detail.startsWith("Import failed")) return;
+    if (update.commit && lookup.target_commitish !== update.commit) return;
 
-    update.detail = `Published ${lookup.tag_name}`;
-    update.url = lookup.html_url;
+    const tag = lookup.tag_name;
+    if (!tag.startsWith(`v${update.upstream}+ag.`)) {
+      throw new Error(`Unexpected release tag ${tag}`);
+    }
+    update.detail = `Published ${tag}`;
+    update.url ??= lookup.html_url;
   }
 
   const { upstream, state, detail, url } = update;
-  if (
-    !["integrating", "blocked", "published"].includes(state) ||
-    !detail ||
-    !url?.startsWith(repositoryUrl)
-  ) {
-    throw new Error("Invalid integration status");
-  }
-
   if (compareVersions(upstream, previous.upstream) < 0) return;
-
-  // Automatic merging may finish before GitHub runs this step.
-  if (lookup?.merged_at) return;
 
   if (
     update.skipUnchanged &&

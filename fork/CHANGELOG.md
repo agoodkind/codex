@@ -5,8 +5,8 @@ Each entry links to the pull request that introduced the change. Entries follow 
 ## [PR #90](https://github.com/agoodkind/codex/pull/90)
 
 - Only pushes to `main` start release builds. Pull requests run fork checks without Ruby release tests.
-- GitHub Actions verifies package checksums and publishes a draft after all uploads succeed. Release status checks that GitHub’s latest release tag matches its build commit.
-- Upstream imports and releases use Octokit to read and update Codex status.
+- GitHub Actions verifies package checksums and publishes a draft after all uploads succeed. Queued builds calculate revisions from GitHub’s latest published tag.
+- Octokit finds or opens integration pull requests, reads failed release jobs, and updates Codex status.
 
 ## [PR #88](https://github.com/agoodkind/codex/pull/88)
 

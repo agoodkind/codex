@@ -231,13 +231,13 @@ The fork uses major version tags for GitHub Actions. Tests and releases disable 
 
 On `integrate/*` branches, the [comparison tool](compare_tests.rs) compares passing Rust tests against the successful fork-only job for the pull request base commit on `main`. The job blocks automatic merging if either list disagrees with Cargo’s pass count, a test is missing, or the baseline job is unavailable.
 
-The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each successful build publishes the next fork revision for its upstream version and tags the commit that triggered the build.
+The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version.
 
 Before publication, GitHub Actions checks downloaded packages against checksums from each build. [Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 
 Upstream imports and releases share [Record Codex status](../.github/actions/fork-status/action.yml). It reads the current status and checks for an integration pull request. GitHub rejects a write if another run updated the file since that read.
 
-After a successful run, [Release status](../.github/workflows/fork-release-status.yml) reads GitHub’s latest release tag and verifies that it points to the commit that triggered publication. After a failure, it reports which job and step failed. It skips canceled runs and superseded attempts.
+[Release status](../.github/workflows/fork-release-status.yml) uses the commit and attempt from GitHub’s completion event. On success, it reports a published version when GitHub’s latest release targets that commit. On failure, it reports which job and step failed. It skips canceled runs.
 
 OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the verified voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
 

@@ -5,19 +5,17 @@ import {
   git, importRelease, includesSnapshot, nextRelease, prepareCandidate, recordsSnapshot,
   squashArguments, versionOf
 } from "./import.mjs";
-import { repository } from "./status.mjs";
-
-const runUrl = `https://github.com/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`;
 
 function gh(...args) {
   return execFileSync("gh", args, { encoding: "utf8" }).trim();
 }
 
-function queueStatus(update) {
-  const pull = update.url?.match(/\/pull\/(\d+)$/);
-  if (pull) update.lookup = `pulls/${pull[1]}`;
+function output(key, value) {
+  appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
+}
 
-  appendFileSync(process.env.GITHUB_OUTPUT, `update=${JSON.stringify(update)}\n`);
+function queueStatus(update) {
+  output("update", JSON.stringify(update));
 }
 
 function upcoming(current) {
@@ -29,7 +27,7 @@ function upcoming(current) {
   }
 }
 
-function openRequest(version, snapshot) {
+function prepareBranch(version, snapshot) {
   const branch = "integrate/" + version;
   const remote = "refs/heads/" + branch;
   const existing = git("ls-remote", "origin", remote);
@@ -42,16 +40,33 @@ function openRequest(version, snapshot) {
       throw new Error("The integration branch does not include the expected upstream snapshot");
     }
   }
-  const args = ["--repo", repository, "--base", "main", "--head", branch];
-  const [pull] = JSON.parse(gh("pr", "list", ...args, "--state", "all", "--json", "url,state"));
-  if (pull && pull.state !== "OPEN") throw new Error("Check closed integration request " + pull.url);
-  return pull?.url ?? gh("pr", "create", ...args, "--title", "Import OpenAI Codex " + version,
-    "--body", "Merge the verified upstream release snapshot and retain the fork workflows.");
+  output("snapshot", snapshot);
+  output("branch", branch);
 }
 
-function monitor(version, url, snapshot) {
-  const pr = JSON.parse(gh("pr", "view", url, "--json", "mergeable,mergeStateStatus,headRefOid,autoMergeRequest,state,isDraft"));
+function monitor(version) {
+  const snapshot = process.env.SNAPSHOT;
+  const pull = Number(process.env.PULL_NUMBER);
+  const url = `https://github.com/${process.env.GITHUB_REPOSITORY}/pull/${pull}`;
+  const fields = [
+    "mergeable",
+    "mergeStateStatus",
+    "headRefOid",
+    "autoMergeRequest",
+    "state",
+    "isDraft",
+    "statusCheckRollup",
+  ];
+  const response = execFileSync("gh", [
+    "pr", "view", url,
+    "--json", fields.join(","),
+  ], {
+    encoding: "utf8",
+    env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN },
+  });
+  const pr = JSON.parse(response);
   if (pr.state === "MERGED") return;
+  if (pr.state === "CLOSED") throw new Error(`Check closed integration request ${url}`);
   const resolved = recordsSnapshot(pr.headRefOid, snapshot);
   if (resolved && pr.mergeStateStatus === "BEHIND" && pr.mergeable === "MERGEABLE") {
     gh("pr", "update-branch", url, "--rebase");
@@ -60,16 +75,10 @@ function monitor(version, url, snapshot) {
       state: "integrating",
       detail: "Checking the updated branch",
       url,
+      pull,
     });
     return;
   }
-  const checks = execFileSync("gh", [
-    "pr", "view", url,
-    "--json", "statusCheckRollup",
-  ], {
-    encoding: "utf8",
-    env: { ...process.env, GH_TOKEN: process.env.CHECKS_TOKEN },
-  });
   const rules = JSON.parse(process.env.MAIN_RULES);
   const required = new Set();
   for (const rule of rules) {
@@ -79,7 +88,7 @@ function monitor(version, url, snapshot) {
     }
   }
   const failures = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"];
-  const failed = JSON.parse(checks).statusCheckRollup.some(item =>
+  const failed = pr.statusCheckRollup.some(item =>
     required.has(item.name ?? item.context) &&
     failures.includes(item.conclusion ?? item.state)
   );
@@ -98,40 +107,46 @@ function monitor(version, url, snapshot) {
     state,
     detail,
     url,
+    pull,
     skipUnchanged: true,
   });
 }
 
-if (process.env.GITHUB_REF !== "refs/heads/main") {
-  throw new Error("Run synchronization on the fork default branch");
-}
-const previous = git("rev-parse", "origin/upstream");
-let version = versionOf(previous);
-try {
-  const integrated = includesSnapshot("origin/main", previous);
-  let snapshot = previous;
-  if (integrated) {
+function prepare() {
+  const previous = git("rev-parse", "origin/upstream");
+  let version = versionOf(previous);
+  try {
+    if (!includesSnapshot("origin/main", previous)) {
+      return prepareBranch(version, previous);
+    }
+
     const next = upcoming(version);
     if (!next) {
-      queueStatus({
+      return queueStatus({
         upstream: version,
         state: "published",
         recover: true,
         lookup: "releases/latest",
       });
-      process.exit(0);
     }
+
     version = next;
-    git("fetch", "--no-tags", "--depth=1", "https://github.com/openai/codex.git", "refs/tags/rust-v" + version);
-    snapshot = importRelease(previous, version, "FETCH_HEAD");
+    git(
+      "fetch",
+      "--no-tags",
+      "--depth=1",
+      "https://github.com/openai/codex.git",
+      `refs/tags/rust-v${version}`,
+    );
+    const snapshot = importRelease(previous, version, "FETCH_HEAD");
+    prepareBranch(version, snapshot);
+  } finally {
+    output("version", version);
   }
-  monitor(version, openRequest(version, snapshot), snapshot);
-} catch (error) {
-  queueStatus({
-    upstream: version,
-    state: "blocked",
-    detail: "Import failed. Check the synchronization run",
-    url: runUrl,
-  });
-  throw error;
+}
+
+if (process.argv[2] === "monitor") {
+  monitor(process.env.UPSTREAM);
+} else {
+  prepare();
 }

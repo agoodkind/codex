@@ -35,10 +35,16 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - id: latest
+        uses: octokit/request-action@v3.x
+        with:
+          route: GET /repos/${{ github.repository }}/releases/latest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - id: prepare
         run: ruby fork/release/release.rb prepare
         env:
-          GH_TOKEN: ${{ github.token }}
+          LATEST_TAG: ${{ fromJSON(steps.latest.outputs.data).tag_name }}
       - uses: ./.github/actions/fork-status
         with:
           update: ${{ steps.prepare.outputs.update }}
@@ -185,7 +191,6 @@ jobs:
       - name: Generate update manifest and checksums
         run: ruby fork/release/release.rb manifest
         env:
-          GH_TOKEN: ${{ github.token }}
           CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
           VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
