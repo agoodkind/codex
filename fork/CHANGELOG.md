@@ -2,7 +2,7 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
-## Manual Mac builds and release status
+## [PR #90](https://github.com/agoodkind/codex/pull/90)
 
 - Maintainers can start a full Apple Silicon build on a pull request branch from GitHub Actions. Pushes to `main` still start releases automatically.
 - A separate workflow reports the result of each release. Release tests cover failed steps, cancellations, and retries.
