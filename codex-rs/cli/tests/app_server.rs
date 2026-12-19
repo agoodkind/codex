@@ -20,6 +20,52 @@ fn codex_command(codex_home: &Path) -> Result<assert_cmd::Command> {
 }
 
 #[test]
+fn ag_cli_and_startup_oauth_report_the_executable_version() -> Result<()> {
+    let home = TempDir::new()?;
+    let expected = option_env!("CODEX_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    for (args, label) in [
+        (&["--version"][..], "codex-cli"),
+        (&["exec", "--version"][..], "codex-cli-exec"),
+        (&["e", "-V"][..], "codex-cli-exec"),
+        (&["resume", "--version"][..], "codex-cli-resume"),
+        (&["fork", "--version"][..], "codex-cli-fork"),
+    ] {
+        codex_command(home.path())?
+            .args(args)
+            .assert()
+            .success()
+            .stdout(format!("{label} {expected}\n"));
+    }
+
+    let oauth = codex_command(home.path())?
+        .args(["app-server", "--startup-oauth"])
+        .write_stdin(r#"{"id":"probe","method":"configRequirements/read"}"#)
+        .assert()
+        .success();
+    let reply: serde_json::Value = serde_json::from_slice(&oauth.get_output().stdout)?;
+    assert_eq!(reply["result"]["appServerVersion"], expected);
+    Ok(())
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+#[test]
+fn ag_updater_reads_the_cli_version_from_the_executable() -> Result<()> {
+    let binary = codex_utils_cargo_bin::cargo_bin("codex")?;
+    let expected = option_env!("CODEX_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        codex_app_server_daemon::fork_release::executable_version(&binary)?,
+        expected
+    );
+    Ok(())
+}
+
+#[test]
 fn strict_config_rejects_unknown_config_fields_for_app_server() -> Result<()> {
     let codex_home = TempDir::new()?;
     std::fs::write(
@@ -462,7 +508,10 @@ fn print_startup_config_validates_configuration() -> Result<()> {
             assert!(value.get("configRequirements").is_none());
         } else {
             output.success();
-            assert_eq!(value["appServerVersion"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(
+                value["appServerVersion"],
+                option_env!("CODEX_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+            );
             assert!(value["configRequirements"].get("requirements").is_some());
             assert!(value.get("config").is_none());
         }

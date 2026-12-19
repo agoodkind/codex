@@ -717,7 +717,7 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
             &mut session,
             &mut events,
             connected,
-            CODEX_CLI_VERSION,
+            codex_build_info::runtime_version(),
         )
         .await?;
         assert!(!app.reconnect.offline);
@@ -915,7 +915,7 @@ async fn reconnect_rechecks_managed_statusline_before_resuming_a_saved_provider(
             &mut session,
             &mut events,
             connected,
-            CODEX_CLI_VERSION,
+            codex_build_info::runtime_version(),
         ))
         .await?;
         assert!(app.chat_widget.configured_statusline_provider().is_some());
@@ -1117,7 +1117,7 @@ async fn rejected_initial_thread_start_reconnects_and_submits_prompt_once() -> R
             &mut app_server,
             &mut events,
             connected,
-            CODEX_CLI_VERSION,
+            codex_build_info::runtime_version(),
         )
         .await?;
 

@@ -133,6 +133,8 @@ Open `/status`, drag across any part of a field, and use the terminal’s copy c
 
 At startup, Codex displays the running CLI version and update progress in the header. The header, `codex --version`, and the updater use the fork revision from the executable. During a build, **update** links to the release runs for pushes to `main`. If GitHub reports a failure or a delay of six hours, **update** links to the specific workflow run when Codex knows its ID. A linked version opens the integration pull request. Codex hides the build message while the conversation changes servers.
 
+Codex reports the full running version in CLI commands, terminal headers, status-line output, doctor reports, and app-server responses. The installed package and running server have separate version fields. `codex doctor` checks the release manifest for the fork. It compares the upstream release first and the numeric fork revision second.
+
 The **Updates** tab in `/status` shows the CLI’s upstream base. **This session** shows the server handling this conversation and the running CLI. **Installed** shows the packages that the daemon and CLI select for launch. During a server handoff it lists both versions as **current** and **taking over**. **Latest releases** links to each release and shows when OpenAI and the fork published it in local time. **Integration** links to the pull request and workflow run when available.
 
 The **Updates** tab also reports the last daemon update. It shows the original and target versions, outcome, and elapsed time. When the daemon recorded a forced stop or conversation counts, the tab includes those details.
@@ -334,7 +336,8 @@ Fork Rust tests:
 | [Temporary follow-ups](../codex-rs/tui/src/chatwidget/tests/composer_submission.rs) | `ag_live_temporary_follow_up_waits_in_the_terminal` |
 | [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
 | [Status menu](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_shows_the_server_running_this_conversation`, `ag_status_yields_mouse_to_terminal_until_dismissed` |
-| [Embedded executable version](../codex-rs/tui/src/version.rs) | `ag_updater_reads_the_cli_version_from_the_executable` |
+| [Executable version and app-server startup](../codex-rs/cli/tests/app_server.rs) | `ag_updater_reads_the_cli_version_from_the_executable`, `ag_cli_and_startup_oauth_report_the_executable_version` |
+| [Fork revision ordering](../codex-rs/build-info/src/build_info_tests.rs) | `ag_fork_revisions_order_numerically_within_each_release` |
 
 The [enterprise login tests](../codex-rs/app-server/tests/suite/v2/account_enterprise_tests.rs) check that file mode on macOS skips both MCP Keychain services during status checks, sign-in and account logout.
 

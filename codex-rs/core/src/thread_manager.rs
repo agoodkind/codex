@@ -3025,6 +3025,14 @@ impl ThreadManagerState {
                 )
             });
         let is_resumed_thread = matches!(&initial_history, InitialHistory::Resumed(_));
+        let cli_version = if is_resumed_thread {
+            initial_history
+                .resumed_cli_version()
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            codex_build_info::runtime_version().to_owned()
+        };
         if reserved_thread_id.is_some() && matches!(&initial_history, InitialHistory::Resumed(_)) {
             return Err(CodexErr::InvalidRequest(
                 "reserved thread ID cannot be used when resuming a thread".to_string(),
@@ -3497,7 +3505,7 @@ impl ThreadManagerState {
         let finalize_result = tokio::select! {
             biased;
             _ = runtime.shutdown.cancelled() => Err(CodexErr::TurnAborted),
-            result = self.finalize_thread_spawn(session, io, tracked_session_source, &registered) => result,
+            result = self.finalize_thread_spawn(session, io, tracked_session_source, cli_version, &registered) => result,
         };
         let (new_thread, tier_acceptance) = match finalize_result {
             Ok(registered) => registered,
@@ -3546,6 +3554,7 @@ impl ThreadManagerState {
         session: Arc<Session>,
         io: SessionIo,
         session_source: SessionSource,
+        cli_version: String,
         registered: &AtomicBool,
     ) -> CodexResult<(NewThread, Option<ServiceTierAcceptance>)> {
         let thread_id = session.thread_id();
@@ -3633,10 +3642,12 @@ impl ThreadManagerState {
                     break "Session policy changed during startup; retry starting the thread"
                         .to_owned();
                 }
+                let mut metadata = ThreadStartupMetadata::from(&session_configured);
+                metadata.cli_version = cli_version;
                 let thread = Arc::new(CodexThread::new(
                     Arc::clone(&session),
                     io,
-                    ThreadStartupMetadata::from(&session_configured),
+                    metadata,
                     session_configured.rollout_path.clone(),
                     session_source,
                 ));

@@ -8,7 +8,7 @@ use crate::history_cell::ForkStatus;
 use crate::style::StatusTone;
 use crate::style::accent_color;
 use crate::style::status_style;
-use crate::version::CODEX_CLI_VERSION;
+use codex_build_info::UPSTREAM_VERSION;
 use ratatui::style::Stylize;
 use ratatui::text::Span;
 
@@ -69,8 +69,10 @@ fn server_version(connection: Option<&RemoteConnectionStatus>) -> Span<'static> 
         return "Unknown".dim();
     };
     let version = version.strip_prefix('v').unwrap_or(version);
-    let base = version.split_once("+ag.").map_or(version, |(base, _)| base);
-    if base == CODEX_CLI_VERSION {
+    let same_base = version == UPSTREAM_VERSION
+        || codex_build_info::fork_version(version)
+            .is_some_and(|(base, _)| base.to_string() == UPSTREAM_VERSION);
+    if same_base {
         version.to_owned().into()
     } else {
         Span::styled(
@@ -142,7 +144,7 @@ pub(super) fn tab(
     }
     let mut rows = vec![
         heading("Upstream"),
-        text("Base version", Some(CODEX_CLI_VERSION)),
+        text("Base version", Some(UPSTREAM_VERSION)),
         ReportRow::spacer(),
         heading("This session"),
         formatter.row("Background server", vec![server_version(connection)]),
@@ -212,7 +214,7 @@ mod tests {
 
     #[test]
     fn ag_updates_distinguishes_running_and_installed_versions() {
-        let version = |revision| format!("{CODEX_CLI_VERSION}+ag.{revision}");
+        let version = |revision| format!("{UPSTREAM_VERSION}+ag.{revision}");
         let mut versions = Versions {
             connection: Some(RemoteConnectionStatus {
                 address: "unix:///tmp/server.sock".into(),
@@ -241,7 +243,7 @@ mod tests {
         assert_eq!(
             &values[..5],
             &[
-                CODEX_CLI_VERSION.to_owned(),
+                UPSTREAM_VERSION.to_owned(),
                 version(10),
                 version(9),
                 format!("{} (current)\n{} (taking over)", version(9), version(10)),
@@ -281,7 +283,7 @@ mod tests {
     fn ag_updates_compares_upstream_versions_and_links_release_and_integration_fields() {
         let server = RemoteConnectionStatus {
             address: "unix:///tmp/server.sock".into(),
-            version: Some(format!("v{CODEX_CLI_VERSION}+ag.7")),
+            version: Some(format!("v{UPSTREAM_VERSION}+ag.7")),
             is_local_daemon: true,
             is_managed_daemon: true,
         };
@@ -290,7 +292,7 @@ mod tests {
         let status = ForkStatus {
             notice: crate::history_cell::ForkNotice::Building("0.178.0".into()),
             upstream: Some("0.178.0".into()),
-            latest: Some(format!("v{CODEX_CLI_VERSION}+ag.8")),
+            latest: Some(format!("v{UPSTREAM_VERSION}+ag.8")),
             fork_published: None,
             published: Some("Dec 12, 2026 at 10:04 AM PST".into()),
             checked: Some("Dec 12, 2026 at 10:06 AM PST".into()),
@@ -301,10 +303,10 @@ mod tests {
             connection: Some(server),
             ..Default::default()
         };
-        let updates = tab(80, &status, &versions, CODEX_CLI_VERSION);
+        let updates = tab(80, &status, &versions, UPSTREAM_VERSION);
         assert_eq!(
             updates.fields[1].1.value,
-            format!("{CODEX_CLI_VERSION}+ag.7")
+            format!("{UPSTREAM_VERSION}+ag.7")
         );
         assert_eq!(
             updates
@@ -327,7 +329,7 @@ mod tests {
             [
                 "https://github.com/openai/codex/releases/tag/rust-v0.178.0",
                 &format!(
-                    "https://github.com/agoodkind/codex/releases/tag/v{CODEX_CLI_VERSION}+ag.8"
+                    "https://github.com/agoodkind/codex/releases/tag/v{UPSTREAM_VERSION}+ag.8"
                 ),
                 pr,
                 run,
@@ -335,7 +337,7 @@ mod tests {
         );
         versions.connection.as_mut().unwrap().version = Some("v0.1.0".into());
         assert!(
-            tab(40, &status, &versions, CODEX_CLI_VERSION).fields[1]
+            tab(40, &status, &versions, UPSTREAM_VERSION).fields[1]
                 .1
                 .value
                 .contains("differs")

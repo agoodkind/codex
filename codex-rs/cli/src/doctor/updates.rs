@@ -51,6 +51,11 @@ const DESKTOP_UPDATE_URL: &str =
 /// warning instead of failing doctor outright; update freshness is useful
 /// support context but should not mask more direct install/config failures.
 pub(super) async fn updates_check(config: &Config) -> DoctorCheck {
+    // [ag] Report the release that the installed CLI can select.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if codex_tui::uses_fork_updates() {
+        return fork_updates_check(config).await;
+    }
     let current_exe = std::env::current_exe().ok();
     let install_context = doctor_install_context(current_exe.as_deref());
     let mut details = vec![
@@ -78,7 +83,7 @@ pub(super) async fn updates_check(config: &Config) -> DoctorCheck {
     match fetch_latest_version(&client, &install_context).await {
         Ok(latest_version) => {
             details.push(format!("latest version: {latest_version}"));
-            if is_newer(&latest_version, env!("CARGO_PKG_VERSION")) == Some(true) {
+            if is_newer(&latest_version, codex_build_info::UPSTREAM_VERSION) == Some(true) {
                 details.push("latest version status: newer version is available".to_string());
             } else {
                 details.push("latest version status: current version is not older".to_string());
@@ -91,6 +96,66 @@ pub(super) async fn updates_check(config: &Config) -> DoctorCheck {
     }
 
     DoctorCheck::new("updates.status", "updates", status, summary).details(details)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn fork_updates_check(config: &Config) -> DoctorCheck {
+    use codex_app_server_daemon::fork_release::MANIFEST_URL;
+    use codex_app_server_daemon::fork_release::Manifest;
+    use codex_app_server_daemon::fork_release::metadata;
+
+    let mut details = vec![
+        format!(
+            "check for update on startup: {}",
+            config.check_for_update_on_startup
+        ),
+        "update action: codex update".to_owned(),
+    ];
+    let status = match tokio::task::spawn_blocking(|| -> anyhow::Result<Manifest> {
+        Ok(serde_json::from_slice(&metadata(
+            MANIFEST_URL,
+            /*manual*/ false,
+        )?)?)
+    })
+    .await
+    {
+        Ok(Ok(manifest)) => {
+            let latest = manifest.version();
+            details.push(format!("latest version: {latest}"));
+            match fork_update_status(latest, codex_build_info::runtime_version()) {
+                Some(true) => {
+                    details.push("latest version status: newer version is available".to_owned());
+                    CheckStatus::Ok
+                }
+                Some(false) => {
+                    details.push("latest version status: current version is not older".to_owned());
+                    CheckStatus::Ok
+                }
+                None => {
+                    details.push(
+                        "latest version probe: cannot compare the running release".to_owned(),
+                    );
+                    CheckStatus::Warning
+                }
+            }
+        }
+        Ok(Err(error)) => {
+            details.push(format!("latest version probe: {error:#}"));
+            CheckStatus::Warning
+        }
+        Err(error) => {
+            details.push(format!("latest version probe: {error}"));
+            CheckStatus::Warning
+        }
+    };
+    DoctorCheck::new("updates.status", "updates", status, "fork release check").details(details)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn fork_update_status(latest: &str, running: &str) -> Option<bool> {
+    let target = codex_build_info::fork_version(latest)?;
+    let current = codex_build_info::release_version(running)?;
+    Some(target > current)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -449,7 +514,7 @@ where
             .request(Method::GET, url)
             .header(
                 http::header::USER_AGENT,
-                concat!("codex-doctor/", env!("CARGO_PKG_VERSION")),
+                format!("codex-doctor/{}", codex_build_info::runtime_version()),
             )
             .send()
             .await

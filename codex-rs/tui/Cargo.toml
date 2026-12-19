@@ -82,8 +82,6 @@ codex-uds = { workspace = true }
 codex-user-input = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 codex-utils-cli = { workspace = true }
-# [ag] Build the full CLI version at compile time.
-const_format = "0.2"
 codex-utils-elapsed = { workspace = true }
 codex-utils-fuzzy-match = { workspace = true }
 codex-utils-home-dir = { workspace = true }

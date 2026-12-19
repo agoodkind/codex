@@ -129,7 +129,7 @@ impl CodexThread {
                 .as_ref()
                 .map(|roots| roots.iter().map(|root| root.to_path_buf()).collect()),
             originator: config.originator,
-            cli_version: env!("CARGO_PKG_VERSION").to_string(),
+            cli_version: self.startup_metadata().cli_version.clone(),
             source: source.clone(),
             thread_source: config.thread_source,
             agent_nickname: source.get_nickname(),

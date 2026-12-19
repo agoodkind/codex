@@ -1080,7 +1080,7 @@ impl OutgoingMessageSender {
                 &[connection_id],
                 ServerNotification::ThreadServerChanged(ThreadServerChangedNotification {
                     thread_id,
-                    version: crate::handoff::version(),
+                    version: codex_build_info::runtime_version().to_owned(),
                     retiring: retiring.load(Ordering::Acquire),
                     updating: false,
                 }),
@@ -1751,7 +1751,7 @@ mod tests {
                 panic!("expected thread/server/changed");
             };
             assert_eq!(status.thread_id, "new-thread");
-            assert_eq!(status.version, crate::handoff::version());
+            assert_eq!(status.version, codex_build_info::runtime_version());
             assert_eq!(status.retiring, retiring);
             assert!(!status.updating);
             outgoing

@@ -68,9 +68,10 @@ module Release
     check_release_commit
     pages = capture("gh", "api", "--paginate", "--slurp", "repos/agoodkind/codex/releases?per_page=100")
     tags = JSON.parse(pages).flatten.map { |release| release.fetch("tag_name") }
-    revision = next_revision(upstream, tags)
-    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "revision=#{revision}" }
-    status("integrating", "Building #{upstream}+ag.#{revision}")
+    base = upstream
+    version = fork_version(base, next_revision(base, tags))
+    File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| file.puts "version=#{version}" }
+    status("integrating", "Building #{version}")
   end
 
   def status(state, detail)
@@ -83,8 +84,23 @@ module Release
     "#{version}+ag.#{revision}"
   end
 
-  def manifest(version, revision, digest)
-    { upstream: version, revision: revision, tag: "v#{fork_version(version, revision)}", sha256: digest }
+  def build_version
+    version = ENV.fetch("CODEX_RELEASE_VERSION")
+    tag = TAG.match("v#{version}")
+    raise "CODEX_RELEASE_VERSION must be a fork release of #{upstream}" unless tag && tag[1] == upstream
+
+    version
+  end
+
+  def manifest(version, digest)
+    tag = TAG.match("v#{version}")
+    { upstream: tag[1], revision: Integer(tag[2]), tag: tag[0], sha256: digest }
+  end
+
+  def test_version
+    File.open(ENV.fetch("GITHUB_ENV"), "a") do |file|
+      file.puts "CODEX_RELEASE_VERSION=#{fork_version(upstream, 1)}"
+    end
   end
 
   def publish
@@ -92,7 +108,7 @@ module Release
     digest = Digest::SHA256.file(ARCHIVE).hexdigest
     raise "Archive differs from the verified build" unless digest == ENV.fetch("VERIFIED_SHA")
 
-    metadata = manifest(upstream, Integer(ENV.fetch("CODEX_FORK_REVISION")), digest)
+    metadata = manifest(build_version, digest)
     assets = [ARCHIVE]
     sums = ["#{digest}  #{ARCHIVE}"]
     metadata[:linux] = LINUX.to_h do |target|
@@ -119,7 +135,7 @@ module Release
   def report
     jobs = JSON.parse(ENV.fetch("JOBS"))
     if jobs.fetch("publish").fetch("result") == "success"
-      tag = "v#{upstream}+ag.#{ENV.fetch('CODEX_FORK_REVISION')}"
+      tag = "v#{build_version}"
       check_release_commit(published_tag: tag)
 
       return status("published", "Published #{tag}")
@@ -144,6 +160,7 @@ if $PROGRAM_NAME == __FILE__
   when "prepare" then Release.prepare
   when "publish" then Release.publish
   when "report" then Release.report
-  else abort "Use prepare, publish or report"
+  when "test-version" then Release.test_version
+  else abort "Use prepare, publish, report, or test-version"
   end
 end

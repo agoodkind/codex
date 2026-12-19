@@ -688,7 +688,14 @@ async fn run_update(
     let (package_root, previous, previous_release) = selected_release(daemon)?;
     // [ag] Keep Linux installations of official releases on the upstream installer.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if crate::APPLE_SILICON || (crate::FORK_UPDATES && previous_release.contains("+ag.")) {
+    if crate::APPLE_SILICON
+        || (crate::FORK_UPDATES
+            && previous_release
+                .strip_suffix(crate::FORK_TARGET)
+                .and_then(|name| name.strip_suffix('-'))
+                .and_then(codex_build_info::fork_version)
+                .is_some())
+    {
         let version = previous_release
             .strip_suffix(crate::FORK_TARGET)
             .and_then(|name| name.strip_suffix('-'))
@@ -1208,11 +1215,7 @@ trait InstallerHttp: Send + Sync {
     fn manifest(&self, manual: bool) -> impl std::future::Future<Output = Result<Vec<u8>>> + Send {
         async move {
             tokio::task::spawn_blocking(move || {
-                let releases = crate::fork_release::RELEASES;
-                crate::fork_release::metadata(
-                    &format!("{releases}/latest/download/manifest.json"),
-                    manual,
-                )
+                crate::fork_release::metadata(crate::fork_release::MANIFEST_URL, manual)
             })
             .await?
         }

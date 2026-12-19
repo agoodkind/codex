@@ -182,10 +182,11 @@ impl App {
         let mut explanation = match source {
             DaemonUpdateSource::PublicStable => "Install the latest public stable release. Restore production updates; keep your automatic-update setting.".to_string(),
             DaemonUpdateSource::ThisCli => {
-                let version = codex_install_context::InstallContext::current()
-                    .package_manifest()
-                    .map_or_else(|| CODEX_CLI_VERSION.to_string(), |manifest| manifest.version.to_string());
-                format!("Use this CLI package v{version} from {}. Copy the complete package and pin it against automatic updates.", executable.display())
+                let Some(manifest) = codex_install_context::InstallContext::current().package_manifest() else {
+                    self.chat_widget.add_error_message("Install a complete Codex package before copying it to the daemon.".to_string());
+                    return;
+                };
+                format!("Copy this CLI package v{} from {} to the daemon.", manifest.version, executable.display())
             }
         };
         explanation.push_str("\nThis may restart the daemon and interrupt active or queued work.\nCodex exits to update in this terminal. Relaunch it afterward.");

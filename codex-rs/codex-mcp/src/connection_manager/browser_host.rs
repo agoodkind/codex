@@ -249,7 +249,7 @@ impl BrowserTransport {
         send(
             &mut input,
             json!({"id":1, "method":"initialize","params":{
-                "clientInfo":{"name":"codex_fork_browser","version":env!("CARGO_PKG_VERSION")},
+                "clientInfo":{"name":"codex_fork_browser","version":codex_build_info::runtime_version()},
                 "capabilities":{"experimentalApi":true}
             }}),
         )

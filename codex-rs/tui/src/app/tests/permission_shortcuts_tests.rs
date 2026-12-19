@@ -64,7 +64,7 @@ async fn permission_shortcut_rejections_leave_state_unchanged() -> Result<()> {
             },
             next_history_message(&mut events)
                 .replace(&thread_id.to_string(), "<THREAD_ID>")
-                .replace(crate::cli_version(), "<CLI>")
+                .replace(codex_build_info::runtime_version(), "<CLI>")
         );
         assert!(events.try_recv().is_err());
         app_server.shutdown().await?;

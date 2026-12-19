@@ -651,7 +651,8 @@ async fn status_modal_selects_and_copies_fields_through_an_active_turn() {
     chat.dispatch_command(SlashCommand::Status);
     let render = |chat: &ChatWidget, width| {
         normalize_snapshot_paths(
-            render_bottom_popup(chat, width).replace(crate::version::CODEX_CLI_VERSION, "VERSION"),
+            render_bottom_popup(chat, width)
+                .replace(codex_build_info::runtime_version(), "VERSION"),
         )
     };
     let open = render(&chat, 80);
@@ -777,7 +778,7 @@ async fn status_modal_fits_the_tallest_tab_and_scrolls_only_in_a_short_pane() {
     assert_chatwidget_snapshot!(
         "status_modal_scrolled_narrow",
         format!("Overview\n{overview}\n\nSession\n{tall}\n\nShort, top\n{top}\n\nPage down\n{middle}\n\nEnd\n{bottom}")
-            .replace(crate::version::CODEX_CLI_VERSION, "VERSION")
+            .replace(codex_build_info::runtime_version(), "VERSION")
     );
     assert!(render_bottom_popup(&chat, /*width*/ 80).contains("› Collaboration mode"));
     assert_eq!(short(&chat), bottom);

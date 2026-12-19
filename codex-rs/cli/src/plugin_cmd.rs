@@ -189,7 +189,7 @@ pub async fn run_plugin_add(overrides: &CliConfigOverrides, args: AddPluginArgs)
         with_archive_verification_telemetry(install, |event_names| {
             let provider = codex_core::otel_init::build_provider(
                 &context.config,
-                env!("CARGO_PKG_VERSION"),
+                codex_build_info::runtime_version(),
                 /*service_name_override*/ None,
                 /*default_analytics_enabled*/ false,
             )

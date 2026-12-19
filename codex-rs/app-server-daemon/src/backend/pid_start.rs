@@ -185,7 +185,7 @@ impl PidBackend {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let fork_server = managed_app_server
             && crate::fork_release::executable_version(&codex_bin)
-                .is_ok_and(|version| version.contains("+ag."));
+                .is_ok_and(|version| codex_build_info::fork_version(&version).is_some());
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let fork_server = false;
         if successor.is_some() {

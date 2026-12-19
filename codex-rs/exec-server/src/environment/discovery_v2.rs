@@ -11,7 +11,8 @@ use codex_build_info::BuildInfo;
 pub fn supports_capability_discovery_v2(info: &EnvironmentInfo) -> bool {
     let build = BuildInfo::from_version(&info.executor_version);
     let minimum = BuildInfo::from_version("0.164.0");
-    info.capabilities.capability_discovery_v2 && build.version() >= minimum.version()
+    info.capabilities.capability_discovery_v2
+        && build.version().cmp_precedence(minimum.version()).is_ge()
 }
 
 impl Environment {

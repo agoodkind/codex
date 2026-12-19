@@ -6,7 +6,6 @@ use crate::style::accent_color;
 use crate::terminal_hyperlinks::visible_lines;
 use crate::token_usage::TokenUsage;
 use crate::token_usage::TokenUsageInfo;
-use crate::version::cli_version;
 use chrono::DateTime;
 use chrono::Local;
 use codex_app_server_protocol::AskForApproval;
@@ -771,7 +770,7 @@ impl StatusReport {
                     &mut connection,
                     key.and_then(|key| sender.thread_server(key)),
                 ) {
-                    conn.version = Some(server.version);
+                    conn.version = Some(format!("v{}", server.version));
                 }
                 let path = home.clone();
                 let Ok(next) = tokio::task::spawn_blocking(move || {
@@ -810,7 +809,7 @@ impl StatusReport {
                     .versions
                     .read()
                     .unwrap_or_else(std::sync::PoisonError::into_inner),
-                crate::cli_version(),
+                codex_build_info::runtime_version(),
             ));
         }
         None
@@ -908,7 +907,16 @@ impl StatusReport {
         let value_width = formatter.value_width(available_width);
 
         let mut server = Vec::new();
-        if let Some(remote_connection) = self.remote_connection.as_ref() {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let remote_connection = self
+            .versions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .connection
+            .clone();
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let remote_connection = self.remote_connection.clone();
+        if let Some(remote_connection) = remote_connection.as_ref() {
             let value = if remote_connection.is_local_daemon {
                 Line::from("Local background server")
             } else {
@@ -1018,7 +1026,9 @@ impl StatusReport {
         if !tabbed {
             let mut title = vec![indent.into()];
             // [ag] Include the fork revision in the report title.
-            title.extend(crate::history_cell::codex_title(cli_version()));
+            title.extend(crate::history_cell::codex_title(
+                codex_build_info::runtime_version(),
+            ));
             rendered = word_wrap_lines(
                 [Line::from(title)],
                 RtOptions::new(available_width).subsequent_indent(indent.into()),

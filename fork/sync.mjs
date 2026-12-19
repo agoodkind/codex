@@ -84,7 +84,8 @@ try {
     if (!next) {
       if (readStatus().value.detail.startsWith("Import failed")) {
         const release = api("repos/agoodkind/codex/releases/latest");
-        if (!release.tag_name.startsWith("v" + version + "+ag.")) throw new Error("Check the current fork release");
+        const tag = /^v(\d+\.\d+\.\d+)\+ag\.[1-9]\d*$/.exec(release.tag_name);
+        if (tag?.[1] !== version) throw new Error("Check the current fork release");
         updateStatus(version, "published", "Published " + release.tag_name, release.html_url);
       }
       process.exit(0);

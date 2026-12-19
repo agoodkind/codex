@@ -87,7 +87,7 @@ impl Client {
                 "id": "cloud-voice-initialize",
                 "method": "initialize",
                 "params": {
-                    "clientInfo": {"name": "codex-tui", "version": env!("CARGO_PKG_VERSION")},
+                    "clientInfo": {"name": "codex-tui", "version": codex_build_info::runtime_version()},
                     "capabilities": {"experimentalApi": true}
                 }
             });

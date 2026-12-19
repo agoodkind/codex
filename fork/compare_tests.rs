@@ -22,7 +22,9 @@ fn passed(log: &str, source: &str) -> Result<BTreeSet<String>> {
     let mut count = 0;
     let mut lines = log.lines().peekable();
     while let Some(line) = lines.next() {
-        if let Some((_, path)) = line.split_once("Running unittests src/lib.rs (") {
+        if let Some((_, path)) = line.split_once("Running unittests src/lib.rs (")
+            .or_else(|| line.split_once("Running tests/app_server.rs ("))
+        {
             library = path
                 .rsplit('/')
                 .next()
@@ -31,7 +33,7 @@ fn passed(log: &str, source: &str) -> Result<BTreeSet<String>> {
         // The TUI can print terminal control sequences before the test name.
         if let Some((prefix, status)) = line.rsplit_once(" ... ")
             && let Some((_, name)) = prefix.rsplit_once("test ")
-            && name.contains("::ag_")
+            && (name.starts_with("ag_") || name.contains("::ag_"))
             && is_pass(status, lines.peek().copied())
         {
             let (crate_name, _) = library.ok_or("Cannot identify the Rust test binary")?;
@@ -52,6 +54,16 @@ fn passed(log: &str, source: &str) -> Result<BTreeSet<String>> {
         ).into());
     }
     Ok(tests)
+}
+
+#[test]
+fn recognizes_fork_integration_tests() -> Result<()> {
+    let log = "Running tests/app_server.rs (target/dev-small/deps/app_server-123)\ntest ag_updater_reads_the_cli_version_from_the_executable ... ok\ntest result: ok. 1 passed\n";
+    assert_eq!(
+        passed(log, "integration")?,
+        BTreeSet::from(["app_server::ag_updater_reads_the_cli_version_from_the_executable".to_owned()])
+    );
+    Ok(())
 }
 
 fn main() -> Result<()> {

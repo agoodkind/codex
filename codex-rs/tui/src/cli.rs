@@ -14,7 +14,7 @@ pub struct InitialApprovalPreset {
 }
 
 #[derive(Parser, Clone, Debug)]
-#[command(version)]
+#[command(version = codex_build_info::runtime_version())]
 pub struct Cli {
     /// Internal: launching CLI that handles daemon updates after the TUI exits.
     #[clap(skip)]

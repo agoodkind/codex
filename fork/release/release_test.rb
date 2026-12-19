@@ -72,7 +72,7 @@ class ReleaseTest < Minitest::Test
     ENV["GITHUB_SHA"] = commit
     ENV["GITHUB_OUTPUT"] = "#{commit}.out"
     prepare
-    ENV["CODEX_FORK_REVISION"] = File.read(ENV.fetch("GITHUB_OUTPUT")).strip.delete_prefix("revision=")
+    ENV["CODEX_RELEASE_VERSION"] = File.read(ENV.fetch("GITHUB_OUTPUT")).strip.delete_prefix("version=")
     File.write(ARCHIVE, commit)
     ENV["VERIFIED_SHA"] = Digest::SHA256.hexdigest(commit)
     LINUX.each do |target|
@@ -109,7 +109,7 @@ class ReleaseTest < Minitest::Test
   def test_linux_archive_uses_the_cli_and_sandbox_from_the_same_build
     # Exclude macOS resource forks from the Linux archive.
     ENV["COPYFILE_DISABLE"] = "1"
-    ENV["CODEX_FORK_REVISION"] = "7"
+    ENV["CODEX_RELEASE_VERSION"] = Release.fork_version(Release.upstream, 7)
     ENV["CODEX_BWRAP_SHA256"] = Digest::SHA256.hexdigest("built sandbox")
     LINUX.each do |target|
       Dir.mktmpdir do |dir|
@@ -190,7 +190,7 @@ class ReleaseTest < Minitest::Test
   def test_status_retry_checks_the_commit_behind_the_latest_tag
     @releases["v1.0.0+ag.10"] = "second"
     ENV["GITHUB_SHA"] = "first"
-    ENV["CODEX_FORK_REVISION"] = "10"
+    ENV["CODEX_RELEASE_VERSION"] = fork_version(upstream, 10)
     ENV["JOBS"] = JSON.generate(publish: { result: "success" })
     error = assert_raises(RuntimeError) { report }
     assert_includes error.message, "does not point to first"

@@ -49,6 +49,7 @@ fn parse_cli(args: impl IntoIterator<Item = impl Into<OsString>>) -> anyhow::Res
 }
 
 fn main() -> anyhow::Result<()> {
+    codex_build_info::initialize!();
     arg0_dispatch_or_else(|arg0_paths: Arg0DispatchPaths| async move {
         let inner = parse_cli(std::env::args_os())?;
         run_main(inner, arg0_paths).await?;

@@ -10,6 +10,7 @@ readonly COMPARE_BIN="$RUNNER_TEMP/compare-tests"
 
 readonly PACKAGES=(
     codex-app-server-protocol
+    codex-build-info
     codex-utils-cli
     codex-config
     codex-tui
@@ -40,6 +41,8 @@ run_tests() {
     # Show Cargo output during CI and save a copy for comparison.
     cargo test "${cargo_args[@]}" --lib -- ::ag_ --color never 2>&1 |
         tee "$RESULTS_LOG"
+
+    cargo test --locked --profile dev-small -p codex-cli --test app_server -- ag_ --color never
 }
 
 compare_tests() {

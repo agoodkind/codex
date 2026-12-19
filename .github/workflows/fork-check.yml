@@ -14,7 +14,6 @@ permissions:
 env:
   CARGO_BUILD_JOBS: "3"
   CARGO_INCREMENTAL: "0"
-  CODEX_FORK_REVISION: "1"
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
   RUSTC_WRAPPER: sccache
   RUST_MIN_STACK: "8388608"
@@ -43,6 +42,8 @@ jobs:
       - run: sudo apt-get update
       - run: sudo apt-get install -y libcap-dev libasound2-dev libdbus-1-dev
       - uses: ./.github/actions/fork-cargo
+      - name: Set the fork test build version
+        run: ruby ../fork/release/release.rb test-version
       - name: Run fork tests
         env:
           CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}

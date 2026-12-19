@@ -175,7 +175,15 @@ async fn notify_release(
         .thread_state_manager
         .subscribed_connection_ids(id)
         .await;
-    super::Router::notice(processor, clients, id, super::version(), true, true).await;
+    super::Router::notice(
+        processor,
+        clients,
+        id,
+        codex_build_info::runtime_version().to_owned(),
+        true,
+        true,
+    )
+    .await;
 }
 
 pub(super) async fn release(
