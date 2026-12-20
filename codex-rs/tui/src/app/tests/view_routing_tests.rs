@@ -1520,7 +1520,9 @@ async fn parked_editor_keeps_accepted_permission_actions_in_order() -> Result<()
     for profile in [writable, read_only] {
         app.chat_widget.select_permission_profile(profile);
     }
-    sender.send(AppEvent::CodexOp(AppCommand::Compact));
+    sender.send(AppEvent::CodexOp(AppCommand::Compact {
+        keep_percent: None,
+    }));
     sender.send(AppEvent::CodexOp(AppCommand::list_skills(
         app.chat_widget.session_cwd().clone(),
         /*force_reload*/ true,
@@ -1538,7 +1540,9 @@ async fn parked_editor_keeps_accepted_permission_actions_in_order() -> Result<()
                 Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
             }
             Some(AppEvent::SelectPermissionProfile(profile)) => actions.push(profile.profile_id),
-            Some(AppEvent::CodexOp(AppCommand::Compact)) => actions.push("compact".into()),
+            Some(AppEvent::CodexOp(AppCommand::Compact { keep_percent: None })) => {
+                actions.push("compact".into())
+            }
             Some(AppEvent::CodexOp(AppCommand::ListSkills { .. })) => actions.push("skills".into()),
             _ => {}
         }

@@ -41,7 +41,40 @@ const GOAL_USAGE_HINT: &str = "Example: /goal improve benchmark coverage";
 const RAW_USAGE: &str = "Usage: /raw [on|off]";
 const USAGE_CHATGPT_LOGIN_REQUIRED: &str = "Sign in with ChatGPT to use /usage.";
 
+// [ag] Treat an explicit 0% as a one-time override of the configured percentage.
+fn parse_compact_keep_percent(args: &str) -> Option<u8> {
+    let mut words = args.split_whitespace();
+    let (Some("--keep"), Some(value), None) = (words.next(), words.next(), words.next()) else {
+        return None;
+    };
+    let digits = value.strip_suffix('%')?;
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u8>().ok().filter(|value| *value < 100)
+}
+
 impl ChatWidget {
+    fn start_compaction(&mut self, keep_percent: Option<u8>) {
+        if self.blocks_direct_input {
+            self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
+            return;
+        }
+        self.clear_token_usage();
+        if !self.bottom_pane.is_task_running() {
+            self.bottom_pane.set_task_running(/*running*/ true);
+        }
+        self.bottom_pane.ensure_status_indicator();
+        self.set_status(
+            compaction::COMPACTION_HEADER.to_string(),
+            Some(compaction::COMPACTION_DETAILS.to_string()),
+            StatusDetailsCapitalization::Preserve,
+            STATUS_DETAILS_DEFAULT_MAX_LINES,
+        );
+        self.input_queue.user_turn_pending_start = true;
+        self.app_event_tx.compact(keep_percent);
+    }
+
     pub(crate) fn show_archive_confirmation(
         &mut self,
         side_thread_id: Option<ThreadId>,
@@ -410,25 +443,7 @@ impl ChatWidget {
                 const INIT_PROMPT: &str = include_str!("../../assets/prompt_for_init_command.md");
                 self.submit_user_message(INIT_PROMPT.to_string().into());
             }
-            SlashCommand::Compact => {
-                if self.blocks_direct_input {
-                    self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
-                    return;
-                }
-                self.clear_token_usage();
-                if !self.bottom_pane.is_task_running() {
-                    self.bottom_pane.set_task_running(/*running*/ true);
-                }
-                self.bottom_pane.ensure_status_indicator();
-                self.set_status(
-                    compaction::COMPACTION_HEADER.to_string(),
-                    Some(compaction::COMPACTION_DETAILS.to_string()),
-                    StatusDetailsCapitalization::Preserve,
-                    STATUS_DETAILS_DEFAULT_MAX_LINES,
-                );
-                self.input_queue.user_turn_pending_start = true;
-                self.app_event_tx.compact();
-            }
+            SlashCommand::Compact => self.start_compaction(/*keep_percent*/ None),
             SlashCommand::Recap => {
                 let Some(thread_id) = self.thread_id else {
                     self.add_error_message(
@@ -877,6 +892,12 @@ impl ChatWidget {
         }
         self.picker_usage_mut().record_command(cmd.command());
         match cmd {
+            SlashCommand::Compact => match parse_compact_keep_percent(trimmed) {
+                Some(percent) => self.start_compaction(Some(percent)),
+                None => self.add_error_message(
+                    "Use /compact --keep N% with a whole number from 0 to 99.".to_string(),
+                ),
+            },
             SlashCommand::Rc => self.add_error_message(
                 "Open /rc and choose Disable to turn off remote control.".into(),
             ),
@@ -1401,7 +1422,8 @@ impl ChatWidget {
             return QueueDrain::Stop;
         }
         match cmd {
-            SlashCommand::Ide
+            SlashCommand::Compact
+            | SlashCommand::Ide
             | SlashCommand::Status
             | SlashCommand::Daemon
             | SlashCommand::Rc
@@ -1451,7 +1473,6 @@ impl ChatWidget {
             | SlashCommand::Resume
             | SlashCommand::Fork
             | SlashCommand::Init
-            | SlashCommand::Compact
             | SlashCommand::Review
             | SlashCommand::Model
             | SlashCommand::Presets

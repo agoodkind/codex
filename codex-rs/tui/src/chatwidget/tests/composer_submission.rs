@@ -908,7 +908,7 @@ async fn parent_owned_thread_blocks_all_direct_input_entry_points() {
         assert_no_submit_op(&mut op_rx);
     }
 
-    assert!(!chat.submit_op(AppCommand::compact()));
+    assert!(!chat.submit_op(AppCommand::Compact { keep_percent: None }));
     assert_no_submit_op(&mut op_rx);
 }
 
@@ -3826,7 +3826,7 @@ async fn reconnect_resumes_unsent_input_and_reconciles_confirmed_submissions() {
 async fn reconnect_keeps_queue_paused_after_pending_compact() {
     let (mut chat, _rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
-    chat.prepare_local_op_submission(&AppCommand::Compact);
+    chat.prepare_local_op_submission(&AppCommand::Compact { keep_percent: None });
     chat.queue_user_message("follow-up".into());
     chat.pause_for_disconnect();
     let mut input = chat.capture_thread_input_state();

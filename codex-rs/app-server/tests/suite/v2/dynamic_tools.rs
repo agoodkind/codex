@@ -261,6 +261,7 @@ async fn isolated_dynamic_tools_skip_home_instructions_on_fresh_threads() -> Res
     let compact = app
         .send_thread_compact_start_request(ThreadCompactStartParams {
             thread_id: response.thread.id,
+            keep_percent: None,
         })
         .await?;
     let _: ThreadCompactStartResponse =

@@ -703,7 +703,7 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
         .map(str::trim_end)
         .collect::<Vec<_>>();
     assert_snapshot!(choices.join("\n"), @r"
-      /compact  summarize conversation to prevent hitting the context limit
+      /compact  summarize history or keep recent messages with --keep 30%
     › /config   configure Codex preferences
     ");
     app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Tab.into()))

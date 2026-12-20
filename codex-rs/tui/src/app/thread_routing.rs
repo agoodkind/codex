@@ -941,8 +941,10 @@ impl App {
                 );
                 Ok(true)
             }
-            AppCommand::Compact => {
-                app_server.thread_compact_start(thread_id).await?;
+            AppCommand::Compact { keep_percent } => {
+                app_server
+                    .thread_compact_start(thread_id, *keep_percent)
+                    .await?;
                 Ok(true)
             }
             AppCommand::SetThreadName { name } => {

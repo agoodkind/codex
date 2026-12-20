@@ -19,7 +19,7 @@ use tracing::info;
 const SYNTHETIC_OUTPUT_ID_NAMESPACE: Uuid = Uuid::from_u128(0x90d38d3e_6a5b_4d52_bfe2_2f1e634bfac4);
 
 // Call IDs are scoped to their output kind. Local shell calls use function outputs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) enum PairKey<'a> {
     Function(&'a str),
     Custom(&'a str),
@@ -55,6 +55,22 @@ fn output_key(item: &ResponseItem) -> Option<PairKey<'_>> {
         } => Some(PairKey::Search(call_id)),
         _ => None,
     }
+}
+
+// [ag] Keep the suffix contiguous even when parallel tools return out of order.
+pub(crate) fn complete_exchange_boundary(items: &[ResponseItemEnvelope], cut: usize) -> usize {
+    let mut calls = HashSet::new();
+    for (index, entry) in items.iter().enumerate() {
+        if let Some(key) = call_key(&entry.item) {
+            calls.insert(key);
+        } else if let Some(key) = output_key(&entry.item) {
+            calls.remove(&key);
+        }
+        if index + 1 >= cut && calls.is_empty() {
+            return index + 1;
+        }
+    }
+    items.len()
 }
 
 // Index borrowed IDs by kind so each hash table stores only strings.

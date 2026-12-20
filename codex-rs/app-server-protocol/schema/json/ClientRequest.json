@@ -4900,6 +4900,16 @@
     },
     "ThreadCompactStartParams": {
       "properties": {
+        "keepPercent": {
+          "description": "[ag] Keep this percentage of recent conversation tokens for this compaction. Omit to use the thread setting. Zero requests ordinary compaction.",
+          "format": "uint8",
+          "maximum": 99.0,
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "threadId": {
           "type": "string"
         }

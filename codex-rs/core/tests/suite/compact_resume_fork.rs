@@ -6,7 +6,9 @@
 //! model-visible history matches the expected sequence of messages.
 
 use super::compact::FIRST_REPLY;
+use super::compact::REMOTE_V2_SUMMARY;
 use super::compact::SUMMARY_TEXT;
+use super::compact::remote_v2_compaction_response;
 use anyhow::Context;
 use anyhow::Result;
 use codex_core::CodexThread;
@@ -29,9 +31,11 @@ use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
+use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
@@ -493,6 +497,152 @@ async fn compact_resume_after_second_compaction_preserves_history() -> Result<()
         for chunk in &mut chunks {
             assert_eq!(chunk, seeded_user_prefix);
         }
+    }
+    Ok(())
+}
+
+// [ag] The older reply alone exceeds the share we want to keep.
+#[test_case::test_case(false, false; "local_manual")]
+#[test_case::test_case(true, false; "remote_manual")]
+#[test_case::test_case(false, true; "local_automatic")]
+#[test_case::test_case(true, true; "remote_automatic")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ag_compact_keeps_recent_exchange_after_summary(
+    remote: bool,
+    automatic: bool,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = MockServer::start().await;
+    let (summary_response, summary) = if remote {
+        (remote_v2_compaction_response(), REMOTE_V2_SUMMARY)
+    } else {
+        (
+            sse(vec![
+                ev_assistant_message("summary", SUMMARY_TEXT),
+                ev_completed("compact"),
+            ]),
+            SUMMARY_TEXT,
+        )
+    };
+    let recent_prompt = "Which files changed most recently?";
+    let recent_reply = "Only the parser changed.";
+    let log = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_assistant_message("old", &FIRST_REPLY.repeat(1_024)),
+                ev_completed("first"),
+            ]),
+            sse(vec![
+                ev_assistant_message("new", recent_reply),
+                ev_completed_with_tokens("second", /*total_tokens*/ 150_000),
+            ]),
+            summary_response,
+            sse(vec![ev_completed("followup")]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_config(move |config| {
+            if !remote {
+                config.model_provider.name = "Non-OpenAI Model provider".into();
+            }
+            if automatic {
+                config.compact_keep_percent = 30;
+                config.model_auto_compact_token_limit = Some(100_000);
+            }
+        })
+        .build(&server)
+        .await?;
+    test.submit_text_turn("Review the repository.").await?;
+    test.submit_text_turn(recent_prompt).await?;
+    if !automatic {
+        test.codex
+            .submit(Op::CompactWithKeep { keep_percent: 30 })
+            .await?;
+        wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    }
+    test.submit_text_turn("Continue the review.").await?;
+
+    let requests = log.requests();
+    assert_eq!(requests.len(), 4);
+    let compact = &requests[2];
+    assert!(compact.body_contains_text(FIRST_REPLY));
+    assert!(!compact.body_contains_text(recent_prompt));
+    assert!(!compact.body_contains_text(recent_reply));
+
+    let followup = &requests[3];
+    assert!(!followup.body_contains_text(FIRST_REPLY));
+    let input = followup.input();
+    let history = input
+        .iter()
+        .filter_map(|item| {
+            let text = item["content"][0]["text"]
+                .as_str()
+                .or_else(|| item["encrypted_content"].as_str())?;
+            if text.ends_with(summary) {
+                Some(summary)
+            } else {
+                (text == recent_prompt || text == recent_reply).then_some(text)
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(history, [summary, recent_prompt, recent_reply]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ag_compact_keeps_history_but_does_not_persist_the_override() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = MockServer::start().await;
+    let recent_reply = "Review result before compaction";
+    let log = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_assistant_message("reply", recent_reply),
+                ev_completed("first"),
+            ]),
+            sse(vec![
+                ev_assistant_message("summary", SUMMARY_TEXT),
+                ev_completed("compact"),
+            ]),
+            sse(vec![ev_completed("followup")]),
+            sse(vec![ev_completed("fork")]),
+            sse(vec![ev_completed("resume")]),
+            sse(vec![
+                ev_assistant_message("next-summary", "New summary"),
+                ev_completed("again"),
+            ]),
+        ],
+    )
+    .await;
+    let (_home, config, manager, base) = start_test_conversation(&server, /*model*/ None).await;
+    user_turn(&base, &"Review this change. ".repeat(256)).await;
+    base.submit(Op::CompactWithKeep { keep_percent: 30 })
+        .await?;
+    wait_for_event(&base, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    ThreadIdle::wait(&base).await;
+    user_turn(&base, "After compaction").await;
+    base.flush_rollout().await?;
+    let path = fetch_conversation_path(&base);
+    let forked = fork_thread(&manager, &config, path, /*nth_user_message*/ 1).await;
+    user_turn(&forked, "After fork").await;
+    let fork_path = fetch_conversation_path(&forked);
+    shutdown_conversation(&forked).await;
+    let resumed = resume_conversation(&manager, &config, fork_path).await;
+    user_turn(&resumed, "After resume").await;
+    compact_conversation(&base).await;
+
+    let requests = log.requests();
+    assert_eq!(requests.len(), 6);
+    assert!(!requests[1].body_contains_text(recent_reply));
+    for request in &requests[2..] {
+        assert!(request.body_contains_text(SUMMARY_TEXT));
+        assert_eq!(
+            json_message_input_texts(&request.body_json(), "assistant"),
+            [recent_reply]
+        );
     }
     Ok(())
 }

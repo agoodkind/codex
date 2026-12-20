@@ -1933,6 +1933,7 @@ max_section_entry_tokens = 8000"#
                 let id = app_server
                     .send_thread_compact_start_request(ThreadCompactStartParams {
                         thread_id: thread_id.clone(),
+                        keep_percent: None,
                     })
                     .await?;
                 let _: ThreadCompactStartResponse =

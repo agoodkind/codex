@@ -330,6 +330,7 @@ async fn compaction_error_window_reaches_analytics(
     let compact_id = mcp
         .send_thread_compact_start_request(ThreadCompactStartParams {
             thread_id: thread_id.clone(),
+            keep_percent: None,
         })
         .await?;
     let _: ThreadCompactStartResponse =
@@ -469,6 +470,15 @@ async fn auto_compaction_emits_started_and_completed_items(route: CompactionRout
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thread_compact_start_triggers_compaction_and_returns_empty_response() -> Result<()> {
+    check_manual_compaction(None).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ag_thread_compact_start_preserves_the_latest_reply() -> Result<()> {
+    check_manual_compaction(Some(75)).await
+}
+
+async fn check_manual_compaction(keep_percent: Option<u8>) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -488,7 +498,7 @@ async fn thread_compact_start_triggers_compaction_and_returns_empty_response() -
         responses::ev_assistant_message("followup", "FINAL_REPLY"),
         responses::ev_completed_with_tokens("followup", /*total_tokens*/ 120),
     ]);
-    let _responses = responses::mount_sse_sequence(&server, vec![seed, sse, followup]).await;
+    let requests = responses::mount_sse_sequence(&server, vec![seed, sse, followup]).await;
 
     let codex_home = TempDir::new()?;
     let initial_cwd = TempDir::new()?;
@@ -535,6 +545,7 @@ async fn thread_compact_start_triggers_compaction_and_returns_empty_response() -
     let compact_id = mcp
         .send_thread_compact_start_request(ThreadCompactStartParams {
             thread_id: thread_id.clone(),
+            keep_percent,
         })
         .await?;
     let _: ThreadCompactStartResponse =
@@ -584,6 +595,16 @@ async fn thread_compact_start_triggers_compaction_and_returns_empty_response() -
     // resume resends settings, so restoring the updated cwd and roots depends on the
     // checkpoint; startup metadata does not contain the extra root.
     send_turn_and_wait(&mut mcp, &thread_id, "continue").await?;
+    let requests = requests.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        requests[1].body_contains_text("FIRST_REPLY"),
+        keep_percent.is_none()
+    );
+    assert_eq!(
+        requests[2].body_contains_text("FIRST_REPLY"),
+        keep_percent.is_some()
+    );
     timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;
 
     let mut mcp = TestAppServer::builder()
@@ -615,6 +636,29 @@ async fn thread_compact_start_triggers_compaction_and_returns_empty_response() -
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ag_thread_compact_start_rejects_invalid_keep_percent() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    let request_id = mcp
+        .send_thread_compact_start_request(ThreadCompactStartParams {
+            thread_id: "67e55044-10b1-426f-9247-bb680e5fe0c8".to_string(),
+            keep_percent: Some(100),
+        })
+        .await?;
+    let error: JSONRPCError = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_error_message(RequestId::Integer(request_id)),
+    )
+    .await??;
+    assert_eq!(error.error.code, -32602);
+    assert!(error.error.message.contains("keepPercent"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thread_compact_start_rejects_invalid_thread_id() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -630,6 +674,7 @@ async fn thread_compact_start_rejects_invalid_thread_id() -> Result<()> {
     let request_id = mcp
         .send_thread_compact_start_request(ThreadCompactStartParams {
             thread_id: "not-a-thread-id".to_string(),
+            keep_percent: None,
         })
         .await?;
     let error: JSONRPCError = timeout(
@@ -660,6 +705,7 @@ async fn thread_compact_start_rejects_unknown_thread_id() -> Result<()> {
     let request_id = mcp
         .send_thread_compact_start_request(ThreadCompactStartParams {
             thread_id: "67e55044-10b1-426f-9247-bb680e5fe0c8".to_string(),
+            keep_percent: None,
         })
         .await?;
     let error: JSONRPCError = timeout(

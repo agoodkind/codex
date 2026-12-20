@@ -258,6 +258,132 @@ fn user_message(text: &str) -> ResponseItem {
     }
 }
 
+#[tokio::test]
+async fn ag_compact_retries_without_publishing_oversized_summaries() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let provider = ModelProviderInfo::create_openai_provider(Some(format!("{}/v1", server.uri())));
+    let (sess, mut turn, events) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+        Vec::new(),
+        move |config| {
+            config.model_provider = provider;
+            config.model_provider.supports_websockets = false;
+            config.compact_keep_percent = 50;
+        },
+    )
+    .await;
+    crate::session::tests::update_turn_settings_for_test(
+        Arc::get_mut(&mut turn).unwrap(),
+        |settings| {
+            Arc::make_mut(&mut settings.model_info).auto_compact_token_limit = Some(40_000);
+        },
+    );
+    let reply = |text: &str| -> anyhow::Result<ResponseItem> {
+        Ok(serde_json::from_value(json!({
+            "type": "message", "role": "assistant", "content": [{"type":"output_text", "text":text}]
+        }))?)
+    };
+    let items = vec![
+        user_message("Review."),
+        reply(&"old ".repeat(500))?,
+        reply(&"middle ".repeat(200))?,
+        reply("recent-canary")?,
+    ];
+    sess.record_conversation_items(&turn, turn.model_info(), &items)
+        .await;
+    let oversized = responses::sse(vec![
+        responses::ev_assistant_message("large", &"discard ".repeat(30_000)),
+        responses::ev_completed("oversized"),
+    ]);
+    let requests = responses::mount_sse_sequence(
+        &server,
+        vec![
+            oversized.clone(),
+            oversized,
+            responses::sse(vec![
+                responses::ev_assistant_message("small", "finished"),
+                responses::ev_completed("complete"),
+            ]),
+        ],
+    )
+    .await;
+    let step = sess
+        .capture_step_context(turn, &tokio_util::sync::CancellationToken::new())
+        .await?;
+    run_compact_task(Arc::clone(&sess), step, Arc::new(WorldState::default())).await?;
+    let requests = requests.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(!requests[0].body_contains_text("middle middle "));
+    assert!(requests[1].body_contains_text("middle middle "));
+    assert!(!requests[1].body_contains_text("recent-canary"));
+    assert!(requests[2].body_contains_text("recent-canary"));
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.body_contains_text("discard discard "))
+    );
+    let mut reductions = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EventMsg::Warning(warning) = event.msg {
+            reductions.push(warning.message);
+        }
+    }
+    assert!(reductions.iter().any(|text| text.contains("25%")));
+    assert!(reductions.iter().any(|text| text.contains("0%")));
+    Ok(())
+}
+
+// [ag] Calls can overlap when the model runs several tools in one turn.
+#[test_case(1, 30, 5; "oversized output keeps only the final message")]
+#[test_case(10, 50, 1; "both exchanges fit")]
+#[test_case(10, 0, 6; "zero retains ordinary compaction")]
+fn ag_compact_keeps_parallel_tool_exchanges_together(
+    older_chunks: usize,
+    percent: u8,
+    expected_len: usize,
+) -> anyhow::Result<()> {
+    let call = |id: &str| {
+        serde_json::from_value(json!({
+            "type": "function_call", "name": "read", "arguments": "{}", "call_id": id
+        }))
+    };
+    let result = |id: &str, output: &str| {
+        serde_json::from_value(json!({
+            "type": "function_call_output", "call_id": id, "output": output
+        }))
+    };
+    let mut history = ContextManager::default();
+    history.replace(vec![
+        user_message(&"task".repeat(older_chunks * 100)),
+        call("a")?,
+        call("b")?,
+        result("b", &"data".repeat(500))?,
+        result("a", "done")?,
+        user_message("continue"),
+    ]);
+    let original = history.clone();
+    crate::compact_keep::KeepPercent(percent).split(&mut history, None);
+    assert_eq!(
+        history.annotated_items(),
+        &original.annotated_items()[..expected_len]
+    );
+    Ok(())
+}
+
+#[test]
+fn ag_compact_excludes_instructions_and_keeps_whole_messages() {
+    let mut history = ContextManager::default();
+    history.replace(vec![
+        ContextualUserFragment::into(BaseInstructionsFragment("rules".repeat(1_000))),
+        user_message("task"),
+        user_message(&"recent".repeat(100)),
+    ]);
+    let prefix = crate::compact_keep::KeepPercent(50).split(&mut history, None);
+    assert!(prefix.is_none());
+    assert_eq!(history.annotated_items().len(), 3);
+}
+
 fn compacted_user_message<'a>(text: &str, original: &'a ResponseItem) -> CompactedUserMessage<'a> {
     CompactedUserMessage {
         message: text.to_string(),

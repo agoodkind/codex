@@ -2764,7 +2764,11 @@ impl AppServerSession {
         }
     }
 
-    pub(crate) async fn thread_compact_start(&mut self, thread_id: ThreadId) -> Result<()> {
+    pub(crate) async fn thread_compact_start(
+        &mut self,
+        thread_id: ThreadId,
+        keep_percent: Option<u8>,
+    ) -> Result<()> {
         let request_id = self.next_request_id();
         let _: ThreadCompactStartResponse = self
             .request_handle
@@ -2772,6 +2776,7 @@ impl AppServerSession {
                 request_id,
                 params: ThreadCompactStartParams {
                     thread_id: thread_id.to_string(),
+                    keep_percent,
                 },
             })
             .await
