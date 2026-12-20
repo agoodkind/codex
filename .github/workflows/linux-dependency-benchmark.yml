@@ -1,0 +1,83 @@
+# [ag] Run only on the temporary benchmark pull request.
+name: Linux dependency benchmark
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/linux-dependency-benchmark.yml
+      - fork/benchmark.rb
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.head_ref == 'bench/linux-dependency-memory' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Linux ${{ matrix.arch }} with ${{ matrix.jobs }} jobs
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86-64, ARM64]
+        jobs: [2, 3, 4]
+        include:
+          - arch: x86-64
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - arch: ARM64
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    env:
+      STABLE_GIT_COMMIT: a3473f315e12bcaa533fab54e4f31a335e471466
+      TARGET: ${{ matrix.target }}
+      CARGO_HOME: ${{ github.workspace }}/.cargo-home
+      CARGO_TARGET_DIR: ${{ github.workspace }}/codex-rs/target
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_PROFILE_RELEASE_DEBUG: "none"
+      CARGO_INCREMENTAL: "0"
+      AWS_LC_SYS_NO_JITTER_ENTROPY: "1"
+      AWS_LC_SYS_NO_JITTER_ENTROPY_x86_64_unknown_linux_musl: "1"
+      AWS_LC_SYS_NO_JITTER_ENTROPY_aarch64_unknown_linux_musl: "1"
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.STABLE_GIT_COMMIT }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: benchmark
+          sparse-checkout: fork/benchmark.rb
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: sccache@0.21.0
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            .cargo-home/registry/index
+            .cargo-home/registry/cache
+            .cargo-home/git/db
+          key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
+      - uses: ./.github/actions/fork-cargo
+      - uses: ./.github/actions/fork-linux
+        with:
+          target: ${{ matrix.target }}
+      - run: ruby fork/release/release.rb test-version
+      - name: Build Linux sandbox helper
+        working-directory: codex-rs
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --target "$TARGET" --release --timings --bin bwrap --jobs 2
+      - name: Measure release compilation
+        working-directory: codex-rs
+        run: ruby ../benchmark/fork/benchmark.rb ${{ matrix.jobs }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: memory-${{ matrix.arch }}-${{ matrix.jobs }}
+          path: ${{ runner.temp }}/metrics/*.json
+          if-no-files-found: error
