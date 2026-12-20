@@ -181,6 +181,7 @@ impl App {
                 ServerNotification::ItemCompleted(_)
                     | ServerNotification::TurnCompleted(_)
                     | ServerNotification::ThreadTokenUsageUpdated(_)
+                    | ServerNotification::ThreadProviderRateLimitsUpdated(_)
             ) && sender.send(notification.clone()).is_err()
             {
                 self.threads.prompt_requests.remove(&key);

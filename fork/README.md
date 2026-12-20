@@ -91,9 +91,15 @@ supports_reasoning_summary = true
 
 **Default** lets the provider choose. **None** sends the explicit value `none` when available. Codex remembers effort choices separately for each provider and model in the current chat.
 
-### Check token usage
+### Check usage and limits
 
-Open `/status` to compare each provider and model. The cache hit percentage divides total cached input by total input. Reasoning tokens count toward output. Codex shows **unknown** for missing measurements. Suggestions and titles have separate totals for the current client view.
+Open `/status` to check the active provider on **Overview**. With additional providers configured, select **Providers** to compare them. Codex lists the active provider first and groups ChatGPT subscription limits under ChatGPT.
+
+For example, when Work reports 59 of 60 requests remaining, the status line shows **Request limit 98% left**. **Text limit** shows the percentage of tokens remaining. These values use the five-hour and weekly positions while Work is active. Codex hides unavailable percentages and warns when 25% or less remains and again at zero.
+
+Codex reads [OpenAI rate limit headers](https://developers.openai.com/api/docs/guides/rate-limits) from model responses. Open `/status` to see the counts and reset times that the provider reports. Codex refreshes ChatGPT limits and monthly spending for providers with a `usage_url`. Opening the panel does not send a model request.
+
+The cache hit percentage divides total cached input by total input. Reasoning tokens count toward output. Codex shows **unknown** for missing measurements. Suggestions and titles have separate totals for the current client view.
 
 ### Choose a shared background provider
 
@@ -347,6 +353,10 @@ Fork Rust tests:
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |
+| Provider rate limit headers | `ag_provider_limits_preserve_independent_counts_and_reset_times`, `ag_provider_limits_discard_invalid_values_without_losing_other_limits` |
+| Active provider limits and warnings | `ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshold` |
+| Provider sections and field selection | `ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selected_provider` |
+| Provider usage requests | `ag_provider_limits_read_an_inactive_endpoint_without_switching_accounts`, `ag_provider_limits_identify_the_request_model_and_source_thread` |
 | Provider search and switching | `ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery`, `ag_provider_picker_lists_keys_concurrently_and_isolates_failures`, `ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement` |
 | Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |
 | Provider model discovery | `ag_provider_models_require_unique_nonempty_ids`, `ag_explicit_models_override_discovery_and_the_session_catalog`, `ag_api_key_picker_uses_provider_ids_with_text_capabilities`, `ag_api_key_picker_keeps_native_catalog_metadata`, `ag_api_keys_keep_separate_catalogs_on_disk`, `ag_provider_list_distinguishes_access_denied_from_empty_catalog` |

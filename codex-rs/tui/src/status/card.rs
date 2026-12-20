@@ -37,6 +37,9 @@ use super::helpers::compose_account_display;
 use super::helpers::compose_model_display;
 use super::helpers::format_directory_display;
 use super::helpers::format_tokens_compact;
+use super::providers::ProviderSection;
+use super::providers::provider_rows;
+use super::providers::providers_tab;
 use super::rate_limits::RateLimitSnapshotDisplay;
 use super::rate_limits::StatusRateLimitData;
 use super::rate_limits::StatusRateLimitRow;
@@ -73,6 +76,8 @@ struct StatusRateLimitState {
     account: Option<StatusAccountDisplay>,
     rate_limits: StatusRateLimitData,
     refreshing_rate_limits: bool,
+    provider_sections: Vec<ProviderSection>,
+    active_is_third_party: bool,
 }
 
 impl StatusRateLimitState {
@@ -91,6 +96,20 @@ enum StatusLayout {
 }
 
 impl StatusReport {
+    // [ag] Update the open report as each provider finishes its usage request.
+    pub(crate) fn set_provider_sections(
+        &self,
+        sections: Vec<ProviderSection>,
+        active_is_third_party: bool,
+    ) {
+        let mut state = self
+            .rate_limit_state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.provider_sections = sections;
+        state.active_is_third_party = active_is_third_party;
+    }
+
     pub(crate) fn usage_url(&self) -> Option<&'static str> {
         self.show_chatgpt_usage_link.then_some(CHATGPT_USAGE_URL)
     }
@@ -372,6 +391,8 @@ impl StatusReport {
             account,
             rate_limits,
             refreshing_rate_limits,
+            provider_sections: Vec::new(),
+            active_is_third_party: false,
         };
         rate_limit_state.update_quota_plan(quota_plan);
         let thread_usage = StatusThreadUsage::default();
@@ -745,18 +766,37 @@ impl StatusReport {
         crate::uses_fork_updates() || cfg!(all(test, target_os = "linux"))
     }
 
-    pub(crate) fn tab_titles() -> &'static [&'static str] {
+    pub(crate) fn tab_titles(&self) -> Vec<&'static str> {
+        let mut titles = vec!["Overview", "Configuration", "Session"];
         if Self::show_updates() {
-            &["Overview", "Configuration", "Session", "Updates"]
-        } else {
-            &["Overview", "Configuration", "Session"]
+            titles.push("Updates");
         }
+        if !self
+            .rate_limit_state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .provider_sections
+            .is_empty()
+        {
+            titles.push("Providers");
+        }
+        titles
+    }
+
+    fn providers(&self, width: u16) -> Option<StatusTab> {
+        let state = self
+            .rate_limit_state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (!state.provider_sections.is_empty())
+            .then(|| providers_tab(&state.provider_sections, width))
     }
 
     // [ag] Read the latest fork status each time the panel renders.
     pub(crate) fn tabs(&self, width: u16) -> Vec<StatusTab> {
         let mut tabs = Vec::from(self.render_sections(width, StatusLayout::Tabs));
         tabs.extend(self.updates(width));
+        tabs.extend(self.providers(width));
         tabs
     }
 
@@ -830,6 +870,10 @@ impl StatusReport {
             self.render_sections(width, StatusLayout::FullReport);
         configuration.lines.extend(session.lines);
         configuration.lines.extend(overview.lines);
+        if let Some(providers) = self.providers(width) {
+            configuration.lines.push(Default::default());
+            configuration.lines.extend(providers.lines);
+        }
         // [ag] Include Updates when copying the full report.
         if let Some(updates) = self.updates(width)
             && !updates.lines.is_empty()
@@ -904,8 +948,18 @@ impl StatusReport {
         if self.token_usage.context_window.is_some() {
             push_label(&mut labels, &mut seen, "Context window");
         }
-        self.collect_rate_limit_labels(&rate_limit_state, &mut seen, &mut labels);
-        self.thread_usage.push_labels(&mut labels, &mut seen);
+        let active_provider = rate_limit_state
+            .provider_sections
+            .first()
+            .filter(|_| rate_limit_state.active_is_third_party);
+        if let Some((_, fields)) = active_provider {
+            for (label, _) in fields {
+                push_label(&mut labels, &mut seen, label);
+            }
+        } else {
+            self.collect_rate_limit_labels(&rate_limit_state, &mut seen, &mut labels);
+            self.thread_usage.push_labels(&mut labels, &mut seen);
+        }
 
         // The panel supplies its own gutter and limits long labels to leave room for values.
         let (max_label_width, field_indent) = if tabbed {
@@ -1000,8 +1054,10 @@ impl StatusReport {
             session.push(formatter.row("Forked from", vec![Span::from(forked_from.clone())]));
         }
 
-        for (name, value) in &self.provider_usage {
-            overview.push(formatter.row(name, vec![Span::from(value.clone())]));
+        if rate_limit_state.provider_sections.is_empty() {
+            for (name, value) in &self.provider_usage {
+                overview.push(formatter.row(name, vec![Span::from(value.clone())]));
+            }
         }
 
         // Hide token usage only for ChatGPT subscribers
@@ -1023,11 +1079,19 @@ impl StatusReport {
             overview.push(formatter.row_with_value("Context window", spans, value));
         }
 
-        overview.extend(self.rate_limit_rows(&rate_limit_state, available_width, &formatter));
-        let thread_usage_rows = self.thread_usage.rows(&formatter, value_width);
-        if !thread_usage_rows.is_empty() {
-            overview.push(ReportRow::spacer());
-            overview.extend(thread_usage_rows);
+        if let Some(section) = active_provider {
+            // [ag] The full report already includes all providers.
+            if tabbed {
+                overview.push(ReportRow::spacer());
+                overview.extend(provider_rows(section, &formatter));
+            }
+        } else {
+            overview.extend(self.rate_limit_rows(&rate_limit_state, available_width, &formatter));
+            let thread_usage_rows = self.thread_usage.rows(&formatter, value_width);
+            if !thread_usage_rows.is_empty() {
+                overview.push(ReportRow::spacer());
+                overview.extend(thread_usage_rows);
+            }
         }
 
         // Leave room for the two-column title mark even in a tiny terminal.

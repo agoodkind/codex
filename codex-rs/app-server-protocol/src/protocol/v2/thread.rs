@@ -2354,6 +2354,15 @@ pub struct ThreadTimelineListResponse {
     pub active_realtime_session_at_page_start: Option<String>,
 }
 
+/// [ag] A response reported the request or text allowance for this thread's provider.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadProviderRateLimitsUpdatedNotification {
+    pub thread_id: String,
+    pub rate_limits: codex_protocol::protocol::ProviderRateLimits,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]

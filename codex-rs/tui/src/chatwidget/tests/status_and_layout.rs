@@ -1637,16 +1637,11 @@ async fn provider_monthly_spend_warns_once_per_threshold_and_refreshes_the_notic
     let notice = chat.usage_notice(/*width*/ 88).unwrap().to_string();
     insta::assert_snapshot!(notice, @"⚠ monthly spend limit: 10% left · /status");
 
-    // When a more urgent rolling warning clears, the monthly notice becomes visible again.
+    // [ag] ChatGPT updates cannot hide this provider's spending notice.
     let mut rolling = snapshot(/*percent*/ 96.0);
     rolling.primary.as_mut().unwrap().window_duration_mins = Some(300);
     chat.on_rolling_rate_limit_snapshot(rolling.clone());
-    assert!(
-        chat.usage_notice(/*width*/ 88)
-            .unwrap()
-            .to_string()
-            .contains("5h limit")
-    );
+    assert_eq!(chat.usage_notice(88).unwrap().to_string(), notice);
     rolling.primary.as_mut().unwrap().used_percent = 10;
     chat.on_rolling_rate_limit_snapshot(rolling);
     assert_eq!(chat.usage_notice(/*width*/ 88).unwrap().to_string(), notice);
@@ -1691,51 +1686,87 @@ async fn provider_monthly_spend_warns_once_per_threshold_and_refreshes_the_notic
 }
 
 #[tokio::test]
-async fn custom_provider_warns_from_turn_without_rate_limit_switch_prompt() {
-    let (mut chat, mut rx, _) = make_chatwidget_manual(Some("gpt-5")).await;
-    chat.config.model_provider_id = "custom".into();
-    chat.requires_openai_auth = false;
-    let mut usage = snapshot(/*percent*/ 96.0);
-    usage.primary.as_mut().unwrap().window_duration_mins = Some(10080);
-    chat.on_rolling_rate_limit_snapshot(usage.clone());
+async fn ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshold() {
+    use crate::bottom_pane::StatusLineItem;
+    use codex_protocol::protocol::ProviderLimit;
+    use codex_protocol::protocol::ProviderRateLimits;
 
-    let warnings = drain_insert_history_transcript(&mut rx);
-    insta::assert_snapshot!(lines_to_single_string(&warnings.concat()), @r"
-    ⚠ Heads up, you have less than 5% of your weekly limit left.
-    ");
+    let (mut chat, mut rx, _) = make_chatwidget_manual(Some("gpt-5")).await;
+    chat.set_model_provider("custom");
+    chat.requires_openai_auth = false;
+    let mut usage = snapshot(96.0);
+    usage.primary.as_mut().unwrap().window_duration_mins = Some(10080);
+    chat.on_rolling_rate_limit_snapshot(usage);
+    assert!(drain_insert_history_transcript(&mut rx).is_empty());
+    assert!(chat.usage_notice(160).is_none());
     assert!(matches!(
         chat.rate_limit_switch_prompt,
         RateLimitSwitchPromptState::Idle
     ));
-    let notice = chat.usage_notice(/*width*/ 160).unwrap().to_string();
-    insta::assert_snapshot!(notice, @"⚠ weekly limit: only 4% left");
-
-    let mut sparse = snapshot(/*percent*/ 40.0);
-    sparse.primary.as_mut().unwrap().window_duration_mins = Some(300);
-    sparse.secondary = sparse.primary.take();
-    chat.on_rolling_rate_limit_snapshot(sparse);
     assert_eq!(
-        chat.usage_notice(/*width*/ 160).unwrap().to_string(),
-        notice
+        chat.status_line_value_for_item(StatusLineItem::WeeklyLimit),
+        None
     );
 
-    usage.primary.as_mut().unwrap().window_duration_mins = None;
-    usage.primary.as_mut().unwrap().used_percent = 10;
-    chat.on_rolling_rate_limit_snapshot(usage);
-    assert!(chat.usage_notice(/*width*/ 160).is_none());
-
+    let reading = |id: &str, model: &str, at, left| ProviderRateLimits {
+        provider: id.into(),
+        model: model.into(),
+        observed_at_ms: at,
+        requests: Some(ProviderLimit {
+            limit: Some(100),
+            remaining: Some(left),
+            resets_at_ms: None,
+        }),
+        tokens: Some(ProviderLimit {
+            limit: Some(100_000),
+            remaining: Some(75_000),
+            resets_at_ms: None,
+        }),
+        ..Default::default()
+    };
+    let model = chat.current_model().to_owned();
+    chat.receive_provider_limits(reading("custom", &model, 1, 98));
+    chat.receive_provider_limits(reading("other", &model, 2, 0));
+    chat.receive_provider_limits(reading("custom", "other-model", 2, 0));
+    assert!(drain_insert_history_transcript(&mut rx).is_empty());
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::FiveHourLimit),
+        Some("Request limit 98% left".into())
+    );
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::WeeklyLimit),
+        Some("Text limit 75% left".into())
+    );
+    for (at, left, warnings) in [
+        (3, 25, 1),
+        (4, 20, 0),
+        (5, 0, 1),
+        (6, 0, 0),
+        (7, 80, 0),
+        (8, 20, 1),
+    ] {
+        chat.receive_provider_limits(reading("custom", &model, at, left));
+        assert_eq!(drain_insert_history_transcript(&mut rx).len(), warnings);
+        assert_eq!(chat.usage_notice(160).is_some(), left <= 25);
+    }
+    chat.receive_provider_limits(reading("custom", &model, 1, 99));
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::FiveHourLimit),
+        Some("Request limit 20% left".into())
+    );
+    let mut expired = reading("custom", &model, 9, 0);
+    expired.requests.as_mut().unwrap().resets_at_ms = Some(10);
+    chat.receive_provider_limits(expired);
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::FiveHourLimit),
+        None
+    );
+    assert!(chat.usage_notice(160).is_none());
     chat.dispatch_command(SlashCommand::Status);
-    let status = render_bottom_popup(&chat, /*width*/ 100);
-    let limits = status
-        .lines()
-        .filter(|line| line.contains("limit:"))
-        .map(|line| line.trim_matches(['│', ' ']))
-        .collect::<Vec<_>>()
-        .join("\n");
-    insta::assert_snapshot!(limits, @r"
-    Weekly limit:        [██████████████████░░] 90% left
-    5h limit:            [████████████░░░░░░░░] 60% left
-    ");
+    let status = render_bottom_popup(&chat, 120);
+    assert!(!status.contains("Weekly limit"), "{status}");
+    assert!(status.contains("Expired"), "{status}");
+    assert!(status.contains("75,000 of 100,000 tokens left"), "{status}");
 }
 
 #[tokio::test]

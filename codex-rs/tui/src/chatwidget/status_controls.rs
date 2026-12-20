@@ -292,6 +292,7 @@ impl ChatWidget {
         let report = Arc::new(report);
         self.dismiss_status_view();
         self.active_status = Arc::downgrade(&report);
+        self.start_provider_status();
         // [ag] The server serving this conversation can change while the tab is open.
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if crate::uses_fork_updates() {
@@ -344,6 +345,7 @@ impl ChatWidget {
             .cloned()
             .collect();
         report.finish_rate_limit_refresh(&rate_limit_snapshots, self.quota_plan, Local::now());
+        self.update_provider_sections();
         self.request_redraw();
     }
 

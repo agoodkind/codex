@@ -2146,6 +2146,7 @@ impl Session {
                     .get::<crate::client::QuoteGuardianReplies>()
                     .is_some(),
             )
+            .with_provider_limit_id(&config.model_provider_id)
             .with_provider_history_boundary(
                 thread_extension_data.get::<crate::ProviderChanged>().is_some()
                     || Self::provider_history_changed(initial_history.get_rollout_items(), &config.model_provider_id),

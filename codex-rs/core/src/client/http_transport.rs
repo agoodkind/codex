@@ -1,20 +1,80 @@
 //! Scope the routing token and HTTP pool to one owner and turn. Rebuild and sign every request.
 
 use super::CurrentClientSetup;
+use async_channel::Sender;
 use codex_api::ReqwestTransport;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClient;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::HttpClientReuseKey;
+use codex_http_client::HttpTransport;
+use codex_http_client::Request;
+use codex_http_client::Response;
+use codex_http_client::StreamResponse;
+use codex_http_client::TransportError;
 use codex_login::AuthOwner;
 use codex_login::default_client::ClientRedirectPolicy;
 use codex_login::default_client::create_client_for_route_with_settings;
 use codex_login::default_client::default_headers;
 use codex_model_provider::ResponsesConnectionKey;
 use codex_protocol::error::Result;
+use codex_protocol::protocol::Event;
+use codex_protocol::protocol::EventMsg;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use tokio::sync::oneshot;
+
+/// [ag] Observe each HTTP attempt before the retry policy can consume a 429 response.
+pub(super) struct ProviderLimitTransport<'a, T> {
+    pub(super) inner: T,
+    pub(super) sender: Option<&'a Sender<Event>>,
+    pub(super) provider: Option<&'a str>,
+    pub(super) model: &'a str,
+    pub(super) turn_id: Option<&'a str>,
+}
+
+impl<T: HttpTransport> HttpTransport for ProviderLimitTransport<'_, T> {
+    fn without_request_logging(self) -> Self {
+        Self {
+            inner: self.inner.without_request_logging(),
+            ..self
+        }
+    }
+
+    async fn execute(&self, req: Request) -> std::result::Result<Response, TransportError> {
+        self.inner.execute(req).await
+    }
+
+    async fn stream(&self, req: Request) -> std::result::Result<StreamResponse, TransportError> {
+        let result = self.inner.stream(req).await;
+        let (Some(sender), Some(provider), Some(turn_id)) =
+            (self.sender, self.provider, self.turn_id)
+        else {
+            return result;
+        };
+        let headers = match &result {
+            Ok(response) => &response.headers,
+            Err(TransportError::Http {
+                status: http::StatusCode::TOO_MANY_REQUESTS,
+                headers: Some(headers),
+                ..
+            }) => headers,
+            _ => return result,
+        };
+        if let Some(limits) = codex_api::parse_provider_rate_limits(
+            headers,
+            provider,
+            self.model,
+            chrono::Utc::now().timestamp_millis(),
+        ) {
+            let _ = sender.try_send(Event {
+                id: turn_id.to_owned(),
+                msg: EventMsg::ProviderRateLimits(limits),
+            });
+        }
+        result
+    }
+}
 
 pub(crate) struct ResponsesTurnState {
     pub(super) owner: Option<AuthOwner>,

@@ -3910,6 +3910,85 @@
       ],
       "type": "object"
     },
+    "ProviderLimit": {
+      "description": "[ag] A provider can report any subset of the standard rate limit headers.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "remaining": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "resetsAtMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderRateLimits": {
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "observedAtMs": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "projectTokens": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProviderLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "type": "string"
+        },
+        "requests": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProviderLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokens": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProviderLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "model",
+        "observedAtMs",
+        "provider"
+      ],
+      "type": "object"
+    },
     "RateLimitReachedType": {
       "enum": [
         "rate_limit_reached",
@@ -6114,6 +6193,22 @@
       },
       "required": [
         "projectId",
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "ThreadProviderRateLimitsUpdatedNotification": {
+      "description": "[ag] A response reported the request or text allowance for this thread's provider.",
+      "properties": {
+        "rateLimits": {
+          "$ref": "#/definitions/ProviderRateLimits"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rateLimits",
         "threadId"
       ],
       "type": "object"
@@ -8353,6 +8448,26 @@
         "params"
       ],
       "title": "Thread/settings/updatedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "thread/providerRateLimits/updated"
+          ],
+          "title": "Thread/providerRateLimits/updatedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadProviderRateLimitsUpdatedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Thread/providerRateLimits/updatedNotification",
       "type": "object"
     },
     {

@@ -77,6 +77,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::EnvironmentConnected(_)
         | ServerNotification::EnvironmentDisconnected(_)
         | ServerNotification::ThreadSettingsUpdated(_)
+        | ServerNotification::ThreadProviderRateLimitsUpdated(_)
         | ServerNotification::ThreadTokenUsageUpdated(_)
         | ServerNotification::ThreadSampleTextDelta(_)
         | ServerNotification::TurnStarted(_)

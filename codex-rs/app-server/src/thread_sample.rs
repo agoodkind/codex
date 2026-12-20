@@ -4,11 +4,13 @@
 use crate::connection_rpc_gate::ConnectionRpcGate;
 use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
+use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::ConnectionRequestId;
 use crate::outgoing_message::OutgoingMessageSender;
 use crate::request_processors::build_legacy_api_turns_from_rollout_items;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ServerNotification;
+use codex_app_server_protocol::ThreadProviderRateLimitsUpdatedNotification;
 use codex_app_server_protocol::ThreadSampleParams;
 use codex_app_server_protocol::ThreadSampleResponse;
 use codex_app_server_protocol::ThreadSampleTextDeltaNotification;
@@ -89,7 +91,7 @@ pub(crate) async fn generate_sample(
     task: SampleTask,
     tasks: &TaskTracker,
     rpc_gate: Arc<ConnectionRpcGate>,
-    outgoing: &OutgoingMessageSender,
+    outgoing: &Arc<OutgoingMessageSender>,
     request_id: &ConnectionRequestId,
 ) -> SampleResult {
     let deadline = Instant::now() + SAMPLE_TIMEOUT;
@@ -105,11 +107,15 @@ pub(crate) async fn generate_sample(
         .then(|| mpsc::channel(/*buffer*/ 16))
         .unzip();
     let cancellation = task.cancellation.clone();
+    let sample_outgoing = Arc::clone(outgoing);
+    let connection_id = request_id.connection_id;
     let originator = AuthStorageOriginator::current();
     tasks.spawn(async move {
         rpc_gate
             .run(originator.scope(async move {
-                let result = Box::pin(task.run(deadline, delta_sender)).await;
+                let result =
+                    Box::pin(task.run(deadline, delta_sender, &sample_outgoing, connection_id))
+                        .await;
                 let _ = sender.send(result);
             }))
             .await;
@@ -148,6 +154,8 @@ impl SampleTask {
         self,
         deadline: Instant,
         delta_sender: Option<mpsc::Sender<String>>,
+        outgoing: &OutgoingMessageSender,
+        connection_id: ConnectionId,
     ) -> SampleResult {
         let Self {
             manager,
@@ -385,16 +393,39 @@ impl SampleTask {
                 return Err(internal_error("sample turn was not admitted"));
             }
             loop {
+                // [ag] Deliver queued limits even when the sample response is already ready.
                 let event = tokio::select! {
                     biased;
-                    result = &mut receiver => {
-                        return result.map_err(|_| internal_error("sample request stopped"))?;
-                    }
                     event = fork.thread.next_event() => {
                         event.map_err(|error| internal_error(error.to_string()))?
                     }
+                    result = &mut receiver => {
+                        return result.map_err(|_| internal_error("sample request stopped"))?;
+                    }
                 };
+                if matches!(
+                    event.msg,
+                    EventMsg::TurnComplete(_)
+                        | EventMsg::TurnAborted(_)
+                        | EventMsg::ShutdownComplete
+                ) && let Ok(result) = receiver.try_recv()
+                {
+                    return result;
+                }
                 match event.msg {
+                    EventMsg::ProviderRateLimits(rate_limits) => {
+                        outgoing
+                            .send_server_notification_to_connections(
+                                &[connection_id],
+                                ServerNotification::ThreadProviderRateLimitsUpdated(
+                                    ThreadProviderRateLimitsUpdatedNotification {
+                                        thread_id: id.to_string(),
+                                        rate_limits,
+                                    },
+                                ),
+                            )
+                            .await;
+                    }
                     EventMsg::TurnComplete(turn) => {
                         return Err(internal_error(turn.error.map_or_else(
                             || "sample completed without a response".to_string(),

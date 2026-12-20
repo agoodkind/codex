@@ -1216,6 +1216,9 @@ impl AccountRequestProcessor {
         &self,
         params: GetAccountRateLimitsParams,
     ) -> Result<GetAccountRateLimitsResponse, JSONRPCErrorError> {
+        if params.provider_id.is_some() && params.thread_id.is_some() {
+            return Err(invalid_request("Specify either providerId or threadId."));
+        }
         if let Some(thread_id) = params.thread_id.as_deref() {
             let thread_id = ThreadId::from_string(thread_id)
                 .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
@@ -1243,7 +1246,26 @@ impl AccountRequestProcessor {
             .load_latest_config(/*fallback_cwd*/ None)
             .await
             .map_err(|err| config_load_error(&err))?;
-        if params.thread_id.is_none() && config.model_provider.usage_url.is_some() {
+        // [ag] Resolve the ID on the server. The client cannot supply a usage URL.
+        if let Some(id) = params.provider_id.as_deref() {
+            let mut selected = config.clone();
+            selected.model_provider = config
+                .model_providers
+                .get(id)
+                .ok_or_else(|| usage::unavailable(id))?
+                .clone();
+            selected.model_provider_id = id.to_owned();
+            self.config_manager
+                .check_thread_model_provider(&selected)
+                .await
+                .map_err(|err| config_load_error(&err))?;
+            if selected.model_provider.usage_url.is_some() {
+                return usage::read(&selected, Arc::clone(&self.auth_manager)).await;
+            }
+            if !provider_uses_first_party_auth_path(&selected.model_provider) {
+                return Err(usage::unavailable(id));
+            }
+        } else if params.thread_id.is_none() && config.model_provider.usage_url.is_some() {
             return usage::read(&config, Arc::clone(&self.auth_manager)).await;
         }
 

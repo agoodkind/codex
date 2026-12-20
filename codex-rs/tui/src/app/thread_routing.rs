@@ -1462,6 +1462,7 @@ impl App {
                         | ServerNotification::ThreadStatusChanged(_)
                         | ServerNotification::ThreadReadStateChanged(_)
                         | ServerNotification::ThreadTokenUsageUpdated(_)
+                        | ServerNotification::ThreadProviderRateLimitsUpdated(_)
                         | ServerNotification::ThreadNameUpdated(_)
                         | ServerNotification::ThreadProjectUpdated(_)
                         | ServerNotification::ThreadQueueChanged(_)

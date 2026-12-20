@@ -446,7 +446,8 @@ impl ChatWidget {
                     | RateLimitSwitchPromptState::Recovering { .. } => {}
                 }
             }
-            let should_warn_about_rate_limit_usage = is_codex_limit && !has_workspace_credits;
+            let should_warn_about_rate_limit_usage =
+                is_codex_limit && !has_workspace_credits && !self.uses_provider_limits();
             let warnings = if should_warn_about_rate_limit_usage {
                 self.rate_limit_warnings.take_warnings(
                     self.plan_type,
@@ -608,6 +609,9 @@ impl ChatWidget {
     }
 
     pub(super) fn maybe_show_pending_rate_limit_prompt(&mut self) {
+        if self.uses_provider_limits() {
+            return;
+        }
         if self.has_applicable_backend_banner()
             || matches!(
                 self.rate_limit_switch_prompt,

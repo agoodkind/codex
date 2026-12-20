@@ -7,6 +7,10 @@
  */
 export type GetAccountRateLimitsParams = {
 /**
+ * [ag] Read a configured provider's usage without changing the active provider.
+ */
+providerId?: string | null,
+/**
  * Use the loaded thread's provider for this account-wide read. Omit for the default provider.
  */
 threadId?: string | null,

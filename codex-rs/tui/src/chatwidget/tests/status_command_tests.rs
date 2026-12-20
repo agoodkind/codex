@@ -10,6 +10,62 @@ fn report(chat: &ChatWidget) -> Arc<StatusReport> {
 }
 
 #[tokio::test]
+async fn ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selected_provider() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
+    chat.show_status(None);
+    let status = report(&chat);
+    let limits = [crate::status::rate_limit_snapshot_display(
+        &snapshot(30.0),
+        chrono::Local::now(),
+    )];
+    status.finish_rate_limit_refresh(&limits, None, chrono::Local::now());
+    let sections = |remaining: &str| {
+        vec![
+            (
+                "Clyde".into(),
+                vec![("Request limit".into(), "98% left".into())],
+            ),
+            (
+                "ChatGPT".into(),
+                crate::status::provider_limit_rows(&limits),
+            ),
+            (
+                "Other".into(),
+                vec![("Request limit".into(), remaining.into())],
+            ),
+        ]
+    };
+    status.set_provider_sections(sections("75% left"), true);
+    let overview = render_bottom_popup(&chat, 100);
+    assert!(overview.contains("98% left"), "{overview}");
+    assert!(!overview.contains("70% left") && !overview.contains("75% left"));
+
+    chat.handle_key_event(KeyCode::Left.into());
+    let providers = render_bottom_popup(&chat, 100);
+    for expected in [
+        "Providers",
+        "Clyde",
+        "ChatGPT",
+        "70% left",
+        "Other",
+        "75% left",
+    ] {
+        assert!(providers.contains(expected), "{providers}");
+    }
+    chat.handle_key_event(KeyCode::End.into());
+    status.set_provider_sections(sections("60% left"), true);
+    let bottom = render_bottom_popup_at_size(&chat, 42, 9);
+    assert!(bottom.contains("60% left"), "{bottom}");
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert_matches!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .find(|event| matches!(event, AppEvent::CopySelection { .. })),
+        Some(AppEvent::CopySelection { text, .. }) if text.as_ref() == "60% left"
+    );
+    assert!(status.copy_text().contains("60% left"));
+}
+
+#[tokio::test]
 async fn status_command_renders_immediately_and_refreshes_rate_limits_for_chatgpt_auth() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     set_chatgpt_auth(&mut chat);

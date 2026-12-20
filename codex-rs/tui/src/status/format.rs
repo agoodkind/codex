@@ -18,6 +18,8 @@ pub(crate) enum StatusFieldId {
     Secondary(String, Option<i64>),
     Credits(String),
     Monthly(String),
+    // [ag] Keep repeated fields distinct across providers and models.
+    Provider(String, String, usize),
 }
 
 #[derive(Clone)]

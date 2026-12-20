@@ -881,6 +881,17 @@ impl ChatWidget {
             StatusLineItem::ContextUsed => self
                 .status_line_context_used_percent()
                 .map(|used| format!("Context {used}% used")),
+            StatusLineItem::FiveHourLimit if self.uses_provider_limits() => {
+                self.provider_status_line(true)
+            }
+            StatusLineItem::WeeklyLimit if self.uses_provider_limits() => {
+                self.provider_status_line(false)
+            }
+            StatusLineItem::ThreadCredits | StatusLineItem::EstimatedThreadCost
+                if self.uses_provider_limits() =>
+            {
+                None
+            }
             StatusLineItem::FiveHourLimit => {
                 let (window, is_secondary) = self
                     .rate_limit_snapshots_by_limit_id

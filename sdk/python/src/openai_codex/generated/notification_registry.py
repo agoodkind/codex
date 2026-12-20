@@ -64,6 +64,7 @@ from .v2_all import ThreadGoalUpdatedNotification
 from .v2_all import ThreadNameUpdatedNotification
 from .v2_all import ThreadPredictionUpdatedNotification
 from .v2_all import ThreadProjectUpdatedNotification
+from .v2_all import ThreadProviderRateLimitsUpdatedNotification
 from .v2_all import ThreadQueueChangedNotification
 from .v2_all import ThreadReadStateChangedNotification
 from .v2_all import ThreadRealtimeClosedNotification
@@ -154,6 +155,7 @@ KnownNotificationPayload: TypeAlias = (
     | ThreadNameUpdatedNotification
     | ThreadPredictionUpdatedNotification
     | ThreadProjectUpdatedNotification
+    | ThreadProviderRateLimitsUpdatedNotification
     | ThreadQueueChangedNotification
     | ThreadReadStateChangedNotification
     | ThreadRealtimeClosedNotification
@@ -247,6 +249,7 @@ NOTIFICATION_MODELS: dict[str, type[KnownNotificationPayload]] = {
     "thread/name/updated": ThreadNameUpdatedNotification,
     "thread/prediction/updated": ThreadPredictionUpdatedNotification,
     "thread/project/updated": ThreadProjectUpdatedNotification,
+    "thread/providerRateLimits/updated": ThreadProviderRateLimitsUpdatedNotification,
     "thread/queue/changed": ThreadQueueChangedNotification,
     "thread/readState/changed": ThreadReadStateChangedNotification,
     "thread/realtime/closed": ThreadRealtimeClosedNotification,

@@ -108,6 +108,7 @@ pub use crate::images::ImageResponse;
 pub use crate::provider::Provider;
 pub use crate::provider::RetryConfig;
 pub use crate::provider::is_azure_responses_provider;
+pub use crate::rate_limits::parse_provider_rate_limits;
 pub use crate::requests::Compression;
 pub use crate::search::AllowedCaller;
 pub use crate::search::ApproximateLocation;

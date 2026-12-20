@@ -81,7 +81,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn backend_banner_fallback(&mut self) -> Option<AutomaticModelSwitch> {
-        if !self.has_chatgpt_account || !self.requires_openai_auth {
+        if self.uses_provider_limits() || !self.has_chatgpt_account || !self.requires_openai_auth {
             return None;
         }
         if self.current_model() == LUNA_RESERVE_MODEL
@@ -393,6 +393,9 @@ impl ChatWidget {
 
     pub(super) fn refresh_backend_banner_visibility(&mut self) {
         let banner = self.backend_banner_state.banner.as_ref().filter(|banner| {
+            if self.uses_provider_limits() {
+                return false;
+            }
             // Keep recovery actions available while switching, including on older servers
             // without settings/update. The copy below describes the accepted model only.
             if banner.banner_type == LUNA_RESERVE_BANNER {

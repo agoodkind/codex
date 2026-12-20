@@ -1,5 +1,7 @@
 use codex_protocol::account::PlanType;
 use codex_protocol::protocol::CreditsSnapshot;
+use codex_protocol::protocol::ProviderLimit;
+use codex_protocol::protocol::ProviderRateLimits;
 use codex_protocol::protocol::RateLimitReachedType;
 use codex_protocol::protocol::RateLimitSnapshot;
 use codex_protocol::protocol::RateLimitWindow;
@@ -17,6 +19,79 @@ impl Display for RateLimitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message)
     }
+}
+
+/// [ag] Keep the provider's counts separate from ChatGPT subscription windows.
+pub fn parse_provider_rate_limits(
+    headers: &HeaderMap,
+    provider: &str,
+    model: &str,
+    observed_at_ms: i64,
+) -> Option<ProviderRateLimits> {
+    let read = |resource: &str| {
+        let value = |field: &str| {
+            parse_header_str(headers, &format!("x-ratelimit-{field}-{resource}")).map(str::trim)
+        };
+        let count = |field| value(field)?.parse::<u64>().ok();
+        let limit = count("limit");
+        let remaining = count("remaining").filter(|left| limit.is_none_or(|max| *left <= max));
+        let resets_at_ms = value("reset")
+            .and_then(reset_delay_ms)
+            .and_then(|delay| observed_at_ms.checked_add(delay));
+        let reading = ProviderLimit {
+            limit,
+            remaining,
+            resets_at_ms,
+        };
+        (reading != ProviderLimit::default()).then_some(reading)
+    };
+    let requests = read("requests");
+    let tokens = read("tokens");
+    let project_tokens = read("project-tokens");
+    if requests.is_none() && tokens.is_none() && project_tokens.is_none() {
+        return None;
+    }
+    Some(ProviderRateLimits {
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        observed_at_ms,
+        requests,
+        tokens,
+        project_tokens,
+    })
+}
+
+/// Reset headers use durations such as 6m0s, 1.5s or 250ms.
+fn reset_delay_ms(mut value: &str) -> Option<i64> {
+    let mut total = 0_i64;
+    let mut previous = i64::MAX;
+    while !value.is_empty() {
+        let end = value.find(|ch: char| !ch.is_ascii_digit() && ch != '.')?;
+        let (number, suffix) = value.split_at(end);
+        let (scale, rest) = [
+            ("ms", 1_i64),
+            ("s", 1_000),
+            ("m", 60_000),
+            ("h", 3_600_000),
+            ("d", 86_400_000),
+        ]
+        .into_iter()
+        .find_map(|(unit, scale)| Some((scale, suffix.strip_prefix(unit)?)))?;
+        if scale >= previous {
+            return None;
+        }
+        let (whole, fraction) = number.split_once('.').unwrap_or((number, "0"));
+        let whole = whole.parse::<i64>().ok()?.checked_mul(scale)?;
+        if fraction.len() > 9 {
+            return None;
+        }
+        let fractional_ms =
+            fraction.parse::<i64>().ok()? * scale / 10_i64.pow(fraction.len() as u32);
+        total = total.checked_add(whole)?.checked_add(fractional_ms)?;
+        previous = scale;
+        value = rest;
+    }
+    (previous != i64::MAX).then_some(total)
 }
 
 /// Parses the default Codex rate-limit header family into a `RateLimitSnapshot`.
@@ -276,6 +351,71 @@ mod tests {
     use super::*;
     use http::HeaderValue;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn ag_provider_limits_preserve_independent_counts_and_reset_times() {
+        let mut headers = HeaderMap::new();
+        for (key, value) in [
+            ("x-ratelimit-limit-requests", "60"),
+            ("x-ratelimit-remaining-requests", "59"),
+            ("x-ratelimit-reset-requests", "250ms"),
+            ("x-ratelimit-remaining-tokens", "123"),
+            ("x-ratelimit-reset-tokens", "6m0s"),
+            ("x-ratelimit-limit-project-tokens", "1000"),
+            ("x-ratelimit-remaining-project-tokens", "0"),
+            ("x-ratelimit-reset-project-tokens", "1.5s"),
+        ] {
+            headers.insert(key, HeaderValue::from_static(value));
+        }
+        assert_eq!(
+            parse_provider_rate_limits(&headers, "custom", "model", 10_000),
+            Some(ProviderRateLimits {
+                provider: "custom".into(),
+                model: "model".into(),
+                observed_at_ms: 10_000,
+                requests: Some(ProviderLimit {
+                    limit: Some(60),
+                    remaining: Some(59),
+                    resets_at_ms: Some(10_250),
+                }),
+                tokens: Some(ProviderLimit {
+                    limit: None,
+                    remaining: Some(123),
+                    resets_at_ms: Some(370_000),
+                }),
+                project_tokens: Some(ProviderLimit {
+                    limit: Some(1000),
+                    remaining: Some(0),
+                    resets_at_ms: Some(11_500),
+                }),
+            }),
+        );
+    }
+
+    #[test]
+    fn ag_provider_limits_discard_invalid_values_without_losing_other_limits() {
+        let mut headers = HeaderMap::new();
+        let read =
+            |headers: &HeaderMap| parse_provider_rate_limits(headers, "custom", "model", 100);
+        assert_eq!(read(&headers), None);
+        headers.insert(
+            "x-ratelimit-remaining-tokens",
+            HeaderValue::from_static("-1"),
+        );
+        headers.insert(
+            "x-ratelimit-limit-requests",
+            HeaderValue::from_static("unknown"),
+        );
+        for value in ["", "100", "1ms2s", "1s?", "1.2.3m", "9223372036854775807ms"] {
+            headers.insert("x-ratelimit-reset-tokens", HeaderValue::from_static(value));
+            assert_eq!(read(&headers), None);
+        }
+        headers.insert(
+            "x-ratelimit-remaining-requests",
+            HeaderValue::from_static("8"),
+        );
+        assert_eq!(read(&headers).and_then(|r| r.requests?.remaining), Some(8));
+    }
 
     #[test]
     fn parse_rate_limit_for_limit_defaults_to_codex_headers() {

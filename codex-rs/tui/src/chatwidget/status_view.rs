@@ -225,7 +225,7 @@ impl StatusView {
         if area.height > 1 {
             // [ag] Use the tab titles for this build.
             render_filled_tab_bar(
-                StatusReport::tab_titles(),
+                &self.report.tab_titles(),
                 self.tab,
                 Rect {
                     y: row.y + area.height.min(HEADING_ROWS) - 1,
@@ -261,7 +261,9 @@ impl BottomPaneView for StatusView {
     fn handle_key_event(&mut self, key: KeyEvent) {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let previous = self.tab;
-        let count = StatusReport::tab_titles().len();
+        let titles = self.report.tab_titles();
+        let count = titles.len();
+        self.tab = self.tab.min(count - 1);
         match self.keys.action_for(key) {
             Some(ListAction::MoveLeft) => {
                 self.tab = (self.tab + count - 1) % count;
@@ -305,7 +307,7 @@ impl BottomPaneView for StatusView {
         }
         // [ag] Refresh on entry, not on every redraw.
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if self.tab != previous && StatusReport::tab_titles()[self.tab] == "Updates" {
+        if self.tab != previous && titles[self.tab] == "Updates" {
             let tx = self.tx.clone();
             if let Err(error) =
                 crate::fork_update::inspect(move || tx.send(AppEvent::ForkStatusChanged))
@@ -340,7 +342,7 @@ impl Renderable for StatusView {
             return;
         }
         let tabs = self.tab_reports(area.width);
-        let tab = &tabs[self.tab];
+        let tab = &tabs[self.tab.min(tabs.len() - 1)];
         self.width.set(area.width);
         let padded = render_menu_surface(area, buf);
         // The first spare row separates the report from the footer, the second from the tabs.
