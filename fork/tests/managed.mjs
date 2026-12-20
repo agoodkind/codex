@@ -12,8 +12,8 @@ const runFile = promisify(execFile);
 
 assert.equal(process.platform, "darwin");
 assert.equal(process.arch, "arm64");
-export function managedTest(smoke, legacy = false) {
-  const packages = legacy ? ["A", "B"] : ["A", "B", "C"];
+export function managedTest(smoke, singleUpdate = false) {
+  const packages = singleUpdate ? ["A", "B"] : ["A", "B", "C"];
   const sources = (smoke ? ["A"] : packages).map((suffix) => {
     const name = "CODEX_BUILD_" + suffix;
     assert(process.env[name], "Set " + name + " to the package directory");

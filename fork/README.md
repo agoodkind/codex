@@ -261,6 +261,10 @@ During a managed handoff, the server that owns the parent chat accepts `/side` a
 
 When the replacement server resumes a chat, it restores the model, reasoning effort, and collaboration mode that the original server last accepted.
 
+Compatible versions also restore the terminal’s chat tools before Codex continues an interrupted turn. For example, a side chat can use `@` to select a main chat that started after the update. Codex can read that chat and request approval to send it a message. The recipient sees the side chat as the sender.
+
+The local terminal checks that the current conversation can read other chats before offering them in the picker. When the CLI restarts, the same launcher can reconnect its open chats to the new local address.
+
 Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments.
 
 Temporary chats and their subagents transfer their model context through a private local socket. The terminal retains their transcript and queued messages in memory. Codex does not create a saved conversation for them.
@@ -366,6 +370,8 @@ Fork Rust tests:
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
 | [Daemon deadline](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_restarting_the_updater_never_renews_the_cutover_deadline` |
 | [Private checkpoint](../codex-rs/app-server/src/handoff/cutover.rs) | `ag_cutover_excludes_running_threads_and_rejects_empty_snapshots` |
+| [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
+| [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |
 | [Find during restart](../codex-rs/tui/src/transcript_view/search_tests.rs) | `ag_background_restart_restores_find_after_history_changes` |
@@ -429,7 +435,7 @@ The [model instruction test](../codex-rs/core/tests/suite/base_instructions.rs) 
 
 The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_user_input.rs) `ag_blocking_questions_wait_in_both_modes` checks that both modes request a blocking answer and resolve the request before completing the turn.
 
-[Run the package tests](tests/README.md) on an Apple silicon Mac to measure daemon exit time across two upgrades. The tests check shell and remote commands, side conversations, saved Code Mode values, approval replies and partial answers.
+[Run the package tests](tests/README.md) on an Apple silicon Mac to measure daemon exit time across two upgrades. The tests check shell and remote commands, side conversations, saved Code Mode values, approval replies and partial answers. The messaging test checks that a new main chat receives one approved message from the original side chat after each restart.
 
 The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests. In `ag_fork_works_during_a_running_parent_handoff`, the server creates an ordinary fork, a saved side chat, or a temporary side chat while the parent waits for a model response. Each case checks that the fork inherits the conversation, uses the side context once, and completes its own turn before the parent receives its reply. In `ag_blocking_question_survives_two_daemon_exits`, the client reconnects after each promotion and answers the original question once. In `ag_permission_approval_survives_two_daemon_exits`, the third server excludes an unrequested write path from the grant. In `ag_command_review_survives_two_daemon_exits`, the third server launches the command once on approval and skips it on denial.
 

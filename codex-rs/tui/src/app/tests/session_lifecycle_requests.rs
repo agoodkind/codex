@@ -6134,6 +6134,7 @@ async fn external_transport_registers_dynamic_tools_and_finds_task_mentions() ->
     let handle = restarted_app_server.request_handle();
     restarted_app_server.task_search.spawn(
         handle,
+        restarted_app_server.thread_tool_transport(),
         "bbd".to_string(),
         startup.session.thread_id,
         app.config.cwd.to_path_buf(),
@@ -6556,6 +6557,89 @@ async fn archive_current_thread_returns_to_agents() -> Result<()> {
         server.shutdown().await?;
         proxy.await??;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ag_task_mentions_check_the_current_thread_after_reattaching() -> Result<()> {
+    let (app, _home) = make_history_test_app().await?;
+    let (mut server, _, proxy) =
+        Box::pin(start_recording_app_server(&app.config, None, None)).await?;
+    // A previous terminal recorded a capability that the recovered thread lacks.
+    let previous = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "Old chat")?;
+    server.remember_task_tool_thread(previous);
+    server
+        .resume_thread(
+            &app.local_settings,
+            app.config.clone(),
+            previous,
+            crate::app_server_session::ResumeModelSettings::Reconnect,
+        )
+        .await?;
+    let saved = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "Side chat")?;
+    server
+        .start_dynamic_tool_mcp(
+            app.config.clone(),
+            Default::default(),
+            false,
+            app.app_event_tx.clone(),
+            app.dynamic_tool_status_updates.clone(),
+        )
+        .await?;
+    let mut attachment = server.attachment_view(saved);
+    let resumed = attachment
+        .resume_thread(
+            &app.local_settings,
+            app.config.clone(),
+            saved,
+            crate::app_server_session::ResumeModelSettings::PreserveSideConversation,
+        )
+        .await?;
+    assert!(resumed.task_tools_available);
+    server.install_attachment_metadata(saved, attachment.take_attachment_metadata(saved), false);
+    drop(attachment);
+    assert!(server.task_tools_available(saved));
+    let target = server.start_thread(&app.config).await?.session.thread_id;
+    let message = serde_json::from_value(serde_json::json!({
+        "type": "message", "role": "user", "content": [{"type": "input_text", "text": "New destination"}]
+    }))?;
+    server.thread_inject_items(target, vec![message]).await?;
+    crate::init_state_db_for_app_server_target(&app.config, &crate::AppServerTarget::Embedded)
+        .await?
+        .expect("state database")
+        .set_thread_preview_if_empty(target, "New destination")
+        .await
+        .expect("seed searchable thread preview");
+    server
+        .thread_set_name(target, "Bluebird".to_string())
+        .await?;
+    for id in [previous, saved] {
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        tokio::time::pause();
+        server.task_search.spawn(
+            server.request_handle(),
+            server.thread_tool_transport(),
+            "Bluebird".to_string(),
+            id,
+            app.config.cwd.to_path_buf(),
+            crate::app_event_sender::AppEventSender::new(sender),
+        );
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_millis(100)).await;
+        tokio::time::resume();
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv()).await?;
+        let Some(AppEvent::TaskSearchResult { matches, .. }) = event else {
+            panic!("expected task search results");
+        };
+        assert_eq!(
+            matches
+                .iter()
+                .any(|task| task.thread_id == target.to_string()),
+            id == saved
+        );
+    }
+    server.shutdown().await?;
+    proxy.await??;
     Ok(())
 }
 

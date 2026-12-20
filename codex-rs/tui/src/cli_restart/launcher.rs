@@ -37,6 +37,16 @@ static TICKETS: Mutex<Option<std::collections::HashMap<codex_protocol::ThreadId,
 static FAILED: OnceLock<PathBuf> = OnceLock::new();
 static NEXT: Mutex<Option<Restart>> = Mutex::new(None);
 
+// [ag] Only a replacement CLI on the private launcher socket can reuse this identity.
+static TASK_TOOL_TOKEN: OnceLock<uuid::Uuid> = OnceLock::new();
+
+pub(crate) fn task_tool_token() -> uuid::Uuid {
+    if !enabled() {
+        return uuid::Uuid::new_v4();
+    }
+    *TASK_TOOL_TOKEN.get_or_init(uuid::Uuid::new_v4)
+}
+
 pub(crate) fn original_executable() -> Option<&'static Path> {
     EXECUTABLE.get().map(|path| path.as_path())
 }
@@ -114,6 +124,11 @@ pub fn initialize() -> Result<()> {
         let _ = FAILED.set(path);
     }
     let session: Session = serde_json::from_slice(&read_frame(&socket)?)?;
+    if let Some(token) = session.task_tool_token {
+        TASK_TOOL_TOKEN
+            .set(token)
+            .map_err(|_| anyhow::anyhow!("CLI task tools already started"))?;
+    }
     *TICKETS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(

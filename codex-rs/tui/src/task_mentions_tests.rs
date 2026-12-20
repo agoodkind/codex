@@ -97,6 +97,7 @@ async fn remote_task_search_uses_indexed_title_listing() {
     let handle = AppServerRequestHandle::Remote(remote.request_handle());
     search.spawn(
         handle.clone(),
+        ThreadToolTransport::Dynamic,
         "needle".into(),
         current,
         std::env::temp_dir(),
@@ -118,6 +119,7 @@ async fn remote_task_search_uses_indexed_title_listing() {
 
     search.spawn(
         handle,
+        ThreadToolTransport::Dynamic,
         "needle".into(),
         current,
         std::env::temp_dir(),
@@ -157,6 +159,7 @@ async fn cloud_task_search_filters_the_recent_page_on_the_server() {
     let mut search = TaskSearch::default();
     search.spawn(
         AppServerClient::Cloud(client).request_handle(),
+        ThreadToolTransport::Dynamic,
         "needle".to_string(),
         ThreadId::new(),
         std::env::temp_dir(),

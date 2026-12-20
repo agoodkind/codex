@@ -615,7 +615,7 @@ impl AppServerSession {
             started_thread_from_resume_response(response, local_settings, owner, convention)
                 .await?;
         started.session.fork_parent_title = fork_parent_title;
-        if self.task_tools_available(thread_id) {
+        if self.dynamic_tool_mcp.is_some() || self.task_tools_available(thread_id) {
             self.remember_task_tool_thread(thread_id);
             started.task_tools_available = true;
         }

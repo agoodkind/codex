@@ -76,6 +76,10 @@ export function createModel({
       reply();
       return;
     }
+    holdResponse(prompt, marker, send, res);
+  }
+
+  function holdResponse(prompt, marker, send, res) {
     const id = "partial-" + prompt;
     send({
       type: "response.output_item.added",
@@ -122,14 +126,21 @@ export function createModel({
       const title = lastUser?.content?.[0]?.text?.startsWith(
         "Generate a concise, single-line task title",
       );
-      const latest = JSON.stringify(lastUser);
+      const delivery = payload.input.findLast(
+        (item) =>
+          item.type === "function_call_output" &&
+          JSON.stringify(item.output).includes("<input>probe-received-"),
+      );
+      const latest = JSON.stringify(delivery ?? lastUser);
       const prompt = title
         ? "title"
         : (latest?.match(
-            /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission)/i,
+            /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission|parent|pause|(?:message|received|target)-[a-z0-9]+)/i,
           )?.[0] ??
           (latest?.includes("Continue the unfinished work")
-            ? "probe-cut-" + generation
+            ? JSON.stringify(payload.input).includes("probe-pause")
+              ? "probe-pause"
+              : "probe-cut-" + generation
             : undefined));
       assert(prompt, "Unexpected model request");
       const index = counts.get(prompt) ?? 0;
@@ -145,12 +156,13 @@ export function createModel({
           "event: " + data.type + "\ndata: " + JSON.stringify(data) + "\n\n",
         );
       send({ type: "response.created", response: { id } });
-      const call = (name, args) =>
+      const call = (name, args, namespace) =>
         send({
           type: "response.output_item.done",
           item: {
             type: "function_call",
             name,
+            namespace,
             call_id: id,
             arguments: JSON.stringify(args),
           },
@@ -165,8 +177,70 @@ export function createModel({
             content: [{ type: "output_text", text: "reply-" + prompt }],
           },
         });
+      if (prompt === "probe-pause" || prompt.startsWith("probe-message-")) {
+        const namespace = payload.tools.find(
+          (tool) => tool.name === "mcp__codex_tui",
+        );
+        for (const name of ["read_thread", "send_message_to_thread"])
+          assert(
+            namespace?.tools.some((tool) => tool.name === name),
+            prompt + " request " + index + " did not advertise " + name,
+          );
+      }
       if (title) reply();
-      else if (prompt === "probe-command" || prompt === "probe-permission") {
+      else if (
+        prompt === "probe-parent" ||
+        prompt.startsWith("probe-target-") ||
+        delivery
+      ) {
+        assert.equal(index, 0, "Repeated message delivery");
+        reply();
+      } else if (prompt === "probe-pause") {
+        if (!index) return holdResponse(prompt, "side recovery", send, res);
+        assert.equal(index, 1, "Repeated side chat recovery");
+        assert(
+          JSON.stringify(payload.input).includes(
+            "Continue the unfinished work",
+          ),
+          "The side chat did not use forced recovery",
+        );
+        signal();
+        await verified.promise;
+        reply();
+      } else if (prompt.startsWith("probe-message-")) {
+        assert(JSON.stringify(payload.input).includes("<side_conversation>"));
+        const threadId = latest.match(/thread:\/\/([a-f0-9-]+)/)?.[1];
+        assert(threadId, "Missing destination ID");
+        if (index === 0) {
+          call("read_thread", { threadId }, "mcp__codex_tui");
+        } else {
+          const output = lastOutput(
+            payload.input,
+            "resp-" + prompt + "-" + (index - 1),
+          );
+          assert(
+            output.includes(threadId) && !output.includes("failed:"),
+            output,
+          );
+          if (index === 1) {
+            assert(
+              output.includes("reply-" + prompt.replace("message", "target")),
+              output,
+            );
+            call(
+              "send_message_to_thread",
+              {
+                threadId,
+                prompt: prompt.replace("message", "received"),
+              },
+              "mcp__codex_tui",
+            );
+          } else {
+            assert.equal(index, 2, "Repeated message request");
+            reply();
+          }
+        }
+      } else if (prompt === "probe-command" || prompt === "probe-permission") {
         assert(approvals, "Unexpected approval request outside --decisions");
         approvals.model(prompt, index, payload.input, call, reply);
       } else if (prompt === "probe-store" || prompt.startsWith("probe-read-")) {

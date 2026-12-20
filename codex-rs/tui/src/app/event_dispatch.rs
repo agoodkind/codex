@@ -2330,6 +2330,7 @@ impl App {
                     let handle = app_server.request_handle();
                     app_server.task_search.spawn(
                         handle,
+                        app_server.thread_tool_transport(),
                         query,
                         thread_id,
                         cwd,
