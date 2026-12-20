@@ -262,15 +262,49 @@ async fn run_compact_task_inner_impl(
     compaction_metadata: CompactionTurnMetadata,
 ) -> CodexResult<String> {
     let turn_context = Arc::clone(&step_context.turn);
-    let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
-        codex_hooks::SamplingKind::ForegroundCompaction,
-    );
     let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());
     let defer_start = sess.defer_compaction_start(&turn_context, compaction_metadata.phase());
     if !defer_start {
         sess.emit_turn_item_started(&turn_context, &compaction_item)
             .await;
     }
+    let mut retention = crate::compact_keep::Retention::new(&replacement_step_context.turn);
+    loop {
+        let result = Box::pin(run_local_attempt(
+            &sess,
+            &step_context,
+            &replacement_step_context,
+            &world_state,
+            compaction_metadata,
+            &compaction_item,
+            &mut retention,
+        ))
+        .await?;
+        if let Some(summary) = result {
+            return Ok(summary);
+        }
+        if !retention.reduce_if_needed(&sess, &turn_context).await {
+            return Err(CodexErr::InvalidRequest(
+                "Conversation changed during compaction. Retry /compact.".into(),
+            ));
+        }
+    }
+}
+
+async fn run_local_attempt(
+    sess: &Arc<Session>,
+    step_context: &Arc<StepContext>,
+    replacement_step_context: &Arc<StepContext>,
+    world_state: &WorldState,
+    compaction_metadata: CompactionTurnMetadata,
+    compaction_item: &TurnItem,
+    retention: &mut crate::compact_keep::Retention,
+) -> CodexResult<Option<String>> {
+    let turn_context = Arc::clone(&step_context.turn);
+    let defer_start = sess.defer_compaction_start(&turn_context, compaction_metadata.phase());
+    let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
+        codex_hooks::SamplingKind::ForegroundCompaction,
+    );
     let prompt = RenderedFragment::new(
         "user",
         AnnotatedContent::text(
@@ -285,6 +319,10 @@ async fn run_compact_task_inner_impl(
     );
 
     let mut history = sess.clone_history().await;
+    let prefix = retention
+        .keep
+        .split(&mut history, turn_context.model_client.auth_owner());
+    let prefix_snapshot = prefix.as_ref().map(|_| history.clone());
     let input_goal_ids = UserGoalUpdate::message_ids(history.raw_items());
     history.record_items(
         &[prompt.into()],
@@ -355,12 +393,13 @@ async fn run_compact_task_inner_impl(
         let attempt_result = loop {
             let result = drain_to_completed(
                 &mut request,
-                &sess,
-                &step_context,
+                sess,
+                step_context,
                 &mut client_session,
                 &responses_metadata,
                 &prompt,
-                compaction_metadata.phase(),
+                prefix.is_none()
+                    && !matches!(compaction_metadata.phase(), CompactionPhase::PostTurn),
             )
             .await;
             if budget_audio
@@ -411,14 +450,17 @@ async fn run_compact_task_inner_impl(
         }
     };
 
-    let history_snapshot = sess.clone_history().await;
-    let summary_suffix = if matches!(compaction_metadata.phase(), CompactionPhase::PostTurn) {
+    let history_snapshot = match prefix_snapshot {
+        Some(snapshot) => snapshot,
+        None => sess.clone_history().await,
+    };
+    let summary_suffix = if prefix.is_some()
+        || matches!(compaction_metadata.phase(), CompactionPhase::PostTurn)
+    {
         get_last_assistant_message_from_turn(compaction_response.output.iter())
             .filter(|summary| !summary.trim().is_empty())
             .ok_or_else(|| {
-                CodexErr::Stream(
-                    "Post-turn compaction completed without an assistant summary".to_string(),
-                )
+                CodexErr::Stream("Compaction completed without an assistant summary".to_string())
             })?
     } else {
         get_last_assistant_message_from_turn(history_snapshot.raw_items()).unwrap_or_default()
@@ -464,39 +506,77 @@ async fn run_compact_task_inner_impl(
             crate::compact_pending_input::insert_summary(new_history, summary, pending_sequence);
     }
     let rendered = world_state.render_full_with_host_roster().await;
-    let (window_number, window_ids) = sess.advance_auto_compact_window().await;
     let (updates, world_state_baseline) = sess
-        .assemble_initial_context(&replacement_step_context, rendered)
+        .assemble_initial_context(replacement_step_context, rendered)
         .await;
-    let (prefix, context) = split_prefix_updates(updates);
-    let new_history =
-        assemble_compaction_history(new_history, prefix, merge_world_state_updates(context));
-    if defer_start {
-        sess.emit_turn_item_started(&turn_context, &compaction_item)
+    let (prefix_context, context) = split_prefix_updates(updates);
+    if let Some(prefix) = prefix {
+        let installed = sess
+            .replace_compacted_history(
+                new_history,
+                replacement_step_context.to_turn_context_item(),
+                world_state_baseline,
+                Default::default(),
+                crate::session::CompactedHistoryInstallation::Prefix(
+                    crate::session::PrefixCompactionInstallation {
+                        prefix,
+                        message: summary_text,
+                        retention,
+                        prefix_context,
+                        initial_context: merge_world_state_updates(context)
+                            .into_iter()
+                            .map(ResponseItemEnvelope::new)
+                            .collect(),
+                        window_prefix_ids: world_state.window_prefix_ids().collect(),
+                        reset_world_state_sections: world_state
+                            .full_context_excluded_section_ids()
+                            .collect(),
+                        model_info: turn_context.model_info(),
+                        compaction_response_id: compaction_response.response_id,
+                        reviewer_compaction_hash: None,
+                        turn_context: &turn_context,
+                        started_item: defer_start.then_some(compaction_item),
+                    },
+                ),
+            )
             .await;
+        if !installed {
+            return Ok(None);
+        }
+    } else {
+        let (window_number, window_ids) = sess.advance_auto_compact_window().await;
+        let new_history = assemble_compaction_history(
+            new_history,
+            prefix_context,
+            merge_world_state_updates(context),
+        );
+        if defer_start {
+            sess.emit_turn_item_started(&turn_context, compaction_item)
+                .await;
+        }
+        sess.replace_compacted_history(
+            new_history,
+            replacement_step_context.to_turn_context_item(),
+            world_state_baseline,
+            /*rejected_audio_file_ids*/ Default::default(),
+            CompactedHistoryMetadata {
+                input_goal_ids,
+                message: summary_text,
+                window_number,
+                window_ids,
+                compaction_response_id: Some(compaction_response.response_id),
+                compaction_model_hash: turn_context.model_info().comp_hash.clone(),
+                reviewer_compaction_hash: None,
+            },
+        )
+        .await;
     }
-    sess.replace_compacted_history(
-        new_history,
-        replacement_step_context.to_turn_context_item(),
-        world_state_baseline,
-        /*rejected_audio_file_ids*/ Default::default(),
-        CompactedHistoryMetadata {
-            input_goal_ids,
-            message: summary_text,
-            window_number,
-            window_ids,
-            compaction_response_id: Some(compaction_response.response_id),
-            compaction_model_hash: turn_context.model_info().comp_hash.clone(),
-            reviewer_compaction_hash: None,
-        },
-    )
-    .await;
     sess.recompute_token_usage(&replacement_step_context.turn)
         .await;
 
-    sess.emit_turn_item_completed(&turn_context, compaction_item)
+    sess.emit_turn_item_completed(&turn_context, compaction_item.clone())
         .await;
-    Ok(summary_suffix)
+    Ok(Some(summary_suffix))
 }
 
 pub(crate) struct CompactionAnalyticsAttempt {
@@ -899,7 +979,7 @@ async fn drain_to_completed(
     client_session: &mut ModelClientSession,
     responses_metadata: &CodexResponsesMetadata,
     prompt: &Arc<Prompt>,
-    phase: CompactionPhase,
+    record_output: bool,
 ) -> CodexResult<CompactionResponse> {
     let turn_context = step_context.turn.as_ref();
     let mut includes_reasoning = turn_context.model_info().use_responses_lite;
@@ -956,7 +1036,7 @@ async fn drain_to_completed(
                 usage_metadata,
                 ..
             }) => {
-                if !matches!(phase, CompactionPhase::PostTurn) {
+                if record_output {
                     for item in std::mem::take(&mut output) {
                         sess.record_annotated_conversation_items(
                             turn_context,

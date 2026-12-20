@@ -138,6 +138,16 @@ Run `/rename` again to generate a fresh title, even when `tui.prompt_suggestions
 
 Set `tui.thread_title_model` to choose one model for automatic titles and `/rename` without arguments. With the default settings, `/rename` uses the conversation’s model. For automatic titles, Codex prefers `gpt-5.6-luna` when the OpenAI or cloud model list includes it and a ChatGPT account is active. Otherwise, Codex uses the conversation’s model.
 
+## Keep recent messages during compaction
+
+Enter `/compact --keep 30%` to summarize older work and keep the newest complete messages and tool exchanges that fit within 30% of the conversation’s estimated token count. Codex puts the summary before those messages. It keeps each tool call with its result, even when tools run in parallel.
+
+Set `compact_keep_percent = 30` to apply the same limit to automatic compaction and to `/compact` without arguments. Use a whole number from 0 through 99. Omitting the setting or setting it to zero preserves ordinary compaction.
+
+The command overrides the setting once. For example, `/compact --keep 0%` requests ordinary compaction for the current command. App server clients can specify the same override with the optional `keepPercent` field on `thread/compact/start`.
+
+Codex excludes system instructions from the percentage. If the summary and recent history exceed the context limit, Codex reports a smaller target and retries. If the smaller target still exceeds the limit, Codex uses ordinary compaction. The experimental token budget feature resets the context without requesting a summary and ignores this setting.
+
 ## Prompt suggestions
 
 When a writable chat in the CLI finishes a reply or proposed plan, Codex immediately requests a suggestion for that chat unless a follow-up already awaits submission. This includes main chats, forks, and saved or temporary side chats. Typing and window focus do not delay the request.
@@ -357,6 +367,8 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| Compaction settings and commands | `ag_compact_keep_percent_accepts_zero_through_ninety_nine`, `ag_compact_keep_percent_dispatches_one_override`, `ag_compact_rejects_invalid_percent_before_starting`, `ag_queued_compact_keep_percent_dispatches_after_active_turn` |
+| Recent conversation history | `ag_compact_keeps_parallel_tool_exchanges_together`, `ag_compact_excludes_instructions_and_keeps_whole_messages`, `ag_compact_retries_without_publishing_oversized_summaries`, `ag_compact_background_preserves_recent_history` |
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
@@ -462,6 +474,8 @@ Fork Rust tests:
 The [enterprise login tests](../codex-rs/app-server/tests/suite/v2/account_enterprise_tests.rs) check that file mode on macOS skips both MCP Keychain services during status checks, sign-in and account logout.
 
 The [CLI integration tests](../codex-rs/cli/tests/daemon_startup.rs) `terminal_resume_reports_codex_by_name_and_clears_on_quit` and `terminal_resume_reports_full_access_without_a_known_terminal_brand` verify the authenticated command and its removal on quit.
+
+The [compaction integration tests](../codex-rs/core/tests/suite/compact_resume_fork.rs) check that local and remote summarizers receive only older history. They verify that the next request includes the recent exchange once and that forks and resumed chats preserve it. The [app server tests](../codex-rs/app-server/tests/suite/v2/compaction.rs) check that a one-time override preserves the latest reply and that the server rejects invalid percentages before starting compaction.
 
 The [model instruction test](../codex-rs/core/tests/suite/base_instructions.rs) `ag_blocking_questions_replace_only_model_guidance` checks that Codex replaces asynchronous question instructions and preserves unrelated guidance.
 

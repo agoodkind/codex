@@ -53,7 +53,7 @@ pub(super) struct RemoteCompactV2Attempt {
 }
 
 pub(super) enum RemoteCompactV2AttemptInput<'a> {
-    Foreground(Option<&'a mut ModelClientSession>),
+    Foreground(Option<&'a mut ModelClientSession>, &'a ContextManager),
     Background(BackgroundCompactionInput),
 }
 
@@ -94,9 +94,9 @@ pub(super) async fn run_remote_compact_v2_attempt(
         mut transport,
         captured_window,
     ) = match input {
-        RemoteCompactV2AttemptInput::Foreground(client_session) => {
+        RemoteCompactV2AttemptInput::Foreground(client_session, snapshot) => {
             let model_info = turn_context.model_info();
-            let mut history = sess.clone_history().await;
+            let mut history = snapshot.clone();
             let input_goal_ids = UserGoalUpdate::message_ids(history.raw_items());
             let tools_in_history = step_context.incremental_tools_feature().is_some()
                 && history.has_tool_declarations();
@@ -380,11 +380,13 @@ pub(crate) async fn capture_background_input(
         } else {
             base_instructions
         };
-    let prefix = CompactionPrefix {
-        generation: snapshot.history_version(),
-        len: snapshot.annotated_items().len(),
-        auth_owner,
-    };
+    let prefix = crate::compact_keep::KeepPercent::for_turn(&step_context.turn)
+        .split(&mut snapshot, auth_owner.clone())
+        .unwrap_or_else(|| CompactionPrefix {
+            generation: snapshot.history_version(),
+            len: snapshot.annotated_items().len(),
+            auth_owner,
+        });
     trim_function_call_history_to_fit_context_window(
         &mut snapshot,
         &step_context.turn,

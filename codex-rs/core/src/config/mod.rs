@@ -712,6 +712,9 @@ pub struct Config {
     /// Zero disables turn-end compaction.
     pub model_post_turn_compact_threshold_percent: u8,
 
+    /// [ag] Percentage of recent conversation tokens to keep verbatim during compaction.
+    pub compact_keep_percent: u8,
+
     /// Percentage of the model's full context window at which background compaction starts.
     pub async_compaction_threshold_percent: u8,
 
@@ -3650,6 +3653,13 @@ impl Config {
                 "model_post_turn_compact_threshold_percent must be between 0 and 100",
             ));
         }
+        let compact_keep_percent = cfg.compact_keep_percent.unwrap_or_default();
+        if compact_keep_percent > 99 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "compact_keep_percent must be between 0 and 99",
+            ));
+        }
         let async_compaction_threshold_percent = cfg.features.as_ref()
             .and_then(|features| features.async_compaction.as_ref())
             .and_then(|feature| match feature {
@@ -4925,6 +4935,7 @@ impl Config {
             model_post_turn_compact_threshold_percent: cfg
                 .model_post_turn_compact_threshold_percent
                 .unwrap_or_default(),
+            compact_keep_percent,
             async_compaction_threshold_percent,
             model_provider_id,
             model_provider,

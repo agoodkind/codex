@@ -2834,7 +2834,15 @@ impl ThreadRequestProcessor {
         request_id: &ConnectionRequestId,
         params: ThreadCompactStartParams,
     ) -> Result<ThreadCompactStartResponse, JSONRPCErrorError> {
-        let ThreadCompactStartParams { thread_id } = params;
+        let ThreadCompactStartParams {
+            thread_id,
+            keep_percent,
+        } = params;
+        let op = match keep_percent {
+            Some(100..) => return Err(invalid_params("keepPercent must be between 0 and 99")),
+            Some(keep_percent) => Op::CompactWithKeep { keep_percent },
+            None => Op::Compact,
+        };
 
         let (_, thread) = self.load_thread(&thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
@@ -2842,7 +2850,7 @@ impl ThreadRequestProcessor {
             .check_thread_model_provider(thread.config().await.as_ref())
             .await
             .map_err(|error| config_load_error(&error))?;
-        self.submit_core_op(request_id, thread.as_ref(), Op::Compact)
+        self.submit_core_op(request_id, thread.as_ref(), op)
             .await
             .map_err(|err| internal_error(format!("failed to start compaction: {err}")))?;
         Ok(ThreadCompactStartResponse {})

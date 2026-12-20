@@ -1057,6 +1057,11 @@ impl ContextManager {
         self.history_version
     }
 
+    // [ag] Restrict a compaction request snapshot without resetting the live history or its metadata.
+    pub(crate) fn truncate_for_compaction(&mut self, len: usize) {
+        self.items = Arc::new(self.items[..len].to_vec());
+    }
+
     pub(crate) fn input_sequence(&self) -> u64 {
         self.sampling.last_sequence
     }
@@ -1080,26 +1085,29 @@ impl ContextManager {
         &self,
         base_instructions: &BaseInstructions,
     ) -> Option<i64> {
+        Some(self.estimate_items(&self.items, &base_instructions.text))
+    }
+
+    pub(crate) fn estimate_items(&self, items: &[ResponseItemEnvelope], instructions: &str) -> i64 {
         // Incremental windows supply instructions through history, including an empty base.
-        let has_recorded_instructions = self.has_tool_declarations()
-            || self
-                .raw_items()
-                .any(|item| BaseInstructionsFragment::text_from_item(item).is_some());
+        let has_recorded_instructions = items.iter().any(|entry| {
+            matches!(entry.item, ResponseItem::AdditionalTools { .. })
+                || BaseInstructionsFragment::text_from_item(&entry.item).is_some()
+        });
         let base_tokens = if has_recorded_instructions {
             0
         } else {
-            i64::try_from(approx_token_count(&base_instructions.text)).unwrap_or(i64::MAX)
+            i64::try_from(approx_token_count(instructions)).unwrap_or(i64::MAX)
         };
 
-        let items_tokens = self
-            .items
+        let items_tokens = items
             .iter()
             .map(|envelope| {
                 estimate_item_token_count_with_audio(&envelope.item, &self.file_audio_durations)
             })
             .fold(0i64, i64::saturating_add);
 
-        Some(base_tokens.saturating_add(items_tokens))
+        base_tokens.saturating_add(items_tokens)
     }
 
     pub(crate) fn remove_first_item(&mut self) {

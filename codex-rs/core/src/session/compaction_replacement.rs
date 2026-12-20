@@ -18,6 +18,8 @@ use codex_protocol::openai_models::ModelInfo;
 
 pub(crate) struct PrefixCompactionInstallation<'a> {
     pub(crate) prefix: CompactionPrefix,
+    pub(crate) message: String,
+    pub(crate) retention: &'a mut crate::compact_keep::Retention,
     pub(crate) prefix_context: Vec<ResponseItem>,
     pub(crate) initial_context: Vec<ResponseItemEnvelope>,
     pub(crate) window_prefix_ids: Vec<&'static str>,
@@ -102,6 +104,13 @@ impl<'a> PrefixCompactionInstallation<'a> {
         if let Some((_, after)) = framing {
             items.push(instruction(after));
         }
+        if !self.retention.fits(
+            &state.history,
+            &items,
+            &state.session_configuration.base_instructions,
+        ) {
+            return None;
+        }
         // Volatile sections must refresh in the new window even if their
         // previous messages and comparison state survived in the suffix.
         for section_id in self.reset_world_state_sections {
@@ -115,7 +124,7 @@ impl<'a> PrefixCompactionInstallation<'a> {
             world_state_baseline,
             metadata: CompactedHistoryMetadata {
                 input_goal_ids,
-                message: String::new(),
+                message: self.message,
                 window_number,
                 window_ids,
                 compaction_response_id: Some(self.compaction_response_id),

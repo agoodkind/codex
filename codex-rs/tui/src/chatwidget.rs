@@ -2040,7 +2040,9 @@ impl ChatWidget {
         if self.blocks_direct_input
             && matches!(
                 &op,
-                AppCommand::UserTurn { .. } | AppCommand::Review { .. } | AppCommand::Compact
+                AppCommand::UserTurn { .. }
+                    | AppCommand::Review { .. }
+                    | AppCommand::Compact { .. }
             )
         {
             self.add_error_message(if let Some(reason) = self.read_only_thread {
@@ -2095,7 +2097,7 @@ impl ChatWidget {
     pub(crate) fn prepare_local_op_submission(&mut self, op: &AppCommand) {
         if matches!(
             op,
-            AppCommand::Compact
+            AppCommand::Compact { .. }
                 | AppCommand::Review { .. }
                 | AppCommand::RunUserShellCommand { .. }
         ) {

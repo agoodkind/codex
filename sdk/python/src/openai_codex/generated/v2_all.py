@@ -5943,6 +5943,15 @@ class ThreadCompactStartParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    keep_percent: Annotated[
+        int | None,
+        Field(
+            alias="keepPercent",
+            description="[ag] Keep this percentage of recent conversation tokens for this compaction. Omit to use the thread setting. Zero requests ordinary compaction.",
+            ge=0,
+            le=99,
+        ),
+    ] = None
     thread_id: Annotated[str, Field(alias="threadId")]
 
 

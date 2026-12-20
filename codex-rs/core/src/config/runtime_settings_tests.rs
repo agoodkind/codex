@@ -1816,6 +1816,28 @@ async fn realtime_audio_loads_from_config_toml() -> std::io::Result<()> {
 }
 
 #[tokio::test]
+async fn ag_compact_keep_percent_accepts_zero_through_ninety_nine() -> anyhow::Result<()> {
+    let codex_home = tempdir()?;
+    for (settings, expected) in [
+        ("", Ok(0)),
+        ("compact_keep_percent = 0", Ok(0)),
+        ("compact_keep_percent = 30", Ok(30)),
+        ("compact_keep_percent = 99", Ok(99)),
+        (
+            "compact_keep_percent = 100",
+            Err(std::io::ErrorKind::InvalidInput),
+        ),
+    ] {
+        let actual = load_base_config(codex_home.abs(), toml::from_str(settings)?)
+            .await
+            .map(|config| config.compact_keep_percent)
+            .map_err(|error| error.kind());
+        assert_eq!(actual, expected, "{settings}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn async_compaction_config() {
     use std::io::ErrorKind::InvalidInput;
 

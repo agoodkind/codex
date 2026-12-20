@@ -19,6 +19,15 @@ use pretty_assertions::assert_eq;
 #[test_case::test_case(CompactionTrigger::Manual; "manual ready reuse")]
 #[tokio::test]
 async fn cancelled_turn_skips_launch_but_preserves_existing_work(trigger: CompactionTrigger) {
+    check_background_compaction(trigger, 0).await;
+}
+
+#[tokio::test]
+async fn ag_compact_background_preserves_recent_history() {
+    check_background_compaction(CompactionTrigger::Auto, 30).await;
+}
+
+async fn check_background_compaction(trigger: CompactionTrigger, keep_percent: u8) {
     let phase = CompactionPhase::MidTurn;
     let server = responses::start_mock_server().await;
     let mut provider =
@@ -36,6 +45,7 @@ async fn cancelled_turn_skips_launch_but_preserves_existing_work(trigger: Compac
                 config.model_context_window = Some(100_000);
                 config.model_auto_compact_token_limit = Some(90_000);
                 config.async_compaction_threshold_percent = 50;
+                config.compact_keep_percent = keep_percent;
                 config.model_provider = provider;
                 config.chatgpt_base_url = server_uri;
                 config.features.enable(Feature::AsyncCompaction).unwrap();
@@ -95,7 +105,18 @@ async fn cancelled_turn_skips_launch_but_preserves_existing_work(trigger: Compac
         phase: None,
         internal_chat_message_metadata_passthrough: None,
     };
-    sess.replace_history(vec![original], /*reference_context_item*/ None)
+    let mut items = vec![original];
+    let recent = "last";
+    if keep_percent > 0 {
+        items.push(
+            serde_json::from_value(serde_json::json!({
+                "type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": recent}]
+            }))
+            .unwrap(),
+        );
+    }
+    sess.replace_history(items, /*reference_context_item*/ None)
         .await;
     sess.state
         .lock()
@@ -212,11 +233,20 @@ async fn cancelled_turn_skips_launch_but_preserves_existing_work(trigger: Compac
         })
         .collect::<Vec<_>>();
     assert_eq!(summaries, ["prepared-summary"]);
+    if keep_percent > 0 {
+        assert!(history.raw_items().any(|item| matches!(item,
+            ResponseItem::Message {role, content, ..} if role == "assistant"
+                && crate::compact::content_items_to_text(content).as_deref() == Some(recent)
+        )));
+    }
     let requests = request.requests();
     assert_eq!(requests.len(), 2);
     for (index, request) in requests.into_iter().enumerate() {
         let body = request.body_json().to_string();
         assert!(body.contains("original turn"));
+        if keep_percent > 0 {
+            assert!(!body.contains(&format!("\"text\":\"{recent}\"")));
+        }
         assert!(!body.contains(rejected_file_id));
         assert_eq!(body.contains("file_expired_since_last_turn"), index == 0);
     }

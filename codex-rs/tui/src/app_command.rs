@@ -201,7 +201,9 @@ pub(crate) enum AppCommand {
         cwd: PathUri,
         force_reload: bool,
     },
-    Compact,
+    Compact {
+        keep_percent: Option<u8>,
+    },
     SetThreadName {
         name: String,
     },
@@ -382,10 +384,6 @@ impl AppCommand {
 
     pub(crate) fn list_skills(cwd: PathUri, force_reload: bool) -> Self {
         Self::ListSkills { cwd, force_reload }
-    }
-
-    pub(crate) fn compact() -> Self {
-        Self::Compact
     }
 
     pub(crate) fn set_thread_name(name: String) -> Self {

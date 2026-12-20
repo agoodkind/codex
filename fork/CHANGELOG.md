@@ -39,6 +39,9 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Restore saved goals for new chats even when another model supports Persistent mode. `/goal` manages the objective and `/persistent` controls Persistent mode.
 - Test goal creation from presets, queued pastes, and typed commands. Verify that `/goal edit` opens the editor during a running turn on Sol when the model picker also offers Astra.
 
+- Set `compact_keep_percent` to preserve recent conversation history during manual and automatic compaction. Use `/compact --keep 30%` to override the setting once.
+- App server clients can pass `keepPercent` to `thread/compact/start`. Tests cover invalid percentages, parallel tool calls, oversized summaries, background compaction, repeated compaction, forks, and resume.
+
 ## [PR #94](https://github.com/agoodkind/codex/pull/94)
 
 - Configure supported reasoning levels per provider and model. The picker distinguishes the provider default from explicit `none`. Codex omits private request metadata on standard API key requests and replaces obsolete model instructions when switching providers.

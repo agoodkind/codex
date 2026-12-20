@@ -193,7 +193,7 @@ async fn slash_compact_eagerly_queues_follow_up_before_turn_start() {
 
     assert!(chat.bottom_pane.is_task_running());
     match rx.try_recv() {
-        Ok(AppEvent::CodexOp(Op::Compact)) => {}
+        Ok(AppEvent::CodexOp(Op::Compact { keep_percent: None })) => {}
         other => panic!("expected compact op to be submitted, got {other:?}"),
     }
 
@@ -211,6 +211,64 @@ async fn slash_compact_eagerly_queues_follow_up_before_turn_start() {
         "queued before compact turn start"
     );
     assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[tokio::test]
+async fn ag_compact_keep_percent_dispatches_one_override() {
+    for percent in [0, 30, 99] {
+        let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+        submit_composer_text(&mut chat, &format!("/compact --keep {percent}%"));
+
+        assert!(chat.bottom_pane.is_task_running());
+        let overrides = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| match event {
+                AppEvent::CodexOp(Op::Compact { keep_percent }) => Some(keep_percent),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(overrides, [Some(percent)]);
+    }
+}
+
+#[tokio::test]
+async fn ag_compact_rejects_invalid_percent_before_starting() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    for args in [
+        "--keep",
+        "30%",
+        "--keep 10",
+        "--keep -1%",
+        "--keep 1.5%",
+        "--keep 100%",
+        "--keep 5% extra",
+    ] {
+        submit_composer_text(&mut chat, &format!("/compact {args}"));
+
+        assert!(!chat.is_user_turn_pending_or_running());
+        assert!(
+            drain_insert_history(&mut rx)
+                .iter()
+                .any(|lines| lines_to_single_string(lines).contains("/compact --keep N%"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn ag_queued_compact_keep_percent_dispatches_after_active_turn() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "turn-1");
+    queue_composer_text_with_tab(&mut chat, "/compact --keep 50%");
+    complete_turn_with_message(&mut chat, "turn-1", Some("done"));
+
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::CodexOp(Op::Compact {
+                keep_percent: Some(50)
+            })
+        ))
+    );
 }
 
 #[tokio::test]
@@ -358,7 +416,7 @@ async fn queued_slash_compact_dispatches_after_active_turn() {
     assert!(
         events
             .iter()
-            .any(|event| matches!(event, AppEvent::CodexOp(Op::Compact))),
+            .any(|event| matches!(event, AppEvent::CodexOp(Op::Compact { keep_percent: None }))),
         "expected queued /compact to submit compact op; events: {events:?}"
     );
 }

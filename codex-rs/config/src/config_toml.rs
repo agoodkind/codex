@@ -201,6 +201,12 @@ pub struct ConfigToml {
     #[schemars(range(min = 0, max = 100))]
     pub model_post_turn_compact_threshold_percent: Option<u8>,
 
+    /// [ag] Codex keeps up to this percentage of the newest conversation tokens
+    /// verbatim during manual and automatic compaction. Omit this setting or use
+    /// zero for ordinary compaction.
+    #[schemars(range(min = 0, max = 99))]
+    pub compact_keep_percent: Option<u8>,
+
     /// Default approval policy for executing commands.
     #[schemars(with = "Option<crate::schema::ConfigAskForApproval>")]
     pub approval_policy: Option<AskForApproval>,

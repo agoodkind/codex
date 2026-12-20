@@ -1307,6 +1307,12 @@ pub struct ThreadUnarchiveResponse {
 #[ts(export_to = "v2/")]
 pub struct ThreadCompactStartParams {
     pub thread_id: String,
+    /// [ag] Keep this percentage of recent conversation tokens for this compaction.
+    /// Omit to use the thread setting. Zero requests ordinary compaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(max = 99))]
+    #[ts(optional)]
+    pub keep_percent: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

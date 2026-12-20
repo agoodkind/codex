@@ -8544,6 +8544,13 @@
       ],
       "description": "Code Mode session settings."
     },
+    "compact_keep_percent": {
+      "description": "[ag] Codex keeps up to this percentage of the newest conversation tokens verbatim during manual and automatic compaction. Omit this setting or use zero for ordinary compaction.",
+      "format": "uint8",
+      "maximum": 99.0,
+      "minimum": 0.0,
+      "type": "integer"
+    },
     "compact_prompt": {
       "description": "Compact prompt used for history compaction.",
       "type": "string"

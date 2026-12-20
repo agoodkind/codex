@@ -1,5 +1,5 @@
 //! Materializes and installs foreground or prepared V2 compaction through a shared path.
-//! A rejected or still-over-budget prepared result may fall back to one foreground request.
+//! A rejected prepared result can trigger foreground compaction with a smaller retention target.
 //! Prepared prefixes are validated by the history replacement primitive before mutation.
 
 use super::*;
@@ -27,7 +27,7 @@ pub(super) async fn run_compaction(
     candidate: Option<BackgroundCompactionCandidate>,
     fallback: CompactionFallback,
 ) -> CodexResult<bool> {
-    let mut installed_prefix = false;
+    let mut retention = crate::compact_keep::Retention::new(&replacement_step_context.turn);
     if let Some(candidate) = candidate {
         let installed = build_and_install_compaction(
             sess,
@@ -39,10 +39,10 @@ pub(super) async fn run_compaction(
             analytics_details,
             started_item,
             Some(candidate),
+            &mut retention,
         )
         .await?;
         if installed {
-            installed_prefix = true;
             let status = crate::session::context_window::context_window_token_status(
                 sess,
                 &replacement_step_context.turn,
@@ -56,23 +56,42 @@ pub(super) async fn run_compaction(
             started_item = None;
         } else if fallback == CompactionFallback::Skip {
             return Ok(false);
+        } else {
+            retention.reduce_if_needed(sess, &step_context.turn).await;
         }
     }
-    let foreground = build_and_install_compaction(
-        sess,
-        step_context,
-        replacement_step_context,
-        client_session,
-        world_state,
-        compaction_metadata,
-        analytics_details,
-        started_item,
-        /*candidate*/ None,
-    )
-    .await;
-    match foreground {
-        Ok(installed) => Ok(installed_prefix || installed),
-        Err(err) => Err(err),
+    let foreground_item = if started_item.is_none()
+        && !sess.defer_compaction_start(&step_context.turn, compaction_metadata.phase())
+    {
+        let item = TurnItem::ContextCompaction(ContextCompactionItem::new());
+        sess.emit_turn_item_started(&step_context.turn, &item).await;
+        Some(item)
+    } else {
+        None
+    };
+    let started_item = started_item.or(foreground_item.as_ref());
+    loop {
+        let foreground = build_and_install_compaction(
+            sess,
+            step_context,
+            replacement_step_context,
+            client_session.as_deref_mut(),
+            world_state,
+            compaction_metadata,
+            analytics_details,
+            started_item,
+            /*candidate*/ None,
+            &mut retention,
+        )
+        .await?;
+        if foreground {
+            return Ok(true);
+        }
+        if !retention.reduce_if_needed(sess, &step_context.turn).await {
+            return Err(CodexErr::InvalidRequest(
+                "Conversation changed during compaction. Retry /compact.".into(),
+            ));
+        }
     }
 }
 
@@ -87,6 +106,7 @@ async fn build_and_install_compaction(
     analytics_details: &mut CompactionAnalyticsDetails,
     started_item: Option<&TurnItem>,
     candidate: Option<BackgroundCompactionCandidate>,
+    retention: &mut crate::compact_keep::Retention,
 ) -> CodexResult<bool> {
     let turn_context = &step_context.turn;
     if let Some(candidate) = &candidate
@@ -111,10 +131,6 @@ async fn build_and_install_compaction(
         turn_context.provider.info().name.as_str(),
     );
     let defer_start = sess.defer_compaction_start(turn_context, compaction_metadata.phase());
-    if needs_start && candidate.is_none() && !defer_start {
-        sess.emit_turn_item_started(turn_context, &compaction_item)
-            .await;
-    }
     let (attempt, compaction_turn_context, prefix) = if let Some(candidate) = candidate {
         let mut attempt = candidate.attempt;
         if compaction_trace.is_enabled() {
@@ -127,10 +143,14 @@ async fn build_and_install_compaction(
             Some((
                 candidate.prefix,
                 candidate.model_info,
-                candidate.cutoff_world_state,
+                Some(candidate.cutoff_world_state),
             )),
         )
     } else {
+        let mut history = sess.clone_history().await;
+        let prefix = retention
+            .keep
+            .split(&mut history, turn_context.model_client.auth_owner());
         let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
             codex_hooks::SamplingKind::ForegroundCompaction,
         );
@@ -141,7 +161,7 @@ async fn build_and_install_compaction(
             &compaction_trace,
             compaction_metadata,
             analytics_details,
-            RemoteCompactV2AttemptInput::Foreground(client_session.as_deref_mut()),
+            RemoteCompactV2AttemptInput::Foreground(client_session.as_deref_mut(), &history),
         )
         .await;
         let (attempt, compaction_turn_context) = match attempt {
@@ -167,7 +187,7 @@ async fn build_and_install_compaction(
                     &fallback_compaction_trace,
                     compaction_metadata,
                     analytics_details,
-                    RemoteCompactV2AttemptInput::Foreground(client_session),
+                    RemoteCompactV2AttemptInput::Foreground(client_session, &history),
                 )
                 .await;
                 record_model_fallback(
@@ -192,7 +212,14 @@ async fn build_and_install_compaction(
                 }
             }
         };
-        (attempt, compaction_turn_context, None)
+        let prefix = prefix.map(|prefix| {
+            (
+                prefix,
+                Arc::clone(compaction_turn_context.model_info()),
+                None,
+            )
+        });
+        (attempt, compaction_turn_context, prefix)
     };
     let RemoteCompactV2Attempt {
         rejected_audio_file_ids,
@@ -225,8 +252,9 @@ async fn build_and_install_compaction(
     );
     let reviewer_compaction_hash = reviewer_compaction_hash(sess, turn_context).await;
     let installed = if let Some((prefix, model_info, cutoff_world_state)) = prefix {
+        let cutoff_world_state = cutoff_world_state.as_deref().unwrap_or(world_state);
         let (initial_context, world_state_baseline) = sess
-            .build_initial_context_with_world_state(replacement_step_context, &cutoff_world_state)
+            .build_initial_context_with_world_state(replacement_step_context, cutoff_world_state)
             .await;
         let (prefix_context, initial_context) = split_prefix_updates(initial_context);
         let initial_context = merge_world_state_updates(initial_context)
@@ -240,6 +268,8 @@ async fn build_and_install_compaction(
             rejected_audio_file_ids,
             CompactedHistoryInstallation::Prefix(PrefixCompactionInstallation {
                 prefix,
+                message: String::new(),
+                retention,
                 prefix_context,
                 initial_context,
                 window_prefix_ids: cutoff_world_state

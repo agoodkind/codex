@@ -395,7 +395,7 @@ async fn pending_mcp_startup_does_not_reject_queued_compaction() {
 
     assert!(
         std::iter::from_fn(|| rx.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::CodexOp(Op::Compact)))
+            .any(|event| matches!(event, AppEvent::CodexOp(Op::Compact { keep_percent: None })))
     );
 }
 

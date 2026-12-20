@@ -375,16 +375,20 @@ pub async fn reload_user_config(sess: &Arc<Session>) {
 /// Marks the turn created by `Op::Compact`. Inline compaction stays on the original turn.
 pub(super) struct StandaloneCompaction;
 
-pub async fn compact(sess: &Arc<Session>, sub_id: String) {
+pub async fn compact(sess: &Arc<Session>, sub_id: String, keep_percent: Option<u8>) {
     let local_reset = sess.enabled(Feature::TokenBudget);
     // Reject invalid settings before interrupting. Ordinary turn construction
     // validates again after teardown, when a Guardian refresh may have landed.
-    let admission = if local_reset {
+    let admission = if matches!(keep_percent, Some(100..)) {
+        Err("Use a whole percentage from 0 to 99.".to_string())
+    } else if local_reset {
         Ok(())
     } else {
         let state = sess.state.lock().await;
         let configuration = &state.session_configuration;
-        configuration.validate(&configuration.environments)
+        configuration
+            .validate(&configuration.environments)
+            .map_err(|error| error.to_string())
     };
     if let Err(error) = admission {
         let message = format!("Cannot start /compact. {error}");
@@ -427,6 +431,11 @@ pub async fn compact(sess: &Arc<Session>, sub_id: String) {
     };
 
     turn_context.extension_data.insert(StandaloneCompaction);
+    if let Some(value) = keep_percent {
+        turn_context
+            .extension_data
+            .insert(crate::compact_keep::KeepPercent(value));
+    }
     sess.spawn_task(turn_context, Vec::new(), CompactTask).await;
 }
 
@@ -1116,7 +1125,11 @@ pub(super) async fn submission_loop(
                     false
                 }
                 Op::Compact => {
-                    compact(&sess, sub.id.clone()).await;
+                    compact(&sess, sub.id.clone(), /*keep_percent*/ None).await;
+                    false
+                }
+                Op::CompactWithKeep { keep_percent } => {
+                    compact(&sess, sub.id.clone(), Some(keep_percent)).await;
                     false
                 }
                 Op::SetThreadMemoryMode { mode } => {

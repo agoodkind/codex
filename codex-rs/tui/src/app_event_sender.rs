@@ -421,8 +421,8 @@ impl AppEventSender {
         self.send(AppEvent::CodexOp(AppCommand::interrupt()));
     }
 
-    pub(crate) fn compact(&self) {
-        self.send(AppEvent::CodexOp(AppCommand::compact()));
+    pub(crate) fn compact(&self, keep_percent: Option<u8>) {
+        self.send(AppEvent::CodexOp(AppCommand::Compact { keep_percent }));
     }
 
     pub(crate) fn set_thread_name(&self, name: String) {

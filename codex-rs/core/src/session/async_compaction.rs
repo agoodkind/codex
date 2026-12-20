@@ -24,6 +24,7 @@ use tracing::debug;
 
 #[derive(PartialEq, Eq)]
 struct CompactionAttempt {
+    keep: crate::compact_keep::KeepPercent,
     provider_id: String,
     history_version: u64,
     model_slug: String,
@@ -97,6 +98,7 @@ pub(super) async fn maybe_start(
         let mut state = sess.state.lock().await;
         let model_info = &step_context.settings.model_info;
         let attempt = CompactionAttempt {
+            keep: crate::compact_keep::KeepPercent::for_turn(turn_context),
             provider_id: turn_context.config.model_provider_id.clone(),
             history_version: state.history.history_version(),
             model_slug: model_info.slug.clone(),
@@ -171,8 +173,9 @@ pub(super) async fn take_ready(
         return None;
     }
     let mut state = sess.state.lock().await;
-    if state.async_compaction.last_attempt.as_ref()?.provider_id
-        != turn_context.config.model_provider_id
+    let attempt = state.async_compaction.last_attempt.as_ref()?;
+    if attempt.provider_id != turn_context.config.model_provider_id
+        || attempt.keep != crate::compact_keep::KeepPercent::for_turn(turn_context)
     {
         return None;
     }
@@ -201,7 +204,8 @@ pub(crate) async fn wait_for_pending(
         let result = state.async_compaction.result.take()?;
         let model = &step_context.settings.model_info;
         let attempt = state.async_compaction.last_attempt.as_ref()?;
-        if attempt.history_version != state.history.history_version()
+        if attempt.keep != crate::compact_keep::KeepPercent::for_turn(&step_context.turn)
+            || attempt.history_version != state.history.history_version()
             || attempt.model_slug != model.slug
             || attempt.compaction_hash != model.comp_hash
             || attempt.provider_id != step_context.turn.config.model_provider_id
