@@ -156,6 +156,7 @@ pub(crate) struct StatusReport {
     show_chatgpt_usage_link: bool,
     thread_name: Option<String>,
     session_id: Option<String>,
+    pub(crate) session_id_label: &'static str,
     forked_from: Option<String>,
     token_usage: StatusTokenUsageData,
     pub(crate) provider_usage: Vec<(&'static str, String)>,
@@ -392,6 +393,7 @@ impl StatusReport {
             show_chatgpt_usage_link,
             thread_name,
             session_id,
+            session_id_label: "Session",
             forked_from,
             provider_usage: Vec::new(),
             token_usage,
@@ -890,7 +892,7 @@ impl StatusReport {
             push_label(&mut labels, &mut seen, "Thread name");
         }
         if self.session_id.is_some() {
-            push_label(&mut labels, &mut seen, "Session");
+            push_label(&mut labels, &mut seen, self.session_id_label);
         }
         if self.session_id.is_some() && self.forked_from.is_some() {
             push_label(&mut labels, &mut seen, "Forked from");
@@ -990,7 +992,7 @@ impl StatusReport {
                 .push(formatter.row("Collaboration mode", vec![Span::from(collab_mode.clone())]));
         }
         if let Some(id) = self.session_id.as_ref() {
-            session.push(formatter.row("Session", vec![Span::from(id.clone())]));
+            session.push(formatter.row(self.session_id_label, vec![Span::from(id.clone())]));
         }
         if self.session_id.is_some()
             && let Some(forked_from) = self.forked_from.as_ref()

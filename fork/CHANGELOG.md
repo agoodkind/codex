@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #98](https://github.com/agoodkind/codex/pull/98)
+
+- The **Session** tab in `/status` labels the ID of a saved or temporary side chat **Side chat ID**. A regression test checks the label and copied ID in both types of side chat and after returning to a main chat.
+
 ## Unreleased
 
 - Restore saved goals for new chats even when another model supports Persistent mode. `/goal` manages the objective and `/persistent` controls Persistent mode.

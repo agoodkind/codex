@@ -618,6 +618,36 @@ async fn thread_change_dismisses_status_during_usage_refresh() {
 }
 
 #[tokio::test]
+async fn ag_status_labels_the_side_chat_id_on_the_session_tab() {
+    use crate::app_server_session::SideChatStorage;
+
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    for (storage, label) in [
+        (Some(SideChatStorage::Attached), "Side chat ID"),
+        (Some(SideChatStorage::Temporary), "Side chat ID"),
+        (None, "Session"),
+    ] {
+        let id = ThreadId::new();
+        chat.thread_id = Some(id);
+        chat.set_side_storage(storage);
+        chat.dispatch_command(SlashCommand::Status);
+        let overview = render_bottom_popup(&chat, 80);
+        assert!(!overview.contains(&id.to_string()));
+        chat.handle_key_event(KeyCode::Right.into());
+        chat.handle_key_event(KeyCode::Right.into());
+        let session = render_bottom_popup(&chat, 80);
+        assert!(session.contains(&format!("{label}:")), "{session}");
+        chat.handle_key_event(KeyCode::Up.into());
+        chat.handle_key_event(KeyCode::Enter.into());
+        assert_matches!(
+            events.try_recv(), Ok(AppEvent::CopySelection { label: copied, text, .. })
+                if copied == label && text.as_ref() == id.to_string()
+        );
+        chat.handle_key_event(KeyCode::Esc.into());
+    }
+}
+
+#[tokio::test]
 async fn ag_status_yields_mouse_to_terminal_until_dismissed() {
     use crate::tui::MouseCapture::Disabled;
     use crate::tui::MouseCapture::Inherit;

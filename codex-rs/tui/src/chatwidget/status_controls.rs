@@ -284,6 +284,10 @@ impl ChatWidget {
             agents_summary,
             quota_request.is_some(),
         );
+        // [ag] Identify the side chat in the Session tab and copy feedback.
+        if self.side_conversation_active() {
+            report.session_id_label = "Side chat ID";
+        }
         report.provider_usage = self.background_usage.rows(&self.provider_usage);
         let report = Arc::new(report);
         self.dismiss_status_view();
