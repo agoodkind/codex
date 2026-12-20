@@ -10,6 +10,7 @@ readonly BUILD_ARGS=(
     --config env.CARGO_LOG.force=true
     --locked
     --profile dev-small
+    -p codex-api
     -p codex-app-server-protocol
     -p codex-build-info
     -p codex-utils-cli

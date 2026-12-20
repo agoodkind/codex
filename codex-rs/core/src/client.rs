@@ -384,6 +384,7 @@ pub struct ModelClient {
     session_id_override: Option<String>,
     codex_responses_headers: Option<Arc<CodexResponsesHeaders>>,
     event_sender: Option<Sender<ProtocolEvent>>,
+    provider_limit_id: Option<String>,
     http_client_factory: HttpClientFactory,
     restored_history: bool,
     request_contributors: Vec<Arc<dyn codex_extension_api::ModelRequestContributor>>,
@@ -757,6 +758,7 @@ impl ModelClient {
             codex_responses_headers: None,
             usage_attribution_policy: UsageAttributionPolicy::default(),
             event_sender: None,
+            provider_limit_id: None,
             http_client_factory,
             restored_history: false,
             request_contributors,
@@ -766,6 +768,13 @@ impl ModelClient {
                 cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider,
             required_cyber_access_programs: None,
         }
+    }
+
+    pub(crate) fn with_provider_limit_id(mut self, id: &str) -> Self {
+        if !codex_model_provider::provider_uses_first_party_auth_path(self.state.provider.info()) {
+            self.provider_limit_id = Some(id.to_owned());
+        }
+        self
     }
 
     pub(crate) fn with_provider_history_boundary(self, changed: bool) -> Self {
@@ -816,6 +825,7 @@ impl ModelClient {
             config.workspace_routing_context(),
             self.request_contributors.clone(),
         )
+        .with_provider_limit_id(&config.model_provider_id)
         .with_provider_history_boundary(true);
         next.quote_guardian_replies = self.quote_guardian_replies;
         next.prompt_cache_key_policy = self.prompt_cache_key_policy.clone();
@@ -2534,6 +2544,13 @@ impl ResponsesHttpExecutor<'_> {
                 }
                 request.input = input;
             }
+            let transport = http_transport::ProviderLimitTransport {
+                inner: transport,
+                sender: event_sender,
+                provider: self.client.provider_limit_id.as_deref(),
+                model: &model_info.slug,
+                turn_id: responses_metadata.turn_id.as_deref(),
+            };
             let client = ApiResponsesClient::new(
                 transport,
                 with_default_stream_exclusions(client_setup.api_provider),

@@ -235,6 +235,7 @@ impl ChatWidget {
             windows_sandbox_elevated_setup_complete: false,
             token_info: None,
             provider_usage: Vec::new(),
+            provider_limits: Default::default(),
             background_usage: Default::default(),
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),

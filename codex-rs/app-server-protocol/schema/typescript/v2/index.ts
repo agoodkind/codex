@@ -606,6 +606,7 @@ export type { ThreadNameUpdatedNotification } from "./ThreadNameUpdatedNotificat
 export type { ThreadPredictionResult } from "./ThreadPredictionResult";
 export type { ThreadPredictionUpdatedNotification } from "./ThreadPredictionUpdatedNotification";
 export type { ThreadProjectUpdatedNotification } from "./ThreadProjectUpdatedNotification";
+export type { ThreadProviderRateLimitsUpdatedNotification } from "./ThreadProviderRateLimitsUpdatedNotification";
 export type { ThreadQueueChangedNotification } from "./ThreadQueueChangedNotification";
 export type { ThreadReadParams } from "./ThreadReadParams";
 export type { ThreadReadResponse } from "./ThreadReadResponse";

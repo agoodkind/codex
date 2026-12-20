@@ -424,8 +424,8 @@ experimental_bearer_token = "fake-provider-token"
     assert_matches!(&loaded, AppEvent::RateLimitsLoaded { result: Err(_), .. });
     Box::pin(app.handle_event(&mut tui, &mut server, loaded)).await?;
     let card = render_bottom_popup(&app.chat_widget, /*width*/ 120);
-    assert!(card.contains("data not available yet"), "{card}");
-    assert!(!card.contains("Monthly spend"), "{card}");
+    assert!(card.contains("Could not refresh"), "{card}");
+    assert!(!card.contains("$12.34"), "{card}");
     assert!(
         app.rate_limit_poll_deadline().is_some(),
         "HTTP failures are retryable"

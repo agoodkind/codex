@@ -266,6 +266,16 @@ pub(crate) async fn apply_bespoke_event_handling(
                 ))
                 .await;
         }
+        EventMsg::ProviderRateLimits(rate_limits) => {
+            outgoing
+                .send_server_notification(ServerNotification::ThreadProviderRateLimitsUpdated(
+                    codex_app_server_protocol::ThreadProviderRateLimitsUpdatedNotification {
+                        thread_id: conversation_id.to_string(),
+                        rate_limits,
+                    },
+                ))
+                .await;
+        }
         EventMsg::AuthRecoveryStarted(event) => {
             outgoing
                 .send_server_notification(ServerNotification::AuthRecoveryStarted(

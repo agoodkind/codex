@@ -1060,6 +1060,17 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
     },
 
+    // [ag] Secondary provider reads update only the requesting status panel.
+    ReadProviderUsage {
+        request_id: Uuid,
+        provider_id: String,
+    },
+    ProviderUsageRead {
+        request_id: Uuid,
+        provider_id: String,
+        result: Result<GetAccountRateLimitsResponse, RateLimitReadError>,
+    },
+
     /// Result of refreshing rate limits.
     RateLimitsLoaded {
         request_id: u64,

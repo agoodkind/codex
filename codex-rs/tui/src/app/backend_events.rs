@@ -270,6 +270,7 @@ impl App {
                         ServerNotification::ItemCompleted(_)
                             | ServerNotification::TurnCompleted(_)
                             | ServerNotification::ThreadTokenUsageUpdated(_)
+                            | ServerNotification::ThreadProviderRateLimitsUpdated(_)
                     )
                 {
                     let _ = sender.send(notification.clone());

@@ -1191,6 +1191,70 @@ async fn security_setup_requires_matching_saved_chatgpt_login(kind: &str) -> Res
 }
 
 #[tokio::test]
+async fn ag_provider_limits_read_an_inactive_endpoint_without_switching_accounts() -> Result<()> {
+    let home = TempDir::new()?;
+    let gateway = MockServer::start().await;
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            r#"
+[model_providers.work]
+name = "Work"
+base_url = "{url}/v1"
+usage_url = "{url}/usage"
+env_key = "GATEWAY_TEST_TOKEN"
+"#,
+            url = gateway.uri()
+        ),
+    )?;
+    Mock::given(method("GET"))
+        .and(path("/usage"))
+        .and(header("authorization", "Bearer gateway-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "reached": false,
+            "usage_periods": [{
+                "period": "month", "period_start": 1793491200, "period_end": 1796083200,
+                "current_usage_amount": {"amount": "12.00", "unit": "usd"},
+                "effective_usage_limit": {"amount": "20.00", "unit": "usd"}
+            }]
+        })))
+        .expect(1)
+        .mount(&gateway)
+        .await;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .with_env_overrides(app_test_support::CLEARED_OPENAI_AUTH_ENV)
+        .with_env_overrides(&[("GATEWAY_TEST_TOKEN", Some("gateway-token"))])
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    let method = "account/rateLimits/read";
+    let request = app
+        .send_request(method, Some(json!({"providerId":"work"})))
+        .await?;
+    let response: GetAccountRateLimitsResponse = app.read_response(request).await?;
+    assert_eq!(response.rate_limits.limit_id.as_deref(), Some("work"));
+    assert_eq!(
+        response
+            .rate_limits
+            .individual_limit
+            .unwrap()
+            .remaining_percent,
+        40
+    );
+    for params in [
+        json!({"providerId":"missing"}),
+        json!({"providerId":"work","threadId":"other"}),
+    ] {
+        let request = app.send_request(method, Some(params)).await?;
+        let error = app
+            .read_stream_until_error_message(RequestId::Integer(request))
+            .await?;
+        assert_eq!(error.error.code, INVALID_REQUEST_ERROR_CODE);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn get_account_rate_limits_selects_the_loaded_threads_provider() -> Result<()> {
     let home = TempDir::new()?;
     write_chatgpt_auth(
@@ -1255,6 +1319,7 @@ async fn get_account_rate_limits_selects_the_loaded_threads_provider() -> Result
     // This provider definition exists only in the thread's configuration.
     let custom = app
         .start_thread(ThreadStartParams {
+            model: Some("gpt-5.5".into()),
             model_provider: Some("custom".into()),
             config: Some(HashMap::from([(
                 "model_providers.custom".into(),
@@ -1271,6 +1336,7 @@ async fn get_account_rate_limits_selects_the_loaded_threads_provider() -> Result
         .thread;
     let unsupported = app
         .start_thread(ThreadStartParams {
+            model: Some("gpt-5.5".into()),
             model_provider: Some("no-usage".into()),
             config: Some(HashMap::from([(
                 "model_providers.no-usage".into(),

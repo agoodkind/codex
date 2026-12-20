@@ -95,9 +95,15 @@ impl ChatWidget {
                     );
                 }
             }
+            ServerNotification::ThreadProviderRateLimitsUpdated(notification) => {
+                if !from_replay {
+                    self.receive_provider_limits(notification.rate_limits);
+                }
+            }
             ServerNotification::ThreadTokenUsageUpdated(notification) => {
                 if let Some(rows) = &notification.token_usage.by_model {
                     self.provider_usage.clone_from(rows);
+                    self.update_provider_sections();
                 }
                 self.set_token_info(Some(token_usage_info_from_app_server(
                     notification.token_usage,

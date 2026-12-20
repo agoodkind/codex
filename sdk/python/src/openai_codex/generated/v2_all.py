@@ -2129,6 +2129,13 @@ class GetAccountRateLimitsParams(BaseModel):
             description="Skip the separate reset-credit detail lookup for background usage polls. The usage response still includes the available count; omitted/false preserves detailed reads.",
         ),
     ] = None
+    provider_id: Annotated[
+        str | None,
+        Field(
+            alias="providerId",
+            description="[ag] Read a configured provider's usage without changing the active provider.",
+        ),
+    ] = None
     supports_luna_reserve: Annotated[
         bool | None,
         Field(
@@ -4111,6 +4118,27 @@ class PromptWellbeingResult(BaseModel):
     input_item_id: Annotated[str, Field(alias="inputItemId")]
     labels: list[str]
     scores: dict[str, float]
+
+
+class ProviderLimit(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    limit: Annotated[int | None, Field(ge=0)] = None
+    remaining: Annotated[int | None, Field(ge=0)] = None
+    resets_at_ms: Annotated[int | None, Field(alias="resetsAtMs")] = None
+
+
+class ProviderRateLimits(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    model: str
+    observed_at_ms: Annotated[int, Field(alias="observedAtMs")]
+    project_tokens: Annotated[ProviderLimit | None, Field(alias="projectTokens")] = None
+    provider: str
+    requests: ProviderLimit | None = None
+    tokens: ProviderLimit | None = None
 
 
 class OpenaiProviderSettings(BaseModel):
@@ -6520,6 +6548,14 @@ class ThreadProjectUpdatedNotification(BaseModel):
         populate_by_name=True,
     )
     project_id: Annotated[str | None, Field(alias="projectId")] = None
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ThreadProviderRateLimitsUpdatedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    rate_limits: Annotated[ProviderRateLimits, Field(alias="rateLimits")]
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
@@ -11012,6 +11048,24 @@ class ThreadProjectUpdatedServerNotification(BaseModel):
         Literal["thread/project/updated"], Field(title="Thread/project/updatedNotificationMethod")
     ]
     params: ThreadProjectUpdatedNotification
+
+
+class ThreadProviderRateLimitsUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/providerRateLimits/updated"],
+        Field(title="Thread/providerRateLimits/updatedNotificationMethod"),
+    ]
+    params: ThreadProviderRateLimitsUpdatedNotification
 
 
 class ThreadSampleTextDeltaServerNotification(BaseModel):
@@ -15649,6 +15703,7 @@ class ServerNotification(
         | ThreadEnvironmentConnectedServerNotification
         | ThreadEnvironmentDisconnectedServerNotification
         | ThreadSettingsUpdatedServerNotification
+        | ThreadProviderRateLimitsUpdatedServerNotification
         | ThreadTokenUsageUpdatedServerNotification
         | ThreadSampleTextDeltaServerNotification
         | TurnStartedServerNotification
@@ -15742,6 +15797,7 @@ class ServerNotification(
         | ThreadEnvironmentConnectedServerNotification
         | ThreadEnvironmentDisconnectedServerNotification
         | ThreadSettingsUpdatedServerNotification
+        | ThreadProviderRateLimitsUpdatedServerNotification
         | ThreadTokenUsageUpdatedServerNotification
         | ThreadSampleTextDeltaServerNotification
         | TurnStartedServerNotification

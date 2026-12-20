@@ -265,6 +265,15 @@ impl ChatWidget {
     }
 
     pub(crate) fn usage_notice(&self, width: u16) -> Option<Line<'static>> {
+        if self.uses_provider_limits() {
+            return self.provider_notice(width).or_else(|| {
+                let state = UsageNoticeState {
+                    spend_notice: self.usage_notice_state.spend_notice,
+                    ..Default::default()
+                };
+                state.line(width, Local::now(), self.clock_format)
+            });
+        }
         if self.has_applicable_backend_banner()
             || self.codex_rate_limit_reached_type.is_some()
             || self.codex_spend_control_reached == Some(true)

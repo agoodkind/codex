@@ -5341,6 +5341,26 @@
           "properties": {
             "method": {
               "enum": [
+                "thread/providerRateLimits/updated"
+              ],
+              "title": "Thread/providerRateLimits/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadProviderRateLimitsUpdatedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Thread/providerRateLimits/updatedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "thread/tokenUsage/updated"
               ],
               "title": "Thread/tokenUsage/updatedNotificationMethod",
@@ -14215,6 +14235,13 @@
             "description": "Skip the separate reset-credit detail lookup for background usage polls. The usage response still includes the available count; omitted/false preserves detailed reads.",
             "type": "boolean"
           },
+          "providerId": {
+            "description": "[ag] Read a configured provider's usage without changing the active provider.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "supportsLunaReserve": {
             "description": "The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users, allow the backend to record experiment exposure after ordinary usage is blocked.",
             "type": "boolean"
@@ -20314,6 +20341,85 @@
           "inputItemId",
           "labels",
           "scores"
+        ],
+        "type": "object"
+      },
+      "ProviderLimit": {
+        "description": "[ag] A provider can report any subset of the standard rate limit headers.",
+        "properties": {
+          "limit": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "remaining": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "resetsAtMs": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ProviderRateLimits": {
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "observedAtMs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "projectTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/ProviderLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/ProviderLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/ProviderLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "model",
+          "observedAtMs",
+          "provider"
         ],
         "type": "object"
       },
@@ -26574,6 +26680,24 @@
           "threadId"
         ],
         "title": "ThreadProjectUpdatedNotification",
+        "type": "object"
+      },
+      "ThreadProviderRateLimitsUpdatedNotification": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "description": "[ag] A response reported the request or text allowance for this thread's provider.",
+        "properties": {
+          "rateLimits": {
+            "$ref": "#/definitions/v2/ProviderRateLimits"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rateLimits",
+          "threadId"
+        ],
+        "title": "ThreadProviderRateLimitsUpdatedNotification",
         "type": "object"
       },
       "ThreadQueueChangedNotification": {

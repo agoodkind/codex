@@ -2352,6 +2352,12 @@ impl App {
                     self.chat_widget.on_task_search_result(&query, matches);
                 }
             }
+            AppEvent::ReadProviderUsage { request_id, provider_id } => {
+                self.read_provider_usage(app_server, request_id, provider_id);
+            }
+            AppEvent::ProviderUsageRead { request_id, provider_id, result } => {
+                self.chat_widget.finish_provider_status(request_id, provider_id, result);
+            }
             AppEvent::RefreshRateLimits { origin } => {
                 // A queued recovery can outlive the chat's ChatGPT account.
                 if origin != RateLimitRefreshOrigin::Recovery
@@ -2572,6 +2578,10 @@ impl App {
                             );
                         }
                         RateLimitRefreshOrigin::StatusCommand { request_id } => {
+                            // [ag] A failed refresh cannot supply new quota data, but its panel can show the error.
+                            if target_matches && matches!(source, RateLimitSource::Provider { .. }) {
+                                self.chat_widget.provider_refresh_failed(request_id);
+                            }
                             self.chat_widget.finish_status_rate_limit_refresh(request_id, Vec::new());
                         }
                         RateLimitRefreshOrigin::UsageMenu { request_id } => {

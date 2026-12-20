@@ -2202,6 +2202,8 @@ server_notification_definitions! {
     EnvironmentDisconnected => "thread/environment/disconnected" (v2::EnvironmentConnectionNotification),
     #[experimental("thread/settings/updated")]
     ThreadSettingsUpdated => "thread/settings/updated" (v2::ThreadSettingsUpdatedNotification),
+    #[experimental("thread/providerRateLimits/updated")]
+    ThreadProviderRateLimitsUpdated => "thread/providerRateLimits/updated" (v2::ThreadProviderRateLimitsUpdatedNotification),
     ThreadTokenUsageUpdated => "thread/tokenUsage/updated" (v2::ThreadTokenUsageUpdatedNotification),
     #[experimental("thread/sample/textDelta")]
     ThreadSampleTextDelta => "thread/sample/textDelta" (v2::ThreadSampleTextDeltaNotification),

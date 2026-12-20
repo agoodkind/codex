@@ -371,6 +371,10 @@ impl fmt::Debug for ChatgptAuthTokensRefreshResponse {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct GetAccountRateLimitsParams {
+    /// [ag] Read a configured provider's usage without changing the active provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub provider_id: Option<String>,
     /// Use the loaded thread's provider for this account-wide read. Omit for the default provider.
     #[ts(optional = nullable)]
     pub thread_id: Option<String>,

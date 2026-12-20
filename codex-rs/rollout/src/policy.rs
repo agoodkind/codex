@@ -189,6 +189,7 @@ fn persisted_event_msg(
         | EventMsg::DynamicToolCallResponse(_)
         | EventMsg::Warning(_)
         | EventMsg::AuthRecoveryStarted(_)
+        | EventMsg::ProviderRateLimits(_)
         | EventMsg::AuthRecoveryCompleted(_)
         | EventMsg::GuardianWarning(_)
         | EventMsg::RealtimeConversationStarted(_)

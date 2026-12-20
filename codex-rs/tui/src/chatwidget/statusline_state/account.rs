@@ -54,6 +54,7 @@ impl From<&ChatWidget> for Account {
         let codex = chat
             .rate_limit_snapshots_by_limit_id
             .get("codex")
+            .filter(|_| !chat.uses_provider_limits())
             .filter(|sample| sample.primary.is_some() || sample.secondary.is_some());
         Self {
             rate_limits: codex

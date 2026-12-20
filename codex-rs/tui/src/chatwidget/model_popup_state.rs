@@ -99,7 +99,16 @@ impl ChatWidget {
         {
             self.config.model_provider = info.clone();
         }
+        let changed = self.config.model_provider_id != provider;
         self.config.model_provider_id = provider.to_owned();
+        if changed {
+            // [ag] A provider ID can also be a ChatGPT bucket ID.
+            self.rate_limit_snapshots_by_limit_id.clear();
+            self.provider_usage_unavailable_for = None;
+            self.usage_notice_state.spend_notice = None;
+            self.refresh_backend_banner_visibility();
+            self.refresh_status_surfaces();
+        }
         if self.thread_params_mode == crate::ThreadParamsMode::Cloud
             || self.model_catalog.provider().is_none()
             || self.model_catalog.provider() == Some(provider)

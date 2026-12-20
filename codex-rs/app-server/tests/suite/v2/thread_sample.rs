@@ -16,6 +16,7 @@ use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadLoadedListResponse;
+use codex_app_server_protocol::ThreadProviderRateLimitsUpdatedNotification;
 use codex_app_server_protocol::ThreadSampleCancelResponse;
 use codex_app_server_protocol::ThreadSampleParams;
 use codex_app_server_protocol::ThreadSampleResponse;
@@ -190,6 +191,88 @@ async fn prediction_fork(client: &mut TestAppServer, parent: &str) -> Result<Str
         .await?;
     let fork: ThreadForkResponse = timeout(WAIT, client.read_response(id)).await??;
     Ok(fork.thread.id)
+}
+
+#[tokio::test]
+async fn ag_provider_limits_identify_the_request_model_and_source_thread() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let reply = |id| {
+        responses::sse_response(responses::sse(vec![
+            responses::ev_assistant_message(id, "Ready."),
+            responses::ev_completed(id),
+        ]))
+    };
+    let remaining = "x-ratelimit-remaining-requests";
+    responses::mount_response_sequence(
+        &server,
+        vec![
+            reply("parent").insert_header(remaining, "4"),
+            reply("sample").insert_header(remaining, "2"),
+            ResponseTemplate::new(429)
+                .insert_header(remaining, "0")
+                .set_body_json(json!({"error":{"code":"rate_limit_exceeded","message":"Busy"}})),
+        ],
+    )
+    .await;
+    let home = TempDir::new()?;
+    let mut client = client(&home, &server, /*overrides*/ true).await?;
+    let thread_id = client
+        .start_thread(ThreadStartParams::default())
+        .await?
+        .thread
+        .id;
+    let turn = || TurnStartParams {
+        thread_id: thread_id.clone(),
+        input: input("Hello"),
+        ..Default::default()
+    };
+    let check = |update: ThreadProviderRateLimitsUpdatedNotification, model: &str, count| {
+        assert_eq!(update.thread_id, thread_id);
+        assert_eq!(update.rate_limits.provider, "mock_provider");
+        assert_eq!(update.rate_limits.model, model);
+        assert_eq!(
+            update.rate_limits.requests.and_then(|r| r.remaining),
+            Some(count)
+        );
+    };
+    let method = "thread/providerRateLimits/updated";
+    let start = client.send_turn_start_request(turn()).await?;
+    let _: TurnStartResponse = timeout(WAIT, client.read_response(start)).await??;
+    check(
+        timeout(WAIT, client.read_notification(method)).await??,
+        "gpt-5.4",
+        4,
+    );
+    let completed: TurnCompletedNotification =
+        timeout(WAIT, client.read_notification("turn/completed")).await??;
+    let sample = client
+        .send_raw_request(
+            "thread/sample",
+            Some(json!({
+                "threadId": thread_id,
+                "expectedTurnId": completed.turn.id,
+                "prompt": "Suggest a title.",
+                "model": SAMPLE_MODEL,
+            })),
+        )
+        .await?;
+    check(
+        timeout(WAIT, client.read_notification(method)).await??,
+        SAMPLE_MODEL,
+        2,
+    );
+    let _: ThreadSampleResponse = timeout(WAIT, client.read_response(sample)).await??;
+    let retry = client.send_turn_start_request(turn()).await?;
+    let _: TurnStartResponse = timeout(WAIT, client.read_response(retry)).await??;
+    check(
+        timeout(WAIT, client.read_notification(method)).await??,
+        "gpt-5.4",
+        0,
+    );
+    let failed: TurnCompletedNotification =
+        timeout(WAIT, client.read_notification("turn/completed")).await??;
+    assert_eq!(failed.turn.status, TurnStatus::Failed);
+    Ok(())
 }
 
 #[tokio::test]

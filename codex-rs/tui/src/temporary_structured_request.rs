@@ -243,6 +243,11 @@ async fn collect_with_usage(
                     response = Some(text);
                 }
             }
+            ServerNotification::ThreadProviderRateLimitsUpdated(event) => {
+                if let Some((sink, _)) = &target {
+                    sink.record_limits(event.rate_limits);
+                }
+            }
             ServerNotification::ThreadTokenUsageUpdated(event) if event.turn_id == turn_id => {
                 usage = event.token_usage.by_model;
             }

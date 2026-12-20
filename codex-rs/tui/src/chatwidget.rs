@@ -338,8 +338,9 @@ use self::plan_implementation::PLAN_IMPLEMENTATION_TITLE;
 mod model_command;
 mod model_popup_state;
 mod model_popups;
-mod provider_models;
 mod notifications;
+mod provider_limits;
+mod provider_models;
 pub(crate) mod quick_dials;
 mod session_model_selection;
 pub(crate) use self::notifications::Notification;
@@ -637,6 +638,7 @@ pub(crate) struct ChatWidget {
     pub(crate) windows_sandbox_elevated_setup_complete: bool,
     token_info: Option<TokenUsageInfo>,
     provider_usage: Vec<codex_protocol::protocol::ModelTokenUsage>,
+    provider_limits: provider_limits::ProviderLimits,
     pub(crate) background_usage: crate::token_usage::BackgroundUsage,
     token_usage_pending: bool,
     // ChatGPT limits are shared across chats. Gateway spend belongs to this widget's thread.
@@ -1325,6 +1327,7 @@ impl ChatWidget {
         {
             self.refresh_terminal_title();
         }
+        self.tick_provider_limits();
         self.refresh_status_line_if_workspace_headline_due();
         self.refresh_thread_usage_if_settlement_due();
         self.refresh_terminal_program_status();

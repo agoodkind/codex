@@ -179,6 +179,55 @@ impl App {
             .poll_deadline(self.chat_widget.rate_limit_refresh_interval(&source))
     }
 
+    pub(super) fn read_provider_usage(
+        &self,
+        app_server: &AppServerSession,
+        request_id: Uuid,
+        provider_id: String,
+    ) {
+        let handle = app_server.request_handle();
+        let tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let params = GetAccountRateLimitsParams {
+                provider_id: Some(provider_id.clone()),
+                exclude_reset_credit_details: true,
+                ..Default::default()
+            };
+            let request = handle.request_typed::<GetAccountRateLimitsResponse>(
+                ClientRequest::GetAccountRateLimits {
+                    request_id: RequestId::String(format!("provider-usage-{}", Uuid::new_v4())),
+                    params: Some(params),
+                },
+            );
+            let result =
+                match tokio::time::timeout(RATE_LIMIT_RESET_REQUEST_TIMEOUT, request).await {
+                    Ok(Ok(response))
+                        if provider_id == codex_model_provider_info::OPENAI_PROVIDER_ID
+                            && response.rate_limits.individual_limit.as_ref().is_none_or(
+                                |limit| {
+                                    limit.unit != codex_app_server_protocol::SpendControlUnit::Usd
+                                },
+                            ) =>
+                    {
+                        Ok(response)
+                    }
+                    Ok(Ok(response))
+                        if response.rate_limits.limit_id.as_deref() == Some(&provider_id)
+                            && response.account_id.is_none()
+                            && response.rate_limits.individual_limit.is_some() =>
+                    {
+                        Ok(response)
+                    }
+                    _ => Err(RateLimitReadError::UsageUnavailable),
+                };
+            tx.send(AppEvent::ProviderUsageRead {
+                request_id,
+                provider_id,
+                result,
+            });
+        });
+    }
+
     /// Spawns a background task to fetch rate limits and deliver the
     /// result as a `RateLimitsLoaded` event.
     ///
@@ -233,6 +282,7 @@ impl App {
             }
         };
         let params = GetAccountRateLimitsParams {
+            provider_id: None,
             thread_id: thread_id.map(|id| id.to_string()),
             supports_luna_reserve: true,
             exclude_reset_credit_details: origin == RateLimitRefreshOrigin::Periodic,

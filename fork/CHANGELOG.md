@@ -19,6 +19,9 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## Unreleased
 
+- Show request and text limits for the active provider in the status line and notices. The **Providers** tab in `/status` groups usage, reset times, and spending by provider. ChatGPT keeps its subscription labels.
+- The app server reports limits from response headers through the experimental `thread/providerRateLimits/updated` notification. Pass `providerId` to `account/rateLimits/read` to check a configured provider without changing the chat. A request can select a provider or a thread, but cannot specify both.
+- Tests check partial and invalid headers, reset times, background requests, usage credentials, and copying a provider’s limit after a refresh. The fork’s status tests now check that ChatGPT warnings cannot replace the active provider’s spending notice.
 - Restore saved goals for new chats even when another model supports Persistent mode. `/goal` manages the objective and `/persistent` controls Persistent mode.
 - Test goal creation from presets, queued pastes, and typed commands. Verify that `/goal edit` opens the editor during a running turn on Sol when the model picker also offers Astra.
 
