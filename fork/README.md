@@ -108,6 +108,16 @@ thread_title_model = "work-fast"
 
 When a background provider is set, each task uses the conversation’s model ID unless its own setting specifies a model. If that provider rejects a request, Codex does not retry with another key.
 
+## Edit a running goal
+
+With Goals enabled, enter `/goal Investigate the failing tests` to save the objective and start work with the current model. Enter `/goal` to see the objective, status, and usage.
+
+Enter `/goal edit` while Codex works. Edit the existing text and press Enter to update the objective. Codex continues the current turn and preserves the goal’s token budget and usage. Press Esc to cancel the edit.
+
+Use `/goal pause` to pause the goal and `/goal resume` to continue. Use `/goal clear` to remove it.
+
+Use `/persistent` to toggle Persistent mode. If the current model lacks support, Codex offers eligible models.
+
 ## Rename a conversation
 
 Enter `/rename` to generate and save a new title from the current conversation. Codex shows **Generating title…** while the model works. If generation fails, Codex reports the error and keeps the existing title.
@@ -317,6 +327,7 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |

@@ -19,7 +19,6 @@ pub(crate) struct StartupLaunchChoices {
     pub(crate) effort: Option<serde_json::Value>,
     pub(crate) cloud_environment: Option<codex_app_server_client::EnvironmentSelection>,
     pub(crate) accepted_model_migration: bool,
-    pub(crate) persistent_available: bool,
     pub(super) additional_dirs: Vec<std::path::PathBuf>,
     pub(super) permission_flags: HashMap<String, serde_json::Value>,
     provider: Option<String>,
@@ -134,7 +133,6 @@ impl StartupLaunchChoices {
             model,
             effort,
             accepted_model_migration: false,
-            persistent_available: false,
             provider: harness_overrides.model_provider.clone().or_else(|| {
                 value("model_provider")
                     .filter(|_| !selected_profile)

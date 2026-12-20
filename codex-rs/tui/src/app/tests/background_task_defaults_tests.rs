@@ -755,13 +755,7 @@ async fn command_center_new_preserves_only_selected_server_profiles() -> Result<
         display_label: "server-only".into(),
     };
     let started = server
-        .start_thread_in_directory(
-            &app.local_settings,
-            &app.config,
-            Some(&selection),
-            &[],
-            /*persistent_available*/ false,
-        )
+        .start_thread_in_directory(&app.local_settings, &app.config, Some(&selection), &[])
         .await?;
     app.enqueue_primary_thread_session(started.session, started.turns)
         .await?;
