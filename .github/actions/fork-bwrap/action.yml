@@ -1,6 +1,6 @@
 # [ag] Compile and hash the exact helper that Linux packages include.
 name: Build Linux sandbox helper
-description: Export the checksum of the stripped helper for both CLI build steps.
+description: Export the stripped helper’s checksum for CLI compilation.
 runs:
   using: composite
   steps:
@@ -10,7 +10,7 @@ runs:
       with:
         command: build
         working-directory: codex-rs
-        args: --target ${{ env.TARGET }} --release --timings --bin bwrap --jobs 2
+        args: --target ${{ env.TARGET }} --release --timings --bin bwrap --jobs ${{ env.BUILD_JOBS }}
     - name: Show sandbox compiler cache statistics
       shell: bash
       run: sccache --stop-server
