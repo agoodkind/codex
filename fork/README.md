@@ -331,9 +331,11 @@ OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the bi
 
 Cargo uses upstream release optimizations and skips debug line tables to reduce memory use. Fork packages omit those tables.
 
-On Linux, Cargo strips symbols from `bwrap` before GitHub Actions calculates its checksum. Linux builds stop if that checksum is empty. Both CLI steps use the same checksum. Each Linux package includes `codex` and `bwrap` from that build, plus other helpers and voice resources from OpenAI’s release. Each Linux archive has a Sigstore signature bundle.
+Linux x86-64 and ARM64 releases use four parallel Cargo jobs. Cargo first builds and strips `bwrap`, the Linux sandbox helper. GitHub Actions calculates its checksum and stops if the checksum is empty. A single Cargo command then compiles CLI dependencies, embeds the checksum, and links `codex`.
 
-Apple silicon and Linux releases use the same Cargo steps. Cargo limits dependency builds to two parallel jobs to control memory use. It then uses all available CPUs to optimize and link `codex`.
+Each Linux package includes both executables, plus other helpers and voice resources from OpenAI’s release. Each Linux archive has a Sigstore signature bundle.
+
+Apple silicon releases compile dependencies with two parallel jobs to limit memory use. A separate Cargo command uses all available CPUs to optimize and link `codex`.
 
 GitHub Actions reports elapsed time, CPU use, and peak memory separately for each step. A Linux control group measures each build and its `sccache` server together. Peak memory includes file cache. Each fully occupied CPU counts as 100% usage.
 
