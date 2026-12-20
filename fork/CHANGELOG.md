@@ -8,6 +8,10 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Show chat mentions in the local picker when the current conversation can read other chats.
 - Test that the original side chat can read a new main chat and send one approved message after each update. Verify that the destination identifies the side chat as the sender.
 
+## [PR #98](https://github.com/agoodkind/codex/pull/98)
+
+- The **Session** tab in `/status` labels the ID of a saved or temporary side chat **Side chat ID**. A regression test checks the label and copied ID in both types of side chat and after returning to a main chat.
+
 ## Unreleased
 
 - Restore saved goals for new chats even when another model supports Persistent mode. `/goal` manages the objective and `/persistent` controls Persistent mode.
