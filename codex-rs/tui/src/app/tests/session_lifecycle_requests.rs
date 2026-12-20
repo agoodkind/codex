@@ -9669,7 +9669,7 @@ fn changing_directory_preserves_project_trust_permissions_history_and_hooks() ->
     run_embedded_tui_scenario("tui-change-directory", change_directory_scenario)
 }
 
-fn run_embedded_tui_scenario(
+pub(super) fn run_embedded_tui_scenario(
     name: &str,
     scenario: impl AsyncFnOnce() -> Result<()> + Send + 'static,
 ) -> Result<()> {

@@ -56,6 +56,107 @@ pub(super) async fn ask(
     }
 }
 
+#[test]
+fn ag_model_changes_only_the_selected_side_chat() -> Result<()> {
+    super::session_lifecycle_requests::run_embedded_tui_scenario("side-chat-model", async || {
+        for storage in [SideChatStorage::Attached, SideChatStorage::Temporary] {
+            check_side_chat_model(storage).await?;
+        }
+        Ok(())
+    })
+}
+
+async fn check_side_chat_model(storage: SideChatStorage) -> Result<()> {
+    use crate::app_server_session::ResumeModelSettings;
+    use crossterm::event::KeyCode;
+
+    let (mut app, mut events, _ops) = boxed_future!(make_test_app_with_channels()).await;
+    let model = responses::start_mock_server().await;
+    let config = app_test_support::MockResponsesConfig::new(&model.uri());
+    match storage {
+        SideChatStorage::Attached => config.enable_feature(Feature::TuiWorkspace),
+        SideChatStorage::Temporary => config.disable_feature(Feature::TuiWorkspace),
+    }
+    .write(&app.config.codex_home)?;
+    app.config = app
+        .rebuild_config_for_cwd(app.config.cwd.to_path_buf())
+        .await?;
+    app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
+    app.local_settings.tui.prompt_suggestions = Some(false);
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let mut server =
+        boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    app.bind_test_backend(server.backend_id());
+    let started = server.start_thread(&app.config).await?;
+    let parent = started.session.thread_id;
+    ask(&mut server, &model, parent, "Parent question").await?;
+    server.thread_set_name(parent, "Parent".into()).await?;
+    app.enqueue_primary_thread_session(started.session, started.turns)
+        .await?;
+    boxed_future!(app.handle_start_side(
+        &mut tui,
+        &mut server,
+        parent,
+        None,
+        crate::app_event::SideStartMode::New,
+    ))
+    .await?;
+    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    let child = app.side_thread_for_parent(parent).expect("new side chat");
+    assert_eq!(app.threads.side_threads[&child].storage, storage);
+    assert_eq!(app.active_thread_id(), Some(child));
+
+    crate::chatwidget::tests::helpers::set_test_model_catalog(
+        &mut app.chat_widget,
+        crate::test_support::TEST_MODEL_PRESETS.clone(),
+    );
+    let path = app.config.codex_home.join("config.toml");
+    let defaults = std::fs::read(&path)?;
+    app.chat_widget
+        .apply_external_edit("/model gpt-5.5 --reasoning=high".into());
+    app.chat_widget.handle_key_event(KeyCode::Esc.into());
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    assert_eq!(app.chat_widget.current_model(), "gpt-5.5");
+    let settings = next_thread_settings_updated(&mut server, child).await;
+    app.enqueue_thread_notification(child, ServerNotification::ThreadSettingsUpdated(settings))
+        .await?;
+    let request = ask(&mut server, &model, child, "Side question").await?;
+    assert_eq!(request.body_json()["model"], "gpt-5.5");
+    assert_eq!(request.body_json()["reasoning"]["effort"], "high");
+    assert_eq!(std::fs::read(&path)?, defaults);
+    if storage == SideChatStorage::Attached {
+        for (thread, expected) in [(parent, "mock-model"), (child, "gpt-5.5")] {
+            boxed_future!(app.select_agent_thread(&mut tui, &mut server, thread)).await?;
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            assert_eq!(app.active_thread_id(), Some(thread));
+            assert_eq!(app.chat_widget.current_model(), expected);
+        }
+    }
+    let original = ask(&mut server, &model, parent, "Parent follow-up").await?;
+    assert_eq!(original.body_json()["model"], "mock-model");
+    server.shutdown().await?;
+
+    if storage == SideChatStorage::Attached {
+        let mut reopened =
+            boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        let resumed = boxed_future!(reopened.resume_thread(
+            &app.local_settings,
+            app.config.clone(),
+            child,
+            ResumeModelSettings::PreserveSideConversation,
+        ))
+        .await?;
+        assert_eq!(resumed.session.model, "gpt-5.5");
+        assert_eq!(
+            resumed.session.reasoning_effort,
+            Some(ReasoningEffortConfig::High)
+        );
+        reopened.shutdown().await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn temporary_side_chat_sends_policy_on_its_first_request() -> Result<()> {
     check_side_chat_first_request(SideChatStorage::Temporary).await

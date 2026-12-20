@@ -5,6 +5,72 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn ag_side_chat_picker_only_offers_supported_session_choices() {
+    use codex_protocol::openai_models::ModelAccessPrograms;
+    use codex_protocol::openai_models::ReasoningEffortPreset;
+    use codex_protocol::turn_input::CyberAccessProgram;
+
+    for providers_loaded in [false, true] {
+        let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+        chat.thread_id = Some(ThreadId::new());
+        chat.set_side_conversation_active(true);
+        let mut preset = get_available_model(&chat, "gpt-5.5");
+        preset.model = "alternative".into();
+        preset.display_name = "Alternative".into();
+        preset.default_reasoning_effort = ReasoningEffortConfig::Persistent;
+        preset.supported_reasoning_efforts = [
+            ReasoningEffortConfig::Persistent,
+            ReasoningEffortConfig::Medium,
+        ]
+        .into_iter()
+        .map(|effort| ReasoningEffortPreset {
+            effort,
+            description: String::new(),
+        })
+        .collect();
+        let mut restricted = preset.clone();
+        restricted.model = "restricted".into();
+        restricted.display_name = "Restricted".into();
+        restricted.available_access_programs = Some(ModelAccessPrograms {
+            cyber: vec![CyberAccessProgram::DaybreakRed],
+            daybreak_availability: Default::default(),
+        });
+        chat.model_catalog = Arc::new(ModelCatalog::new(
+            vec![restricted, preset],
+            Some("openai".into()),
+        ));
+        chat.dispatch_command(SlashCommand::Model);
+        let request = chat
+            .model_popup_request_id
+            .expect("side chat opened /model");
+        if providers_loaded {
+            chat.on_picker_providers(request, vec![("openai".into(), "OpenAI".into())]);
+        }
+        let popup = render_bottom_popup(&chat, 120);
+        assert!(popup.contains("Alternative"), "{popup}");
+        assert!(!popup.contains("Restricted"), "{popup}");
+        chat.handle_key_event(KeyCode::Enter.into());
+        loop {
+            match events.try_recv().expect("expected session model selection") {
+                AppEvent::OpenReasoningPopup { model } => chat.open_reasoning_popup(model),
+                AppEvent::ProviderReasoning {
+                    provider, model, ..
+                } => {
+                    chat.open_provider_reasoning_popup(model, Some(provider));
+                }
+                AppEvent::SelectSessionModel { model, effort, .. }
+                | AppEvent::SelectProviderModel { model, effort, .. } => {
+                    assert_eq!(model, "alternative");
+                    assert_eq!(effort, Some(ReasoningEffortConfig::Medium));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn ag_provider_picker_remembers_effort_for_each_provider_and_model() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     chat.thread_id = Some(ThreadId::new());
