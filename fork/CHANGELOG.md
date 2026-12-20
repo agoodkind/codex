@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #99](https://github.com/agoodkind/codex/pull/99)
+
+- Keep chat tools available when a daemon update interrupts a turn or transfers an idle conversation. After the CLI restarts, the original terminal can reconnect its main and side chats.
+- Show chat mentions in the local picker when the current conversation can read other chats.
+- Test that the original side chat can read a new main chat and send one approved message after each update. Verify that the destination identifies the side chat as the sender.
+
 ## [PR #98](https://github.com/agoodkind/codex/pull/98)
 
 - The **Session** tab in `/status` labels the ID of a saved or temporary side chat **Side chat ID**. A regression test checks the label and copied ID in both types of side chat and after returning to a main chat.

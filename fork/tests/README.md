@@ -25,6 +25,12 @@ The focused terminal opens side chats and restores its draft after each restart.
 - Use `--smoke` to run the commands and finish the operations on package A without an update.
 - Use `--legacy --daemon-only --foreground` with packages A and B to test a source that cannot provide recovery context. This test verifies interruption and checks for duplicate operations. It does not require automatic continuation.
 
+## Test messaging from a side chat
+
+Run `node fork/tests/live-updates.mjs --messaging`. The first update interrupts a side chat during a model response. The second update runs while that chat is idle. Omit `CODEX_BUILD_C` to test only the first update. Add `--daemon-only` to keep the original CLI or `--smoke` to check messaging on package A without an update.
+
+Before the first update and after each daemon or CLI restart, the test selects a new conversation with the `@` picker. The original side chat reads the conversation and asks for approval to send a message. The test approves the request and checks that the destination received exactly one message from the side chat.
+
 ## Test a remote command between turns
 
 Run `node fork/tests/remote-command.mjs` to start the exec-server from package A on a local WebSocket. Before each update the model starts a new command and sends one input. The test checks that the command exits, the exec-server keeps running, and the replacement does not repeat the input. Use `--smoke` to check a single exchange on package A.

@@ -55,6 +55,11 @@ pub(super) struct Transfer {
     pub(super) clients: Vec<ConnectionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     snapshot_id: Option<uuid::Uuid>,
+    // [ag] The control message identifies a private socket payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task_tools_id: Option<uuid::Uuid>,
+    #[serde(skip)]
+    task_tools: Option<codex_config::TuiTools>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     command_ids: Vec<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -318,6 +323,8 @@ pub(super) async fn release(
         children: Vec::new(),
         clients: clients.clone(),
         snapshot_id: None,
+        task_tools_id: None,
+        task_tools: None,
         command_ids: Vec::new(),
         history_ids: Vec::new(),
         code_ids: Vec::new(),
@@ -474,6 +481,10 @@ async fn load_root(processor: &MessageProcessor, transfer: &Transfer) -> Result<
                 ThreadResumeParams {
                     thread_id: id.to_string(),
                     model: Some(settings.model.clone()),
+                    config: transfer
+                        .task_tools
+                        .as_ref()
+                        .map(codex_config::TuiTools::overrides),
                     developer_instructions: transfer
                         .temporary
                         .as_ref()

@@ -5260,6 +5260,23 @@ impl ThreadRequestProcessor {
                 .check_thread_model_provider(existing_thread.config().await.as_ref())
                 .await
                 .map_err(|err| config_load_error(&err))?;
+            // [ag] A restarted terminal can reattach while the current turn still owns the writer.
+            if app_server_client_name.as_deref() == Some("codex-tui")
+                && can_accept_direct_input(
+                    existing_thread.multi_agent_version(),
+                    &config_snapshot.session_source,
+                )
+                && let Some(tools) = params
+                    .config
+                    .as_ref()
+                    .and_then(|config| config.get(codex_config::TuiTools::KEY))
+                    .and_then(codex_config::TuiTools::from_config)
+            {
+                existing_thread
+                    .reconnect_tui_tools(&tools)
+                    .await
+                    .map_err(|_| internal_error("Could not reconnect terminal task tools"))?;
+            }
             let redact_resume_payloads =
                 should_redact_thread_resume_payloads(app_server_client_name.as_deref());
             let include_turns = !params.exclude_turns;

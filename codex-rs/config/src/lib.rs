@@ -56,6 +56,8 @@ mod tui_effects;
 mod tui_keymap;
 mod tui_mouse_scroll;
 mod tui_rendering;
+mod tui_tools;
+pub use tui_tools::TuiTools;
 pub mod types;
 mod workspace_announcements;
 

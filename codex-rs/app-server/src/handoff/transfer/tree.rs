@@ -141,6 +141,8 @@ impl Transfer {
             .map(|_| uuid::Uuid::now_v7())
             .collect();
         let snapshot_id = snapshot.as_ref().map(|_| uuid::Uuid::now_v7());
+        let task_tools =
+            codex_config::TuiTools::from_session(&thread.config().await.config_layer_stack);
         let command_ids = commands.iter().map(|_| uuid::Uuid::now_v7()).collect();
         Some(Self {
             id,
@@ -148,6 +150,8 @@ impl Transfer {
             cache_ttl,
             program,
             snapshot_id,
+            task_tools_id: task_tools.as_ref().map(|_| uuid::Uuid::now_v7()),
+            task_tools,
             command_ids,
             history_ids,
             code_ids,
@@ -179,6 +183,10 @@ impl Transfer {
                     codex_app_server_transport::send_turn_snapshot(path, id, chunk).await?;
                 }
             }
+            if let (Some(id), Some(tools)) = (member.task_tools_id, &member.task_tools) {
+                let payload = serde_json::to_vec(&(member.id, tools))?;
+                codex_app_server_transport::send_turn_snapshot(path, id, &payload).await?;
+            }
             if let Some(chat) = &member.temporary {
                 let payload = serde_json::to_vec(chat)?;
                 ensure!(
@@ -207,6 +215,17 @@ impl Transfer {
 
     #[cfg(unix)]
     pub(in crate::handoff) fn receive_snapshots(&mut self) -> Result<()> {
+        if let Some(id) = self.task_tools_id {
+            let payload = codex_app_server_transport::take_turn_snapshot(id)?;
+            let (thread, tools): (ThreadId, codex_config::TuiTools) =
+                serde_json::from_slice(&payload)
+                    .context("Invalid private terminal tools snapshot")?;
+            ensure!(
+                thread == self.id,
+                "Terminal tools belong to another conversation"
+            );
+            self.task_tools = Some(tools);
+        }
         if !self.code_ids.is_empty() {
             let mut bytes = Vec::new();
             for &id in &self.code_ids {

@@ -892,7 +892,8 @@ impl MessageProcessor {
         &self,
         snapshot: codex_app_server_transport::daemon_recovery::RecoverySnapshot,
     ) {
-        self.restore_cutover_threads(snapshot, HashMap::new()).await;
+        self.restore_cutover_threads(snapshot, HashMap::new(), HashMap::new())
+            .await;
     }
 
     // [ag] The recovery file excludes Code Mode values. Only the private daemon socket accepts them.
@@ -900,6 +901,7 @@ impl MessageProcessor {
         &self,
         mut snapshot: codex_app_server_transport::daemon_recovery::RecoverySnapshot,
         mut values: HashMap<String, Vec<u8>>,
+        mut task_tools: HashMap<String, codex_config::TuiTools>,
     ) {
         for thread_id in snapshot.loaded {
             let Ok(_permit) = self.turn_admission.admit() else {
@@ -914,6 +916,7 @@ impl MessageProcessor {
                     ),
                     codex_app_server_protocol::ThreadResumeParams {
                         thread_id: thread_id.clone(),
+                        config: task_tools.remove(&thread_id).map(|tools| tools.overrides()),
                         exclude_turns: true,
                         ..Default::default()
                     },

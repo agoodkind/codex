@@ -1036,15 +1036,18 @@ impl AppServerSession {
     }
 
     pub(crate) fn task_tools_available(&self, thread_id: ThreadId) -> bool {
+        // [ag] Only dynamic tools need the saved registration from a previous terminal.
         self.task_tool_threads.contains(&thread_id)
-            || self
-                .task_tool_capabilities_dir
-                .as_ref()
-                .is_some_and(|directory| directory.join(thread_id.to_string()).is_file())
+            || (self.dynamic_tool_mcp.is_none()
+                && self
+                    .task_tool_capabilities_dir
+                    .as_ref()
+                    .is_some_and(|directory| directory.join(thread_id.to_string()).is_file()))
     }
 
     pub(crate) fn remember_task_tool_thread(&mut self, thread_id: ThreadId) {
         if self.task_tool_threads.insert(thread_id)
+            && self.dynamic_tool_mcp.is_none()
             && let Some(directory) = &self.task_tool_capabilities_dir
             && let Err(error) = std::fs::create_dir_all(directory)
                 .and_then(|()| std::fs::write(directory.join(thread_id.to_string()), []))
@@ -2143,7 +2146,7 @@ impl AppServerSession {
             started.session.daybreak_enabled = false;
         }
         started.session.fork_parent_title = fork_parent.and_then(|thread| thread.name);
-        if self.task_tools_available(thread_id) {
+        if self.dynamic_tool_mcp.is_some() || self.task_tools_available(thread_id) {
             started.task_tools_available = true;
             self.remember_task_tool_thread(started.session.thread_id);
         }

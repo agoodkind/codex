@@ -21,6 +21,9 @@ use uuid::Uuid;
 pub(super) struct Checkpoint {
     target: u32,
     saved: RecoverySnapshot,
+    // [ag] Only this private, in-memory checkpoint can contain terminal credentials.
+    #[serde(default)]
+    task_tools: HashMap<String, codex_config::TuiTools>,
     temporary: Vec<Transfer>,
     values: HashMap<String, Vec<u8>>,
     children: HashMap<ThreadId, Vec<u8>>,
@@ -41,6 +44,7 @@ impl Checkpoint {
         self.children
             .retain(|id, _| !owners.contains(&id.to_string()));
         self.values.retain(|id, _| !owners.contains(id));
+        self.task_tools.retain(|id, _| pending.contains(id));
     }
 
     fn interrupted(&self) -> usize {
@@ -70,6 +74,7 @@ impl Router {
         let update = format!("{}-{}", epoch.source, epoch.target);
         let saved = threads.daemon_cutover_snapshot(&update).await?;
         let mut temporary = Vec::new();
+        let mut task_tools = HashMap::new();
         let mut values = HashMap::new();
         let mut children = threads.thread_manager.update_stores().await;
         for id in threads.thread_manager.list_thread_ids().await {
@@ -94,6 +99,10 @@ impl Router {
                 };
                 chat.send_snapshots(&self.path).await?;
                 temporary.push(chat);
+            } else if let Some(tools) =
+                codex_config::TuiTools::from_session(&thread.config().await.config_layer_stack)
+            {
+                task_tools.insert(id.to_string(), tools);
             }
             match thread.code_mode_snapshot_for_update().await {
                 Ok(Some(bytes)) => {
@@ -106,6 +115,7 @@ impl Router {
         let checkpoint = Checkpoint {
             target: epoch.target,
             saved,
+            task_tools,
             temporary,
             values,
             children,
@@ -221,7 +231,7 @@ impl Router {
             }
         }
         processor
-            .restore_cutover_threads(checkpoint.saved, checkpoint.values)
+            .restore_cutover_threads(checkpoint.saved, checkpoint.values, checkpoint.task_tools)
             .await;
     }
 }
@@ -240,12 +250,22 @@ mod tests {
                 loaded: ["finished".into(), "pending".into()].into(),
                 ..Default::default()
             },
+            task_tools: ["finished", "pending"]
+                .into_iter()
+                .map(|id| {
+                    (
+                        id.to_owned(),
+                        codex_config::TuiTools::new(1, format!("Bearer {}", Uuid::new_v4())),
+                    )
+                })
+                .collect(),
             temporary: Vec::new(),
             values: [("finished".into(), vec![1]), ("pending".into(), vec![2])].into(),
         };
         pending.exclude(&HashSet::from(["finished".to_owned()]));
         assert_eq!(pending.saved.loaded, ["pending".into()].into());
         assert_eq!(pending.values, [("pending".into(), vec![2])].into());
+        assert_eq!(pending.task_tools.keys().collect::<Vec<_>>(), ["pending"]);
         assert!(Router::decode_checkpoint("[]").is_err());
         Ok(())
     }

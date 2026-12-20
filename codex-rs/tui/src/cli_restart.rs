@@ -75,6 +75,8 @@ pub(crate) struct Find {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Session {
     #[serde(default)]
+    pub(crate) task_tool_token: Option<uuid::Uuid>,
+    #[serde(default)]
     pub(crate) voice_ended: bool,
     #[serde(default)]
     pub(crate) transcript: Transcript,
@@ -174,6 +176,14 @@ pub(crate) use launcher::take_resume_token;
 pub(crate) use launcher::take_session;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use launcher::take_voice;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use launcher::task_tool_token;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn task_tool_token() -> uuid::Uuid {
+    uuid::Uuid::new_v4()
+}
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use launcher::unfocused;
 

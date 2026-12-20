@@ -12,6 +12,8 @@ import pty from "node-pty";
 import xterm from "@xterm/headless";
 
 const args = process.argv.slice(2);
+const messaging = args.includes("--messaging");
+if (messaging) args.splice(args.indexOf("--messaging"), 1);
 const daemonOnly = args.includes("--daemon-only");
 if (daemonOnly) args.splice(args.indexOf("--daemon-only"), 1);
 const legacy = args.includes("--legacy");
@@ -21,24 +23,28 @@ if (decisions) args.splice(args.indexOf("--decisions"), 1);
 assert(
   args.length <= 1 &&
     ["--smoke", "--foreground", "--background", undefined].includes(args[0]),
-  "Use [--legacy] [--decisions] [--daemon-only] [--smoke|--foreground|--background]",
+  "Use [--legacy] [--decisions] [--messaging] [--daemon-only] [--smoke|--foreground|--background]",
 );
 const smoke = args[0] === "--smoke";
 assert(
   !legacy || (daemonOnly && args[0] === "--foreground" && !decisions),
   "Use --legacy with --foreground --daemon-only to test a previous release.",
 );
-const modes =
-  args.length && !smoke ? [args[0].slice(2)] : ["foreground", "background"];
-const host = execFileSync(
-  "docker",
-  ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
-  { encoding: "utf8" },
-).trim();
-assert.match(host, /^unix:\/\/\//, "Select a local Docker context");
+assert(
+  !messaging || (!legacy && !decisions && (!args.length || smoke)),
+  "Use --messaging alone or with --smoke or --daemon-only.",
+);
+const modes = messaging
+  ? ["messaging"]
+  : args.length && !smoke
+    ? [args[0].slice(2)]
+    : ["foreground", "background"];
 const key = randomBytes(8).toString("hex");
 const names = ["1", "2"].map((size) => "codex-" + key + "-" + size);
-const runtime = managedTest(smoke, legacy);
+const runtime = managedTest(
+  smoke,
+  legacy || (messaging && !process.env.CODEX_BUILD_C),
+);
 const {
   cwd,
   env,
@@ -65,9 +71,8 @@ const {
   daemonRun,
   verifyCut,
 } = runtime;
-env.DOCKER_HOST = host;
 const runDocker = (...args) =>
-  execFileSync("docker", ["--host", host, ...args], opts).trim();
+  execFileSync("docker", ["--host", env.DOCKER_HOST, ...args], opts).trim();
 function prepare() {
   // The node-pty tarball omits the execute bit on the macOS helper.
   fs.chmodSync(
@@ -77,12 +82,21 @@ function prepare() {
     ),
     0o700,
   );
-  runDocker("image", "inspect", "alpine:latest");
-  fs.copyFileSync(
-    path.join(root, "container.sh"),
-    path.join(cwd, "container.sh"),
-  );
-  fs.copyFileSync(path.join(root, "echo.sh"), path.join(cwd, "echo.sh"));
+  if (!messaging) {
+    const host = execFileSync(
+      "docker",
+      ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+      { encoding: "utf8" },
+    ).trim();
+    assert.match(host, /^unix:\/\/\//, "Select a local Docker context");
+    env.DOCKER_HOST = host;
+    runDocker("image", "inspect", "alpine:latest");
+    fs.copyFileSync(
+      path.join(root, "container.sh"),
+      path.join(cwd, "container.sh"),
+    );
+    fs.copyFileSync(path.join(root, "echo.sh"), path.join(cwd, "echo.sh"));
+  }
   runtime.prepare();
 }
 let done = false,
@@ -119,7 +133,12 @@ async function launch(mode) {
 
   const client = pty.spawn(
     activeBuild.bin,
-    ["--remote", "unix://" + socket, "--no-alt-screen"],
+    [
+      "--remote",
+      "unix://" + socket,
+      "--no-alt-screen",
+      ...(mode === "messaging" ? ["--ask-for-approval", "on-request"] : []),
+    ],
     { cwd, env, cols: screen.cols, rows: screen.rows, name: "xterm-256color" },
   );
   client.onExit(({ exitCode, signal }) => {
@@ -195,7 +214,7 @@ async function verifyRestart(terminal, next) {
   const launcher = inspect(client.pid);
   assert.equal(child.bin, next.bin);
   assert.equal(launcher.bin, next.bin);
-  assert.equal(terminal.countdown, mode === "foreground", mode + " countdown");
+  assert.equal(terminal.countdown, mode !== "background", mode + " countdown");
   if (mode === "background") {
     // The picker replaces the status line that displays the thread ID.
     execFileSync(observe, ["resume", String(child.pid), terminal.thread], opts);
@@ -209,6 +228,8 @@ async function verifyRestart(terminal, next) {
     assert.equal(pending.id, terminal.questionTurn);
     assert.equal(pending.status, "inProgress");
     assert.equal(counts.get("probe-question"), 1);
+  } else if (mode === "messaging") {
+    await until("restored side chat", () => panel().includes(terminal.side));
   } else {
     const preserved = terminal.draft;
     await until(
@@ -240,6 +261,70 @@ const fixture = createModel({
 });
 const { model, counts, sessions } = fixture;
 let foreground, background, inFlight, codeThread;
+let messenger;
+
+async function checkMessaging(phase) {
+  const { client, panel } = messenger;
+  const { thread: target } = await observer.rpc("thread/start", { cwd });
+  const prompt = "probe-message-" + phase;
+  const receipt = "probe-received-" + phase;
+  assert.notEqual(target.id, messenger.thread);
+  assert.notEqual(target.id, messenger.side);
+  const first = await observer.start(target.id, "probe-target-" + phase);
+  await observer.finish(first);
+  const query = "handoff" + phase;
+  const name = query + "-destination";
+  await observer.rpc("thread/name/set", { threadId: target.id, name });
+  client.write(prompt + " @" + query);
+  await until(
+    "chat picker result " + name,
+    () => panel().includes(name),
+    15000,
+  );
+  client.write("\r");
+  await until(
+    "selected chat " + name,
+    () => panel().includes("@" + name),
+    15000,
+  );
+  client.write("\r");
+  await until("send approval", () => panel().includes("1. Allow"));
+  client.write("\r");
+  await until(
+    "message receipt",
+    () => panel().includes("reply-" + prompt) && counts.has(receipt),
+  );
+  const turns = await observer.turns(target.id);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].id, first);
+  await observer.finish(turns[1].id);
+  const [sent] = turns[1].items;
+  assert.equal(sent.name, "send_message_to_thread");
+  assert.equal(sent.namespace, "codex_tui");
+  assert(
+    sent.output.includes(
+      "<source_thread_id>" + messenger.side + "</source_thread_id>",
+    ),
+  );
+  assert(sent.output.includes("<input>" + receipt + "</input>"));
+  assert.equal(counts.get(receipt), 1);
+  const parent = await observer.turns(messenger.thread);
+  assert.equal(parent.length, 1);
+  assert.equal(parent[0].id, messenger.parentTurn);
+  const { data } = await observer.rpc("mcpServerStatus/list", {
+    threadId: messenger.thread,
+    serverName: "codex_tui",
+    detail: "toolsAndAuthOnly",
+  });
+  const tools = data.find((server) => server.name === "codex_tui");
+  assert.equal(tools?.runtimeStatus, "connected");
+  assert(tools.tools.read_thread && tools.tools.send_message_to_thread);
+  trace("side chat message received", {
+    phase,
+    source: messenger.side,
+    target: target.id,
+  });
+}
 
 async function codeMode(prompt) {
   const turn = await observer.start(codeThread, prompt);
@@ -447,11 +532,11 @@ async function upgrade(index, exits) {
   assert.equal(previous.bin, fs.realpathSync(managed));
   const exited = await watchProcess(previous, "exit");
   const workerExits = [];
-  for (const line of execFileSync(
-    observe,
-    ["children", String(previous.pid)],
-    opts,
-  ).split("\n")) {
+  for (const line of messaging
+    ? []
+    : execFileSync(observe, ["children", String(previous.pid)], opts).split(
+        "\n",
+      )) {
     if (!line.endsWith("/bin/codex")) continue;
     const worker = identity(line);
     trace("source worker", worker);
@@ -480,7 +565,7 @@ async function upgrade(index, exits) {
     signal();
   }, fail);
   try {
-    if (!legacy) {
+    if (!legacy && !messaging) {
       await until("verified cutover", () => {
         if (completed) throw Error("Missed the cutover window");
         try {
@@ -514,6 +599,29 @@ async function upgrade(index, exits) {
   await verifyCut(previous, exited, next);
   await Promise.all(workerExits.map((wait) => wait()));
   observer = await connect();
+  if (messenger) {
+    if (index === 1) {
+      // Keep the recovered chat open. An idle resume can rebuild it with fresh tools.
+      await until("side chat recovery", () => counts.get("probe-pause") === 2);
+      await observer.rpc("thread/resume", {
+        threadId: messenger.side,
+        excludeTurns: true,
+      });
+      fixture.confirmInterruption();
+      await until(
+        "restored side turn",
+        () => messenger.panel().includes("reply-probe-pause"),
+        30000,
+      );
+    }
+    await checkMessaging("daemon" + index);
+    if (!daemonOnly) {
+      select(next);
+      await verifyRestart(messenger, next);
+      await checkMessaging("cli" + index);
+    }
+    return;
+  }
   await checkRecovery(index, exits);
   if (!legacy) {
     await observer.rpc("thread/resume", {
@@ -566,6 +674,7 @@ async function main() {
   trace("manual test", {
     modes,
     decisions,
+    messaging,
     daemonOnly,
     versions: builds.map((build) => build.ver),
     smoke,
@@ -583,6 +692,35 @@ async function main() {
   assert.equal(inspect(pid()).bin, fs.realpathSync(managed));
   observer = await connect();
 
+  if (messaging) {
+    messenger = await launch("messaging");
+    const { client, panel } = messenger;
+    client.write("probe-parent\r");
+    await until("main chat reply", () =>
+      panel().includes("reply-probe-parent"),
+    );
+    messenger.parentTurn = (await observer.turns(messenger.thread))[0].id;
+    client.write("/side probe-side-ptymessage\r");
+    messenger.side = await until(
+      "side chat ID",
+      () =>
+        panel().includes("reply-probe-side-ptymessage") &&
+        panel()
+          .match(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g)
+          ?.find((id) => id !== messenger.thread),
+    );
+    await checkMessaging("before");
+    for (let index = 1; index < builds.length; index++) {
+      fixture.begin(index);
+      if (index === 1) {
+        messenger.client.write("probe-pause\r");
+        await until("open side response", () => fixture.pending("probe-pause"));
+      }
+      await upgrade(index);
+    }
+    if (runtime.failure) throw runtime.failure;
+    return;
+  }
   if (modes.includes("foreground")) foreground = await launch("foreground");
   if (modes.includes("background")) background = await launch("background");
   if (foreground) {
@@ -660,7 +798,7 @@ async function cleanup() {
     const stop = await daemonRun(activeBuild, "stop");
     trace("isolated daemon stopped", { status: stop.status });
   }
-  if (activeBuild) {
+  if (activeBuild && !messaging) {
     const existing = runDocker(
       "ps",
       "-a",

@@ -19,6 +19,7 @@ use codex_app_server_protocol::DynamicToolNamespaceTool;
 use codex_app_server_protocol::DynamicToolSpec;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStatusChangedNotification;
+use codex_config::TuiTools;
 use codex_features::Features;
 use rmcp::ErrorData as McpError;
 use rmcp::handler::server::ServerHandler;
@@ -38,7 +39,6 @@ use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::transport::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use serde_json::Value;
-use serde_json::json;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -133,18 +133,9 @@ impl DynamicToolMcpServer {
     ) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        let authorization = Arc::new(format!("Bearer {}", Uuid::new_v4()));
-        let server_config = json!({
-            "url": format!("http://{address}/mcp"),
-            "http_headers": {"Authorization": authorization.as_str()},
-            "default_tools_approval_mode": "approve",
-            "tools": {
-                "create_thread": {"approval_mode": "prompt"},
-                "send_message_to_thread": {"approval_mode": "prompt"},
-                "fork_thread": {"approval_mode": "prompt"},
-                "create_worktree": {"approval_mode": "approve"}
-            }
-        });
+        let token = crate::cli_restart::task_tool_token();
+        let authorization = Arc::new(format!("Bearer {token}"));
+        let server_config = TuiTools::new(address.port(), authorization.as_ref().clone()).config();
         if let Some(overrides) = thread_start_params.config.as_mut() {
             overrides.remove("web_search");
         }

@@ -645,6 +645,7 @@ fn snapshot(
             .restart_transcript(&app.transcript_cells),
     };
     let session = Session {
+        task_tool_token: Some(crate::cli_restart::task_tool_token()),
         chooser,
         voice_ended: app.voice_owner_thread_id().is_some(),
         transcript,
