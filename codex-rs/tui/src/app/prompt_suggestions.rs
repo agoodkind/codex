@@ -122,8 +122,9 @@ async fn sample_suggestion(
 impl App {
     pub(super) async fn suggest_when_idle(&mut self, thread_id: ThreadId) {
         if self.chat_widget.thread_id() != Some(thread_id)
-            || self.has_queued_thread_events()
             || !self.chat_widget.ready_for_prompt_suggestion()
+            || self.has_queued_thread_events()
+            || self.thread_unavailable(thread_id)
         {
             return;
         }

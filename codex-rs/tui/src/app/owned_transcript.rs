@@ -136,6 +136,10 @@ impl PreparedConversation {
         {
             let mut selection = chat_widget.rendered_selection.borrow_mut();
             selection.register_layout(chat_widget.take_warning_body());
+            // [ag] Register only the panel, excluding any live status row above it.
+            if let Some(area) = chat_widget.selectable_view_area() {
+                selection.register(area, /*invalidate*/ false);
+            }
             if let Some((_, tip)) = &self.turn_tip
                 && let Some(area) = tip.rendered.get()
             {

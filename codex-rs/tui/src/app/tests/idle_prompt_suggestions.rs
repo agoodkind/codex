@@ -21,6 +21,44 @@ async fn ag_resume_shows_a_suggestion_after_mcp_startup() -> Result<()> {
     check_opening(Opening::Resume).await
 }
 
+#[tokio::test(start_paused = true)]
+async fn ag_resume_requests_the_latest_suggestion_before_drawing() -> Result<()> {
+    let (mut server, mut requests) = suggestion_server();
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    app.bind_test_backend(server.backend_id());
+    app.local_settings.tui.prompt_suggestions = Some(true);
+    app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let id = ThreadId::new();
+    let session = test_thread_session(id, app.config.cwd.to_path_buf());
+    app.enqueue_primary_thread_session(
+        session,
+        vec![
+            test_turn("older", TurnStatus::Completed, vec![]),
+            test_turn("latest", TurnStatus::Completed, vec![]),
+        ],
+    )
+    .await?;
+    app.chat_widget.insert_str("draft");
+    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    assert!(app.chat_widget.has_prompt_suggestion());
+    let command = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+        .await?
+        .expect("resume request");
+    let CloudOperation::Request(request) = command.operation else {
+        panic!("expected request");
+    };
+    let ClientRequest::ThreadSample { params, .. } = *request else {
+        panic!("expected a saved chat sample");
+    };
+    assert_eq!(params.expected_turn_id, "latest");
+    assert_eq!(params.thread_id, id.to_string());
+    assert_eq!(app.chat_widget.composer_draft_snapshot().text, "draft");
+    assert!(!render_bottom_popup(&app.chat_widget, 80).contains("Generating suggestion…"));
+    assert!(requests.try_recv().is_err());
+    Ok(())
+}
+
 #[tokio::test]
 async fn ag_fork_shows_a_suggestion_from_inherited_history() -> Result<()> {
     check_opening(Opening::Fork).await
@@ -400,6 +438,8 @@ async fn check_opening(opening: Opening) -> Result<()> {
     app.enqueue_primary_thread_session(started.session, started.turns)
         .await?;
     if matches!(opening, Opening::Side(_) | Opening::FullscreenSide) {
+        // Exercise the new side view without sampling the parent during its own replay.
+        app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
         Box::pin(app.handle_start_side(
             &mut tui,
             &mut server,

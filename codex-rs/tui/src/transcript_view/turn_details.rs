@@ -251,6 +251,7 @@ impl TurnDetails {
         let mut completion = None;
         let mut separator = None;
         let mut fold = false;
+        let mut plan_answer = None;
         let mut hidden_count = 0;
         let mut searches = std::collections::HashSet::new();
         for (index, cell) in cells.iter().enumerate().rev() {
@@ -285,11 +286,18 @@ impl TurnDetails {
                     separator = Some((index, done));
                 }
                 fold = false;
+            } else if !fold
+                && separator.is_some()
+                && any.is::<crate::history_cell::ProposedPlanCell>()
+            {
+                // [ag] Plan mode can split one reply into an unlabeled answer and a plan.
+                plan_answer = index.checked_sub(1);
+                fold = true;
             } else if phase == Some(&MessagePhase::FinalAnswer)
-                || (!fold
-                    && separator.is_some()
-                    && ((markdown.is_some() && phase.is_none())
-                        || any.is::<crate::history_cell::ProposedPlanCell>()))
+                || (separator.is_some()
+                    && (!fold || plan_answer == Some(index))
+                    && markdown.is_some()
+                    && phase.is_none())
             {
                 // An answer item can finish before its turn succeeds.
                 fold |= separator.is_some();

@@ -1285,6 +1285,8 @@ impl App {
                     && self.current_displayed_thread_id() == Some(id);
                 if finished_current_replay {
                     self.resume_visible_history(app_server, id);
+                    // [ag] Start the latest suggestion as soon as the view attaches.
+                    self.suggest_when_idle(id).await;
                 }
                 // Keys typed against the old frame must not answer the newly revealed modal.
                 self.startup_protected_input_boundary |=
@@ -1391,6 +1393,8 @@ impl App {
                     && let Some(id) = self.current_displayed_thread_id()
                 {
                     self.resume_visible_history(app_server, id);
+                    // [ag] A resumed terminal can open without focus.
+                    self.suggest_when_idle(id).await;
                 }
             }
             event @ (AppEvent::ConsolidateAgentMessage { .. }

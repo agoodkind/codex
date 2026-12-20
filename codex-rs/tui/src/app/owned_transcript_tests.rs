@@ -2804,6 +2804,63 @@ async fn clickable_transcript_foreground_follows_mouse_motion() -> Result<()> {
 }
 
 #[tokio::test]
+async fn ag_status_clicks_switch_tabs_and_copy_fields_while_drags_select_text() -> Result<()> {
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    app.local_settings.tui.copy_on_select = CopyOnSelect::Never;
+    let id = ThreadId::new();
+    attach_thread(&mut app, id);
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(true)?;
+    let size = tui.terminal.size()?;
+    app.chat_widget.show_status(None);
+    assert_eq!(
+        app.chat_widget.mouse_capture(true),
+        crate::tui::MouseCapture::Inherit
+    );
+    app.render_owned_transcript(&mut tui, size)?;
+    let position = |tui: &tui::Tui, row: &str, text: &str| {
+        let y = row_containing(tui, row);
+        let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+        let screen = buffer_text(buffer);
+        let line = screen.lines().nth(usize::from(y)).unwrap();
+        (line.find(text).unwrap() as u16, y)
+    };
+    let (x, y) = position(&tui, "Overview", "Session");
+    for kind in [Down(Left), Up(Left)] {
+        assert!(app.handle_rendered_selection_event(&mut tui, &mouse(kind, x, y))?);
+    }
+    app.render_owned_transcript(&mut tui, size)?;
+    let (x, y) = position(&tui, "Session:", &id.to_string());
+    for event in [
+        mouse(Down(Left), x, y),
+        mouse(Drag(Left), x + 8, y),
+        mouse(Up(Left), x + 8, y),
+    ] {
+        assert!(app.handle_rendered_selection_event(&mut tui, &event)?);
+    }
+    {
+        let mut selection = app.chat_widget.rendered_selection.borrow_mut();
+        let crate::rendered_selection::RenderedSelection { view, cells, .. } = &mut *selection;
+        assert_eq!(
+            view.selected_text(cells),
+            Some(id.to_string()[..8].to_string())
+        );
+    }
+    let mut copies =
+        std::iter::from_fn(|| events.try_recv().ok()).filter_map(|event| match event {
+            AppEvent::CopySelection { text, .. } => Some(text),
+            _ => None,
+        });
+    assert!(copies.next().is_none());
+    for kind in [Down(Left), Up(Left)] {
+        assert!(app.handle_rendered_selection_event(&mut tui, &mouse(kind, x + 2, y))?);
+    }
+    assert_eq!(copies.next().as_deref(), Some(id.to_string().as_str()));
+    tui.set_owned_screen(false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn footer_selection_defers_warning_clicks_and_preserves_the_draft() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     app.local_settings.tui.copy_on_select = CopyOnSelect::Never;

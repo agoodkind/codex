@@ -91,6 +91,12 @@ supports_reasoning_summary = true
 
 **Default** lets the provider choose. **None** sends the explicit value `none` when available. Codex remembers effort choices separately for each provider and model in the current chat.
 
+If a provider accepts summary requests but its catalog omits that capability, set `supports_reasoning_summary = true` for that model. Include its supported effort levels and default in the same table. Set `model_reasoning_summary` at the top level to choose the level of detail.
+
+Codex uses readable summaries for live status updates and the expanded transcript. Some providers send the whole summary at once. Codex displays each part once and keeps encrypted reasoning private.
+
+In Plan mode, a reply can include an explanation followed by a proposed plan. Collapsing the work section keeps both visible even when the provider omits the message phase.
+
 ### Check usage and limits
 
 Open `/status` to check the active provider on **Overview**. With additional providers configured, select **Providers** to compare them. Codex lists the active provider first and groups ChatGPT subscription limits under ChatGPT.
@@ -134,11 +140,11 @@ Set `tui.thread_title_model` to choose one model for automatic titles and `/rena
 
 ## Prompt suggestions
 
-When a reply finishes successfully, Codex immediately requests a follow-up suggestion if the chat accepts input, the composer is empty, and the chat does not have a queued follow-up. Main chats, forks, and saved or temporary side chats can generate suggestions at the same time, even when another chat or window has focus.
+When a writable chat in the CLI finishes a reply or proposed plan, Codex immediately requests a suggestion for that chat unless a follow-up already awaits submission. This includes main chats, forks, and saved or temporary side chats. Typing and window focus do not delay the request.
 
 Typing, pasting, or switching chats during generation hides the suggestion. Returning to an empty composer shows the original request’s progress or its result. Codex never replaces a draft with a suggestion.
 
-Codex stores the latest suggestion or dismissal for each saved conversation under `CODEX_HOME`. When a conversation reopens with an empty composer, Codex requests a suggestion only if it lacks a result for that turn. Temporary chats keep suggestions in memory.
+Codex stores the latest suggestion or dismissal for each saved conversation under `CODEX_HOME`. A chat running only in the daemon waits until a CLI opens it. At that point Codex requests a suggestion only if the latest turn lacks a result or dismissal. Temporary chats keep suggestions in memory.
 
 When a new side chat opens with an empty composer, Codex immediately requests a suggestion from the parent conversation’s history. Forked conversations also use inherited history before their first local message. A new conversation with an empty history waits until the first reply finishes.
 
@@ -203,7 +209,7 @@ Explicit `shell_environment_policy.set` values override terminal exports for she
 
 ## Copy text from /status
 
-Open `/status`, drag across any part of a field, and use the terminal’s copy command. In full-screen mode, the terminal handles mouse input for the entire pane while the menu is active. To copy a whole field, select it with the arrow keys and press **Enter**.
+In full-screen mode, click a tab in `/status` to switch tabs. Click a field to copy its entire value or drag to select part of the text. Dragging follows the `tui.copy_on_select` setting. Scroll with the mouse wheel and click the usage link to open it in a browser. The arrow keys select a field and **Enter** copies its value.
 
 To copy a saved or temporary side chat’s ID, open the **Session** tab and select **Side chat ID**. In a main chat, select **Session**.
 
@@ -379,11 +385,11 @@ Fork Rust tests:
 | [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |
 | [MCP invocation](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
-| [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection` |
+| [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_requests_the_latest_suggestion_before_drawing`, `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection` |
 | [Automatic title model selection](../codex-rs/tui/src/app/thread_title_tests.rs) | `automatic_thread_title_replaces_the_provisional_name`, `automatic_thread_title_saves_the_first_message_if_generation_fails` |
 | [Rename commands](../codex-rs/tui/src/chatwidget/tests/slash_commands.rs) | `ag_bare_rename_generates_a_fresh_title_without_a_dialog`, `ag_queued_bare_rename_drains_next_input_after_name_update` |
 | [Title and prompt suggestion generation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_rename_samples_and_saves_title`, `ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread`, `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_saved_side_chat_samples_after_a_reply`, `ag_prompt_sample_cancels_only_the_pending_request` |
-| [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_only_follows_enabled_successful_live_turns` |
+| [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_only_follows_enabled_successful_live_turns`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_escape_and_typing_discard_late_suggestions`, `ag_progress_never_becomes_a_draft`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | `ag_osc_7577_reports_saved_threads_per_full_access_pane`, `ag_full_access_excludes_project_and_workspace_installations` |
@@ -447,7 +453,9 @@ Fork Rust tests:
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
 | [Temporary follow-ups](../codex-rs/tui/src/chatwidget/tests/composer_submission.rs) | `ag_live_temporary_follow_up_waits_in_the_terminal` |
 | [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
-| [Status menu](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_labels_the_side_chat_id_on_the_session_tab`, `ag_status_shows_the_server_running_this_conversation`, `ag_status_yields_mouse_to_terminal_until_dismissed` |
+| [Status menu](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_labels_the_side_chat_id_on_the_session_tab`, `ag_status_shows_the_server_running_this_conversation`, `ag_status_uses_rendered_usage_link_and_scrolls_wrapped_rows` |
+| [Status clicks and text selection](../codex-rs/tui/src/app/owned_transcript_tests.rs) | `ag_status_clicks_switch_tabs_and_copy_fields_while_drags_select_text` |
+| [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Executable version and app-server startup](../codex-rs/cli/tests/app_server.rs) | `ag_updater_reads_the_cli_version_from_the_executable`, `ag_cli_and_startup_oauth_report_the_executable_version` |
 | [Fork revision ordering](../codex-rs/build-info/src/build_info_tests.rs) | `ag_fork_revisions_order_numerically_within_each_release` |
 
@@ -464,6 +472,8 @@ The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_
 The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests. In `ag_fork_works_during_a_running_parent_handoff`, the server creates an ordinary fork, a saved side chat, or a temporary side chat while the parent waits for a model response. Each case checks that the fork inherits the conversation, uses the side context once, and completes its own turn before the parent receives its reply. In `ag_blocking_question_survives_two_daemon_exits`, the client reconnects after each promotion and answers the original question once. In `ag_permission_approval_survives_two_daemon_exits`, the third server excludes an unrequested write path from the grant. In `ag_command_review_survives_two_daemon_exits`, the third server launches the command once on approval and skips it on denial.
 
 The fork cases also reconnect a client during the transfer, change the parent’s model, reasoning effort, and collaboration mode, and verify the settings after the new server takes over. On Apple silicon, `CODEX_TEST_HANDOFF_SOURCE_CLI` and `CODEX_TEST_HANDOFF_SUCCESSOR_CLI` each accept an absolute path to a release’s `codex` executable. For each variable that the test runner omits, the test uses the workspace build of `codex-app-server`.
+
+The [Core item integration tests](../codex-rs/core/tests/suite/items.rs) verify that a third-party provider can complete a reasoning summary without streaming it first. Codex ignores repeated text and completions for earlier items.
 
 The [Core integration tests](../codex-rs/core/tests/suite/abort_tasks.rs) cover turn recovery and unread subagent results.
 

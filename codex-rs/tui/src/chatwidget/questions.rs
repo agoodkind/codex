@@ -14,16 +14,13 @@ enum RecoveredAnswers {
 
 impl ChatWidget {
     pub(crate) fn mouse_capture(&self, owned_screen: bool) -> MouseCapture {
-        // [ag] Let the terminal select text and open links in the active status panel.
-        let status_active =
-            self.bottom_pane.active_view_id() == Some(crate::bottom_pane::STATUS_VIEW_ID);
         let questions_expanded = !self.bottom_pane.has_active_modal()
             && self
                 .bottom_pane
                 .questions
                 .as_ref()
                 .is_some_and(|q| q.expanded);
-        if owned_screen && (status_active || questions_expanded) {
+        if owned_screen && questions_expanded {
             MouseCapture::Disabled
         } else {
             MouseCapture::Inherit

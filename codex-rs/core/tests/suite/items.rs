@@ -1211,6 +1211,62 @@ async fn reasoning_content_delta_has_item_metadata() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ag_provider_summary_completion_displays_only_missing_text() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let TestCodex { codex, .. } = test_codex()
+        .with_config(|config| config.model_provider.name = "mock".to_owned())
+        .build(&server)
+        .await?;
+    let done = |id: &str, index: i64, text: &str| {
+        serde_json::json!({
+            "type": "response.reasoning_summary_text.done",
+            "item_id": id,
+            "summary_index": index,
+            "text": text,
+        })
+    };
+    mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_reasoning_item_added("first", &[]),
+            ev_reasoning_summary_text_delta("Reading"),
+            done("first", 0, "Reading"),
+            serde_json::json!({"type": "response.reasoning_summary_part.added", "summary_index": 1}),
+            done("first", 1, "Checking"),
+            ev_reasoning_item("first", &["Reading", "Checking"], &[]),
+            ev_reasoning_item_added("second", &[]),
+            done("first", 0, "Stale"),
+            done("second", 0, "Verifying"),
+            done("second", 0, "Verifying"),
+            ev_reasoning_item("second", &["Verifying"], &[]),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Check this change".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let mut text = Vec::new();
+    let mut sections = Vec::new();
+    loop {
+        match wait_for_event(&codex, |_| true).await {
+            EventMsg::ReasoningContentDelta(event) => text.push(event.delta),
+            EventMsg::AgentReasoningSectionBreak(event) => sections.push(event.summary_index),
+            EventMsg::TurnComplete(_) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(text, vec!["Reading", "Checking", "Verifying"]);
+    assert_eq!(sections, vec![1]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sequential_cutoff_renders_done_summaries_for_active_reasoning_item() -> anyhow::Result<()>
 {
     skip_if_no_network!(Ok(()));

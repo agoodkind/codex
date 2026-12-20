@@ -565,11 +565,10 @@ impl ChatWidget {
         let mut question_drafts = None;
         let live_turn =
             replay_kind.is_none() && self.last_turn_id() == Some(notification.turn.id.as_str());
-        // [ag] Skip suggestions during replay or when a follow-up awaits submission.
+        // [ag] A turn restored in progress can still finish live.
         let mut suggest = false;
         let eligible = live_turn
             && self.turn_lifecycle.agent_turn_running
-            && !self.turn_lifecycle.running_from_history
             && !self.has_queued_follow_up_messages();
         let mut recourse = self.safety_recourse.take_if(|_| live_turn);
         let was_replaying_turn_completion = self.thread_usage.replaying_turn_completion;
@@ -593,10 +592,13 @@ impl ChatWidget {
                     &notification.turn,
                     self.is_realtime_delegated_reasoning_turn(&notification.turn.id),
                 );
-                // [ag] Require an answer before suggesting a follow-up.
+                // [ag] A plan can be the entire reply.
                 suggest = eligible
                     && (self.turn_lifecycle.received_live_answer
-                        || last_agent_message.is_some_and(|(_, text)| !text.trim().is_empty()));
+                        || last_agent_message.is_some_and(|(_, text)| !text.trim().is_empty())
+                        || notification.turn.item_payloads().any(|item| {
+                            matches!(item, ThreadItemPayload::Plan { text, .. } if !text.trim().is_empty())
+                        }));
                 if let Some((item, _)) = last_agent_message
                     && needs_agent_message(
                         self.transcript.last_completed_agent_message.as_ref(),
@@ -873,7 +875,8 @@ impl ChatWidget {
                 phase: Some(MessagePhase::FinalAnswer) | None,
                 text,
                 ..
-            } = &notification.item.payload
+            }
+            | ThreadItemPayload::Plan { text, .. } = &notification.item.payload
             && !text.trim().is_empty()
         {
             self.turn_lifecycle.received_live_answer = true;

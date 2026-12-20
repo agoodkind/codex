@@ -29,16 +29,11 @@ impl ChatWidget {
         self.side_conversation_active() || self.forked_from.is_some()
     }
 
-    pub(crate) fn ready_for_prompt_suggestion(&mut self) -> bool {
-        if self.has_prompt_suggestion() {
-            return false;
-        }
-        if !self.composer_is_empty() || self.is_in_paste_burst() {
-            self.turn_lifecycle.suggestion_requested = false;
-            return false;
-        }
+    // [ag] The composer hides suggestions during edits without delaying generation.
+    pub(crate) fn ready_for_prompt_suggestion(&self) -> bool {
         (self.turn_lifecycle.has_turn_history || self.has_inherited_prompt_context())
             && !self.turn_lifecycle.suggestion_requested
+            && !self.has_prompt_suggestion()
             && self.local_settings.tui.prompt_suggestions_enabled()
             && self.bottom_pane.composer_input_enabled()
             && !self.is_user_turn_pending_or_running()

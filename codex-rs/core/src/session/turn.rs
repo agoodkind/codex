@@ -3433,11 +3433,12 @@ async fn try_run_sampling_request(
         conversation.id = %sess.thread_id,
         turn.id = %turn_context.sub_id,
     );
+    let is_openai = turn_context.provider.info().is_openai();
     let uses_sequential_cutoff_reasoning_summaries = turn_context
         .config
         .features
         .enabled(Feature::ConcurrentReasoningSummaries)
-        && turn_context.provider.info().is_openai();
+        && is_openai;
     let mut preempt = step_context.preempt.clone().unwrap_or_default();
     let effort = sess
         .reasoning_effort_for_request(
@@ -3521,6 +3522,9 @@ async fn try_run_sampling_request(
     let mut needs_follow_up = false;
     let mut last_agent_message = AssistantMessages::default();
     let mut active_item = None;
+    // [ag] Some providers send the entire summary in the text completion event.
+    // Track each part's heading and text separately to avoid repeating streamed output.
+    let mut summary_part_has_text = HashMap::new();
     let mut active_tool_argument_diff_consumer: Option<(
         String,
         Box<dyn ToolArgumentDiffConsumer>,
@@ -3906,6 +3910,7 @@ async fn try_run_sampling_request(
             }
             ResponseEvent::OutputItemAdded(item) => {
                 between_items = false;
+                summary_part_has_text.clear();
                 sess.reserve_assistant_message_order(&turn_context, &item)
                     .await;
                 if !*draining_for_mailbox
@@ -4220,6 +4225,9 @@ async fn try_run_sampling_request(
                 if let Some(active) =
                     streaming_item_for_delta(active_item.as_ref(), "ReasoningSummaryDelta")
                 {
+                    if !is_openai && !delta.is_empty() {
+                        summary_part_has_text.insert(summary_index, true);
+                    }
                     let event = ReasoningContentDeltaEvent {
                         thread_id: sess.thread_id.to_string(),
                         turn_id: turn_context.sub_id.clone(),
@@ -4238,6 +4246,9 @@ async fn try_run_sampling_request(
                 if let Some(active) =
                     streaming_item_for_delta(active_item.as_ref(), "ReasoningSummaryPartAdded")
                 {
+                    if !is_openai {
+                        summary_part_has_text.entry(summary_index).or_insert(false);
+                    }
                     let event =
                         EventMsg::AgentReasoningSectionBreak(AgentReasoningSectionBreakEvent {
                             item_id: active.id(),
@@ -4251,16 +4262,33 @@ async fn try_run_sampling_request(
                 text,
                 summary_index,
             } => {
-                if !uses_sequential_cutoff_reasoning_summaries {
-                    continue;
-                }
-                let Some(ActiveItem::Streaming(active)) = &active_item else {
+                let Some(ActiveItem::Streaming(TurnItem::Reasoning(active))) = &active_item else {
                     continue;
                 };
-                if active.id() != item_id {
+                if active.id != item_id {
                     continue;
                 }
-                if summary_index > 0 {
+                let mut start_part = summary_index > 0;
+                if !uses_sequential_cutoff_reasoning_summaries {
+                    let Ok(index) = usize::try_from(summary_index) else {
+                        continue;
+                    };
+                    if is_openai
+                        || text.is_empty()
+                        || active
+                            .summary_text
+                            .get(index)
+                            .is_some_and(|part| !part.is_empty())
+                    {
+                        continue;
+                    }
+                    match summary_part_has_text.insert(summary_index, true) {
+                        Some(true) => continue,
+                        Some(false) => start_part = false,
+                        None => {}
+                    }
+                }
+                if start_part {
                     sess.send_event(
                         &turn_context,
                         EventMsg::AgentReasoningSectionBreak(AgentReasoningSectionBreakEvent {
