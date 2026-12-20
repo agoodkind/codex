@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #102](https://github.com/agoodkind/codex/pull/102)
+
+- Apple silicon and Linux releases share separate Cargo steps for dependency compilation and final linking. Each target uploads Cargo timing reports.
+- GitHub Actions reports elapsed time, CPU use, peak memory including the compiler cache server, and peak memory for a single process during each step.
+
 ## [PR #100](https://github.com/agoodkind/codex/pull/100)
 
 - Linux x86-64 and ARM64 releases build `bwrap`, CLI dependencies, and `codex` in separate steps. Cargo uses two jobs for `bwrap` and dependencies, then all available CPUs to optimize and link `codex`.

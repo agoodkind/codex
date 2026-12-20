@@ -1,0 +1,13 @@
+# [ag] Configure the Apple silicon target on an Ubuntu ARM64 runner.
+name: Set up macOS release builds
+description: Install Rust and build OSXCross with the macOS SDK.
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@v1
+      with:
+        toolchain: "1.99.1"
+        targets: ${{ env.TARGET }}
+    - name: Build OSXCross
+      shell: bash
+      run: bash fork/cross/setup.sh
