@@ -327,7 +327,13 @@ Cargo uses upstream release optimizations and skips debug line tables to reduce 
 
 On Linux, Cargo strips symbols from `bwrap` before GitHub Actions calculates its checksum. Linux builds stop if that checksum is empty. Both CLI steps use the same checksum. Each Linux package includes `codex` and `bwrap` from that build, plus other helpers and voice resources from OpenAI’s release. Each Linux archive has a Sigstore signature bundle.
 
-For Apple silicon and Linux releases, Cargo limits dependency builds to two parallel jobs to control memory use. It then uses all available CPUs to optimize and link `codex`. Apple silicon job summaries report elapsed time for each phase, peak memory use, and CPU utilization during the final build.
+Apple silicon and Linux releases use the same Cargo steps. Cargo limits dependency builds to two parallel jobs to control memory use. It then uses all available CPUs to optimize and link `codex`.
+
+GitHub Actions reports elapsed time, CPU use, and peak memory separately for each step. A Linux control group measures each build and its `sccache` server together. Peak memory includes file cache. Each fully occupied CPU counts as 100% usage.
+
+Peak process RSS shows how much physical memory a single process under Cargo used at its peak. This measurement excludes the separate cache server.
+
+Each target uploads Cargo timing reports. Step logs include cache statistics for that phase.
 
 ## Rust test index
 
