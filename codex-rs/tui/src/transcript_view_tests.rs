@@ -1968,6 +1968,57 @@ fn tool_groups_expand_independently_inside_a_completed_turn() {
 }
 
 #[test]
+fn ag_collapsed_plan_keeps_the_answer_above_it() {
+    use codex_protocol::models::MessagePhase;
+
+    for phase in [
+        None,
+        Some(MessagePhase::FinalAnswer),
+        Some(MessagePhase::Commentary),
+    ] {
+        let visible = phase != Some(MessagePhase::Commentary);
+        let mut cells = vec![
+            prompt("What does install do?"),
+            assistant_message("Reading the installer.", None),
+            Arc::new(crate::history_cell::new_web_search_call(
+                "lookup".into(),
+                "install docs".into(),
+                codex_app_server_protocol::WebSearchAction::Other,
+            )),
+            assistant_message("It provisions the host.", phase),
+            Arc::new(crate::history_cell::new_proposed_plan(
+                "Update the installer.".into(),
+                &crate::test_support::test_path_buf("/repo"),
+            )),
+        ];
+        let mut live = TranscriptView::default();
+        live.sync_turn_details(&cells, true, None);
+        cells.push(Arc::new(crate::history_cell::FinalMessageSeparator::new(
+            Some(40),
+            None,
+        )));
+        for mut view in [live, TranscriptView::default()] {
+            view.sync_turn_details(&cells, true, None);
+            let screen = turn_screen(&mut view, &cells);
+            assert!(screen.contains("▸ Worked for 40s"), "{screen}");
+            assert!(!screen.contains("Reading the installer."), "{screen}");
+            assert!(!screen.contains("install docs"), "{screen}");
+            assert_eq!(
+                screen.contains("It provisions the host."),
+                visible,
+                "{screen}"
+            );
+            assert!(screen.contains("Update the installer."), "{screen}");
+            view.handle_key(KeyCode::F(4).into(), &cells);
+            view.handle_key(KeyCode::Enter.into(), &cells);
+            let expanded = turn_screen(&mut view, &cells);
+            assert!(expanded.contains("install docs"), "{expanded}");
+            assert_eq!(expanded.matches("It provisions the host.").count(), 1);
+        }
+    }
+}
+
+#[test]
 fn legacy_progress_stays_visible_until_a_final_answer() {
     use codex_protocol::models::MessagePhase::FinalAnswer;
     let completed = |id: &str, query: &str| {
