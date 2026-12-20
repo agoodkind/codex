@@ -24,6 +24,11 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## Unreleased
 
+- Ask models to answer clarification questions and repeat the unchanged plan in one final message. Keep the answer visible when a provider omits the phase. Tests cover live and reopened transcripts with and without explicit phases.
+- Display third-party reasoning summaries that arrive only in the completion event. Integration tests check that repeated events and older items do not duplicate text.
+- Start suggestions for attached chats even during typing or when a terminal lacks focus. Tests cover drafts, resumed turns and plan-only replies.
+- Click tabs, fields and links in full-screen `/status`. Tests cover field copying, text selection and scrolling.
+
 - Show request and text limits for the active provider in the status line and notices. The **Providers** tab in `/status` groups usage, reset times, and spending by provider. ChatGPT keeps its subscription labels.
 - The app server reports limits from response headers through the experimental `thread/providerRateLimits/updated` notification. Pass `providerId` to `account/rateLimits/read` to check a configured provider without changing the chat. A request can select a provider or a thread, but cannot specify both.
 - Tests check partial and invalid headers, reset times, background requests, usage credentials, and copying a provider’s limit after a refresh. The fork’s status tests now check that ChatGPT warnings cannot replace the active provider’s spending notice.
