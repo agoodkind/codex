@@ -28,6 +28,7 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## Unreleased
 
+- Use Low for prompt suggestions when a third-party model lists it as a supported effort. Tests check saved and temporary chats and verify that the next reply retains the original effort.
 - Ask models to answer clarification questions and repeat the unchanged plan in one final message. Keep the answer visible when a provider omits the phase. Tests cover live and reopened transcripts with and without explicit phases.
 - Display third-party reasoning summaries that arrive only in the completion event. Integration tests check that repeated events and older items do not duplicate text.
 - Start suggestions for attached chats even during typing or when a terminal lacks focus. Tests cover drafts, resumed turns and plan-only replies.

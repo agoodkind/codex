@@ -31,7 +31,8 @@ pub struct ThreadSampleParams {
     /// Omit or pass `null` to inherit the source thread's model.
     #[ts(optional = nullable)]
     pub model: Option<String>,
-    /// Applied only when the provider and model support cache-preserving reasoning-effort updates.
+    /// OpenAI applies this effort when the model supports cache-preserving updates.
+    /// Third-party prompt suggestions can request a supported effort directly.
     #[ts(optional = nullable)]
     pub effort: Option<ReasoningEffort>,
     #[ts(optional = nullable)]

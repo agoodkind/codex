@@ -261,6 +261,7 @@ enum Scenario {
     Success,
     SavedSide,
     TemporarySide,
+    TemporaryLow,
     Timeout,
 }
 
@@ -278,6 +279,11 @@ async fn ag_saved_side_chat_samples_after_a_reply() -> color_eyre::Result<()> {
 #[tokio::test]
 async fn ag_temporary_side_chat_suggests_from_its_model_context() -> color_eyre::Result<()> {
     check_suggestion(Scenario::TemporarySide).await
+}
+
+#[tokio::test]
+async fn ag_temporary_suggestion_uses_supported_low_effort() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::TemporaryLow).await
 }
 
 #[tokio::test]
@@ -405,6 +411,23 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     .await?;
 
     let override_model = matches!(scenario, Scenario::SavedSide | Scenario::TemporarySide);
+    if scenario == Scenario::TemporaryLow {
+        let mut preset = crate::test_support::TEST_MODEL_PRESETS
+            .iter()
+            .find(|preset| {
+                preset
+                    .supported_reasoning_efforts
+                    .iter()
+                    .any(|level| level.effort == ReasoningEffortConfig::Low)
+            })
+            .expect("model with low effort")
+            .clone();
+        preset.model = "gpt-5.2".into();
+        app.chat_widget
+            .refresh_retained_model_catalog(std::sync::Arc::new(
+                crate::model_catalog::ModelCatalog::new(vec![preset], Some(provider_id.into())),
+            ));
+    }
     if override_model {
         app.chat_widget.local_settings.tui.background_provider = Some("background".into());
         app.chat_widget.local_settings.tui.prompt_suggestion_model = Some("gpt-5.1".into());
@@ -430,7 +453,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             params: TurnStartParams {
                 thread_id: thread_id.to_string(),
                 service_tier: (scenario == Scenario::Success).then(|| Some("priority".into())),
-                effort: (scenario == Scenario::Success)
+                effort: matches!(scenario, Scenario::Success | Scenario::TemporaryLow)
                     .then_some(codex_protocol::openai_models::ReasoningEffort::High),
                 input: vec![UserInput::Text {
                     text: "Fix the timeout".into(),
@@ -544,7 +567,12 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         assert_eq!(fork["model"], parent["model"]);
     }
     assert_eq!(fork["service_tier"], parent["service_tier"]);
-    assert_eq!(fork["reasoning"]["effort"], parent["reasoning"]["effort"]);
+    if scenario == Scenario::TemporaryLow {
+        assert_eq!(parent["reasoning"]["effort"], "high");
+        assert_eq!(fork["reasoning"]["effort"], "low");
+    } else {
+        assert_eq!(fork["reasoning"]["effort"], parent["reasoning"]["effort"]);
+    }
     assert!(parent["tools"].to_string().contains("spawn_agent"));
     if uses_sample {
         assert_eq!(fork["tools"], parent["tools"]);

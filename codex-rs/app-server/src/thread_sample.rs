@@ -292,35 +292,39 @@ impl SampleTask {
         options.thread_extension_init.insert(SampleThread);
         let changed = options.config.model_provider_id != snapshot.model_provider_id
             || model_id != snapshot.model;
-        let effort = if changed && options.config.model_provider.env_key.is_some() {
+        let source = params
+            .thread_source
+            .map(ThreadSource::from)
+            .unwrap_or_else(|| ThreadSource::Feature("thread_sample".to_string()));
+        let provider = &options.config.model_provider;
+        let supported = |effort: &codex_protocol::openai_models::ReasoningEffort| {
+            model
+                .supported_reasoning_levels
+                .iter()
+                .any(|level| &level.effort == effort)
+        };
+        let effort = if changed && provider.env_key.is_some() {
             // A different target cannot inherit the parent's effort or cache baseline.
             Some(
                 params
                     .effort
-                    .filter(|effort| {
-                        model
-                            .supported_reasoning_levels
-                            .iter()
-                            .any(|level| &level.effort == effort)
-                    })
+                    .filter(supported)
                     .or_else(|| model.default_reasoning_level.clone()),
             )
         } else {
             params
                 .effort
-                .filter(|_| {
-                    model.supports_reasoning_effort_updates
-                        && options.config.model_provider.is_openai()
+                .filter(|effort| {
+                    if provider.is_openai() {
+                        return model.supports_reasoning_effort_updates;
+                    }
+                    // [ag] Suggestions can set request effort without a configuration update.
+                    source.as_str() == "prompt_suggestion" && supported(effort)
                 })
                 .map(Some)
         };
         options.session_source = Some(SessionSource::Custom("thread_sample".to_string()));
-        options.thread_source = Some(
-            params
-                .thread_source
-                .map(Into::into)
-                .unwrap_or_else(|| ThreadSource::Feature("thread_sample".to_string())),
-        );
+        options.thread_source = Some(source);
         options.parent_trace = trace.clone();
         let usage_provider = options.config.model_provider_id.clone();
         let usage_model = model_id.to_owned();

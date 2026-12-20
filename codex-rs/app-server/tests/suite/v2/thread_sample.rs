@@ -1667,6 +1667,73 @@ env_key = "TEST_CATALOG_KEY""#
     Ok(())
 }
 
+#[tokio::test]
+async fn ag_third_party_suggestion_uses_low_only_for_the_sample() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let mock = responses::mount_sse_sequence(
+        &server,
+        ["parent", "suggestion", "title", "follow-up"]
+            .map(|id| {
+                responses::sse(vec![
+                    responses::ev_assistant_message(id, "Ready."),
+                    responses::ev_completed(id),
+                ])
+            })
+            .to_vec(),
+    )
+    .await;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri())
+        .with_root_config("model_reasoning_effort = 'high'")
+        .with_provider_config(
+            "env_key = 'TEST_CATALOG_KEY'\nmodels = ['mock-model']\n\
+             model_settings.mock-model.reasoning_efforts = ['low', 'high']",
+        )
+        .write(home.path())?;
+    let mut client = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .with_env_overrides(&[("TEST_CATALOG_KEY", Some("test-key"))])
+        .build_initialized_with_timeout(WAIT)
+        .await?;
+    let (thread_id, turn_id) = ready_parent(&mut client, ThreadStartParams::default()).await?;
+    for source in ["prompt_suggestion", "thread_title"] {
+        sample(
+            &mut client,
+            ThreadSampleParams {
+                thread_id: thread_id.clone(),
+                expected_turn_id: turn_id.clone(),
+                prompt: "Predict".into(),
+                effort: Some(ReasoningEffort::Low),
+                thread_source: Some(ThreadSource::Feature(source.into())),
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
+    client
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id,
+            input: input("Follow-up"),
+            ..Default::default()
+        })
+        .await?;
+    let requests = mock.requests();
+    let efforts: Vec<_> = requests
+        .iter()
+        .map(|request| request.body_json()["reasoning"]["effort"].clone())
+        .collect();
+    assert_eq!(
+        efforts,
+        ["high", "low", "high", "high"].map(|level| json!(level))
+    );
+    assert!(
+        requests[1]
+            .inputs_of_type("configuration_update")
+            .is_empty()
+    );
+    Ok(())
+}
+
 #[test_case(false; "unsupported model")]
 #[test_case(true; "unsupported provider")]
 #[tokio::test]
