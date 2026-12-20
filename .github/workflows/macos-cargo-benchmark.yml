@@ -1,0 +1,61 @@
+# [ag] Compare macOS builds without signing, publishing, or saving shared caches.
+name: macOS Cargo benchmark
+on:
+  push:
+    branches: [bench/macos-four-jobs]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: macOS ARM64 (${{ matrix.first }} first)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - first: split
+            second: single
+          - first: single
+            second: split
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "none"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      TARGET: aarch64-apple-darwin
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      CC_aarch64_apple_darwin: &clang arm64-apple-darwin24.5-clang
+      CXX_aarch64_apple_darwin: arm64-apple-darwin24.5-clang++
+      AR_aarch64_apple_darwin: llvm-ar
+      RANLIB_aarch64_apple_darwin: llvm-ranlib
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: *clang
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fork-rust-cache
+      - uses: ./.github/actions/fork-cargo
+      - uses: ./.github/actions/fork-macos
+      - run: ruby fork/release/release.rb test-version
+      - name: Measure ${{ matrix.first }} builds
+        working-directory: codex-rs
+        run: ruby ../fork/benchmark.rb ${{ matrix.first }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.first }}-first
+          path: ${{ runner.temp }}/${{ matrix.first }}/*.json
+          if-no-files-found: error
+      - name: Measure ${{ matrix.second }} builds
+        if: ${{ !cancelled() }}
+        working-directory: codex-rs
+        run: ruby ../fork/benchmark.rb ${{ matrix.second }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.second }}-second
+          path: ${{ runner.temp }}/${{ matrix.second }}/*.json
+          if-no-files-found: error
