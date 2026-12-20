@@ -15,9 +15,11 @@ impl App {
         event: &TuiEvent,
     ) -> Result<bool> {
         let warning_active = self.chat_widget.keymap_contexts().is_warnings();
+        let panel = self.chat_widget.selectable_view_area();
         if !tui.is_owned_screen()
             || self.overlay.is_some()
             || (!warning_active
+                && panel.is_none()
                 && (!self.chat_widget.no_modal_or_popup_active()
                     || self.chat_widget.is_external_writer_view()))
         {
@@ -48,6 +50,19 @@ impl App {
             selection.handle_event(event, tui.terminal.previous_buffer())
         };
         let Some(action) = action else {
+            // [ag] A wheel event clears the old selection before scrolling the panel.
+            if let TuiEvent::Mouse(mouse) = event
+                && matches!(
+                    mouse.kind,
+                    crossterm::event::MouseEventKind::ScrollUp
+                        | crossterm::event::MouseEventKind::ScrollDown
+                )
+                && panel.is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+            {
+                self.chat_widget.handle_rendered_mouse(*mouse);
+                tui.frame_requester().schedule_frame();
+                return Ok(true);
+            }
             return Ok(false);
         };
         if warning_active {
@@ -55,6 +70,9 @@ impl App {
         }
         self.cancel_pending_key_chord();
         match action {
+            RegionAction::Click(mouse) if panel.is_some() => {
+                self.chat_widget.handle_rendered_mouse(mouse);
+            }
             RegionAction::Click(mouse) => {
                 let thread_view = self.thread_views.current_mut();
                 thread_view

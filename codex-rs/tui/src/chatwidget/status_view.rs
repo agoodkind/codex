@@ -31,6 +31,8 @@ use crate::terminal_hyperlinks::mark_buffer_hyperlinks;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
+use crossterm::event::MouseEvent;
+use crossterm::event::MouseEventKind;
 use navigation::Viewport;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -58,6 +60,27 @@ fn content_height(tabs: &[StatusTab]) -> u16 {
     u16::try_from(report_rows.max(1) + usize::from(HEADING_ROWS) + footer_rows).unwrap_or(u16::MAX)
 }
 
+// [ag] Use the painted field values and links even if an update arrives before a click.
+#[derive(Default)]
+struct PaintedStatus {
+    area: Rect,
+    tabs: Vec<(usize, Rect)>,
+    body: Rect,
+    offset: usize,
+    tab: StatusTab,
+    footer: HyperlinkLine,
+}
+
+impl super::ChatWidget {
+    pub(crate) fn selectable_view_area(&self) -> Option<Rect> {
+        self.bottom_pane.selectable_view_area()
+    }
+
+    pub(crate) fn handle_rendered_mouse(&mut self, mouse: MouseEvent) {
+        self.bottom_pane.handle_rendered_mouse(mouse);
+    }
+}
+
 pub(super) struct StatusView {
     report: Arc<StatusReport>,
     tx: AppEventSender,
@@ -67,6 +90,7 @@ pub(super) struct StatusView {
     notice: watch::Receiver<CopyNotice>,
     width: Cell<u16>,
     viewport: RefCell<Viewport>,
+    painted: RefCell<PaintedStatus>,
     done: bool,
 }
 
@@ -82,6 +106,7 @@ impl StatusView {
             notice,
             width: Cell::new(u16::MAX),
             viewport: RefCell::default(),
+            painted: RefCell::default(),
             done: false,
         }
     }
@@ -197,7 +222,7 @@ impl StatusView {
         render(/*compact*/ true, " ", "")
     }
 
-    fn render_header(&self, area: Rect, buf: &mut Buffer) {
+    fn render_header(&self, area: Rect, buf: &mut Buffer) -> Vec<(usize, Rect)> {
         let message = self
             .notice
             .borrow()
@@ -205,7 +230,7 @@ impl StatusView {
             .filter(|(expiry, _)| *expiry > Instant::now())
             .map(|(_, line)| line.clone());
         if area.is_empty() {
-            return;
+            return Vec::new();
         }
         let title = Line::from(vec![">_ ".fg(accent_color()), "Session status".bold()]);
         let row = Rect { height: 1, ..area };
@@ -224,7 +249,7 @@ impl StatusView {
         }
         if area.height > 1 {
             // [ag] Use the tab titles for this build.
-            render_filled_tab_bar(
+            return render_filled_tab_bar(
                 &self.report.tab_titles(),
                 self.tab,
                 Rect {
@@ -233,6 +258,26 @@ impl StatusView {
                 },
                 buf,
             );
+        }
+        Vec::new()
+    }
+
+    // [ag] Mouse and keyboard navigation both refresh Updates on entry.
+    fn switch_tab(&mut self, index: usize) {
+        let titles = self.report.tab_titles();
+        if index >= titles.len() || self.tab == index {
+            return;
+        }
+        self.tab = index;
+        self.viewport.get_mut().reset();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if titles[self.tab] == "Updates" {
+            let tx = self.tx.clone();
+            if let Err(error) =
+                crate::fork_update::inspect(move || tx.send(AppEvent::ForkStatusChanged))
+            {
+                tracing::warn!("Cannot start release check. {error:#}");
+            }
         }
     }
 }
@@ -258,20 +303,78 @@ impl BottomPaneView for StatusView {
         true
     }
 
+    fn selectable_area(&self) -> Option<Rect> {
+        let area = self.painted.borrow().area;
+        (!area.is_empty()).then_some(area)
+    }
+
+    fn handle_rendered_mouse(&mut self, mouse: MouseEvent) {
+        let painted = self.painted.get_mut();
+        let point = (mouse.column, mouse.row).into();
+        if !painted.area.contains(point) {
+            return;
+        }
+        if matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
+            self.viewport
+                .get_mut()
+                .scroll(&painted.tab, mouse.kind == MouseEventKind::ScrollDown);
+            return;
+        }
+        if let Some(&(index, _)) = painted.tabs.iter().find(|(_, rect)| rect.contains(point)) {
+            self.switch_tab(index);
+            return;
+        }
+        let body = painted.body;
+        if !(body.x..body.right()).contains(&mouse.column) || mouse.row < body.y {
+            return;
+        }
+        let column = usize::from(mouse.column - body.x);
+        let row = painted.offset + usize::from(mouse.row - body.y);
+        let line = if mouse.row == body.bottom() {
+            &painted.footer
+        } else if body.contains(point)
+            && let Some(line) = painted.tab.lines.get(row)
+        {
+            line
+        } else {
+            return;
+        };
+        if let Some(link) = line
+            .hyperlinks
+            .iter()
+            .find(|link| link.columns.contains(&column))
+        {
+            self.tx.send(AppEvent::OpenUrlInBrowser {
+                url: link.destination.clone(),
+            });
+        } else if body.contains(point)
+            && column < line.width()
+            && let Some((_, field)) = painted
+                .tab
+                .fields
+                .iter()
+                .find(|(rows, _)| rows.contains(&row))
+        {
+            self.viewport.get_mut().select(field.id.clone());
+            let label = field.label.clone();
+            let value = field.value.clone();
+            self.copy(label, value);
+        }
+    }
+
     fn handle_key_event(&mut self, key: KeyEvent) {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let previous = self.tab;
         let titles = self.report.tab_titles();
         let count = titles.len();
         self.tab = self.tab.min(count - 1);
         match self.keys.action_for(key) {
             Some(ListAction::MoveLeft) => {
-                self.tab = (self.tab + count - 1) % count;
-                self.viewport.get_mut().reset();
+                self.switch_tab((self.tab + count - 1) % count);
             }
             Some(ListAction::MoveRight) => {
-                self.tab = (self.tab + 1) % count;
-                self.viewport.get_mut().reset();
+                self.switch_tab((self.tab + 1) % count);
             }
             Some(ListAction::Cancel) => self.done = true,
             Some(ListAction::Accept) => {
@@ -305,16 +408,6 @@ impl BottomPaneView for StatusView {
                 }
             }
         }
-        // [ag] Refresh on entry, not on every redraw.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if self.tab != previous && titles[self.tab] == "Updates" {
-            let tx = self.tx.clone();
-            if let Err(error) =
-                crate::fork_update::inspect(move || tx.send(AppEvent::ForkStatusChanged))
-            {
-                tracing::warn!("Cannot start release check. {error:#}");
-            }
-        }
     }
 
     fn prefer_esc_to_handle_key_event(&self) -> bool {
@@ -339,10 +432,12 @@ impl Renderable for StatusView {
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
         if area.is_empty() {
+            self.painted.replace(PaintedStatus::default());
             return;
         }
-        let tabs = self.tab_reports(area.width);
-        let tab = &tabs[self.tab.min(tabs.len() - 1)];
+        let mut tabs = self.tab_reports(area.width);
+        let index = self.tab.min(tabs.len() - 1);
+        let tab = &tabs[index];
         self.width.set(area.width);
         let padded = render_menu_surface(area, buf);
         // The first spare row separates the report from the footer, the second from the tabs.
@@ -357,7 +452,7 @@ impl Renderable for StatusView {
             ..if padded.width > 0 { padded } else { area }
         };
         let header_height = inner.height.saturating_sub(2).min(HEADING_ROWS + tab_gap);
-        self.render_header(
+        let regions = self.render_header(
             Rect {
                 height: header_height,
                 ..inner
@@ -379,12 +474,8 @@ impl Renderable for StatusView {
                 buf.set_style(row, selection_style());
             }
         }
-        mark_buffer_hyperlinks(
-            buf,
-            Rect::new(inner.x, body_y, inner.width, height),
-            &tab.lines,
-            offset,
-        );
+        let body = Rect::new(inner.x, body_y, inner.width, height);
+        mark_buffer_hyperlinks(buf, body, &tab.lines, offset);
         // Selection and overflow can share a screen line, so use opposite gutters.
         let gutter_width = area.right() - inner.right();
         let gutter = if height >= 3 {
@@ -409,11 +500,25 @@ impl Renderable for StatusView {
                 .set_symbol("›")
                 .set_style(selection_style());
         }
+        let mut hints = HyperlinkLine::default();
         if show_footer {
             let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
-            let hints = self.hints(inner.width, selected.is_some());
+            hints = self.hints(inner.width, selected.is_some());
             Widget::render(&hints.line, footer, buf);
-            mark_buffer_hyperlinks(buf, footer, &[hints], /*scroll_rows*/ 0);
+            mark_buffer_hyperlinks(
+                buf,
+                footer,
+                std::slice::from_ref(&hints),
+                /*scroll_rows*/ 0,
+            );
         }
+        self.painted.replace(PaintedStatus {
+            area,
+            tabs: regions,
+            body,
+            offset,
+            tab: tabs.swap_remove(index),
+            footer: hints,
+        });
     }
 }

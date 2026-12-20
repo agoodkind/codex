@@ -49,6 +49,14 @@ pub(crate) trait BottomPaneView: Renderable {
     /// scheduled after this call.
     fn handle_key_event(&mut self, _key_event: KeyEvent) {}
 
+    // [ag] Register painted text with the owned screen's drag and copy handler.
+    fn selectable_area(&self) -> Option<ratatui::layout::Rect> {
+        None
+    }
+
+    /// The selection handler sends clicks only after a stationary release.
+    fn handle_rendered_mouse(&mut self, _mouse: crossterm::event::MouseEvent) {}
+
     /// Handle a configured action while preserving the physical key that triggered it.
     fn handle_key_event_with_activation_key(
         &mut self,

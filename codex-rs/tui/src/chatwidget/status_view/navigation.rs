@@ -14,6 +14,21 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
+    // [ag] A wheel scrolls by visual lines, including rows without selectable fields.
+    pub(super) fn scroll(&mut self, tab: &StatusTab, down: bool) {
+        let max_offset = tab.lines.len().saturating_sub(self.height);
+        self.offset = if down {
+            (self.offset + 1).min(max_offset)
+        } else {
+            self.offset.saturating_sub(1)
+        };
+        self.selected = None;
+    }
+
+    pub(super) fn select(&mut self, id: StatusFieldId) {
+        self.selected = Some(id);
+    }
+
     pub(super) fn reset(&mut self) {
         self.selected = None;
         self.offset = 0;

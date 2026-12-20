@@ -2207,6 +2207,20 @@ impl BottomPane {
         self.view_stack.last().and_then(|view| view.view_id())
     }
 
+    // [ag] Only the top view can register a selectable panel.
+    pub(crate) fn selectable_view_area(&self) -> Option<Rect> {
+        if self.warnings_active() {
+            return None;
+        }
+        self.active_view()?.selectable_area()
+    }
+
+    pub(crate) fn handle_rendered_mouse(&mut self, mouse: crossterm::event::MouseEvent) {
+        if let Some(view) = self.view_stack.last_mut() {
+            view.handle_rendered_mouse(mouse);
+        }
+    }
+
     /// Return true when the pane is in the regular composer state without any
     /// overlays or popups and not running a task. This is the safe context to
     /// use Esc-Esc for backtracking from the main view.

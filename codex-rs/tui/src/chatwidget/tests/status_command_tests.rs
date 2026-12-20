@@ -704,19 +704,48 @@ async fn ag_status_labels_the_side_chat_id_on_the_session_tab() {
 }
 
 #[tokio::test]
-async fn ag_status_yields_mouse_to_terminal_until_dismissed() {
-    use crate::tui::MouseCapture::Disabled;
-    use crate::tui::MouseCapture::Inherit;
+async fn ag_status_uses_rendered_usage_link_and_scrolls_wrapped_rows() {
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
 
-    let (mut chat, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
-    assert_eq!(chat.mouse_capture(/*owned_screen*/ true), Inherit);
-    chat.dispatch_command(SlashCommand::Status);
-    assert_eq!(chat.mouse_capture(/*owned_screen*/ true), Disabled);
-    assert_eq!(chat.mouse_capture(/*owned_screen*/ false), Inherit);
-    chat.handle_key_event(KeyCode::Right.into());
-    assert_eq!(chat.mouse_capture(/*owned_screen*/ true), Disabled);
-    chat.handle_key_event(KeyCode::Esc.into());
-    assert_eq!(chat.mouse_capture(/*owned_screen*/ true), Inherit);
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    set_chatgpt_auth(&mut chat);
+    chat.show_status(None);
+    let rendered = render_bottom_popup(&chat, 100);
+    let footer = rendered
+        .lines()
+        .find(|line| line.contains("usage settings"))
+        .unwrap();
+    let area = chat.selectable_view_area().unwrap();
+    let mouse = MouseEvent {
+        column: crate::width::display_width(footer.split_once("usage settings").unwrap().0) as u16,
+        row: area.bottom() - 2,
+        kind: MouseEventKind::Down(MouseButton::Left),
+        modifiers: KeyModifiers::NONE,
+    };
+    chat.handle_rendered_mouse(mouse);
+    assert_matches!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .find(|event| matches!(event, AppEvent::OpenUrlInBrowser { .. })),
+        Some(AppEvent::OpenUrlInBrowser { url }) if Some(url.as_str()) == report(&chat).usage_url()
+    );
+    let short = |chat: &ChatWidget| render_bottom_popup_at_size(chat, 42, 7);
+    let first = short(&chat);
+    let area = chat.selectable_view_area().unwrap();
+    let wheel = MouseEvent {
+        column: area.x + 2,
+        row: area.y + 3,
+        kind: MouseEventKind::ScrollDown,
+        ..mouse
+    };
+    chat.handle_rendered_mouse(wheel);
+    assert_ne!(short(&chat), first);
+    chat.handle_rendered_mouse(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        ..wheel
+    });
+    assert_eq!(short(&chat), first);
 }
 
 #[tokio::test]
