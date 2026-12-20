@@ -303,7 +303,9 @@ When Git reports a conflict, the importer leaves the candidate open for manual r
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-The fork uses major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints the statistics after the fork-only tests or the CLI build succeeds. Each job limits its `sccache` folder to 2 GiB, and `sccache` removes the least recently used results first. The four saved caches then fit under GitHub’s 10 GB limit for the repository. For Linux release builds, the fork sets `use-tool-cache` on the Zig install step in OpenAI’s [Cargo build action](../.github/actions/build-cargo-package-binaries/action.yml). Zig then installs at the same path in every run, which lets `sccache` reuse C, C++, and assembly results between runs.
+Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Each job limits its `sccache` folder to 2 GiB, and `sccache` removes the least recently used results first. All four caches fit within GitHub’s 10 GB repository limit.
+
+[Linux toolchain setup](../.github/actions/fork-linux/action.yml) enables `use-tool-cache` to install Zig at a consistent path. With a stable compiler path, `sccache` can reuse C, C++, and assembly results across runs.
 
 Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
@@ -321,9 +323,11 @@ Upstream imports and releases share [Record Codex status](../.github/actions/for
 
 OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
 
-Cargo builds each release with the upstream optimization settings and skips debug line tables to reduce memory use. Fork packages do not include those tables. On Linux, OpenAI’s Cargo build action compiles the sandbox helper and embeds its checksum in the CLI. Each package includes both executables from that build and reuses the other helpers and voice runtime from OpenAI’s release. The fork publishes a Sigstore signature bundle alongside each Linux archive.
+Cargo uses upstream release optimizations and skips debug line tables to reduce memory use. Fork packages omit those tables.
 
-For Apple silicon, Cargo compiles the dependencies two at a time, then links the `codex` binary with every runner core. The job summary lists the wall time of each phase and the peak memory and CPU use of the `codex` binary build.
+On Linux, Cargo strips symbols from `bwrap` before GitHub Actions calculates its checksum. Linux builds stop if that checksum is empty. Both CLI steps use the same checksum. Each Linux package includes `codex` and `bwrap` from that build, plus other helpers and voice resources from OpenAI’s release. Each Linux archive has a Sigstore signature bundle.
+
+For Apple silicon and Linux releases, Cargo limits dependency builds to two parallel jobs to control memory use. It then uses all available CPUs to optimize and link `codex`. Apple silicon job summaries report elapsed time for each phase, peak memory use, and CPU utilization during the final build.
 
 ## Rust test index
 

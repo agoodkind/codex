@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #100](https://github.com/agoodkind/codex/pull/100)
+
+- Linux x86-64 and ARM64 releases build `bwrap`, CLI dependencies, and `codex` in separate steps. Cargo uses two jobs for `bwrap` and dependencies, then all available CPUs to optimize and link `codex`.
+- Linux builds stop before CLI compilation if `bwrap` lacks a checksum.
+
 ## [PR #99](https://github.com/agoodkind/codex/pull/99)
 
 - Keep chat tools available when a daemon update interrupts a turn or transfers an idle conversation. After the CLI restarts, the original terminal can reconnect its main and side chats.
