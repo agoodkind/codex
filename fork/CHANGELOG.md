@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## Unreleased
+
+- Restore saved goals for new chats even when another model supports Persistent mode. `/goal` manages the objective and `/persistent` controls Persistent mode.
+- Test goal creation from presets, queued pastes, and typed commands. Verify that `/goal edit` opens the editor during a running turn on Sol when the model picker also offers Astra.
+
 ## [PR #94](https://github.com/agoodkind/codex/pull/94)
 
 - Configure supported reasoning levels per provider and model. The picker distinguishes the provider default from explicit `none`. Codex omits private request metadata on standard API key requests and replaces obsolete model instructions when switching providers.

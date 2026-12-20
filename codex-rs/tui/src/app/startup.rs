@@ -781,22 +781,6 @@ impl App {
         if !cloud && config.model.is_some() {
             model = config.model.clone();
         }
-        let launch_provider = app_server.explicit_model_provider(&config).or_else(|| {
-            startup_config.as_ref().map(|defaults| {
-                defaults
-                    .config
-                    .model_provider
-                    .clone()
-                    .unwrap_or_else(|| codex_model_provider_info::OPENAI_PROVIDER_ID.to_owned())
-            })
-        });
-        let launch_provider = launch_provider.unwrap_or_else(|| config.model_provider_id.clone());
-        launch_choices.persistent_available = !cloud
-            && bootstrap.catalog_provider.as_deref() == Some(launch_provider.as_str())
-            && crate::model_catalog::migrate_goals_for_new_chat(
-                &available_models,
-                model.as_deref(),
-            );
         let dynamic_tool_status_updates = tokio::sync::broadcast::channel(/*capacity*/ 64).0;
         let initial_generation = uuid::Uuid::new_v4();
         if matches!(
@@ -2369,12 +2353,6 @@ See the Codex keymap documentation for supported actions and examples."
                                 if app.pending_startup_thread_start {
                                     let server = backends.session_at(displayed_session);
                                     let config = scoped.as_deref().unwrap_or(&app.config);
-                                    launch_choices.persistent_available = server.persistent_available_for_new_chat(
-                                        config,
-                                        &launch_provider,
-                                        launch_choices.model.as_deref(),
-                                        /*catalog*/ None,
-                                    );
                                     spawn_startup_thread_start(
                                         server,
                                         app.local_settings.clone(),

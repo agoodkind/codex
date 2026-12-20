@@ -571,31 +571,12 @@ impl App {
             let choices = &mut Default::default();
             let prefs = destination_defaults.as_ref();
             self.stage_new_model(app_server, &mut config, choices, &local_settings, prefs);
-            let destination_defaults =
-                destination_defaults.map(|d| (d.config.model_provider, d.config.model));
-            // Evaluate the actual destination after applying managed model defaults.
-            let destination_allows_persistent =
-                destination_defaults.is_some_and(|(default_provider, default_model)| {
-                    let provider = app_server.explicit_model_provider(&config);
-                    app_server.persistent_available_for_new_chat(
-                        &config,
-                        provider
-                            .as_deref()
-                            .or(default_provider.as_deref())
-                            .unwrap_or(codex_model_provider_info::OPENAI_PROVIDER_ID),
-                        config.model.as_deref().or(default_model.as_deref()),
-                        Some(&self.model_catalog),
-                    )
-                });
             app_server
                 .start_thread_in_directory(
                     &local_settings,
                     &config,
                     selected_profile.as_ref(),
                     &self.harness_overrides.additional_writable_roots,
-                    destination_allows_persistent
-                        && self.chat_widget.persistent_mode_available()
-                        && !self.chat_widget.waiting_for_luna_reserve(),
                 )
                 .await
         };

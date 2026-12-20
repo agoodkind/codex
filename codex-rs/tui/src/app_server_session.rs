@@ -454,8 +454,6 @@ pub(crate) struct AppServerSession {
     default_model: Option<String>,
     available_models: Vec<ModelPreset>,
     catalog_provider: Option<String>,
-    // Compare fresh launches to the config that supplied the cached catalog, even after /new.
-    catalog_override: Option<Arc<codex_protocol::openai_models::ModelsResponse>>,
     prefetched_model_list: Option<RemoteHandle<Result<models::StartupModels>>>,
     daybreak_api_key_compat: Arc<tokio::sync::Semaphore>,
     managed_new_thread_defaults: Option<NewThreadModelDefaults>,
@@ -672,10 +670,7 @@ pub(crate) struct UnsupportedLegacyPermissionProfile;
 
 pub(crate) enum ThreadStartChoices<'a> {
     Launch(&'a StartupLaunchChoices),
-    Session {
-        additional_dirs: &'a [PathBuf],
-        persistent_available: bool,
-    },
+    Session(&'a [PathBuf]),
 }
 
 /// The environment choice for a new Cloud thread.
@@ -780,7 +775,6 @@ impl AppServerSession {
             default_model: None,
             available_models: Vec::new(),
             catalog_provider: None,
-            catalog_override: None,
             prefetched_model_list: None,
             daybreak_api_key_compat: Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
             managed_new_thread_defaults: None,
@@ -890,7 +884,6 @@ impl AppServerSession {
         view.default_model = self.default_model.clone();
         view.available_models = self.available_models.clone();
         view.catalog_provider.clone_from(&self.catalog_provider);
-        view.catalog_override.clone_from(&self.catalog_override);
         view
     }
 
@@ -1303,7 +1296,6 @@ impl AppServerSession {
         self.default_model.clone_from(&default_model);
         self.available_models = available_models.clone();
         self.catalog_provider.clone_from(&catalog_provider);
-        self.catalog_override = config.model_catalog.clone().map(Arc::new);
 
         let account = SessionAccount::from(account);
         Ok(AppServerBootstrap {
@@ -1386,12 +1378,6 @@ impl AppServerSession {
             config,
             /*selected_profile*/ None,
             &[],
-            self.persistent_available_for_new_chat(
-                config,
-                &config.model_provider_id,
-                config.model.as_deref(),
-                /*catalog*/ None,
-            ),
         )
         .await
     }
@@ -1402,7 +1388,6 @@ impl AppServerSession {
         config: &Config,
         selected_profile: Option<&PermissionProfileSelection>,
         additional_dirs: &[PathBuf],
-        persistent_available: bool,
     ) -> Result<AppServerStartedThread> {
         let (mut started, _) = self
             .start_thread_with_environment(
@@ -1410,10 +1395,7 @@ impl AppServerSession {
                     local_settings,
                     config,
                 },
-                ThreadStartChoices::Session {
-                    additional_dirs,
-                    persistent_available,
-                },
+                ThreadStartChoices::Session(additional_dirs),
                 /*session_start_source*/ None,
                 /*remote_cwd_override*/ None,
                 selected_profile,
@@ -1452,16 +1434,12 @@ impl AppServerSession {
             local_settings,
             config,
         } = settings;
-        let (choices, additions, disable_goals) = match choices {
-            ThreadStartChoices::Launch(choices) => (
-                Some(choices),
-                choices.additional_dirs.as_slice(),
-                choices.persistent_available,
-            ),
-            ThreadStartChoices::Session {
-                additional_dirs,
-                persistent_available,
-            } => (None, additional_dirs, persistent_available),
+        // [ag] A model offering Persistent mode must not disable saved goals.
+        let (choices, additions) = match choices {
+            ThreadStartChoices::Launch(choices) => {
+                (Some(choices), choices.additional_dirs.as_slice())
+            }
+            ThreadStartChoices::Session(additions) => (None, additions),
         };
         let mut launch = match choices {
             Some(choices) => LaunchOverrides::for_launch(
@@ -1473,9 +1451,6 @@ impl AppServerSession {
             ),
             None => LaunchOverrides::for_session(config, self.thread_params_mode()),
         };
-        if disable_goals {
-            launch.disable_goals();
-        }
         let defaults_unavailable =
             choices.is_some_and(|choices| choices.server_defaults_unavailable);
         let tier_model = if defaults_unavailable && launch.service_tier.is_none() {
@@ -2989,9 +2964,6 @@ pub(crate) async fn start_thread_with_request_handle(
         config.bypass_hook_trust,
         &launch_choices,
     );
-    if launch_choices.persistent_available {
-        launch.disable_goals();
-    }
     launch.service_tier = service_tier_resolution::launch_service_tier(
         launch.service_tier.take(),
         local_settings.notices.fast_default_opt_out,
