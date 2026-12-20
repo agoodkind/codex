@@ -1706,10 +1706,9 @@ impl App {
                     && self.initial_history_replay_buffer.is_none()
                     && (!self.thread_unavailable(id) || frozen)
             });
-            // [ag] Suggest a follow-up when the visible chat becomes idle.
-            if let Some(id) = visible
-                && !frozen
-                && self.overlay.is_none()
+            // [ag] A queued event can defer the initial request past replay.
+            if self.initial_history_replay_buffer.is_none()
+                && let Some(id) = self.current_displayed_thread_id()
             {
                 self.suggest_when_idle(id).await;
             }

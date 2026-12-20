@@ -139,7 +139,7 @@ async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Resul
         (TurnStatus::Completed, "", vec!["latest"]),
         (TurnStatus::Interrupted, "", vec!["latest"]),
         (TurnStatus::InProgress, "", vec![]),
-        (TurnStatus::Completed, "draft", vec![]),
+        (TurnStatus::Completed, "draft", vec!["latest"]),
     ] {
         let (mut app, mut events, _ops) = make_test_app_with_channels().await;
         app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
