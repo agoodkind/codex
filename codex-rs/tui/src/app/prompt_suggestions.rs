@@ -380,7 +380,27 @@ impl App {
             thread_source: Some(ThreadSource::Feature("prompt_suggestion".to_string())),
             ..Default::default()
         };
-        let effort = if rename {
+        // [ag] Temporary suggestions use a separate turn instead of thread/sample.
+        let low_supported = params.model_provider.as_ref().is_some_and(|id| {
+            let provider = if id == &config.model_provider_id {
+                Some(&config.model_provider)
+            } else {
+                config.model_providers.get(id)
+            };
+            provider.is_some_and(|info| !info.is_openai())
+                && widget
+                    .model_catalog()
+                    .models_for(&params.model_provider)
+                    .iter()
+                    .any(|preset| {
+                        Some(&preset.model) == params.model.as_ref()
+                            && preset
+                                .supported_reasoning_efforts
+                                .iter()
+                                .any(|level| level.effort == ReasoningEffortConfig::Low)
+                    })
+        });
+        let effort = if rename || low_supported {
             Some(ReasoningEffortConfig::Low)
         } else {
             widget.current_reasoning_effort()
