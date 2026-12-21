@@ -126,10 +126,12 @@ fn resolve_model_command(chat: &ChatWidget, args: &str) -> Result<ModelCommand, 
         .model
         .clone()
         .unwrap_or_else(|| chat.selected_model_and_effort().0);
-    let Some(model) =
-        chat.model_catalog.models().iter().find(|model| {
-            model.model == model_name && (args.model.is_none() || model.show_in_picker)
-        })
+    let Some(model) = chat
+        .model_catalog
+        .models()
+        .iter()
+        .find(|model| model.model == model_name && (args.model.is_none() || model.show_in_picker))
+        .and_then(|model| chat.model_for_selection(model.clone()))
     else {
         return Err(format!(
             "Model '{model_name}' is unavailable. Use /model to see available models."
@@ -137,8 +139,8 @@ fn resolve_model_command(chat: &ChatWidget, args: &str) -> Result<ModelCommand, 
     };
     Ok(ModelCommand {
         model: model.model.clone(),
-        effort: resolve_reasoning_effort(chat, &args, model)?,
-        service_tier: resolve_service_tier(chat, args.speed.as_deref(), model)?,
+        effort: resolve_reasoning_effort(chat, &args, &model)?,
+        service_tier: resolve_service_tier(chat, args.speed.as_deref(), &model)?,
     })
 }
 

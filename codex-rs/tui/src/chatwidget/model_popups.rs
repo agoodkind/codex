@@ -81,7 +81,7 @@ impl ChatWidget {
     }
 
     fn model_picker_header(&self, mut header: Vec<Line<'static>>) -> Box<dyn Renderable> {
-        if self.provider_requires_session_selection() {
+        if self.requires_session_model_selection() {
             if self.model_catalog.provider().is_none() {
                 header.push("Showing the server’s default models.".dim().into());
             }
@@ -133,6 +133,7 @@ impl ChatWidget {
         let presets: Vec<ModelPreset> = presets
             .into_iter()
             .filter(|preset| preset.show_in_picker)
+            .filter_map(|preset| self.model_for_selection(preset))
             .collect();
 
         let (current_model, _) = self.selected_model_and_effort();
@@ -266,6 +267,7 @@ impl ChatWidget {
             .unwrap_or_default()
             .into_iter()
             .filter(|preset| preset.show_in_picker && !Self::is_auto_model(&preset.model))
+            .filter_map(|preset| self.model_for_selection(preset))
             .collect();
         self.open_all_models_popup_with_view_id(presets, ALL_MODELS_SELECTION_VIEW_ID);
     }

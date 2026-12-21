@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #108](https://github.com/agoodkind/codex/pull/108)
+
+- Saved and temporary side chats accept `/model` with or without arguments. The selection applies only to that chat. The picker excludes Persistent mode and models that require Daybreak.
+- Tests check the picker before and after provider discovery, the next request from each chat, and the model and reasoning effort after reopening a saved side chat.
+
 ## [PR #104](https://github.com/agoodkind/codex/pull/104)
 
 - Linux x86-64 and ARM64 release builds use four Cargo jobs for `bwrap` and for CLI compilation. A single CLI build compiles dependencies and links `codex`. GitHub Actions reports elapsed time, CPU use, and peak memory for both operations together.

@@ -60,8 +60,39 @@ impl AstraModelPickerAction {
 }
 
 impl ChatWidget {
-    pub(super) fn provider_requires_session_selection(&self) -> bool {
-        !self.model_catalog.is_default_provider()
+    // [ag] Apply the side chat policy to each provider's choices without editing the catalog.
+    pub(super) fn model_for_selection(&self, mut preset: ModelPreset) -> Option<ModelPreset> {
+        if !self.side_conversation_active() {
+            return Some(preset);
+        }
+        if preset
+            .available_access_programs
+            .as_ref()
+            .is_some_and(|programs| programs.requires_daybreak())
+        {
+            return None;
+        }
+        let efforts = &mut preset.supported_reasoning_efforts;
+        let had_efforts = !efforts.is_empty();
+        efforts.retain(|option| option.effort != ReasoningEffortConfig::Persistent);
+        if had_efforts && efforts.is_empty() {
+            return None;
+        }
+        if preset.default_reasoning_effort == ReasoningEffortConfig::Persistent {
+            // Match the effort chosen when a side chat starts.
+            preset.default_reasoning_effort = efforts
+                .iter()
+                .min_by_key(|option| option.effort != ReasoningEffortConfig::Medium)?
+                .effort
+                .clone();
+        }
+        Some(preset)
+    }
+
+    pub(super) fn requires_session_model_selection(&self) -> bool {
+        // [ag] A side chat can change its model without changing the default for new chats.
+        self.side_conversation_active()
+            || !self.model_catalog.is_default_provider()
             || (self.model_catalog.provider().is_none()
                 && self.thread_params_mode != crate::ThreadParamsMode::Cloud)
     }
@@ -71,7 +102,7 @@ impl ChatWidget {
         model: &str,
         effort: Option<&ReasoningEffortConfig>,
     ) -> PickerScope {
-        if self.provider_requires_session_selection() {
+        if self.requires_session_model_selection() {
             return PickerScope::Session;
         }
         if self.thread_params_mode != crate::ThreadParamsMode::Cloud

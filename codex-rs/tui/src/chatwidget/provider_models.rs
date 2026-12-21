@@ -166,12 +166,15 @@ impl ChatWidget {
             };
             let active = Some(provider.as_str()) == self.model_catalog.provider();
             let models = self.model_catalog.models_for(&Some(provider.clone()));
+            let mut choices = models
+                .iter()
+                .filter(|preset| preset.show_in_picker)
+                .filter_map(|preset| self.model_for_selection(preset.clone()))
+                .peekable();
             let error = match self.provider_picker.results.get(provider) {
                 Some(Err(message)) => Some(message.clone()),
                 None if !active || models.is_empty() => Some("Loading models…".into()),
-                _ if !models.iter().any(|preset| preset.show_in_picker) => {
-                    Some("No models available.".into())
-                }
+                _ if choices.peek().is_none() => Some("No models available.".into()),
                 _ => None,
             };
             if let Some(message) = error {
@@ -184,7 +187,7 @@ impl ChatWidget {
                 });
                 continue;
             }
-            for preset in models.iter().filter(|preset| preset.show_in_picker) {
+            for preset in choices {
                 ids.push(format!("{provider}\0{}", preset.model));
                 let direct = match preset.supported_reasoning_efforts.as_slice() {
                     [] => !Self::is_advanced_reasoning_effort(&preset.default_reasoning_effort),
@@ -196,7 +199,6 @@ impl ChatWidget {
                 };
                 let scoped = self.scope_model_picker_event();
                 let provider_id = provider.clone();
-                let model = preset.clone();
                 items.push(SelectionItem {
                     name: format!("{label} · {}", preset.display_name),
                     search_value: Some(format!(
@@ -209,7 +211,7 @@ impl ChatWidget {
                     actions: vec![Box::new(move |tx| {
                         tx.send(scoped(AppEvent::ProviderReasoning {
                             provider: provider_id.clone(),
-                            model: model.clone(),
+                            model: preset.clone(),
                             advanced: false,
                         }));
                     })],
