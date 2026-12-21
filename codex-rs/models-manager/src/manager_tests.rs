@@ -369,13 +369,10 @@ async fn ag_api_keys_keep_separate_catalogs_on_disk() {
     let home = tempdir().unwrap();
     let settings = ModelCatalogSettings::disk(home.path().to_owned());
     let version = crate::client_version_to_whole();
+    let keyed = settings.clone().for_api_key();
     let identities = ["1".repeat(64), "2".repeat(64)];
     for identity in &identities {
-        let cache = settings
-            .clone()
-            .for_api_key(Some(identity.clone()))
-            .cache
-            .unwrap();
+        let cache = keyed.cache_for(&identity).unwrap();
         let entry = ModelsCacheEntry {
             identity: Some(identity.clone()),
             fetched_at: Utc::now(),
@@ -396,11 +393,7 @@ async fn ag_api_keys_keep_separate_catalogs_on_disk() {
             .is_none()
     );
     for identity in identities {
-        let cache = settings
-            .clone()
-            .for_api_key(Some(identity.clone()))
-            .cache
-            .unwrap();
+        let cache = keyed.cache_for(&identity).unwrap();
         assert_eq!(
             cache.load(&version).await.unwrap().unwrap().identity,
             Some(identity)

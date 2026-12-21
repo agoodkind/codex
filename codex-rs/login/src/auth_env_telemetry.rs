@@ -37,7 +37,10 @@ pub fn collect_auth_env_telemetry(
         codex_api_key_env_present: env_var_present(CODEX_API_KEY_ENV_VAR),
         codex_api_key_env_enabled,
         provider_env_key_name: provider.env_key.as_ref().map(|_| "configured".to_string()),
-        provider_env_key_present: provider.env_key.as_deref().map(env_var_present),
+        provider_env_key_present: provider
+            .env_key
+            .as_ref()
+            .map(|_| provider.api_key().is_ok()),
         refresh_token_url_override_present: env_var_present(REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR),
     }
 }

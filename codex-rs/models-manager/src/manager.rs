@@ -438,6 +438,7 @@ pub struct ModelCatalogSettings {
     cache: Option<Arc<dyn ModelsCache>>,
     pub api_key_model_discovery_default: bool,
     pub skip_bundled_seed: bool,
+    per_key_cache: bool,
     // Before the host publishes a live change, each thread uses its configured default.
     live_discovery: Arc<std::sync::Mutex<Option<bool>>>,
 }
@@ -457,14 +458,20 @@ impl ModelCatalogSettings {
         }
     }
 
-    /// [ag] Keep the session catalog separate from each provider's credential identity.
-    pub fn for_api_key(mut self, identity: Option<String>) -> Self {
-        self.cache = self
-            .cache
-            .as_ref()
-            .and_then(|cache| cache.for_api_key(identity.as_deref()?));
+    pub fn for_api_key(mut self) -> Self {
+        self.per_key_cache = true;
         self.skip_bundled_seed = true;
         self
+    }
+
+    // [ag] A running provider can change keys after another terminal starts.
+    fn cache_for(&self, identity: &str) -> Option<Arc<dyn ModelsCache>> {
+        let cache = self.cache.as_ref()?;
+        if self.per_key_cache {
+            cache.for_api_key(identity)
+        } else {
+            Some(Arc::clone(cache))
+        }
     }
 
     pub fn set_api_key_model_discovery_enabled(&self, enabled: bool) {
@@ -918,7 +925,7 @@ impl OpenAiModelsManager {
             );
         }
         if let Some(identity) = matched_identity {
-            if let Some(cache) = self.settings.cache.as_ref()
+            if let Some(cache) = self.settings.cache_for(identity)
                 && let Err(err) = cache
                     .refresh_ttl(&crate::client_version_to_whole(), identity, &etag)
                     .await
@@ -1065,7 +1072,7 @@ impl OpenAiModelsManager {
                         self.catalog_updates.send_replace(None);
                     }
                     if let Some(identity) = request_identity
-                        && let Some(cache) = self.settings.cache.as_ref()
+                        && let Some(cache) = self.settings.cache_for(&identity)
                     {
                         let invalidation = async {
                             if let Some(mut entry) = CatalogLookupPurpose::Maintenance
@@ -1105,6 +1112,7 @@ impl OpenAiModelsManager {
             identity: identity.clone(),
             models: models.clone().into(),
         });
+        let cache = self.settings.cache_for(&identity);
         let entry = ModelsCacheEntry {
             fetched_at: Utc::now(),
             etag,
@@ -1112,7 +1120,7 @@ impl OpenAiModelsManager {
             identity: Some(identity),
             models,
         };
-        if let Some(cache) = self.settings.cache.as_ref()
+        if let Some(cache) = cache
             && let Err(err) = cache.store(&entry).await
         {
             error!("failed to write models cache: {err}");
@@ -1205,12 +1213,12 @@ impl OpenAiModelsManager {
 
     /// Attempt to satisfy the refresh from the cache when it matches the provider and TTL.
     async fn try_load_cache(&self, mode: CatalogLoadMode) -> Option<Resolution> {
-        let cache = self.settings.cache.as_ref()?;
+        let identity = self.endpoint_client.identity()?;
+        let cache = self.settings.cache_for(&identity)?;
         let _timer =
             codex_otel::start_global_timer("codex.remote_models.load_cache.duration_ms", &[]);
         let client_version = crate::client_version_to_whole();
         info!(client_version, "models cache: evaluating cache eligibility");
-        let identity = self.endpoint_client.identity()?;
         {
             let current = self.remote_models.read().await;
             // An access rejection must not be replaced by stale cache data if invalidation failed.

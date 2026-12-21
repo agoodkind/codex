@@ -48,6 +48,7 @@ use tokio::time::timeout;
 use crate::auth::agent_identity_telemetry;
 use crate::auth::uses_fedramp_api_key;
 use crate::combined_auth::compose_auth;
+use crate::provider::ProviderAuthSource;
 use crate::provider::resolve_api_provider;
 use crate::request_setup::resolve_request_auth;
 
@@ -196,16 +197,29 @@ fn supports_text_responses(id: &str) -> bool {
 #[derive(Debug)]
 pub(crate) struct OpenAiModelsEndpoint {
     provider_info: ModelProviderInfo,
-    auth_manager: Option<Arc<AuthManager>>,
+    auth_source: ProviderAuthSource,
     gateway_auth_manager: Option<Result<Arc<GatewayAuthManager>, String>>,
     transport_builder: Arc<dyn ModelsTransportBuilder>,
     runtime_auth: Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
 }
 
 impl OpenAiModelsEndpoint {
+    #[cfg(test)]
     pub(crate) fn new(
         provider_info: ModelProviderInfo,
         auth_manager: Option<Arc<AuthManager>>,
+        gateway_auth_manager: Option<Result<Arc<GatewayAuthManager>, String>>,
+    ) -> Self {
+        Self::with_auth_source(
+            provider_info,
+            ProviderAuthSource::Fixed(auth_manager),
+            gateway_auth_manager,
+        )
+    }
+
+    pub(crate) fn with_auth_source(
+        provider_info: ModelProviderInfo,
+        auth_source: ProviderAuthSource,
         mut gateway_auth_manager: Option<Result<Arc<GatewayAuthManager>, String>>,
     ) -> Self {
         // Fetch with an existing gateway session; a catalog refresh must not open a browser.
@@ -229,7 +243,7 @@ impl OpenAiModelsEndpoint {
         Self {
             runtime_auth: None,
             provider_info,
-            auth_manager,
+            auth_source,
             gateway_auth_manager,
             transport_builder: Arc::new(RouteAwareModelsTransportBuilder { redirect_policy }),
         }
@@ -244,8 +258,12 @@ impl OpenAiModelsEndpoint {
         self
     }
 
+    fn auth_manager(&self) -> Option<Arc<AuthManager>> {
+        self.auth_source.manager(&self.provider_info)
+    }
+
     async fn auth(&self) -> Option<CodexAuth> {
-        let auth_manager = self.auth_manager.clone()?;
+        let auth_manager = self.auth_manager()?;
         // Catalog startup has its own deadline. Let rotating credentials finish
         // saving even when that caller stops waiting.
         match tokio::spawn(async move { auth_manager.auth().await }).await {
@@ -271,7 +289,9 @@ impl OpenAiModelsEndpoint {
     ) -> CoreResult<ModelsEndpointResponse> {
         timeout(
             MODELS_REFRESH_TIMEOUT,
-            self.fetch_models(client_version, http_client_factory),
+            codex_protocol::launch_environment::scope_provider_request(
+                self.fetch_models(client_version, http_client_factory),
+            ),
         )
         .await
         .map_err(|_| CodexErr::RequestTimeout)?
@@ -290,7 +310,7 @@ impl OpenAiModelsEndpoint {
         }
         let resolved = resolve_request_auth(
             self.provider_info.clone(),
-            self.auth_manager.clone(),
+            self.auth_manager(),
             self.runtime_auth.clone(),
             /*scope*/ None,
             self.provider_info
@@ -429,7 +449,7 @@ impl OpenAiModelsEndpoint {
 
     fn auth_env(&self) -> AuthEnvTelemetry {
         let codex_api_key_env_enabled = self
-            .auth_manager
+            .auth_manager()
             .as_ref()
             .is_some_and(|auth_manager| auth_manager.codex_api_key_env_enabled());
         collect_auth_env_telemetry(&self.provider_info, codex_api_key_env_enabled)
@@ -450,7 +470,7 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
         }
         Some(Arc::new(Self {
             provider_info,
-            auth_manager: self.auth_manager.clone(),
+            auth_source: self.auth_source.clone(),
             gateway_auth_manager: self.gateway_auth_manager.clone(),
             runtime_auth: self.runtime_auth.clone(),
             transport_builder: Arc::clone(&self.transport_builder),
@@ -461,7 +481,7 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
         let info = &self.provider_info;
         if !crate::provider_uses_first_party_auth_path(info)
             || !self
-                .auth_manager
+                .auth_manager()
                 .as_deref()
                 .is_some_and(AuthManager::current_auth_uses_codex_backend)
         {
@@ -503,7 +523,7 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
 
     fn identity(&self) -> Option<String> {
         let auth = self
-            .auth_manager
+            .auth_manager()
             .as_ref()
             .and_then(|manager| manager.auth_cached());
         crate::models_identity::identity(&self.provider_info, auth.as_ref()).ok()
@@ -512,7 +532,7 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
     fn auth_requires_resolution(&self) -> bool {
         self.has_command_auth()
             || self
-                .auth_manager
+                .auth_manager()
                 .as_ref()
                 .is_some_and(|auth| auth.needs_proactive_refresh())
     }

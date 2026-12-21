@@ -35,7 +35,7 @@ pub async fn read_provider_usage(
         .as_deref()
         .ok_or("missing usage_url")?
         .clone();
-    tokio::time::timeout(USAGE_TIMEOUT, async {
+    let request = async {
         let provider = create_model_provider(info.clone(), Some(Arc::clone(&owner)));
         let manager = provider
             .gateway_auth_manager()
@@ -117,7 +117,11 @@ pub async fn read_provider_usage(
             }
             Err(_) => Err("Could not fetch gateway usage".into()),
         }
-    })
+    };
+    tokio::time::timeout(
+        USAGE_TIMEOUT,
+        codex_protocol::launch_environment::scope_provider_request(request),
+    )
     .await
     .map_err(|_| "Gateway usage request timed out".to_string())?
 }

@@ -356,7 +356,7 @@ async fn api_key_discovery_respects_provider_routing() {
                 name: name.to_string(),
                 ..ModelProviderInfo::create_openai_provider(base_url.map(str::to_string))
             },
-            auth_manager: Some(auth.clone()),
+            auth_source: ProviderAuthSource::Fixed(Some(auth.clone())),
             gateway_auth_manager: None,
             runtime_auth: None,
             transport_builder: capture.clone(),
@@ -431,7 +431,7 @@ async fn provider_api_key_without_endpoint_overrides_uses_codex_backend() {
                 experimental_bearer_token: Some(api_key.into()),
                 ..ModelProviderInfo::create_openai_provider(/*base_url*/ None)
             },
-            auth_manager: auth_manager.clone(),
+            auth_source: ProviderAuthSource::Fixed(auth_manager.clone()),
             gateway_auth_manager: None,
             runtime_auth: None,
             transport_builder: capture.clone(),
@@ -524,7 +524,7 @@ async fn model_request_uses_request_time_proxy_policy_and_exact_url() {
     let observed_request = Arc::new(Mutex::new(None));
     let endpoint = OpenAiModelsEndpoint {
         provider_info: ModelProviderInfo::create_openai_provider(Some(server.uri())),
-        auth_manager: None,
+        auth_source: ProviderAuthSource::Fixed(None),
         gateway_auth_manager: None,
         runtime_auth: None,
         transport_builder: Arc::new(RecordingTransportBuilder {
@@ -571,7 +571,7 @@ async fn model_discovery_enforces_managed_residency_over_provider_headers() {
     )]));
     let endpoint = OpenAiModelsEndpoint {
         provider_info,
-        auth_manager: None,
+        auth_source: ProviderAuthSource::Fixed(None),
         gateway_auth_manager: None,
         runtime_auth: None,
         transport_builder: Arc::new(RecordingTransportBuilder {

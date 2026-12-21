@@ -35,7 +35,7 @@ pub(crate) async fn resolve_request_auth(
     scope: Option<ProviderAuthScope>,
     destination: Option<String>,
 ) -> codex_protocol::error::Result<ResolvedProviderAuth> {
-    tokio::spawn(async move {
+    let resolve = async move {
         crate::auth::observe_auth_selection(
             runtime.as_ref().map(|(_, mode)| *mode),
             "model",
@@ -80,7 +80,10 @@ pub(crate) async fn resolve_request_auth(
             },
         )
         .await
-    })
+    };
+    tokio::spawn(codex_protocol::launch_environment::scope_provider_request(
+        resolve,
+    ))
     .await?
 }
 
@@ -147,7 +150,7 @@ pub async fn resolve_request(
 ) -> Result<ResolvedProviderRequest> {
     let check_auth = provider.runtime_auth().is_none()
         && crate::provider_uses_first_party_auth_path(provider.info());
-    crate::prepare_provider_request(provider, check_auth, |state| {
+    let request = crate::prepare_provider_request(provider, check_auth, |state| {
         let scope = scope.clone();
         let http_client_factory = http_client_factory.clone();
         let owner = state
@@ -207,6 +210,6 @@ pub async fn resolve_request(
                 http_client_factory,
             })
         }
-    })
-    .await
+    });
+    codex_protocol::launch_environment::scope_provider_request(request).await
 }
