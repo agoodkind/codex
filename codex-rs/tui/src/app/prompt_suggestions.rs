@@ -6,9 +6,11 @@ use super::app_server_event_targets::server_notification_thread_target;
 use super::*;
 use crate::app_server_session::SideChatStorage;
 use crate::prompt_suggestions::SuggestionRequest;
+use crate::temporary_structured_request::TemporaryStructuredThreadOptions;
 use crate::temporary_structured_request::TemporaryThreadKind;
 use crate::temporary_structured_request::isolated_thread_config;
 use crate::temporary_structured_request::run_temporary_structured_turn;
+use crate::temporary_structured_request::start_temporary_thread;
 use crate::temporary_structured_request::unsubscribe_temporary_thread;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::AskForApproval;
@@ -40,14 +42,17 @@ async fn sample_suggestion(
     model_provider: Option<String>,
     usage: crate::token_usage::BackgroundUsage,
 ) -> Option<String> {
-    if model_provider.is_some()
-        && matches!(handle, AppServerRequestHandle::Remote(_))
-        && !super::provider::rpc::list_providers(handle)
-            .await
-            .is_ok_and(|page| page.supports_provider_switch)
-    {
-        tracing::warn!("Update the app server to select a background provider.");
-        return None;
+    let deadline = tokio::time::Instant::now() + SUGGESTION_TIMEOUT;
+    if model_provider.is_some() && matches!(handle, AppServerRequestHandle::Remote(_)) {
+        let providers = tokio::select! {
+            _ = request.cancellation.cancelled() => return None,
+            _ = tokio::time::sleep_until(deadline) => return None,
+            page = super::provider::rpc::list_providers(handle) => page,
+        };
+        if !providers.is_ok_and(|page| page.supports_provider_switch) {
+            tracing::warn!("Update the app server to select a background provider.");
+            return None;
+        }
     }
     let request_id = RequestId::String(format!("suggestion-sample-{}", request.id));
     let sample = handle.request_typed::<ThreadSampleResponse>(ClientRequest::ThreadSample {
@@ -55,7 +60,7 @@ async fn sample_suggestion(
         params: ThreadSampleParams {
             thread_id: request.thread_id.to_string(),
             expected_turn_id: turn_id.to_owned(),
-            allow_in_progress_turn: rename,
+            allow_in_progress_turn: rename || request.manual,
             model_provider,
             model,
             prompt: if rename {
@@ -81,7 +86,7 @@ async fn sample_suggestion(
     tokio::select! {
         biased;
         _ = request.cancellation.cancelled() => {},
-        _ = tokio::time::sleep(SUGGESTION_TIMEOUT) => {},
+        _ = tokio::time::sleep_until(deadline) => {},
         result = sample => {
             let response = match result {
                 Ok(response) => response,
@@ -100,7 +105,6 @@ async fn sample_suggestion(
             return crate::prompt_suggestions::validate_suggestion(response.text.as_deref()?);
         }
     }
-    request.cancellation.cancel();
     let handle = handle.clone();
     let id = request.id;
     tokio::spawn(async move {
@@ -119,10 +123,61 @@ async fn sample_suggestion(
     None
 }
 
+// [ag] A blank chat has no history to fork.
+async fn start_prompt_thread(
+    handle: &AppServerRequestHandle,
+    request: &SuggestionRequest,
+    options: TemporaryStructuredThreadOptions,
+    service_tier: Option<String>,
+    cancellation: &tokio_util::sync::CancellationToken,
+) -> color_eyre::Result<ThreadId> {
+    let (thread, approval, sandbox) = if request.empty_history {
+        let response = start_temporary_thread(handle, options).await?;
+        (response.thread, response.approval_policy, response.sandbox)
+    } else {
+        let config = tokio::select! {
+            _ = cancellation.cancelled() => return Err(color_eyre::eyre::eyre!("suggestion canceled")),
+            config = isolated_thread_config(handle, options.cwd.clone(), options.kind) => config?,
+        };
+        let fork = handle
+            .request_typed::<ThreadForkResponse>(ClientRequest::ThreadFork {
+                request_id: RequestId::String(format!("suggestion-fork-{}", request.id)),
+                params: ThreadForkParams {
+                    thread_id: request.thread_id.to_string(),
+                    model: Some(options.model),
+                    service_tier: Some(service_tier),
+                    model_provider: Some(options.model_provider),
+                    cwd: Some(options.cwd),
+                    runtime_workspace_roots: Some(Vec::new()),
+                    permissions: Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
+                    approval_policy: Some(AskForApproval::Never),
+                    ephemeral: true,
+                    exclude_turns: true,
+                    thread_source: Some(ThreadSource::Feature("prompt_suggestion".to_string())),
+                    config: Some(config),
+                    ..Default::default()
+                },
+            })
+            .await?;
+        (fork.thread, fork.approval_policy, fork.sandbox)
+    };
+    if thread.ephemeral
+        && approval == AskForApproval::Never
+        && matches!(sandbox, SandboxPolicy::ReadOnly { .. })
+        && let Ok(id) = ThreadId::from_string(&thread.id)
+    {
+        return Ok(id);
+    }
+    unsubscribe_temporary_thread(handle, thread.id).await;
+    Err(color_eyre::eyre::eyre!(
+        "expected a temporary read-only suggestion thread"
+    ))
+}
+
 impl App {
     pub(super) async fn suggest_when_idle(&mut self, thread_id: ThreadId) {
         if self.chat_widget.thread_id() != Some(thread_id)
-            || !self.chat_widget.ready_for_prompt_suggestion()
+            || self.chat_widget.has_prompt_suggestion()
             || self.has_queued_thread_events()
             || self.thread_unavailable(thread_id)
         {
@@ -136,17 +191,15 @@ impl App {
             return;
         }
         let turn_id = store.latest_turn_id.clone();
+        let status = store.latest_turn_status.clone();
         drop(store);
-        if let Some(request) = self
+        let pending = self
             .threads
             .suggestions
             .get(&self.thread_view_key(thread_id))
-            .and_then(|saved| saved.pending_for(turn_id.as_deref()))
-        {
-            self.chat_widget.attach_prompt_suggestion(request);
-            return;
-        }
-        self.chat_widget.suggest_next_prompt(turn_id);
+            .and_then(|saved| saved.pending_for(turn_id.as_deref()));
+        self.chat_widget
+            .reconcile_prompt_suggestion(turn_id, status, pending);
     }
 
     /// Keep ephemeral notifications out of the persistent conversation registry.
@@ -225,6 +278,8 @@ impl App {
             .pending_thread_titles
             .insert((thread_id, destination), cancellation.clone());
         let request = SuggestionRequest {
+            manual: false,
+            empty_history: false,
             thread_id,
             turn_id,
             id: request_id,
@@ -232,7 +287,6 @@ impl App {
             generating: Default::default(),
             keys: Default::default(),
             cancellation: cancellation.child_token(),
-            generation_finished: Default::default(),
         };
         let events = self.backend_completion_sender(app_server.backend_id());
         Self::start_generation(
@@ -240,7 +294,6 @@ impl App {
             events,
             &self.chat_widget,
             request,
-            self.chat_widget.frame_requester(),
             Some(cancellation),
             false,
         );
@@ -249,12 +302,22 @@ impl App {
     pub(super) async fn generate_prompt_suggestion(
         &mut self,
         app_server: &AppServerSession,
-        request: SuggestionRequest,
+        mut request: SuggestionRequest,
         frame_requester: crate::tui::FrameRequester,
         background_backend: Option<&super::resume_preparation::BackendSettings>,
     ) {
         if request.cancellation.is_cancelled() {
             return;
+        }
+        if request.manual
+            && let Some(channel) = self.threads.thread_event_channels.get(&request.thread_id)
+        {
+            let store = channel.store.lock().await;
+            request.turn_id = store
+                .active_turn_id()
+                .map(str::to_owned)
+                .or_else(|| store.latest_turn_id.clone());
+            request.empty_history &= request.turn_id.is_none();
         }
 
         // Temporary chats can fork only their current model context.
@@ -275,15 +338,7 @@ impl App {
             .generating
             .store(true, std::sync::atomic::Ordering::Relaxed);
         frame_requester.schedule_frame();
-        Self::start_generation(
-            app_server,
-            events,
-            widget,
-            request,
-            frame_requester,
-            None,
-            temporary_side,
-        );
+        Self::start_generation(app_server, events, widget, request, None, temporary_side);
     }
 
     fn start_generation(
@@ -291,7 +346,6 @@ impl App {
         events: AppEventSender,
         widget: &ChatWidget,
         request: SuggestionRequest,
-        frame_requester: crate::tui::FrameRequester,
         title_cancel: Option<tokio_util::sync::CancellationToken>,
         temporary_side: bool,
     ) {
@@ -359,115 +413,70 @@ impl App {
         } else {
             config.cwd.display().to_string()
         };
-        let mut params = ThreadForkParams {
-            thread_id: request.thread_id.to_string(),
-            model: Some(model.unwrap_or_else(|| widget.current_model().to_string())),
-            service_tier: if provider
-                .as_deref()
-                .is_some_and(|id| id != config.model_provider_id)
-            {
-                Some(None)
-            } else {
-                Some(widget.current_service_tier().map(str::to_owned))
-            },
-            model_provider: Some(provider.unwrap_or_else(|| config.model_provider_id.clone())),
-            cwd: Some(cwd.clone()),
-            runtime_workspace_roots: Some(Vec::new()),
-            permissions: Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
-            approval_policy: Some(AskForApproval::Never),
-            ephemeral: true,
-            exclude_turns: true,
-            thread_source: Some(ThreadSource::Feature("prompt_suggestion".to_string())),
-            ..Default::default()
+        let options = TemporaryStructuredThreadOptions {
+            kind: TemporaryThreadKind::PromptSuggestion,
+            model: model.unwrap_or_else(|| widget.current_model().to_string()),
+            model_provider: provider.unwrap_or_else(|| config.model_provider_id.clone()),
+            cwd,
+            active_permission_profile: None,
         };
-        // [ag] Temporary suggestions use a separate turn instead of thread/sample.
-        let low_supported = params.model_provider.as_ref().is_some_and(|id| {
-            let provider = if id == &config.model_provider_id {
-                Some(&config.model_provider)
-            } else {
-                config.model_providers.get(id)
-            };
-            provider.is_some_and(|info| !info.is_openai())
-                && widget
-                    .model_catalog()
-                    .models_for(&params.model_provider)
-                    .iter()
-                    .any(|preset| {
-                        Some(&preset.model) == params.model.as_ref()
-                            && preset
-                                .supported_reasoning_efforts
-                                .iter()
-                                .any(|level| level.effort == ReasoningEffortConfig::Low)
-                    })
-        });
+        let (provider, service_tier) = if options.model_provider == config.model_provider_id {
+            (
+                Some(&config.model_provider),
+                widget.current_service_tier().map(str::to_owned),
+            )
+        } else {
+            (config.model_providers.get(&options.model_provider), None)
+        };
+        let low_supported = provider.is_some_and(|info| !info.is_openai())
+            && widget
+                .model_catalog()
+                .models_for(&Some(options.model_provider.clone()))
+                .iter()
+                .any(|preset| {
+                    preset.model == options.model
+                        && preset
+                            .supported_reasoning_efforts
+                            .iter()
+                            .any(|level| level.effort == ReasoningEffortConfig::Low)
+                });
         let effort = if rename || low_supported {
             Some(ReasoningEffortConfig::Low)
         } else {
             widget.current_reasoning_effort()
         };
-        let cancellation = request.cancellation.clone();
-        let finished = request.generation_finished.clone();
-        let failure = rename.then(|| (finish.clone(), request.clone()));
         tokio::spawn(async move {
-            tokio::select! {
-                _ = cancellation.cancelled() => {},
-                _ = finished.cancelled() => return,
-                _ = tokio::time::sleep(SUGGESTION_TIMEOUT) => cancellation.cancel(),
-            }
-            if let Some((finish, request)) = failure {
-                finish(request, None, None);
-            }
-            // Restore the placeholder even if a late fork still needs cleanup.
-            frame_requester.schedule_frame();
-        });
-        tokio::spawn(async move {
-            let config = tokio::select! {
-                _ = request.cancellation.cancelled() => return,
-                config = isolated_thread_config(&handle, cwd) => config,
+            // [ag] Stop the hidden turn on timeout without marking the user's request canceled.
+            let deadline = tokio::time::Instant::now() + SUGGESTION_TIMEOUT;
+            let cancellation = request.cancellation.child_token();
+            let started = {
+                let start =
+                    start_prompt_thread(&handle, &request, options, service_tier, &cancellation);
+                tokio::pin!(start);
+                tokio::select! {
+                    result = &mut start => result,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        cancellation.cancel();
+                        finish(request.clone(), None, None);
+                        // A delayed fork response still needs to be detached.
+                        if let Ok(id) = start.await {
+                            unsubscribe_temporary_thread(&handle, id.to_string()).await;
+                        }
+                        return;
+                    }
+                }
             };
-            let Ok(mut config) = config else {
-                tracing::debug!("could not read prompt suggestion isolation settings");
-                request.cancellation.cancel();
-                return;
-            };
-            // Fork history can select a multi-agent version independently of feature flags.
-            config.insert("agents.enabled".to_string(), false.into());
-            config.insert("features.sleep_tool".to_string(), false.into());
-            config.insert(
-                "features.send_message_to_user_async".to_string(),
-                false.into(),
-            );
-            params.config = Some(config);
-            // Wait for the fork ID even after cancellation to detach late responses.
-            let fork = handle
-                .request_typed::<ThreadForkResponse>(ClientRequest::ThreadFork {
-                    request_id: RequestId::String(format!("suggestion-fork-{}", request.id)),
-                    params,
-                })
-                .await;
-            let fork = match fork {
-                Ok(fork) => fork,
+            let temporary_thread_id = match started {
+                Ok(id) => id,
                 Err(error) => {
-                    tracing::warn!(%error, rename, "could not start generation fork");
-                    request.cancellation.cancel();
+                    if !request.cancellation.is_cancelled() {
+                        tracing::warn!(%error, rename, "could not start temporary thread");
+                    }
+                    finish(request, None, None);
                     return;
                 }
             };
-            let thread = fork.thread.id;
-            let Ok(temporary_thread_id) = ThreadId::from_string(&thread) else {
-                request.cancellation.cancel();
-                unsubscribe_temporary_thread(&handle, thread).await;
-                return;
-            };
-            if request.cancellation.is_cancelled()
-                || !fork.thread.ephemeral
-                || fork.approval_policy != AskForApproval::Never
-                || !matches!(fork.sandbox, SandboxPolicy::ReadOnly { .. })
-            {
-                request.cancellation.cancel();
-                unsubscribe_temporary_thread(&handle, thread).await;
-                return;
-            }
+            let thread = temporary_thread_id.to_string();
 
             let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
             let (registered, ready) = tokio::sync::oneshot::channel();
@@ -476,14 +485,18 @@ impl App {
                 temporary_thread_id,
                 sender,
                 registered,
-                request: request.clone(),
+                request: SuggestionRequest {
+                    cancellation: cancellation.clone(),
+                    ..request.clone()
+                },
             });
             let registered = tokio::select! {
-                _ = request.cancellation.cancelled() => false,
+                _ = cancellation.cancelled() => false,
+                _ = tokio::time::sleep_until(deadline) => false,
                 result = ready => result.is_ok(),
             };
             let text = if !registered {
-                request.cancellation.cancel();
+                cancellation.cancel();
                 unsubscribe_temporary_thread(&handle, thread).await;
                 None
             } else {
@@ -509,15 +522,24 @@ impl App {
                     .turn_params(thread, prompt, schema, effort);
                 turn.environments = Some(Vec::new());
                 turn.summary = request.summary;
-                let result = run_temporary_structured_turn(
+                let generation = run_temporary_structured_turn(
                     handle,
                     turn,
                     receiver,
-                    request.cancellation.clone(),
+                    cancellation.clone(),
                     Some((usage, if rename { "Titles" } else { "Suggestions" })),
-                )
-                .await;
-                request.generation_finished.cancel();
+                );
+                tokio::pin!(generation);
+                let result = tokio::select! {
+                    result = &mut generation => result,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        cancellation.cancel();
+                        finish(request, Some(temporary_thread_id), None);
+                        // Wait for the hidden turn to interrupt and detach.
+                        let _ = generation.await;
+                        return;
+                    }
+                };
                 if let Err(error) = &result
                     && !request.cancellation.is_cancelled()
                 {

@@ -5,6 +5,7 @@ use super::*;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
 use crate::app::test_support::make_test_app;
 use crate::app_event_sender::AppEventSender;
+use crate::slash_command::SlashCommand;
 use crate::test_support::PathBufExt;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::RequestId;
@@ -137,7 +138,8 @@ async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Resul
     );
     for (status, draft, expected) in [
         (TurnStatus::Completed, "", vec!["latest"]),
-        (TurnStatus::Interrupted, "", vec!["latest"]),
+        (TurnStatus::Interrupted, "", vec![]),
+        (TurnStatus::Failed, "", vec!["latest"]),
         (TurnStatus::InProgress, "", vec![]),
         (TurnStatus::Completed, "draft", vec!["latest"]),
     ] {
@@ -189,6 +191,91 @@ async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn ag_manual_requests_supersede_each_other_without_replacing_the_cached_suggestion()
+-> color_eyre::Result<()> {
+    use crate::app::tests::make_test_app_with_channels;
+    use crate::app::tests::test_thread_session;
+    use crate::app::tests::test_turn;
+    use crate::chatwidget::tests::helpers::render_bottom_popup;
+
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let backend = crate::backend_id::BackendId::new();
+    app.bind_test_backend(backend);
+    app.local_settings.tui.prompt_suggestions = Some(true);
+    app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+    let id = ThreadId::new();
+    let session = test_thread_session(id, app.config.cwd.to_path_buf());
+    app.enqueue_primary_thread_session(
+        session,
+        vec![test_turn("turn", TurnStatus::Completed, vec![])],
+    )
+    .await?;
+    let mut next_request = || {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                AppEvent::GeneratePromptSuggestion(request) => Some(request),
+                _ => None,
+            })
+            .expect("suggestion request")
+    };
+    app.suggest_when_idle(id).await;
+    let original = next_request();
+    assert!(
+        app.begin_suggestion(backend, &original, true, None)
+            .await
+            .is_some()
+    );
+    app.finish_prompt_suggestion(backend, &original, Some("Original".into()))
+        .await;
+
+    app.chat_widget.dispatch_command(SlashCommand::Suggest);
+    let mut first = next_request();
+    first.turn_id.clone_from(&original.turn_id);
+    assert!(
+        app.begin_suggestion(backend, &first, true, None)
+            .await
+            .is_some()
+    );
+    app.chat_widget.dispatch_command(SlashCommand::Suggest);
+    let mut second = next_request();
+    second.turn_id.clone_from(&original.turn_id);
+    assert!(
+        app.begin_suggestion(backend, &second, true, None)
+            .await
+            .is_some()
+    );
+    app.finish_prompt_suggestion(backend, &first, Some("Stale".into()))
+        .await;
+    assert!(app.chat_widget.composer_draft_snapshot().text.is_empty());
+    app.finish_prompt_suggestion(backend, &second, Some("X".into()))
+        .await;
+    assert_eq!(app.chat_widget.composer_draft_snapshot().text, "X");
+    app.chat_widget
+        .handle_key_event(crossterm::event::KeyCode::Backspace.into());
+    assert!(render_bottom_popup(&app.chat_widget, 80).contains("Original"));
+
+    app.chat_widget.clear_prompt_suggestion();
+    app.suggest_when_idle(id).await;
+    let restored = next_request();
+    assert!(
+        app.begin_suggestion(backend, &restored, true, None)
+            .await
+            .is_none()
+    );
+    app.dismiss_prompt_suggestion(backend, &original).await;
+    app.chat_widget.clear_prompt_suggestion();
+    app.suggest_when_idle(id).await;
+    let latest = next_request();
+    assert!(
+        app.begin_suggestion(backend, &latest, true, None)
+            .await
+            .is_none()
+    );
+    assert!(render_bottom_popup(&app.chat_widget, 80).contains("Original"));
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn ag_prompt_sample_cancels_only_the_pending_request() {
     use codex_app_server_client::AppServerClient;
@@ -196,10 +283,12 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
     use codex_app_server_client::CloudOperation;
     use tokio_util::sync::CancellationToken;
 
-    for timeout in [false, true] {
+    for (timeout, manual) in [(false, false), (false, true), (true, true)] {
         let (client, mut commands, _events) = CloudClient::channel(2);
         let handle = AppServerClient::Cloud(client).request_handle();
         let request = SuggestionRequest {
+            manual,
+            empty_history: false,
             keys: Default::default(),
             thread_id: ThreadId::new(),
             turn_id: Some("latest".into()),
@@ -207,7 +296,6 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
             id: uuid::Uuid::new_v4(),
             generating: Default::default(),
             cancellation: CancellationToken::new(),
-            generation_finished: CancellationToken::new(),
         };
         let cancellation = request.cancellation.clone();
         let thread = request.thread_id;
@@ -232,6 +320,7 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
         };
         assert_eq!(params.thread_id, thread.to_string());
         assert_eq!(params.expected_turn_id, "latest");
+        assert_eq!(params.allow_in_progress_turn, manual);
         assert_eq!(params.effort, Some(ReasoningEffortConfig::Low));
         assert_eq!(params.model, None);
         if timeout {
@@ -240,6 +329,7 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
             cancellation.cancel();
         }
         assert_eq!(task.await.expect("sample task"), None);
+        assert_eq!(cancellation.is_cancelled(), !timeout);
         let cancel = commands.recv().await.expect("cancel request");
         let CloudOperation::Request(operation) = cancel.operation else {
             panic!("expected a cancel request");
@@ -258,11 +348,17 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
 #[derive(Clone, Copy, PartialEq)]
 enum Scenario {
     Rename,
+    Blank,
     Success,
     SavedSide,
     TemporarySide,
     TemporaryLow,
     Timeout,
+}
+
+#[tokio::test]
+async fn ag_suggest_in_a_blank_chat_inserts_a_draft_without_submitting() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::Blank).await
 }
 
 #[tokio::test]
@@ -298,17 +394,28 @@ async fn ag_rename_samples_and_saves_title() -> color_eyre::Result<()> {
 
 async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     let rename = scenario == Scenario::Rename;
-    let scenario = if rename { Scenario::Success } else { scenario };
+    let blank = scenario == Scenario::Blank;
+    let scenario = if rename || blank {
+        Scenario::Success
+    } else {
+        scenario
+    };
     let server = wiremock::MockServer::start().await;
-    let parent_response = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_response_created("parent"),
-            responses::ev_assistant_message("answer", "Fixed the timeout."),
-            responses::ev_completed("parent"),
-        ]),
-    )
-    .await;
+    let parent_response = if blank {
+        None
+    } else {
+        Some(
+            responses::mount_sse_once(
+                &server,
+                responses::sse(vec![
+                    responses::ev_response_created("parent"),
+                    responses::ev_assistant_message("answer", "Fixed the timeout."),
+                    responses::ev_completed("parent"),
+                ]),
+            )
+            .await,
+        )
+    };
     let codex_home = tempdir()?;
     let provider_id = "suggestion-test";
     std::fs::write(
@@ -354,7 +461,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut app_server = crate::start_embedded_app_server_for_picker(&app.config).await?;
     app.bind_test_backend(app_server.backend_id());
-    let uses_sample = matches!(scenario, Scenario::Success | Scenario::SavedSide);
+    let uses_sample = !blank && matches!(scenario, Scenario::Success | Scenario::SavedSide);
     let storage = if scenario == Scenario::SavedSide {
         SideChatStorage::Attached
     } else {
@@ -438,7 +545,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         side.storage = storage;
         app.threads.side_threads.insert(thread_id, side);
         app.chat_widget.set_side_conversation_active(true);
-    } else {
+    } else if !blank {
         app_server
             .thread_set_name(thread_id, "Timeout fix".into())
             .await?;
@@ -446,23 +553,29 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     app.chat_widget
         .on_thread_name_updated(thread_id, Some("Timeout fix".into()));
     while event_rx.try_recv().is_ok() {}
-    let _: TurnStartResponse = app_server
-        .request_handle()
-        .request_typed(ClientRequest::TurnStart {
-            request_id: RequestId::String("parent-turn".into()),
-            params: TurnStartParams {
-                thread_id: thread_id.to_string(),
-                service_tier: (scenario == Scenario::Success).then(|| Some("priority".into())),
-                effort: matches!(scenario, Scenario::Success | Scenario::TemporaryLow)
-                    .then_some(codex_protocol::openai_models::ReasoningEffort::High),
-                input: vec![UserInput::Text {
-                    text: "Fix the timeout".into(),
-                    text_elements: vec![],
-                }],
-                ..Default::default()
-            },
-        })
-        .await?;
+    if blank {
+        app.local_settings.tui.prompt_suggestions = Some(false);
+        app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
+        app.chat_widget.dispatch_command(SlashCommand::Suggest);
+    } else {
+        let _: TurnStartResponse = app_server
+            .request_handle()
+            .request_typed(ClientRequest::TurnStart {
+                request_id: RequestId::String("parent-turn".into()),
+                params: TurnStartParams {
+                    thread_id: thread_id.to_string(),
+                    service_tier: (scenario == Scenario::Success).then(|| Some("priority".into())),
+                    effort: matches!(scenario, Scenario::Success | Scenario::TemporaryLow)
+                        .then_some(codex_protocol::openai_models::ReasoningEffort::High),
+                    input: vec![UserInput::Text {
+                        text: "Fix the timeout".into(),
+                        text_elements: vec![],
+                    }],
+                    ..Default::default()
+                },
+            })
+            .await?;
+    }
     let mut fork_response = None;
     let mut cancellation = tokio_util::sync::CancellationToken::new();
     let hidden_id = loop {
@@ -544,11 +657,32 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         assert!(!app.chat_widget.has_prompt_suggestion());
         return Ok(());
     }
+    let response = fork_response
+        .expect("generation requested")
+        .single_request();
+    if blank {
+        assert!(
+            response.body_json()["tools"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+        );
+        assert_eq!(
+            app.chat_widget.composer_draft_snapshot().text,
+            "Add a regression test"
+        );
+        assert_eq!(
+            server
+                .received_requests()
+                .await
+                .expect("model requests")
+                .len(),
+            1
+        );
+        return Ok(());
+    }
     let requests = [
-        parent_response.single_request(),
-        fork_response
-            .expect("generation requested")
-            .single_request(),
+        parent_response.expect("parent request").single_request(),
+        response,
     ];
     let parent = requests[0].body_json();
     let fork = requests[1].body_json();

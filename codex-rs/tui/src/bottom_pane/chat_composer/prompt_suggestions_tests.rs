@@ -10,6 +10,8 @@ use uuid::Uuid;
 
 fn request() -> SuggestionRequest {
     SuggestionRequest {
+        manual: false,
+        empty_history: false,
         keys: Default::default(),
         thread_id: ThreadId::new(),
         turn_id: Some("turn".into()),
@@ -17,8 +19,119 @@ fn request() -> SuggestionRequest {
         id: Uuid::new_v4(),
         generating: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         cancellation: CancellationToken::new(),
-        generation_finished: CancellationToken::new(),
     }
+}
+
+fn manual_request() -> SuggestionRequest {
+    SuggestionRequest {
+        manual: true,
+        ..request()
+    }
+}
+
+#[test]
+fn ag_suggest_command_never_submits_arguments_as_a_message() {
+    for text in ["/suggest", "/suggest extra", "/suggest\nextra"] {
+        let (mut composer, _rx) = new_test_composer();
+        composer.set_task_running(true);
+        composer.insert_str(text);
+        let (result, _) = composer.handle_key_event(KeyCode::Enter.into());
+        if text == "/suggest" {
+            assert!(matches!(
+                result,
+                InputResult::Command(SlashCommand::Suggest)
+            ));
+            assert!(composer.is_empty());
+        } else {
+            assert!(
+                matches!(result, InputResult::CommandWithArgs(SlashCommand::Suggest, args, _) if args == "extra")
+            );
+            assert_eq!(composer.current_text(), text);
+        }
+    }
+}
+
+#[test]
+fn ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion() {
+    let (mut composer, _rx) = new_test_composer();
+    let automatic = request();
+    composer.set_prompt_suggestion(automatic.clone());
+    composer.apply_prompt_suggestion(&automatic, Some("Old".into()));
+    let first = manual_request();
+    composer.set_prompt_suggestion(first.clone());
+    let second = manual_request();
+    composer.set_prompt_suggestion(second.clone());
+    assert!(first.cancellation.is_cancelled());
+    composer.apply_prompt_suggestion(&first, Some("Late".into()));
+    assert!(composer.is_empty());
+    assert_eq!(composer.visible_prompt_suggestion(), None);
+    composer.apply_prompt_suggestion(&second, Some("New".into()));
+    assert_eq!(composer.current_text(), "New");
+    for _ in "New".chars() {
+        composer.handle_key_event(KeyCode::Backspace.into());
+    }
+    assert_eq!(composer.visible_prompt_suggestion(), Some("Old"));
+}
+
+#[test]
+fn ag_manual_suggestion_yields_to_typing_and_paste() {
+    for paste in [false, true] {
+        let (mut composer, _rx) = new_test_composer();
+        let automatic = request();
+        composer.set_prompt_suggestion(automatic.clone());
+        let manual = manual_request();
+        composer.set_prompt_suggestion(manual.clone());
+        assert!(automatic.cancellation.is_cancelled());
+        if paste {
+            composer.handle_paste("x".into());
+        } else {
+            composer.handle_key_event(KeyCode::Char('x').into());
+        }
+        assert!(manual.cancellation.is_cancelled());
+        composer.apply_prompt_suggestion(&manual, Some("Late".into()));
+        composer.flush_pending_paste_burst();
+        assert_eq!(composer.current_text(), "x");
+        composer.handle_key_event(KeyCode::Backspace.into());
+        assert_eq!(composer.visible_prompt_suggestion(), None);
+    }
+}
+
+#[tokio::test]
+async fn ag_manual_suggestion_owns_escape_during_a_turn() {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut pane = crate::bottom_pane::tests::test_pane(AppEventSender::new(tx));
+    pane.set_task_running(true);
+    let manual = manual_request();
+    pane.set_prompt_suggestion(manual.clone());
+    let area = Rect::new(0, 0, 60, 8);
+    let mut buffer = Buffer::empty(area);
+    pane.composer.render(area, &mut buffer);
+    assert!(
+        buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+            .contains("Generating suggestion…")
+    );
+    let escape = KeyCode::Esc.into();
+    assert!(!pane.should_interrupt_running_task(escape));
+    pane.handle_key_event(escape);
+    assert!(manual.cancellation.is_cancelled());
+    assert!(pane.should_interrupt_running_task(escape));
+}
+
+#[test]
+fn ag_manual_suggestion_failure_restores_ready_suggestion() {
+    let (mut composer, _rx) = new_test_composer();
+    let automatic = request();
+    composer.set_prompt_suggestion(automatic.clone());
+    composer.apply_prompt_suggestion(&automatic, Some("Old".into()));
+    let manual = manual_request();
+    composer.set_prompt_suggestion(manual.clone());
+    composer.apply_prompt_suggestion(&manual, None);
+    assert_eq!(composer.visible_prompt_suggestion(), Some("Old"));
+    assert!(composer.is_empty());
 }
 
 #[test]

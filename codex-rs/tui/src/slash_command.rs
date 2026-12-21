@@ -30,6 +30,8 @@ pub enum SlashCommand {
     Hooks,
     Review,
     Rename,
+    // [ag] Generate an editable draft without sending a turn.
+    Suggest,
     New,
     Archive,
     Delete,
@@ -104,6 +106,7 @@ impl SlashCommand {
             SlashCommand::Recap => "summarize the current conversation now",
             SlashCommand::Review => "review my current changes and find issues",
             SlashCommand::Rename => "rename the current thread",
+            SlashCommand::Suggest => "draft a fresh follow-up without sending it",
             SlashCommand::Resume => "resume a saved chat",
             SlashCommand::Archive => "archive this session",
             SlashCommand::Delete => "permanently delete this session",
@@ -186,6 +189,7 @@ impl SlashCommand {
                 | SlashCommand::Title
                 | SlashCommand::Statusline
                 | SlashCommand::Rename
+                | SlashCommand::Suggest
                 | SlashCommand::New
                 | SlashCommand::Clear
                 | SlashCommand::Fork
@@ -229,6 +233,7 @@ impl SlashCommand {
                 | SlashCommand::Usage
                 | SlashCommand::Ide
                 | SlashCommand::Rename
+                | SlashCommand::Suggest
         )
     }
 
@@ -304,6 +309,7 @@ impl SlashCommand {
             | SlashCommand::Copy
             | SlashCommand::Raw
             | SlashCommand::Rename
+            | SlashCommand::Suggest
             | SlashCommand::Mention
             | SlashCommand::Skills
             | SlashCommand::Hooks

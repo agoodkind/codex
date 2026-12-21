@@ -29,26 +29,51 @@ impl ChatWidget {
         self.side_conversation_active() || self.forked_from.is_some()
     }
 
-    // [ag] The composer hides suggestions during edits without delaying generation.
-    pub(crate) fn ready_for_prompt_suggestion(&self) -> bool {
-        (self.turn_lifecycle.has_turn_history || self.has_inherited_prompt_context())
-            && !self.turn_lifecycle.suggestion_requested
-            && !self.has_prompt_suggestion()
-            && self.local_settings.tui.prompt_suggestions_enabled()
-            && self.bottom_pane.composer_input_enabled()
-            && !self.is_user_turn_pending_or_running()
-            && !self.is_read_only_view()
-            && !self.blocks_direct_input
-            && !self.has_queued_follow_up_messages()
-    }
-
-    pub(crate) fn suggest_next_prompt(&mut self, turn_id: Option<String>) {
-        if !self.ready_for_prompt_suggestion()
-            || (turn_id.is_none() && !self.has_inherited_prompt_context())
+    // [ag] Both live and restored turns use their terminal status, even without loaded items.
+    pub(crate) fn reconcile_prompt_suggestion(
+        &mut self,
+        turn_id: Option<String>,
+        status: Option<TurnStatus>,
+        pending: Option<SuggestionRequest>,
+    ) {
+        let eligible = match (&turn_id, status) {
+            (Some(_), Some(TurnStatus::Completed | TurnStatus::Failed)) => true,
+            (None, None) => self.has_inherited_prompt_context(),
+            _ => false,
+        };
+        if !eligible
+            || self.turn_lifecycle.suggestion_requested
+            || self.has_prompt_suggestion()
+            || !self.local_settings.tui.prompt_suggestions_enabled()
+            || !self.bottom_pane.composer_input_enabled()
+            || self.is_user_turn_pending_or_running()
+            || self.is_read_only_view()
+            || self.blocks_direct_input
+            || self.has_queued_follow_up_messages()
         {
             return;
         }
+        if let Some(request) = pending {
+            self.attach_prompt_suggestion(request);
+        } else {
+            self.request_prompt_suggestion(turn_id, /*manual*/ false);
+        }
+    }
+
+    pub(crate) fn request_manual_suggestion(&mut self) {
+        self.request_prompt_suggestion(
+            self.last_turn_id().map(str::to_owned),
+            /*manual*/ true,
+        );
+    }
+
+    fn request_prompt_suggestion(&mut self, turn_id: Option<String>, manual: bool) {
         let Some(thread_id) = self.thread_id() else {
+            if manual {
+                self.add_error_message(
+                    "Wait for the chat to connect before running /suggest.".into(),
+                );
+            }
             return;
         };
         let summary = self
@@ -57,17 +82,22 @@ impl ChatWidget {
             .or(self.config.model_reasoning_summary);
         let cancellation = CancellationToken::new();
         let request = SuggestionRequest {
-            keys: crate::prompt_suggestions::SuggestionKeys::resolve(
-                self.local_settings.tui.prompt_suggestion_key,
-                cancellation.clone(),
-            ),
+            keys: if manual {
+                Default::default()
+            } else {
+                crate::prompt_suggestions::SuggestionKeys::resolve(
+                    self.local_settings.tui.prompt_suggestion_key,
+                    cancellation.clone(),
+                )
+            },
+            manual,
+            empty_history: manual && turn_id.is_none() && !self.has_inherited_prompt_context(),
             thread_id,
             turn_id,
             summary,
             id: uuid::Uuid::new_v4(),
             generating: Default::default(),
             cancellation,
-            generation_finished: CancellationToken::new(),
         };
         self.attach_prompt_suggestion(request.clone());
         self.app_event_tx
@@ -80,8 +110,13 @@ impl ChatWidget {
         text: Option<String>,
     ) {
         if self.thread_id() == Some(request.thread_id)
-            && self.local_settings.tui.prompt_suggestions_enabled()
+            && (request.manual || self.local_settings.tui.prompt_suggestions_enabled())
         {
+            if request.manual && text.is_none() && !request.cancellation.is_cancelled() {
+                self.add_error_message(
+                    "Codex could not generate a draft. Try /suggest again.".into(),
+                );
+            }
             self.bottom_pane.apply_prompt_suggestion(request, text);
         }
     }

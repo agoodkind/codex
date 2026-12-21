@@ -2,7 +2,9 @@
 //! Explicit paste and removing the shell prefix cancel bare counts before starting their edits.
 //! The chat composer is the bottom-pane text input state machine.
 //! [ag] The empty composer shows progress while Codex generates a suggestion.
-//! Only accepting a finished suggestion inserts text into the draft.
+//! The user accepts automatic suggestions by key or tap. `/suggest` inserts its own result as an
+//! unsent draft. Typing, pasting, or pressing Escape cancels a pending manual request.
+//! Clearing the draft reveals any earlier automatic suggestion.
 //! Opening an editable Cloud mention query requests a background plugin catalog refresh.
 //! Rich registers retain original payloads across draft clears and composer replacement;
 //! only the live register transfers, not undo or repeat history. Copies receive fresh IDs and labels
@@ -713,6 +715,7 @@ pub(crate) struct ChatComposer {
     placeholder_text: String,
     // [ag] Track suggestion text, tap targets, and key bindings.
     prompt_suggestion: Option<crate::prompt_suggestions::PromptSuggestion>,
+    manual_suggestion: Option<Box<crate::prompt_suggestions::PromptSuggestion>>,
     pub(super) mcp_startup_only: bool,
     suggestion_rows: std::cell::RefCell<Vec<Rect>>,
     suggestion_reserved: HashMap<KeyCode, KeymapContextSet>,
@@ -894,6 +897,7 @@ impl ChatComposer {
             placeholder_text,
             // [ag] Start with an empty suggestion and key state.
             prompt_suggestion: None,
+            manual_suggestion: None,
             mcp_startup_only: false,
             suggestion_rows: Default::default(),
             suggestion_reserved: HashMap::new(),
@@ -2129,6 +2133,10 @@ impl ChatComposer {
         }
         self.begin_composer_key_edit(key_event);
         let result = self.handle_key_event_inner(key_event);
+        // A paste burst can buffer the first character before the textarea changes.
+        if self.manual_suggestion.is_some() && (!self.is_empty() || self.is_in_paste_burst()) {
+            self.cancel_manual_suggestion();
+        }
         if !self.draft.textarea.is_vim_enabled() {
             self.finish_edit();
         }
@@ -3691,6 +3699,10 @@ impl ChatComposer {
             self.attachments.clear_remote_image_selection();
         }
         if self.handle_empty_prompt_shortcut(&key_event) {
+            return (InputResult::None, true);
+        }
+        if key_hint::plain(KeyCode::Esc).is_press(key_event) && self.has_manual_suggestion() {
+            self.cancel_manual_suggestion();
             return (InputResult::None, true);
         }
         if self.draft.is_bash_mode && key_event.code == KeyCode::Esc {

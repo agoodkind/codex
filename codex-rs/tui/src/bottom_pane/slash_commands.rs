@@ -393,6 +393,7 @@ mod tests {
                 SlashCommand::Model,
                 SlashCommand::Ide,
                 SlashCommand::Rename,
+                SlashCommand::Suggest,
                 SlashCommand::Archive,
                 SlashCommand::Agents,
                 SlashCommand::Dot,

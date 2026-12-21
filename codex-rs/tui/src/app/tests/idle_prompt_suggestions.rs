@@ -2,6 +2,7 @@
 use super::*;
 use crate::app_server_session::ResumeModelSettings;
 use crate::app_server_session::SideChatStorage;
+use codex_app_server_client::AppServerEvent;
 use codex_app_server_client::CloudCommand;
 use codex_app_server_client::CloudOperation;
 use codex_app_server_protocol::ClientRequest;
@@ -56,6 +57,97 @@ async fn ag_resume_requests_the_latest_suggestion_before_drawing() -> Result<()>
     assert_eq!(app.chat_widget.composer_draft_snapshot().text, "draft");
     assert!(!render_bottom_popup(&app.chat_widget, 80).contains("Generating suggestion…"));
     assert!(requests.try_recv().is_err());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggestions_off()
+-> color_eyre::Result<()> {
+    use crate::slash_command::SlashCommand;
+
+    for status in [TurnStatus::InProgress, TurnStatus::Interrupted] {
+        let (mut server, mut commands) = suggestion_server();
+        let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+        app.bind_test_backend(server.backend_id());
+        app.local_settings.tui.prompt_suggestions = Some(false);
+        app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        let id = ThreadId::new();
+        let session = test_thread_session(id, app.config.cwd.to_path_buf());
+        app.enqueue_primary_thread_session(session, vec![test_turn("current", status, vec![])])
+            .await?;
+        app.chat_widget.dispatch_command(SlashCommand::Suggest);
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        let sample = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+            .await?
+            .expect("manual sample");
+        let CloudOperation::Request(request) = sample.operation else {
+            panic!("expected request")
+        };
+        let ClientRequest::ThreadSample { params, .. } = *request else {
+            panic!("expected thread/sample")
+        };
+        assert_eq!(params.thread_id, id.to_string());
+        assert_eq!(params.expected_turn_id, "current");
+        assert!(params.allow_in_progress_turn);
+        let text = "Check the last result";
+        sample
+            .response
+            .send(Ok(Ok(serde_json::json!({
+                "sourceTurnId":"current", "responseId":"response", "text":text
+            }))))
+            .expect("sample response");
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await?
+                .expect("manual completion");
+            let done = matches!(event, AppEvent::PromptSuggestionFinished { .. });
+            app.handle_event(&mut tui, &mut server, event).await?;
+            if done {
+                break;
+            }
+        }
+        assert_eq!(app.chat_widget.composer_draft_snapshot().text, text);
+        assert!(commands.try_recv().is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn ag_interrupt_suppresses_automatic_suggestions_across_redraw_and_reconnect() -> Result<()> {
+    let (mut server, mut requests) = suggestion_server();
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    app.bind_test_backend(server.backend_id());
+    app.local_settings.tui.prompt_suggestions = Some(true);
+    app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let id = ThreadId::new();
+    let session = test_thread_session(id, app.config.cwd.to_path_buf());
+    app.enqueue_primary_thread_session(session, vec![]).await?;
+    app.enqueue_thread_notification(id, turn_started_notification(id, "stopped"))
+        .await?;
+    app.enqueue_thread_notification(
+        id,
+        ServerNotification::TurnCompleted(TurnCompletedNotification {
+            thread_id: id.to_string(),
+            turn: test_turn("stopped", TurnStatus::Interrupted, vec![]),
+        }),
+    )
+    .await?;
+    app.drain_active_thread_events(&mut tui).await?;
+    for reconnect in [false, true] {
+        if reconnect {
+            app.handle_app_server_event(
+                &server,
+                AppServerEvent::ThreadStreamReconnected(id.to_string()),
+            )
+            .await;
+        }
+        boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        assert!(!app.chat_widget.has_prompt_suggestion());
+        assert!(requests.try_recv().is_err());
+    }
     Ok(())
 }
 

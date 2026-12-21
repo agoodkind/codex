@@ -152,23 +152,25 @@ Codex excludes system instructions from the percentage. If the summary and recen
 
 ## Prompt suggestions
 
-When a writable chat in the CLI finishes a reply or proposed plan, Codex immediately requests a suggestion for that chat unless a follow-up already awaits submission. This includes main chats, forks, and saved or temporary side chats. Typing and window focus do not delay the request.
+Codex requests an automatic suggestion when a writable chat finishes a reply or proposed plan or reports a failed turn. Codex skips the request when a follow-up awaits submission. After an interruption, Codex skips automatic suggestions for that turn even after reconnecting or reopening the chat. This includes main chats, forks, and saved or temporary side chats. Typing and window focus do not delay the request.
 
-Typing, pasting, or switching chats during generation hides the suggestion. Returning to an empty composer shows the original request’s progress or its result. Codex never replaces a draft with a suggestion.
+Typing, pasting, or switching chats hides the automatic suggestion. Returning to an empty composer shows the original request’s progress or its result.
 
-Codex stores the latest suggestion or dismissal for each saved conversation under `CODEX_HOME`. A chat running only in the daemon waits until a CLI opens it. At that point Codex requests a suggestion only if the latest turn lacks a result or dismissal. Temporary chats keep suggestions in memory.
+Run `/suggest` without arguments to generate a fresh draft. Codex inserts the text into the composer and waits for Enter to send it. Deleting the draft reveals the previous automatic suggestion, if any.
 
-When a new side chat opens with an empty composer, Codex immediately requests a suggestion from the parent conversation’s history. Forked conversations also use inherited history before their first local message. A new conversation with an empty history waits until the first reply finishes.
+The command works in an empty chat, during a reply, after an interruption or dismissal, and when automatic suggestions are off. Running it again cancels the previous request. Typing, pasting, or pressing Escape cancels a pending draft without interrupting the conversation. If generation fails, Codex displays an error and restores any previous suggestion.
 
-The empty composer shows **Generating suggestion…** during generation, even while tool servers start. A new turn cancels the previous turn’s pending request. A timeout or failure restores the usual placeholder.
+Codex stores the latest suggestion or dismissal for each saved conversation under `CODEX_HOME`. A chat running only in the daemon waits until a CLI opens it. When the CLI opens the chat, it checks the latest turn’s status before reusing a saved result or requesting a new suggestion. It honors any dismissal for that turn. Temporary chats keep suggestions in memory.
+
+When a new side chat opens with an empty composer, Codex immediately requests a suggestion from the parent conversation’s history. Forked conversations also use inherited history before their first local message. An empty conversation waits for the first turn to finish before requesting an automatic suggestion.
+
+The empty composer shows **Generating suggestion…** during generation, even while tool servers start. A new turn cancels the previous turn’s pending request. A timeout or failure during automatic generation restores the usual placeholder.
 
 For a saved conversation with a latest turn ID, Codex uses `thread/sample` to request a suggestion with the conversation’s history. The server preserves tool definitions for prompt cache reuse and prevents tool execution. Temporary side chats and conversations that inherit history without a turn ID use an isolated read-only fork.
 
 Codex requests low reasoning effort for suggestions when the provider and model support it. For third-party models that list Low, Codex sets the effort on the suggestion request itself. A chat set to High still uses High for its next reply.
 
-Composer controls determine how a user accepts, hides, or dismisses a prompt suggestion.
-
-Prompt suggestion controls:
+These controls apply to automatic suggestions.
 
 | Input | Result |
 | --- | --- |
@@ -184,7 +186,7 @@ Prompt suggestion settings:
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `tui.prompt_suggestions` | `true` | Enables or disables prompt suggestions. |
+| `tui.prompt_suggestions` | `true` | Enables or disables automatic prompt suggestions. |
 | `tui.prompt_suggestion_model` | Conversation model | Selects the model for next-message suggestions. |
 | `tui.prompt_suggestion_key` | `auto` | Sets the acceptance key to `auto`, `tab`, `space`, or `right`. |
 
@@ -402,12 +404,12 @@ Fork Rust tests:
 | [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |
 | [MCP invocation](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
-| [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_requests_the_latest_suggestion_before_drawing`, `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection` |
+| [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_resume_requests_the_latest_suggestion_before_drawing`, `ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggestions_off`, `ag_interrupt_suppresses_automatic_suggestions_across_redraw_and_reconnect`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn` |
 | [Automatic title model selection](../codex-rs/tui/src/app/thread_title_tests.rs) | `automatic_thread_title_replaces_the_provisional_name`, `automatic_thread_title_saves_the_first_message_if_generation_fails` |
 | [Rename commands](../codex-rs/tui/src/chatwidget/tests/slash_commands.rs) | `ag_bare_rename_generates_a_fresh_title_without_a_dialog`, `ag_queued_bare_rename_drains_next_input_after_name_update` |
-| [Title and prompt suggestion generation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_rename_samples_and_saves_title`, `ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread`, `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_temporary_suggestion_uses_supported_low_effort`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_saved_side_chat_samples_after_a_reply`, `ag_prompt_sample_cancels_only_the_pending_request` |
-| [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_only_follows_enabled_successful_live_turns`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
-| [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_escape_and_typing_discard_late_suggestions`, `ag_progress_never_becomes_a_draft`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
+| [Title and prompt suggestion generation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread`, `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_manual_requests_supersede_each_other_without_replacing_the_cached_suggestion`, `ag_prompt_sample_cancels_only_the_pending_request`, `ag_suggest_in_a_blank_chat_inserts_a_draft_without_submitting`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_saved_side_chat_samples_after_a_reply`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_temporary_suggestion_uses_supported_low_effort`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_rename_samples_and_saves_title` |
+| [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_follows_completed_and_failed_live_turns_once`, `ag_suggest_rejects_arguments_in_live_and_queued_commands`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
+| [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | `ag_osc_7577_reports_saved_threads_per_full_access_pane`, `ag_full_access_excludes_project_and_workspace_installations` |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |

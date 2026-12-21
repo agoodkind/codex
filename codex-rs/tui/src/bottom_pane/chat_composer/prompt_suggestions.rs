@@ -7,25 +7,60 @@ use crate::prompt_suggestions::SuggestionRequest;
 
 impl ChatComposer {
     pub(crate) fn set_prompt_suggestion(&mut self, request: SuggestionRequest) {
+        if request.manual {
+            if self
+                .prompt_suggestion
+                .as_ref()
+                .is_some_and(|previous| previous.text.is_none())
+            {
+                self.clear_prompt_suggestion();
+            } else {
+                self.cancel_manual_suggestion();
+            }
+            self.manual_suggestion = Some(Box::new(PromptSuggestion {
+                request,
+                text: None,
+            }));
+            return;
+        }
         self.prompt_suggestion = Some(PromptSuggestion {
             request,
             text: None,
         });
     }
 
+    fn active_suggestion(&self) -> Option<&PromptSuggestion> {
+        self.manual_suggestion
+            .as_deref()
+            .into_iter()
+            .chain(self.prompt_suggestion.as_ref())
+            .find(|suggestion| !suggestion.request.cancellation.is_cancelled())
+    }
+
     pub(crate) fn has_prompt_suggestion(&self) -> bool {
-        self.prompt_suggestion
-            .as_ref()
-            .is_some_and(|suggestion| !suggestion.request.cancellation.is_cancelled())
+        self.active_suggestion().is_some()
+    }
+
+    pub(crate) fn has_manual_suggestion(&self) -> bool {
+        self.active_suggestion()
+            .is_some_and(|suggestion| suggestion.request.manual)
+    }
+
+    pub(super) fn cancel_manual_suggestion(&mut self) {
+        if let Some(suggestion) = self.manual_suggestion.take() {
+            suggestion.request.cancellation.cancel();
+        }
     }
 
     pub(crate) fn clear_prompt_suggestion(&mut self) {
+        self.cancel_manual_suggestion();
         if let Some(suggestion) = self.prompt_suggestion.take() {
             suggestion.request.cancellation.cancel();
         }
     }
 
     pub(crate) fn detach_prompt_suggestion(&mut self) {
+        self.cancel_manual_suggestion();
         self.prompt_suggestion = None;
     }
 
@@ -34,6 +69,23 @@ impl ChatComposer {
         request: &SuggestionRequest,
         text: Option<String>,
     ) {
+        if request.manual {
+            if self
+                .manual_suggestion
+                .as_deref()
+                .is_some_and(|pending| pending.request.id == request.id)
+            {
+                self.manual_suggestion = None;
+                if let Some(text) = text
+                    && !request.cancellation.is_cancelled()
+                    && self.is_empty()
+                    && !self.is_in_paste_burst()
+                {
+                    self.insert_str(&text);
+                }
+            }
+            return;
+        }
         if let Some(suggestion) = &mut self.prompt_suggestion
             && suggestion.request.id == request.id
             && !request.cancellation.is_cancelled()
@@ -46,18 +98,17 @@ impl ChatComposer {
     }
 
     fn visible_suggestion_state(&self) -> Option<&PromptSuggestion> {
-        let suggestion = self.prompt_suggestion.as_ref()?;
+        let suggestion = self.active_suggestion()?;
         (self.has_focus
             && self.sparkle.terminal_focused
             && self.draft.input_enabled
             && !self.draft.is_bash_mode
             && !self.blocks_direct_input
-            && (!self.is_task_running || self.mcp_startup_only)
-            && !self.queue_submissions
+            && (suggestion.request.manual
+                || ((!self.is_task_running || self.mcp_startup_only) && !self.queue_submissions))
             && self.is_empty()
             && !self.popup_active()
-            && !self.is_in_paste_burst()
-            && !suggestion.request.cancellation.is_cancelled())
+            && !self.is_in_paste_burst())
         .then_some(suggestion)
     }
 

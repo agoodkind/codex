@@ -312,6 +312,16 @@ impl ChatWidget {
             return KeyEventAction::None;
         }
 
+        // [ag] Escape cancels the draft request before it can interrupt the main turn.
+        if key_hint::plain(KeyCode::Esc).is_press(key_event)
+            && self.bottom_pane.has_manual_suggestion()
+            && self.bottom_pane.no_modal_or_popup_active()
+        {
+            self.bottom_pane
+                .handle_key_event_with_activation_key(key_event, activation_key);
+            return KeyEventAction::None;
+        }
+
         if (self.chat_keymap.interrupt_turn.is_pressed(key_event)
             || key_hint::ctrl(KeyCode::Char('c')).is_press(key_event))
             && self.bottom_pane.no_modal_or_popup_active()

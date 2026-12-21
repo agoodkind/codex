@@ -140,6 +140,8 @@ pub(super) struct ThreadEventStore {
     pub(super) active_reasoning_item: Option<codex_app_server_protocol::ItemStartedNotification>,
     // Lifecycle identity must survive bounded replay-buffer eviction.
     pub(super) latest_turn_id: Option<String>,
+    // [ag] Replay may omit the latest turn's items or evict its completion event.
+    pub(super) latest_turn_status: Option<TurnStatus>,
     pub(super) pending_interrupt_turn_id: Option<String>,
     pub(super) input_state: Option<ThreadInputState>,
     pub(super) capacity: usize,
@@ -196,6 +198,7 @@ impl ThreadEventStore {
             buffer_truncated: false,
             active_reasoning_item: None,
             latest_turn_id: None,
+            latest_turn_status: None,
             pending_interrupt_turn_id: None,
             input_state: None,
             capacity,
@@ -305,12 +308,14 @@ impl ThreadEventStore {
             .find(|turn| matches!(turn.status, TurnStatus::InProgress))
             .map(|turn| turn.id.clone());
         self.latest_turn_id = turns.last().map(|turn| turn.id.clone());
+        self.latest_turn_status = turns.last().map(|turn| turn.status.clone());
         self.turns = turns;
     }
 
     pub(super) fn set_active_turn_id(&mut self, turn_id: String) {
         self.pending_cloud_turn = None;
         self.latest_turn_id = Some(turn_id.clone());
+        self.latest_turn_status = Some(TurnStatus::InProgress);
         self.active_turn_id = Some(turn_id);
     }
 
@@ -404,8 +409,11 @@ impl ThreadEventStore {
                 {
                     self.active_reasoning_item = None;
                 }
-                if self.active_turn_id.is_none() {
+                if self.active_turn_id.is_none()
+                    || self.active_turn_id.as_ref() == Some(&turn.turn.id)
+                {
                     self.latest_turn_id = Some(turn.turn.id.clone());
+                    self.latest_turn_status = Some(turn.turn.status.clone());
                 }
                 if matches!(turn.turn.status, TurnStatus::Completed) {
                     self.recap_progress.completed_turns += 1;
@@ -424,6 +432,7 @@ impl ThreadEventStore {
                         == Some(AppServerCodexErrorInfo::MisalignmentPolicyViolation) =>
             {
                 self.latest_turn_id = Some(n.turn_id.clone());
+                self.latest_turn_status = Some(TurnStatus::Failed);
             }
             ServerNotification::ThreadClosed(_) => {
                 self.clear_active_turn_id();
