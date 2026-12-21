@@ -150,11 +150,21 @@ The command overrides the setting once. For example, `/compact --keep 0%` reques
 
 Codex excludes system instructions from the percentage. If the summary and recent history exceed the context limit, Codex reports a smaller target and retries. If the smaller target still exceeds the limit, Codex uses ordinary compaction. The experimental token budget feature resets the context without requesting a summary and ignores this setting.
 
+## Stash a draft
+
+Press **Ctrl+S** to set aside one unsent message in the current chat. Codex clears the composer without sending the draft, queuing it, or adding it to message history. The empty composer shows **1 message stashed** in gray.
+
+Send or clear the next message, then press **Ctrl+S** in the empty composer to restore the draft. Codex restores the cursor, attachments, mentions, and pasted text. If the composer still contains a second message, Codex keeps both drafts and shows a reminder.
+
+Each chat keeps its own stash through chat switches and automatic updates. Quitting Codex discards the stash.
+
+Use `tui.keymap.composer.stash` to change the shortcut. During history search, **Ctrl+S** still selects the next match by default.
+
 ## Prompt suggestions
 
 Codex requests an automatic suggestion when a writable chat finishes a reply or proposed plan or reports a failed turn. Codex skips the request when a follow-up awaits submission. After an interruption, Codex skips automatic suggestions for that turn even after reconnecting or reopening the chat. This includes main chats, forks, and saved or temporary side chats. Typing and window focus do not delay the request.
 
-Typing, pasting, or switching chats hides the automatic suggestion. Returning to an empty composer shows the original request’s progress or its result.
+Typing, pasting, switching chats, or stashing a draft hides the automatic suggestion. When the composer and stash are both empty, Codex shows the original request’s progress or its result.
 
 Run `/suggest` without arguments to generate a fresh draft. Codex inserts the text into the composer and waits for Enter to send it. Deleting the draft reveals the previous automatic suggestion, if any.
 
@@ -407,7 +417,9 @@ Fork Rust tests:
 | [Rename commands](../codex-rs/tui/src/chatwidget/tests/slash_commands.rs) | `ag_bare_rename_generates_a_fresh_title_without_a_dialog`, `ag_queued_bare_rename_drains_next_input_after_name_update` |
 | [Title and prompt suggestion generation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread`, `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_manual_requests_supersede_each_other_without_replacing_the_cached_suggestion`, `ag_prompt_sample_cancels_only_the_pending_request`, `ag_suggest_in_a_blank_chat_inserts_a_draft_without_submitting`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_saved_side_chat_samples_after_a_reply`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_temporary_suggestion_uses_supported_low_effort`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_rename_samples_and_saves_title` |
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_follows_completed_and_failed_live_turns_once`, `ag_suggest_rejects_arguments_in_live_and_queued_commands`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
-| [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
+| [Draft stashing](../codex-rs/tui/src/bottom_pane/chat_composer.rs) | `ag_stash_restores_a_rich_draft_after_sending_another_message`, `ag_stash_flushes_typing_and_preserves_history_search_navigation`, `ag_stash_hint_uses_the_configured_key_and_protects_both_drafts`, `ag_switching_chats_keeps_stashed_drafts_separate`, `ag_cli_restart_restores_stashed_images_in_active_and_parked_chats` |
+| [Stash shortcut](../codex-rs/tui/src/keymap/conflict_tests.rs) | `ag_stash_shares_a_shortcut_only_with_forward_history_search`, `ag_stash_default_yields_to_custom_editor_bindings` |
+| [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input`, `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | `ag_osc_7577_reports_saved_threads_per_full_access_pane`, `ag_full_access_excludes_project_and_workspace_installations` |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |

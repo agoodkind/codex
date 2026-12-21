@@ -300,6 +300,7 @@ pub(crate) use chat_composer::ChatComposer;
 pub(crate) use chat_composer::ChatComposerConfig;
 pub(crate) use chat_composer::ClipboardPasteTarget;
 pub(crate) use chat_composer::CommandPrefixHandling;
+pub(crate) use chat_composer::ComposerDraft;
 pub(crate) use chat_composer::ComposerDraftSnapshot;
 pub(crate) use chat_composer::DisconnectedCommandState;
 pub(crate) use chat_composer::InputResult;
@@ -1464,6 +1465,18 @@ impl BottomPane {
     /// Returns whether the composer currently accepts interactive draft edits.
     pub(crate) fn composer_input_enabled(&self) -> bool {
         self.composer.input_enabled()
+    }
+
+    pub(crate) fn has_stashed_draft(&self) -> bool {
+        self.composer.stashed_draft.is_some()
+    }
+
+    pub(crate) fn stashed_draft(&self) -> Option<ComposerDraft> {
+        self.composer.stashed_draft.clone()
+    }
+
+    pub(crate) fn set_stashed_draft(&mut self, draft: Option<ComposerDraft>) {
+        self.composer.stashed_draft = draft;
     }
 
     pub(crate) fn composer_pending_pastes(&self) -> Vec<(String, String)> {

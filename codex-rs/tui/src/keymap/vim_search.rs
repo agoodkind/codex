@@ -1,4 +1,4 @@
-//! Defaults for transcript actions and Vim search yield to explicit bindings.
+//! Defaults for transcript actions, draft stashing, and Vim search yield to explicit bindings.
 
 use super::bindings::configured_binding_for_action;
 use super::*;
@@ -25,14 +25,12 @@ impl Default for VimSearchKeymap {
 }
 
 impl RuntimeKeymapData {
-    pub(super) fn configure_transcript_and_vim_defaults(
-        &mut self,
-        config: &TuiKeymap,
-    ) -> Result<(), String> {
+    pub(super) fn configure_action_defaults(&mut self, config: &TuiKeymap) -> Result<(), String> {
         for (context, name) in [
             (KeymapContext::Global, "find_transcript"),
             (KeymapContext::Pager, "find"),
             (KeymapContext::Pager, "mark_markdown"),
+            (KeymapContext::Composer, "stash"),
         ] {
             let target = bindings::KeymapActionId {
                 context,
@@ -50,6 +48,7 @@ impl RuntimeKeymapData {
             let configured: Vec<_> = runtime_action_bindings(self)
                 .filter(|action| {
                     conflicts(action.id)
+                        && !(name == "stash" && action.id.action == "history_search_next")
                         && bindings::configured_binding_for_action(config, action.id)
                             .is_some_and(Option::is_some)
                 })
@@ -65,6 +64,7 @@ impl RuntimeKeymapData {
             let bindings = match name {
                 "find_transcript" => &mut self.app.find_transcript,
                 "mark_markdown" => &mut self.pager.mark_markdown,
+                "stash" => &mut self.composer.stash,
                 _ => &mut self.pager.find,
             };
             bindings.retain(|binding| {

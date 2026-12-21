@@ -41,6 +41,7 @@ pub(crate) struct ShortcutGuideKeys {
     view: Option<KeyCode>,
     layer: Option<KeyCode>,
     paste_image: Option<ShortcutHint>,
+    pub(super) stash: Option<ShortcutHint>,
 }
 
 impl ShortcutGuideKeys {
@@ -69,6 +70,7 @@ impl ShortcutGuideKeys {
         Self {
             view: free.next(),
             layer: free.next(),
+            stash: keymap.primary_hint(KeymapContext::Composer, "stash"),
             paste_image: keymap
                 .allows_image_paste(KeyEvent::new(code, modifiers), composer)
                 .then_some(paste_image.into()),
@@ -251,6 +253,7 @@ fn bindings(props: &FooterProps) -> [(&'static str, Vec<Entry>); 3] {
         Entry::hint(hints.shortcut_guide.paste_image, "Paste image"),
         Entry::hint(hints.external_editor, "External editor"),
         Entry::hint(hints.history_search, "Search history"),
+        Entry::hint(hints.shortcut_guide.stash, "Stash or restore"),
         Entry::hint(edit_previous, "Edit last message"),
     ];
 

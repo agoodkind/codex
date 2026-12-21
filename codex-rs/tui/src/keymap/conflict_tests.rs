@@ -7,6 +7,51 @@ use serde_json::Value;
 use serde_json::json;
 
 #[test]
+fn ag_stash_shares_a_shortcut_only_with_forward_history_search() {
+    use crate::key_hint;
+    use crossterm::event::KeyCode;
+
+    for (composer, key) in [
+        (json!({"history_search_next": "ctrl-s"}), KeyCode::Char('s')),
+        (
+            json!({"history_search_next": "ctrl-f12", "stash": "ctrl-f12"}),
+            KeyCode::F(12),
+        ),
+    ] {
+        let keymap = serde_json::from_value(json!({"composer": composer})).unwrap();
+        let runtime = RuntimeKeymap::from_config(&keymap).unwrap();
+        assert_eq!(runtime.composer.stash, vec![key_hint::ctrl(key)]);
+        assert_eq!(runtime.composer.history_search_next, runtime.composer.stash);
+    }
+
+    let keymap = serde_json::from_value(json!({"composer": {"stash": "ctrl-r"}})).unwrap();
+    let error = RuntimeKeymap::from_config(&keymap).unwrap_err();
+    assert!(
+        error.contains("composer.history_search_previous"),
+        "{error}"
+    );
+    assert!(error.contains("composer.stash"), "{error}");
+}
+
+#[test]
+fn ag_stash_default_yields_to_custom_editor_bindings() {
+    let mut config = json!({"editor": {"move_left": "ctrl-s"}});
+    let keymap = serde_json::from_value(config.clone()).unwrap();
+    let runtime = RuntimeKeymap::from_config(&keymap).unwrap();
+    assert!(runtime.composer.stash.is_empty());
+    assert_eq!(
+        runtime.editor.move_left,
+        runtime.composer.history_search_next
+    );
+
+    config["composer"] = json!({"stash": "ctrl-s"});
+    let keymap = serde_json::from_value(config).unwrap();
+    let error = RuntimeKeymap::from_config(&keymap).unwrap_err();
+    assert!(error.contains("editor.move_left"), "{error}");
+    assert!(error.contains("composer.stash"), "{error}");
+}
+
+#[test]
 fn chat_scroll_reserves_ctrl_space_for_transcript_selection() {
     let key = super::START_TRANSCRIPT_SELECTION.display_label();
     for action in ["scroll_up", "scroll_down"] {

@@ -12,6 +12,7 @@ expression: terminal.backend()
 "  │                   └── Open transcript                      │         │      "
 "  │                                     Latest in transcript ──┘         │      "
 "  │  Caps  A  S  D  F  G  H  J  K  L  ;  '   Enter                       │      "
+"  │           └── Stash or restore                                       │      "
 "  │  Shift  Z  X  C  V  B  N  M  ,  .  /    Shift              ↑         │      "
 "  │            │  └── Quit                                               │      "
 "  │            └── External editor (⌃x ⌃e)                               │      "

@@ -5927,6 +5927,7 @@
               "history_search_previous": null,
               "queue": null,
               "redo": null,
+              "stash": null,
               "submit": null,
               "toggle_shortcuts": null,
               "undo": null
@@ -6655,6 +6656,14 @@
           ],
           "description": "Redo an undone composer edit."
         },
+        "stash": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "Stash the current draft or restore it when the composer is empty."
+        },
         "submit": {
           "allOf": [
             {
@@ -7226,6 +7235,7 @@
             "history_search_previous": null,
             "queue": null,
             "redo": null,
+            "stash": null,
             "submit": null,
             "toggle_shortcuts": null,
             "undo": null

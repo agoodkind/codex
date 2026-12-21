@@ -19,8 +19,8 @@ shortcut help:
   ⌃v       Paste image          f4       Inspect activity
   ⌃g       External editor      ⌃c       Quit
   ⌃r       Search history
-  esc esc  Edit last message    Transcript (open first)
-                                ⌃t            Open transcript
+  ⌃s       Stash or restore     Transcript (open first)
+  esc esc  Edit last message    ⌃t            Open transcript
                                 f3            Find text
                                 pgup / pgdn   Scroll
                                 ⌃space        Start selection
@@ -55,8 +55,8 @@ shortcut help:
   ⌃v       Paste image          f4       Inspect activity
   ⌃g       External editor      ⌃c       Quit
   ⌃r       Search history
-  esc esc  Edit last message    Transcript (open first)
-                                ⌃t            Open transcript
+  ⌃s       Stash or restore     Transcript (open first)
+  esc esc  Edit last message    ⌃t            Open transcript
                                 f3            Find text
                                 pgup / pgdn   Scroll
                                 ⌃space        Start selection

@@ -363,6 +363,11 @@ impl super::ChatComposer {
         )
     }
 
+    pub(super) fn restore_hint(&self) -> Option<ShortcutHint> {
+        self.stashed_draft.as_ref()?;
+        self.footer.shortcut_guide_keys.stash
+    }
+
     pub(super) fn render_transcript_footer(
         &self,
         hint_area: Rect,
@@ -387,15 +392,22 @@ impl super::ChatComposer {
             && !self.footer.flash_visible()
             && self.footer_mode() == FooterMode::ComposerEmpty
             && !self.is_in_paste_burst()
-            && let Some(key) = self.footer.toggle_shortcuts_key
             && let Some(line) = text.lines.last_mut()
+            && let Some((key, action)) = self
+                .restore_hint()
+                .map(|key| (key, " to restore"))
+                .or_else(|| {
+                    self.footer
+                        .toggle_shortcuts_key
+                        .map(|key| (key, " shortcuts"))
+                })
         {
             let mut shortcuts = Line::default();
             if line.width() > 0 {
                 shortcuts.push_span(" · ".set_style(secondary_text_style()));
             }
             shortcuts.extend(key.spans());
-            shortcuts.push_span(" shortcuts".set_style(secondary_text_style()));
+            shortcuts.push_span(action.set_style(secondary_text_style()));
             if line.width() + shortcuts.width() <= usize::from(hint_area.width) {
                 line.extend(shortcuts.spans);
             }

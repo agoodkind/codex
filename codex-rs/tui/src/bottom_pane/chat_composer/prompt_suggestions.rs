@@ -105,7 +105,9 @@ impl ChatComposer {
             && !self.draft.is_bash_mode
             && !self.blocks_direct_input
             && (suggestion.request.manual
-                || ((!self.is_task_running || self.mcp_startup_only) && !self.queue_submissions))
+                || (self.stashed_draft.is_none()
+                    && (!self.is_task_running || self.mcp_startup_only)
+                    && !self.queue_submissions))
             && self.is_empty()
             && !self.popup_active()
             && !self.is_in_paste_burst())

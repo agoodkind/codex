@@ -20,6 +20,7 @@ expression: text
   ⌃v       Paste image
   ⌃g       External editor
   ⌃r       Search history
+  ⌃s       Stash or restore
   esc esc  Edit last message
 
   Session

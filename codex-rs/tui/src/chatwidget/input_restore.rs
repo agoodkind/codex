@@ -987,6 +987,7 @@ impl ChatWidget {
                 .startup_submission
                 .filter(|_| !self.has_cloud_task_submission()),
             composer: composer.has_content().then_some(composer),
+            stashed_draft: self.bottom_pane.stashed_draft(),
             safety_buffering_prompt: prompt,
             safety_buffering_source: self.safety_buffering_source,
             pending_steers: queue.pending_steers,
@@ -1084,6 +1085,8 @@ impl ChatWidget {
             // Restore saved input on first mount. Reconciliation must leave a live caret alone.
             if !self.cloud_connection_pending() || self.thread_id.is_none() {
                 self.restore_composer_state(input_state.composer.unwrap_or_default());
+                self.bottom_pane
+                    .set_stashed_draft(input_state.stashed_draft);
             }
             let pending_steers = input_state.pending_steers;
             let mut queued_user_messages = input_state.queued_user_messages;
@@ -1161,6 +1164,7 @@ impl ChatWidget {
             self.safety_buffering_source = UserMessageSource::Prompt;
             self.input_queue.clear();
             self.restore_composer_state(Default::default());
+            self.bottom_pane.set_stashed_draft(None);
         }
         self.input_queue.recovered_queue &= self.input_queue.has_queued_follow_up_messages()
             || !self.input_queue.pending_steers.is_empty();
