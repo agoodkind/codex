@@ -3079,6 +3079,7 @@ async fn provider_continuation_starts_current_provider_and_drafts_saved_referenc
         app.resume_target_session(&mut tui, &mut server, target)
             .await?;
         assert!(app.chat_widget.has_provider_error());
+        Box::pin(app.handle_key_event(&mut tui, &mut server, KeyCode::Esc.into())).await;
         let path = app.chat_widget.rollout_path().expect("saved history path");
         let original_history = std::fs::read(&path)?;
         while events.try_recv().is_ok() {}

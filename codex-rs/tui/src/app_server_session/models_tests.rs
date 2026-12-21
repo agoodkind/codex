@@ -12,6 +12,33 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 #[tokio::test(start_paused = true)]
+async fn ag_replacement_picker_requests_models_when_only_openai_remains() {
+    let (client, mut commands, _events) = CloudClient::channel(2);
+    let session = AppServerSession::new(
+        BackendId::new(),
+        AppServerClient::Cloud(client),
+        ThreadParamsMode::Remote,
+    );
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    session.fetch_picker_providers(Uuid::new_v4(), "removed", true, AppEventSender::new(tx));
+    let list = commands.recv().await.unwrap();
+    list.response
+        .send(Ok(Ok(json!({
+            "data": [{"id":"openai","name":"OpenAI","canEdit":false,"settings":{"type":"openai"}}],
+            "defaultProviderId":"openai", "canChangeDefault":true, "supportsProviderSwitch":true
+        }))))
+        .unwrap();
+    assert_matches!(events.recv().await, Some(AppEvent::ProviderModels { providers, .. })
+        if providers == [("openai".to_string(), "OpenAI".to_string())]);
+    let command = commands.recv().await.unwrap();
+    let CloudOperation::Request(request) = command.operation else {
+        panic!("expected a model list request")
+    };
+    assert_matches!(*request, ClientRequest::ModelList { params, .. }
+        if params.model_provider.as_deref() == Some("openai"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn ag_provider_picker_lists_keys_concurrently_and_isolates_failures() {
     let (client, mut commands, _events) = CloudClient::channel(4);
     let session = AppServerSession::new(

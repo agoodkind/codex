@@ -1085,6 +1085,119 @@ models = ["mock-model"]
     Ok(())
 }
 
+#[tokio::test]
+async fn ag_missing_provider_replacement_survives_restart_before_the_next_turn() -> Result<()> {
+    let server = create_mock_responses_server_sequence_unchecked(vec![
+        create_final_assistant_message_sse_response("original answer")?,
+        create_final_assistant_message_sse_response("follow-up answer")?,
+    ])
+    .await;
+    let home = TempDir::new()?;
+    create_config_toml(home.path(), &server.uri())?;
+    let mut original = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    let thread_id = start_thread(&mut original).await?.thread.id;
+    let turn = |text: &str| TurnStartParams {
+        thread_id: thread_id.clone(),
+        input: vec![V2UserInput::Text {
+            text: text.into(),
+            text_elements: vec![],
+        }],
+        ..Default::default()
+    };
+    original
+        .start_turn_and_wait_for_completion(turn("first question"))
+        .await?;
+    original.shutdown_gracefully().await?;
+
+    // [ag] Remove the original provider and offer the same model under two different keys.
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            r#"
+model_provider = "personal"
+model = "shared-model"
+[model_providers.personal]
+name = "Personal"
+env_key = "PERSONAL_TEST_KEY"
+base_url = "{0}/v1"
+models = ["shared-model"]
+[model_providers.work]
+name = "Work"
+env_key = "WORK_TEST_KEY"
+base_url = "{0}/v1"
+models = ["shared-model"]
+"#,
+            server.uri()
+        ),
+    )?;
+    let app = || {
+        TestAppServer::builder()
+            .with_codex_home(home.path())
+            .with_env_overrides(&[
+                ("PERSONAL_TEST_KEY", Some("personal-fixture")),
+                ("WORK_TEST_KEY", Some("work-fixture")),
+            ])
+    };
+    let mut client = app().build_initialized().await?;
+    let resume = || ThreadResumeParams {
+        thread_id: thread_id.clone(),
+        ..Default::default()
+    };
+    let replace = |model: &str| ThreadResumeParams {
+        replace_missing_provider: true,
+        model_provider: Some("work".into()),
+        model: Some(model.into()),
+        ..resume()
+    };
+    let id = client.send_thread_resume_request(resume()).await?;
+    let missing = client
+        .read_stream_until_error_message(RequestId::Integer(id))
+        .await?;
+    assert_eq!(
+        missing.error.data,
+        Some(json!({"type": "modelProviderNotConfigured", "modelProvider": "mock_provider"}))
+    );
+    let id = client
+        .send_thread_resume_request(replace("unavailable"))
+        .await?;
+    let rejected = client
+        .read_stream_until_error_message(RequestId::Integer(id))
+        .await?;
+    assert!(rejected.error.message.contains("unavailable"));
+    let id = client
+        .send_thread_resume_request(replace("shared-model"))
+        .await?;
+    let replaced: ThreadResumeResponse = client.read_response(id).await?;
+    assert_eq!(replaced.thread.id, thread_id);
+    assert_eq!(replaced.model_provider, "work");
+    client.shutdown_gracefully().await?;
+
+    let mut client = app().build_initialized().await?;
+    let id = client.send_thread_resume_request(resume()).await?;
+    let resumed: ThreadResumeResponse = client.read_response(id).await?;
+    assert_eq!(resumed.thread.id, thread_id);
+    assert_eq!(resumed.model_provider, "work");
+    assert_eq!(resumed.model, "shared-model");
+    assert_eq!(received_response_bodies(&server).await?.len(), 1);
+    client
+        .start_turn_and_wait_for_completion(turn("continue"))
+        .await?;
+    let requests = server.received_requests().await.context("requests")?;
+    let mut turns = requests
+        .iter()
+        .filter(|r| r.url.path().ends_with("/responses"));
+    let follow_up = turns.nth(1).context("missing follow-up")?;
+    assert!(turns.next().is_none());
+    assert_eq!(follow_up.headers["authorization"], "Bearer work-fixture");
+    let body = follow_up.body_json::<Value>()?;
+    assert_eq!(body["model"], "shared-model");
+    assert!(body["input"].to_string().contains("original answer"));
+    Ok(())
+}
+
 async fn send_thread_settings_update(
     mcp: &mut TestAppServer,
     params: ThreadSettingsUpdateParams,

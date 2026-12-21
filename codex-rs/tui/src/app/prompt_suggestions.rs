@@ -255,6 +255,10 @@ impl App {
         if self.chat_widget.thread_id() != Some(thread_id) {
             return;
         }
+        if self.chat_widget.has_provider_error() {
+            self.chat_widget.set_generating_title(false);
+            return;
+        }
         self.cancel_thread_title_generation(thread_id);
         let turn_id = if let Some(channel) = self.threads.thread_event_channels.get(&thread_id) {
             let store = channel.store.lock().await;

@@ -53,6 +53,7 @@ pub(super) struct Reconnected {
     pub(super) session: AppServerSession,
     bootstrap: AppServerBootstrap,
     thread: Option<AppServerStartedThread>,
+    provider_view: Option<thread_open::ThreadOpenState>,
     read_only: Option<(ThreadId, ReadOnlyThread)>,
 }
 
@@ -168,6 +169,7 @@ pub(super) async fn reconnect(
             };
             stage = "loading session settings";
             let bootstrap = session.bootstrap(&config).await?;
+            let mut provider_view = None;
             let (thread, read_only) = if let Some(thread_id) = thread_id {
                 stage = "resuming the conversation";
                 let (model, permissions) = match deferred {
@@ -230,6 +232,22 @@ pub(super) async fn reconnect(
                         }
                         (None, Some((thread_id, ReadOnlyThread::ExternalWriter)))
                     }
+                    // [ag] A provider restriction still permits reading saved history.
+                    Err(error)
+                        if let Some(provider) =
+                            crate::app_server_session::model_provider_error(&error) =>
+                    {
+                        let mut view = thread_open::ThreadOpenState::provider(provider);
+                        let history = Box::pin(view.read_history(
+                            &mut session,
+                            &config,
+                            &local_settings,
+                            thread_id,
+                        ))
+                        .await?;
+                        provider_view = Some(view);
+                        (Some(history), None)
+                    }
                     // Draining servers and unloading threads both reject resume temporarily.
                     Err(error)
                         if matches!(
@@ -269,6 +287,7 @@ pub(super) async fn reconnect(
                 session,
                 bootstrap,
                 thread,
+                provider_view,
                 read_only,
             })
         };
@@ -718,25 +737,27 @@ impl App {
             mut session,
             bootstrap,
             thread,
+            provider_view,
             read_only,
         } = connected;
         session.model_provider_override = self.harness_overrides.model_provider.clone();
         let selected = self.overview_selected_thread_id();
         let displayed = self.reconnect_thread_id();
         // Older daemons apply a preset on the next turn. A reconnect can lose it.
-        let unconfirmed_preset = thread.as_ref().is_some_and(|started| {
-            let active = self
-                .chat_widget
-                .config_ref()
-                .permissions
-                .active_permission_profile();
-            let confirmed = self
-                .chat_widget
-                .confirmed_permissions
-                .as_ref()
-                .and_then(|p| p.active.as_ref());
-            active != started.session.active_permission_profile && active.as_ref() != confirmed
-        });
+        let unconfirmed_preset = provider_view.is_none()
+            && thread.as_ref().is_some_and(|started| {
+                let active = self
+                    .chat_widget
+                    .config_ref()
+                    .permissions
+                    .active_permission_profile();
+                let confirmed = self
+                    .chat_widget
+                    .confirmed_permissions
+                    .as_ref()
+                    .and_then(|p| p.active.as_ref());
+                active != started.session.active_permission_profile && active.as_ref() != confirmed
+            });
         let mut input = self.chat_widget.capture_thread_input_state();
         let left_dot = self.chat_widget.dot_room.is_some();
         if left_dot {
@@ -750,6 +771,9 @@ impl App {
         }
         if let Some(input) = input.as_mut() {
             input.reconnect_pending = true;
+            if thread.is_some() {
+                input.provider_error = None;
+            }
         }
         self.save_active_thread_state().await;
         self.rotate_event_receiver(app_event_rx);
@@ -1004,6 +1028,9 @@ impl App {
                 }
                 store.input_state = input.clone();
             }
+            if provider_view.is_some() {
+                channel.mark_replay_only();
+            }
             self.threads.thread_event_channels.insert(id, channel);
         }
         if let Some(id) = displayed
@@ -1024,14 +1051,16 @@ impl App {
                 return Err(err);
             }
             self.config = self.chat_widget.config_ref().clone();
-            if !self.thread_unavailable(id) && !self.chat_widget.is_read_only_view() {
-                self.adopt_attached_permissions(id);
-            }
-            if self.thread_unavailable(id) && !self.chat_widget.is_read_only_view() {
+            if let Some(view) = &provider_view {
+                view.prepare_widget(&mut self.chat_widget);
+            } else if self.thread_unavailable(id) && !self.chat_widget.is_read_only_view() {
                 self.agents_mut().mark_stopped(id);
                 self.chat_widget.pause_unavailable_thread();
                 self.chat_widget.add_info_message("This conversation is unavailable. Its cached transcript and draft remain here; input is paused. Open the agent picker or return to the parent to continue.".into(), /*hint*/ None);
             } else {
+                if !self.chat_widget.is_read_only_view() {
+                    self.adopt_attached_permissions(id);
+                }
                 self.schedule_recap_check(id, Instant::now());
             }
         } else {
@@ -1049,6 +1078,7 @@ impl App {
         if let Some((key, forms)) = self.reconnect.pending_forms.take()
             && displayed.is_some_and(|id| reconnecting.thread(id) == key)
             && !self.chat_widget.is_read_only_view()
+            && provider_view.is_none()
         {
             self.chat_widget.restore_reconnect_forms(forms);
         }
@@ -1146,6 +1176,10 @@ impl App {
             bootstrap.has_chatgpt_account,
             matches!(bootstrap.auth_mode, Some(TelemetryAuthMode::Chatgpt)),
         );
+        // [ag] Account refresh dismisses pickers from the previous connection.
+        if let (Some(view), Some(id)) = (provider_view, displayed) {
+            view.apply(self, id);
+        }
         if self.chat_widget.has_chatgpt_account() {
             crate::security_setup::prefetch(
                 &self.config,

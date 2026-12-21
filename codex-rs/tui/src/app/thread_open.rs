@@ -47,6 +47,13 @@ impl ThreadOpenState {
         }
     }
 
+    pub(super) fn provider(error: ModelProviderError) -> Self {
+        Self {
+            restriction: Some(Restriction::Provider(error)),
+            history_notice: None,
+        }
+    }
+
     pub(super) fn is_interactive(&self) -> bool {
         self.restriction.is_none()
     }
@@ -77,10 +84,7 @@ impl ThreadOpenState {
                 history_notice: None,
             })
         } else if let Some(error) = crate::app_server_session::model_provider_error(error) {
-            Some(Self {
-                restriction: Some(Restriction::Provider(error)),
-                history_notice: None,
-            })
+            Some(Self::provider(error))
         } else {
             archived_thread::read_only_reason(error, thread_id).map(Self::read_only)
         }
@@ -139,6 +143,18 @@ impl ThreadOpenState {
             app.reconnect.presentation = reconnect::ReconnectPresentation::Resume(resume.clone());
         } else {
             self.prepare_widget(&mut app.chat_widget);
+            if matches!(self.restriction, Some(Restriction::Provider(_))) {
+                app.cancel_thread_title_generation(thread_id);
+                app.threads
+                    .suggestions
+                    .remove(&app.thread_view_key(thread_id));
+            }
+            // [ag] Wait for history and draft restoration before opening the picker.
+            if app.chat_widget.can_replace_missing_provider()
+                && app.chat_widget.no_modal_or_popup_active()
+            {
+                app.chat_widget.open_model_popup();
+            }
         }
         if let Some(notice) = self.history_notice {
             app.chat_widget

@@ -51,14 +51,19 @@ impl ChatWidget {
 
     // [ag] Only a missing provider on a saved, detached chat permits reselection.
     pub(crate) fn can_replace_missing_provider(&self) -> bool {
-        self.read_only_history
+        self.missing_provider().is_some()
+    }
+
+    pub(super) fn missing_provider(&self) -> Option<&str> {
+        if self.read_only_history
             && self.thread_id.is_some()
             && self.thread_params_mode != crate::ThreadParamsMode::Cloud
-            && self.model_catalog.provider().is_some()
-            && matches!(
-                self.provider_error,
-                Some(ModelProviderError::ModelProviderNotConfigured { .. })
-            )
+            && let Some(ModelProviderError::ModelProviderNotConfigured { model_provider }) =
+                &self.provider_error
+        {
+            return Some(model_provider);
+        }
+        None
     }
 
     pub(crate) fn has_provider_error(&self) -> bool {

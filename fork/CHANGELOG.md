@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #113](https://github.com/agoodkind/codex/pull/113)
+
+- When a saved provider no longer exists, Codex opens the chat history and asks for a replacement. Press **Esc** to read the chat or **M** to reopen the picker.
+- Codex pauses replies, recaps, suggestions, and generated titles until the selection succeeds. Codex remembers the replacement for this chat even if the app closes before the next message.
+- Tests cover startup, reconnection, draft recovery, and model selection. An integration test verifies that the next reply uses the chosen credentials and original history after a restart.
+
 ## [PR #112](https://github.com/agoodkind/codex/pull/112)
 
 - GitHub Actions runs the jobs that update `status.json` one at a time. Release preparation, release reporting, and upstream imports share the `fork-status` group with `queue: max`.

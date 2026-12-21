@@ -76,7 +76,11 @@ models = ["work-coder", "work-fast"]
 
 Codex uses the explicit list for Work and requests the Personal catalog from the provider’s models endpoint. A provider can also specify `model_catalog_url` for a Codex catalog. A standard model list supplies IDs only. Codex filters known incompatible model families and treats unfamiliar models as text models. An explicit list takes precedence over discovery.
 
-If a provider fails to list its models, the picker still shows other providers. If a saved provider no longer exists, open the chat and press **M** to choose a replacement. Codex keeps the chat read-only until the selection succeeds.
+If a provider fails to list its models, the picker still shows other providers.
+
+When the saved provider no longer exists, Codex opens the chat history and asks for a replacement. Press **Esc** to read the conversation or **M** to reopen the picker. Codex pauses replies, recaps, prompt suggestions, and generated titles until a selection succeeds.
+
+Codex saves the replacement for this chat immediately, even if the chat closes before the next message. The original conversation and its drafts stay intact.
 
 ### Choose reasoning effort
 
@@ -392,7 +396,8 @@ Fork Rust tests:
 | Active provider limits and warnings | `ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshold` |
 | Provider sections and field selection | `ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selected_provider` |
 | Provider usage requests | `ag_provider_limits_read_an_inactive_endpoint_without_switching_accounts`, `ag_provider_limits_identify_the_request_model_and_source_thread` |
-| Provider search and switching | `ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery`, `ag_provider_picker_lists_keys_concurrently_and_isolates_failures`, `ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement` |
+| Provider search and switching | `ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery`, `ag_provider_picker_lists_keys_concurrently_and_isolates_failures`, `ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation` |
+| Missing provider recovery | `ag_missing_saved_provider_defers_to_resume_before_device_login`, `ag_replacement_picker_requests_models_when_only_openai_remains`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement`, `ag_reconnect_offers_a_replacement_when_the_saved_provider_disappears`, `ag_background_requests_wait_for_provider_replacement`, `ag_missing_provider_replacement_survives_restart_before_the_next_turn` |
 | Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |
 | Provider model discovery | `ag_provider_models_require_unique_nonempty_ids`, `ag_explicit_models_override_discovery_and_the_session_catalog`, `ag_api_key_picker_uses_provider_ids_with_text_capabilities`, `ag_api_key_picker_keeps_native_catalog_metadata`, `ag_api_keys_keep_separate_catalogs_on_disk`, `ag_provider_list_distinguishes_access_denied_from_empty_catalog` |
 | [Keychain interaction on macOS](../codex-rs/keyring-store/src/macos_tests.rs) | `ag_silent_operations_restore_keychain_interaction`, `ag_detects_native_keychain_permission_errors` |

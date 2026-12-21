@@ -191,6 +191,42 @@ async fn resuming_a_running_thread_signs_in_to_its_saved_gateway() -> color_eyre
     Ok(())
 }
 
+#[tokio::test]
+async fn ag_missing_saved_provider_defers_to_resume_before_device_login() -> color_eyre::Result<()>
+{
+    let home = tempfile::tempdir()?;
+    let config = load_default_config_for_test(&home).await;
+    let id = ThreadId::new();
+    let thread = json!({"id":id, "sessionId":id, "preview":"", "ephemeral":false,
+        "modelProvider":"removed", "status":{"type":"notLoaded"}, "createdAt":0, "updatedAt":0,
+        "cwd":home.path(), "cliVersion":"1", "source":"cli", "turns":[]});
+    let (mut session, gateway) = gateway_session([
+        vec![json!({"id":1,"result":{"thread":thread}})],
+        vec![
+            json!({"id":2,"error":{"code":-32600,"message":"Provider removed",
+            "data":{"type":"modelProviderNotConfigured","modelProvider":"removed"}}}),
+        ],
+    ])
+    .await?;
+    let resume = SessionSelection::Resume(SessionTarget {
+        backend_id: session.backend_id(),
+        thread_id: id,
+        path: None,
+        cwd: None,
+        history_mode: None,
+    });
+    let prompt =
+        super::start_if_needed(&mut session, &resume, &config, std::future::ready(true)).await?;
+    assert!(prompt.is_none());
+    let requests = gateway.single_connection();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(
+        requests[3].body_json()["params"],
+        json!({"modelProvider":"removed"})
+    );
+    Ok(())
+}
+
 async fn start_at_startup(
     session: &mut AppServerSession,
 ) -> color_eyre::Result<Option<codex_app_server_protocol::GatewayOAuthPrompt>> {

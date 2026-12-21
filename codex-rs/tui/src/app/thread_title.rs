@@ -75,6 +75,9 @@ impl App {
         source_text: &str,
         expected_name: Option<String>,
     ) {
+        if self.chat_widget.has_provider_error() {
+            return;
+        }
         let request_handle = app_server.request_handle();
         let background_provider = self
             .chat_widget
