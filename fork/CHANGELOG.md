@@ -8,6 +8,10 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Run `/suggest` without arguments to insert a fresh draft, even during a reply or with automatic suggestions off. Deleting the draft reveals any previous automatic suggestion. Typing, pasting, or pressing Escape cancels a pending draft.
 - Tests cover automatic suggestions after failures, interrupted chats, manual drafts in empty and active chats, and late results and dismissals.
 
+## [PR #109](https://github.com/agoodkind/codex/pull/109)
+
+- macOS ARM64 and both Linux targets share one **Build CLI** step. Each target uses one Cargo command with four jobs to compile dependencies and link `codex`. macOS now reports build time, CPU use, and peak memory for both operations together.
+
 ## [PR #108](https://github.com/agoodkind/codex/pull/108)
 
 - Saved and temporary side chats accept `/model` with or without arguments. The selection applies only to that chat. The picker excludes Persistent mode and models that require Daybreak.
