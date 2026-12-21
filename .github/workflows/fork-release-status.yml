@@ -16,6 +16,9 @@ jobs:
   status:
     name: Update release status
     if: github.event.workflow_run.conclusion != 'cancelled'
+    concurrency:
+      group: fork-status
+      queue: max
     runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ github.token }}

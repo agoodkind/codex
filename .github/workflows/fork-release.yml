@@ -27,6 +27,9 @@ env:
 jobs:
   prepare:
     name: Prepare version
+    concurrency:
+      group: fork-status
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       contents: write

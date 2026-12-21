@@ -18,6 +18,9 @@ concurrency:
 jobs:
   sync:
     name: Import release
+    concurrency:
+      group: fork-status
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: sync
