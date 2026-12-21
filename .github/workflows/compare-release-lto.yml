@@ -1,0 +1,135 @@
+# [ag] Compare CLI compilation on one runner per target without publishing.
+name: Compare release LTO
+on:
+  push:
+    branches: [bench/release-local-lto]
+permissions:
+  contents: read
+env:
+  BUILD_JOBS: "4"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "none"
+  RUSTC_WRAPPER: sccache
+  SCCACHE_CACHE_SIZE: 2G
+  SCCACHE_IDLE_TIMEOUT: "0"
+  CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+jobs:
+  mac:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 210
+    env:
+      TARGET: aarch64-apple-darwin
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      CC_aarch64_apple_darwin: &clang arm64-apple-darwin24.5-clang
+      CXX_aarch64_apple_darwin: arm64-apple-darwin24.5-clang++
+      AR_aarch64_apple_darwin: llvm-ar
+      RANLIB_aarch64_apple_darwin: llvm-ranlib
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: *clang
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fork-rust-cache
+      - &setup
+        uses: ./.github/actions/fork-cargo
+      - uses: ./.github/actions/fork-macos
+      - &version
+        run: ruby fork/release/release.rb test-version
+      - &local
+        name: Build CLI with local LTO
+        uses: &cargo clechasseur/rs-cargo@v5.1.3
+        env:
+          BUILD_PHASE: Local
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          SCCACHE_DIR: ${{ runner.temp }}/local-cache
+        with: &arguments
+          tool: ${{ github.workspace }}/fork/release/measure.rb
+          command: build
+          working-directory: codex-rs
+          args: >-
+            --locked --target ${{ env.TARGET }} --release --timings
+            --package codex-cli --bin codex --jobs ${{ env.BUILD_JOBS }}
+      - &size
+        run: stat -c '%n %s' "codex-rs/target/$TARGET/release/codex"
+      - &clean
+        uses: *cargo
+        with:
+          command: clean
+          working-directory: codex-rs
+      - *local
+      - *size
+      - &timings
+        uses: actions/upload-artifact@v7
+        with:
+          name: local-${{ env.TARGET }}
+          path: codex-rs/target/cargo-timings/cargo-timing-*.html
+          if-no-files-found: error
+      - *clean
+      - &thin
+        name: Build CLI with release ThinLTO
+        uses: *cargo
+        env:
+          BUILD_PHASE: Release
+          SCCACHE_DIR: ${{ runner.temp }}/release-cache
+        with: *arguments
+      - *size
+      - *clean
+      - *thin
+      - *size
+      - &baseline
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ env.TARGET }}
+          path: codex-rs/target/cargo-timings/cargo-timing-*.html
+          if-no-files-found: error
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 210
+    env:
+      TARGET: ${{ matrix.target }}
+      STABLE_GIT_COMMIT: ${{ github.sha }}
+      CARGO_HOME: ${{ github.workspace }}/.cargo-home
+      CARGO_TARGET_DIR: ${{ github.workspace }}/codex-rs/target
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      AWS_LC_SYS_NO_JITTER_ENTROPY: "1"
+      AWS_LC_SYS_NO_JITTER_ENTROPY_x86_64_unknown_linux_musl: "1"
+      AWS_LC_SYS_NO_JITTER_ENTROPY_aarch64_unknown_linux_musl: "1"
+    steps:
+      - *checkout
+      - uses: ./.github/actions/fork-rust-cache
+        with:
+          cargo-home: .cargo-home
+      - *setup
+      - uses: ./.github/actions/fork-linux
+        with:
+          target: ${{ matrix.target }}
+      - *version
+      - uses: ./.github/actions/fork-bwrap
+      - *clean
+      - *local
+      - *size
+      - &smoke
+        run: '"codex-rs/target/$TARGET/release/codex" --version'
+      - *clean
+      - *local
+      - *size
+      - *smoke
+      - *timings
+      - *clean
+      - *thin
+      - *size
+      - *smoke
+      - *clean
+      - *thin
+      - *size
+      - *smoke
+      - *baseline
