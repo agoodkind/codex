@@ -652,6 +652,7 @@ impl App {
             (
                 store.active_turn_id.clone(),
                 store.latest_turn_id.clone(),
+                store.latest_turn_status.clone(),
                 store.evicted_active_turn.take(),
                 store.active_reasoning_item.clone(),
             )
@@ -661,9 +662,10 @@ impl App {
         for request in pending_requests {
             store.push_request(request);
         }
-        if let Some((active, latest, evicted, reasoning)) = live_turn {
+        if let Some((active, latest, status, evicted, reasoning)) = live_turn {
             store.active_turn_id = active;
             store.latest_turn_id = latest;
+            store.latest_turn_status = status;
             store.evicted_active_turn = evicted;
             store.active_reasoning_item = reasoning;
         }

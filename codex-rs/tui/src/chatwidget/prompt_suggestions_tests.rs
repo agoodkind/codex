@@ -22,10 +22,10 @@ fn running_turn() -> Turn {
 }
 
 #[tokio::test]
-async fn ag_prompt_suggestion_only_follows_enabled_successful_live_turns() {
+async fn ag_prompt_suggestion_follows_completed_and_failed_live_turns_once() {
     for (enabled, status, replay, expected) in [
         (false, TurnStatus::Completed, None, 0),
-        (true, TurnStatus::Failed, None, 0),
+        (true, TurnStatus::Failed, None, 1),
         (true, TurnStatus::Interrupted, None, 0),
         (
             true,
@@ -80,6 +80,20 @@ async fn ag_prompt_suggestion_only_follows_enabled_successful_live_turns() {
         }
         assert_eq!(requests, expected);
     }
+}
+
+#[tokio::test]
+async fn ag_suggest_rejects_arguments_in_live_and_queued_commands() {
+    let (mut chat, _, mut events, _) =
+        super::super::tests::helpers::make_chatwidget_manual_with_sender().await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.dispatch_command_with_args(SlashCommand::Suggest, "extra".into(), vec![]);
+    chat.submit_queued_slash_prompt(UserMessage::from("/suggest extra").into());
+    assert!(!chat.has_prompt_suggestion());
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::GeneratePromptSuggestion(_)))
+    );
 }
 
 #[tokio::test]

@@ -324,6 +324,9 @@ impl ChatComposer {
     ) -> bool {
         let pasted = pasted.replace("\r\n", "\n").replace('\r', "\n");
         let pasted = sanitize_user_text(pasted.into());
+        if !pasted.is_empty() {
+            self.cancel_manual_suggestion();
+        }
         if self.history_search.is_some() {
             self.draft.skill_completion_space = None;
             if !pasted.is_empty() {

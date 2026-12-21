@@ -153,7 +153,6 @@ impl ChatWidget {
             ServerNotification::TurnStarted(notification) => {
                 // [ag] Reset suggestion state when a turn starts.
                 self.clear_prompt_suggestion();
-                self.turn_lifecycle.received_live_answer = false;
                 // Recovery can intercept the previous completion while this start is buffered.
                 // Finish that reply before the turn reset clears its item key.
                 if self.transcript.replayed_cloud_text.is_some()
@@ -565,11 +564,6 @@ impl ChatWidget {
         let mut question_drafts = None;
         let live_turn =
             replay_kind.is_none() && self.last_turn_id() == Some(notification.turn.id.as_str());
-        // [ag] A turn restored in progress can still finish live.
-        let mut suggest = false;
-        let eligible = live_turn
-            && self.turn_lifecycle.agent_turn_running
-            && !self.has_queued_follow_up_messages();
         let mut recourse = self.safety_recourse.take_if(|_| live_turn);
         let was_replaying_turn_completion = self.thread_usage.replaying_turn_completion;
         self.thread_usage.replaying_turn_completion = replay_kind.is_some();
@@ -592,13 +586,6 @@ impl ChatWidget {
                     &notification.turn,
                     self.is_realtime_delegated_reasoning_turn(&notification.turn.id),
                 );
-                // [ag] A plan can be the entire reply.
-                suggest = eligible
-                    && (self.turn_lifecycle.received_live_answer
-                        || last_agent_message.is_some_and(|(_, text)| !text.trim().is_empty())
-                        || notification.turn.item_payloads().any(|item| {
-                            matches!(item, ThreadItemPayload::Plan { text, .. } if !text.trim().is_empty())
-                        }));
                 if let Some((item, _)) = last_agent_message
                     && needs_agent_message(
                         self.transcript.last_completed_agent_message.as_ref(),
@@ -706,9 +693,13 @@ impl ChatWidget {
             self.finish_realtime_turn(&notification.turn.id);
         }
         self.thread_usage.replaying_turn_completion = was_replaying_turn_completion;
-        // [ag] Request the suggestion after the turn finishes.
-        if suggest {
-            self.suggest_next_prompt(Some(notification.turn.id));
+        // [ag] Background chats use the same policy as the displayed conversation.
+        if live_turn {
+            self.reconcile_prompt_suggestion(
+                Some(notification.turn.id),
+                Some(notification.turn.status),
+                None,
+            );
         }
     }
 
@@ -867,19 +858,6 @@ impl ChatWidget {
             ))
         {
             return;
-        }
-        // [ag] Track final answers that arrive before turn completion.
-        if replay_kind.is_none()
-            && self.last_turn_id() == Some(notification.turn_id.as_str())
-            && let ThreadItemPayload::AgentMessage {
-                phase: Some(MessagePhase::FinalAnswer) | None,
-                text,
-                ..
-            }
-            | ThreadItemPayload::Plan { text, .. } = &notification.item.payload
-            && !text.trim().is_empty()
-        {
-            self.turn_lifecycle.received_live_answer = true;
         }
         // Buffered live notifications can introduce questions; historical turn replay cannot.
         if replay_kind == Some(ReplayKind::ThreadSnapshot)

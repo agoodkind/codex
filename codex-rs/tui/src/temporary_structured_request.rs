@@ -34,7 +34,7 @@ const STRUCTURED_RESPONSE_MAX_BYTES: usize = 8 * 1024;
 pub(crate) enum TemporaryThreadKind {
     Title,
     Recap,
-    // [ag] Prompt suggestions use a temporary fork.
+    // [ag] A fresh chat can generate a manual suggestion before its first turn.
     PromptSuggestion,
 }
 
@@ -64,12 +64,12 @@ pub(crate) async fn start_temporary_thread(
         active_permission_profile,
     } = options;
     let (source, permissions, approval_policy) = match kind {
-        // [ag] Require a parent turn for prompt suggestions.
-        TemporaryThreadKind::PromptSuggestion => {
-            return Err(eyre!("prompt suggestions require a completed parent turn"));
-        }
-        TemporaryThreadKind::Title => (
-            "thread_title",
+        TemporaryThreadKind::PromptSuggestion | TemporaryThreadKind::Title => (
+            if kind == TemporaryThreadKind::PromptSuggestion {
+                "prompt_suggestion"
+            } else {
+                "thread_title"
+            },
             Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
             Some(AskForApproval::Never),
         ),
@@ -81,7 +81,7 @@ pub(crate) async fn start_temporary_thread(
     };
     let response: ThreadStartResponse = tokio::time::timeout(STRUCTURED_TURN_TIMEOUT, async {
         // [ag] Share the isolated configuration with suggestion forks.
-        let mut config = isolated_thread_config(request_handle, cwd.clone()).await?;
+        let mut config = isolated_thread_config(request_handle, cwd.clone(), kind).await?;
         if permissions.is_none() {
             // Managed profiles take precedence over the legacy sandbox override below.
             config.insert(
@@ -141,6 +141,7 @@ pub(crate) async fn start_temporary_thread(
 pub(crate) async fn isolated_thread_config(
     request_handle: &AppServerRequestHandle,
     cwd: String,
+    kind: TemporaryThreadKind,
 ) -> color_eyre::Result<std::collections::HashMap<String, Value>> {
     let mut config = std::collections::HashMap::from([
         ("features.apps".to_string(), false.into()),
@@ -177,6 +178,15 @@ pub(crate) async fn isolated_thread_config(
         ("tools.update_plan.enabled".to_string(), false.into()),
         ("web_search".to_string(), "disabled".into()),
     ]);
+    if kind == TemporaryThreadKind::PromptSuggestion {
+        // Fork history can select a multi-agent version independently of feature flags.
+        config.insert("agents.enabled".to_string(), false.into());
+        config.insert("features.sleep_tool".to_string(), false.into());
+        config.insert(
+            "features.send_message_to_user_async".to_string(),
+            false.into(),
+        );
+    }
     // Fail closed if the remote-effective MCP configuration cannot be read.
     let mut servers = crate::config_update::read_mcp_servers(request_handle, cwd).await?;
     for server in servers.values_mut() {

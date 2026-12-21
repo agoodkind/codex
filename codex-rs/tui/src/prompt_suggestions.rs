@@ -1,5 +1,5 @@
 // [ag] Check the Rex pane owner for automatic Space acceptance.
-//! A suggestion belongs to one live completed turn and never becomes draft text implicitly.
+//! Only an explicit /suggest request inserts a draft.
 //! The app owns generation. A composer can detach while the request continues.
 
 use codex_config::types::TuiPromptSuggestionKey;
@@ -25,7 +25,8 @@ pub(crate) struct SuggestionRequest {
     // The composer must not show progress while the app checks for a saved result.
     pub(crate) generating: Arc<AtomicBool>,
     pub(crate) cancellation: CancellationToken,
-    pub(crate) generation_finished: CancellationToken,
+    pub(crate) manual: bool,
+    pub(crate) empty_history: bool,
     pub(crate) keys: SuggestionKeys,
 }
 

@@ -1614,6 +1614,10 @@ impl BottomPane {
         self.composer.has_prompt_suggestion()
     }
 
+    pub(crate) fn has_manual_suggestion(&self) -> bool {
+        self.composer.has_manual_suggestion()
+    }
+
     // [ag] Tool startup can overlap suggestion generation before a user turn.
     pub(crate) fn set_mcp_startup_only(&mut self) {
         self.composer.mcp_startup_only = true;
@@ -2082,9 +2086,9 @@ impl BottomPane {
             && !(self.shortcut_overlay_visible()
                 && key_hint::plain(KeyCode::Esc).is_press(key_event))
             && self.is_task_running
-            && !(self.composer.mcp_startup_only
-                && self.has_prompt_suggestion()
-                && key_event.code == KeyCode::Esc)
+            && !(key_event.code == KeyCode::Esc
+                && (self.has_manual_suggestion()
+                    || (self.composer.mcp_startup_only && self.has_prompt_suggestion())))
             && !(key_event.code == KeyCode::Esc && self.composer.is_agent_command())
             && self.no_modal_or_popup_active()
             && !self.composer_should_handle_vim_insert_escape(key_event)

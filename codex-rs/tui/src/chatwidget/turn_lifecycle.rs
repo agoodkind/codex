@@ -19,8 +19,7 @@ pub(super) struct TurnLifecycleState {
     pub(super) sleep_inhibitor: SleepInhibitor,
     /// Tracks whether codex-core currently considers an agent turn to be in progress.
     pub(super) agent_turn_running: bool,
-    // [ag] Track suggestion requests and the current turn's answer.
-    pub(super) received_live_answer: bool,
+    // [ag] Request at most one automatic suggestion per turn.
     pub(super) suggestion_requested: bool,
     pub(super) suggestion_summary: Option<codex_protocol::config_types::ReasoningSummary>,
     /// Pin the running turn's behavior even if the next turn's settings change.
@@ -47,7 +46,6 @@ impl TurnLifecycleState {
             sleep_inhibitor: SleepInhibitor::new(prevent_idle_sleep),
             agent_turn_running: false,
             // [ag] Initialize the suggestion state for a new thread.
-            received_live_answer: false,
             suggestion_requested: false,
             suggestion_summary: None,
             persistent_turn: false,
@@ -77,8 +75,6 @@ impl TurnLifecycleState {
     pub(super) fn finish(&mut self) {
         self.steer_hint = SteerHint::Hidden;
         self.agent_turn_running = false;
-        // [ag] Forget the live answer when its turn ends.
-        self.received_live_answer = false;
         self.persistent_turn = false;
         self.sleep_item_id = None;
         self.running_from_history = false;
