@@ -38,7 +38,7 @@ fn ag_api_key_picker_uses_provider_ids_with_text_capabilities() {
         {"id": "openai/whisper-1"}, {"id": "gpt-image-1"}, {"id": "gateway-image-only"},
         {"id": "gpt-4o-mini-transcribe"}
     ]});
-    let models = decode_api_key_models(&serde_json::to_vec(&body).unwrap()).unwrap();
+    let models = decode_provider_models(&serde_json::to_vec(&body).unwrap(), true).unwrap();
     assert_eq!(models.len(), 2);
     assert_eq!(models[0].slug, known.slug);
     assert_eq!(
@@ -71,8 +71,73 @@ fn ag_api_key_picker_keeps_native_catalog_metadata() {
         models: vec![model],
     };
     let body = serde_json::to_vec(&catalog).unwrap();
-    assert_eq!(decode_api_key_models(&body).unwrap(), catalog.models);
-    assert!(decode_api_key_models(br#"{"data":[{"name":"missing id"}]}"#).is_err());
+    assert_eq!(decode_provider_models(&body, true).unwrap(), catalog.models);
+    assert!(decode_provider_models(br#"{"data":[{"name":"missing id"}]}"#, true).is_err());
+    assert!(decode_provider_models(br#"{"data":[{"id":"coder"}]}"#, false).is_err());
+}
+
+#[test]
+fn ag_custom_catalog_keeps_capabilities_without_codex_metadata() {
+    let entry = serde_json::json!({
+        "slug": "gateway-coder",
+        "display_name": "Gateway coder",
+        "default_reasoning_level": "low",
+        "supported_reasoning_levels": [{"effort": "low", "description": "Fast"}],
+        "shell_type": "shell_command",
+        "visibility": "list",
+        "supported_in_api": true,
+        "context_window": 1048576,
+        "truncation_policy": {"mode": "tokens", "limit": 10000}
+    });
+    let mut custom = entry.clone();
+    custom["slug"] = "custom".into();
+    custom["priority"] = 42.into();
+    custom["support_verbosity"] = true.into();
+    custom["experimental_supported_tools"] = serde_json::json!(["example"]);
+    custom["base_instructions"] = "Provider instructions".into();
+    let mut catalog = serde_json::json!({"models": [custom, entry]});
+    let body = serde_json::to_vec(&catalog).unwrap();
+    assert!(serde_json::from_slice::<ModelsResponse>(&body).is_err());
+
+    for allow_public_list in [true, false] {
+        let models = decode_provider_models(&body, allow_public_list).unwrap();
+        let [custom, minimal] = &models[..] else {
+            panic!("expected both catalog entries");
+        };
+        assert_eq!(custom.priority, 42);
+        assert!(custom.support_verbosity);
+        assert_eq!(custom.experimental_supported_tools, ["example"]);
+        assert_eq!(
+            custom
+                .model_messages
+                .as_ref()
+                .unwrap()
+                .instructions_template
+                .as_deref(),
+            Some("Provider instructions")
+        );
+        assert_eq!(minimal.priority, 1);
+        assert!(!minimal.support_verbosity);
+        assert!(minimal.experimental_supported_tools.is_empty());
+        assert_eq!(
+            minimal
+                .model_messages
+                .as_ref()
+                .unwrap()
+                .instructions_template
+                .as_deref(),
+            Some("")
+        );
+        assert_eq!(minimal.context_window, Some(1048576));
+        assert_eq!(minimal.supported_reasoning_levels.len(), 1);
+        assert_eq!(
+            minimal.default_reasoning_level.as_ref(),
+            Some(&minimal.supported_reasoning_levels[0].effort)
+        );
+    }
+
+    catalog["models"][1]["support_verbosity"] = "invalid".into();
+    assert!(decode_provider_models(&serde_json::to_vec(&catalog).unwrap(), true).is_err());
 }
 
 #[test]

@@ -111,33 +111,56 @@ fn is_provider_catalog(info: &ModelProviderInfo) -> bool {
     info.model_catalog_url.is_some() || supports_gateway_catalog(info) || info.env_key.is_some()
 }
 
-// [ag] A gateway can serve the public models API or a Codex catalog at /models.
-fn decode_api_key_models(body: &[u8]) -> Result<Vec<ModelInfo>, codex_api::ApiError> {
+// [ag] Custom providers may omit Codex-specific metadata. Normalize only their
+// catalog responses, before the shared protocol decoder checks the remaining fields.
+fn decode_provider_models(
+    body: &[u8],
+    allow_public_list: bool,
+) -> Result<Vec<ModelInfo>, codex_api::ApiError> {
     #[derive(serde::Deserialize)]
     struct Entry {
         id: String,
     }
     #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Catalog {
-        Native(ModelsResponse),
-        Public { data: Vec<Entry> },
+    struct PublicList {
+        data: Vec<Entry>,
     }
-    let catalog = serde_json::from_slice(body).map_err(|_| {
-        codex_api::ApiError::InvalidRequest {
-            message: "Expected a Codex catalog or a list of models in data. Configure models for this provider.".into()
-        }
-    })?;
-    match catalog {
-        Catalog::Native(response) => Ok(response.models),
-        Catalog::Public { data } => {
-            let ids = data
-                .into_iter()
-                .map(|entry| entry.id)
-                .filter(|id| supports_text_responses(id));
-            Ok(models_from_ids(ids).models)
-        }
+
+    let invalid_catalog = || codex_api::ApiError::InvalidRequest {
+        message:
+            "Invalid model catalog. Check the provider’s model list or configure models explicitly."
+                .into(),
+    };
+    let mut catalog: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| invalid_catalog())?;
+    if allow_public_list && catalog.get("models").is_none() {
+        let PublicList { data } = serde_json::from_value(catalog).map_err(|_| invalid_catalog())?;
+        let ids = data
+            .into_iter()
+            .map(|entry| entry.id)
+            .filter(|id| supports_text_responses(id));
+        return Ok(models_from_ids(ids).models);
     }
+
+    let models = catalog
+        .get_mut("models")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(invalid_catalog)?;
+    for (index, model) in models.iter_mut().enumerate() {
+        let fields = model.as_object_mut().ok_or_else(invalid_catalog)?;
+        fields.entry("priority").or_insert_with(|| index.into());
+        fields.entry("support_verbosity").or_insert(false.into());
+        fields
+            .entry("experimental_supported_tools")
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+        // The decoder prefers an explicit model_messages template over legacy instructions.
+        fields
+            .entry("base_instructions")
+            .or_insert_with(|| "".into());
+    }
+    let ModelsResponse { models } =
+        serde_json::from_value(catalog).map_err(|_| invalid_catalog())?;
+    Ok(models)
 }
 
 fn supports_text_responses(id: &str) -> bool {
@@ -355,11 +378,13 @@ impl OpenAiModelsEndpoint {
                 .with_telemetry(Some(request_telemetry));
             let implicit = self.provider_info.model_catalog_url.is_none();
             let limit = (provider_catalog && implicit).then_some(1024 * 1024);
-            let result = if public_catalog {
+            let result = if provider_catalog {
                 client
                     .list_models_raw(request_url, HeaderMap::new(), limit)
                     .await
-                    .and_then(|(body, etag)| Ok((decode_api_key_models(&body)?, etag)))
+                    .and_then(|(body, etag)| {
+                        decode_provider_models(&body, public_catalog).map(|models| (models, etag))
+                    })
             } else {
                 client
                     .list_models(request_url, HeaderMap::new(), limit)

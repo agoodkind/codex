@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #114](https://github.com/agoodkind/codex/pull/114)
+
+- Codex discovers custom models even when the catalog omits priority, verbosity support, experimental tools, or model instructions. It preserves the reasoning levels and context window that each provider advertises.
+- Fork CI now runs the model provider tests. They check that Codex accepts missing metadata, preserves supplied values, and rejects invalid field types.
+
 ## [PR #113](https://github.com/agoodkind/codex/pull/113)
 
 - When a saved provider no longer exists, Codex opens the chat history and asks for a replacement. Press **Esc** to read the chat or **M** to reopen the picker.
