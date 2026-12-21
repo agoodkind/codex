@@ -23,6 +23,7 @@ readonly BUILD_ARGS=(
     -p codex-core
     -p codex-hooks
     -p codex-mcp
+    -p codex-model-provider
     -p codex-rmcp-client
     -p codex-cli
 )
