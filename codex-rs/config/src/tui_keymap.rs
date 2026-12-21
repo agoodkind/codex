@@ -261,6 +261,8 @@ pub struct TuiComposerKeymap {
     pub history_search_previous: Option<KeybindingsSpec>,
     /// Move to the next match in reverse history search.
     pub history_search_next: Option<KeybindingsSpec>,
+    /// Stash the current draft or restore it when the composer is empty.
+    pub stash: Option<KeybindingsSpec>,
     /// Undo the last edit to the composer draft.
     pub undo: Option<KeybindingsSpec>,
     /// Redo an undone composer edit.

@@ -425,6 +425,7 @@ async fn restore_thread_input_state_restores_pending_steers_without_downgrading_
             initial_user_message: None,
             startup_submission: None,
             composer: None,
+            stashed_draft: None,
             safety_buffering_prompt: None,
             safety_buffering_source: UserMessageSource::Prompt,
             pending_steers: VecDeque::from([expected_pending.clone()]),

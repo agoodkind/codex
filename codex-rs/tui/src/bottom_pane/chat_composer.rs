@@ -1,7 +1,10 @@
 //! Numeric Vim prefixes stay in the textarea and keep counted operators in one undo transaction.
 //! Explicit paste and removing the shell prefix cancel bare counts before starting their edits.
 //! The chat composer is the bottom-pane text input state machine.
-//! [ag] The empty composer shows progress while Codex generates a suggestion.
+//! [ag] Ctrl+S stashes the complete draft for this chat without submitting it or adding it to
+//! history. Only an empty composer can restore the stash. History search handles Ctrl+S first.
+//! The empty composer shows "1 message stashed" in place of automatic suggestions.
+//! [ag] The composer shows progress while Codex generates a visible suggestion.
 //! The user accepts automatic suggestions by key or tap. `/suggest` inserts its own result as an
 //! unsent draft. Typing, pasting, or pressing Escape cancels a pending manual request.
 //! Clearing the draft reveals any earlier automatic suggestion.
@@ -655,6 +658,7 @@ pub(crate) struct ChatComposerConfig {
     /// Embedded editors reset Vim only when their owner accepts the answer.
     pub(crate) reset_vim_on_submission: bool,
     pub(crate) undo_enabled: bool,
+    pub(crate) stash_enabled: bool,
 }
 
 impl Default for ChatComposerConfig {
@@ -668,6 +672,7 @@ impl Default for ChatComposerConfig {
             trim_submission: true,
             reset_vim_on_submission: true,
             undo_enabled: true,
+            stash_enabled: true,
         }
     }
 }
@@ -684,6 +689,7 @@ impl ChatComposerConfig {
             trim_submission: true,
             reset_vim_on_submission: true,
             undo_enabled: false,
+            stash_enabled: false,
         }
     }
 }
@@ -753,6 +759,7 @@ pub(crate) struct ChatComposer {
     windows_degraded_sandbox_active: bool,
     side_conversation_active: bool,
     history_search: Option<HistorySearchSession>,
+    pub(super) stashed_draft: Option<ComposerDraft>,
     edit_history: EditHistory,
     vim_register: vim_register::VimRegister,
     pub(super) keymap: RuntimeKeymap,
@@ -777,7 +784,7 @@ pub(crate) struct ComposerDraft {
     command_prefix: CommandPrefixHandling,
     pub(super) text: String,
     text_elements: Vec<TextElement>,
-    local_image_paths: Vec<PathBuf>,
+    pub(crate) local_image_paths: Vec<PathBuf>,
     remote_image_urls: Vec<String>,
     mention_bindings: Vec<MentionBinding>,
     mention_ranges: Vec<Range<usize>>,
@@ -930,6 +937,7 @@ impl ChatComposer {
             windows_degraded_sandbox_active: false,
             side_conversation_active: false,
             history_search: None,
+            stashed_draft: None,
             edit_history: EditHistory::default(),
             vim_register: vim_register::VimRegister::default(),
             keymap: default_keymap,
@@ -1751,6 +1759,32 @@ impl ChatComposer {
             .set_cursor(visible_cursor.min(self.draft.textarea.text().len()));
     }
 
+    // [ag] Keep the stash separate from recall and from the next draft's undo history.
+    fn toggle_stash(&mut self) {
+        self.flush_pending_input();
+        if self.guard_pending_image() {
+            return;
+        }
+        let draft = if self.is_empty() {
+            let Some(draft) = self.stashed_draft.take() else {
+                return;
+            };
+            draft
+        } else if self.stashed_draft.is_some() {
+            self.show_footer_flash(
+                Line::from("Send or clear the current draft before restoring."),
+                Duration::from_secs(3),
+            );
+            return;
+        } else {
+            self.stashed_draft = Some(self.snapshot_draft());
+            ComposerDraft::default()
+        };
+        self.history.reset_navigation();
+        self.footer.mode = reset_mode_after_activity(self.footer.mode);
+        self.restore_draft(draft);
+    }
+
     pub(super) fn snapshot_draft(&self) -> ComposerDraft {
         let (mention_bindings, mention_ranges) = self.snapshot_mention_bindings_with_ranges();
         ComposerDraft {
@@ -1801,6 +1835,14 @@ impl ChatComposer {
         self.set_pending_pastes(pending_pastes);
         self.set_current_cursor(cursor);
         self.sync_popups();
+    }
+
+    fn empty_placeholder(&self) -> &str {
+        if self.stashed_draft.is_some() && self.is_empty() && !self.blocks_direct_input {
+            "1 message stashed"
+        } else {
+            &self.placeholder_text
+        }
     }
 
     /// Update the placeholder text without changing input enablement.
@@ -2157,6 +2199,16 @@ impl ChatComposer {
 
         if self.history_search.is_some() {
             return self.handle_history_search_key(key_event);
+        }
+
+        if self.config.stash_enabled
+            && !self.blocks_direct_input
+            && self.keymap.composer.stash.is_pressed(key_event)
+        {
+            if key_event.kind == KeyEventKind::Press {
+                self.toggle_stash();
+            }
+            return (InputResult::None, true);
         }
 
         if self.handle_edit_history_key(key_event) {
@@ -5085,7 +5137,7 @@ impl ChatComposer {
             Paragraph::new(lines).render(textarea_rect, buf);
         } else if !options.unfocused && (!self.draft.input_enabled || textarea_is_empty) {
             let text = if self.draft.input_enabled {
-                self.placeholder_text.as_str().to_string()
+                self.empty_placeholder().to_string()
             } else {
                 self.draft
                     .input_disabled_placeholder
@@ -6457,6 +6509,77 @@ mod tests {
             composer.history.navigate_up(&composer.app_event_tx),
             Some(HistoryEntry::new("draft text".to_string()))
         );
+    }
+
+    #[test]
+    fn ag_stash_restores_a_rich_draft_after_sending_another_message() {
+        let (mut composer, _rx) = new_test_composer();
+        let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        composer.set_text_content_with_mention_bindings(
+            "Review $audit\n".into(),
+            Vec::new(),
+            Vec::new(),
+            vec![test_skill_binding("audit")],
+        );
+        composer.set_current_cursor(composer.current_text().len());
+        let pasted = "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1);
+        composer.handle_paste(pasted.clone());
+        composer.set_remote_image_urls(vec!["https://example.com/image.png".into()]);
+        composer.set_current_cursor(3);
+        let original = composer.snapshot_draft();
+
+        assert!(matches!(
+            composer.handle_key_event(stash).0,
+            InputResult::None
+        ));
+        assert!(composer.is_empty());
+        assert!(
+            composer
+                .history
+                .navigate_up(&composer.app_event_tx)
+                .is_none()
+        );
+        composer.handle_paste("Second draft".into());
+        composer.handle_key_event(stash);
+        assert_eq!(composer.current_text(), "Second draft");
+        let (result, _) = composer.handle_key_event(KeyCode::Enter.into());
+        assert!(matches!(result, InputResult::Submitted { text, .. } if text == "Second draft"));
+
+        composer.handle_key_event(stash);
+        assert_eq!(composer.snapshot_draft(), original);
+        assert_eq!(
+            composer.current_text_with_pending(),
+            format!("Review $audit\n{pasted}")
+        );
+        assert_eq!(
+            composer.mention_bindings(),
+            vec![test_skill_binding("audit")]
+        );
+    }
+
+    #[test]
+    fn ag_stash_flushes_typing_and_preserves_history_search_navigation() {
+        let (mut composer, _rx) = new_test_composer();
+        let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        let search = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+        composer.handle_key_event(stash);
+        composer.handle_key_event(KeyCode::Char('x').into());
+        composer.handle_key_event(stash);
+        assert!(composer.is_empty());
+        for entry in ["test first", "test second"] {
+            composer
+                .history
+                .record_local_submission(HistoryEntry::new(entry.into()));
+        }
+        composer.handle_key_event(search);
+        composer.handle_key_event(KeyCode::Char('t').into());
+        composer.handle_key_event(search);
+        assert_eq!(composer.current_text(), "test first");
+        composer.handle_key_event(stash);
+        assert_eq!(composer.current_text(), "test second");
+        composer.handle_key_event(KeyCode::Esc.into());
+        composer.handle_key_event(stash);
+        assert_eq!(composer.current_text(), "x");
     }
 
     #[test]

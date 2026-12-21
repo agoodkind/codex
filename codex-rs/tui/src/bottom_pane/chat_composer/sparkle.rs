@@ -414,7 +414,7 @@ impl ChatComposer {
         let protected = Rect::new(
             textarea.x,
             textarea.y,
-            self.placeholder_text
+            self.empty_placeholder()
                 .width()
                 .min(usize::from(textarea.width)) as u16,
             /*height*/ 1,

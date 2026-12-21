@@ -12,6 +12,7 @@ expression: terminal.backend()
 "  ⌃v        Paste image          f4       Inspect activity            ⌃home / ⌃end  Top / latest    "
 "  ⌃g ⌃g     External editor      ⌃c       Quit                        ⇧⌥, / ⇧⌥.     Top / latest    "
 "  ⌃r        Search history                                                                          "
+"  ⌃s        Stash or restore                                                                        "
 "  esc esc   Edit last message                                                                       "
 "                                                                                                    "
 "  /keymap customize                                                                                 "

@@ -245,6 +245,7 @@ pub(crate) struct ComposerKeymap {
     pub(crate) history_search_previous: Vec<KeyBinding>,
     /// Move to the next match in reverse history search.
     pub(crate) history_search_next: Vec<KeyBinding>,
+    pub(crate) stash: Vec<KeyBinding>,
     pub(crate) undo: Vec<KeyBinding>,
     pub(crate) redo: Vec<KeyBinding>,
 }
@@ -1127,6 +1128,7 @@ impl RuntimeKeymap {
                 history_search_previous
             ),
             history_search_next: resolve_local!(keymap, defaults, composer, history_search_next),
+            stash: resolve_local!(keymap, defaults, composer, stash),
             undo: resolve_local!(keymap, defaults, composer, undo),
             redo: resolve_local!(keymap, defaults, composer, redo),
         };
@@ -2016,7 +2018,7 @@ impl RuntimeKeymap {
                 });
             }
         }
-        resolved.configure_transcript_and_vim_defaults(keymap)?;
+        resolved.configure_action_defaults(keymap)?;
         if !pane_chords.is_empty() {
             Arc::make_mut(&mut resolved.chords)
                 .bindings
@@ -2141,6 +2143,7 @@ impl RuntimeKeymapData {
                 ],
                 history_search_previous: default_bindings![ctrl(KeyCode::Char('r'))],
                 history_search_next: default_bindings![ctrl(KeyCode::Char('s'))],
+                stash: default_bindings![ctrl(KeyCode::Char('s'))],
                 undo,
                 redo,
             },
@@ -2523,6 +2526,7 @@ on another keyboard layout. Choose an ASCII key for consent actions."
             ),
             ("chat.open_presets", &self.chat.open_presets),
             ("chat.toggle_voice", &self.chat.toggle_voice),
+            ("composer.stash", &self.composer.stash),
             ("composer.undo", &self.composer.undo),
             ("composer.redo", &self.composer.redo),
             (
@@ -2578,6 +2582,7 @@ on another keyboard layout. Choose an ASCII key for consent actions."
             ("global.sidebar_down", &self.app.sidebar_down),
             ("chat.open_presets", &self.chat.open_presets),
             ("chat.toggle_voice", &self.chat.toggle_voice),
+            ("composer.stash", &self.composer.stash),
             ("composer.undo", &self.composer.undo),
             ("composer.redo", &self.composer.redo),
         ] {
@@ -2701,10 +2706,19 @@ on another keyboard layout. Choose an ASCII key for consent actions."
                 "composer.history_search_next",
                 self.composer.history_search_next.as_slice(),
             ),
+            ("composer.stash", self.composer.stash.as_slice()),
             ("composer.undo", self.composer.undo.as_slice()),
             ("composer.redo", self.composer.redo.as_slice()),
         ];
-        validate_unique("app", main_bindings)?;
+        // [ag] Only history search accepts Next. Only the ordinary composer accepts Stash.
+        for inactive in ["composer.stash", "composer.history_search_next"] {
+            validate_unique(
+                "app",
+                main_bindings
+                    .into_iter()
+                    .filter(|(action, _)| *action != inactive),
+            )?;
+        }
 
         validate_no_reserved(
             "main",
@@ -2874,6 +2888,7 @@ on another keyboard layout. Choose an ASCII key for consent actions."
                 ),
                 ("chat.skip_question", self.chat.skip_question.as_slice()),
                 ("composer.submit", self.composer.submit.as_slice()),
+                ("composer.stash", self.composer.stash.as_slice()),
                 ("composer.undo", self.composer.undo.as_slice()),
                 ("composer.redo", self.composer.redo.as_slice()),
                 ("toggle_vim_mode", self.app.toggle_vim_mode.as_slice()),

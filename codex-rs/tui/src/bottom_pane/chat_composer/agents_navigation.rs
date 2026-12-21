@@ -30,6 +30,7 @@ impl ChatComposer {
             &composer.toggle_shortcuts,
             &composer.history_search_previous,
             &composer.history_search_next,
+            &composer.stash,
         ]
         .iter()
         .any(|bindings| bindings.is_pressed(key))

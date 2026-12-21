@@ -220,6 +220,9 @@ pub(crate) struct ThreadInputState {
     #[serde(skip)]
     pub(super) startup_submission: Option<super::startup_submission::StartupSubmission>,
     pub(super) composer: Option<ThreadComposerState>,
+    // [ag] Stashed drafts belong to the chat even when the composer is empty.
+    #[serde(default)]
+    pub(super) stashed_draft: Option<crate::bottom_pane::ComposerDraft>,
     pub(super) safety_buffering_prompt: Option<UserMessage>,
     pub(super) safety_buffering_source: UserMessageSource,
     #[serde(skip)]
@@ -1196,6 +1199,7 @@ impl ThreadInputState {
 
     pub(crate) fn has_unsent_input(&self) -> bool {
         self.composer.is_some()
+            || self.stashed_draft.is_some()
             || !self.queued_user_messages.is_empty()
             || !self.rejected_steers_queue.is_empty()
     }

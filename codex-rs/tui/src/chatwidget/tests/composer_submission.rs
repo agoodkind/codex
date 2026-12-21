@@ -3077,6 +3077,32 @@ async fn resumed_steers_reconcile_by_client_id_and_hold_unmatched_admissions() {
 }
 
 #[tokio::test]
+async fn ag_switching_chats_keeps_stashed_drafts_separate() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let mode = ThreadInputStateRestoreMode {
+        preserve_in_flight_turn: false,
+    };
+    chat.apply_external_edit("first chat".into());
+    chat.handle_key_event(stash);
+    let first = chat.capture_thread_input_state();
+
+    chat.restore_thread_input_state(None, mode);
+    chat.handle_key_event(stash);
+    assert!(chat.bottom_pane.composer_is_empty());
+    chat.apply_external_edit("second chat".into());
+    chat.handle_key_event(stash);
+    let second = chat.capture_thread_input_state();
+
+    for (state, expected) in [(first, "first chat"), (second, "second chat")] {
+        chat.restore_thread_input_state(state, mode);
+        assert!(chat.bottom_pane.composer_is_empty());
+        chat.handle_key_event(stash);
+        assert_eq!(chat.composer_text_with_pending(), expected);
+    }
+}
+
+#[tokio::test]
 async fn restore_thread_input_state_applies_running_state_policy() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
@@ -3101,6 +3127,7 @@ async fn restore_thread_input_state_applies_running_state_policy() {
             text: "composer draft".to_string(),
             ..Default::default()
         }),
+        stashed_draft: None,
         safety_buffering_prompt: Some(UserMessage::from("buffered prompt")),
         safety_buffering_source: UserMessageSource::Prompt,
         pending_steers: VecDeque::from([PendingSteer {

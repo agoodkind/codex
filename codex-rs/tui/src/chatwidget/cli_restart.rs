@@ -116,6 +116,11 @@ impl RestartInput {
                 visit(&mut image.path);
             }
         }
+        if let Some(stash) = &mut self.state.stashed_draft {
+            for path in &mut stash.local_image_paths {
+                visit(path);
+            }
+        }
         for message in &mut self.state.queued_user_messages {
             for image in &mut message.user_message.local_images {
                 visit(&mut image.path);
@@ -341,6 +346,7 @@ impl ChatWidget {
         );
         self.bottom_pane.restore_restart_forms(input.forms);
         let mut saved = input.state;
+        self.bottom_pane.set_stashed_draft(saved.stashed_draft);
         self.bottom_pane.restore_questions(saved.questions.take());
         if saved.status_surface_overrides != Default::default() {
             self.restore_status_surface_overrides(saved.status_surface_overrides);
@@ -395,7 +401,52 @@ mod tests {
     use crate::chatwidget::user_messages::QueuedUserMessage;
     use crate::chatwidget::user_messages::UserMessage;
     use codex_protocol::user_input::TextElement;
+    use crossterm::event::KeyCode;
+    use crossterm::event::KeyEvent;
+    use crossterm::event::KeyModifiers;
     use pretty_assertions::assert_eq;
+
+    #[tokio::test]
+    async fn ag_cli_restart_restores_stashed_images_in_active_and_parked_chats() -> io::Result<()> {
+        let (mut chat, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+        let registry = chat.app_event_tx.pasted_images.clone();
+        let source = registry.copy(&b"stashed image"[..], Path::new("draft.png"))?;
+        chat.bottom_pane.attach_images([source]);
+        let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        chat.handle_key_event(stash);
+        let parked = chat.capture_thread_input_state().expect("parked chat");
+        assert!(parked.has_restart_input());
+        let saved = chat.snapshot_parked(&parked)?.expect("parked stash");
+        let parked_bytes = serde_json::to_vec(&saved)?;
+        let active = chat
+            .capture_restart_input(Vec::new())?
+            .expect("active stash");
+        let active_bytes = serde_json::to_vec(&active)?;
+        registry.clear();
+
+        for (is_active, bytes) in [(true, active_bytes), (false, parked_bytes)] {
+            let (mut resumed, _tx, _events, mut ops) = make_chatwidget_manual_with_sender().await;
+            let input: RestartInput = serde_json::from_slice(&bytes)?;
+            if is_active {
+                resumed.restore_restart_input(input)?;
+            } else {
+                let state = resumed.restore_parked(input)?;
+                resumed.restore_thread_input_state(
+                    Some(state),
+                    crate::chatwidget::ThreadInputStateRestoreMode {
+                        preserve_in_flight_turn: true,
+                    },
+                );
+            }
+            assert!(resumed.bottom_pane.composer_is_empty());
+            resumed.handle_key_event(stash);
+            let paths = resumed.bottom_pane.composer_local_image_paths();
+            assert_eq!(paths.len(), 1);
+            assert_eq!(std::fs::read(&paths[0])?, b"stashed image");
+            assert!(ops.try_recv().is_err());
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn ag_cli_restart_preserves_draft_and_recreates_pasted_images() -> io::Result<()> {

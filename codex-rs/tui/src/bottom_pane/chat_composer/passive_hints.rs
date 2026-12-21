@@ -18,6 +18,7 @@ use ratatui::style::Styled;
 enum Kind {
     Agents,
     Shortcuts,
+    Restore,
     Action,
     Interrupt,
     Side,
@@ -42,7 +43,7 @@ impl Kind {
     fn left(self) -> bool {
         matches!(
             self,
-            Agents | Shortcuts | Action | Interrupt | Side | SideNav
+            Agents | Shortcuts | Restore | Action | Interrupt | Side | SideNav
         )
     }
 
@@ -181,8 +182,8 @@ impl Hints {
             }
         }
         for kind in [
-            Action, Side, Shell, Vim, Plan, Interrupt, Goal, Ide, Warning, Context, SideNav,
-            AgentName, Agents, Shortcuts,
+            Restore, Action, Side, Shell, Vim, Plan, Interrupt, Goal, Ide, Warning, Context,
+            SideNav, AgentName, Agents, Shortcuts,
         ] {
             if !overflow[kind.row(two)] {
                 continue;
@@ -339,6 +340,12 @@ impl ChatComposer {
             let empty = mode == FooterMode::ComposerEmpty;
             if empty && let Some(key) = self.agents_navigation_hint() {
                 hints.add(Agents, [shortcut(key.into(), " for agents")]);
+            }
+            if empty
+                && can_type
+                && let Some(key) = self.restore_hint()
+            {
+                hints.add(Restore, [shortcut(key, " to restore")]);
             }
             let escape = KeyEvent::from(KeyCode::Esc);
             if let Some(key) = options.stream_interrupt_key

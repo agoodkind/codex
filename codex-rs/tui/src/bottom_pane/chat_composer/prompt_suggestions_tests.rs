@@ -135,6 +135,37 @@ fn ag_manual_suggestion_failure_restores_ready_suggestion() {
 }
 
 #[test]
+fn ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input() {
+    let (mut composer, _rx) = new_test_composer();
+    let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let suggestion = request();
+    composer.set_prompt_suggestion(suggestion.clone());
+    composer.insert_str("Review this");
+    composer.handle_key_event(stash);
+    let area = Rect::new(0, 0, 60, 8);
+    let placeholder = "1 message stashed";
+    for ready in [false, true] {
+        if ready {
+            composer.apply_prompt_suggestion(&suggestion, Some("Run tests".into()));
+        }
+        let mut buffer = Buffer::empty(area);
+        composer.render(area, &mut buffer);
+        let (x, y) = composer.cursor_pos(area).expect("composer cursor");
+        for (offset, ch) in placeholder.chars().enumerate() {
+            let cell = &buffer[(x + offset as u16, y)];
+            assert_eq!(cell.symbol(), ch.to_string());
+            assert!(cell.modifier.contains(Modifier::DIM));
+        }
+        composer.handle_key_event(KeyCode::Tab.into());
+        assert!(composer.is_empty());
+    }
+    composer.handle_key_event(stash);
+    assert_eq!(composer.current_text(), "Review this");
+    composer.clear_for_ctrl_c();
+    assert_eq!(composer.visible_prompt_suggestion(), Some("Run tests"));
+}
+
+#[test]
 fn ag_tab_accepts_an_editable_draft_and_enter_submits_it() {
     let (mut composer, _rx) = new_test_composer();
     let pending = request();

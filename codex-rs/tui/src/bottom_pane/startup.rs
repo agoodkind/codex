@@ -43,6 +43,7 @@ impl BottomPane {
             &composer.queue,
             &composer.history_search_previous,
             &composer.history_search_next,
+            &composer.stash,
         ]
         .into_iter()
         .any(|bindings| bindings.is_pressed(key_event))

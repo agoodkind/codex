@@ -392,6 +392,7 @@ define_runtime_action_bindings! {
         toggle_shortcuts,
         history_search_previous,
         history_search_next,
+        stash,
         undo,
         redo,
     ],
