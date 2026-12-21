@@ -2,6 +2,13 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #111](https://github.com/agoodkind/codex/pull/111)
+
+- Press **Ctrl+S** to stash one unsent draft per chat. Press it again in an empty composer to restore the draft. Codex keeps both messages if the composer contains another draft.
+- Change the shortcut with `tui.keymap.composer.stash`. During history search, **Ctrl+S** still selects the next match by default.
+- The empty composer shows **1 message stashed** in gray in place of automatic suggestions.
+- Tests cover the stash notice, hidden suggestions, the restore hint, shortcut conflicts, message history, attachments, mentions, cursor position, pasted text, chat switches, and automatic updates.
+
 ## [PR #110](https://github.com/agoodkind/codex/pull/110)
 
 - Codex skips automatic suggestions after an interruption, including when a chat reconnects or reopens. Completed and failed turns can still trigger suggestions.
