@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #112](https://github.com/agoodkind/codex/pull/112)
+
+- GitHub Actions runs the jobs that update `status.json` one at a time. Release preparation, release reporting, and upstream imports share the `fork-status` group with `queue: max`.
+
 ## [PR #111](https://github.com/agoodkind/codex/pull/111)
 
 - Press **Ctrl+S** to stash one unsent draft per chat. Press it again in an empty composer to restore the draft. Codex keeps both messages if the composer contains another draft.
