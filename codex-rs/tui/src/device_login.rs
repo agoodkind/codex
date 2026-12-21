@@ -13,6 +13,7 @@ use codex_app_server_protocol::GatewayOAuthPrompt;
 use codex_app_server_protocol::GatewayOAuthReadParams;
 use codex_app_server_protocol::GatewayOAuthReadResponse;
 use codex_app_server_protocol::GatewayOAuthStatus;
+use codex_app_server_protocol::ModelProviderError;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadStatus;
 use codex_cloud_config::ConfigServerLoginMethod;
@@ -75,6 +76,7 @@ pub(crate) async fn start_if_needed(
     prefer_device: impl Future<Output = bool>,
 ) -> io::Result<Option<GatewayOAuthPrompt>> {
     let mut selected_provider = server.explicit_model_provider(config);
+    let mut checking_saved_provider = false;
     if let SessionSelection::Resume(target) = selection {
         let thread = server
             .thread_read(target.thread_id, /*include_turns*/ false)
@@ -84,6 +86,7 @@ pub(crate) async fn start_if_needed(
         // An override can take effect when the server loads the thread from disk.
         if selected_provider.is_none() || thread.status != ThreadStatus::NotLoaded {
             selected_provider = Some(thread.model_provider);
+            checking_saved_provider = true;
         }
     }
     let handle = server.request_handle();
@@ -98,6 +101,16 @@ pub(crate) async fn start_if_needed(
     {
         Ok(state) => state,
         Err(err) if is_method_not_found(&err) => return Ok(None),
+        // [ag] Let thread/resume offer a replacement for a removed provider.
+        Err(codex_app_server_client::TypedRequestError::Server { ref source, .. })
+            if checking_saved_provider
+                && let Some(data) = &source.data
+                && let Ok(ModelProviderError::ModelProviderNotConfigured { model_provider }) =
+                    serde_json::from_value(data.clone())
+                && selected_provider.as_ref() == Some(&model_provider) =>
+        {
+            return Ok(None);
+        }
         Err(error) => {
             if let codex_app_server_client::TypedRequestError::Server { source, .. } = &error
                 && selected_provider.is_some()

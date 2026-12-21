@@ -2218,7 +2218,7 @@ async fn provider_resume_retries_via_picker_preserve_fresh_errors_and_drafts() -
 }
 
 async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
+    let (mut app, mut events, _ops) = Box::pin(make_test_app_with_channels()).await;
     let home = app.config.codex_home.clone();
     let definition = "[model_providers.missing_provider]\nname = 'Saved provider'\nbase_url = 'http://127.0.0.1:12345/v1'\nwire_api = 'responses'\n";
     let config = "[tui]\nresume_cwd = 'current'\n";
@@ -2268,20 +2268,49 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
         .turns;
     assert!(serde_json::to_string(&turns)?.contains("Saved provider history"));
     assert!(!app.ignore_same_thread_resume(&target));
+    let popup = render_bottom_popup(&app.chat_widget, 100);
+    assert!(popup.contains("Loading models"), "{popup}");
+    Box::pin(app.handle_key_event(&mut tui, &mut server, KeyCode::Esc.into())).await;
+    assert!(app.chat_widget.no_modal_or_popup_active());
+    assert!(app.chat_widget.can_replace_missing_provider());
     app.chat_widget
         .apply_external_edit("Preserved draft".into());
     if matches!(reopen_via, ProviderResumeRoute::ReplaceMissing) {
-        assert!(app.chat_widget.can_replace_missing_provider());
-        Box::pin(app.handle_event(
-            &mut tui,
-            &mut server,
-            AppEvent::SelectProviderModel {
-                provider: "work".into(),
-                model: "gpt-5.5".into(),
-                effort: Some(ReasoningEffortConfig::Medium),
-            },
-        ))
-        .await?;
+        while events.try_recv().is_ok() {}
+        Box::pin(app.handle_key_event(&mut tui, &mut server, KeyCode::Char('m').into())).await;
+        let request = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                AppEvent::FetchModels { request_id } => Some(request_id),
+                _ => None,
+            })
+            .expect("M reopens provider selection");
+        let mut preset = crate::test_support::TEST_MODEL_PRESETS
+            .iter()
+            .find(|preset| preset.model == "gpt-5.5")
+            .unwrap()
+            .clone();
+        preset.supported_reasoning_efforts.clear();
+        preset.default_reasoning_effort = ReasoningEffortConfig::None;
+        app.chat_widget
+            .on_picker_providers(request, vec![("work".into(), "Work".into())]);
+        app.chat_widget
+            .on_picker_models(request, "work".into(), Ok(vec![preset]));
+        let popup = render_bottom_popup(&app.chat_widget, 120);
+        assert!(
+            popup.contains("Choose a replacement model") && popup.contains("Work ·"),
+            "{popup}"
+        );
+        Box::pin(app.handle_key_event(&mut tui, &mut server, KeyCode::Enter.into())).await;
+        while let Ok(event) = events.try_recv() {
+            if matches!(
+                event,
+                AppEvent::ScopedModelPicker { .. }
+                    | AppEvent::ProviderReasoning { .. }
+                    | AppEvent::SelectProviderModel { .. }
+            ) {
+                Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
+            }
+        }
         assert!(!app.chat_widget.has_provider_error());
         assert_eq!(app.chat_widget.thread_id(), Some(thread_id));
         assert_eq!(app.chat_widget.config_ref().model_provider_id, "work");
@@ -2344,6 +2373,11 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
             }
         });
         assert_eq!(input.provider_error, expected_error);
+        if !provider_configured {
+            let popup = render_bottom_popup(&app.chat_widget, 100);
+            assert!(popup.contains("Loading models"), "{popup}");
+            Box::pin(app.handle_key_event(&mut tui, &mut server, KeyCode::Esc.into())).await;
+        }
         assert_eq!(app.chat_widget.thread_id(), Some(thread_id));
         assert_eq!(
             app.chat_widget.composer_text_with_pending(),

@@ -146,6 +146,7 @@ impl App {
         };
         let widget = &mut view.chat_widget;
         if widget.thread_id() != Some(request.thread_id)
+            || widget.has_provider_error()
             || (!request.manual && !settings.tui.prompt_suggestions_enabled())
         {
             request.cancellation.cancel();

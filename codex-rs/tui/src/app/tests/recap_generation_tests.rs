@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
 use crate::app::tests::session_lifecycle_requests::recorded_params;
+use crate::app::tests::session_lifecycle_requests::start_recording_app_server;
 use crate::app::tests::session_lifecycle_requests::start_recording_remote_app_server;
 use crate::app_event::RecapTrigger;
 use crate::temporary_structured_request::TemporaryThreadKind;
@@ -225,6 +226,125 @@ stream_max_retries = 0
 
     app_server.shutdown().await?;
     model_server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn ag_background_requests_wait_for_provider_replacement() -> Result<()> {
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let home = &app.config.codex_home;
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            r#"
+[tui]
+resume_cwd = "current"
+[model_providers.{MODEL_PROVIDER_ID}]
+name = "Replacement"
+base_url = "http://127.0.0.1:12345/v1"
+env_key = "CARGO_PKG_NAME"
+models = ["{MODEL}"]
+"#
+        ),
+    )?;
+    crate::legacy_core::config::set_project_trust_level(
+        home.as_path(),
+        app.config.cwd.as_path(),
+        codex_protocol::config_types::TrustLevel::Trusted,
+    )
+    .map_err(std::io::Error::other)?;
+    let thread_id = ThreadId::from_string(
+        &app_test_support::create_fake_rollout(
+            home.as_path(),
+            "2026-01-02T00-00-00",
+            "2026-01-02T00:00:00Z",
+            "Saved provider history",
+            Some("removed"),
+            /*git_info*/ None,
+        )
+        .map_err(|err| color_eyre::eyre::eyre!(err.to_string()))?,
+    )?;
+    let (mut server, requests, proxy) = start_recording_app_server(
+        &app.config,
+        /*blocked_thread_list*/ None,
+        /*failed_thread_name*/ None,
+    )
+    .await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let target = crate::resume_picker::SessionTarget {
+        backend_id: server.backend_id(),
+        thread_id,
+        path: None,
+        cwd: None,
+        history_mode: None,
+    };
+    Box::pin(app.resume_target_session(&mut tui, &mut server, target)).await?;
+    assert!(app.chat_widget.can_replace_missing_provider());
+    Box::pin(app.handle_key_event(
+        &mut tui,
+        &mut server,
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+    ))
+    .await;
+    prepare_eligible_recap(&mut app, thread_id).await;
+    app.request_recap(&server, thread_id, RecapTrigger::Automatic);
+    app.request_recap(&server, thread_id, RecapTrigger::Manual);
+    assert!(!app.recap.has_in_flight_request());
+    app.generate_thread_title(
+        &mut server,
+        thread_id,
+        crate::app_event::ThreadTitleDestination::Automatic,
+        "Saved provider history",
+        /*expected_name*/ None,
+    );
+    assert!(app.threads.pending_thread_titles.is_empty());
+    app.chat_widget.request_manual_suggestion();
+    let request = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::GeneratePromptSuggestion(request) => Some(request),
+            _ => None,
+        })
+        .expect("queued suggestion");
+    let cancellation = request.cancellation.clone();
+    Box::pin(app.handle_event(
+        &mut tui,
+        &mut server,
+        AppEvent::GeneratePromptSuggestion(request),
+    ))
+    .await?;
+    assert!(cancellation.is_cancelled());
+
+    Box::pin(app.handle_event(
+        &mut tui,
+        &mut server,
+        AppEvent::SelectProviderModel {
+            provider: MODEL_PROVIDER_ID.into(),
+            model: MODEL.into(),
+            effort: None,
+        },
+    ))
+    .await?;
+    assert!(!app.chat_widget.has_provider_error());
+    assert!(recorded_params(&requests, "thread/start").is_empty());
+    assert!(recorded_params(&requests, "thread/sample").is_empty());
+    prepare_eligible_recap(&mut app, thread_id).await;
+    app.request_recap(&server, thread_id, RecapTrigger::Manual);
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let AppEvent::RecapStarted { result, .. } = events.recv().await.expect("app events")
+            {
+                break result;
+            }
+        }
+    })
+    .await?;
+    result.expect("recap thread with the replacement provider");
+    let starts = recorded_params(&requests, "thread/start");
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0]["modelProvider"], MODEL_PROVIDER_ID);
+    assert_eq!(starts[0]["model"], MODEL);
+    server.shutdown().await?;
+    proxy.await??;
     Ok(())
 }
 

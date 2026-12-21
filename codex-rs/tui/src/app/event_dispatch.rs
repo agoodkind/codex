@@ -3008,7 +3008,7 @@ impl App {
                     if let Some(active) = self.chat_widget.picker_provider(request_id) {
                         app_server.fetch_picker_providers(request_id, active, replace_missing, self.chat_widget.event_sender().clone());
                     }
-                    if !replace_missing || self.chat_widget.picker_provider(request_id).is_none() {
+                    if !replace_missing {
                         app_server.fetch_models(request_id, &self.model_catalog, timeout, self.chat_widget.event_sender().clone());
                     }
                 }

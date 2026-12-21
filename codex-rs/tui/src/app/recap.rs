@@ -114,6 +114,10 @@ pub(super) struct RecapRequest {
 
 impl App {
     fn recap_trigger_enabled(&self, trigger: RecapTrigger) -> bool {
+        // [ag] Recheck before sending history if the provider disappeared during startup.
+        if self.chat_widget.has_provider_error() {
+            return false;
+        }
         match trigger {
             RecapTrigger::Automatic => self.local_settings.tui.auto_recap,
             RecapTrigger::Manual => true,

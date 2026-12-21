@@ -81,7 +81,9 @@ impl ChatWidget {
     }
 
     fn model_picker_header(&self, mut header: Vec<Line<'static>>) -> Box<dyn Renderable> {
-        if self.requires_session_model_selection() {
+        if self.can_replace_missing_provider() {
+            header.push("Codex remembers this choice for this chat.".dim().into());
+        } else if self.requires_session_model_selection() {
             if self.model_catalog.provider().is_none() {
                 header.push("Showing the server’s default models.".dim().into());
             }

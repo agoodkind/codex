@@ -522,12 +522,18 @@ async fn ag_daemon_update_does_not_hide_an_independent_writer() -> Result<()> {
     resume_during_update(false, ResumeRefusal::ExternalWriter).await
 }
 
+#[tokio::test]
+async fn ag_reconnect_offers_a_replacement_when_the_saved_provider_disappears() -> Result<()> {
+    resume_during_update(false, ResumeRefusal::MissingProvider).await
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResumeRefusal {
     Draining,
     Updating,
     PreviousWriter,
     ExternalWriter,
+    MissingProvider,
 }
 
 async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefusal) -> Result<()> {
@@ -598,6 +604,10 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
                     }})),
                     "thread/resume" if draining => Some(json!({"error":{
                         "code": -32600, "message": "Try again later", "data":{"reason":"serverShuttingDown"}
+                    }})),
+                    "thread/resume" if refusal == ResumeRefusal::MissingProvider => Some(json!({"error":{
+                        "code": -32600, "message": "Provider removed",
+                        "data":{"type":"modelProviderNotConfigured", "modelProvider":"test-provider"}
                     }})),
                     "thread/resume" => {
                         let params = request.params.unwrap();
@@ -728,8 +738,16 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
         );
         assert_eq!(
             app.thread_unavailable(id),
-            refusal == ResumeRefusal::ExternalWriter
+            matches!(
+                refusal,
+                ResumeRefusal::ExternalWriter | ResumeRefusal::MissingProvider
+            )
         );
+        if refusal == ResumeRefusal::MissingProvider {
+            assert!(app.chat_widget.can_replace_missing_provider());
+            let popup = render_bottom_popup(&app.chat_widget, 100);
+            assert!(popup.contains("Loading models"), "{popup}");
+        }
         assert_eq!(app.current_displayed_thread_id(), Some(id));
         let restored = app.chat_widget.composer_draft_snapshot();
         assert!(restored.text.contains("Unsent prompt"));

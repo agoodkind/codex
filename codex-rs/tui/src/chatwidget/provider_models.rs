@@ -44,7 +44,7 @@ impl ChatWidget {
         self.provider_picker.reset();
         self.provider_picker.labels.clear();
         if self.thread_params_mode != crate::ThreadParamsMode::Cloud
-            && self.model_catalog.provider().is_some()
+            && (self.can_replace_missing_provider() || self.model_catalog.provider().is_some())
             && !self.restrict_model_picker_to_luna_reserve()
         {
             let (model, effort) = self.selected_model_and_effort();
@@ -61,7 +61,8 @@ impl ChatWidget {
         {
             return None;
         }
-        self.model_catalog.provider()
+        self.missing_provider()
+            .or_else(|| self.model_catalog.provider())
     }
 
     pub(crate) fn on_picker_providers(
@@ -82,7 +83,12 @@ impl ChatWidget {
                     .bottom_pane
                     .dismiss_active_view_if_id(MODEL_LOADING_VIEW_ID)
             {
-                self.add_error_message("Could not load models. Try /model again.".into());
+                let message = if self.can_replace_missing_provider() {
+                    "Could not load replacement providers. Press M to retry."
+                } else {
+                    "Could not load models. Try /model again."
+                };
+                self.add_error_message(message.into());
                 self.on_modal_or_popup_closed();
             }
             return;
@@ -164,7 +170,8 @@ impl ChatWidget {
             } else {
                 label.clone()
             };
-            let active = Some(provider.as_str()) == self.model_catalog.provider();
+            let active = !self.can_replace_missing_provider()
+                && Some(provider.as_str()) == self.model_catalog.provider();
             let models = self.model_catalog.models_for(&Some(provider.clone()));
             let mut choices = models
                 .iter()
@@ -225,10 +232,17 @@ impl ChatWidget {
             ids,
             SelectionViewParams {
                 view_id: Some(MODEL_SELECTION_VIEW_ID),
-                header: self.model_menu_header(
-                    "Select Provider and Model",
-                    "The selected provider receives this chat’s history on the next turn.",
-                ),
+                header: if let Some(provider) = self.missing_provider() {
+                    self.model_menu_header(
+                        "Choose a replacement model",
+                        &format!("Codex cannot find provider “{provider}”. The selected provider will receive this chat’s history."),
+                    )
+                } else {
+                    self.model_menu_header(
+                        "Select Provider and Model",
+                        "The selected provider receives this chat’s history on the next turn.",
+                    )
+                },
                 items,
                 is_searchable: true,
                 auto_number_shortcuts: false,
