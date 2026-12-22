@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #118](https://github.com/agoodkind/codex/pull/118)
+
+- Linux ARM64 releases now link `codex` and its sandbox helper with LLD, as x86-64 releases already do. The release workflow selects LLD through a Cargo environment variable for the ARM64 target. ThinLTO and compiler optimization settings stay the same.
+
 ## [PR #117](https://github.com/agoodkind/codex/pull/117)
 
 - **Up**, **Down**, and **Ctrl+R** in the composer show only prompts from the current chat, including prompts sent before the chat resumed or the CLI restarted. In a new chat, **Up** does nothing until the first prompt.
