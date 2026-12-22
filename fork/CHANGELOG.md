@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #119](https://github.com/agoodkind/codex/pull/119)
+
+- The Providers tab in `/status` shows remaining percentages and reset times for configured accounts that report rolling limits through `usage_url`. The endpoint can return the quota windows from `account/rateLimits/read` or monthly spending in dollars.
+- Tests cover account selection, independent refresh failures, missing reset times, invalid windows, and the limits shown after switching or removing a provider.
+
 ## [PR #118](https://github.com/agoodkind/codex/pull/118)
 
 - Linux ARM64 releases now link `codex` and its sandbox helper with LLD, as x86-64 releases already do. The release workflow selects LLD through a Cargo environment variable for the ARM64 target. ThinLTO and compiler optimization settings stay the same.
