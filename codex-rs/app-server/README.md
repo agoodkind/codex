@@ -477,7 +477,24 @@ Direct client input to V2 workers remains restricted.
 
 ## Thread sampling
 
-`thread/sample` requires the `experimentalApi` opt-in. Set `stream: true` to
+Enable `experimentalApi` to use `thread/sample`.
+
+Set `outputSchema` to constrain the model’s response for one sample. For example,
+this schema requests a JSON object with a single string field.
+
+```json
+{
+  "type": "object",
+  "properties": { "title": { "type": "string" } },
+  "required": ["title"],
+  "additionalProperties": false
+}
+```
+
+The response’s `text` field contains the JSON string, such as
+`{"title":"debug-fork-auto-rename"}`.
+
+Set `stream: true` to
 receive `thread/sample/textDelta` notifications on the requesting connection.
 Each notification contains the original JSON-RPC `requestId` and a text
 `delta`. Commentary and reasoning are excluded.
