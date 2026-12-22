@@ -882,6 +882,46 @@ async fn parked_editors_revalidate_account_and_app_changes_on_their_backend() ->
 }
 
 #[tokio::test]
+async fn ag_clear_keeps_independent_stashes_in_both_chats() -> Result<()> {
+    let (mut app, mut tui, mut server, _events) = Box::pin(live_app()).await?;
+    let source = server.start_thread(&app.config).await?;
+    let id = source.session.thread_id;
+    app.enqueue_primary_thread_session(source.session, source.turns)
+        .await?;
+    let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    app.chat_widget.insert_str("Explain the build");
+    app.chat_widget.set_composer_cursor("Explain the ".len());
+    app.chat_widget.handle_key_event(stash);
+
+    Box::pin(app.handle_event(&mut tui, &mut server, AppEvent::ClearUi { name: None })).await?;
+    assert_ne!(app.current_displayed_thread_id().unwrap(), id);
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "");
+    assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("1 message stashed"));
+    app.chat_widget.handle_key_event(stash);
+    app.chat_widget.insert_str("failed ");
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "Explain the failed build"
+    );
+
+    let original = app.threads.input_states.remove(&app.thread_view_key(id));
+    app.chat_widget.restore_thread_input_state(
+        original,
+        crate::chatwidget::ThreadInputStateRestoreMode {
+            preserve_in_flight_turn: false,
+        },
+    );
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "");
+    app.chat_widget.handle_key_event(stash);
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "Explain the build"
+    );
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn restoring_or_replacing_an_editor_recovers_undispatched_input_once() -> Result<()> {
     for (prompt, replace) in [("!local prompt", true), ("/status", true), ("steer", false)] {
         Box::pin(check_input_recovery(prompt, replace)).await?;
