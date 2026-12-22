@@ -42,7 +42,7 @@
 //! - those subprocess tests also scrub inherited CA environment variables before launch so their
 //!   result depends only on the test fixtures and env vars set by the test itself
 
-use std::env;
+use codex_launch_environment as env;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -228,6 +228,9 @@ fn maybe_build_rustls_client_config_with_env(
     env_source: &dyn EnvSource,
 ) -> Result<Option<Arc<ClientConfig>>, BuildCustomCaTransportError> {
     let Some(bundle) = env_source.configured_ca_bundle() else {
+        if crate::native_roots::needs_explicit_roots() {
+            return build_rustls_client_config(None).map(Some);
+        }
         return Ok(None);
     };
 
@@ -301,6 +304,23 @@ fn build_reqwest_client_with_env(
     env_source: &dyn EnvSource,
     mut builder: reqwest::ClientBuilder,
 ) -> Result<reqwest::Client, BuildCustomCaTransportError> {
+    // [ag] Disable implicit native root loading when it would use old SSL settings.
+    if crate::native_roots::needs_explicit_roots() {
+        ensure_rustls_crypto_provider();
+        builder = builder.use_rustls_tls().tls_built_in_root_certs(false);
+        let roots = crate::native_roots::certificates();
+        if !roots.errors.is_empty() {
+            warn!(
+                native_root_error_count = roots.errors.len(),
+                "failed to read native root certificates"
+            );
+        }
+        for cert in roots.certs {
+            let certificate = reqwest::Certificate::from_der(cert.as_ref())
+                .map_err(BuildCustomCaTransportError::BuildClientWithSystemRoots)?;
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
     if let Some(bundle) = env_source.configured_ca_bundle() {
         ensure_rustls_crypto_provider();
         info!(
@@ -423,7 +443,7 @@ pub(crate) fn has_custom_trust() -> bool {
         || env::var_os("SSL_CERT_DIR").is_some()
 }
 
-/// Reads CA configuration from the real process environment.
+/// Read certificate settings for this request.
 ///
 /// This is the production `EnvSource` implementation used by
 /// [`build_reqwest_client_with_custom_ca`]. Tests substitute in-memory env maps so they can

@@ -915,6 +915,93 @@ async fn configured_bedrock_catalog_preserves_service_tiers() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn ag_command_auth_tracks_launch_output_and_keeps_active_turns() {
+    use codex_model_provider_info::GatewayOAuthDelivery;
+    use codex_models_manager::manager::ModelsEndpointClient;
+    use codex_protocol::launch_environment::EnvironmentSnapshot;
+    use std::collections::HashMap;
+
+    let mut info = provider_for("https://gateway.example/v1".into());
+    let mut command = provider_info_with_command_auth().auth.unwrap();
+    command.command = "/usr/bin/printenv".into();
+    command.args = vec!["PROVIDER_BEARER".into()];
+    command.refresh_interval_ms = 0;
+    info.gateway_oauth = Some(GatewayOAuthConfig::Export {
+        credential_export: AwsCredentialExportConfig {
+            command: command.command.clone(),
+            args: vec!["GATEWAY_BEARER".into()],
+            timeout_ms: command.timeout_ms,
+        },
+        delivery: GatewayOAuthDelivery::Header {
+            name: "x-gateway".into(),
+            scheme: "Bearer".into(),
+        },
+        openai_delivery: None,
+    });
+    info.auth = Some(command);
+    let login =
+        AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing());
+    let provider = create_model_provider(info.clone(), Some(login));
+    let catalog = OpenAiModelsEndpoint::new(
+        info,
+        provider.auth_manager(),
+        provider.gateway_auth_manager().unwrap().map(Ok),
+    );
+    let identity = || async {
+        catalog.prepare_command_auth().await.unwrap();
+        catalog.identity().unwrap()
+    };
+    let request = || {
+        crate::resolve_request(
+            provider.as_ref(),
+            None,
+            None,
+            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+        )
+    };
+    let launch = |primary: &str, gateway: &str, other: &str| {
+        EnvironmentSnapshot::from_vars(HashMap::from([
+            ("PROVIDER_BEARER".into(), primary.into()),
+            ("GATEWAY_BEARER".into(), gateway.into()),
+            ("OTHER".into(), other.into()),
+        ]))
+    };
+    let first = launch("one", "a", "x");
+    let original = first.clone().scope(request()).await.unwrap();
+    let original_id = first.clone().scope(identity()).await;
+    let unchanged = launch("one", "a", "y");
+    assert_eq!(unchanged.clone().scope(identity()).await, original_id);
+    assert_eq!(
+        unchanged.scope(request()).await.unwrap().auth_revision,
+        original.auth_revision
+    );
+    let changed = launch("two", "a", "y");
+    let changed_id = changed.clone().scope(identity()).await;
+    assert_ne!(changed_id, original_id);
+    let changed = changed.scope(request()).await.unwrap();
+    assert_ne!(changed.auth_revision, original.auth_revision);
+    let next = launch("two", "b", "y");
+    assert_ne!(next.clone().scope(identity()).await, changed_id);
+    let next = next.scope(request()).await.unwrap();
+    assert_ne!(next.auth_revision, changed.auth_revision);
+    let headers = next.api_auth.to_auth_headers().unwrap();
+    assert_eq!(headers["authorization"], "Bearer two");
+    assert_eq!(headers["x-gateway"], "Bearer b");
+    for name in ["PROVIDER_BEARER", "GATEWAY_BEARER"] {
+        let missing =
+            EnvironmentSnapshot::from_vars(HashMap::from([(name.into(), "remaining".into())]));
+        assert!(missing.scope(request()).await.is_err());
+    }
+    let active = first.scope(request()).await.unwrap();
+    assert_eq!(active.auth_revision, original.auth_revision);
+    assert_eq!(
+        active.api_auth.to_auth_headers().unwrap(),
+        original.api_auth.to_auth_headers().unwrap()
+    );
+}
+
 #[tokio::test]
 async fn ag_missing_provider_key_does_not_expose_the_chatgpt_login() {
     let login =

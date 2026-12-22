@@ -298,7 +298,11 @@ pub(crate) fn ca_env_from_process() -> HashMap<&'static str, String> {
     CUSTOM_CA_ENV_KEYS
         .into_iter()
         .chain([SSL_CERT_DIR_ENV_KEY])
-        .filter_map(|key| std::env::var(key).ok().map(|value| (key, value)))
+        .filter_map(|key| {
+            codex_launch_environment::var(key)
+                .ok()
+                .map(|value| (key, value))
+        })
         .collect()
 }
 
@@ -438,7 +442,7 @@ fn load_platform_roots() -> Vec<CertificateDer<'static>> {
     #[cfg(test)]
     let _ = PLATFORM_ROOT_READS.try_with(|reads| reads.set(reads.get() + 1));
     let rustls_native_certs::CertificateResult { certs, errors, .. } =
-        crate::native_certs::load_platform_native_certs();
+        codex_http_client::load_platform_native_certs();
     if !errors.is_empty() {
         warn!(
             native_root_error_count = errors.len(),

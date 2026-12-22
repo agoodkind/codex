@@ -364,12 +364,22 @@ impl McpRuntime {
         let changed = self.current.load().config.as_ref().is_some_and(|config| {
             config.mcp_server_catalog.servers().any(|(_, server)| {
                 let settings = server.config();
-                settings.enabled
-                    && settings.is_local_environment()
-                    && server.credential_policy()
-                        == crate::server::McpCredentialPolicy::HostFallbackAllowed
-                    && crate::server::launch_inputs(settings, &previous)
-                        != crate::server::launch_inputs(settings, snapshot)
+                if !settings.enabled
+                    || !settings.is_local_environment()
+                    || server.credential_policy()
+                        != crate::server::McpCredentialPolicy::HostFallbackAllowed
+                {
+                    return false;
+                }
+                // [ag] The original Apps registration omits the token variable when it is absent.
+                if server.is_host_owned_apps() {
+                    let name = crate::mcp::CODEX_CONNECTORS_TOKEN_ENV_VAR;
+                    if previous.vars().get(name) != snapshot.vars().get(name) {
+                        return true;
+                    }
+                }
+                crate::server::launch_inputs(settings, &previous)
+                    != crate::server::launch_inputs(settings, snapshot)
             })
         });
         if changed {
@@ -1612,6 +1622,54 @@ mod tests {
         exports.remove("EXPLICIT");
         assert!(runtime.set_launch_environment(&EnvironmentSnapshot::from_vars(exports)));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn ag_apps_detects_new_changed_and_removed_tokens() {
+        let mut runtime = McpRuntime::empty(true);
+        let mut config = crate::mcp::tests::test_mcp_config(std::env::temp_dir());
+        let apps = || crate::mcp::codex_apps_mcp_server_config("https://chatgpt.com", None, None);
+        let empty = EnvironmentSnapshot::from_vars(HashMap::new());
+        let mut catalog = config.mcp_server_catalog.to_builder();
+        catalog.register(crate::McpServerRegistration::from_compatibility(
+            crate::CODEX_APPS_MCP_SERVER_NAME.into(),
+            "apps",
+            empty.clone().scope(async { apps() }).await,
+        ));
+        config.mcp_server_catalog = catalog.build();
+        let mut state = runtime.current.into_inner();
+        Arc::get_mut(&mut state).unwrap().config = Some(Arc::new(config));
+        runtime.current = ArcSwap::new(state);
+        runtime.set_launch_environment(&empty);
+
+        let name = crate::mcp::CODEX_CONNECTORS_TOKEN_ENV_VAR;
+        let mut exports = HashMap::new();
+        for (key, value, changed) in [
+            (name, "first", true),
+            ("PATH", "/tools", false),
+            (name, "second", true),
+            (name, "", true),
+        ] {
+            if value.is_empty() {
+                exports.remove(key);
+            } else {
+                exports.insert(key.to_string(), value.to_string());
+            }
+            let launch = EnvironmentSnapshot::from_vars(exports.clone());
+            assert_eq!(runtime.set_launch_environment(&launch), changed);
+            let config = launch.scope(async { apps() }).await;
+            let McpServerTransportConfig::StreamableHttp {
+                bearer_token_env_var,
+                ..
+            } = config.transport
+            else {
+                panic!("expected an HTTP client");
+            };
+            assert_eq!(
+                bearer_token_env_var.as_deref(),
+                exports.contains_key(name).then_some(name)
+            );
+        }
     }
 
     #[tokio::test]

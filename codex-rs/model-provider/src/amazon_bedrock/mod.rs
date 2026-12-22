@@ -94,23 +94,18 @@ impl AmazonBedrockModelProvider {
                 credential_export: None,
                 auth_refresh: None,
             });
-        let auth_source = auth::auth_source(&provider_info, auth_manager.as_deref(), std::env::var);
+        let auth_source = auth::auth_source(
+            &provider_info,
+            auth_manager.as_deref(),
+            codex_protocol::launch_environment::var,
+        );
         let credential_export = if auth_source == auth::BedrockAuthSource::CredentialExport {
             process_shared_state().aws_credential_export(&aws)
         } else {
             None
         };
-        let uses_aws_sdk_auth = matches!(
-            auth_source,
-            auth::BedrockAuthSource::CredentialExport
-                | auth::BedrockAuthSource::ConfiguredAwsProfile
-                | auth::BedrockAuthSource::AwsSdk
-        );
-        let auth_recovery = if uses_aws_sdk_auth && aws.auth_refresh.is_some() {
-            process_shared_state().aws_auth_recovery(&aws)
-        } else {
-            None
-        };
+        // [ag] A later launch can remove an environment key and select SDK authentication.
+        let auth_recovery = process_shared_state().aws_auth_recovery(&aws);
         let http_client_factory = auth_manager
             .as_ref()
             .map(|manager| {
@@ -136,7 +131,11 @@ impl AmazonBedrockModelProvider {
     }
 
     fn auth_source(&self) -> auth::BedrockAuthSource {
-        auth::auth_source(&self.info, self.auth_manager.as_deref(), std::env::var)
+        auth::auth_source(
+            &self.info,
+            self.auth_manager.as_deref(),
+            codex_protocol::launch_environment::var,
+        )
     }
 
     fn managed_auth(&self) -> Option<CodexAuth> {
@@ -507,6 +506,44 @@ mod tests {
                 .expect("current directory should be absolute"),
         });
         provider
+    }
+
+    #[tokio::test]
+    async fn ag_bedrock_selects_the_turn_bearer_and_region() {
+        use codex_protocol::launch_environment::EnvironmentSnapshot;
+        let provider = AmazonBedrockModelProvider::new(
+            ModelProviderInfo::create_amazon_bedrock_provider(None),
+            None,
+        );
+        for region in ["us-west-2", "us-east-1"] {
+            let environment = EnvironmentSnapshot::from_vars(
+                [
+                    ("AWS_BEARER_TOKEN_BEDROCK".into(), region.into()),
+                    ("AWS_REGION".into(), region.into()),
+                ]
+                .into(),
+            );
+            environment
+                .scope(async {
+                    assert_eq!(
+                        provider.runtime_base_url().await.unwrap(),
+                        Some(mantle::base_url(region).unwrap())
+                    );
+                    let headers = provider
+                        .api_auth()
+                        .await
+                        .unwrap()
+                        .to_auth_headers()
+                        .unwrap();
+                    assert_eq!(headers["authorization"], format!("Bearer {region}"));
+                })
+                .await;
+        }
+        let removed = EnvironmentSnapshot::from_vars(Default::default());
+        assert_eq!(
+            removed.scope(async { provider.auth_source() }).await,
+            auth::BedrockAuthSource::AwsSdk
+        );
     }
 
     #[test]

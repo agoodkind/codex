@@ -22,6 +22,7 @@ use codex_protocol::approvals::ExecApprovalKind;
 use codex_protocol::approvals::ExecApprovalRequestEvent;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
+use codex_protocol::launch_environment::ShellEnvironment;
 use codex_protocol::models::SandboxPermissions;
 use codex_protocol::protocol::HookEventName;
 use serde::Deserialize;

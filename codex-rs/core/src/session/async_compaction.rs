@@ -161,7 +161,9 @@ pub(super) async fn maybe_start(
             }
         }
     };
-    tasks.spawn(storage_originator.scope(task));
+    tasks.spawn(codex_protocol::launch_environment::scope(
+        storage_originator.scope(task),
+    ));
     drop(launch);
 }
 

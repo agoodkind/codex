@@ -7,6 +7,12 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - **Up**, **Down**, and **Ctrl+R** in the composer show only prompts from the current chat, including prompts sent before the chat resumed or the CLI restarted. In a new chat, **Up** does nothing until the first prompt.
 - Tests check that recall and search exclude other chats. They also check that **Up** stops at the oldest prompt and retries after a failed read. Fork CI now runs the `codex-message-history` tests with the `ag_` prefix.
 
+## [PR #116](https://github.com/agoodkind/codex/pull/116)
+
+- New turns and requests use the latest terminal exports for provider login commands, Amazon Bedrock, Vertex AI, Codex Apps, remote message boards, HTTP clients, and Git. Active turns keep their original values.
+- Codex reuses model lists when login commands return the same credentials. HTTP and WebSocket clients check proxy and certificate settings before reusing connections.
+- Tests check changes and removals, active turns, command overrides, and cache reuse.
+
 ## [PR #115](https://github.com/agoodkind/codex/pull/115)
 
 - The model picker now uses provider keys and HTTP headers from the latest local launch. Active turns keep their original values. Codex selects each key’s model cache separately and reports a missing variable when a launch removes the key.

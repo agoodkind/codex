@@ -36,6 +36,45 @@ use wiremock::matchers::method;
 use wiremock::matchers::path;
 
 #[tokio::test]
+async fn ag_remote_board_uses_each_turn_token() -> anyhow::Result<()> {
+    use codex_protocol::launch_environment::EnvironmentSnapshot;
+    let server = MockServer::start().await;
+    let name = "BOARD_TOKEN";
+    let first = "a".repeat(32);
+    let second = "b".repeat(32);
+    let launch =
+        |token: &str| EnvironmentSnapshot::from_vars(HashMap::from([(name.into(), token.into())]));
+    let client = launch(&first)
+        .scope(async {
+            RemoteAgentMessageBoard::from_environment(
+                HttpClientBuilder::new().build_direct()?,
+                &server.uri(),
+                SessionId::new(),
+                name.into(),
+            )
+        })
+        .await?;
+    for token in [&first, &second] {
+        let mock = Mock::given(method("DELETE"))
+            .and(header("authorization", format!("Bearer {token}")))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        launch(token).scope(client.delete_board()).await?;
+        drop(mock);
+    }
+    let removed = EnvironmentSnapshot::from_vars(HashMap::new());
+    let error = removed.scope(client.delete_board()).await.unwrap_err();
+    assert!(matches!(
+        error.details(),
+        CodexErrorDetails::InvalidRequest(_)
+    ));
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn remote_board_preserves_the_host_contract() -> anyhow::Result<()> {
     let server = MockServer::start().await;
     let http = HttpClientBuilder::new().build_direct()?;

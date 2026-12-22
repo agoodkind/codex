@@ -1,5 +1,6 @@
 //! Dispatches admitted hooks on the ready environments captured for a lifecycle event.
 
+use codex_protocol::launch_environment::ShellEnvironment;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;

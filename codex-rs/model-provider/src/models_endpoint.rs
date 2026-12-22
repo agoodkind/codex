@@ -266,13 +266,46 @@ impl OpenAiModelsEndpoint {
         let auth_manager = self.auth_manager()?;
         // Catalog startup has its own deadline. Let rotating credentials finish
         // saving even when that caller stops waiting.
-        match tokio::spawn(async move { auth_manager.auth().await }).await {
+        match tokio::spawn(codex_protocol::launch_environment::scope(async move {
+            auth_manager.auth().await
+        }))
+        .await
+        {
             Ok(auth) => auth,
             Err(error) => {
                 tracing::warn!(?error, "model catalog authentication task failed");
                 None
             }
         }
+    }
+
+    fn exports_gateway_token(&self) -> bool {
+        self.provider_info
+            .gateway_oauth
+            .as_ref()
+            .is_some_and(GatewayOAuthConfig::uses_credential_export)
+            && codex_protocol::launch_environment::snapshot().is_some()
+    }
+
+    fn catalog_identity(&self, auth: Option<&CodexAuth>) -> CoreResult<String> {
+        let identity = crate::models_identity::identity(&self.provider_info, auth)?;
+        if !self.exports_gateway_token() {
+            return Ok(identity);
+        }
+        let token = self
+            .gateway_auth_manager
+            .as_ref()
+            .and_then(|manager| manager.as_ref().ok())
+            .and_then(|manager| manager.cached_export())
+            .ok_or_else(|| {
+                CodexErr::InvalidRequest("Gateway credentials are unavailable.".into())
+            })?;
+        use sha2::Digest;
+        let digest = sha2::Sha256::new()
+            .chain_update(identity)
+            .chain_update(token.as_bytes())
+            .finalize();
+        Ok(format!("{digest:x}"))
     }
 
     async fn uses_codex_backend(&self) -> bool {
@@ -289,7 +322,7 @@ impl OpenAiModelsEndpoint {
     ) -> CoreResult<ModelsEndpointResponse> {
         timeout(
             MODELS_REFRESH_TIMEOUT,
-            codex_protocol::launch_environment::scope_provider_request(
+            codex_protocol::launch_environment::scope(
                 self.fetch_models(client_version, http_client_factory),
             ),
         )
@@ -335,7 +368,6 @@ impl OpenAiModelsEndpoint {
             "codex.remote_models.fetch_update.duration_ms",
             &[("auth_mode", metric_auth_mode)],
         );
-        let identity = crate::models_identity::identity(&self.provider_info, auth.as_ref())?;
         let auth_mode = auth.as_ref().map(CodexAuth::auth_mode);
         let mut api_provider = resolve_api_provider(&self.provider_info, auth.as_ref())?;
         if (auth.as_ref().is_some_and(CodexAuth::is_api_key_auth) || self.has_provider_api_key())
@@ -362,6 +394,7 @@ impl OpenAiModelsEndpoint {
             resolved,
         )
         .await?;
+        let identity = self.catalog_identity(auth.as_ref())?;
         let api_auth = resolved.auth;
         let request_url = match self.provider_info.model_catalog_url.as_deref() {
             Some(catalog_url) => ModelsClient::<ReqwestTransport>::catalog_request_url(
@@ -526,15 +559,37 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
             .auth_manager()
             .as_ref()
             .and_then(|manager| manager.auth_cached());
-        crate::models_identity::identity(&self.provider_info, auth.as_ref()).ok()
+        self.catalog_identity(auth.as_ref()).ok()
     }
 
     fn auth_requires_resolution(&self) -> bool {
         self.has_command_auth()
+            || self.exports_gateway_token()
             || self
                 .auth_manager()
                 .as_ref()
                 .is_some_and(|auth| auth.needs_proactive_refresh())
+    }
+
+    fn prepare_command_auth(&self) -> ModelsEndpointFuture<'_, CoreResult<()>> {
+        Box::pin(async {
+            if codex_protocol::launch_environment::snapshot().is_some()
+                && self.has_command_auth()
+                && self.supports_gateway_catalog()
+            {
+                self.auth().await.ok_or_else(|| {
+                    CodexErr::InvalidRequest(
+                        "The provider authentication command did not return a credential.".into(),
+                    )
+                })?;
+            }
+            if self.exports_gateway_token()
+                && let Some(Ok(manager)) = &self.gateway_auth_manager
+            {
+                manager.resolve_access_token().await?;
+            }
+            Ok(())
+        })
     }
 
     fn has_command_auth(&self) -> bool {

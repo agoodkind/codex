@@ -85,6 +85,32 @@ esac
     ))
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn ag_export_keeps_each_turn_aws_session() -> io::Result<()> {
+    use codex_protocol::launch_environment::EnvironmentSnapshot;
+    let (directory, exporter) = exporter_fixture(VALID_OUTPUT, "success")?;
+    let launch = |profile: &str| {
+        EnvironmentSnapshot::from_vars(
+            [
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("AWS_PROFILE".into(), profile.into()),
+            ]
+            .into(),
+        )
+    };
+    let active = launch("first");
+    let first = active.clone().scope(exporter.credentials()).await?;
+    std::fs::write(
+        directory.path().join("output.json"),
+        json!({"AccessKeyId": "other", "SecretAccessKey": SECRET}).to_string(),
+    )?;
+    let next = launch("second").scope(exporter.credentials()).await?;
+    assert_eq!(next.access_key_id, "other");
+    assert_eq!(active.scope(exporter.credentials()).await?, first);
+    Ok(())
+}
+
 #[test]
 fn credential_output_formats_expiration_and_sanitized_errors() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
@@ -229,7 +255,7 @@ async fn credential_export_process_errors_are_bounded_and_sanitized() -> io::Res
         assert_eq!(error.kind(), expected_kind);
         assert!(!error.to_string().contains(SECRET));
         assert!(!format!("{exporter:?}").contains(SECRET));
-        assert!(exporter.cached.lock().await.is_none());
+        assert!(exporter.cached.current().lock_owned().await.is_none());
     }
     Ok(())
 }
@@ -252,7 +278,8 @@ async fn credential_export_reuses_cache_and_coalesces_refreshes() -> io::Result<
 
     exporter
         .cached
-        .lock()
+        .current()
+        .lock_owned()
         .await
         .as_mut()
         .expect("populated cache")
@@ -312,7 +339,7 @@ async fn credential_export_reuses_cache_and_coalesces_refreshes() -> io::Result<
         tokio::pin!(first, second);
         {
             // Both callers must observe the same generation before either can export.
-            let _cached = exporter.cached.lock().await;
+            let _cached = exporter.cached.current().lock_owned().await;
             let mut context = Context::from_waker(Waker::noop());
             assert!(first.as_mut().poll(&mut context).is_pending());
             assert!(second.as_mut().poll(&mut context).is_pending());
@@ -345,7 +372,7 @@ async fn credential_export_reuses_cache_and_coalesces_refreshes() -> io::Result<
     tokio::pin!(credentials, refresh);
     {
         // A normal export completing must not make a queued login recovery look completed.
-        let mut cached = exporter.cached.lock().await;
+        let mut cached = exporter.cached.current().lock_owned().await;
         cached.as_mut().expect("populated cache").refresh_at = SystemTime::UNIX_EPOCH;
         let mut context = Context::from_waker(Waker::noop());
         assert!(credentials.as_mut().poll(&mut context).is_pending());
@@ -359,7 +386,7 @@ async fn credential_export_reuses_cache_and_coalesces_refreshes() -> io::Result<
             .retry_delay(/*retry_count*/ 1),
         None
     );
-    assert!(exporter.cached.lock().await.is_none());
+    assert!(exporter.cached.current().lock_owned().await.is_none());
 
     // Cancellation also leaves the invalidated cache empty and releases the guard.
     exporter.credentials().await?;

@@ -360,7 +360,7 @@ impl crate::FsmonitorProbeRunner for LocalFsmonitorProbeRunner<'_> {
     async fn run_probe(&mut self, args: &[&str]) -> Option<Vec<u8>> {
         // Both probes are fast, bounded metadata queries that do not inspect the
         // worktree or index, so do not reduce the requested command's timeout.
-        let mut command = Command::new(self.git);
+        let mut command = Command::from(crate::git_command(self.git));
         command
             .args(["-c", crate::SAFE_BARE_REPOSITORY_CONFIG])
             .args(args)
@@ -396,7 +396,7 @@ pub(crate) fn local_git_command(
     cwd: &Path,
     fsmonitor: crate::FsmonitorOverride,
 ) -> Command {
-    let mut command = Command::new(git);
+    let mut command = Command::from(crate::git_command(git));
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["-c", crate::SAFE_BARE_REPOSITORY_CONFIG])

@@ -157,7 +157,8 @@ async fn verify_credentials(
     candidate.validate().map_err(invalid_request)?;
     let auth_file = candidate.credential_file.clone().or_else(|| {
         if default_gcloud {
-            std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").map(PathBuf::from)
+            codex_protocol::launch_environment::var_os("GOOGLE_APPLICATION_CREDENTIALS")
+                .map(PathBuf::from)
         } else {
             None
         }

@@ -125,6 +125,36 @@ async fn mitm_upstream_client_trusts_startup_custom_ca() {
     server.await.unwrap();
 }
 
+#[tokio::test]
+async fn ag_connect_uses_the_current_proxy_without_changing_an_active_turn() {
+    use codex_launch_environment::EnvironmentSnapshot;
+
+    let state = Arc::new(network_proxy_state_for_policy(NetworkProxyConfig::default()));
+    let listener = crate::NetworkProxy::builder()
+        .state(Arc::clone(&state))
+        .build_for_executor()
+        .unwrap();
+    let target = HostWithPort::new("example.com".parse::<Host>().unwrap(), /*port*/ 443);
+    let selected = || async { proxy_for_connect(&target, &state).0 };
+    let proxy = |value: &str| {
+        EnvironmentSnapshot::from_vars(HashMap::from([("HTTPS_PROXY".into(), value.into())]))
+    };
+    let first = "http://first.example:8080";
+    let next = "http://second.example:8080";
+    listener.set_launch_environment(&proxy(first));
+    assert_eq!(
+        proxy(next).scope(selected()).await,
+        Some(ProxyAddress::try_from(first).unwrap())
+    );
+    listener.set_launch_environment(&proxy(next));
+    assert_eq!(
+        selected().await,
+        Some(ProxyAddress::try_from(next).unwrap())
+    );
+    listener.set_launch_environment(&EnvironmentSnapshot::from_vars(HashMap::new()));
+    assert_eq!(selected().await, None);
+}
+
 #[test]
 fn private_ip_upstream_routing_is_opt_in() {
     let proxy = ProxyAddress::try_from("http://127.0.0.1:43128").unwrap();

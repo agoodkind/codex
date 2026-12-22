@@ -137,14 +137,17 @@ pub(super) async fn resolve_auth_method(
             })
         }
         BedrockAuthSource::EnvBearerToken => {
-            let token = non_empty_env_var_from(AWS_BEARER_TOKEN_BEDROCK_ENV_VAR, std::env::var)
-                .ok_or_else(|| {
-                    CodexErr::Fatal(
-                        "selected `AWS_BEARER_TOKEN_BEDROCK` credential is no longer available"
-                            .to_string(),
-                    )
-                })?;
-            let region = bearer_token_region(aws, std::env::var)?;
+            let token = non_empty_env_var_from(
+                AWS_BEARER_TOKEN_BEDROCK_ENV_VAR,
+                codex_protocol::launch_environment::var,
+            )
+            .ok_or_else(|| {
+                CodexErr::Fatal(
+                    "selected `AWS_BEARER_TOKEN_BEDROCK` credential is no longer available"
+                        .to_string(),
+                )
+            })?;
+            let region = bearer_token_region(aws, codex_protocol::launch_environment::var)?;
             Ok(BedrockAuthMethod::EnvBearerToken { token, region })
         }
         BedrockAuthSource::ConfiguredAwsProfile => {

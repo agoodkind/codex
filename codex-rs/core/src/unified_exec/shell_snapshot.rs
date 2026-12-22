@@ -1,3 +1,4 @@
+use codex_protocol::launch_environment::ShellEnvironment;
 use std::collections::HashMap;
 use std::sync::Arc;
 

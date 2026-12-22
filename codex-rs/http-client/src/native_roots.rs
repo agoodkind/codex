@@ -85,7 +85,10 @@ impl NativeRootsLoader {
 pub(crate) fn load() -> Arc<RootCertStore> {
     // rustls-native-certs treats these as overrides of the platform store.
     // Preserve fresh file reads even when several callers construct clients together.
-    if std::env::var_os("SSL_CERT_FILE").is_some() || std::env::var_os("SSL_CERT_DIR").is_some() {
+    if codex_launch_environment::snapshot().is_some()
+        || std::env::var_os("SSL_CERT_FILE").is_some()
+        || std::env::var_os("SSL_CERT_DIR").is_some()
+    {
         return Arc::new(load_roots());
     }
     static LOADER: NativeRootsLoader = NativeRootsLoader {
@@ -94,9 +97,36 @@ pub(crate) fn load() -> Arc<RootCertStore> {
     LOADER.load(load_roots)
 }
 
+// [ag] Native TLS libraries consult the process SSL variables independently.
+pub(crate) fn needs_explicit_roots() -> bool {
+    codex_launch_environment::snapshot().is_some()
+        && ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+            .iter()
+            .any(|key| codex_launch_environment::var_os(key) != std::env::var_os(key))
+}
+
+pub(crate) fn certificates() -> rustls_native_certs::CertificateResult {
+    if !needs_explicit_roots() {
+        return rustls_native_certs::load_native_certs();
+    }
+    let file = codex_launch_environment::var_os("SSL_CERT_FILE").map(std::path::PathBuf::from);
+    let directories = codex_launch_environment::var_os("SSL_CERT_DIR");
+    if file.is_none() && directories.is_none() {
+        return crate::native_certs::load_platform_native_certs();
+    }
+    let mut roots = rustls_native_certs::load_certs_from_paths(file.as_deref(), None);
+    if let Some(directories) = directories {
+        for directory in std::env::split_paths(&directories) {
+            let extra = rustls_native_certs::load_certs_from_paths(None, Some(&directory));
+            roots.certs.extend(extra.certs);
+            roots.errors.extend(extra.errors);
+        }
+    }
+    roots
+}
+
 fn load_roots() -> RootCertStore {
-    let rustls_native_certs::CertificateResult { certs, errors, .. } =
-        rustls_native_certs::load_native_certs();
+    let rustls_native_certs::CertificateResult { certs, errors, .. } = certificates();
     if !errors.is_empty() {
         tracing::warn!(
             native_root_error_count = errors.len(),

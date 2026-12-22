@@ -322,6 +322,12 @@ pub struct ExternalAuthRefreshContext {
 ///
 /// Implementations own the current auth value and any source-specific refresh mechanism.
 pub trait ExternalAuth: Send + Sync {
+    /// [ag] A command can own a separate cache for each active launch.
+    /// This distinguishes an empty launch cache from a process-wide provider.
+    fn launch_auth(&self) -> Option<Option<CodexAuth>> {
+        None
+    }
+
     /// Returns the provider's current auth value.
     fn resolve(&self) -> ExternalAuthFuture<'_, CodexAuth>;
 
@@ -2774,6 +2780,12 @@ impl AuthManager {
 
     /// Current cached auth (clone) without attempting a refresh.
     pub fn auth_cached(&self) -> Option<CodexAuth> {
+        if let Some(provider) = self.external_auth_provider()
+            && let Some(cached) = provider.launch_auth()
+        {
+            return cached
+                .filter(|auth| self.validate_external_auth(auth, provider.as_ref()).is_ok());
+        }
         self.inner
             .read()
             .ok()
@@ -2851,7 +2863,11 @@ impl AuthManager {
     /// a guarded reload and then refreshes only if the on-disk auth is unchanged.
     #[instrument(level = "trace", skip_all)]
     pub async fn auth(&self) -> Option<CodexAuth> {
-        if self.has_external_auth() {
+        if let Some(provider) = self.external_auth_provider() {
+            if provider.launch_auth().is_some() {
+                // [ag] A failed command must not select another turn's cached token.
+                return self.resolve_external_auth(provider.as_ref()).await.ok();
+            }
             self.reload_inner().await.ok()?;
             return self.auth_cached();
         }
@@ -3950,7 +3966,9 @@ impl AuthManager {
             .await
             .map_err(|error| external_auth.classify_error(error))?;
         self.validate_external_auth(&refreshed, external_auth.as_ref())?;
-        self.commit_external_auth(refreshed)?;
+        if external_auth.launch_auth().is_none() {
+            self.commit_external_auth(refreshed)?;
+        }
         Ok(())
     }
 

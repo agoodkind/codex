@@ -3,6 +3,8 @@ use super::manager::ExternalAuth;
 use super::manager::ExternalAuthFuture;
 use super::manager::ExternalAuthRefreshContext;
 use codex_protocol::config_types::ModelProviderAuthInfo;
+use codex_protocol::launch_environment;
+use codex_protocol::launch_environment::command_cache::CommandCache;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
@@ -14,7 +16,6 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::process::Command;
-use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub(crate) struct BearerTokenRefresher {
@@ -34,7 +35,8 @@ impl BearerTokenRefresher {
     )]
     async fn resolve(&self) -> io::Result<CodexAuth> {
         let access_token = {
-            let mut cached = self.state.cached_token.lock().await;
+            let slot = self.state.cached_token.current();
+            let mut cached = slot.lock().await;
             if let Some(cached_token) = cached.as_ref() {
                 let should_use_cached_token = match self.state.config.refresh_interval() {
                     Some(refresh_interval) => cached_token.fetched_at.elapsed() < refresh_interval,
@@ -57,8 +59,9 @@ impl BearerTokenRefresher {
     }
 
     async fn refresh(&self, _context: ExternalAuthRefreshContext) -> io::Result<CodexAuth> {
+        let slot = self.state.cached_token.current();
         let access_token = run_provider_auth_command(&self.state.config, &self.state.env).await?;
-        let mut cached = self.state.cached_token.lock().await;
+        let mut cached = slot.lock().await;
         *cached = Some(CachedExternalBearerToken {
             access_token: access_token.clone(),
             fetched_at: Instant::now(),
@@ -68,12 +71,25 @@ impl BearerTokenRefresher {
 }
 
 impl ExternalAuth for BearerTokenRefresher {
+    fn launch_auth(&self) -> Option<Option<CodexAuth>> {
+        launch_environment::snapshot().map(|_| {
+            self.state
+                .cached_token
+                .cached()
+                .map(|cached| CodexAuth::from_api_key(&cached.access_token))
+        })
+    }
+
     fn resolve(&self) -> ExternalAuthFuture<'_, CodexAuth> {
-        Box::pin(BearerTokenRefresher::resolve(self))
+        Box::pin(launch_environment::scope(BearerTokenRefresher::resolve(
+            self,
+        )))
     }
 
     fn refresh(&self, context: ExternalAuthRefreshContext) -> ExternalAuthFuture<'_, CodexAuth> {
-        Box::pin(BearerTokenRefresher::refresh(self, context))
+        Box::pin(launch_environment::scope(BearerTokenRefresher::refresh(
+            self, context,
+        )))
     }
 }
 
@@ -87,7 +103,7 @@ impl fmt::Debug for BearerTokenRefresher {
 struct ExternalBearerAuthState {
     config: ModelProviderAuthInfo,
     env: HashMap<String, OsString>,
-    cached_token: Mutex<Option<CachedExternalBearerToken>>,
+    cached_token: CommandCache<CachedExternalBearerToken>,
 }
 
 impl ExternalBearerAuthState {
@@ -95,11 +111,12 @@ impl ExternalBearerAuthState {
         Self {
             config,
             env,
-            cached_token: Mutex::new(None),
+            cached_token: CommandCache::default(),
         }
     }
 }
 
+#[derive(Clone)]
 struct CachedExternalBearerToken {
     access_token: String,
     fetched_at: Instant,
@@ -111,6 +128,7 @@ async fn run_provider_auth_command(
 ) -> io::Result<String> {
     let program = resolve_provider_auth_program(&config.command, &config.cwd)?;
     let mut command = Command::from(codex_utils_process::background_command(&program));
+    launch_environment::apply(command.as_std_mut());
     command
         .args(config.args.iter().map(Deref::deref))
         .envs(env)

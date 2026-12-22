@@ -7,12 +7,12 @@ use codex_http_client::NetworkPolicy;
 use codex_model_provider_info::CredentialExportConfig;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
-use tokio::sync::Mutex;
+use codex_protocol::launch_environment::command_cache::CommandCache;
 
 pub(crate) struct GatewayExport {
     command: CredentialExportConfig,
     policy: NetworkPolicy,
-    cached: Mutex<Option<Arc<str>>>,
+    cached: CommandCache<Arc<str>>,
 }
 
 impl fmt::Debug for GatewayExport {
@@ -26,12 +26,16 @@ impl GatewayExport {
         Self {
             command,
             policy,
-            cached: Mutex::default(),
+            cached: CommandCache::default(),
         }
     }
 
     pub(crate) async fn invalidate(&self) {
-        *self.cached.lock().await = None;
+        self.cached.invalidate().await;
+    }
+
+    pub(crate) fn cached(&self) -> Option<Arc<str>> {
+        self.cached.cached()
     }
 
     #[expect(
@@ -39,7 +43,8 @@ impl GatewayExport {
         reason = "concurrent cache misses must share a single credential export"
     )]
     pub(crate) async fn token(&self) -> Result<Arc<str>> {
-        let mut cached = self.cached.lock().await;
+        let slot = self.cached.current();
+        let mut cached = slot.lock().await;
         if let Some(token) = cached.as_ref() {
             return Ok(Arc::clone(token));
         }

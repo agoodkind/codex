@@ -606,10 +606,7 @@ impl Session {
             );
         }
         // [ag] A later launch must not change credentials between requests in this turn.
-        let task_future = turn_context
-            .launch_environment
-            .clone()
-            .scope_provider(task_future);
+        let task_future = turn_context.launch_environment.clone().scope(task_future);
         let handle = tokio::spawn(storage_originator.scope(task_future));
         let timer = turn_context
             .session_telemetry

@@ -79,7 +79,7 @@ impl CredentialBrokerContext {
                 .filter_map(|key| {
                     env_value(overrides, &key)
                         .map(str::to_string)
-                        .or_else(|| std::env::var(&key).ok())
+                        .or_else(|| codex_launch_environment::var(&key).ok())
                         .map(|value| (key, value))
                 })
                 .collect(),

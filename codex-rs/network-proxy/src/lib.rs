@@ -17,7 +17,6 @@ mod jwt_grant;
 mod jwt_presentation;
 mod mitm;
 mod mitm_hook;
-mod native_certs;
 mod network_policy;
 mod policy;
 mod process_log_metadata;

@@ -20,6 +20,7 @@ pub async fn run_credential_export(
         .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
     let program = &config.command;
     let mut command = Command::from(codex_utils_process::background_command(program));
+    codex_protocol::launch_environment::apply(command.as_std_mut());
     command
         .args(config.args.iter().map(Deref::deref))
         .stdin(Stdio::null())

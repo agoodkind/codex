@@ -2586,12 +2586,14 @@ version = "0.179.0"
 dependencies = [
  "aws-config",
  "aws-credential-types",
+ "aws-runtime",
  "aws-sigv4",
  "aws-smithy-runtime-api",
  "aws-smithy-types",
  "aws-types",
  "bytes",
  "codex-http-client",
+ "codex-launch-environment",
  "codex-utils-rustls-provider",
  "http 1.4.0",
  "http-body 1.0.1",
@@ -2599,11 +2601,14 @@ dependencies = [
  "pretty_assertions",
  "rcgen",
  "rustls",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tokio-rustls",
  "url",
+ "wiremock",
 ]
 
 [[package]]
@@ -4089,6 +4094,7 @@ name = "codex-http-client"
 version = "0.179.0"
 dependencies = [
  "bytes",
+ "codex-launch-environment",
  "codex-utils-cargo-bin",
  "codex-utils-rustls-provider",
  "curl",
@@ -4096,6 +4102,7 @@ dependencies = [
  "http 1.4.0",
  "http-body 1.0.1",
  "httpdate",
+ "hyper-util",
  "native-tls",
  "opentelemetry",
  "opentelemetry_sdk",
@@ -4107,6 +4114,8 @@ dependencies = [
  "rustls-native-certs",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "schannel",
+ "security-framework 3.5.1",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -4191,6 +4200,13 @@ dependencies = [
  "secret-service",
  "security-framework 3.5.1",
  "tracing",
+]
+
+[[package]]
+name = "codex-launch-environment"
+version = "0.179.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
@@ -4686,6 +4702,8 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
+ "codex-http-client",
+ "codex-launch-environment",
  "codex-network-policy-types",
  "codex-utils-absolute-path",
  "codex-utils-home-dir",
@@ -4712,9 +4730,7 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
  "rustls-native-certs",
- "schannel",
  "schemars 0.8.22",
- "security-framework 3.5.1",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -4946,6 +4962,7 @@ dependencies = [
  "codex-execpolicy-rules",
  "codex-extension-items",
  "codex-http-client",
+ "codex-launch-environment",
  "codex-network-policy-types",
  "codex-utils-absolute-path",
  "codex-utils-cached-str",
@@ -6237,7 +6254,6 @@ dependencies = [
  "codex-git-utils",
  "codex-protocol",
  "codex-utils-cargo-bin",
- "codex-utils-process",
  "dunce",
  "pretty_assertions",
  "serde",

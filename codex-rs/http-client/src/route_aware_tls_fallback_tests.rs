@@ -388,7 +388,7 @@ fn use_native_tls_for_direct_route(pool: &RouteAwareClientPool) {
         .build()
         .expect("native TLS client should build");
     pool.clients.lock().expect("client cache lock").insert(
-        OutboundProxyRoute::Direct,
+        super::TransportKey::new(&OutboundProxyRoute::Direct),
         TransportClient::new(client, RequestLogging::Enabled, http::HeaderMap::new()),
     );
 }

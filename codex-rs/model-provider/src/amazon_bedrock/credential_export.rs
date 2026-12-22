@@ -3,8 +3,6 @@
 //! Exported secrets remain in memory; command output is bounded and never logged.
 
 use std::io;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::SystemTime;
 
@@ -13,9 +11,9 @@ use chrono::Utc;
 use codex_aws_auth::AwsAccessKeys;
 use codex_aws_auth::AwsCredentialsProvider;
 use codex_model_provider_info::AwsCredentialExportConfig;
+use codex_protocol::launch_environment::command_cache::CommandCache;
 use serde::Deserialize;
-use tokio::sync::Mutex;
-use tokio::sync::MutexGuard;
+use tokio::sync::OwnedMutexGuard;
 
 const DEFAULT_CREDENTIAL_LIFETIME: Duration = Duration::from_secs(60 * 60);
 const CREDENTIAL_REFRESH_WINDOW: Duration = Duration::from_secs(5 * 60);
@@ -23,8 +21,8 @@ const CREDENTIAL_REFRESH_WINDOW: Duration = Duration::from_secs(5 * 60);
 #[derive(Debug)]
 pub(crate) struct AwsCredentialExport {
     config: AwsCredentialExportConfig,
-    cached: Mutex<Option<CachedCredentials>>,
-    recovery_generation: AtomicU64,
+    cached: CommandCache<CachedCredentials>,
+    recovery_generation: CommandCache<u64>,
 }
 
 #[derive(Debug)]
@@ -36,15 +34,15 @@ struct CachedCredentials {
 /// Keeps cached credentials invalidated while the caller reauthenticates and exports.
 pub(super) struct CredentialExportRefresh<'a> {
     exporter: &'a AwsCredentialExport,
-    cached: MutexGuard<'a, Option<CachedCredentials>>,
+    cached: OwnedMutexGuard<Option<CachedCredentials>>,
 }
 
 impl CredentialExportRefresh<'_> {
     pub(super) async fn refresh(mut self) -> io::Result<()> {
         *self.cached = Some(self.exporter.export_credentials().await?);
-        self.exporter
-            .recovery_generation
-            .fetch_add(1, Ordering::Release);
+        let launches = self.exporter.recovery_generation.current();
+        let mut generation = launches.lock().await;
+        *generation = Some(generation.unwrap_or_default() + 1);
         Ok(())
     }
 }
@@ -130,17 +128,18 @@ impl AwsCredentialExport {
     pub(crate) fn new(config: AwsCredentialExportConfig) -> Self {
         Self {
             config,
-            cached: Mutex::new(None),
-            recovery_generation: AtomicU64::new(0),
+            cached: CommandCache::default(),
+            recovery_generation: CommandCache::default(),
         }
     }
 
     /// Returns None when another overlapping recovery has already completed.
     /// Dropping the guard before refresh succeeds leaves the cache empty.
     pub(super) async fn begin_refresh(&self) -> Option<CredentialExportRefresh<'_>> {
-        let generation = self.recovery_generation.load(Ordering::Acquire);
-        let mut cached = self.cached.lock().await;
-        if self.recovery_generation.load(Ordering::Acquire) != generation {
+        let launches = self.recovery_generation.current();
+        let generation = *launches.lock().await;
+        let mut cached = self.cached.current().lock_owned().await;
+        if *launches.lock().await != generation {
             return None;
         }
         *cached = None;
@@ -162,7 +161,7 @@ impl AwsCredentialsProvider for AwsCredentialExport {
         reason = "cache misses serialize command execution to avoid duplicate credential exports"
     )]
     async fn credentials(&self) -> std::io::Result<AwsAccessKeys> {
-        let mut cached = self.cached.lock().await;
+        let mut cached = self.cached.current().lock_owned().await;
         if let Some(credentials) = cached.as_ref()
             && SystemTime::now() < credentials.refresh_at
         {

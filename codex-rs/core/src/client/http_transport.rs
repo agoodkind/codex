@@ -166,7 +166,7 @@ impl ResponsesTransportCache {
         let url = setup.api_provider.url_for_path("/responses");
         let settings = settings.map(Arc::new);
         let build_settings = settings.clone();
-        let client = tokio::task::spawn_blocking(move || {
+        let build = codex_protocol::launch_environment::capture_blocking(move || {
             create_client_for_route_with_settings(
                 &factory,
                 &url,
@@ -174,9 +174,10 @@ impl ResponsesTransportCache {
                 key.redirects,
                 build_settings,
             )
-        })
-        .await?
-        .map_err(std::io::Error::from)?;
+        });
+        let client = tokio::task::spawn_blocking(build)
+            .await?
+            .map_err(std::io::Error::from)?;
         if let Some(settings) = settings {
             self.0 = Some(Box::new(CachedTransport {
                 key,

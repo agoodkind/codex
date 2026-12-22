@@ -90,6 +90,7 @@ pub struct ResponsesConnectionKey {
     base_url: String,
     routing_header: Option<HeaderValue>,
     auth_revision: Option<u64>,
+    environment: codex_http_client::TransportEnvironment,
 }
 
 impl ResponsesConnectionKey {
@@ -98,6 +99,7 @@ impl ResponsesConnectionKey {
             base_url: provider.base_url.clone(),
             routing_header: provider.headers.get(ACCOUNT_ROUTING_HEADER).cloned(),
             auth_revision,
+            environment: codex_http_client::TransportEnvironment::current(),
         }
     }
 }

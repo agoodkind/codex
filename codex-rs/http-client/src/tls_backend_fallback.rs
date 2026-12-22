@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 use crate::OutboundProxyRoute;
 use crate::client::TransportClient;
+use crate::route_aware_client_pool::TransportKey;
 
 const MAX_CACHED_RUSTLS_DESTINATIONS: usize = 16;
 // Schannel maps TLS alert 70 (protocol_version) to SEC_E_UNSUPPORTED_FUNCTION.
@@ -24,14 +25,14 @@ pub(crate) struct RustlsClientCache {
 #[derive(Default)]
 struct RustlsClientCacheState {
     destinations: HashSet<DestinationRoute>,
-    clients: HashMap<OutboundProxyRoute, TransportClient>,
+    clients: HashMap<TransportKey, TransportClient>,
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct DestinationRoute {
     host: String,
     port: u16,
-    route: OutboundProxyRoute,
+    route: TransportKey,
 }
 
 impl RustlsClientCache {
@@ -51,7 +52,7 @@ impl RustlsClientCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clients
-            .get(route)
+            .get(&TransportKey::new(route))
             .cloned()
     }
 
@@ -83,7 +84,10 @@ impl RustlsClientCache {
                 state.clients.remove(&destination_to_evict.route);
             }
         }
-        state.clients.entry(route.clone()).or_insert(client);
+        state
+            .clients
+            .entry(destination.route.clone())
+            .or_insert(client);
         state.destinations.insert(destination);
     }
 }
@@ -96,7 +100,7 @@ impl DestinationRoute {
         Some(Self {
             host: url.host_str()?.to_ascii_lowercase(),
             port: url.port_or_known_default()?,
-            route: route.clone(),
+            route: TransportKey::new(route),
         })
     }
 }

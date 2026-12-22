@@ -81,10 +81,7 @@ pub(crate) async fn resolve_request_auth(
         )
         .await
     };
-    tokio::spawn(codex_protocol::launch_environment::scope_provider_request(
-        resolve,
-    ))
-    .await?
+    tokio::spawn(codex_protocol::launch_environment::scope(resolve)).await?
 }
 
 /// Capture the selected source's owner before starting work such as a turn or classification.
@@ -139,6 +136,43 @@ impl ResolvedProviderRequest {
     }
 }
 
+// [ag] Reuse a socket only when the helper still selects the same credentials.
+fn command_revision(
+    provider: &dyn ModelProvider,
+    auth: Option<&CodexAuth>,
+    revision: Option<u64>,
+) -> Result<Option<u64>> {
+    use std::hash::BuildHasher;
+    use std::hash::RandomState;
+    use std::sync::LazyLock;
+
+    let info = provider.info();
+    let export = info
+        .gateway_oauth
+        .as_ref()
+        .is_some_and(GatewayOAuthConfig::uses_credential_export);
+    if (!info.has_command_auth() && !export)
+        || codex_protocol::launch_environment::snapshot().is_none()
+    {
+        return Ok(revision);
+    }
+
+    let bearer = if info.has_command_auth() {
+        auth.and_then(CodexAuth::api_key)
+    } else {
+        None
+    };
+    let gateway = if export {
+        provider
+            .gateway_auth_manager()?
+            .and_then(|manager| manager.cached_export())
+    } else {
+        None
+    };
+    static HASHER: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    Ok(Some(HASHER.hash_one((revision, bearer, gateway))))
+}
+
 /// Resolve one attempt, including any workspace route, without mixing credential revisions.
 /// The supplied factory retains the caller's proxy/TLS settings; runtime requests bind its
 /// application policy to the same selected account used to sign the request.
@@ -183,6 +217,10 @@ pub async fn resolve_request(
                 .runtime
                 .as_ref()
                 .map(|selected| selected.runtime().id().to_owned());
+            let revision = runtime_state
+                .map(|state| state.generation)
+                .or(state.map(|state| state.generation));
+            let auth_revision = command_revision(provider, auth.as_ref(), revision)?;
             Ok(ResolvedProviderRequest {
                 auth,
                 auth_owner: resolved_auth
@@ -190,9 +228,7 @@ pub async fn resolve_request(
                     .as_ref()
                     .map(|selected| selected.auth_owner().clone())
                     .or(owner),
-                auth_revision: runtime_state
-                    .map(|state| state.generation)
-                    .or(state.map(|state| state.generation)),
+                auth_revision,
                 api_provider,
                 redirect_policy: if provider
                     .info()
@@ -211,5 +247,5 @@ pub async fn resolve_request(
             })
         }
     });
-    codex_protocol::launch_environment::scope_provider_request(request).await
+    codex_protocol::launch_environment::scope(request).await
 }

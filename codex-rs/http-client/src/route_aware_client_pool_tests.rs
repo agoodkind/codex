@@ -23,6 +23,64 @@ use super::*;
 use crate::OutboundProxyPolicy;
 use crate::request_draft::RequestDraft;
 
+#[tokio::test]
+async fn ag_clients_follow_the_turn_proxy_and_certificate_settings() {
+    use codex_launch_environment::EnvironmentSnapshot;
+
+    let factory = HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault);
+    let pool = RouteAwareClientPool::new(factory.clone(), ClientRouteClass::Api);
+    let url = "https://example.com";
+    let resolve =
+        || pool.client_for_url_with_resolver(url, |url| factory.resolve_proxy_route_async(url));
+    let count = || pool.clients.lock().unwrap().len();
+    let direct = EnvironmentSnapshot::from_vars(HashMap::new());
+    let mut vars = HashMap::from([("HTTPS_PROXY".into(), "http://proxy.example:80".into())]);
+    let original = EnvironmentSnapshot::from_vars(vars.clone());
+    original
+        .scope(async {
+            assert!(matches!(
+                resolve().await.unwrap().0,
+                OutboundProxyRoute::Proxy { .. }
+            ));
+            vars.insert("UNRELATED".into(), "different".into());
+            EnvironmentSnapshot::from_vars(vars.clone())
+                .scope(resolve())
+                .await
+                .unwrap();
+            assert_eq!(count(), 1);
+
+            vars.insert("NO_PROXY".into(), "example.com".into());
+            let excluded = EnvironmentSnapshot::from_vars(vars.clone());
+            assert_eq!(
+                excluded.scope(resolve()).await.unwrap().0,
+                OutboundProxyRoute::Direct
+            );
+            assert_eq!(count(), 2);
+
+            vars.insert(
+                "CODEX_CA_CERTIFICATE".into(),
+                "/missing/codex-test-ca.pem".into(),
+            );
+            let invalid = EnvironmentSnapshot::from_vars(vars);
+            assert!(matches!(
+                invalid.scope(resolve()).await,
+                Err(RouteAwareClientPoolError::Build(
+                    BuildRouteAwareHttpClientError::CustomCa(_)
+                ))
+            ));
+            assert_eq!(
+                direct.scope(resolve()).await.unwrap().0,
+                OutboundProxyRoute::Direct
+            );
+            assert!(matches!(
+                resolve().await.unwrap().0,
+                OutboundProxyRoute::Proxy { .. }
+            ));
+            assert_eq!(count(), 2);
+        })
+        .await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn unix_socket_reuses_authenticated_connection_until_listener_is_replaced() {
@@ -816,7 +874,7 @@ async fn bounds_cached_routes_and_rebuilds_an_evicted_route() {
         assert_eq!(clients.len(), MAX_CACHED_ROUTES);
         routes
             .iter()
-            .find(|(_, route)| !clients.contains_key(*route))
+            .find(|(_, route)| !clients.contains_key(&TransportKey::new(route)))
             .map(|(request_url, _)| request_url.clone())
             .expect("one route should have been evicted")
     };
@@ -827,7 +885,7 @@ async fn bounds_cached_routes_and_rebuilds_an_evicted_route() {
 
     let clients = pool.clients.lock().expect("client cache lock");
     assert_eq!(clients.len(), MAX_CACHED_ROUTES);
-    assert!(clients.contains_key(&routes[&evicted_route]));
+    assert!(clients.contains_key(&TransportKey::new(&routes[&evicted_route])));
 }
 
 #[tokio::test]
@@ -908,7 +966,7 @@ fn managed_request_timeout_covers_queued_transport_construction() {
             pool.clients
                 .lock()
                 .unwrap()
-                .contains_key(&OutboundProxyRoute::TransportDefault)
+                .contains_key(&TransportKey::new(&OutboundProxyRoute::TransportDefault))
         );
         let (_, _, backend) = pool
             .client_for_url_with_resolver(&url, |_| async {

@@ -7054,6 +7054,9 @@ impl Session {
         if !environment.is_managed() {
             return;
         }
+        if let Some(proxy) = self.services.network_proxy.load_full() {
+            proxy.proxy().set_launch_environment(environment);
+        }
         if self
             .services
             .mcp_runtime

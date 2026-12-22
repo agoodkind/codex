@@ -1,4 +1,5 @@
 use crate::unified_exec::output::CapturedStream;
+use codex_protocol::launch_environment::ShellEnvironment;
 use rand::Rng;
 use std::cmp::Reverse;
 use std::collections::HashMap;

@@ -71,26 +71,33 @@ pub fn install<C: Sync + 'static, H: MessageBoardHost + Clone + 'static>(
                     }
                     BoardBackend::Connected(connection) => Arc::new(connection.open(host).await?),
                     BoardBackend::Remote { config, http } => {
-                        let token = match config.bearer_token_env_var {
-                            Some(name) => std::env::var(name).map_err(|_| CodexErr::InvalidRequest(
-                                "message-board credential environment variable is missing or invalid".into(),
-                            ))?,
-                            None => config.bearer_token.ok_or_else(|| CodexErr::InvalidRequest(
-                                "remote message board requires a credential".into(),
-                            ))?.into_inner(),
-                        };
-                        let token = AccessToken::new(token)
-                            .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
                         let http = http
                             .build_client(&config.url, ClientRouteClass::Api)
                             .map_err(|err| CodexErr::Io(std::io::Error::other(err)))?;
+                        let board = match config.bearer_token_env_var {
+                            Some(name) => RemoteAgentMessageBoard::from_environment(
+                                http,
+                                &config.url,
+                                tree,
+                                name,
+                            ),
+                            None => {
+                                let token = config.bearer_token.ok_or_else(|| {
+                                    CodexErr::InvalidRequest(
+                                        "remote message board requires a credential".into(),
+                                    )
+                                })?;
+                                let token = AccessToken::new(token.into_inner())
+                                    .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
+                                RemoteAgentMessageBoard::new(http, &config.url, tree, token)
+                            }
+                        }
+                        .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
                         input.thread_store.insert(host.as_ref().clone());
-                        let board = RemoteAgentMessageBoard::new(http, &config.url, tree, token)
-                            .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?
-                            .with_clock(move |caller| {
-                                let host = host.clone();
-                                Box::pin(async move { host.current_time(caller).await })
-                            });
+                        let board = board.with_clock(move |caller| {
+                            let host = host.clone();
+                            Box::pin(async move { host.current_time(caller).await })
+                        });
                         input.thread_store.get_or_init(|| board)
                     }
                     BoardBackend::InMemory => Arc::new(in_memory_boards.open(tree, host).await),
