@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::app_event::RateLimitReadError;
+use crate::status::ProviderSection;
+use crate::status::ProviderValue;
 use crate::status::provider_limit_rows;
-use crate::status::render_status_limit_progress_bar;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
 use codex_config::config_toml::is_reserved_model_provider_id;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
@@ -17,7 +18,7 @@ pub(super) struct ProviderLimits {
     readings: BTreeMap<(String, String), ProviderRateLimits>,
     refresh: Option<Uuid>,
     active_refresh_failed: bool,
-    sections: BTreeMap<String, Vec<(String, String)>>,
+    sections: BTreeMap<String, Vec<(String, ProviderValue)>>,
     next_update: Option<i64>,
 }
 
@@ -96,8 +97,8 @@ fn count(value: u64) -> String {
         .unwrap_or_else(|_| value.to_string())
 }
 
-fn limit_rows(reading: &ProviderRateLimits, now: i64, rows: &mut Vec<(String, String)>) {
-    rows.push(("Model".into(), reading.model.clone()));
+fn limit_rows(reading: &ProviderRateLimits, now: i64, rows: &mut Vec<(String, ProviderValue)>) {
+    rows.push(("Model".into(), reading.model.as_str().into()));
     for (name, limit) in limits(reading) {
         if !fresh(limit, now) {
             rows.push((name.into(), "Expired".into()));
@@ -109,12 +110,9 @@ fn limit_rows(reading: &ProviderRateLimits, now: i64, rows: &mut Vec<(String, St
             "tokens"
         };
         let mut parts = Vec::new();
-        if let Some(value) = percent(limit) {
-            parts.push(format!(
-                "{} {} left",
-                render_status_limit_progress_bar(value),
-                percentage(value)
-            ));
+        let remaining = percent(limit);
+        if let Some(value) = remaining {
+            parts.push(format!("{} left", percentage(value)));
         }
         match (limit.remaining, limit.limit) {
             (Some(left), Some(total)) => {
@@ -127,7 +125,13 @@ fn limit_rows(reading: &ProviderRateLimits, now: i64, rows: &mut Vec<(String, St
         if let Some(at) = limit.resets_at_ms {
             parts.push(reset_text(at, now));
         }
-        rows.push((name.into(), parts.join(" · ")));
+        rows.push((
+            name.into(),
+            ProviderValue {
+                text: parts.join(" · "),
+                remaining,
+            },
+        ));
     }
 }
 
@@ -382,15 +386,18 @@ impl ChatWidget {
         };
         let ids = self.status_provider_ids();
         if ids.len() == 1 && !self.uses_provider_limits() {
+            report.set_provider_sections(Vec::new(), /*active_is_third_party*/ false);
             return;
         }
         let mut sections = Vec::new();
         for id in ids {
             let active = id == self.quota_provider_id();
-            let mut label = self.provider_name(&id).to_owned();
-            if active {
-                label.push_str(" (active)");
-            }
+            let group_account = self
+                .config
+                .model_providers
+                .get(&id)
+                .and_then(|info| info.account_group())
+                .map(|(group, account)| (group.to_owned(), account.to_owned()));
             let mut rows = Vec::new();
             for reading in self
                 .provider_limits
@@ -424,6 +431,18 @@ impl ChatWidget {
             } else if let Some(extra) = self.provider_limits.sections.get(&id) {
                 rows.extend(extra.iter().cloned());
             }
+            let usage = self
+                .background_usage
+                .provider_rows(&self.provider_usage, Some(&id));
+            // [ag] A built-in provider can exist without a configured account.
+            if !active
+                && id == OPENAI_PROVIDER_ID
+                && !self.has_chatgpt_account
+                && rows.is_empty()
+                && usage.is_empty()
+            {
+                continue;
+            }
             if rows.is_empty() {
                 let missing = if active
                     && matches!(
@@ -436,13 +455,22 @@ impl ChatWidget {
                 };
                 rows.push(("Limits".into(), missing.into()));
             }
-            rows.extend(
-                self.background_usage
-                    .provider_rows(&self.provider_usage, Some(&id))
-                    .into_iter()
-                    .map(|(key, value)| (key.to_string(), value)),
-            );
-            sections.push((label, rows));
+            rows.extend(usage.into_iter().map(|(key, text)| {
+                (
+                    key.to_string(),
+                    ProviderValue {
+                        text,
+                        remaining: None,
+                    },
+                )
+            }));
+            sections.push(ProviderSection {
+                name: self.provider_name(&id).to_owned(),
+                id,
+                active,
+                group_account,
+                fields: rows,
+            });
         }
         report.set_provider_sections(sections, self.uses_provider_limits());
     }

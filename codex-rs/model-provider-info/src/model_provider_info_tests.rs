@@ -116,6 +116,25 @@ fn ag_model_settings_validate_reasoning_levels_and_default() {
 }
 
 #[test]
+fn ag_provider_group_and_account_require_both_labels() {
+    let provider: ModelProviderInfo =
+        toml::from_str("name = 'Work gateway'\ngroup = ' Lab '\naccount = ' Work '").unwrap();
+    provider.validate().unwrap();
+    assert_eq!(provider.account_group(), Some(("Lab", "Work")));
+    assert_eq!(provider.name, "Work gateway");
+    for invalid in [
+        "group = 'Lab'",
+        "account = 'Work'",
+        "group = '  '\naccount = 'Work'",
+        "group = 'Lab'\naccount = ''",
+        "group = 'Lab'\naccount = \"line\\nbreak\"",
+    ] {
+        let provider: ModelProviderInfo = toml::from_str(invalid).unwrap();
+        assert!(provider.validate().is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn ag_provider_models_require_unique_nonempty_ids() {
     for models in ["[]", "['']", "[' gpt']", "['a', 'a']"] {
         let provider: ModelProviderInfo = toml::from_str(&format!("models = {models}")).unwrap();
@@ -138,6 +157,8 @@ base_url = "http://localhost:11434/v1"
         base_url: Some("http://localhost:11434/v1".into()),
         model_catalog_url: None,
         models: None,
+        group: None,
+        account: None,
         model_settings: Default::default(),
         usage_url: None,
         env_key: None,
@@ -181,6 +202,8 @@ query_params = { api-version = "2025-04-01-preview" }
         base_url: Some("https://xxxxx.openai.azure.com/openai".into()),
         model_catalog_url: None,
         models: None,
+        group: None,
+        account: None,
         model_settings: Default::default(),
         usage_url: None,
         env_key: Some("AZURE_OPENAI_API_KEY".into()),
@@ -228,6 +251,8 @@ supports_standalone_web_search = true
         base_url: Some("https://example.com".into()),
         model_catalog_url: None,
         models: None,
+        group: None,
+        account: None,
         model_settings: Default::default(),
         usage_url: None,
         env_key: Some("API_KEY".into()),
@@ -422,6 +447,8 @@ fn test_create_amazon_bedrock_provider() {
             base_url: None,
             model_catalog_url: None,
             models: None,
+            group: None,
+            account: None,
             model_settings: Default::default(),
             usage_url: None,
             env_key: None,

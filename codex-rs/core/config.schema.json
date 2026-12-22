@@ -3535,6 +3535,10 @@
       "additionalProperties": false,
       "description": "Serializable representation of a provider definition.",
       "properties": {
+        "account": {
+          "description": "[ag] Account label under the group heading. The model picker still uses name.",
+          "type": "string"
+        },
         "auth": {
           "allOf": [
             {
@@ -3593,6 +3597,10 @@
             }
           ],
           "description": "Gateway access token from OAuth or a credential export command."
+        },
+        "group": {
+          "description": "[ag] Group heading in the Providers tab. Set this together with account.",
+          "type": "string"
         },
         "http_headers": {
           "additionalProperties": {

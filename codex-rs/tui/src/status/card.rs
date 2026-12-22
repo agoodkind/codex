@@ -952,8 +952,8 @@ impl StatusReport {
             .provider_sections
             .first()
             .filter(|_| rate_limit_state.active_is_third_party);
-        if let Some((_, fields)) = active_provider {
-            for (label, _) in fields {
+        if let Some(provider) = active_provider {
+            for (label, _) in &provider.fields {
                 push_label(&mut labels, &mut seen, label);
             }
         } else {
@@ -1083,7 +1083,7 @@ impl StatusReport {
             // [ag] The full report already includes all providers.
             if tabbed {
                 overview.push(ReportRow::spacer());
-                overview.extend(provider_rows(section, &formatter));
+                overview.extend(provider_rows(section, &formatter, None, value_width));
             }
         } else {
             overview.extend(self.rate_limit_rows(&rate_limit_state, available_width, &formatter));

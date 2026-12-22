@@ -219,6 +219,12 @@ pub struct ModelProviderInfo {
     /// List these model IDs in the picker instead of requesting a catalog.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<String>>,
+    /// [ag] Group heading in the Providers tab. Set this together with account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// [ag] Account label under the group heading. The model picker still uses name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// Configure reasoning by model ID without replacing provider discovery.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub model_settings: BTreeMap<String, ModelReasoningSettings>,
@@ -414,7 +420,26 @@ other non-default provider fields are not supported"
         Ok(())
     }
 
+    /// [ag] Display labels for a single account in the Providers tab.
+    pub fn account_group(&self) -> Option<(&str, &str)> {
+        Some((
+            self.group.as_deref()?.trim(),
+            self.account.as_deref()?.trim(),
+        ))
+    }
+
     pub fn validate(&self) -> std::result::Result<(), String> {
+        match (&self.group, &self.account) {
+            (None, None) => {}
+            (Some(group), Some(account)) => {
+                for (field, label) in [("group", group), ("account", account)] {
+                    if label.trim().is_empty() || label.chars().any(char::is_control) {
+                        return Err(format!("{field} must be a non-empty, single-line label"));
+                    }
+                }
+            }
+            _ => return Err("set both group and account on the same model provider".into()),
+        }
         for (id, settings) in &self.model_settings {
             settings.validate(id)?;
         }
@@ -657,6 +682,8 @@ other non-default provider fields are not supported"
             base_url,
             model_catalog_url: None,
             models: None,
+            group: None,
+            account: None,
             model_settings: Default::default(),
             usage_url: None,
             env_key: None,
@@ -716,6 +743,8 @@ other non-default provider fields are not supported"
             base_url: None,
             model_catalog_url: None,
             models: None,
+            group: None,
+            account: None,
             model_settings: Default::default(),
             usage_url: None,
             env_key: None,
@@ -765,6 +794,8 @@ other non-default provider fields are not supported"
             base_url: None,
             model_catalog_url: None,
             models: None,
+            group: None,
+            account: None,
             model_settings: Default::default(),
             usage_url: None,
             env_key: None,
@@ -1026,6 +1057,8 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         base_url: Some(base_url.into()),
         model_catalog_url: None,
         models: None,
+        group: None,
+        account: None,
         model_settings: Default::default(),
         usage_url: None,
         env_key: None,

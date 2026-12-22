@@ -31,13 +31,14 @@ pub(crate) use helpers::format_directory_display;
 pub(crate) use helpers::format_reset_timestamp;
 pub(crate) use helpers::format_tokens_compact;
 pub(crate) use helpers::plan_type_display_name;
+pub(crate) use providers::ProviderSection;
+pub(crate) use providers::ProviderValue;
 pub(crate) use providers::provider_limit_rows;
 pub(crate) use rate_limits::RateLimitSnapshotDisplay;
 pub(crate) use rate_limits::RateLimitWindowDisplay;
 #[cfg(test)]
 pub(crate) use rate_limits::rate_limit_snapshot_display;
 pub(crate) use rate_limits::rate_limit_snapshot_display_for_limit;
-pub(crate) use rate_limits::render_status_limit_progress_bar;
 pub(crate) use thread_usage::format_credit_micros;
 pub(crate) use thread_usage::format_estimated_usd_micros;
 pub(crate) use thread_usage::thread_cost_micros;

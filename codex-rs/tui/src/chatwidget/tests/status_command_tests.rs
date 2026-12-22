@@ -1,5 +1,6 @@
 use super::*;
 use crate::chatwidget::ThreadUsageOutcome;
+use crate::status::ProviderSection;
 use assert_matches::assert_matches;
 use codex_app_server_protocol::ThreadUsage;
 use codex_app_server_protocol::ThreadUsageBreakdownGroup;
@@ -19,20 +20,18 @@ async fn ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selec
         chrono::Local::now(),
     )];
     status.finish_rate_limit_refresh(&limits, None, chrono::Local::now());
+    let section = |name: &str, fields| ProviderSection {
+        id: name.into(),
+        name: name.into(),
+        active: name == "Clyde",
+        group_account: None,
+        fields,
+    };
     let sections = |remaining: &str| {
         vec![
-            (
-                "Clyde".into(),
-                vec![("Request limit".into(), "98% left".into())],
-            ),
-            (
-                "ChatGPT".into(),
-                crate::status::provider_limit_rows(&limits),
-            ),
-            (
-                "Other".into(),
-                vec![("Request limit".into(), remaining.into())],
-            ),
+            section("Clyde", vec![("Request limit".into(), "98% left".into())]),
+            section("ChatGPT", crate::status::provider_limit_rows(&limits)),
+            section("Other", vec![("Request limit".into(), remaining.into())]),
         ]
     };
     status.set_provider_sections(sections("75% left"), true);
@@ -63,6 +62,200 @@ async fn ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selec
         Some(AppEvent::CopySelection { text, .. }) if text.as_ref() == "60% left"
     );
     assert!(status.copy_text().contains("60% left"));
+}
+
+#[tokio::test]
+async fn ag_status_groups_accounts_without_combining_usage() {
+    use crate::app_event::RateLimitReadError;
+    use codex_app_server_protocol::GetAccountRateLimitsResponse;
+    use codex_model_provider_info::ModelProviderInfo;
+
+    let (mut chat, mut events, _) = make_chatwidget_manual(None).await;
+    set_chatgpt_auth(&mut chat);
+    chat.thread_id = Some(ThreadId::new());
+    for (id, group, account) in [
+        ("a", "Beta", "Team"),
+        ("b", "Alpha", "Team"),
+        ("c", "Beta", "Personal"),
+    ] {
+        chat.config.model_providers.insert(
+            id.into(),
+            ModelProviderInfo {
+                name: format!("Full name {id}"),
+                group: Some(group.into()),
+                account: Some(account.into()),
+                usage_url: Some(format!("https://{id}.example.com/v1/usage/me").into()),
+                ..Default::default()
+            },
+        );
+    }
+    let weekly = |id: &str, used: i32| -> GetAccountRateLimitsResponse {
+        serde_json::from_value(serde_json::json!({"rateLimits": {
+            "limitId": id, "limitName": format!("Full name {id}"),
+            "secondary": {"usedPercent": used, "windowDurationMins": 10080}
+        }}))
+        .unwrap()
+    };
+    chat.show_status(None);
+    let requests = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::ReadProviderUsage {
+                request_id,
+                provider_id,
+            } => Some((provider_id, request_id)),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    chat.finish_provider_status(requests["c"], "c".into(), Ok(weekly("c", 23)));
+    chat.finish_provider_status(requests["b"], "b".into(), Ok(weekly("b", 62)));
+    chat.finish_provider_status(
+        requests["a"],
+        "a".into(),
+        Err(RateLimitReadError::UsageUnavailable),
+    );
+    chat.handle_key_event(KeyCode::Left.into());
+    let wide = render_bottom_popup_at_size(&chat, 110, 36);
+    let (first, rest) = wide.split_once("Alpha").expect("first group");
+    assert!(first.contains("ChatGPT (active)"), "{wide}");
+    let (alpha, beta) = rest.split_once("Beta").expect("second group");
+    assert!(
+        alpha.contains("Team") && alpha.contains("38% left"),
+        "{wide}"
+    );
+    let (personal, team) = beta.split_once("Team").expect("second Beta account");
+    assert!(
+        personal.contains("Personal") && personal.contains("77% left"),
+        "{wide}"
+    );
+    assert!(team.contains("Could not refresh"), "{wide}");
+    assert_eq!(wide.matches("Weekly limit").count(), 2, "{wide}");
+    assert!(!wide.contains("Full name"), "{wide}");
+    let copy = report(&chat).copy_text();
+    assert_eq!(copy.matches("\nBeta\n").count(), 1, "{copy}");
+    assert_eq!(copy.matches("\n  Team\n").count(), 2, "{copy}");
+
+    chat.set_model_provider("a");
+    chat.config.model_providers.remove("b");
+    chat.show_status(None);
+    chat.on_provider_usage_read(&weekly("a", 10).rate_limits);
+    chat.finish_provider_status(requests["c"], "c".into(), Ok(weekly("c", 99)));
+    let overview = render_bottom_popup_at_size(&chat, 100, 28);
+    assert!(overview.contains("Full name a (active)"), "{overview}");
+    chat.handle_key_event(KeyCode::Left.into());
+    let narrow = render_bottom_popup_at_size(&chat, 42, 34);
+    assert!(
+        !narrow.contains("Alpha") && !narrow.contains("1% left"),
+        "{narrow}"
+    );
+    let (active, sibling) = narrow.split_once("Personal").expect("sibling");
+    assert!(
+        active
+            .lines()
+            .any(|line| line.contains("Weekly limit") && line.contains("90% left")),
+        "{narrow}"
+    );
+    assert!(wide.contains('█'), "{wide}");
+    assert!(
+        active.contains("Team (active)") && active.contains("90% left"),
+        "{narrow}"
+    );
+    assert!(sibling.contains("ChatGPT"), "{narrow}");
+
+    chat.set_model_provider("openai");
+    chat.show_status(None);
+    chat.config.model_providers.remove("a");
+    chat.config.model_providers.remove("c");
+    let refresh = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::ReadProviderUsage {
+                request_id,
+                provider_id,
+            } if provider_id == "a" => Some(request_id),
+            _ => None,
+        })
+        .last()
+        .expect("pending read for the removed account");
+    chat.finish_provider_status(refresh, "a".into(), Ok(weekly("a", 4)));
+    assert!(!report(&chat).tab_titles().contains(&"Providers"));
+}
+
+#[tokio::test]
+async fn ag_status_omits_empty_inactive_builtin_account() {
+    use crate::app_event::RateLimitReadError;
+    let (mut chat, mut events, _) = make_chatwidget_manual(None).await;
+    chat.config.model_providers.insert(
+        "work".into(),
+        codex_model_provider_info::ModelProviderInfo {
+            name: "Lab (Work)".into(),
+            group: Some("Lab".into()),
+            account: Some("Work".into()),
+            ..Default::default()
+        },
+    );
+    chat.set_model_provider("work");
+    chat.has_chatgpt_account = false;
+    chat.show_status(None);
+    while let Ok(event) = events.try_recv() {
+        if let AppEvent::ReadProviderUsage {
+            request_id,
+            provider_id,
+        } = event
+        {
+            chat.finish_provider_status(
+                request_id,
+                provider_id,
+                Err(RateLimitReadError::UsageUnavailable),
+            );
+        }
+    }
+    chat.handle_key_event(KeyCode::Left.into());
+    let providers = render_bottom_popup(&chat, 96);
+    assert!(providers.contains("Work (active)"), "{providers}");
+    assert!(!providers.contains("OpenAI"), "{providers}");
+}
+
+#[tokio::test]
+async fn ag_status_keeps_provider_selection_after_group_reordering() {
+    let (mut chat, mut events, _) = make_chatwidget_manual(None).await;
+    chat.show_status(None);
+    let status = report(&chat);
+    let account = |id: &str, label: &str, value: &str| ProviderSection {
+        id: id.into(),
+        name: "Same full name".into(),
+        active: false,
+        group_account: Some(("Cloud".into(), label.into())),
+        fields: vec![("Weekly limit".into(), value.into())],
+    };
+    status.set_provider_sections(
+        vec![
+            account("b", "Work", "75% left"),
+            account("a", "Work", "50% left"),
+        ],
+        false,
+    );
+    chat.handle_key_event(KeyCode::Left.into());
+    let providers = render_bottom_popup(&chat, 96);
+    let (first, last) = providers.split_once("Work (b)").expect("second ID");
+    assert!(
+        first.contains("Work (a)") && last.contains("75% left"),
+        "{providers}"
+    );
+    chat.handle_key_event(KeyCode::End.into());
+    status.set_provider_sections(
+        vec![
+            account("a", "Work", "49% left"),
+            account("b", "Home", "74% left"),
+        ],
+        false,
+    );
+    let short = render_bottom_popup_at_size(&chat, 42, 9);
+    assert!(short.contains("74% left"), "{short}");
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert_matches!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .find(|event| matches!(event, AppEvent::CopySelection { .. })),
+        Some(AppEvent::CopySelection { text, .. }) if text.as_ref() == "74% left"
+    );
 }
 
 #[tokio::test]
