@@ -390,8 +390,6 @@ Apple silicon, Linux x86-64, and Linux ARM64 releases share one **Build CLI** st
 
 Before CLI compilation on Linux, Cargo builds and strips `bwrap`, the sandbox helper. GitHub Actions calculates its checksum and stops if the checksum is empty. Codex embeds that checksum. Each Linux package includes both executables, plus other helpers and voice resources from OpenAI’s release. Each Linux archive has a Sigstore signature bundle.
 
-Both Linux targets link with LLD. Upstream setup selects it for x86-64, and the fork release workflow selects it for ARM64.
-
 GitHub Actions reports elapsed time, CPU use, and peak memory for each complete CLI build. A Linux control group measures each build and its `sccache` server together. Peak memory includes file cache. Each fully occupied CPU counts as 100% usage.
 
 Peak process RSS shows how much physical memory a single process under Cargo used at its peak. This measurement excludes the separate cache server.
