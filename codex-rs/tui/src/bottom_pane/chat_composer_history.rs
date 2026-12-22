@@ -1124,7 +1124,7 @@ mod tests {
         let tx = AppEventSender::new(tx);
         let mut history = ChatComposerHistory::new();
         history.set_metadata(test_thread_id(), /*log_id*/ 1, /*entry_count*/ 1);
-        let mut search = |history: &mut ChatComposerHistory, query: &str| {
+        let search = |history: &mut ChatComposerHistory, query: &str| {
             history.search(
                 query,
                 HistorySearchDirection::Older,
