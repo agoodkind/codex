@@ -11,6 +11,36 @@ type Variables = HashMap<String, String>;
 static LAUNCH: Mutex<Option<std::io::Result<Variables>>> = Mutex::new(None);
 static CURRENT: RwLock<Option<EnvironmentSnapshot>> = RwLock::new(None);
 
+// [ag] Keep the selected key and headers together across awaits and auth tasks.
+tokio::task_local! {
+    static PROVIDER_ENVIRONMENT: EnvironmentSnapshot;
+}
+
+fn provider_environment() -> Option<EnvironmentSnapshot> {
+    PROVIDER_ENVIRONMENT
+        .try_with(Clone::clone)
+        .ok()
+        .or_else(EnvironmentSnapshot::managed_current)
+}
+
+pub fn provider_var(name: &str) -> Option<String> {
+    match provider_environment() {
+        Some(environment) => environment.vars().get(name).cloned(),
+        None => std::env::var(name).ok(),
+    }
+}
+
+// Capture before spawning because Tokio does not inherit task-local values.
+pub fn scope_provider_request<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    let environment = provider_environment();
+    async move {
+        match environment {
+            Some(environment) => environment.scope_provider(future).await,
+            None => future.await,
+        }
+    }
+}
+
 fn exported() -> Variables {
     std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
@@ -78,6 +108,14 @@ fn scrub(vars: &mut Variables) {
 }
 
 impl EnvironmentSnapshot {
+    pub async fn scope_provider<F: Future>(self, future: F) -> F::Output {
+        if self.is_managed() {
+            PROVIDER_ENVIRONMENT.scope(self, future).await
+        } else {
+            future.await
+        }
+    }
+
     pub fn managed() -> bool {
         CURRENT.read().expect("daemon environment lock").is_some()
     }

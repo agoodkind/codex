@@ -18,6 +18,7 @@ use codex_protocol::config_types::ModelProviderAuthInfo;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::EnvVarError;
 use codex_protocol::error::Result as CodexResult;
+use codex_protocol::launch_environment::provider_var;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_redacted_string::RedactedString;
 use http::HeaderMap;
@@ -537,7 +538,7 @@ other non-default provider fields are not supported"
 
         if let Some(env_headers) = &self.env_http_headers {
             for (header, env_var) in env_headers {
-                if let Ok(val) = std::env::var(env_var)
+                if let Some(val) = provider_var(env_var)
                     && !val.trim().is_empty()
                     && let (Ok(name), Ok(value)) =
                         (HeaderName::try_from(header), HeaderValue::try_from(val))
@@ -607,8 +608,7 @@ other non-default provider fields are not supported"
     pub fn api_key(&self) -> CodexResult<Option<String>> {
         match &self.env_key {
             Some(env_key) => {
-                let api_key = std::env::var(env_key)
-                    .ok()
+                let api_key = provider_var(env_key)
                     .filter(|v| !v.trim().is_empty())
                     .ok_or_else(|| {
                         CodexErr::EnvVar(EnvVarError {

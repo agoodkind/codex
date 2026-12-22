@@ -3,6 +3,8 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::Weak;
 
 use crate::GatewayAuthManager;
 use codex_api::ApiError;
@@ -13,6 +15,7 @@ use codex_features::RuntimeAuthMode;
 use codex_login::AuthManager;
 use codex_login::AuthManagerConfig;
 use codex_login::AuthManagerInitializationError;
+use codex_login::AuthRuntimeConfig;
 use codex_login::CodexAuth;
 use codex_login::WorkspaceRoutingRequest;
 use codex_login::default_client::ClientRedirectPolicy;
@@ -20,7 +23,6 @@ use codex_model_provider_info::GatewayOAuthConfig;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_models_manager::cache::ModelsCache;
 use codex_models_manager::manager::ModelCatalogSettings;
-use codex_models_manager::manager::ModelsEndpointClient;
 use codex_models_manager::manager::OpenAiModelsManager;
 use codex_models_manager::manager::SharedModelsManager;
 use codex_models_manager::manager::StaticModelsManager;
@@ -490,11 +492,46 @@ pub(crate) fn create_model_provider_with_runtime(
     ))
 }
 
+// [ag] Keep the same owner while a request or connection still uses this key.
+// Retain only runtime settings from the login manager for a named key.
+#[derive(Clone, Debug)]
+pub(crate) enum ProviderAuthSource {
+    Fixed(Option<Arc<AuthManager>>),
+    NamedKey {
+        runtime: AuthRuntimeConfig,
+        owners: Arc<Mutex<Vec<Weak<AuthManager>>>>,
+    },
+}
+
+impl ProviderAuthSource {
+    pub(crate) fn manager(&self, info: &ModelProviderInfo) -> Option<Arc<AuthManager>> {
+        let (runtime, owners) = match self {
+            Self::Fixed(manager) => return manager.clone(),
+            Self::NamedKey { runtime, owners } => (runtime, owners),
+        };
+        let key = info.api_key().ok()??;
+        let mut owners = owners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        owners.retain(|owner| owner.strong_count() != 0);
+        if let Some(manager) = owners.iter().filter_map(Weak::upgrade).find(|manager| {
+            manager
+                .auth_cached()
+                .is_some_and(|auth| auth.api_key() == Some(key.as_str()))
+        }) {
+            return Some(manager);
+        }
+        let manager = AuthManager::from_api_key(&key, runtime.clone());
+        owners.push(Arc::downgrade(&manager));
+        Some(manager)
+    }
+}
+
 /// Runtime model provider that orchestrates primary and gateway credentials.
 #[derive(Clone, Debug)]
 struct ConfiguredModelProvider {
     info: ModelProviderInfo,
-    auth_manager: Option<Arc<AuthManager>>,
+    auth_source: ProviderAuthSource,
     // Construct eagerly; report setup failures when auth is requested because the factory is infallible.
     gateway_auth_manager: Option<Result<Arc<GatewayAuthManager>, String>>,
     runtime_auth: Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
@@ -544,16 +581,12 @@ impl ConfiguredModelProvider {
                 .ok_or_else(|| "gateway_oauth requires auth runtime configuration".to_string())?;
             GatewayAuthManager::new(&info, config, manager).map(Arc::new)
         });
-        // [ag] Keep account recovery and attestation scoped to the selected key.
-        // A missing variable must not expose the ambient account. Request setup
-        // resolves the key again and reports the missing variable to the caller.
-        let auth_manager = if info.env_key.is_some() {
-            auth_manager.and_then(|manager| match info.api_key() {
-                Ok(Some(key)) => Some(AuthManager::from_api_key(&key, manager.runtime_config())),
-                Ok(None) | Err(_) => None,
-            })
-        } else {
-            auth_manager_for_provider(auth_manager, &info)
+        let auth_source = match (info.env_key.as_ref(), auth_manager) {
+            (Some(_), Some(manager)) => ProviderAuthSource::NamedKey {
+                runtime: manager.runtime_config(),
+                owners: Arc::default(),
+            },
+            (_, manager) => ProviderAuthSource::Fixed(auth_manager_for_provider(manager, &info)),
         };
         let runtime_for_destination = |destination: Option<&str>| {
             runtime_auth.clone().filter(|_| {
@@ -590,7 +623,7 @@ impl ConfiguredModelProvider {
         );
         Self {
             info,
-            auth_manager,
+            auth_source,
             gateway_auth_manager,
             runtime_auth: inference_runtime_auth,
             catalog_runtime_auth,
@@ -603,7 +636,7 @@ impl ConfiguredModelProvider {
     ) -> codex_protocol::error::Result<ResolvedProviderAuth> {
         let resolved = resolve_request_auth(
             self.info.clone(),
-            self.auth_manager.clone(),
+            self.auth_manager(),
             self.runtime_auth.clone(),
             scope,
             self.info.base_url.clone(),
@@ -654,7 +687,7 @@ impl ModelProvider for ConfiguredModelProvider {
 
     fn approval_review_preferred_model(&self) -> &'static str {
         if self
-            .auth_manager
+            .auth_manager()
             .as_ref()
             .and_then(|auth_manager| auth_manager.auth_cached())
             .is_some_and(|auth| auth.is_api_key_auth())
@@ -666,7 +699,7 @@ impl ModelProvider for ConfiguredModelProvider {
     }
 
     fn auth_manager(&self) -> Option<Arc<AuthManager>> {
-        self.auth_manager.clone()
+        self.auth_source.manager(&self.info)
     }
 
     fn gateway_auth_manager(&self) -> std::io::Result<Option<Arc<GatewayAuthManager>>> {
@@ -688,7 +721,7 @@ impl ModelProvider for ConfiguredModelProvider {
     }
 
     fn supports_attestation(&self) -> bool {
-        self.auth_manager
+        self.auth_manager()
             .as_ref()
             .and_then(|auth_manager| auth_manager.auth_cached())
             .is_some_and(|auth| auth.is_chatgpt_auth())
@@ -696,7 +729,7 @@ impl ModelProvider for ConfiguredModelProvider {
 
     fn auth(&self) -> ModelProviderFuture<'_, Option<CodexAuth>> {
         Box::pin(async move {
-            match self.auth_manager.as_ref() {
+            match self.auth_manager() {
                 Some(auth_manager) => auth_manager.auth().await,
                 None => None,
             }
@@ -719,11 +752,13 @@ impl ModelProvider for ConfiguredModelProvider {
         scope: Option<ProviderAuthScope>,
     ) -> ModelProviderFuture<'_, codex_protocol::error::Result<(Provider, ResolvedProviderAuth)>>
     {
-        Box::pin(async move {
-            let resolved = self.resolve_auth(scope).await?;
-            let provider = self.api_provider_for_auth(resolved.credential.as_ref())?;
-            Ok((provider, resolved))
-        })
+        Box::pin(codex_protocol::launch_environment::scope_provider_request(
+            async move {
+                let resolved = self.resolve_auth(scope).await?;
+                let provider = self.api_provider_for_auth(resolved.credential.as_ref())?;
+                Ok((provider, resolved))
+            },
+        ))
     }
 
     fn api_auth(
@@ -754,7 +789,7 @@ impl ModelProvider for ConfiguredModelProvider {
 
     fn account_state(&self) -> ProviderAccountResult {
         let account = if self.info.requires_openai_auth {
-            self.auth_manager
+            self.auth_manager()
                 .as_ref()
                 .and_then(|auth_manager| {
                     let auth = auth_manager.auth_cached()?;
@@ -813,11 +848,7 @@ impl ModelProvider for ConfiguredModelProvider {
     ) -> SharedModelsManager {
         // [ag] Keep a named API key independent of the signed-in account's catalog.
         let byok = self.info.env_key.is_some();
-        let auth_manager = if byok {
-            None
-        } else {
-            self.auth_manager.clone()
-        };
+        let auth_manager = if byok { None } else { self.auth_manager() };
         if let Some(ids) = &self.info.models {
             let mut catalog = models_from_ids(ids.iter().cloned());
             apply_model_settings(&self.info, &mut catalog.models);
@@ -836,15 +867,15 @@ impl ModelProvider for ConfiguredModelProvider {
             ));
         }
         let endpoint = Arc::new(
-            OpenAiModelsEndpoint::new(
+            OpenAiModelsEndpoint::with_auth_source(
                 self.info.clone(),
-                self.auth_manager.clone(),
+                self.auth_source.clone(),
                 self.gateway_auth_manager.clone(),
             )
             .with_runtime_auth(self.catalog_runtime_auth.clone()),
         );
         let settings = if byok {
-            settings.for_api_key(endpoint.identity())
+            settings.for_api_key()
         } else {
             settings
         };

@@ -59,7 +59,7 @@ The next turn sends the conversation history to the selected provider. A running
 
 Saved and temporary side chats start with the parent chat’s model. Use `/model` in a side chat to change only that chat. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
 
-Configure one provider per API key. Set each environment variable on the machine that runs the app server. This example adds an OpenAI key and a gateway that implements the Responses API.
+Configure one provider per API key. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
 
 ```toml
 [model_providers.personal]
@@ -236,6 +236,8 @@ On macOS and Linux, Codex starts each managed background server with exports fro
 Each new interactive launch captures terminal exports before Codex reads its private environment file or modifies `PATH`. Codex replaces shared variables in memory only after verifying a local socket connection under one user account. Older servers trigger an update warning. Reconnecting a client does not restore earlier values.
 
 Every conversation on that server uses updated variables on its next turn, including conversations in Remote Control. For example, if a terminal removes an export before launching Codex, new turns omit that variable. Active turns finish with their original values. Each conversation retains its own working directory.
+
+The model picker reads `env_key` and `env_http_headers` from the latest launch. For example, after a new launch changes `WORK_API_KEY`, the picker uses the new key’s catalog. An active turn keeps its original key and headers. If a launch removes the key, Codex reports the missing variable even if the server started with a value.
 
 Explicit `shell_environment_policy.set` values override terminal exports for shell commands. Hooks and Model Context Protocol (MCP) servers apply their own access rules. Codex refreshes local MCP connections when variables they use change.
 
@@ -452,6 +454,7 @@ Fork Rust tests:
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields`, `ag_updates_distinguishes_running_and_installed_versions` |
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
+| [Provider credentials](../codex-rs/model-provider/tests/provider_environment.rs) | `ag_provider_uses_launch_credentials_for_models_and_inference` |
 | [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [Terminal selection](../codex-rs/tui/src/app_server_session.rs) | `ag_prompt_hook_context_only_sends_user_selected_local_values` |

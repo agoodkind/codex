@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #115](https://github.com/agoodkind/codex/pull/115)
+
+- The model picker now uses provider keys and HTTP headers from the latest local launch. Active turns keep their original values. Codex selects each key’s model cache separately and reports a missing variable when a launch removes the key.
+- A provider integration test checks model discovery, request authentication, and cache selection across key changes and removal.
+
 ## [PR #114](https://github.com/agoodkind/codex/pull/114)
 
 - Codex discovers custom models even when the catalog omits priority, verbosity support, experimental tools, or model instructions. It preserves the reasoning levels and context window that each provider advertises.

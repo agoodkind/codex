@@ -24,10 +24,12 @@ readonly BUILD_ARGS=(
     -p codex-hooks
     -p codex-mcp
     -p codex-model-provider
+    -p codex-model-provider-info
+    -p codex-models-manager
     -p codex-rmcp-client
     -p codex-cli
 )
 
 cargo test "${BUILD_ARGS[@]}" --timings --lib -- ::ag_ --color never
 
-cargo test "${BUILD_ARGS[@]}" --test app_server -- ag_ --color never
+cargo test "${BUILD_ARGS[@]}" --test app_server --test provider_environment -- ag_ --color never
