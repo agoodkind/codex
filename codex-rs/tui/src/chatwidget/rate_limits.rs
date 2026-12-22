@@ -512,13 +512,14 @@ impl ChatWidget {
         self.refresh_status_line();
     }
 
-    /// Provider spend is independent of the ChatGPT account, its plan, and its recovery banners.
+    /// Provider usage is independent of the ChatGPT account, its plan, and its recovery banners.
     pub(crate) fn on_provider_usage_read(&mut self, snapshot: &RateLimitSnapshot) {
         self.cache_rate_limit_snapshot(
             self.quota_provider_id().to_owned(),
             snapshot,
             RateLimitSnapshotSource::ProviderUsage,
         );
+        self.update_provider_sections();
         self.refresh_status_line();
     }
 
@@ -548,10 +549,25 @@ impl ChatWidget {
             Local::now(),
             self.clock_format,
         );
-        if matches!(source, RateLimitSnapshotSource::ProviderUsage)
-            && let Some(limit) = &display.individual_limit
+        if matches!(source, RateLimitSnapshotSource::ProviderUsage) {
+            if let Some(limit) = &display.individual_limit {
+                self.update_provider_spend_warning(snapshot, &limit.details);
+            } else {
+                // [ag] A complete quota read replaces missing windows and reset times.
+                display.provider_windows = true;
+                self.rate_limit_snapshots_by_limit_id
+                    .insert(limit_id, display);
+                return;
+            }
+        }
+        // [ag] A streamed bucket can share its ID with a provider account.
+        if matches!(source, RateLimitSnapshotSource::ProviderTurn)
+            && self
+                .rate_limit_snapshots_by_limit_id
+                .get(&limit_id)
+                .is_some_and(|previous| previous.provider_windows)
         {
-            self.update_provider_spend_warning(snapshot, &limit.details);
+            return;
         }
         if !matches!(source, RateLimitSnapshotSource::AccountUsage)
             && let Some(previous) = self.rate_limit_snapshots_by_limit_id.remove(&limit_id)

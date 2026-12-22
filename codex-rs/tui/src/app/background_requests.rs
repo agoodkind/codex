@@ -199,27 +199,23 @@ impl App {
                     params: Some(params),
                 },
             );
-            let result =
-                match tokio::time::timeout(RATE_LIMIT_RESET_REQUEST_TIMEOUT, request).await {
-                    Ok(Ok(response))
-                        if provider_id == codex_model_provider_info::OPENAI_PROVIDER_ID
-                            && response.rate_limits.individual_limit.as_ref().is_none_or(
-                                |limit| {
-                                    limit.unit != codex_app_server_protocol::SpendControlUnit::Usd
-                                },
-                            ) =>
-                    {
-                        Ok(response)
-                    }
-                    Ok(Ok(response))
-                        if response.rate_limits.limit_id.as_deref() == Some(&provider_id)
-                            && response.account_id.is_none()
-                            && response.rate_limits.individual_limit.is_some() =>
-                    {
-                        Ok(response)
-                    }
-                    _ => Err(RateLimitReadError::UsageUnavailable),
-                };
+            let result = match tokio::time::timeout(RATE_LIMIT_RESET_REQUEST_TIMEOUT, request).await
+            {
+                Ok(Ok(response))
+                    if provider_id == codex_model_provider_info::OPENAI_PROVIDER_ID
+                        && response
+                            .rate_limits
+                            .individual_limit
+                            .as_ref()
+                            .is_none_or(|limit| {
+                                limit.unit != codex_app_server_protocol::SpendControlUnit::Usd
+                            }) =>
+                {
+                    Ok(response)
+                }
+                Ok(Ok(response)) if matches_provider_usage(&response, &provider_id) => Ok(response),
+                _ => Err(RateLimitReadError::UsageUnavailable),
+            };
             tx.send(AppEvent::ProviderUsageRead {
                 request_id,
                 provider_id,
@@ -1121,6 +1117,19 @@ pub(super) async fn fetch_all_mcp_server_statuses(
     Ok(statuses)
 }
 
+// [ag] Older servers can ignore the requested provider and return ChatGPT limits.
+fn matches_provider_usage(response: &GetAccountRateLimitsResponse, provider_id: &str) -> bool {
+    let limits = &response.rate_limits;
+    provider_id != codex_model_provider_info::OPENAI_PROVIDER_ID
+        && limits.limit_id.as_deref() == Some(provider_id)
+        && limits.limit_name.is_some()
+        && response.account_id.is_none()
+        && limits.plan_type.is_none()
+        && (limits.individual_limit.is_some()
+            || limits.primary.is_some()
+            || limits.secondary.is_some())
+}
+
 async fn fetch_account_rate_limits(
     request_handle: AppServerRequestHandle,
     params: GetAccountRateLimitsParams,
@@ -1162,13 +1171,7 @@ async fn fetch_account_rate_limits(
     let RateLimitSource::Provider { provider_id, .. } = source else {
         return Ok(response);
     };
-    // Older servers can ignore threadId and return the default ChatGPT account.
-    if response.rate_limits.limit_id.as_deref() != Some(provider_id.as_str())
-        || response.account_id.is_some()
-        || response.rate_limits.plan_type.is_some()
-        || response.rate_limits.limit_name.is_none()
-        || response.rate_limits.individual_limit.is_none()
-    {
+    if !matches_provider_usage(&response, provider_id) {
         return Err(RateLimitReadError::Failed(
             "usage unavailable for this provider".into(),
         ));
@@ -1655,6 +1658,26 @@ mod tests {
     use codex_config::types::AuthCredentialsStoreMode;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn ag_provider_quota_reads_require_matching_identity() {
+        let mut response: GetAccountRateLimitsResponse =
+            serde_json::from_value(serde_json::json!({
+                "rateLimits": {
+                    "limitId": "work",
+                    "limitName": "Work",
+                    "secondary": {"usedPercent": 20, "windowDurationMins": 10080}
+                }
+            }))
+            .unwrap();
+        assert!(matches_provider_usage(&response, "work"));
+        assert!(!matches_provider_usage(&response, "personal"));
+        response.account_id = Some("chatgpt-account".into());
+        assert!(!matches_provider_usage(&response, "work"));
+        response.account_id = None;
+        response.rate_limits.secondary = None;
+        assert!(!matches_provider_usage(&response, "work"));
+    }
 
     #[tokio::test]
     async fn fetch_thread_usage_uses_app_server_auth_after_persisted_account_changes() {

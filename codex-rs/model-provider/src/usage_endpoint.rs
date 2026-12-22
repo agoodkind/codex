@@ -8,7 +8,7 @@ use crate::provider_uses_first_party_auth_path;
 use crate::request_setup::resolve_request_auth;
 use crate::resolve_api_provider;
 use codex_api::ApiError;
-use codex_api::CurrentUserSpend;
+use codex_api::CurrentUserUsage;
 use codex_api::ReqwestTransport;
 use codex_api::TransportError;
 use codex_http_client::ClientRouteClass;
@@ -28,7 +28,7 @@ pub async fn read_provider_usage(
     info: &ModelProviderInfo,
     owner: Arc<AuthManager>,
     factory: HttpClientFactory,
-) -> Result<Option<CurrentUserSpend>, String> {
+) -> Result<Option<CurrentUserUsage>, String> {
     info.validate()?;
     let url = info
         .usage_url
@@ -105,7 +105,7 @@ pub async fn read_provider_usage(
         match codex_api::get_current_user_usage(transport, api_provider, resolved.auth, request_url)
             .await
         {
-            Ok(spend) => Ok(Some(spend)),
+            Ok(usage) => Ok(Some(usage)),
             Err(ApiError::Transport(TransportError::Http {
                 status: http::StatusCode::NOT_FOUND,
                 ..
@@ -115,7 +115,7 @@ pub async fn read_provider_usage(
                 status.as_u16()
             )),
             Err(ApiError::InvalidRequest { .. }) => {
-                Err("Invalid monthly usage response from the gateway".into())
+                Err("Invalid usage response from the gateway".into())
             }
             Err(_) => Err("Could not fetch gateway usage".into()),
         }

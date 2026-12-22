@@ -1130,13 +1130,14 @@ If the read reports `configServerLogin`, keep the connection open.
    only after validating the requirements. Older clients can still use the
    one-shot command before and after sign-in.
 
-# Provider spend in account usage reads
+# Provider limits and spending in account usage reads
 
 Set `model_providers.<id>.usage_url` to the full URL of a trusted gateway's
 `GET /v1/usage/me` endpoint. By default, `account/rateLimits/read` uses the
 current non-project configuration. Pass `threadId` to select a loaded thread's
-provider, including any thread-specific provider definition. The returned
-limits are shared by the provider account across threads.
+provider, including any thread-specific provider definition. Pass `providerId`
+alone to check another configured provider without switching accounts.
+Threads that use the same provider account share its limits.
 
 For managed `[gateway]` configurations, Codex derives `<base_url>/v1/usage/me`.
 Custom providers with `requires_openai_auth = true` use the OpenAI API key
@@ -1154,9 +1155,27 @@ HTTP 404 or if the thread's provider has neither `usage_url` nor first-party
 authentication. Clients can hide usage and should not retry a thread request
 without `threadId`, which could return a different account's limits.
 Unknown threads, explicitly configured usage URLs returning HTTP 404, and
-other gateway failures do not carry this reason. Omitting
-`threadId` or passing `null` preserves the existing account backend behavior
-when the default provider has no `usage_url`.
+other gateway failures do not return this reason. When both IDs are absent
+or null and the default provider omits `usage_url`, Codex uses the existing
+account backend.
+
+A gateway can report rolling quotas in the same `rateLimits` object that
+`account/rateLimits/read` returns. For example, this HTTP response reports
+97% remaining over five hours and 5% remaining for the week.
+
+```json
+{
+  "rateLimits": {
+    "primary": { "usedPercent": 3, "windowDurationMins": 300, "resetsAt": 1797929657 },
+    "secondary": { "usedPercent": 95, "windowDurationMins": 10080, "resetsAt": 1798175115 }
+  }
+}
+```
+
+Each window reports the percentage used and the duration in minutes.
+The optional `resetsAt` field gives the reset time in Unix seconds.
+Codex uses the configured provider ID for the matching `rateLimitsByLimitId`
+entry.
 
 Monthly spend is in `rateLimits.individualLimit` and the corresponding
 `rateLimitsByLimitId` entry. The provider returns `unit: "usd"`, exact decimal
@@ -1166,7 +1185,8 @@ is `"unlimited"` and `remainingPercent` is 100 for compatibility. Clients
 should display the amount spent and skip percentage bars and threshold warnings
 for unlimited users. Rounded usage can leave 0% remaining before the cap is hit.
 Use `rateLimits.spendControlReached` (the gateway's `reached` flag) to check
-whether the cap has been reached. Both rolling windows stay null.
+whether spending has hit the cap. For monthly spending, Codex returns null
+for both rolling windows.
 
 ChatGPT spend controls also carry `unit` (`"credit"` or `"usd"`). When an
 older server omits it, clients should assume `"credit"`.

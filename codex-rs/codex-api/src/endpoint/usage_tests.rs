@@ -1,10 +1,48 @@
 #![cfg(test)]
 
 use super::CurrentUserSpend;
+use super::CurrentUserUsage;
+use super::decode_provider_usage;
 use super::decode_usage;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
+
+#[test]
+fn ag_provider_usage_accepts_quota_windows() {
+    let value = json!({"rateLimits": {
+        "primary": null,
+        "secondary": {"usedPercent": 0, "windowDurationMins": 10080}
+    }});
+    let Some(CurrentUserUsage::Windows {
+        primary: None,
+        secondary: Some(window),
+    }) = decode_provider_usage(&serde_json::to_vec(&value).unwrap())
+    else {
+        panic!("expected just the weekly quota");
+    };
+    assert_eq!(window.used_percent, 0.0);
+    assert_eq!(window.window_minutes, Some(10080));
+    assert_eq!(window.resets_at, None);
+}
+
+#[test]
+fn ag_provider_usage_rejects_invalid_windows() {
+    for window in [
+        json!(null),
+        json!({"windowDurationMins": 300}),
+        json!({"usedPercent": -1, "windowDurationMins": 300}),
+        json!({"usedPercent": 101, "windowDurationMins": 300}),
+        json!({"usedPercent": 10, "windowDurationMins": 0}),
+        json!({"usedPercent": 10, "windowDurationMins": 300, "resetsAt": -1}),
+    ] {
+        let body = json!({"rateLimits": {"primary": window}});
+        assert_eq!(
+            decode_provider_usage(&serde_json::to_vec(&body).unwrap()),
+            None
+        );
+    }
+}
 
 fn usage(used: &str, limit: Option<&str>, reached: bool) -> Value {
     json!({
