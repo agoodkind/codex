@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #121](https://github.com/agoodkind/codex/pull/121)
+
+- Linux ARM64 releases link with the default GNU linker again. This reverts the LLD setting from PR #118 because `codex` crashed with a segmentation fault at startup when LLD linked it for ARM64.
+
 ## [PR #119](https://github.com/agoodkind/codex/pull/119)
 
 - The Providers tab in `/status` shows remaining percentages and reset times for configured accounts that report rolling limits through `usage_url`. The endpoint can return the quota windows from `account/rateLimits/read` or monthly spending in dollars.
