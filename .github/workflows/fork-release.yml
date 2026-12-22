@@ -206,6 +206,10 @@ jobs:
       AWS_LC_SYS_NO_JITTER_ENTROPY: "1"
       AWS_LC_SYS_NO_JITTER_ENTROPY_x86_64_unknown_linux_musl: "1"
       AWS_LC_SYS_NO_JITTER_ENTROPY_aarch64_unknown_linux_musl: "1"
+      # Upstream scripts select LLD only for x86-64. GNU ld takes minutes to link ARM64.
+      # musl-gcc requests a dynamic loader, which would stop this static executable from starting.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: >-
+        -Clink-arg=-fuse-ld=lld -Clink-arg=-Wl,--no-dynamic-linker
     steps:
       - *checkout
       - uses: ./.github/actions/fork-rust-cache

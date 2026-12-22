@@ -422,6 +422,8 @@ Before CLI compilation on Linux, Cargo builds and strips `bwrap`, the sandbox he
 
 Before packaging, each Linux job runs `codex --version` on the executable that it built. The release stops without publishing if that command fails.
 
+Both Linux targets link with LLD. For ARM64, the release workflow also passes `--no-dynamic-linker`. Without that option, LLD records the musl loader in the static executable, and the executable cannot start.
+
 GitHub Actions reports elapsed time, CPU use, and peak memory for each complete CLI build. A Linux control group measures each build and its `sccache` server together. Peak memory includes file cache. Each fully occupied CPU counts as 100% usage.
 
 Peak process RSS shows how much physical memory a single process under Cargo used at its peak. This measurement excludes the separate cache server.
