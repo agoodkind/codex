@@ -5,6 +5,12 @@ use super::*;
 use crate::prompt_suggestions::PromptSuggestion;
 use crate::prompt_suggestions::SuggestionRequest;
 
+enum ComposerHint<'a> {
+    GeneratingTitle,
+    GeneratingSuggestion,
+    Suggestion(&'a str),
+}
+
 impl ChatComposer {
     pub(crate) fn set_prompt_suggestion(&mut self, request: SuggestionRequest) {
         if request.manual {
@@ -97,25 +103,44 @@ impl ChatComposer {
         }
     }
 
-    fn visible_suggestion_state(&self) -> Option<&PromptSuggestion> {
+    fn visible_hint(&self) -> Option<ComposerHint<'_>> {
+        if !self.has_focus
+            || !self.sparkle.terminal_focused
+            || !self.draft.input_enabled
+            || self.draft.is_bash_mode
+            || self.blocks_direct_input
+            || !self.is_empty()
+            || self.popup_active()
+            || self.is_in_paste_burst()
+        {
+            return None;
+        }
+        if self.generating_title {
+            return Some(ComposerHint::GeneratingTitle);
+        }
         let suggestion = self.active_suggestion()?;
-        (self.has_focus
-            && self.sparkle.terminal_focused
-            && self.draft.input_enabled
-            && !self.draft.is_bash_mode
-            && !self.blocks_direct_input
-            && (suggestion.request.manual
-                || (self.stashed_draft.is_none()
-                    && (!self.is_task_running || self.mcp_startup_only)
-                    && !self.queue_submissions))
-            && self.is_empty()
-            && !self.popup_active()
-            && !self.is_in_paste_burst())
-        .then_some(suggestion)
+        if !suggestion.request.manual
+            && (self.stashed_draft.is_some()
+                || (self.is_task_running && !self.mcp_startup_only)
+                || self.queue_submissions)
+        {
+            return None;
+        }
+        if let Some(text) = suggestion.text.as_deref() {
+            return Some(ComposerHint::Suggestion(text));
+        }
+        suggestion
+            .request
+            .generating
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .then_some(ComposerHint::GeneratingSuggestion)
     }
 
     pub(super) fn visible_prompt_suggestion(&self) -> Option<&str> {
-        self.visible_suggestion_state()?.text.as_deref()
+        match self.visible_hint()? {
+            ComposerHint::Suggestion(text) => Some(text),
+            ComposerHint::GeneratingTitle | ComposerHint::GeneratingSuggestion => None,
+        }
     }
 
     pub(super) fn prompt_suggestion_lines(
@@ -127,17 +152,10 @@ impl ChatComposer {
             return None;
         }
         // Only the renderer sees the pending label. Keys and taps require actual text.
-        let suggestion = self.visible_suggestion_state()?;
-        let text = match suggestion.text.as_deref() {
-            Some(text) => text,
-            None if suggestion
-                .request
-                .generating
-                .load(std::sync::atomic::Ordering::Relaxed) =>
-            {
-                "Generating suggestion…"
-            }
-            None => return None,
+        let text = match self.visible_hint()? {
+            ComposerHint::GeneratingTitle => "Generating title…",
+            ComposerHint::GeneratingSuggestion => "Generating suggestion…",
+            ComposerHint::Suggestion(text) => text,
         };
         Some(
             textwrap::wrap(text, usize::from(width.max(1)))
@@ -152,6 +170,7 @@ impl ChatComposer {
             return false;
         }
         if key.code == KeyCode::Esc
+            && !self.generating_title
             && self.has_prompt_suggestion()
             && let Some(suggestion) = &self.prompt_suggestion
         {

@@ -4042,6 +4042,12 @@ impl App {
                     let active = self.chat_widget.thread_id() == Some(thread_id);
                     if active { self.chat_widget.set_generating_title(false); }
                     if let Some(title) = result.as_deref().ok().and_then(super::thread_title::parse_thread_title) {
+                        if active && self.chat_widget.thread_name().as_ref() == Some(&title) {
+                            self.chat_widget.add_info_message(
+                                format!("The model suggested the current title, “{title}”."),
+                                None,
+                            );
+                        }
                         self.rename_thread(app_server, thread_id, title, RenameOrigin::Generated);
                     } else {
                         let error = result.err().unwrap_or_else(|| "Codex returned an invalid title. Try /rename again or specify a title.".into());

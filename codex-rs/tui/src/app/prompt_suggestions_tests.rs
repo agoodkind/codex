@@ -41,7 +41,10 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
     let session = test_thread_session(id, app.config.cwd.to_path_buf());
     app.enqueue_primary_thread_session(
         session,
-        vec![test_turn("current", TurnStatus::InProgress, vec![])],
+        vec![
+            test_turn("interrupted-snapshot", TurnStatus::InProgress, vec![]),
+            test_turn("last-completed", TurnStatus::Completed, vec![]),
+        ],
     )
     .await?;
     app.chat_widget.local_settings.tui.thread_title_model = Some("missing-model".into());
@@ -55,6 +58,7 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
         panic!("expected sample")
     };
     assert_eq!(params.model.as_deref(), Some("missing-model"));
+    assert_eq!(params.expected_turn_id, "last-completed");
     failed
         .response
         .send(Err(std::io::Error::other("model unavailable")))
@@ -69,6 +73,11 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
     }
     assert!(commands.try_recv().is_err());
     app.chat_widget.local_settings.tui.thread_title_model = None;
+    app.ensure_thread_channel(id)
+        .store
+        .lock()
+        .await
+        .set_active_turn_id("current".into());
     let mut replies = Vec::new();
     for title in ["stale-generated-title", "fix-daemon-updates"] {
         app.suggest_thread_name(&mut server, id, uuid::Uuid::new_v4())
@@ -737,7 +746,9 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             ("invalid", "Timeout fix"),
             (r#"{"title":"Fix daemon updates."}"#, "Timeout fix"),
             (r#"{"title":"fix-daemon-updates"}"#, "fix-daemon-updates"),
+            (r#"{"title":"fix-daemon-updates"}"#, "fix-daemon-updates"),
         ] {
+            let current = app.chat_widget.thread_name().expect("existing title");
             let sample = responses::mount_sse_once(
                 &server,
                 responses::sse(vec![
@@ -754,9 +765,14 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                 let event = event_rx.try_recv().expect("one Enter must start /rename");
                 app.handle_event(&mut tui, &mut app_server, event).await?;
             }
+            let mut unchanged_notice = false;
             loop {
                 tokio::select! {
                     Some(event) = event_rx.recv() => {
+                        if let AppEvent::InsertHistoryCell(cell) = &event {
+                            unchanged_notice |= cell.display_lines(100).iter().any(|line|
+                                line.to_string().contains("The model suggested the current title"));
+                        }
                         app.handle_event(&mut tui, &mut app_server, event).await?;
                         if app.threads.pending_thread_titles.is_empty() && app.threads.renames.is_empty() { break; }
                     }
@@ -776,6 +792,8 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             let input = body["input"].to_string();
             assert!(input.contains("Fixed the timeout."));
             assert!(input.contains("current task"));
+            assert!(input.contains(&current));
+            assert_eq!(unchanged_notice, current == "fix-daemon-updates");
             assert_eq!(
                 app_server
                     .thread_read(thread_id, /*include_turns*/ false)

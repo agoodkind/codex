@@ -725,12 +725,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn set_generating_title(&mut self, active: bool) {
-        if self.generating_title != active {
-            self.generating_title = active;
-            self.set_footer_hint_override(
-                active.then(|| vec![(String::new(), "Generating title…".into())]),
-            );
-        }
+        self.bottom_pane.set_generating_title(active);
     }
 
     pub(super) fn ensure_thread_rename_allowed(&mut self) -> bool {
