@@ -300,6 +300,7 @@ pub(super) struct BackendThreads {
             mpsc::UnboundedSender<ServerNotification>,
         ),
     >,
+    pub(super) title_history: HashMap<ThreadKey, super::title_review::TitleHistory>,
     pub(super) pending_thread_titles:
         HashMap<(ThreadId, ThreadTitleDestination), CancellationToken>,
     pub(super) pending_app_server_requests: PendingAppServerRequests,

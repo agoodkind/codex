@@ -2121,6 +2121,10 @@ See the Codex keymap documentation for supported actions and examples."
                                 if cell.as_any().is::<history_cell::SessionInfoCell>()
                         );
                         let event_session = match &event {
+                            AppEvent::TitleTurnCompleted { thread_id, .. } => {
+                                let Some(slot) = backends.slot(app.thread_view_key(*thread_id).backend_id) else { continue };
+                                slot
+                            }
                             // [ag] Use the original server and cache when its chat finishes in the background.
                             AppEvent::GeneratePromptSuggestion(request)
                                 if app.thread_view_key(request.thread_id).backend_id != displayed_owner =>

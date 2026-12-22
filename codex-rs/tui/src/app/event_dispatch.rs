@@ -3955,6 +3955,9 @@ impl App {
                 self.suggest_thread_name(app_server, thread_id, request_id)
                     .await;
             }
+            AppEvent::TitleTurnCompleted { thread_id, turn_id, proposed_plan } => {
+                self.review_thread_title(app_server, thread_id, Some((turn_id, proposed_plan))).await;
+            }
             // [ag] Start and track suggestions until the composer receives a result.
             AppEvent::GeneratePromptSuggestion(request) => {
                 Box::pin(self.generate_prompt_suggestion(app_server, request, tui.frame_requester(), /*background_backend*/ None)).await;
@@ -4028,6 +4031,9 @@ impl App {
                     return Ok(AppRunControl::Continue);
                 }
                 self.finish_thread_title_generation(thread_id, destination);
+                if destination == ThreadTitleDestination::Automatic {
+                    self.review_thread_title(app_server, thread_id, None).await;
+                }
                 if !rename && let Err(error) = &result {
                     tracing::warn!(%error, %thread_id, "automatic title generation failed");
                 }
@@ -4036,7 +4042,7 @@ impl App {
                     let active = self.chat_widget.thread_id() == Some(thread_id);
                     if active { self.chat_widget.set_generating_title(false); }
                     if let Some(title) = result.as_deref().ok().and_then(super::thread_title::parse_thread_title) {
-                        self.rename_thread(app_server, thread_id, title, RenameOrigin::Chat);
+                        self.rename_thread(app_server, thread_id, title, RenameOrigin::Generated);
                     } else {
                         let error = result.err().unwrap_or_else(|| "Codex returned an invalid title. Try /rename again or specify a title.".into());
                         if active {

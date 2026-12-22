@@ -27,21 +27,65 @@ use codex_app_server_protocol::ThreadSource;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use serde_json::json;
 
-mod cache;
+pub(super) mod cache;
 pub(super) use cache::TurnSuggestion;
 
 const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
 
+pub(super) enum Sample<'a> {
+    Suggestion,
+    Rename,
+    Review(&'a str),
+}
+
+impl Sample<'_> {
+    pub(super) fn model(&self, widget: &ChatWidget) -> Option<String> {
+        let settings = &widget.local_settings.tui;
+        match self {
+            Self::Suggestion => settings.prompt_suggestion_model.clone(),
+            Self::Rename | Self::Review(_) => settings.thread_title_model.clone(),
+        }
+        .or_else(|| {
+            settings
+                .background_provider
+                .as_ref()
+                .map(|_| widget.current_model().to_owned())
+        })
+    }
+}
+
+impl SuggestionRequest {
+    pub(super) fn for_title(
+        thread_id: ThreadId,
+        turn_id: Option<String>,
+        id: uuid::Uuid,
+        cancellation: &tokio_util::sync::CancellationToken,
+    ) -> Self {
+        Self {
+            thread_id,
+            turn_id,
+            id,
+            cancellation: cancellation.child_token(),
+            manual: false,
+            empty_history: false,
+            summary: None,
+            generating: Default::default(),
+            keys: Default::default(),
+        }
+    }
+}
+
 // [ag] The server preserves the source prompt and intercepts tool calls before execution.
-async fn sample_suggestion(
+pub(super) async fn sample_suggestion(
     handle: &AppServerRequestHandle,
     request: &SuggestionRequest,
     turn_id: &str,
-    rename: bool,
+    kind: Sample<'_>,
     model: Option<String>,
     model_provider: Option<String>,
     usage: crate::token_usage::BackgroundUsage,
 ) -> Option<String> {
+    let rename = !matches!(kind, Sample::Suggestion);
     let deadline = tokio::time::Instant::now() + SUGGESTION_TIMEOUT;
     if model_provider.is_some() && matches!(handle, AppServerRequestHandle::Remote(_)) {
         let providers = tokio::select! {
@@ -60,16 +104,16 @@ async fn sample_suggestion(
         params: ThreadSampleParams {
             thread_id: request.thread_id.to_string(),
             expected_turn_id: turn_id.to_owned(),
-            allow_in_progress_turn: rename || request.manual,
+            allow_in_progress_turn: matches!(kind, Sample::Rename) || request.manual,
             model_provider,
             model,
-            prompt: if rename {
-                super::thread_title::rename_prompt()
-            } else {
-                format!(
+            prompt: match kind {
+                Sample::Rename => super::thread_title::rename_prompt(),
+                Sample::Review(title) => super::thread_title::review_prompt(title),
+                Sample::Suggestion => format!(
                     "{}Return only the suggested message.",
                     crate::prompt_suggestions::PROMPT
-                )
+                ),
             },
             effort: Some(ReasoningEffortConfig::Low),
             thread_source: Some(ThreadSource::Feature(
@@ -217,6 +261,7 @@ impl App {
         // A new turn supersedes a pending suggestion even when another chat has focus.
         if matches!(notification, ServerNotification::TurnStarted(_)) {
             self.threads.suggestions.remove(&key);
+            self.cancel_title_review(id);
         }
         if let ServerNotification::ThreadStarted(started) = notification
             && started.thread.ephemeral
@@ -281,17 +326,7 @@ impl App {
         self.threads
             .pending_thread_titles
             .insert((thread_id, destination), cancellation.clone());
-        let request = SuggestionRequest {
-            manual: false,
-            empty_history: false,
-            thread_id,
-            turn_id,
-            id: request_id,
-            summary: None,
-            generating: Default::default(),
-            keys: Default::default(),
-            cancellation: cancellation.child_token(),
-        };
+        let request = SuggestionRequest::for_title(thread_id, turn_id, request_id, &cancellation);
         let events = self.backend_completion_sender(app_server.backend_id());
         Self::start_generation(
             app_server,
@@ -356,19 +391,13 @@ impl App {
         let handle = app_server.request_handle();
         let backend_id = app_server.backend_id();
         let rename = title_cancel.is_some();
-        let settings = &widget.local_settings.tui;
-        let model = if rename {
-            settings.thread_title_model.clone()
+        let kind = if rename {
+            Sample::Rename
         } else {
-            settings.prompt_suggestion_model.clone()
-        }
-        .or_else(|| {
-            settings
-                .background_provider
-                .as_ref()
-                .map(|_| widget.current_model().to_owned())
-        });
-        let provider = settings.background_provider.clone();
+            Sample::Suggestion
+        };
+        let model = kind.model(widget);
+        let provider = widget.local_settings.tui.background_provider.clone();
         let usage = widget.background_usage.clone();
         let completion = events.clone();
         let finish = move |request: SuggestionRequest,
@@ -400,7 +429,7 @@ impl App {
         if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
             tokio::spawn(async move {
                 let text =
-                    sample_suggestion(&handle, &request, &turn_id, rename, model, provider, usage)
+                    sample_suggestion(&handle, &request, &turn_id, kind, model, provider, usage)
                         .await;
                 finish(request, None, text);
             });

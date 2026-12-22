@@ -298,6 +298,8 @@ pub(crate) enum TranscriptExportDestination {
 pub(crate) enum ThreadTitleDestination {
     /// Name the thread only if the user has not already named it.
     Automatic,
+    /// Reconsider an automatically saved title without changing the composer.
+    Review,
     /// Apply only the latest explicit rename request.
     RenameSuggestion { request_id: Uuid },
 }
@@ -483,6 +485,12 @@ pub(crate) enum AppEvent {
     SuggestThreadName {
         thread_id: ThreadId,
         request_id: Uuid,
+    },
+    // [ag] Count live completions independently of prompt suggestions.
+    TitleTurnCompleted {
+        thread_id: ThreadId,
+        turn_id: String,
+        proposed_plan: bool,
     },
     // [ag] Track each prompt suggestion from request to completion.
     GeneratePromptSuggestion(crate::prompt_suggestions::SuggestionRequest),

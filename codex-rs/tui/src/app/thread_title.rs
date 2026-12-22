@@ -1,4 +1,4 @@
-//! Structured-output schema and normalization for generated TUI thread titles.
+//! Structured-output schema and validation for generated TUI thread titles.
 //!
 //! Automatic titles use the first prompt as a fallback. Cloud reads it from saved history.
 //! A saved side chat may also replace the name it inherited at fork. Manual
@@ -123,7 +123,8 @@ impl App {
             let side_prompt = (self.threads.side_threads.contains_key(&thread_id)
                 || expected_name.is_some())
             .then(|| source_text.to_owned());
-            let history = app_server.request_view();
+            let cloud_history = app_server.request_view();
+            let history = self.title_history(backend_id.thread(thread_id));
             let writer = app_server.automatic_thread_name_writer(thread_id, expected_name);
             let mut shutdown = self.cloud_title_shutdown.subscribe();
             tokio::spawn(async move {
@@ -131,7 +132,7 @@ impl App {
                 let generate = async {
                     let text = match side_prompt {
                         Some(text) => text,
-                        None => first_cloud_prompt(history, thread_id).await?,
+                        None => first_cloud_prompt(cloud_history, thread_id).await?,
                     };
                     fallback_title = fallback_thread_title(&text);
                     handle
@@ -155,7 +156,7 @@ impl App {
                     .and_then(parse_thread_title)
                     .or(fallback_title)
                 {
-                    writer.save(title, &cancellation).await;
+                    history.save_automatic(writer, title, &cancellation).await;
                 }
                 event_sender.send(AppEvent::GeneratedThreadTitle {
                     backend_id,
@@ -179,7 +180,7 @@ impl App {
                 }
                 (thread_title_prompt(source_text), fallback)
             }
-            ThreadTitleDestination::RenameSuggestion { .. } => {
+            ThreadTitleDestination::Review | ThreadTitleDestination::RenameSuggestion { .. } => {
                 unreachable!("explicit renames sample the conversation")
             }
         };
@@ -239,6 +240,7 @@ impl App {
             }
             return;
         }
+        let history = self.title_history(app_server.backend_id().thread(thread_id));
         let save_name = (destination == ThreadTitleDestination::Automatic)
             .then(|| app_server.automatic_thread_name_writer(thread_id, expected_name));
         let temporary_thread_id = match result
@@ -246,12 +248,24 @@ impl App {
         {
             Ok(id) => id,
             Err(error) => {
-                tracing::warn!(%error, "failed to start title-generation thread");
-                self.finish_thread_title_generation(thread_id, destination);
                 if let (Some(writer), Some(title)) = (save_name, fallback_title) {
-                    tokio::spawn(async move { writer.save(title, &cancellation).await });
+                    let backend_id = app_server.backend_id();
+                    let events = self.backend_completion_sender(backend_id);
+                    tokio::spawn(async move {
+                        history.save_automatic(writer, title, &cancellation).await;
+                        events.send(AppEvent::GeneratedThreadTitle {
+                            backend_id,
+                            cancellation,
+                            thread_id,
+                            temporary_thread_id: None,
+                            destination,
+                            result: Err(error),
+                        });
+                    });
+                } else {
+                    tracing::warn!(%error, "failed to start title-generation thread");
+                    self.finish_thread_title_generation(thread_id, destination);
                 }
-
                 return;
             }
         };
@@ -301,7 +315,9 @@ impl App {
                     .and_then(parse_thread_title)
                     .or(fallback_title)
             {
-                save_name.save(title, &cancellation).await;
+                history
+                    .save_automatic(save_name, title, &cancellation)
+                    .await;
             }
             event_sender.send(AppEvent::GeneratedThreadTitle {
                 backend_id,
@@ -378,13 +394,11 @@ pub(super) fn thread_title_output_schema() -> Value {
 
 fn thread_title_instructions() -> String {
     format!(
-        "Generate a concise, single-line task title of at most \
-  {THREAD_TITLE_MAX_CHARS} characters and under five words where possible. \
-  Start with an imperative verb. Capitalize only the first word unless the \
-  user's language, proper nouns, acronyms, or code terms require otherwise. \
-  Preserve ticket references exactly. Write in the user's language. \
-  Do not use quotes, markdown, or trailing punctuation. \
-  Do not answer the request."
+        "Generate a short kebab-case title that captures the main topic of this conversation. \
+         Use exactly three lowercase words separated by hyphens, at most {THREAD_TITLE_MAX_CHARS} \
+         characters in total. Choose specific words that help the user recognize the conversation. \
+         Examples include fix-login-bug, add-auth-feature, refactor-api-client, and debug-test-failures. \
+         Do not answer the request."
     )
 }
 
@@ -454,7 +468,22 @@ pub(super) fn rename_prompt() -> String {
     )
 }
 
-/// Normalize a generated title and truncate it without splitting Unicode characters.
+// [ag] Review the topic without rewriting a recognizable title for style.
+pub(super) fn review_prompt(current_title: &str) -> String {
+    format!(
+        "{}\nCurrent title: {}\n\
+         Return the current title exactly if it still identifies this conversation. \
+         Keep it for deeper discussion, progress toward the same goal, or brief detours. \
+         Change it only if the task has become clearer and the title is vague, the title is \
+         inaccurate, or the conversation has established a different primary task. \
+         Name one subject. When in doubt, keep the current title. \
+         Return only a JSON object with a single string field called title.",
+        thread_title_instructions(),
+        json!(current_title)
+    )
+}
+
+/// Reject malformed titles instead of truncating a word or losing a separator.
 pub(super) fn parse_thread_title(response: &str) -> Option<String> {
     if !response.trim_start().starts_with('{') {
         return None;
@@ -464,21 +493,21 @@ pub(super) fn parse_thread_title(response: &str) -> Option<String> {
         .ok()?
         .title;
 
-    let normalized = title
-        .trim()
-        .trim_matches(|character| matches!(character, '"' | '\'' | '`' | '“' | '”' | '‘' | '’'))
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_end_matches(['.', '?', '!'])
-        .trim_end()
-        .to_string();
-
-    if normalized.is_empty() {
+    if title.chars().count() > THREAD_TITLE_MAX_CHARS {
         return None;
     }
-
-    Some(normalized.chars().take(THREAD_TITLE_MAX_CHARS).collect())
+    let mut words = title.split('-');
+    for _ in 0..3 {
+        let word = words.next()?;
+        if word.is_empty()
+            || !word
+                .chars()
+                .all(|c| c.is_alphanumeric() && !c.is_uppercase())
+        {
+            return None;
+        }
+    }
+    words.next().is_none().then_some(title)
 }
 
 #[cfg(test)]

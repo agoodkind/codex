@@ -66,6 +66,7 @@ async fn ag_prompt_suggestion_follows_completed_and_failed_live_turns_once() {
             )),
             replay,
         );
+        let count_title_turn = replay.is_none() && status == TurnStatus::Completed;
         let completed = ServerNotification::TurnCompleted(TurnCompletedNotification {
             thread_id: thread_id.to_string(),
             turn: Turn { status, ..turn },
@@ -73,11 +74,23 @@ async fn ag_prompt_suggestion_follows_completed_and_failed_live_turns_once() {
         chat.handle_server_notification(completed.clone(), replay);
         chat.handle_server_notification(completed, replay);
         let mut requests = 0;
+        let mut counted = false;
         while let Ok(event) = events.try_recv() {
+            if let AppEvent::TitleTurnCompleted {
+                ref turn_id,
+                proposed_plan,
+                ..
+            } = event
+            {
+                assert!(!proposed_plan);
+                assert_eq!(turn_id, "turn");
+                counted = true;
+            }
             if matches!(event, AppEvent::GeneratePromptSuggestion(_)) {
                 requests += 1;
             }
         }
+        assert_eq!(counted, count_title_turn);
         assert_eq!(requests, expected);
     }
 }
@@ -134,12 +147,22 @@ async fn ag_resumed_turn_suggests_after_a_plan_while_typing() {
             }),
             None,
         );
+        let mut title_checks = Vec::new();
         let mut requests = Vec::new();
         while let Ok(event) = events.try_recv() {
+            if let AppEvent::TitleTurnCompleted {
+                ref turn_id,
+                proposed_plan: true,
+                ..
+            } = event
+            {
+                title_checks.push(turn_id.clone());
+            }
             if let AppEvent::GeneratePromptSuggestion(request) = event {
                 requests.push(request.turn_id);
             }
         }
+        assert_eq!(title_checks, vec!["turn"]);
         assert_eq!(requests, vec![Some("turn".to_owned())]);
         assert_eq!(chat.composer_draft_snapshot().text, "draft");
     }
