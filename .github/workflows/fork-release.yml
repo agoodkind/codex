@@ -179,11 +179,9 @@ jobs:
         include:
           - arch: x86-64
             target: x86_64-unknown-linux-musl
-            runner: ubuntu-24.04
           - arch: ARM64
             target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     permissions:
       contents: read
@@ -199,6 +197,12 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/codex-rs/target
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
       TIMINGS_ARTIFACT: cargo-timings-linux-${{ matrix.arch }}
+      # Setup exports CC for the release target. Build helpers must run on the ARM64 runner.
+      BUILD_CC: cc
+      HOST_CC: cc
+      HOST_CXX: c++
+      # Build only the static libcap library.
+      SHARED: "no"
       AWS_LC_SYS_NO_JITTER_ENTROPY: "1"
       AWS_LC_SYS_NO_JITTER_ENTROPY_x86_64_unknown_linux_musl: "1"
       AWS_LC_SYS_NO_JITTER_ENTROPY_aarch64_unknown_linux_musl: "1"
