@@ -65,6 +65,8 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         base_url: Some(base_url),
         model_catalog_url: None,
         models: None,
+        group: None,
+        account: None,
         model_settings: Default::default(),
         usage_url: None,
         env_key: None,

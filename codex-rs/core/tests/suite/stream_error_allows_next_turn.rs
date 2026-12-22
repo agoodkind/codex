@@ -67,6 +67,8 @@ async fn continue_after_stream_error() {
         name: "mock-openai".into(),
         base_url: Some(format!("{}/v1", server.uri())),
         models: None,
+        group: None,
+        account: None,
         model_settings: Default::default(),
         model_catalog_url: None,
         usage_url: None,

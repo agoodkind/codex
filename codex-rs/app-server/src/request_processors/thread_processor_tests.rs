@@ -897,6 +897,8 @@ mod thread_processor_behavior_tests {
             name: "session".to_string(),
             base_url: Some("http://127.0.0.1:8061/api/codex".to_string()),
             models: None,
+            group: None,
+            account: None,
             model_settings: Default::default(),
             model_catalog_url: None,
             usage_url: None,

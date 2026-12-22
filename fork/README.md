@@ -110,6 +110,28 @@ In Plan mode, a reply can include an explanation followed by a proposed plan. Co
 
 Open `/status` to check the active provider on **Overview**. With additional providers configured, select **Providers** to compare them. Codex lists the active provider first and groups ChatGPT subscription limits under ChatGPT.
 
+Set `group` and `account` together to list several accounts under one heading in **Providers**. For example, these entries show **Personal** and **Work** under **Lab**. The model picker and **Overview** still use each account's full `name`.
+
+```toml
+[model_providers.lab_personal]
+name = "Lab (Personal)"
+group = "Lab"
+account = "Personal"
+base_url = "http://localhost:11438/v1"
+usage_url = "http://localhost:11438/v1/usage/me"
+env_key = "LAB_API_KEY"
+
+[model_providers.lab_work]
+name = "Lab (Work)"
+group = "Lab"
+account = "Work"
+base_url = "http://localhost:11439/v1"
+usage_url = "http://localhost:11439/v1/usage/me"
+env_key = "LAB_API_KEY"
+```
+
+Codex lists the active account first in its group. Each account shows its own limits and token counts. If two accounts share a label in one group, Codex adds their provider IDs to distinguish them. Omit both labels to keep a standalone entry.
+
 For example, when Work reports 59 of 60 requests remaining, the status line shows **Request limit 98% left**. **Text limit** shows the percentage of tokens remaining. These values use the five-hour and weekly positions while Work is active. Codex hides unavailable percentages and warns when 25% or less remains and again at zero.
 
 Codex reads [OpenAI rate limit headers](https://developers.openai.com/api/docs/guides/rate-limits) from model responses. Open `/status` to see the counts and reset times that the provider reports. Opening the panel refreshes ChatGPT limits without sending a model request.
@@ -425,6 +447,7 @@ Fork Rust tests:
 | Provider usage requests | `ag_provider_limits_read_an_inactive_endpoint_without_switching_accounts`, `ag_provider_limits_identify_the_request_model_and_source_thread` |
 | Provider quota windows | `ag_provider_usage_accepts_quota_windows`, `ag_provider_usage_rejects_invalid_windows`, `ag_provider_limits_read_account_windows` |
 | Account limits in Providers | `ag_status_shows_quota_windows_for_configured_providers`, `ag_provider_quota_reads_require_matching_identity` |
+| Account grouping in Providers | `ag_provider_group_and_account_require_both_labels`, `ag_status_groups_accounts_without_combining_usage`, `ag_status_keeps_provider_selection_after_group_reordering`, `ag_status_omits_empty_inactive_builtin_account` |
 | Provider search and switching | `ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery`, `ag_provider_picker_lists_keys_concurrently_and_isolates_failures`, `ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation` |
 | Missing provider recovery | `ag_missing_saved_provider_defers_to_resume_before_device_login`, `ag_replacement_picker_requests_models_when_only_openai_remains`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement`, `ag_reconnect_offers_a_replacement_when_the_saved_provider_disappears`, `ag_background_requests_wait_for_provider_replacement`, `ag_missing_provider_replacement_survives_restart_before_the_next_turn` |
 | Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |
