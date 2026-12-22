@@ -33,38 +33,22 @@ use tempfile::tempdir;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio_util::sync::CancellationToken;
 
-const EXPECTED_THREAD_TITLE_INSTRUCTIONS: &str = concat!(
-    "Generate a concise, single-line task title of at most 36 characters ",
-    "and under five words where possible. Start with an imperative verb. ",
-    "Capitalize only the first word unless the user's language, proper nouns, ",
-    "acronyms, or code terms require otherwise. Preserve ticket references ",
-    "exactly. Write in the user's language. Do not use quotes, markdown, ",
-    "or trailing punctuation. Do not answer the request."
-);
-
 #[test]
 fn trims_user_message_in_title_prompt() {
     let prompt = thread_title_prompt("  Fix the login form  \n");
 
-    assert_eq!(
-        prompt,
-        format!("{EXPECTED_THREAD_TITLE_INSTRUCTIONS}\n\nUser prompt:\nFix the login form")
-    );
+    assert!(prompt.ends_with("\n\nUser prompt:\nFix the login form"));
 }
 
 #[test]
 fn truncates_title_prompt_without_splitting_unicode() {
     let user_message = "🚀".repeat(THREAD_TITLE_PROMPT_MAX_BYTES);
     let prompt = thread_title_prompt(&user_message);
-    let expected_instructions = format!("{EXPECTED_THREAD_TITLE_INSTRUCTIONS}\n\n");
-    let prefix = format!("{expected_instructions}User prompt:\n");
+    let prefix = thread_title_prompt("");
     let available_bytes = THREAD_TITLE_PROMPT_MAX_BYTES - prefix.len();
     let expected = "🚀".repeat(available_bytes / '🚀'.len_utf8());
 
-    assert_eq!(
-        prompt.rsplit_once("User prompt:\n"),
-        Some((expected_instructions.as_str(), expected.as_str()))
-    );
+    assert_eq!(prompt.strip_prefix(&prefix), Some(expected.as_str()));
     assert!(prompt.len() <= THREAD_TITLE_PROMPT_MAX_BYTES);
 }
 
@@ -301,7 +285,7 @@ async fn automatic_thread_title_respects_origin_metadata_after_switching() -> co
         }
         let displayed_thread = (app.chat_widget.thread_id(), app.chat_widget.thread_name());
         automatic
-            .save("Generated title".into(), &CancellationToken::new())
+            .save("fix-login-timeout".into(), &CancellationToken::new())
             .await;
         app.handle_event(
             &mut tui,
@@ -312,12 +296,12 @@ async fn automatic_thread_title_respects_origin_metadata_after_switching() -> co
                 thread_id,
                 temporary_thread_id: Some(ThreadId::new()),
                 destination: ThreadTitleDestination::Automatic,
-                result: Ok(r#"{"title":"Generated title"}"#.to_string()),
+                result: Ok(r#"{"title":"fix-login-timeout"}"#.to_string()),
             },
         )
         .now_or_never()
         .expect("title dispatch must return to keyboard polling")?;
-        let expected_name = Some(manual_name.unwrap_or("Generated title").to_string());
+        let expected_name = Some(manual_name.unwrap_or("fix-login-timeout").to_string());
         assert_eq!(
             app_server
                 .thread_read(thread_id, /*include_turns*/ false)
@@ -387,7 +371,7 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
     let title_message = if matches!(scenario, TitleScenario::Fallback) {
         "{}"
     } else {
-        r#"{"title":"Fix login timeout"}"#
+        r#"{"title":"fix-login-timeout"}"#
     };
     let mut template = responses::sse_response(responses::sse(vec![
         responses::ev_response_created("title-response"),
@@ -599,7 +583,7 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
         if generated
             && (!cancel || (interrupted && app.threads.renames.is_empty()))
             && (!matches!(scenario, TitleScenario::Automatic)
-                || app.chat_widget.thread_name().as_deref() == Some("Fix login timeout"))
+                || app.chat_widget.thread_name().as_deref() == Some("fix-login-timeout"))
         {
             break;
         }
@@ -610,7 +594,7 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
     } else if matches!(scenario, TitleScenario::Fallback) {
         "Fix the login timeout"
     } else {
-        "Fix login timeout"
+        "fix-login-timeout"
     };
     assert_eq!(
         app.chat_widget.thread_name(),
@@ -731,7 +715,7 @@ async fn canceled_thread_title_ignores_late_start_and_completion() -> color_eyre
             thread_id,
             temporary_thread_id: Some(temporary_thread_id),
             destination,
-            result: Ok(r#"{"title":"Late automatic title"}"#.to_string()),
+            result: Ok(r#"{"title":"late-automatic-title"}"#.to_string()),
         },
     )
     .await?;
@@ -819,44 +803,24 @@ async fn cloud_manual_rename_can_retry_after_an_in_flight_automatic_write() -> c
 }
 
 #[test]
-fn normalizes_generated_title_whitespace() {
-    assert_eq!(
-        parse_thread_title(r#"{"title":"  Fix  \n\t login   errors  "}"#),
-        Some("Fix login errors".to_string())
-    );
-}
-
-#[test]
-fn removes_wrapping_quotes_and_trailing_punctuation_from_generated_titles() {
+fn ag_generated_titles_require_three_lowercase_words() {
     for title in [
-        r#""Fix login errors!""#,
-        "'Fix login errors?'",
-        "`Fix login errors.`",
-        "“Fix login errors!”",
+        "fix-login",
+        "fix-login-timeout-error",
+        "fix--timeout",
+        "-login-timeout",
+        "fix-login-",
+        "Fix-login-timeout",
+        "fix login timeout",
+        "fix_login-timeout",
+        "fix-login-timeout.",
+        " fix-login-timeout ",
+        "\"fix-login-timeout\"",
+        "fix-login-\nerror",
+        "fix-login-🚀",
     ] {
         let response = serde_json::json!({ "title": title }).to_string();
-
-        assert_eq!(
-            parse_thread_title(&response),
-            Some("Fix login errors".to_string()),
-            "response: {response}"
-        );
-    }
-}
-
-#[test]
-fn preserves_meaningful_leading_punctuation_in_generated_titles() {
-    for (title, expected) in [
-        (".NET migration.", ".NET migration"),
-        ("!important styling!", "!important styling"),
-    ] {
-        let response = serde_json::json!({ "title": title }).to_string();
-
-        assert_eq!(
-            parse_thread_title(&response),
-            Some(expected.to_string()),
-            "response: {response}"
-        );
+        assert_eq!(parse_thread_title(&response), None, "response: {response}");
     }
 }
 
@@ -873,7 +837,7 @@ fn rejects_invalid_or_empty_generated_titles() {
         r#""plain title""#,
         "{}",
         r#"{"title":7}"#,
-        r#"{"title":"valid","extra":true}"#,
+        r#"{"title":"fix-login-timeout","extra":true}"#,
         r#"{"title":""}"#,
         r#"{"title":"  \t  "}"#,
     ] {
@@ -882,11 +846,17 @@ fn rejects_invalid_or_empty_generated_titles() {
 }
 
 #[test]
-fn truncates_generated_titles_without_splitting_unicode() {
-    let expected = "🚀".repeat(THREAD_TITLE_MAX_CHARS);
-    let response = serde_json::json!({ "title": format!("{expected}x") }).to_string();
+fn ag_generated_title_limit_counts_characters_without_truncating() {
+    let prefix = "fix-ipv6-";
+    let title = format!(
+        "{prefix}{}",
+        "é".repeat(THREAD_TITLE_MAX_CHARS - prefix.len())
+    );
+    let response = serde_json::json!({ "title": &title }).to_string();
+    let over_limit = serde_json::json!({ "title": format!("{title}x") }).to_string();
 
-    assert_eq!(parse_thread_title(&response), Some(expected));
+    assert_eq!(parse_thread_title(&response), Some(title));
+    assert_eq!(parse_thread_title(&over_limit), None);
 }
 
 fn title_user_message(id: &str, text: &str) -> ThreadItemPayload {

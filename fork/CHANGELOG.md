@@ -6,6 +6,12 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 - Linux x86-64 and ARM64 release jobs run `codex --version` on the built executable before packaging. If the command fails, the workflow does not publish a release for any target.
 
+## [PR #120](https://github.com/agoodkind/codex/pull/120)
+
+- Codex generates titles with three lowercase words separated by hyphens. It reviews the title after each proposed plan and every fifth completed turn, even when prompt suggestions are off.
+- Codex keeps titles that people enter directly and existing titles of unknown origin. Running `/rename` without arguments generates a new title and resumes automatic updates.
+- Tests cover title format, plan completion, periodic reviews, and ownership after a restart. A terminal test checks that one press of Enter runs `/rename` and that the fifth completed turn updates the status line.
+
 ## [PR #121](https://github.com/agoodkind/codex/pull/121)
 
 - Linux ARM64 releases link with the default GNU linker again. This reverts the LLD setting from PR #118 because `codex` crashed with a segmentation fault at startup when LLD linked it for ARM64.

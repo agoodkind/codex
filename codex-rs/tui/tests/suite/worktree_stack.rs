@@ -75,7 +75,7 @@ async fn picker_side_worktree_fork_and_cd_run_on_the_production_stack() -> Resul
         &server,
         body_string_contains(r#"\"thread_source\":\"thread_title\""#),
         responses::sse(vec![
-            responses::ev_assistant_message("title", r#"{"title":"Stack transition test"}"#),
+            responses::ev_assistant_message("title", r#"{"title":"stack-transition-test"}"#),
             responses::ev_completed("title-response"),
         ]),
     )

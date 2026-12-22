@@ -4398,7 +4398,7 @@ async fn command_center_and_chat_share_pending_renames() -> Result<()> {
     assert!(requests.try_recv().is_err());
     first.response.send(Ok(Ok(serde_json::json!({})))).unwrap();
     let second = requests.recv().await.unwrap();
-    assert_eq!(fallback.now_or_never(), Some(()));
+    assert_eq!(fallback.now_or_never(), Some(false));
     app.handle_event(&mut tui, &mut server, next_rename_result(&mut events).await)
         .await?;
     // An echo from the earlier write and a stale list refresh must not hide the latest edit.

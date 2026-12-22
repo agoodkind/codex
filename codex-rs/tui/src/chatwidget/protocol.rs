@@ -610,6 +610,21 @@ impl ChatWidget {
                 }
                 self.last_non_retry_error = None;
                 self.flush_generated_images(&notification.turn.id);
+                if live_turn
+                    && !self.is_read_only_view()
+                    && let Some(thread_id) = self.thread_id()
+                {
+                    let proposed_plan = self.transcript.saw_plan_item_this_turn
+                        || notification
+                            .turn
+                            .item_payloads()
+                            .any(|item| matches!(item, ThreadItemPayload::Plan { .. }));
+                    self.app_event_tx.send(AppEvent::TitleTurnCompleted {
+                        thread_id,
+                        turn_id: notification.turn.id.clone(),
+                        proposed_plan,
+                    });
+                }
                 let completion = self.completion_cell(&notification.turn, replay_kind);
                 self.on_task_complete(
                     last_agent_message.map(|(_, text)| text.to_owned()),

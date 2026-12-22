@@ -399,7 +399,7 @@ async fn saved_side_chat_title_uses_only_its_first_direct_input() -> Result<()> 
         let title_prompt = crate::app::thread_title::thread_title_prompt(question);
         responses::mount_response_handler(&model, move |request| {
             let answer = if request.message_input_texts("user").contains(&title_prompt) {
-                r#"{"title":"Windows CI failure"}"#
+                r#"{"title":"windows-ci-failure"}"#
             } else {
                 "Answer"
             };
@@ -453,7 +453,7 @@ async fn saved_side_chat_title_uses_only_its_first_direct_input() -> Result<()> 
         server.shutdown().await?;
     }
     insta::assert_snapshot!(labels.join("\n"), @r"
-    Windows CI failure
+    windows-ci-failure
     [Image]
     ");
     Ok(())

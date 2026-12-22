@@ -35,7 +35,7 @@ enum SuggestionResult {
 }
 
 // BackendId changes on restart. Local daemon and embedded clients share saved threads.
-fn namespace(target: &AppServerTarget) -> String {
+pub(in crate::app) fn namespace(target: &AppServerTarget) -> String {
     match target {
         AppServerTarget::Embedded | AppServerTarget::LocalDaemon { .. } => "local".into(),
         AppServerTarget::Cloud => "cloud".into(),
@@ -106,24 +106,24 @@ impl TurnSuggestion {
         let Some(path) = self.path.clone() else {
             return;
         };
-        if let Err(err) = self.write(path).await {
+        if let Err(err) = write_cache(path, self).await {
             tracing::warn!(%err, "could not save prompt suggestion for resume");
         }
     }
+}
 
-    async fn write(&self, path: PathBuf) -> io::Result<()> {
-        let bytes = serde_json::to_vec(self)?;
-        tokio::task::spawn_blocking(move || -> io::Result<()> {
-            let dir = path.parent().expect("suggestion cache directory");
-            std::fs::create_dir_all(dir)?;
-            let mut file = tempfile::NamedTempFile::new_in(dir)?;
-            std::io::Write::write_all(&mut file, &bytes)?;
-            file.persist(path)?;
-            Ok(())
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
+pub(in crate::app) async fn write_cache(path: PathBuf, value: &impl Serialize) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let dir = path.parent().expect("suggestion cache directory");
+        std::fs::create_dir_all(dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        std::io::Write::write_all(&mut file, &bytes)?;
+        file.persist(path)?;
+        Ok(())
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 impl App {

@@ -180,6 +180,9 @@ impl App {
             return None;
         }
         // [ag] Start the request only while the original chat still owns this view.
+        if let AppEvent::TitleTurnCompleted { thread_id, .. } = &*event {
+            return (key == self.thread_view_key(*thread_id)).then_some(*event);
+        }
         if let AppEvent::GeneratePromptSuggestion(request) = &*event {
             return (key == self.thread_view_key(request.thread_id)).then_some(*event);
         }
