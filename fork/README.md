@@ -156,6 +156,14 @@ The command overrides the setting once. For example, `/compact --keep 0%` reques
 
 Codex excludes system instructions from the percentage. If the summary and recent history exceed the context limit, Codex reports a smaller target and retries. If the smaller target still exceeds the limit, Codex uses ordinary compaction. The experimental token budget feature resets the context without requesting a summary and ignores this setting.
 
+## Recall earlier prompts
+
+Press **Up** in an empty composer to recall earlier prompts from the current chat. Press **Down** to return to newer prompts. Recall includes prompts sent before the chat resumed or the CLI restarted. In a new chat, **Up** does nothing until the first prompt.
+
+Forks and side chats recall their own prompts and any inherited prompts that Codex loads into the transcript when the chat opens.
+
+Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from other chats.
+
 ## Stash a draft
 
 Press **Ctrl+S** to set aside one unsent message in the current chat. Codex clears the composer without sending the draft, queuing it, or adding it to message history. The empty composer shows **1 message stashed** in gray.
@@ -430,6 +438,10 @@ Fork Rust tests:
 | [Rename commands](../codex-rs/tui/src/chatwidget/tests/slash_commands.rs) | `ag_bare_rename_generates_a_fresh_title_without_a_dialog`, `ag_queued_bare_rename_drains_next_input_after_name_update` |
 | [Title and prompt suggestion generation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread`, `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_manual_requests_supersede_each_other_without_replacing_the_cached_suggestion`, `ag_prompt_sample_cancels_only_the_pending_request`, `ag_suggest_in_a_blank_chat_inserts_a_draft_without_submitting`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_saved_side_chat_samples_after_a_reply`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_temporary_suggestion_uses_supported_low_effort`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_rename_samples_and_saves_title` |
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_follows_completed_and_failed_live_turns_once`, `ag_suggest_rejects_arguments_in_live_and_queued_commands`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
+| [Prompt recall lookup](../codex-rs/message-history/src/tests.rs) | `ag_thread_lookup_excludes_other_conversations` |
+| [Prompt recall and search responses](../codex-rs/tui/src/app/tests.rs) | `ag_history_lookups_return_only_the_requesting_thread` |
+| [Prompt recall navigation](../codex-rs/tui/src/bottom_pane/chat_composer_history.rs) | `ag_navigation_recalls_only_the_current_conversation`, `ag_search_requests_a_foreign_newest_row_once`, `ag_unavailable_history_can_be_retried` |
+| [Prompt recall at startup](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_initial_prompt_recall_excludes_other_conversations` |
 | [Draft stashing](../codex-rs/tui/src/bottom_pane/chat_composer.rs) | `ag_stash_restores_a_rich_draft_after_sending_another_message`, `ag_stash_flushes_typing_and_preserves_history_search_navigation`, `ag_stash_hint_uses_the_configured_key_and_protects_both_drafts`, `ag_switching_chats_keeps_stashed_drafts_separate`, `ag_cli_restart_restores_stashed_images_in_active_and_parked_chats` |
 | [Stash shortcut](../codex-rs/tui/src/keymap/conflict_tests.rs) | `ag_stash_shares_a_shortcut_only_with_forward_history_search`, `ag_stash_default_yields_to_custom_editor_bindings` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input`, `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |

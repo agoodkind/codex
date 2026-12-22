@@ -1357,10 +1357,10 @@ async fn recalled_local_plugin_mentions_send_links_for_installed_plugins() {
 
     let saved = "$sample or [$sample](plugin://sample@test)-based";
     chat.handle_key_event(KeyEvent::from(KeyCode::Up));
-    chat.handle_history_entry_response(crate::app_event::HistoryLookupResponse::Entry {
+    chat.handle_history_entry_response(crate::app_event::HistoryLookupResponse::ThreadEntries {
+        thread_id,
         log_id: 1,
-        offset: 0,
-        entry: Some(saved.into()),
+        entries: Some(vec![(0, saved.into())]),
     });
     insta::assert_snapshot!(chat.bottom_pane.composer_text(), @"$sample or $sample-based");
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));

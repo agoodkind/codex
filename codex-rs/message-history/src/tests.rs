@@ -221,3 +221,33 @@ async fn append_entry_trims_history_to_soft_cap() {
 
 #[path = "batch_tests.rs"]
 mod batch_tests;
+
+#[tokio::test]
+async fn ag_thread_lookup_excludes_other_conversations() {
+    let codex_home = TempDir::new().expect("create temp dir");
+    let config = HistoryConfig::new(codex_home.path(), &History::default());
+    let row = |session_id: &str, text: &str| HistoryEntry {
+        session_id: session_id.to_string(),
+        ts: 1,
+        text: text.to_string(),
+    };
+    let first = row("this", "first");
+    let last = row("this", "last");
+    let rows = [
+        serde_json::to_string(&row("other", "foreign")).unwrap(),
+        serde_json::to_string(&first).unwrap(),
+        // Another conversation can quote this conversation's ID.
+        serde_json::to_string(&row("other", "this")).unwrap(),
+        r#"{"session_id":"this","#.to_string(),
+        serde_json::to_string(&last).unwrap(),
+        serde_json::to_string(&row("other", "newest")).unwrap(),
+    ];
+    std::fs::write(history_filepath(&config), rows.join("\n") + "\n").unwrap();
+    let (log_id, _) = history_metadata(&config).await;
+
+    assert_eq!(
+        lookup_thread_entries(log_id, "this", &config).unwrap(),
+        vec![(1, first), (4, last)]
+    );
+    assert!(lookup_thread_entries(log_id + 1, "this", &config).is_err());
+}

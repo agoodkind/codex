@@ -169,6 +169,13 @@ pub(crate) enum HistoryLookupResponse {
         cursor: HistoryBatchCursor,
         log_id: u64,
     },
+    /// [ag] All persistent entries of one conversation for Up/Down recall.
+    ThreadEntries {
+        thread_id: ThreadId,
+        log_id: u64,
+        /// Offsets and text from oldest to newest, or `None` when the lookup failed.
+        entries: Option<Vec<(usize, String)>>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -750,10 +757,16 @@ pub(crate) enum AppEvent {
         cwd: PathBuf,
     },
 
-    /// Fetch a persistent cross-session message history entry by offset.
+    /// Fetch a persistent message history entry of the requesting thread by offset.
     LookupMessageHistoryEntry {
         thread_id: ThreadId,
         offset: usize,
+        log_id: u64,
+    },
+
+    /// [ag] Fetch all persistent entries of one conversation for Up/Down recall.
+    LookupThreadMessageHistory {
+        thread_id: ThreadId,
         log_id: u64,
     },
 

@@ -30,6 +30,7 @@ readonly BUILD_ARGS=(
     -p codex-core
     -p codex-hooks
     -p codex-mcp
+    -p codex-message-history
     -p codex-model-provider
     -p codex-model-provider-info
     -p codex-models-manager

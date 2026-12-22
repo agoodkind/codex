@@ -2777,6 +2777,11 @@ impl BottomPane {
                 HistoryLookupResponse::BatchError { cursor, log_id } => {
                     composer.on_history_batch_error(log_id, cursor)
                 }
+                HistoryLookupResponse::ThreadEntries {
+                    thread_id,
+                    log_id,
+                    entries,
+                } => composer.on_thread_history_response(thread_id, log_id, entries),
             };
         }
         if updated {

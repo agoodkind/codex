@@ -1751,6 +1751,9 @@ impl App {
                 self.lookup_message_history_entry(thread_id, offset, log_id)
                     .await?;
             }
+            AppEvent::LookupThreadMessageHistory { thread_id, log_id } => {
+                self.lookup_thread_message_history(thread_id, log_id);
+            }
             AppEvent::LookupMessageHistoryBatch {
                 thread_id,
                 cursor,
