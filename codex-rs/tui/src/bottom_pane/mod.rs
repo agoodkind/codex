@@ -1614,6 +1614,17 @@ impl BottomPane {
 
     // esc_backtrack_hint_visible removed; hints are controlled internally.
 
+    pub(crate) fn set_generating_title(&mut self, active: bool) {
+        if self.composer.generating_title != active {
+            self.composer.generating_title = active;
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn is_generating_title(&self) -> bool {
+        self.composer.generating_title
+    }
+
     // [ag] Let the chat widget manage composer suggestions.
     pub(crate) fn set_prompt_suggestion(
         &mut self,

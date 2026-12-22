@@ -1706,6 +1706,10 @@ async fn ag_bare_rename_generates_a_fresh_title_without_a_dialog() {
         assert_ne!(previous, Some(request_id));
         previous = Some(request_id);
     }
+    chat.insert_str("draft");
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
+    assert!(popup.contains("draft"));
+    assert!(!popup.contains("Generating title…"));
 }
 
 #[tokio::test]

@@ -7,6 +7,11 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Running `/clear` or `/clear <name>` copies the stash to the new chat. Ctrl+S restores the draft independently in either chat.
 - A regression test checks the stash hint, the restored cursor position, and the original draft after an edit in the new chat.
 
+## [PR #123](https://github.com/agoodkind/codex/pull/123)
+
+- Bare `/rename` shows **Generating title…** in the empty composer. It asks for different wording and reports when the model repeats the current title.
+- Codex uses the newest turn in a reopened chat even if an older turn still appears unfinished. Tests cover turn selection, repeated titles, and typing or accepting suggestions during title generation.
+
 ## [PR #122](https://github.com/agoodkind/codex/pull/122)
 
 - Linux x86-64 and ARM64 release jobs run `codex --version` on the built executable before packaging. If the command fails, the workflow does not publish a release for any target.

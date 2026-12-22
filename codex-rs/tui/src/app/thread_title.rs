@@ -461,9 +461,15 @@ pub(super) fn user_message_text(content: &[UserInput]) -> Option<String> {
 }
 
 // [ag] Use the model context already available to the sampler.
-pub(super) fn rename_prompt() -> String {
+pub(super) fn rename_prompt(current_title: Option<&str>) -> String {
+    let change = current_title.map_or_else(String::new, |title| {
+        format!(
+            " Choose wording different from the current title {}.",
+            json!(title)
+        )
+    });
     format!(
-        "{} Prioritize the current task and latest substantive user request. Return only a JSON object with a single string field called title.",
+        "{} Prioritize the current task and latest substantive user request, even if earlier topics occupy most of the conversation.{change} Return only a JSON object with a single string field called title.",
         thread_title_instructions()
     )
 }
