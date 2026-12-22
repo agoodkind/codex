@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #120](https://github.com/agoodkind/codex/pull/120)
+
+- Codex generates titles with three lowercase words separated by hyphens. It reviews the title after each proposed plan and every fifth completed turn, even when prompt suggestions are off.
+- Codex keeps titles that people enter directly and existing titles of unknown origin. Running `/rename` without arguments generates a new title and resumes automatic updates.
+- Tests cover title format, plan completion, periodic reviews, and ownership after a restart. A terminal test checks that one press of Enter runs `/rename` and that the fifth completed turn updates the status line.
+
 ## [PR #119](https://github.com/agoodkind/codex/pull/119)
 
 - The Providers tab in `/status` shows remaining percentages and reset times for configured accounts that report rolling limits through `usage_url`. The endpoint can return the quota windows from `account/rateLimits/read` or monthly spending in dollars.
