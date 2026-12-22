@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #125](https://github.com/agoodkind/codex/pull/125)
+
+- Set `group` and `account` together on a model provider to group accounts in the Providers tab of `/status`. Each account shows its own usage and limits. Overview and the model picker still show the full provider name.
+- Tests check label validation, duplicate labels, narrow terminals, and copying a selected field after accounts change order. They also cover account removal and independent refresh failures.
+
 ## [PR #124](https://github.com/agoodkind/codex/pull/124)
 
 - Running `/clear` or `/clear <name>` copies the stash to the new chat. Ctrl+S restores the draft independently in either chat.
