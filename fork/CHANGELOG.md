@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #128](https://github.com/agoodkind/codex/pull/128)
+
+- Linux ARM64 releases link with LLD and pass `--no-dynamic-linker`. This option prevents the startup crash that led PR #121 to revert LLD. ThinLTO, compiler optimization settings, and the Cortex-A53 workaround stay the same.
+
 ## [PR #126](https://github.com/agoodkind/codex/pull/126)
 
 - Linux x86-64 releases compile on ARM64 runners with a pinned musl cross-compiler. QEMU emulation runs the x86-64 startup check. ThinLTO and compiler optimization settings stay the same.
