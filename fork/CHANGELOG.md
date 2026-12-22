@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #126](https://github.com/agoodkind/codex/pull/126)
+
+- Linux x86-64 releases compile on ARM64 runners with a pinned musl cross-compiler. QEMU emulation runs the x86-64 startup check. ThinLTO and compiler optimization settings stay the same.
+- Compiler caches are separate for each release target.
+
 ## [PR #125](https://github.com/agoodkind/codex/pull/125)
 
 - Set `group` and `account` together on a model provider to group accounts in the Providers tab of `/status`. Each account shows its own usage and limits. Overview and the model picker still show the full provider name.
