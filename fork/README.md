@@ -162,7 +162,7 @@ Press **Up** in an empty composer to recall earlier prompts from the current cha
 
 Forks and side chats recall their own prompts and any inherited prompts that Codex loads into the transcript when the chat opens.
 
-Press **Ctrl+R** to search prompts from all chats.
+Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from other chats.
 
 ## Stash a draft
 
@@ -435,7 +435,8 @@ Fork Rust tests:
 | [Title and prompt suggestion generation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread`, `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_manual_requests_supersede_each_other_without_replacing_the_cached_suggestion`, `ag_prompt_sample_cancels_only_the_pending_request`, `ag_suggest_in_a_blank_chat_inserts_a_draft_without_submitting`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_saved_side_chat_samples_after_a_reply`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_temporary_suggestion_uses_supported_low_effort`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_rename_samples_and_saves_title` |
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_follows_completed_and_failed_live_turns_once`, `ag_suggest_rejects_arguments_in_live_and_queued_commands`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
 | [Prompt recall lookup](../codex-rs/message-history/src/tests.rs) | `ag_thread_lookup_excludes_other_conversations` |
-| [Prompt recall navigation](../codex-rs/tui/src/bottom_pane/chat_composer_history.rs) | `ag_navigation_recalls_only_the_current_conversation`, `ag_unavailable_history_can_be_retried` |
+| [Prompt recall and search responses](../codex-rs/tui/src/app/tests.rs) | `ag_history_lookups_return_only_the_requesting_thread` |
+| [Prompt recall navigation](../codex-rs/tui/src/bottom_pane/chat_composer_history.rs) | `ag_navigation_recalls_only_the_current_conversation`, `ag_search_requests_a_foreign_newest_row_once`, `ag_unavailable_history_can_be_retried` |
 | [Prompt recall at startup](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_initial_prompt_recall_excludes_other_conversations` |
 | [Draft stashing](../codex-rs/tui/src/bottom_pane/chat_composer.rs) | `ag_stash_restores_a_rich_draft_after_sending_another_message`, `ag_stash_flushes_typing_and_preserves_history_search_navigation`, `ag_stash_hint_uses_the_configured_key_and_protects_both_drafts`, `ag_switching_chats_keeps_stashed_drafts_separate`, `ag_cli_restart_restores_stashed_images_in_active_and_parked_chats` |
 | [Stash shortcut](../codex-rs/tui/src/keymap/conflict_tests.rs) | `ag_stash_shares_a_shortcut_only_with_forward_history_search`, `ag_stash_default_yields_to_custom_editor_bindings` |

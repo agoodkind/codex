@@ -4,8 +4,8 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 ## [PR #117](https://github.com/agoodkind/codex/pull/117)
 
-- **Up** and **Down** in the composer recall only prompts from the current chat, including prompts sent before the chat resumed or the CLI restarted. In a new chat, **Up** does nothing until the first prompt. **Ctrl+R** still searches prompts from all chats.
-- Tests check that recall excludes other chats, stops at the oldest prompt, and retries after a failed read. They also check that **Ctrl+R** finds a prompt from another chat. Fork CI now runs the `codex-message-history` tests with the `ag_` prefix.
+- **Up**, **Down**, and **Ctrl+R** in the composer show only prompts from the current chat, including prompts sent before the chat resumed or the CLI restarted. In a new chat, **Up** does nothing until the first prompt.
+- Tests check that recall and search exclude other chats. They also check that **Up** stops at the oldest prompt and retries after a failed read. Fork CI now runs the `codex-message-history` tests with the `ag_` prefix.
 
 ## [PR #115](https://github.com/agoodkind/codex/pull/115)
 

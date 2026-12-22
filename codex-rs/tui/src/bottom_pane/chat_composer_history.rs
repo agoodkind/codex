@@ -1,14 +1,14 @@
 //! The chat composer history module owns shell-style recall and incremental search traversal.
 //!
 //! It combines persistent cross-session entries with local in-session entries into one offset
-//! space. Normal navigation recalls only the current conversation and fetches its persistent
-//! entries through [`ChatComposerHistory::on_thread_entries_response`]. Reverse search covers every
-//! conversation. It receives the newest entry through
-//! [`ChatComposerHistory::on_entry_response`] and then switches to bounded, query-independent
-//! batches through [`ChatComposerHistory::on_batch_response`]. Batch responses populate the shared cache even when the active search has moved
-//! on, but only the awaited cursor resumes a search; stale log IDs are ignored, and batch read
-//! failures follow a bounded retry path. Local entries are already available with full draft
-//! metadata.
+//! space. Navigation and search cover only the current conversation. Normal navigation fetches its
+//! persistent entries through [`ChatComposerHistory::on_thread_entries_response`]. Reverse search
+//! receives the newest entry through [`ChatComposerHistory::on_entry_response`] and then switches
+//! to bounded, query-independent batches through [`ChatComposerHistory::on_batch_response`]. Search
+//! responses omit text from other conversations. Batch responses populate the shared cache even
+//! when the active search has moved on, but only the awaited cursor resumes a search; stale log IDs
+//! are ignored, and batch read failures follow a bounded retry path. Local entries are already
+//! available with full draft metadata.
 //!
 //! Ctrl+R search is modeled separately from normal Up/Down navigation because it has different
 //! guarantees: query edits restart from the newest match, repeated Older/Newer keys move through
@@ -501,6 +501,9 @@ impl ChatComposerHistory {
         });
         if let Some(entry) = entry.clone() {
             self.fetched_history.insert(offset, Some(entry));
+        } else {
+            // [ag] Rows from other conversations have no text. Do not request them again.
+            self.fetched_history.entry(offset).or_insert(None);
         }
 
         if self
@@ -1113,28 +1116,33 @@ mod tests {
         for expected in ["older", "latest", ""] {
             assert_eq!(history.navigate_down(&tx), Some(entry(expected)));
         }
+    }
 
-        // Ctrl+R can still select a prompt from another conversation.
-        assert_eq!(
+    #[test]
+    fn ag_search_requests_a_foreign_newest_row_once() {
+        let (tx, mut rx) = unbounded_channel::<AppEvent>();
+        let tx = AppEventSender::new(tx);
+        let mut history = ChatComposerHistory::new();
+        history.set_metadata(test_thread_id(), /*log_id*/ 1, /*entry_count*/ 1);
+        let mut search = |history: &mut ChatComposerHistory, query: &str| {
             history.search(
-                "foreign",
+                query,
                 HistorySearchDirection::Older,
                 /*restart*/ true,
-                &tx
-            ),
-            HistorySearchResult::Pending
-        );
+                &tx,
+            )
+        };
+
+        assert_eq!(search(&mut history, "a"), HistorySearchResult::Pending);
+        assert!(rx.try_recv().is_ok());
         assert_eq!(
             history.on_entry_response(
-                /*log_id*/ 1,
-                /*offset*/ 4,
-                Some("foreign".to_string()),
-                &tx
+                /*log_id*/ 1, /*offset*/ 0, /*entry*/ None, &tx
             ),
-            HistoryEntryResponse::Search(HistorySearchResult::Found(entry("foreign")))
+            HistoryEntryResponse::Search(HistorySearchResult::NotFound)
         );
-        history.reset_search();
-        assert_eq!(history.navigate_up(&tx), Some(entry("older")));
+        assert_eq!(search(&mut history, "ab"), HistorySearchResult::NotFound);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

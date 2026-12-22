@@ -20,6 +20,16 @@ use codex_utils_path_uri::PathUri;
 // Leave time for side-thread cleanup and unsubscribe inside the two-second exit budget.
 const REALTIME_STOP_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 1);
 
+/// [ag] Returns the text of a history entry only if `thread_id` submitted it.
+fn thread_entry_text(
+    thread_id: ThreadId,
+    entry: Option<codex_message_history::HistoryEntry>,
+) -> Option<String> {
+    entry
+        .filter(|entry| entry.session_id == thread_id.to_string())
+        .map(|entry| entry.text)
+}
+
 impl App {
     fn channel_backend_id(&self, thread_id: ThreadId) -> Option<BackendId> {
         self.threads
@@ -753,7 +763,9 @@ impl App {
         });
     }
 
-    /// Fetch one local cross-session message history entry for the requesting thread.
+    /// Fetch one local message history entry for the requesting thread.
+    ///
+    /// [ag] The response omits text from other threads.
     pub(super) async fn lookup_message_history_entry(
         &mut self,
         thread_id: ThreadId,
@@ -780,7 +792,7 @@ impl App {
                 event: HistoryLookupResponse::Entry {
                     offset,
                     log_id,
-                    entry: entry_opt.map(|entry| entry.text),
+                    entry: thread_entry_text(thread_id, entry_opt),
                 },
             });
         });
@@ -818,7 +830,9 @@ impl App {
         });
     }
 
-    /// Fetch one bounded local cross-session history batch for the requesting thread.
+    /// Fetch one bounded local history batch for the requesting thread.
+    ///
+    /// [ag] Rows from other threads retain their offsets without text.
     pub(super) async fn lookup_message_history_batch(
         &mut self,
         thread_id: ThreadId,
@@ -842,7 +856,7 @@ impl App {
                         .into_iter()
                         .map(|entry| crate::app_event::HistoryBatchEntryResponse {
                             offset: entry.offset,
-                            entry: entry.entry.map(|entry| entry.text),
+                            entry: thread_entry_text(thread_id, entry.entry),
                         })
                         .collect();
                     HistoryLookupResponse::Batch {

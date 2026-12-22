@@ -1113,7 +1113,7 @@ async fn reset_thread_event_state_aborts_listener_tasks() {
 }
 
 #[tokio::test]
-async fn history_lookup_response_is_routed_to_requesting_thread() -> Result<()> {
+async fn ag_history_lookups_return_only_the_requesting_thread() -> Result<()> {
     let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let thread_id = ThreadId::new();
 
@@ -1174,7 +1174,26 @@ async fn history_lookup_response_is_routed_to_requesting_thread() -> Result<()> 
         }
     );
 
-    let cursor = codex_message_history::HistoryBatchCursor::new(/*end_offset*/ 0);
+    // Ctrl+R lookups omit text from other threads.
+    app.lookup_message_history_entry(thread_id, /*offset*/ 1, log_id)
+        .await?;
+    let app_event = tokio::time::timeout(Duration::from_secs(1), app_event_rx.recv())
+        .await
+        .expect("history lookup should emit an app event")
+        .expect("app event channel should stay open");
+    assert_matches!(
+        app_event,
+        AppEvent::ThreadHistoryEntryResponse {
+            event: HistoryLookupResponse::Entry {
+                offset: 1,
+                entry: None,
+                ..
+            },
+            ..
+        }
+    );
+
+    let cursor = codex_message_history::HistoryBatchCursor::new(/*end_offset*/ 1);
     app.lookup_message_history_batch(thread_id, cursor, log_id)
         .await?;
     let app_event = tokio::time::timeout(Duration::from_secs(1), app_event_rx.recv())
@@ -1194,10 +1213,16 @@ async fn history_lookup_response_is_routed_to_requesting_thread() -> Result<()> 
         HistoryLookupResponse::Batch {
             cursor,
             log_id,
-            entries: vec![HistoryBatchEntryResponse {
-                offset: 0,
-                entry: Some("local prompt".to_string()),
-            }],
+            entries: vec![
+                HistoryBatchEntryResponse {
+                    offset: 1,
+                    entry: None,
+                },
+                HistoryBatchEntryResponse {
+                    offset: 0,
+                    entry: Some("local prompt".to_string()),
+                },
+            ],
             next_older_cursor: None,
         }
     );

@@ -757,7 +757,7 @@ pub(crate) enum AppEvent {
         cwd: PathBuf,
     },
 
-    /// Fetch a persistent cross-session message history entry by offset.
+    /// Fetch a persistent message history entry of the requesting thread by offset.
     LookupMessageHistoryEntry {
         thread_id: ThreadId,
         offset: usize,
