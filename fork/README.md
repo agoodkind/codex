@@ -70,6 +70,7 @@ env_key = "OPENAI_PERSONAL_KEY"
 [model_providers.work]
 name = "Work"
 base_url = "https://gateway.example.com/v1"
+usage_url = "https://gateway.example.com/v1/usage/me"
 env_key = "WORK_API_KEY"
 models = ["work-coder", "work-fast"]
 ```
@@ -111,7 +112,9 @@ Open `/status` to check the active provider on **Overview**. With additional pro
 
 For example, when Work reports 59 of 60 requests remaining, the status line shows **Request limit 98% left**. **Text limit** shows the percentage of tokens remaining. These values use the five-hour and weekly positions while Work is active. Codex hides unavailable percentages and warns when 25% or less remains and again at zero.
 
-Codex reads [OpenAI rate limit headers](https://developers.openai.com/api/docs/guides/rate-limits) from model responses. Open `/status` to see the counts and reset times that the provider reports. Codex refreshes ChatGPT limits and monthly spending for providers with a `usage_url`. Opening the panel does not send a model request.
+Codex reads [OpenAI rate limit headers](https://developers.openai.com/api/docs/guides/rate-limits) from model responses. Open `/status` to see the counts and reset times that the provider reports. Opening the panel refreshes ChatGPT limits without sending a model request.
+
+Set `usage_url` for each account that reports rolling limits or monthly spending. Use a trusted endpoint because Codex sends the provider’s credentials. For example, if Work reports five-hour and weekly limits, **Providers** shows the percentage left and any reset time for each window, even while ChatGPT is active. Each account refreshes independently. See [Provider limits and spending](../codex-rs/app-server/README.md#provider-limits-and-spending-in-account-usage-reads) for the response format.
 
 The cache hit percentage divides total cached input by total input. Reasoning tokens count toward output. Codex shows **unknown** for missing measurements. Suggestions and titles have separate totals for the current client view.
 
@@ -414,6 +417,8 @@ Fork Rust tests:
 | Active provider limits and warnings | `ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshold` |
 | Provider sections and field selection | `ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selected_provider` |
 | Provider usage requests | `ag_provider_limits_read_an_inactive_endpoint_without_switching_accounts`, `ag_provider_limits_identify_the_request_model_and_source_thread` |
+| Provider quota windows | `ag_provider_usage_accepts_quota_windows`, `ag_provider_usage_rejects_invalid_windows`, `ag_provider_limits_read_account_windows` |
+| Account limits in Providers | `ag_status_shows_quota_windows_for_configured_providers`, `ag_provider_quota_reads_require_matching_identity` |
 | Provider search and switching | `ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery`, `ag_provider_picker_lists_keys_concurrently_and_isolates_failures`, `ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation` |
 | Missing provider recovery | `ag_missing_saved_provider_defers_to_resume_before_device_login`, `ag_replacement_picker_requests_models_when_only_openai_remains`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement`, `ag_reconnect_offers_a_replacement_when_the_saved_provider_disappears`, `ag_background_requests_wait_for_provider_replacement`, `ag_missing_provider_replacement_survives_restart_before_the_next_turn` |
 | Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |

@@ -3673,7 +3673,7 @@
           "type": "boolean"
         },
         "usage_url": {
-          "description": "Full URL of the provider's current-user spend endpoint (typically /v1/usage/me). Only configure a trusted endpoint. Reads use the provider's credentials. When omitted, account/rateLimits/read keeps its existing account backend.",
+          "description": "Full URL for the provider's current-user spending or quota windows (typically /v1/usage/me). Only configure a trusted endpoint. Reads use the provider's credentials. When omitted, account/rateLimits/read keeps its existing account backend.",
           "type": "string"
         },
         "websocket_connect_timeout_ms": {

@@ -63,6 +63,7 @@ fn stale_monthly_limit_marks_fresh_rolling_snapshot_stale() {
     let now = Local::now();
     let snapshot = RateLimitSnapshotDisplay {
         limit_id: "codex".to_string(),
+        provider_windows: false,
         limit_name: "codex".to_string(),
         normal_model_slug: None,
         captured_at: now,

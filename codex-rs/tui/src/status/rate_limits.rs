@@ -110,6 +110,8 @@ impl RateLimitWindowDisplay {
 pub(crate) struct RateLimitSnapshotDisplay {
     /// Canonical limit identifier (for example: `codex` or `codex_other`).
     pub limit_id: String,
+    /// [ag] The provider section already identifies windows from its usage endpoint.
+    pub provider_windows: bool,
     /// Display name used in model-specific headings.
     pub limit_name: String,
     /// Optional normal model associated with this account-read quota alias.
@@ -174,6 +176,7 @@ pub(crate) fn rate_limit_snapshot_display_for_limit(
 ) -> RateLimitSnapshotDisplay {
     RateLimitSnapshotDisplay {
         limit_id: snapshot.limit_id.clone().unwrap_or_else(|| "codex".into()),
+        provider_windows: false,
         normal_model_slug: snapshot.normal_model_slug.clone(),
         limit_name,
         captured_at,
@@ -302,7 +305,8 @@ pub(crate) fn compose_rate_limit_data_many(
             .unwrap_or(false);
 
         let limit_bucket_label = crate::model_catalog::model_display_name(&snapshot.limit_name);
-        let show_limit_prefix = !limit_bucket_label.eq_ignore_ascii_case("codex");
+        let show_limit_prefix =
+            !snapshot.provider_windows && !limit_bucket_label.eq_ignore_ascii_case("codex");
         let primary_label = snapshot
             .primary
             .as_ref()
@@ -554,6 +558,7 @@ mod tests {
         let now = Local::now();
         let codex = RateLimitSnapshotDisplay {
             limit_id: "codex".to_string(),
+            provider_windows: false,
             limit_name: "codex".to_string(),
             normal_model_slug: None,
             captured_at: now,
@@ -568,6 +573,7 @@ mod tests {
         };
         let other = RateLimitSnapshotDisplay {
             limit_id: "codex-other".to_string(),
+            provider_windows: false,
             limit_name: "codex-other".to_string(),
             normal_model_slug: None,
             captured_at: now,
@@ -604,6 +610,7 @@ mod tests {
         let now = Local::now();
         let other = RateLimitSnapshotDisplay {
             limit_id: "codex-other".to_string(),
+            provider_windows: false,
             limit_name: "codex-other".to_string(),
             normal_model_slug: None,
             captured_at: now,

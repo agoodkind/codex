@@ -311,23 +311,30 @@ impl ChatWidget {
         }
         let rows = match result {
             Ok(response) => {
-                let snapshots =
+                let snapshots = if id == OPENAI_PROVIDER_ID {
                     crate::app_server_session::app_server_rate_limit_snapshots(response)
-                        .iter()
-                        .map(|snapshot| {
-                            let name = snapshot
-                                .limit_name
-                                .clone()
-                                .or_else(|| snapshot.limit_id.clone())
-                                .unwrap_or_else(|| "codex".into());
-                            rate_limit_snapshot_display_for_limit(
-                                snapshot,
-                                name,
-                                Local::now(),
-                                self.clock_format,
-                            )
-                        })
-                        .collect::<Vec<_>>();
+                } else {
+                    vec![response.rate_limits]
+                };
+                let snapshots = snapshots
+                    .iter()
+                    .map(|snapshot| {
+                        let name = snapshot
+                            .limit_name
+                            .clone()
+                            .or_else(|| snapshot.limit_id.clone())
+                            .unwrap_or_else(|| "codex".into());
+                        let mut display = rate_limit_snapshot_display_for_limit(
+                            snapshot,
+                            name,
+                            Local::now(),
+                            self.clock_format,
+                        );
+                        display.provider_windows =
+                            id != OPENAI_PROVIDER_ID && display.individual_limit.is_none();
+                        display
+                    })
+                    .collect::<Vec<_>>();
                 provider_limit_rows(&snapshots)
             }
             Err(_) if id == OPENAI_PROVIDER_ID && !self.has_chatgpt_account => Vec::new(),
@@ -399,7 +406,8 @@ impl ChatWidget {
                     .values()
                     .filter(|s| {
                         if self.uses_provider_limits() {
-                            (s.limit_id == id && s.individual_limit.is_some())
+                            (s.limit_id == id
+                                && (s.individual_limit.is_some() || s.provider_windows))
                                 || (self.status_account_display
                                     == Some(StatusAccountDisplay::ApiKey)
                                     && self.quota_source() == Some(RateLimitSource::Account))
@@ -411,7 +419,7 @@ impl ChatWidget {
                     .collect::<Vec<_>>();
                 rows.extend(provider_limit_rows(&snapshots));
                 if self.provider_limits.active_refresh_failed && self.uses_provider_limits() {
-                    rows.push(("Monthly spend".into(), "Could not refresh".into()));
+                    rows.push(("Usage".into(), "Could not refresh".into()));
                 }
             } else if let Some(extra) = self.provider_limits.sections.get(&id) {
                 rows.extend(extra.iter().cloned());

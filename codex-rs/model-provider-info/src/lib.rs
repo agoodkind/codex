@@ -222,7 +222,7 @@ pub struct ModelProviderInfo {
     /// Configure reasoning by model ID without replacing provider discovery.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub model_settings: BTreeMap<String, ModelReasoningSettings>,
-    /// Full URL of the provider's current-user spend endpoint (typically /v1/usage/me).
+    /// Full URL for the provider's current-user spending or quota windows (typically /v1/usage/me).
     /// Only configure a trusted endpoint. Reads use the provider's credentials.
     /// When omitted, account/rateLimits/read keeps its existing account backend.
     pub usage_url: Option<RedactedString>,

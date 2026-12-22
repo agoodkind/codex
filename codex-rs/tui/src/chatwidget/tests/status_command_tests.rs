@@ -66,6 +66,114 @@ async fn ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selec
 }
 
 #[tokio::test]
+async fn ag_status_shows_quota_windows_for_configured_providers() {
+    use crate::app_event::RateLimitReadError;
+    use codex_app_server_protocol::GetAccountRateLimitsResponse;
+    use codex_model_provider_info::ModelProviderInfo;
+
+    let (mut chat, mut events, _) = make_chatwidget_manual(None).await;
+    set_chatgpt_auth(&mut chat);
+    chat.thread_id = Some(ThreadId::new());
+    for id in ["personal", "work"] {
+        chat.config.model_providers.insert(
+            id.into(),
+            ModelProviderInfo {
+                name: format!("Team ({id})"),
+                usage_url: Some(format!("https://{id}.example.com/v1/usage/me").into()),
+                ..Default::default()
+            },
+        );
+    }
+    let usage = |id: &str, short: i32, weekly: i32| -> GetAccountRateLimitsResponse {
+        serde_json::from_value(serde_json::json!({
+            "rateLimits": {
+                "limitId": id, "limitName": format!("Team ({id})"),
+                "primary": {"usedPercent": short, "windowDurationMins": 300},
+                "secondary": {"usedPercent": weekly, "windowDurationMins": 10080}
+            }
+        }))
+        .unwrap()
+    };
+    chat.show_status(None);
+    let mut refresh = None;
+    for event in std::iter::from_fn(|| events.try_recv().ok()) {
+        if let AppEvent::ReadProviderUsage {
+            request_id,
+            provider_id,
+        } = event
+        {
+            let result = match provider_id.as_str() {
+                "personal" => usage("personal", 3, 95),
+                "work" => usage("work", 20, 40),
+                _ => continue,
+            };
+            refresh = Some(request_id);
+            chat.finish_provider_status(request_id, provider_id, Ok(result));
+        }
+    }
+    chat.handle_key_event(KeyCode::Left.into());
+    let providers = render_bottom_popup_at_size(&chat, 110, 28);
+    for label in ["5h limit", "Weekly limit"] {
+        assert_eq!(providers.matches(label).count(), 2, "{providers}");
+    }
+    let (personal, work) = providers.split_once("Team (work)").expect("work quota");
+    assert_eq!(
+        personal.matches("Team (personal)").count(),
+        1,
+        "{providers}"
+    );
+    assert!(
+        personal.contains("97% left") && personal.contains("5% left"),
+        "{providers}"
+    );
+    assert!(
+        work.contains("80% left") && work.contains("60% left"),
+        "{providers}"
+    );
+    let refresh = refresh.unwrap();
+    chat.finish_provider_status(
+        refresh,
+        "personal".into(),
+        Err(RateLimitReadError::UsageUnavailable),
+    );
+    let failed = render_bottom_popup_at_size(&chat, 110, 28);
+    assert!(
+        failed.contains("Could not refresh") && failed.contains("60% left"),
+        "{failed}"
+    );
+
+    chat.set_model_provider("work");
+    let request_id = uuid::Uuid::new_v4();
+    chat.show_status(Some(request_id));
+    chat.on_provider_usage_read(&usage("work", 16, 42).rate_limits);
+    chat.finish_status_rate_limit_refresh(request_id, Vec::new());
+    chat.finish_provider_status(
+        refresh,
+        "work".into(),
+        Err(RateLimitReadError::UsageUnavailable),
+    );
+    let overview = render_bottom_popup_at_size(&chat, 110, 28);
+    assert!(overview.contains("Team (work) (active)"), "{overview}");
+    assert!(
+        overview.contains("84% left") && overview.contains("58% left"),
+        "{overview}"
+    );
+    assert!(!overview.contains("Team (personal)"), "{overview}");
+
+    let mut latest = usage("work", 16, 42).rate_limits;
+    latest.secondary = None;
+    chat.on_provider_usage_read(&latest);
+    chat.on_rolling_rate_limit_snapshot(usage("work", 99, 99).rate_limits);
+    chat.config.model_providers.remove("personal");
+    chat.show_status(None);
+    chat.handle_key_event(KeyCode::Left.into());
+    let providers = render_bottom_popup_at_size(&chat, 110, 28);
+    assert!(!providers.contains("Team (personal)"), "{providers}");
+    assert!(!providers.contains("Weekly limit"), "{providers}");
+    assert!(providers.contains("84% left"), "{providers}");
+}
+
+#[tokio::test]
 async fn status_command_renders_immediately_and_refreshes_rate_limits_for_chatgpt_auth() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     set_chatgpt_auth(&mut chat);

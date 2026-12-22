@@ -19,6 +19,94 @@ fn codex_command(codex_home: &Path) -> Result<assert_cmd::Command> {
     Ok(cmd)
 }
 
+#[tokio::test]
+async fn ag_provider_limits_read_account_windows() -> Result<()> {
+    use app_test_support::TestAppServer;
+    use codex_app_server_protocol::GetAccountRateLimitsResponse;
+    use codex_app_server_protocol::RateLimitWindow;
+    use std::collections::HashMap;
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::header;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
+
+    let home = TempDir::new()?;
+    let gateway = MockServer::start().await;
+    let mut config = String::new();
+    let accounts = [("work", 3, 95), ("personal", 20, 100)];
+    for (id, short, weekly) in accounts {
+        config.push_str(&format!(
+            r#"
+[model_providers.{id}]
+name = "{id}"
+base_url = "{url}/{id}/v1"
+usage_url = "{url}/{id}/v1/usage/me"
+env_key = "GATEWAY_TEST_TOKEN"
+"#,
+            url = gateway.uri()
+        ));
+        Mock::given(method("GET"))
+            .and(path(format!("/{id}/v1/usage/me")))
+            .and(header("authorization", "Bearer gateway-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "rateLimits": {
+                    "limitId": "codex",
+                    "primary": {"usedPercent": short, "windowDurationMins": 300, "resetsAt": 2000000000},
+                    "secondary": {"usedPercent": weekly, "windowDurationMins": 10080, "resetsAt": 2000400000}
+                }
+            })))
+            .expect(1)
+            .mount(&gateway)
+            .await;
+    }
+    std::fs::write(home.path().join("config.toml"), config)?;
+    let mut app = TestAppServer::builder()
+        .with_program(&codex_utils_cargo_bin::cargo_bin("codex")?)
+        .without_auto_env()
+        .with_plugin_startup_tasks()
+        .with_args(&["--no-daemon", "app-server"])
+        .with_codex_home(home.path())
+        .with_env_overrides(app_test_support::CLEARED_OPENAI_AUTH_ENV)
+        .with_env_overrides(&[("GATEWAY_TEST_TOKEN", Some("gateway-token"))])
+        .build_initialized()
+        .await?;
+    for (id, short, weekly) in accounts {
+        let request = app
+            .send_request("account/rateLimits/read", Some(json!({"providerId": id})))
+            .await?;
+        let response: GetAccountRateLimitsResponse = app.read_response(request).await?;
+        let limits = response.rate_limits;
+        assert_eq!(limits.limit_id.as_deref(), Some(id));
+        assert_eq!(limits.limit_name.as_deref(), Some(id));
+        assert_eq!(limits.individual_limit, None);
+        assert_eq!(limits.spend_control_reached, None);
+        assert_eq!(
+            limits.primary,
+            Some(RateLimitWindow {
+                used_percent: short,
+                window_duration_mins: Some(300),
+                resets_at: Some(2000000000)
+            })
+        );
+        assert_eq!(
+            limits.secondary,
+            Some(RateLimitWindow {
+                used_percent: weekly,
+                window_duration_mins: Some(10080),
+                resets_at: Some(2000400000)
+            })
+        );
+        assert_eq!(
+            response.rate_limits_by_limit_id,
+            Some(HashMap::from([(id.to_string(), limits)]))
+        );
+    }
+    assert_eq!(gateway.received_requests().await.unwrap().len(), 2);
+    Ok(())
+}
+
 #[test]
 fn ag_cli_and_startup_oauth_report_the_executable_version() -> Result<()> {
     let home = TempDir::new()?;
