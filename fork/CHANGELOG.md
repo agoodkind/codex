@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #122](https://github.com/agoodkind/codex/pull/122)
+
+- Linux x86-64 and ARM64 release jobs run `codex --version` on the built executable before packaging. If the command fails, the workflow does not publish a release for any target.
+
 ## [PR #120](https://github.com/agoodkind/codex/pull/120)
 
 - Codex generates titles with three lowercase words separated by hyphens. It reviews the title after each proposed plan and every fifth completed turn, even when prompt suggestions are off.

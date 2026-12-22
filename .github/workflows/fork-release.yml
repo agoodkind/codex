@@ -216,6 +216,9 @@ jobs:
       - uses: ./.github/actions/fork-bwrap
       - *build-cli
       - *timings
+      # [ag] Stop the release when the linked executable cannot start.
+      - name: Check that the CLI starts
+        run: codex-rs/target/${{ env.TARGET }}/release/codex --version
       - run: ruby fork/release/linux.rb package
       - *archive
       - *checksum
