@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use codex_protocol::models::local_image_label_text;
 
 use crate::bottom_pane::CommandPrefixHandling;
+use crate::bottom_pane::ComposerDraft;
 use crate::bottom_pane::ComposerDraftSnapshot;
 use crate::bottom_pane::KillBufferSnapshot;
 use crate::bottom_pane::PickerUsage;
@@ -24,6 +25,14 @@ impl ChatWidget {
 
     pub(crate) fn restore_kill_buffer_snapshot(&mut self, snapshot: KillBufferSnapshot) {
         self.bottom_pane.restore_kill_buffer_snapshot(snapshot);
+    }
+
+    pub(crate) fn stashed_draft(&self) -> Option<ComposerDraft> {
+        self.bottom_pane.stashed_draft()
+    }
+
+    pub(crate) fn restore_stashed_draft(&mut self, draft: ComposerDraft) {
+        self.bottom_pane.set_stashed_draft(Some(draft));
     }
 
     pub(crate) fn composer_draft_snapshot(&mut self) -> ComposerDraftSnapshot {

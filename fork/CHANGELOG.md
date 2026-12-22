@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #124](https://github.com/agoodkind/codex/pull/124)
+
+- Running `/clear` or `/clear <name>` copies the stash to the new chat. Ctrl+S restores the draft independently in either chat.
+- A regression test checks the stash hint, the restored cursor position, and the original draft after an edit in the new chat.
+
 ## [PR #123](https://github.com/agoodkind/codex/pull/123)
 
 - Bare `/rename` shows **Generating title…** in the empty composer. It asks for different wording and reports when the model repeats the current title.

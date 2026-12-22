@@ -1482,7 +1482,13 @@ impl App {
                 } else {
                     ThreadAttachPresentation::Fresh
                 };
-                crate::boxed_future!(self.adopt_fresh_session(
+                // [ag] Only /clear copies the stash. The original chat keeps its own draft.
+                let stash = if session_start_source == Some(ThreadStartSource::Clear) {
+                    self.chat_widget.stashed_draft()
+                } else {
+                    None
+                };
+                let attached = crate::boxed_future!(self.adopt_fresh_session(
                     tui,
                     app_server,
                     prepared,
@@ -1491,6 +1497,9 @@ impl App {
                     new_thread_name,
                 ))
                 .await;
+                if attached && let Some(stash) = stash {
+                    self.chat_widget.restore_stashed_draft(stash);
+                }
             }
             Err(err) => {
                 self.chat_widget.add_error_message(err.to_string());
