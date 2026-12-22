@@ -4,6 +4,7 @@ use codex_protocol::ThreadId;
 #[cfg(test)]
 use codex_protocol::config_types::EnvironmentVariablePattern;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
+use codex_protocol::launch_environment::ShellEnvironment;
 use codex_protocol::models::ActivePermissionProfile;
 #[cfg(test)]
 use codex_protocol::shell_environment;

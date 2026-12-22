@@ -16,13 +16,17 @@ pub struct AwsProfile {
 
 /// Discovers AWS profiles using the SDK's shared config and credentials files.
 pub async fn discover_aws_profiles() -> Result<Vec<AwsProfile>, AwsAuthError> {
-    let profiles = aws_config::profile::load(
-        &Fs::real(),
-        &Env::real(),
-        &Default::default(),
-        /*selected_profile_override*/ None,
-    )
-    .await?;
+    let profiles = if let Some(environment) = codex_launch_environment::snapshot() {
+        let files = crate::config::profile_files(&environment);
+        let selected = environment
+            .vars()
+            .get("AWS_PROFILE")
+            .cloned()
+            .map(Into::into);
+        aws_config::profile::load(&Fs::real(), &Env::from_slice(&[]), &files, selected).await?
+    } else {
+        aws_config::profile::load(&Fs::real(), &Env::real(), &Default::default(), None).await?
+    };
     let selected_profile = profiles.selected_profile();
     let mut discovered = profiles
         .profiles()
@@ -48,7 +52,7 @@ pub async fn validate_aws_profile(
     region: &str,
     factory: codex_http_client::HttpClientFactory,
 ) -> Result<(), AwsAuthError> {
-    profile_credentials_provider(profile, region, factory)
+    profile_credentials_provider(profile, Some(region), factory)
         .provide_credentials()
         .await?;
     Ok(())
@@ -56,14 +60,22 @@ pub async fn validate_aws_profile(
 
 pub(crate) fn profile_credentials_provider(
     profile: &str,
-    region: &str,
+    region: Option<&str>,
     factory: codex_http_client::HttpClientFactory,
 ) -> ProfileFileCredentialsProvider {
     let config = ProviderConfig::without_region()
-        .with_region(Some(Region::new(region.to_string())))
+        .with_region(region.map(|region| Region::new(region.to_string())))
         .with_http_client(crate::transport::http_client(factory));
-    ProfileFileCredentialsProvider::builder()
+    let mut builder = ProfileFileCredentialsProvider::builder()
         .configure(&config)
-        .profile_name(profile)
-        .build()
+        .profile_name(profile);
+    if let Some(environment) = codex_launch_environment::snapshot() {
+        builder = builder
+            .profile_files(crate::config::profile_files(&environment))
+            .with_custom_provider(
+                "Environment",
+                crate::config::EnvironmentKeys::new(&environment),
+            );
+    }
+    builder.build()
 }

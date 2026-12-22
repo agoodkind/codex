@@ -1105,6 +1105,21 @@ fn apply_proxy_env_overrides(
 }
 
 impl NetworkProxy {
+    // [ag] The listener accepts connections outside the task that owns this turn.
+    pub fn set_launch_environment(
+        &self,
+        environment: &codex_launch_environment::EnvironmentSnapshot,
+    ) {
+        let proxy = crate::upstream::ProxyConfig::from_vars(&self.state, |key| {
+            environment.vars().get(key).cloned()
+        });
+        *self
+            .state
+            .turn_proxy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(proxy);
+    }
+
     pub fn builder() -> NetworkProxyBuilder {
         NetworkProxyBuilder::default()
     }

@@ -1,4 +1,5 @@
 mod config;
+mod container;
 mod discovery;
 mod signing;
 mod transport;
@@ -230,7 +231,7 @@ impl AwsAuthContext {
         let profile = config.profile.clone().ok_or(AwsAuthError::MissingProfile)?;
         let mut context = Self::load(config, factory.clone()).await?;
         context.credentials_provider = SharedCredentialsProvider::new(
-            discovery::profile_credentials_provider(&profile, &context.region, factory),
+            discovery::profile_credentials_provider(&profile, Some(&context.region), factory),
         );
         Ok(context)
     }

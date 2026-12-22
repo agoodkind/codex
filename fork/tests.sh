@@ -11,6 +11,13 @@ readonly BUILD_ARGS=(
     --locked
     --profile dev-small
     -p codex-api
+    -p codex-agent-message-board-client
+    -p codex-aws-auth
+    -p codex-git-utils
+    -p codex-http-client
+    -p codex-launch-environment
+    -p codex-login
+    -p codex-network-proxy
     -p codex-app-server-protocol
     -p codex-build-info
     -p codex-utils-cli
@@ -32,4 +39,4 @@ readonly BUILD_ARGS=(
 
 cargo test "${BUILD_ARGS[@]}" --timings --lib -- ::ag_ --color never
 
-cargo test "${BUILD_ARGS[@]}" --test app_server --test provider_environment -- ag_ --color never
+cargo test "${BUILD_ARGS[@]}" --test app_server --test provider_environment --test remote_board -- ag_ --color never

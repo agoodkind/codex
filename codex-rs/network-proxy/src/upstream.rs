@@ -59,7 +59,7 @@ impl ToolCallAttribution {
 }
 
 #[derive(Clone, Default)]
-struct ProxyConfig {
+pub(crate) struct ProxyConfig {
     http: Option<ProxyAddress>,
     https: Option<ProxyAddress>,
     all: Option<ProxyAddress>,
@@ -69,9 +69,24 @@ struct ProxyConfig {
 
 impl ProxyConfig {
     fn from_env(state: &NetworkProxyState) -> Self {
-        let http = read_proxy_env(&["HTTP_PROXY", "http_proxy"]);
-        let https = read_proxy_env(&["HTTPS_PROXY", "https_proxy"]);
-        let all = read_proxy_env(&["ALL_PROXY", "all_proxy"]);
+        if let Some(proxy) = state
+            .turn_proxy
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            return proxy.clone();
+        }
+        Self::from_vars(state, |name| codex_launch_environment::var(name).ok())
+    }
+
+    pub(crate) fn from_vars(
+        state: &NetworkProxyState,
+        var: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let http = read_proxy_env(&["HTTP_PROXY", "http_proxy"], &var);
+        let https = read_proxy_env(&["HTTPS_PROXY", "https_proxy"], &var);
+        let all = read_proxy_env(&["ALL_PROXY", "all_proxy"], &var);
         Self {
             http,
             https,
@@ -82,7 +97,7 @@ impl ProxyConfig {
                 .tool_call_id
                 .as_deref()
                 .and_then(|id| {
-                    let endpoint = read_proxy_env(&["CODEX_TOOL_CALL_ATTRIBUTION_PROXY"])?;
+                    let endpoint = read_proxy_env(&["CODEX_TOOL_CALL_ATTRIBUTION_PROXY"], &var)?;
                     Some(ToolCallAttribution {
                         endpoint,
                         call_id: HeaderValue::from_str(id).ok()?,
@@ -112,9 +127,9 @@ impl ProxyConfig {
     }
 }
 
-fn read_proxy_env(keys: &[&str]) -> Option<ProxyAddress> {
+fn read_proxy_env(keys: &[&str], var: impl Fn(&str) -> Option<String>) -> Option<ProxyAddress> {
     for key in keys {
-        let Ok(value) = std::env::var(key) else {
+        let Some(value) = var(key) else {
             continue;
         };
         let value = value.trim();

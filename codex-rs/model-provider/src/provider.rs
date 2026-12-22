@@ -752,13 +752,11 @@ impl ModelProvider for ConfiguredModelProvider {
         scope: Option<ProviderAuthScope>,
     ) -> ModelProviderFuture<'_, codex_protocol::error::Result<(Provider, ResolvedProviderAuth)>>
     {
-        Box::pin(codex_protocol::launch_environment::scope_provider_request(
-            async move {
-                let resolved = self.resolve_auth(scope).await?;
-                let provider = self.api_provider_for_auth(resolved.credential.as_ref())?;
-                Ok((provider, resolved))
-            },
-        ))
+        Box::pin(codex_protocol::launch_environment::scope(async move {
+            let resolved = self.resolve_auth(scope).await?;
+            let provider = self.api_provider_for_auth(resolved.credential.as_ref())?;
+            Ok((provider, resolved))
+        }))
     }
 
     fn api_auth(

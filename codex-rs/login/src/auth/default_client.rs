@@ -405,7 +405,7 @@ async fn create_client_for_route_async_with_builder(
         .acquire()
         .await
         .map_err(std::io::Error::other)?;
-    tokio::task::spawn_blocking(move || {
+    let build = move || {
         let _permit = permit;
         create_client_for_route_with_builder(
             &http_client_factory,
@@ -415,9 +415,10 @@ async fn create_client_for_route_async_with_builder(
             legacy_fallback,
         )
         .map_err(std::io::Error::from)
-    })
-    .await
-    .map_err(std::io::Error::other)?
+    };
+    tokio::task::spawn_blocking(codex_protocol::launch_environment::capture_blocking(build))
+        .await
+        .map_err(std::io::Error::other)?
 }
 
 /// Builds the default Codex transport without blocking the async runtime worker.
@@ -434,7 +435,7 @@ pub async fn create_transport_for_routes_async(
         .acquire()
         .await
         .map_err(std::io::Error::other)?;
-    tokio::task::spawn_blocking(move || {
+    let build = move || {
         let _permit = permit;
         let sandboxed = is_sandboxed();
         let transport_default_proxy = matches!(
@@ -468,9 +469,10 @@ pub async fn create_transport_for_routes_async(
             pool = pool.with_legacy_custom_ca_fallback();
         }
         ReqwestTransport::from_route_aware_client_pool(pool)
-    })
-    .await
-    .map_err(std::io::Error::other)
+    };
+    tokio::task::spawn_blocking(codex_protocol::launch_environment::capture_blocking(build))
+        .await
+        .map_err(std::io::Error::other)
 }
 
 fn default_http_client_builder() -> HttpClientBuilder {

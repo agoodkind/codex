@@ -322,7 +322,9 @@ impl ToolCallRuntime {
         );
         let abort_dispatch_span = dispatch_span.clone();
 
-        let mut dispatch_handle = AbortOnDropHandle::new(tokio::spawn(
+        let launch = turn.launch_environment.clone();
+        let spawn = |task| tokio::spawn(launch.scope(task));
+        let mut dispatch_handle = AbortOnDropHandle::new(spawn(
             async move {
                 let _nested_blocker = nested_blocker;
                 let _message_admission = message_admission?;

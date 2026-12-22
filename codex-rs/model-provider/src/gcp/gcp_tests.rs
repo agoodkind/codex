@@ -10,6 +10,39 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
+#[tokio::test]
+async fn ag_vertex_routes_with_the_turn_project_and_location() {
+    use codex_protocol::launch_environment::EnvironmentSnapshot;
+    let provider = GcpModelProvider::new(ModelProviderInfo::create_gcp_provider(), None);
+    for (project, location) in [("alpha", "us-central1"), ("beta", "us-east4")] {
+        let environment = EnvironmentSnapshot::from_vars(
+            [
+                (
+                    GOOGLE_CLOUD_PROJECT_ENV_VAR.to_string(),
+                    project.to_string(),
+                ),
+                (
+                    GOOGLE_CLOUD_LOCATION_ENV_VAR.to_string(),
+                    location.to_string(),
+                ),
+            ]
+            .into(),
+        );
+        let url = environment
+            .scope(provider.runtime_base_url())
+            .await
+            .unwrap();
+        assert_eq!(
+            url,
+            Some(format!(
+                "https://aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/openai/v1"
+            ))
+        );
+    }
+    let removed = EnvironmentSnapshot::from_vars(Default::default());
+    assert!(removed.scope(provider.runtime_base_url()).await.is_err());
+}
+
 #[test]
 fn vertex_base_url_defaults_to_global_location() {
     assert_eq!(

@@ -6,33 +6,16 @@ use std::collections::HashMap;
 pub const CODEX_SESSION_ID_ENV_VAR: &str = "CODEX_SESSION_ID";
 pub const CODEX_THREAD_ID_ENV_VAR: &str = "CODEX_THREAD_ID";
 pub const CODEX_TOOL_CALL_ID_ENV_VAR: &str = "CODEX_TOOL_CALL_ID";
-pub const CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR: &str = "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN";
-pub const OPENAI_FEDERATION_RULE_ID_ENV_VAR: &str = "OPENAI_FEDERATION_RULE_ID";
-pub const OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR: &str = "OPENAI_IDENTITY_TOKEN_FILE";
-pub const OPENAI_IDENTITY_TOKEN_SOURCE_ENV_VAR: &str = "OPENAI_IDENTITY_TOKEN_SOURCE";
-pub const OPENAI_SPIFFE_AUDIENCE_ENV_VAR: &str = "OPENAI_SPIFFE_AUDIENCE";
-pub const OPENAI_SPIFFE_ID_ENV_VAR: &str = "OPENAI_SPIFFE_ID";
-pub const SPIFFE_ENDPOINT_SOCKET_ENV_VAR: &str = "SPIFFE_ENDPOINT_SOCKET";
-pub const OPENAI_WORKLOAD_IDENTITY_CONTEXT_ENV_VAR: &str = "OPENAI_WORKLOAD_IDENTITY_CONTEXT";
-
-/// Environment variables that model-reachable child processes must not inherit.
-pub const NON_INHERITABLE_ENV_VARS: &[&str] = &[
-    CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR,
-    "NODE_REPL_AUTH_TOKEN",
-    "CODEX_GUARDIAN_DECISIONS_API_KEY",
-    OPENAI_FEDERATION_RULE_ID_ENV_VAR,
-    OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR,
-    OPENAI_IDENTITY_TOKEN_SOURCE_ENV_VAR,
-    OPENAI_SPIFFE_AUDIENCE_ENV_VAR,
-    OPENAI_SPIFFE_ID_ENV_VAR,
-    OPENAI_WORKLOAD_IDENTITY_CONTEXT_ENV_VAR,
-];
-
-pub fn is_non_inheritable_env_var(name: &str) -> bool {
-    NON_INHERITABLE_ENV_VARS
-        .iter()
-        .any(|restricted| restricted.eq_ignore_ascii_case(name))
-}
+pub use codex_launch_environment::CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR;
+pub use codex_launch_environment::NON_INHERITABLE_ENV_VARS;
+pub use codex_launch_environment::OPENAI_FEDERATION_RULE_ID_ENV_VAR;
+pub use codex_launch_environment::OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR;
+pub use codex_launch_environment::OPENAI_IDENTITY_TOKEN_SOURCE_ENV_VAR;
+pub use codex_launch_environment::OPENAI_SPIFFE_AUDIENCE_ENV_VAR;
+pub use codex_launch_environment::OPENAI_SPIFFE_ID_ENV_VAR;
+pub use codex_launch_environment::OPENAI_WORKLOAD_IDENTITY_CONTEXT_ENV_VAR;
+pub use codex_launch_environment::SPIFFE_ENDPOINT_SOCKET_ENV_VAR;
+pub use codex_launch_environment::is_non_inheritable_env_var;
 
 pub fn set_tool_call_id_env_var(env: &mut HashMap<String, String>, tool_call_id: Option<&str>) {
     #[cfg(windows)]
@@ -77,7 +60,8 @@ pub fn create_env(
     policy: &ShellEnvironmentPolicy,
     thread_id: Option<&str>,
 ) -> HashMap<String, String> {
-    create_env_from_vars(std::env::vars(), policy, thread_id)
+    let launch = codex_launch_environment::EnvironmentSnapshot::current();
+    create_env_from_vars(launch.vars().clone(), policy, thread_id)
 }
 
 pub fn create_env_from_vars<I>(

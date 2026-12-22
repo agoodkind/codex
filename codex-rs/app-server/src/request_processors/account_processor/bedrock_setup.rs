@@ -148,7 +148,7 @@ impl AccountRequestProcessor {
 }
 
 fn non_empty_env_var(name: &str) -> Option<String> {
-    std::env::var(name)
+    codex_protocol::launch_environment::var(name)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())

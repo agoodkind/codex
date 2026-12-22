@@ -42,6 +42,118 @@ pub(super) fn test_request() -> AwsRequestToSign {
 }
 
 #[tokio::test]
+async fn ag_aws_sdk_uses_launch_keys_and_resolves_profiles_after_removal() {
+    use codex_launch_environment::EnvironmentSnapshot;
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("config");
+    std::fs::write(&file, "[profile local]\nregion = us-west-2\naws_access_key_id = local\naws_secret_access_key = test\n").unwrap();
+    let config = AwsAuthConfig {
+        profile: None,
+        region: None,
+        service: "bedrock".into(),
+    };
+    let factory = codex_http_client::HttpClientFactory::new(
+        codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+    );
+    let mut vars = std::collections::HashMap::from([
+        ("AWS_EC2_METADATA_DISABLED".to_string(), "true".to_string()),
+        ("AWS_CONFIG_FILE".into(), file.to_str().unwrap().to_string()),
+        ("AWS_PROFILE".into(), "local".into()),
+    ]);
+    let profile = EnvironmentSnapshot::from_vars(vars.clone());
+    for region in ["us-east-1", "eu-central-1"] {
+        vars.insert("AWS_REGION".into(), region.into());
+        vars.insert("AWS_ACCESS_KEY_ID".into(), region.into());
+        vars.insert("AWS_SECRET_ACCESS_KEY".into(), "test".into());
+        vars.insert("AWS_SESSION_TOKEN".into(), region.into());
+        let context = EnvironmentSnapshot::from_vars(vars.clone())
+            .scope(AwsAuthContext::load(config.clone(), factory.clone()))
+            .await
+            .unwrap();
+        assert_eq!(context.region(), region);
+        let signed = context.sign(test_request()).await.unwrap();
+        assert_eq!(signed.headers["x-amz-security-token"], region);
+    }
+    profile
+        .scope(async {
+            assert_eq!(discover_aws_profiles().await.unwrap()[0].name, "local");
+            let context = AwsAuthContext::load(config, factory).await.unwrap();
+            assert_eq!(context.region(), "us-west-2");
+            let signed = context.sign(test_request()).await.unwrap();
+            assert!(
+                signed.headers["authorization"]
+                    .to_str()
+                    .unwrap()
+                    .contains("Credential=local/")
+            );
+            assert!(!signed.headers.contains_key("x-amz-security-token"));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn ag_container_credentials_follow_each_turn() {
+    use codex_launch_environment::EnvironmentSnapshot;
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::header;
+    use wiremock::matchers::path;
+
+    let server = MockServer::start().await;
+    let factory = codex_http_client::HttpClientFactory::new(
+        codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+    );
+    let config = AwsAuthConfig {
+        profile: None,
+        region: Some("us-east-1".into()),
+        service: "bedrock".into(),
+    };
+    let mut vars = std::collections::HashMap::from([(
+        "AWS_EC2_METADATA_DISABLED".to_string(),
+        "true".to_string(),
+    )]);
+    let empty = EnvironmentSnapshot::from_vars(vars.clone());
+    let mut contexts = Vec::new();
+    for name in ["one", "two"] {
+        let response = serde_json::json!({
+            "AccessKeyId": name,
+            "SecretAccessKey": name,
+            "Token": name,
+            "Expiration": "2099-12-01T00:00:00Z"
+        });
+        Mock::given(path(format!("/{name}")))
+            .and(header("authorization", name))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(1)
+            .mount(&server)
+            .await;
+        vars.insert(
+            "AWS_CONTAINER_CREDENTIALS_FULL_URI".into(),
+            format!("{}/{name}", server.uri()),
+        );
+        vars.insert("AWS_CONTAINER_AUTHORIZATION_TOKEN".into(), name.into());
+        let turn = EnvironmentSnapshot::from_vars(vars.clone());
+        let context = turn
+            .clone()
+            .scope(AwsAuthContext::load(config.clone(), factory.clone()))
+            .await
+            .unwrap();
+        contexts.push((turn, context, name));
+    }
+    let removed = empty
+        .clone()
+        .scope(AwsAuthContext::load(config, factory))
+        .await
+        .unwrap();
+    assert!(empty.scope(removed.sign(test_request())).await.is_err());
+    for (turn, context, name) in contexts {
+        let signed = turn.scope(context.sign(test_request())).await.unwrap();
+        assert_eq!(signed.headers["x-amz-security-token"], name);
+    }
+}
+
+#[tokio::test]
 async fn sign_adds_sigv4_headers_and_preserves_existing_headers() {
     let signed = test_context(/*session_token*/ None)
         .sign_at(
