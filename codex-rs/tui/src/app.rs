@@ -333,6 +333,7 @@ mod thread_settings;
 mod thread_title;
 mod thread_view_lifecycle;
 pub(crate) mod thread_views;
+mod title_review;
 mod transcript_export;
 pub(crate) use transcript_export::ExportConflict;
 mod tui_mode_picker;

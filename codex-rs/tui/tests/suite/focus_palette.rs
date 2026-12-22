@@ -171,7 +171,7 @@ async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
         &server,
         body_string_contains(r#"\"thread_source\":\"system\""#),
         responses::sse(vec![
-            responses::ev_assistant_message("title", r#"{"title":"Symlink probe"}"#),
+            responses::ev_assistant_message("title", r#"{"title":"check-symlink-support"}"#),
             responses::ev_completed("title"),
         ]),
     )

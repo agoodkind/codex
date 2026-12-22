@@ -70,7 +70,7 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
     assert!(commands.try_recv().is_err());
     app.chat_widget.local_settings.tui.thread_title_model = None;
     let mut replies = Vec::new();
-    for title in ["Stale title", "Fix daemon updates"] {
+    for title in ["stale-generated-title", "fix-daemon-updates"] {
         app.suggest_thread_name(&mut server, id, uuid::Uuid::new_v4())
             .await;
         let sample = commands.recv().await.expect("sample");
@@ -114,10 +114,10 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
         panic!("expected title write")
     };
     assert_eq!(params.thread_id, id.to_string());
-    assert_eq!(params.name, "Fix daemon updates");
+    assert_eq!(params.name, "fix-daemon-updates");
     assert_ne!(
         app.chat_widget.thread_name().as_deref(),
-        Some("Fix daemon updates")
+        Some("fix-daemon-updates")
     );
     write.response.send(Ok(Ok(json!({})))).expect("title saved");
     assert!(app.threads.pending_thread_titles.is_empty());
@@ -304,7 +304,7 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
                 &handle,
                 &request,
                 "latest",
-                false,
+                Sample::Suggestion,
                 None,
                 None,
                 Default::default(),
@@ -733,7 +733,11 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     if rename {
         app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
         app.chat_widget.local_settings.tui.background_provider = Some("background".into());
-        for text in ["invalid", r#"{"title":"Fix daemon updates."}"#] {
+        for (text, expected) in [
+            ("invalid", "Timeout fix"),
+            (r#"{"title":"Fix daemon updates."}"#, "Timeout fix"),
+            (r#"{"title":"fix-daemon-updates"}"#, "fix-daemon-updates"),
+        ] {
             let sample = responses::mount_sse_once(
                 &server,
                 responses::sse(vec![
@@ -743,8 +747,13 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
                 ]),
             )
             .await;
-            app.suggest_thread_name(&mut app_server, thread_id, uuid::Uuid::new_v4())
-                .await;
+            app.chat_widget.apply_external_edit("/rename".into());
+            app.chat_widget
+                .handle_key_event(crossterm::event::KeyCode::Enter.into());
+            while app.threads.pending_thread_titles.is_empty() {
+                let event = event_rx.try_recv().expect("one Enter must start /rename");
+                app.handle_event(&mut tui, &mut app_server, event).await?;
+            }
             loop {
                 tokio::select! {
                     Some(event) = event_rx.recv() => {
@@ -767,11 +776,6 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             let input = body["input"].to_string();
             assert!(input.contains("Fixed the timeout."));
             assert!(input.contains("current task"));
-            let expected = if text == "invalid" {
-                "Timeout fix"
-            } else {
-                "Fix daemon updates"
-            };
             assert_eq!(
                 app_server
                     .thread_read(thread_id, /*include_turns*/ false)

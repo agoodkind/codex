@@ -472,7 +472,7 @@ pub(crate) struct AutomaticThreadName {
 }
 
 impl AutomaticThreadName {
-    pub(crate) async fn save(mut self, title: String, cancellation: &CancellationToken) {
+    pub(crate) async fn save(mut self, title: String, cancellation: &CancellationToken) -> bool {
         let read = async {
             if let AppServerRequestHandle::Cloud(handle) = &self.session.request_handle
                 && let Some(result) = handle
@@ -488,16 +488,16 @@ impl AutomaticThreadName {
             Ok::<_, color_eyre::Report>(thread.name)
         };
         let Some(Ok(saved_name)) = cancellation.run_until_cancelled(read).await else {
-            return;
+            return false;
         };
         if saved_name != self.expected_name {
-            return;
+            return false;
         }
         let Ok(_permit) = self.gate.acquire().await else {
-            return;
+            return false;
         };
         if cancellation.is_cancelled() {
-            return;
+            return false;
         }
         let result = if let AppServerRequestHandle::Cloud(handle) = &self.session.request_handle
             && let Some(result) = handle
@@ -513,7 +513,9 @@ impl AutomaticThreadName {
         };
         if let Err(error) = result {
             tracing::debug!(%error, "failed to apply generated thread title");
+            return false;
         }
+        true
     }
 }
 

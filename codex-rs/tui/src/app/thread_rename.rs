@@ -15,6 +15,7 @@ use codex_protocol::ThreadId;
 #[derive(Clone, Copy)]
 pub(super) enum RenameOrigin {
     Chat,
+    Generated,
     // Submitting can itself move selection if a filter now hides the renamed task.
     Overview { selection: Option<ThreadId> },
 }
@@ -103,6 +104,7 @@ impl App {
                 .or_else(|| overview.search_matches.get(&thread_id))
                 .and_then(|thread| thread.name.clone())
         };
+        let history = self.title_history(key);
         let (source, edits) = self.threads.renames.entry(key).or_insert_with(|| {
             let previous = server.retire_automatic_name(thread_id);
             (origin, Edits::new(confirmed, frames, previous))
@@ -111,9 +113,14 @@ impl App {
         let mut writer = server.request_view();
         edits.set(
             name.clone(),
-            |name| async move {
-                let result = writer.thread_set_name(thread_id, name).await;
-                result.map_err(|error| error.to_string())
+            move |name| async move {
+                let generated = matches!(origin, RenameOrigin::Generated).then(|| name.clone());
+                writer
+                    .thread_set_name(thread_id, name)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                history.saved(generated).await;
+                Ok(())
             },
             move |saved| {
                 tx.send(AppEvent::ThreadNameSaved { key, saved });
@@ -150,7 +157,7 @@ impl App {
         }
         let failure = result.err().map(|(draft, error)| {
             let target = match origin {
-                RenameOrigin::Chat => "thread",
+                RenameOrigin::Chat | RenameOrigin::Generated => "thread",
                 RenameOrigin::Overview { .. } => "task",
             };
             (draft, format!("Failed to rename {target}: {error}"))
@@ -230,7 +237,7 @@ impl App {
         if let Some((_, error)) = failure {
             match origin {
                 RenameOrigin::Overview { .. } => self.add_agents_overview_error(error),
-                RenameOrigin::Chat => {
+                RenameOrigin::Chat | RenameOrigin::Generated => {
                     self.threads.rename_errors.insert(key, error);
                     self.restore_thread_rename();
                 }

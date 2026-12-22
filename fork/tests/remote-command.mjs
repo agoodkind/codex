@@ -53,9 +53,10 @@ const model = http.createServer(async (req, res) => {
     );
     const user = input.filter((item) => item.role === "user").at(-1);
     const prompt = user.content[0].text;
-    const title = prompt.startsWith(
-      "Generate a concise, single-line task title",
-    );
+    const title =
+      /^Generate a (?:concise, single-line task|short kebab-case) title/.test(
+        prompt,
+      );
     const id = title ? "title" : prompt;
     if (!title) assert.match(prompt, /^remote-(start-)?[12]$/);
     const index = requests.get(id) ?? 0;
@@ -120,7 +121,14 @@ const model = http.createServer(async (req, res) => {
           id: "msg-" + responseId,
           role: "assistant",
           type: "message",
-          content: [{ type: "output_text", text: "done-" + id }],
+          content: [
+            {
+              type: "output_text",
+              text: title
+                ? JSON.stringify({ title: "test-remote-commands" })
+                : "done-" + id,
+            },
+          ],
         },
       });
     }

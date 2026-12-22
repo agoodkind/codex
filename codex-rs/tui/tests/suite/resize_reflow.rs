@@ -629,7 +629,7 @@ async fn mount_resize_response(server: &MockServer) -> responses::ResponseMock {
         responses::sse(vec![
             responses::ev_assistant_message(
                 "resize-title",
-                r#"{"title":"Test terminal resizing"}"#,
+                r#"{"title":"test-terminal-resizing"}"#,
             ),
             responses::ev_completed("resize-title"),
         ]),

@@ -123,9 +123,10 @@ export function createModel({
           : bytes,
       );
       const lastUser = payload.input.filter((x) => x.role === "user").at(-1);
-      const title = lastUser?.content?.[0]?.text?.startsWith(
-        "Generate a concise, single-line task title",
-      );
+      const title =
+        /^Generate a (?:concise, single-line task|short kebab-case) title/.test(
+          lastUser?.content?.[0]?.text,
+        );
       const delivery = payload.input.findLast(
         (item) =>
           item.type === "function_call_output" &&
@@ -167,14 +168,14 @@ export function createModel({
             arguments: JSON.stringify(args),
           },
         });
-      const reply = () =>
+      const reply = (text = "reply-" + prompt) =>
         send({
           type: "response.output_item.done",
           item: {
             id: "msg-" + id,
             role: "assistant",
             type: "message",
-            content: [{ type: "output_text", text: "reply-" + prompt }],
+            content: [{ type: "output_text", text }],
           },
         });
       if (prompt === "probe-pause" || prompt.startsWith("probe-message-")) {
@@ -187,7 +188,7 @@ export function createModel({
             prompt + " request " + index + " did not advertise " + name,
           );
       }
-      if (title) reply();
+      if (title) reply(JSON.stringify({ title: "test-daemon-updates" }));
       else if (
         prompt === "probe-parent" ||
         prompt.startsWith("probe-target-") ||
