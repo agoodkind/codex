@@ -1,10 +1,11 @@
 //! The chat composer history module owns shell-style recall and incremental search traversal.
 //!
 //! It combines persistent cross-session entries with local in-session entries into one offset
-//! space. Normal navigation fetches persistent entries individually through
-//! [`ChatComposerHistory::on_entry_response`]. Reverse search switches to bounded,
-//! query-independent batches through [`ChatComposerHistory::on_batch_response`] after probing the
-//! newest entry. Batch responses populate the shared cache even when the active search has moved
+//! space. Normal navigation recalls only the current conversation and fetches its persistent
+//! entries through [`ChatComposerHistory::on_thread_entries_response`]. Reverse search covers every
+//! conversation. It receives the newest entry through
+//! [`ChatComposerHistory::on_entry_response`] and then switches to bounded, query-independent
+//! batches through [`ChatComposerHistory::on_batch_response`]. Batch responses populate the shared cache even when the active search has moved
 //! on, but only the awaited cursor resumes a search; stale log IDs are ignored, and batch read
 //! failures follow a bounded retry path. Local entries are already available with full draft
 //! metadata.
@@ -15,6 +16,7 @@
 //! arrives, and boundary hits must not advance hidden cursor state. Search deduplication is scoped
 //! to a single active search session and uses exact prompt text; it does not mutate stored history
 //! or change normal history browsing.
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -33,6 +35,8 @@ mod search_batch;
 #[cfg(test)]
 #[path = "chat_composer_history/search_batch_tests.rs"]
 mod search_batch_tests;
+#[path = "chat_composer_history/thread_recall.rs"]
+mod thread_recall;
 
 const MAX_BATCH_READ_RETRIES: u8 = 2;
 
@@ -164,11 +168,14 @@ pub(crate) struct ChatComposerHistory {
 
     /// Persistent offsets fetched on demand, with `None` for malformed batch rows.
     fetched_history: HashMap<usize, Option<HistoryEntry>>,
+    /// This conversation's persistent entries by offset, or `None` until Up/Down needs them.
+    thread_entries: Option<BTreeMap<usize, HistoryEntry>>,
 
     /// Current cursor within the combined (persistent + local) history. `None`
     /// indicates the user is *not* currently browsing history.
     history_cursor: Option<isize>,
-    pending_navigation_direction: Option<HistorySearchDirection>,
+    /// Up/Down direction to resume when `thread_entries` arrives.
+    pending_recall: Option<HistorySearchDirection>,
 
     /// The text that was last inserted into the composer as a result of
     /// history navigation. Used to decide if further Up/Down presses should be
@@ -284,8 +291,9 @@ impl ChatComposerHistory {
             local_history: Vec::new(),
             replay_seeded_history: Vec::new(),
             fetched_history: HashMap::new(),
+            thread_entries: None,
             history_cursor: None,
-            pending_navigation_direction: None,
+            pending_recall: None,
             last_history_text: None,
             search: None,
             at_mention_restore_enabled: false,
@@ -297,7 +305,9 @@ impl ChatComposerHistory {
             return;
         }
         self.at_mention_restore_enabled = enabled;
+        self.pending_recall = None;
         self.fetched_history.clear();
+        self.thread_entries = None;
         self.history_cursor = None;
         self.last_history_text = None;
         self.search = None;
@@ -313,12 +323,13 @@ impl ChatComposerHistory {
         self.persistent_log_id = Some(log_id);
         self.persistent_entry_count = entry_count;
         self.fetched_history.clear();
+        self.thread_entries = None;
         if had_configured_thread {
             self.local_history.clear();
         }
         self.replay_seeded_history.clear();
         self.history_cursor = None;
-        self.pending_navigation_direction = None;
+        self.pending_recall = None;
         self.last_history_text = None;
         self.search = None;
     }
@@ -358,7 +369,7 @@ impl ChatComposerHistory {
             return false;
         }
         self.history_cursor = None;
-        self.pending_navigation_direction = None;
+        self.pending_recall = None;
         self.last_history_text = None;
         self.search = None;
 
@@ -377,7 +388,7 @@ impl ChatComposerHistory {
     }
 
     pub(super) fn is_navigating(&self) -> bool {
-        self.history_cursor.is_some()
+        self.history_cursor.is_some() || self.pending_recall.is_some()
     }
 
     /// Resets normal history navigation so the next Up key resumes from the newest entry.
@@ -387,7 +398,7 @@ impl ChatComposerHistory {
     /// influence later Up/Down recall.
     pub fn reset_navigation(&mut self) {
         self.history_cursor = None;
-        self.pending_navigation_direction = None;
+        self.pending_recall = None;
         self.last_history_text = None;
         self.search = None;
     }
@@ -431,30 +442,18 @@ impl ChatComposerHistory {
         matches!(&self.last_history_text, Some(prev) if prev == text)
     }
 
-    /// Handles Up by moving toward older entries in the combined history space.
+    /// Handles Up by moving toward older entries of the current conversation.
     ///
     /// Local entries can be returned immediately, while missing persistent entries emit a
-    /// `LookupMessageHistoryEntry` and return `None` until the response arrives. Calling this while
-    /// Ctrl+R search is active intentionally exits search traversal.
+    /// `LookupThreadMessageHistory` and return `None` until the response arrives. Calling
+    /// this while Ctrl+R search is active intentionally exits search traversal.
     pub fn navigate_up(&mut self, app_event_tx: &AppEventSender) -> Option<HistoryEntry> {
         self.search = None;
-        let total_entries = self.persistent_entry_count + self.local_history.len();
-        if total_entries == 0 {
-            return None;
-        }
-
-        let next_idx = match self.history_cursor {
-            None => (total_entries as isize) - 1,
-            Some(0) => return None, // already at oldest
-            Some(idx) => idx - 1,
-        };
-
-        self.history_cursor = Some(next_idx);
-        self.populate_history_at_index(
-            next_idx as usize,
-            HistorySearchDirection::Older,
-            app_event_tx,
-        )
+        let start = match self.history_cursor {
+            None => self.total_entries().checked_sub(1),
+            Some(cursor) => (cursor as usize).checked_sub(1),
+        }?;
+        self.recall_from(start, HistorySearchDirection::Older, app_event_tx)
     }
 
     /// Handles Down by moving toward newer entries or clearing the composer past the newest entry.
@@ -464,37 +463,22 @@ impl ChatComposerHistory {
     /// search state and resumes normal shell-style browsing.
     pub fn navigate_down(&mut self, app_event_tx: &AppEventSender) -> Option<HistoryEntry> {
         self.search = None;
-        let total_entries = self.persistent_entry_count + self.local_history.len();
-        if total_entries == 0 {
+        let Some(cursor) = self.history_cursor else {
+            self.pending_recall = None;
             return None;
-        }
-
-        let next_idx_opt = match self.history_cursor {
-            None => return None, // not browsing
-            Some(idx) if (idx as usize) + 1 >= total_entries => None,
-            Some(idx) => Some(idx + 1),
         };
-
-        match next_idx_opt {
-            Some(idx) => {
-                self.history_cursor = Some(idx);
-                self.populate_history_at_index(
-                    idx as usize,
-                    HistorySearchDirection::Newer,
-                    app_event_tx,
-                )
-            }
-            None => {
-                // Past newest – clear and exit browsing mode.
-                self.history_cursor = None;
-                self.pending_navigation_direction = None;
-                self.last_history_text = None;
-                Some(HistoryEntry::new(String::new()))
-            }
+        let start = cursor as usize + 1;
+        let entry = self.recall_from(start, HistorySearchDirection::Newer, app_event_tx);
+        if entry.is_some() || self.pending_recall.is_some() {
+            return entry;
         }
+        // Clear the composer and exit browsing mode after the newest entry.
+        self.history_cursor = None;
+        self.last_history_text = None;
+        Some(HistoryEntry::new(String::new()))
     }
 
-    /// Integrates a persistent history entry response into navigation or active search.
+    /// Integrates a persistent history entry response into the active search.
     ///
     /// Responses with a stale log id are ignored, matching responses update the persistent cache,
     /// and pending Ctrl+R searches resume their scan from the returned offset. The caller should
@@ -566,27 +550,6 @@ impl ChatComposerHistory {
             return HistoryEntryResponse::Search(result);
         }
 
-        if self.history_cursor == Some(offset as isize) {
-            let direction = self.pending_navigation_direction.take();
-            let Some(entry) = entry else {
-                return HistoryEntryResponse::Ignored;
-            };
-            if self.persistent_entry_duplicates_local(&entry)
-                && let Some(direction) = direction
-            {
-                let Some(offset) = self.next_history_offset(offset, direction) else {
-                    return HistoryEntryResponse::Ignored;
-                };
-                self.history_cursor = Some(offset as isize);
-                return self
-                    .populate_history_at_index(offset, direction, app_event_tx)
-                    .map(HistoryEntryResponse::Found)
-                    .unwrap_or(HistoryEntryResponse::Ignored);
-            }
-            self.record_recalled_text(entry.text.clone());
-            return HistoryEntryResponse::Found(entry);
-        }
-
         HistoryEntryResponse::Ignored
     }
 
@@ -605,6 +568,7 @@ impl ChatComposerHistory {
         restart: bool,
         app_event_tx: &AppEventSender,
     ) -> HistorySearchResult {
+        self.pending_recall = None;
         let total_entries = self.total_entries();
         if total_entries == 0 {
             self.search = Some(HistorySearchState::new(query));
@@ -872,60 +836,6 @@ impl ChatComposerHistory {
         }
     }
 
-    fn populate_history_at_index(
-        &mut self,
-        global_idx: usize,
-        direction: HistorySearchDirection,
-        app_event_tx: &AppEventSender,
-    ) -> Option<HistoryEntry> {
-        let mut global_idx = global_idx;
-        loop {
-            if let Some(entry) = self.entry_at_cached_offset(global_idx) {
-                if global_idx < self.persistent_entry_count
-                    && self.persistent_entry_duplicates_local(&entry)
-                {
-                    let Some(next_idx) = self.next_history_offset(global_idx, direction) else {
-                        self.pending_navigation_direction = None;
-                        return None;
-                    };
-                    self.history_cursor = Some(next_idx as isize);
-                    global_idx = next_idx;
-                    continue;
-                }
-                self.pending_navigation_direction = None;
-                self.record_recalled_text(entry.text.clone());
-                return Some(entry);
-            }
-
-            if global_idx >= self.persistent_entry_count {
-                return None;
-            }
-
-            if let (Some(thread_id), Some(log_id)) = (self.thread_id, self.persistent_log_id) {
-                self.pending_navigation_direction = Some(direction);
-                app_event_tx.send(AppEvent::LookupMessageHistoryEntry {
-                    thread_id,
-                    offset: global_idx,
-                    log_id,
-                });
-            }
-            return None;
-        }
-    }
-
-    fn next_history_offset(
-        &self,
-        offset: usize,
-        direction: HistorySearchDirection,
-    ) -> Option<usize> {
-        match direction {
-            HistorySearchDirection::Older => offset.checked_sub(1),
-            HistorySearchDirection::Newer => offset
-                .checked_add(1)
-                .filter(|next| *next < self.total_entries()),
-        }
-    }
-
     fn persistent_entry_duplicates_local(&self, entry: &HistoryEntry) -> bool {
         self.replay_seeded_history.iter().any(|local_entry| {
             local_entry.text == entry.text && local_entry.mention_bindings == entry.mention_bindings
@@ -1080,10 +990,13 @@ mod tests {
         history.set_metadata(test_thread_id(), /*log_id*/ 42, /*entry_count*/ 1);
 
         assert!(history.navigate_up(&tx).is_none());
-        let disabled = history.on_entry_response(
+        let disabled = history.on_thread_entries_response(
+            test_thread_id(),
             /*log_id*/ 42,
-            /*offset*/ 0,
-            Some("[@sample](plugin://sample@test) and [$figma](app://figma)".to_string()),
+            Some(vec![(
+                0,
+                "[@sample](plugin://sample@test) and [$figma](app://figma)".to_string(),
+            )]),
             &tx,
         );
         assert_eq!(
@@ -1114,10 +1027,13 @@ mod tests {
 
         history.set_at_mention_restore_enabled(/*enabled*/ true);
         assert!(history.navigate_up(&tx).is_none());
-        let enabled = history.on_entry_response(
+        let enabled = history.on_thread_entries_response(
+            test_thread_id(),
             /*log_id*/ 42,
-            /*offset*/ 0,
-            Some("[@sample](plugin://sample@test) and [$figma](app://figma)".to_string()),
+            Some(vec![(
+                0,
+                "[@sample](plugin://sample@test) and [$figma](app://figma)".to_string(),
+            )]),
             &tx,
         );
         assert_eq!(
@@ -1148,77 +1064,103 @@ mod tests {
     }
 
     #[test]
-    fn navigation_with_async_fetch() {
+    fn ag_navigation_recalls_only_the_current_conversation() {
         let (tx, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx);
-
         let mut history = ChatComposerHistory::new();
-        // Pretend there are 3 persistent entries.
         let thread_id = test_thread_id();
-        history.set_metadata(thread_id, /*log_id*/ 1, /*entry_count*/ 3);
-        history.record_local_submission(HistoryEntry::new("latest".to_string()));
+        let entry = |text: &str| HistoryEntry::new(text.to_string());
+        // Offsets 0, 2, and 4 belong to another conversation.
+        history.set_metadata(thread_id, /*log_id*/ 1, /*entry_count*/ 5);
+        history.record_local_submission(entry("latest"));
 
-        // First Up should recall current-session local history.
         assert!(history.should_handle_navigation("", /*cursor*/ 0));
-        assert_eq!(
-            Some(HistoryEntry::new("latest".to_string())),
-            history.navigate_up(&tx)
-        );
-
-        // Next Up should request offset 2 and await async data.
-        assert!(history.navigate_up(&tx).is_none()); // don't replace the text yet
-
-        // Verify that a history lookup request was sent.
-        let event = rx.try_recv().expect("expected AppEvent to be sent");
-        let AppEvent::LookupMessageHistoryEntry {
-            thread_id: response_thread_id,
-            offset,
+        assert_eq!(history.navigate_up(&tx), Some(entry("latest")));
+        assert!(rx.try_recv().is_err());
+        // A repeated key press does not request the entries again.
+        assert_eq!(history.navigate_up(&tx), None);
+        assert_eq!(history.navigate_up(&tx), None);
+        let AppEvent::LookupThreadMessageHistory {
+            thread_id: owner,
             log_id,
-        } = event
+        } = rx.try_recv().expect("expected a conversation lookup")
         else {
             panic!("unexpected event variant");
         };
-        assert_eq!(response_thread_id, thread_id);
-        assert_eq!(offset, 2);
-        assert_eq!(log_id, 1);
+        assert_eq!((owner, log_id), (thread_id, 1));
+        assert!(rx.try_recv().is_err());
 
-        // Inject the async response.
+        // A response for another conversation has the same log ID.
+        let foreign = Some(vec![(4, "foreign".to_string())]);
         assert_eq!(
-            HistoryEntryResponse::Found(HistoryEntry::new("latest".to_string())),
+            history.on_thread_entries_response(ThreadId::new(), log_id, foreign, &tx),
+            HistoryEntryResponse::Ignored
+        );
+        let entries = Some(vec![
+            (1, "oldest".to_string()),
+            (3, "older".to_string()),
+            // Codex appended this row after the composer recorded the entry count.
+            (5, "latest".to_string()),
+        ]);
+        assert_eq!(
+            history.on_thread_entries_response(thread_id, log_id, entries, &tx),
+            HistoryEntryResponse::Found(entry("older"))
+        );
+        assert_eq!(history.navigate_up(&tx), Some(entry("oldest")));
+        // The oldest prompt stays selected although another conversation has an older one.
+        assert_eq!(history.navigate_up(&tx), None);
+        assert!(history.should_handle_navigation("oldest", /*cursor*/ 0));
+        for expected in ["older", "latest", ""] {
+            assert_eq!(history.navigate_down(&tx), Some(entry(expected)));
+        }
+
+        // Ctrl+R can still select a prompt from another conversation.
+        assert_eq!(
+            history.search(
+                "foreign",
+                HistorySearchDirection::Older,
+                /*restart*/ true,
+                &tx
+            ),
+            HistorySearchResult::Pending
+        );
+        assert_eq!(
             history.on_entry_response(
                 /*log_id*/ 1,
-                /*offset*/ 2,
-                Some("latest".into()),
+                /*offset*/ 4,
+                Some("foreign".to_string()),
                 &tx
-            )
+            ),
+            HistoryEntryResponse::Search(HistorySearchResult::Found(entry("foreign")))
         );
+        history.reset_search();
+        assert_eq!(history.navigate_up(&tx), Some(entry("older")));
+    }
 
-        // Next Up should move to offset 1.
-        assert!(history.navigate_up(&tx).is_none()); // don't replace the text yet
+    #[test]
+    fn ag_unavailable_history_can_be_retried() {
+        let (tx, mut rx) = unbounded_channel::<AppEvent>();
+        let tx = AppEventSender::new(tx);
+        let mut history = ChatComposerHistory::new();
+        history.set_metadata(test_thread_id(), /*log_id*/ 1, /*entry_count*/ 1);
 
-        // Verify second lookup request for offset 1.
-        let event2 = rx.try_recv().expect("expected second event");
-        let AppEvent::LookupMessageHistoryEntry {
-            thread_id: response_thread_id,
-            offset,
-            log_id,
-        } = event2
-        else {
-            panic!("unexpected event variant");
-        };
-        assert_eq!(response_thread_id, thread_id);
-        assert_eq!(offset, 1);
-        assert_eq!(log_id, 1);
-
-        assert_eq!(
-            HistoryEntryResponse::Found(HistoryEntry::new("older".to_string())),
-            history.on_entry_response(
-                /*log_id*/ 1,
-                /*offset*/ 1,
-                Some("older".into()),
-                &tx
-            )
-        );
+        for entries in [None, Some(Vec::new())] {
+            assert_eq!(history.navigate_up(&tx), None);
+            assert!(history.is_navigating());
+            assert!(rx.try_recv().is_ok());
+            assert_eq!(
+                history.on_thread_entries_response(
+                    test_thread_id(),
+                    /*log_id*/ 1,
+                    entries,
+                    &tx
+                ),
+                HistoryEntryResponse::Ignored
+            );
+            assert!(!history.is_navigating());
+        }
+        assert_eq!(history.navigate_up(&tx), None);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -1567,12 +1509,10 @@ mod tests {
 
         let mut history = ChatComposerHistory::new();
         history.set_metadata(test_thread_id(), /*log_id*/ 1, /*entry_count*/ 3);
-        history
-            .fetched_history
-            .insert(1, Some(HistoryEntry::new("command2".to_string())));
-        history
-            .fetched_history
-            .insert(2, Some(HistoryEntry::new("command3".to_string())));
+        history.thread_entries = Some(BTreeMap::from([
+            (1, HistoryEntry::new("command2".to_string())),
+            (2, HistoryEntry::new("command3".to_string())),
+        ]));
 
         assert_eq!(
             Some(HistoryEntry::new("command3".to_string())),

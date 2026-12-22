@@ -225,11 +225,9 @@ async fn restored_conversation_ultra_remains_selected_after_switching_to_plan() 
 #[tokio::test]
 async fn replayed_user_messages_seed_composer_history() {
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.bottom_pane.set_history_metadata(
-        ThreadId::new(),
-        /*log_id*/ 1,
-        /*entry_count*/ 3,
-    );
+    let thread_id = ThreadId::new();
+    chat.bottom_pane
+        .set_history_metadata(thread_id, /*log_id*/ 1, /*entry_count*/ 3);
 
     let mut replay_mention = |id: &str, text: &str, name: &str, path: &str| {
         replay_user_message_inputs(
@@ -284,31 +282,24 @@ async fn replayed_user_messages_seed_composer_history() {
         }]
     );
 
-    let mut next_lookup_offset = || {
-        let AppEvent::LookupMessageHistoryEntry { offset, .. } =
-            rx.try_recv().expect("expected lookup")
-        else {
-            panic!("unexpected event variant");
-        };
-        offset
-    };
-    let response = |offset, entry: &str| HistoryLookupResponse::Entry {
-        offset,
-        log_id: 1,
-        entry: Some(entry.to_string()),
-    };
-
     chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-    chat.handle_history_entry_response(response(
-        next_lookup_offset(),
-        "use [$google-calendar](app://google_calendar)",
-    ));
-
-    assert_eq!(next_lookup_offset(), 1);
-    chat.handle_history_entry_response(response(1, "use [$sample](plugin://sample@test)"));
-
-    assert_eq!(next_lookup_offset(), 0);
-    chat.handle_history_entry_response(response(0, "/rename smoke-1"));
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::LookupThreadMessageHistory { .. })
+    );
+    // The transcript already seeded the two newest rows.
+    chat.handle_history_entry_response(HistoryLookupResponse::ThreadEntries {
+        thread_id,
+        log_id: 1,
+        entries: Some(vec![
+            (0, "/rename smoke-1".to_string()),
+            (1, "use [$sample](plugin://sample@test)".to_string()),
+            (
+                2,
+                "use [$google-calendar](app://google_calendar)".to_string(),
+            ),
+        ]),
+    });
     assert_eq!(chat.bottom_pane.composer_text(), "/rename smoke-1");
 }
 

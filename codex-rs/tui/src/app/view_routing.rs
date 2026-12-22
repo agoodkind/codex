@@ -159,6 +159,7 @@ impl App {
             &*event,
             AppEvent::AppendMessageHistoryEntry { .. }
                 | AppEvent::LookupMessageHistoryEntry { .. }
+                | AppEvent::LookupThreadMessageHistory { .. }
                 | AppEvent::LookupMessageHistoryBatch { .. }
                 | AppEvent::Dot(crate::dot::Event::Send { .. })
         ) || (event.has_independent_destination()

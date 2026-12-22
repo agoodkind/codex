@@ -787,6 +787,37 @@ impl App {
         Ok(())
     }
 
+    /// [ag] Fetch the local history entries that belong to the requesting thread.
+    pub(super) fn lookup_thread_message_history(&self, thread_id: ThreadId, log_id: u64) {
+        let history_config = codex_message_history::HistoryConfig::new(
+            self.local_settings.codex_home.clone(),
+            &self.local_settings.history,
+        );
+        let app_event_tx = self.app_event_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let entries =
+                codex_message_history::lookup_thread_entries(log_id, thread_id, &history_config)
+                    .inspect_err(|error| {
+                        tracing::warn!(%thread_id, %error, "thread history lookup failed");
+                    })
+                    .ok()
+                    .map(|entries| {
+                        entries
+                            .into_iter()
+                            .map(|(offset, entry)| (offset, entry.text))
+                            .collect()
+                    });
+            app_event_tx.send(AppEvent::ThreadHistoryEntryResponse {
+                thread_id,
+                event: HistoryLookupResponse::ThreadEntries {
+                    thread_id,
+                    log_id,
+                    entries,
+                },
+            });
+        });
+    }
+
     /// Fetch one bounded local cross-session history batch for the requesting thread.
     pub(super) async fn lookup_message_history_batch(
         &mut self,
@@ -1713,7 +1744,11 @@ impl App {
                 && self
                     .inactive_view_key_from_store(thread_id, Some(&store))
                     .is_none())
-                || !matches!(&event, HistoryLookupResponse::Batch { .. })
+                || !matches!(
+                    &event,
+                    HistoryLookupResponse::Batch { .. }
+                        | HistoryLookupResponse::ThreadEntries { .. }
+                )
             {
                 guard.push_buffered_event(ThreadBufferedEvent::HistoryEntryResponse(event.clone()));
             }

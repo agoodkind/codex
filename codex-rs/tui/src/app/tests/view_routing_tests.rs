@@ -1178,12 +1178,17 @@ async fn local_history_reads_keep_their_address_after_switching_backends() -> Re
         offset: 3,
         log_id: 7,
     };
+    let recall = AppEvent::LookupThreadMessageHistory {
+        thread_id: id,
+        log_id: 7,
+    };
     let batch = AppEvent::LookupMessageHistoryBatch {
         thread_id: id,
         cursor: codex_message_history::HistoryBatchCursor::new(/*end_offset*/ 3),
         log_id: 7,
     };
     assert_matches!(route(entry), Some(AppEvent::LookupMessageHistoryEntry {thread_id, ..}) if thread_id == id);
+    assert_matches!(route(recall), Some(AppEvent::LookupThreadMessageHistory {thread_id, ..}) if thread_id == id);
     assert_matches!(route(batch), Some(AppEvent::LookupMessageHistoryBatch {thread_id, ..}) if thread_id == id);
     let interrupt = AppEvent::SubmitThreadOp {
         thread_id: id,

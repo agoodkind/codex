@@ -20,7 +20,7 @@ async fn host_switch_snapshot_preserves_buffered_typing() {
 }
 
 #[tokio::test]
-async fn initial_prompt_recall_precedes_cross_session_history() {
+async fn ag_initial_prompt_recall_excludes_other_conversations() {
     for (prompt, recalled, submit_follow_up) in
         [("/goal", " /goal", false), ("CURRENT_A", "CURRENT_A", true)]
     {
@@ -66,6 +66,7 @@ async fn initial_prompt_recall_precedes_cross_session_history() {
             expected.iter().rev().copied().collect::<Vec<_>>()
         );
 
+        let oldest = expected[expected.len() - 1];
         for text in expected {
             chat.handle_key_event(KeyCode::Up.into());
             assert_eq!(chat.bottom_pane.composer_text(), text);
@@ -83,24 +84,18 @@ async fn initial_prompt_recall_precedes_cross_session_history() {
             );
         }
         chat.handle_key_event(KeyCode::Up.into());
-        let AppEvent::LookupMessageHistoryEntry {
-            thread_id: owner,
-            log_id,
-            offset,
-        } = events
-            .try_recv()
-            .expect("shared history lookup after current prompts")
-        else {
-            panic!("expected shared history lookup");
-        };
-        assert_eq!((owner, log_id, offset), (thread_id, 7, 0));
+        assert_matches!(
+            events.try_recv(),
+            Ok(AppEvent::LookupThreadMessageHistory { thread_id: owner, log_id: 7 })
+                if owner == thread_id
+        );
         chat.bottom_pane
-            .on_history_lookup_response(HistoryLookupResponse::Entry {
-                log_id,
-                offset,
-                entry: Some("FOREIGN_X".into()),
+            .on_history_lookup_response(HistoryLookupResponse::ThreadEntries {
+                thread_id,
+                log_id: 7,
+                entries: Some(Vec::new()),
             });
-        assert_eq!(chat.bottom_pane.composer_text(), "FOREIGN_X");
+        assert_eq!(chat.bottom_pane.composer_text(), oldest);
     }
 }
 
@@ -184,7 +179,7 @@ async fn initial_prompt_image_preparation_preserves_recall_metadata() {
         chat.handle_key_event(KeyCode::Up.into());
         assert_matches!(
             events.try_recv(),
-            Ok(AppEvent::LookupMessageHistoryEntry { offset: 0, .. })
+            Ok(AppEvent::LookupThreadMessageHistory { .. })
         );
 
         chat.handle_key_event(KeyCode::Enter.into());
@@ -226,7 +221,7 @@ async fn initial_prompt_queued_before_session_is_recalled_once_after_dispatch() 
     chat.handle_key_event(KeyCode::Up.into());
     assert_matches!(
         events.try_recv(),
-        Ok(AppEvent::LookupMessageHistoryEntry { offset: 0, .. })
+        Ok(AppEvent::LookupThreadMessageHistory { .. })
     );
 }
 
@@ -247,7 +242,7 @@ async fn rejected_initial_prompt_is_not_recorded_in_recall_history() {
     chat.handle_key_event(KeyCode::Up.into());
     assert_matches!(
         events.try_recv(),
-        Ok(AppEvent::LookupMessageHistoryEntry { offset: 0, .. })
+        Ok(AppEvent::LookupThreadMessageHistory { .. })
     );
 }
 

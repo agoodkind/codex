@@ -1311,22 +1311,36 @@ impl ChatComposer {
         self.history.set_metadata(thread_id, log_id, entry_count);
     }
 
-    /// Integrate an asynchronous response to an on-demand history lookup.
-    ///
-    /// If the entry is present and the offset still matches the active history cursor, the
-    /// composer rehydrates the entry immediately. This path intentionally routes through
-    /// [`Self::apply_history_entry`] so cursor placement remains aligned with keyboard history
-    /// recall semantics.
+    /// Integrate an asynchronous response to an on-demand Ctrl+R history lookup.
     pub(crate) fn on_history_entry_response(
         &mut self,
         log_id: u64,
         offset: usize,
         entry: Option<String>,
     ) -> bool {
-        match self
+        let response = self
             .history
-            .on_entry_response(log_id, offset, entry, &self.app_event_tx)
-        {
+            .on_entry_response(log_id, offset, entry, &self.app_event_tx);
+        self.apply_history_response(response)
+    }
+
+    /// [ag] Integrate an asynchronous response to an Up/Down lookup.
+    pub(crate) fn on_thread_history_response(
+        &mut self,
+        thread_id: ThreadId,
+        log_id: u64,
+        entries: Option<Vec<(usize, String)>>,
+    ) -> bool {
+        let response =
+            self.history
+                .on_thread_entries_response(thread_id, log_id, entries, &self.app_event_tx);
+        self.apply_history_response(response)
+    }
+
+    /// Recalled entries use [`Self::apply_history_entry`] so cursor placement remains aligned with
+    /// keyboard history recall semantics.
+    fn apply_history_response(&mut self, response: HistoryEntryResponse) -> bool {
+        match response {
             HistoryEntryResponse::Found(entry) => {
                 // Persistent ↑/↓ history is text-only (backwards-compatible and avoids persisting
                 // attachments), but local in-session ↑/↓ history can rehydrate elements and image paths.

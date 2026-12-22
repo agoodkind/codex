@@ -42,6 +42,8 @@ pub use batch::HistoryBatch;
 pub use batch::HistoryBatchCursor;
 pub use batch::HistoryBatchEntry;
 pub use batch::lookup_batch;
+mod thread_lookup;
+pub use thread_lookup::lookup_thread_entries;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
