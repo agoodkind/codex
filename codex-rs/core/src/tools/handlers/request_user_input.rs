@@ -20,6 +20,7 @@ use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 
 pub struct RequestUserInputHandler {
+    pub wait_for_answer: bool,
     pub available_modes: Vec<ModeKind>,
 }
 
@@ -29,7 +30,12 @@ impl ToolExecutor<ToolInvocation> for RequestUserInputHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        create_request_user_input_tool(request_user_input_tool_description(&self.available_modes))
+        let description = if self.wait_for_answer {
+            request_user_input_tool_description(&self.available_modes)
+        } else {
+            "Ask up to three questions and continue independent work. The tool acknowledges delivery. An answer or skip arrives separately. Never assume a choice.".to_owned()
+        };
+        create_request_user_input_tool(description)
     }
 
     fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
@@ -74,10 +80,35 @@ impl RequestUserInputHandler {
         let args: RequestUserInputToolArgs = parse_arguments(&arguments)?;
         let args = normalize_request_user_input_tool_args(args)
             .map_err(FunctionCallError::RespondToModel)?;
+        if !self.wait_for_answer && !args.questions.iter().any(|question| question.is_secret) {
+            let questions = args
+                .questions
+                .into_iter()
+                .map(|question| codex_protocol::items::AsyncUserInputQuestion {
+                    title: question.question,
+                    options: question.options.map(|items| {
+                        items
+                            .into_iter()
+                            .map(|item| {
+                                if item.description.is_empty() || item.description == item.label {
+                                    item.label
+                                } else {
+                                    format!("{}: {}", item.label, item.description)
+                                }
+                            })
+                            .collect()
+                    }),
+                })
+                .collect();
+            return super::request_user_input_async::publish_questions(
+                &session, &turn, call_id, questions,
+            )
+            .await;
+        }
         let args = RequestUserInputArgs {
             questions: args.questions,
             // [ag] A blocking picker never submits an empty answer on timeout.
-            is_blocking: mode == ModeKind::Plan || turn.config.request_user_input_blocking_only,
+            is_blocking: true,
             auto_resolution_ms: None,
         };
         // Retain answers even while an older checkpoint needs compatibility review.

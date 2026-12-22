@@ -18,9 +18,10 @@ const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(/*secs*
 #[test_case(""; "application_default_credentials")]
 #[test_case(
     r#"
-[model_providers.gcp]
+[[model_providers]]
+id = 'gcp'
 base_url = "https://vertex.example.com/v1"
-[model_providers.gcp.auth]
+[model_providers.auth]
 command = "codex-test-gcp-command-that-does-not-exist"
 "#;
     "external_command_and_endpoint"

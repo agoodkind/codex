@@ -2,7 +2,16 @@
 
 use super::app_server::configured_thread_session;
 use super::*;
+use crate::app_event::PickerProvider;
 use pretty_assertions::assert_eq;
+
+fn picker_provider(id: &str, name: &str) -> PickerProvider {
+    PickerProvider {
+        id: id.into(),
+        name: name.into(),
+        account: None,
+    }
+}
 
 #[tokio::test]
 async fn ag_side_chat_picker_only_offers_supported_session_choices() {
@@ -44,7 +53,7 @@ async fn ag_side_chat_picker_only_offers_supported_session_choices() {
             .model_popup_request_id
             .expect("side chat opened /model");
         if providers_loaded {
-            chat.on_picker_providers(request, vec![("openai".into(), "OpenAI".into())]);
+            chat.on_picker_providers(request, vec![picker_provider("openai", "OpenAI")]);
         }
         let popup = render_bottom_popup(&chat, 120);
         assert!(popup.contains("Alternative"), "{popup}");
@@ -155,21 +164,21 @@ async fn ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery
     chat.on_picker_providers(
         request,
         vec![
-            ("work".into(), "Work".into()),
-            ("openai".into(), "OpenAI".into()),
-            ("personal".into(), "Personal".into()),
+            picker_provider("work", "Team"),
+            picker_provider("openai", "OpenAI"),
+            picker_provider("personal", "Personal"),
         ],
     );
     chat.on_picker_models(request, "work".into(), Ok(vec![preset.clone()]));
     let labels = render_bottom_popup(&chat, 120);
-    assert!(labels.contains("ChatGPT ·"), "{labels}");
-    assert!(labels.contains("Work ·"), "{labels}");
+    assert!(labels.contains("ChatGPT ›"), "{labels}");
+    assert!(labels.contains("Team ›"), "{labels}");
     for ch in "work".chars() {
         chat.handle_key_event(KeyCode::Char(ch).into());
     }
     chat.on_picker_models(request, "personal".into(), Err("Missing key".into()));
     let filtered = render_bottom_popup(&chat, 120);
-    assert!(filtered.contains("Work ·"), "{filtered}");
+    assert!(filtered.contains("Team ·"), "{filtered}");
     assert!(!filtered.contains("ChatGPT ·"), "{filtered}");
     chat.handle_key_event(KeyCode::Enter.into());
     let (provider, model) = std::iter::from_fn(|| events.try_recv().ok())
@@ -190,6 +199,172 @@ async fn ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery
         ))
     );
     assert_eq!(chat.model_catalog.provider(), Some("openai"));
+}
+
+#[tokio::test]
+async fn ag_provider_picker_rechecks_an_empty_search_after_catalog_refresh() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut preset = get_available_model(&chat, "gpt-5.5");
+    chat.thread_id = Some(ThreadId::new());
+    chat.model_catalog = Arc::new(ModelCatalog::new(
+        vec![preset.clone()],
+        Some("openai".into()),
+    ));
+    chat.open_model_popup();
+    let request = chat.model_popup_request_id.unwrap();
+    chat.on_picker_providers(
+        request,
+        vec![
+            picker_provider("openai", "OpenAI"),
+            picker_provider("other", "Other"),
+        ],
+    );
+    for key in "brand-new".chars() {
+        chat.handle_key_event(KeyCode::Char(key).into());
+    }
+    assert!(!render_bottom_popup(&chat, 100).contains("New choice"));
+    preset.model = "brand-new".into();
+    preset.display_name = "New choice".into();
+    assert!(chat.on_models_loaded(request, Ok(vec![preset])));
+    let result = render_bottom_popup(&chat, 100);
+    assert!(result.contains("New choice"), "{result}");
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
+        AppEvent::ProviderReasoning { provider, model, .. } if provider == "openai" && model.model == "brand-new"
+    )));
+}
+
+#[tokio::test]
+async fn ag_provider_picker_browses_accounts_without_switching_chats() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let mut preset = get_available_model(&chat, "gpt-5.5");
+    preset.supports_reasoning_summary = true;
+    chat.model_catalog = Arc::new(ModelCatalog::new(
+        vec![preset.clone()],
+        Some("openai".into()),
+    ));
+    chat.open_model_popup();
+    let request = chat.model_popup_request_id.unwrap();
+    let account = |id: &str, name: &str| PickerProvider {
+        account: Some(("Gemini".into(), name.into())),
+        ..picker_provider(id, name)
+    };
+    chat.on_picker_providers(
+        request,
+        vec![
+            picker_provider("openai", "OpenAI"),
+            account("personal", "Personal"),
+            account("work", "Work"),
+        ],
+    );
+    chat.on_picker_models(request, "personal".into(), Ok(vec![preset.clone()]));
+    let root = render_bottom_popup(&chat, 120);
+    assert_eq!(root.matches("Gemini").count(), 1, "{root}");
+    assert!(!root.contains("Personal"), "{root}");
+    let mut enter = |chat: &mut ChatWidget| {
+        chat.handle_key_event(KeyCode::Enter.into());
+        let (request_id, parent, page) = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                AppEvent::OpenProviderPage {
+                    request_id,
+                    parent,
+                    page,
+                } => Some((request_id, parent, page)),
+                _ => None,
+            })
+            .expect("the selection opens the next level");
+        chat.open_provider_page(request_id, parent, page);
+    };
+    chat.handle_key_event(KeyCode::Down.into());
+    enter(&mut chat);
+    let accounts = render_bottom_popup(&chat, 120);
+    assert!(
+        accounts.contains("Select account")
+            && accounts.contains("Personal")
+            && accounts.contains("Work"),
+        "{accounts}"
+    );
+    enter(&mut chat);
+    chat.on_picker_models(request, "work".into(), Err("Missing key".into()));
+    let models = render_bottom_popup(&chat, 120);
+    assert!(
+        models.contains("Gemini › Personal › Select model"),
+        "{models}"
+    );
+    let details = models.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        details.contains("Reasoning levels:")
+            && details.contains("Preset:")
+            && details.contains("Reasoning summaries: Supported"),
+        "{models}"
+    );
+    chat.handle_key_event(KeyCode::Esc.into());
+    let accounts = render_bottom_popup(&chat, 120);
+    assert!(accounts.contains("Missing key"), "{accounts}");
+    chat.handle_key_event(KeyCode::Esc.into());
+    assert!(render_bottom_popup(&chat, 120).contains("Select provider"));
+    chat.handle_key_event(KeyCode::Esc.into());
+    assert!(chat.no_modal_or_popup_active());
+    assert_eq!(chat.model_catalog.provider(), Some("openai"));
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok())
+            .any(|e| matches!(e, AppEvent::SelectProviderModel { .. }))
+    );
+}
+
+#[tokio::test]
+async fn ag_provider_picker_skips_single_group_and_selects_exact_account() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut preset = get_available_model(&chat, "gpt-5.5");
+    preset.supported_reasoning_efforts.clear();
+    preset.default_reasoning_effort = ReasoningEffortConfig::None;
+    chat.thread_id = Some(ThreadId::new());
+    chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset.clone()], Some("home".into())));
+    chat.open_model_popup();
+    let request = chat.model_popup_request_id.unwrap();
+    let accounts = ["home", "work"].map(|id| PickerProvider {
+        account: Some(("Lab".into(), "Shared".into())),
+        ..picker_provider(id, "Lab")
+    });
+    chat.on_picker_providers(request, accounts.into());
+    let mut alternate = preset.clone();
+    alternate.model = "alternate-slug".into();
+    alternate.id = "catalog-id-2".into();
+    chat.on_picker_models(request, "work".into(), Ok(vec![preset.clone(), alternate]));
+    let rows = render_bottom_popup(&chat, 100);
+    assert!(rows.contains("Lab › Select account"), "{rows}");
+    assert!(
+        rows.contains("Shared (home)") && rows.contains("Shared (work)"),
+        "{rows}"
+    );
+    chat.handle_key_event(KeyCode::Down.into());
+    chat.handle_key_event(KeyCode::Enter.into());
+    let (parent, page) = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::OpenProviderPage { parent, page, .. } => Some((parent, page)),
+            _ => None,
+        })
+        .expect("account opens model list");
+    chat.open_provider_page(request, parent, page);
+    let models = render_bottom_popup(&chat, 120);
+    assert!(
+        models.contains("(alternate-slug)") && models.contains("(gpt-5.5)"),
+        "{models}"
+    );
+    for key in "catalog-id-2".chars() {
+        chat.handle_key_event(KeyCode::Char(key).into());
+    }
+    let filtered = render_bottom_popup(&chat, 120);
+    assert!(
+        filtered.contains("(alternate-slug)") && !filtered.contains("(gpt-5.5)"),
+        "{filtered}"
+    );
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(chat.no_modal_or_popup_active());
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
+        AppEvent::ProviderReasoning { provider, model, .. } if provider == "work" && model.model == "alternate-slug"
+    )));
 }
 
 #[tokio::test]

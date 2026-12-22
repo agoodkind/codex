@@ -29,6 +29,63 @@ use tempfile::tempdir;
 use toml::Value as TomlValue;
 
 #[tokio::test]
+async fn ag_provider_entries_apply_cli_overrides_and_check_unknown_fields() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join(CONFIG_TOML_FILE);
+    let file = r#"
+[[model_providers]]
+id = "work"
+env_key = "WORK_TOKEN"
+[[model_providers.models]]
+id = "coding"
+"#;
+    std::fs::write(&path, file)?;
+    let overrides = vec![(
+        "model_providers".to_string(),
+        toml::from_str::<TomlValue>(
+            r#"providers = [{ id = "work", name = "Office", models = [{id = "review"}] }]"#,
+        )?["providers"]
+            .clone(),
+    )];
+    let load = || {
+        load_config_layers_state(
+            &TestFileSystem,
+            dir.path(),
+            /*cwd*/ None,
+            &overrides,
+            ConfigLoadOptions {
+                loader_overrides: LoaderOverrides::without_managed_config_for_tests(),
+                strict_config: true,
+                ..Default::default()
+            },
+            &crate::NoopThreadConfigLoader,
+        )
+    };
+    let stack = load().await?;
+    let config = crate::config_toml::ConfigToml::try_from(stack.effective_config())?;
+    let provider = &config.model_providers["work"];
+    assert_eq!(provider.env_key.as_deref(), Some("WORK_TOKEN"));
+    assert_eq!(provider.name, "Office");
+    assert_eq!(
+        provider
+            .models
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["coding", "review"]
+    );
+
+    std::fs::write(&path, file.replace("env_key", "env_keey"))?;
+    let error = load()
+        .await
+        .expect_err("strict config should reject the misspelled key");
+    assert!(error.to_string().contains("env_keey"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn merges_managed_config_layer_on_top() {
     let tmp = tempdir().expect("tempdir");
     let managed_path = tmp.path().join("managed_config.toml");

@@ -49,13 +49,26 @@ impl Draft {
 
     pub(super) fn fields(&self) -> Vec<(Field, Option<&str>)> {
         let Some(p) = &self.provider else {
-            return [Field::Name, Field::Url, Field::Variable, Field::Models]
-                .map(|field| (field, None))
-                .into();
+            return vec![
+                (Field::Id, None),
+                (Field::Name, None),
+                (Field::Url, None),
+                (Field::Variable, None),
+                (Field::Models, None),
+                (Field::Discover, Some("On")),
+                (Field::Group, None),
+                (Field::Account, None),
+            ];
         };
         let mut fields = provider_fields(p);
-        if fields.iter().any(|(field, _)| *field == Field::Variable) {
+        if matches!(p.settings, ProviderSettings::CustomGateway { .. }) {
             fields.push((Field::Models, self.model_list.as_deref()));
+            fields.push((
+                Field::Discover,
+                Some(if p.discover_models { "On" } else { "Off" }),
+            ));
+            fields.push((Field::Group, p.group.as_deref()));
+            fields.push((Field::Account, p.account.as_deref()));
         }
         fields
             .into_iter()
@@ -75,7 +88,7 @@ impl Draft {
     }
 
     pub(super) fn required(&self, field: Field) -> bool {
-        field == Field::Name
+        field == Field::Id
             || (field == Field::Url && self.provider.as_ref().is_none_or(|p| p.base_url.is_some()))
     }
 
@@ -85,8 +98,8 @@ impl Draft {
         }
         for (field, original) in self.fields() {
             if self.required(field) && self.value(field, original).trim().is_empty() {
-                return Err(if field == Field::Name {
-                    "Enter a provider name."
+                return Err(if field == Field::Id {
+                    "Enter a provider ID."
                 } else {
                     "Enter a base URL."
                 });
@@ -113,9 +126,19 @@ impl Draft {
         let provider = self.provider.as_ref();
         let settings = match provider.map(|p| &p.settings) {
             None | Some(ProviderSettings::CustomGateway { .. }) => {
+                let discover_models = match self.changes.get(&Field::Discover).map(String::as_str) {
+                    Some("On") => Some(true),
+                    Some("Off") => Some(false),
+                    Some(_) => return Err("Select On or Off for model discovery."),
+                    None => None,
+                };
                 ProviderSettingsPatch::CustomGateway(CustomGatewaySettingsParams {
                     provider_id: provider.map(|p| p.id.clone()),
+                    new_id: self.changes.get(&Field::Id).cloned(),
                     name: self.changes.get(&Field::Name).cloned(),
+                    group: changed(Field::Group),
+                    account: changed(Field::Account),
+                    discover_models,
                     base_url: changed(Field::Url),
                     env_key: changed(Field::Variable),
                     models: self.changes.get(&Field::Models).map(|value| {

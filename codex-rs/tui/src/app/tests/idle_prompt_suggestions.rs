@@ -27,8 +27,8 @@ async fn ag_resume_requests_the_latest_suggestion_before_drawing() -> Result<()>
     let (mut server, mut requests) = suggestion_server();
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     app.bind_test_backend(server.backend_id());
-    app.local_settings.tui.prompt_suggestions = Some(true);
-    app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+    app.local_settings.tui.suggestions.automatic = Some(true);
+    app.chat_widget.local_settings.tui.suggestions.automatic = Some(true);
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let id = ThreadId::new();
     let session = test_thread_session(id, app.config.cwd.to_path_buf());
@@ -69,8 +69,8 @@ async fn ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggest
         let (mut server, mut commands) = suggestion_server();
         let (mut app, mut events, _ops) = make_test_app_with_channels().await;
         app.bind_test_backend(server.backend_id());
-        app.local_settings.tui.prompt_suggestions = Some(false);
-        app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
+        app.local_settings.tui.suggestions.automatic = Some(false);
+        app.chat_widget.local_settings.tui.suggestions.automatic = Some(false);
         let mut tui = crate::tui::test_support::make_test_tui()?;
         let id = ThreadId::new();
         let session = test_thread_session(id, app.config.cwd.to_path_buf());
@@ -118,8 +118,8 @@ async fn ag_interrupt_suppresses_automatic_suggestions_across_redraw_and_reconne
     let (mut server, mut requests) = suggestion_server();
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     app.bind_test_backend(server.backend_id());
-    app.local_settings.tui.prompt_suggestions = Some(true);
-    app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+    app.local_settings.tui.suggestions.automatic = Some(true);
+    app.chat_widget.local_settings.tui.suggestions.automatic = Some(true);
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let id = ThreadId::new();
     let session = test_thread_session(id, app.config.cwd.to_path_buf());
@@ -223,7 +223,7 @@ async fn check_background_replies(storage: SideChatStorage) -> Result<()> {
     app.backend_registry.connect(&server);
     enable_side_retention(&mut app)?;
     tui.set_owned_screen(true)?;
-    app.local_settings.tui.prompt_suggestions = Some(true);
+    app.local_settings.tui.suggestions.automatic = Some(true);
     let parent = ThreadId::new();
     let child = ThreadId::new();
     let cwd = app.config.cwd.to_path_buf();
@@ -339,7 +339,7 @@ async fn ag_reuse_suggestions_across_side_chats_until_the_next_turn() -> Result<
     app.bind_test_backend(server.backend_id());
     app.config.features.enable(Feature::TuiWorkspace)?;
     app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
-    app.local_settings.tui.prompt_suggestions = Some(true);
+    app.local_settings.tui.suggestions.automatic = Some(true);
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(true)?;
     let parent = ThreadId::new();
@@ -531,7 +531,7 @@ async fn check_opening(opening: Opening) -> Result<()> {
         .await?;
     if matches!(opening, Opening::Side(_) | Opening::FullscreenSide) {
         // Exercise the new side view without sampling the parent during its own replay.
-        app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
+        app.chat_widget.local_settings.tui.suggestions.automatic = Some(false);
         Box::pin(app.handle_start_side(
             &mut tui,
             &mut server,

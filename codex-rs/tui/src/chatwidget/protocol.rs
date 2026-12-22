@@ -561,9 +561,18 @@ impl ChatWidget {
         // this TUI already rendered locally. Once that turn ends, another
         // client can submit the same text and it still needs its own user cell.
         self.last_rendered_user_message_display = None;
-        let mut question_drafts = None;
         let live_turn =
             replay_kind.is_none() && self.last_turn_id() == Some(notification.turn.id.as_str());
+        // Pending questions can outlive a completed turn. Their original notification cannot.
+        if replay_kind.is_none()
+            && notification.turn.status != TurnStatus::InProgress
+            && matches!(
+                self.pending_notification,
+                Some(Notification::AsyncQuestion { .. })
+            )
+        {
+            self.pending_notification = None;
+        }
         let mut recourse = self.safety_recourse.take_if(|_| live_turn);
         let was_replaying_turn_completion = self.thread_usage.replaying_turn_completion;
         self.thread_usage.replaying_turn_completion = replay_kind.is_some();
@@ -571,6 +580,15 @@ impl ChatWidget {
         // Finish its existing row before processing the turn's final answer.
         if replay_kind.is_none() && notification.turn.status != TurnStatus::InProgress {
             for item in notification.turn.item_payloads() {
+                // A completion may be the first notification containing these questions.
+                if let ThreadItemPayload::AgentMessage {
+                    id,
+                    questions: Some(questions),
+                    ..
+                } = item
+                {
+                    self.restore_async_questions(&notification.turn.id, id, questions);
+                }
                 if let ThreadItemPayload::CommandExecution { id, status, .. } = item
                     && *status != codex_app_server_protocol::CommandExecutionStatus::InProgress
                     && self.running_commands.contains_key(id)
@@ -605,9 +623,6 @@ impl ChatWidget {
                 {
                     self.speak_completed_realtime_delegation(&notification.turn.id, item);
                 }
-                if replay_kind.is_none() {
-                    question_drafts = self.take_question_drafts();
-                }
                 self.last_non_retry_error = None;
                 self.flush_generated_images(&notification.turn.id);
                 if live_turn
@@ -633,9 +648,6 @@ impl ChatWidget {
                 );
             }
             TurnStatus::Interrupted => {
-                if replay_kind.is_none() {
-                    question_drafts = self.take_question_drafts();
-                }
                 self.last_non_retry_error = None;
                 self.flush_generated_images(&notification.turn.id);
                 let reason = if self
@@ -654,9 +666,6 @@ impl ChatWidget {
                 self.on_interrupted_server_turn(reason, &notification.turn.id);
             }
             TurnStatus::Failed => {
-                if replay_kind.is_none() {
-                    question_drafts = self.take_question_drafts();
-                }
                 self.flush_generated_images(&notification.turn.id);
                 let error = notification
                     .turn
@@ -695,14 +704,6 @@ impl ChatWidget {
                 }
             }
             TurnStatus::InProgress => {}
-        }
-        if let Some(drafts) = question_drafts
-            && !self.has_misalignment_policy_violation()
-        {
-            // Interruption can restore queued input into the composer during finalization.
-            self.restore_question_drafts(&drafts);
-            self.refresh_pending_input_preview();
-            self.request_redraw();
         }
         if replay_kind.is_none() {
             self.finish_realtime_turn(&notification.turn.id);
@@ -882,7 +883,7 @@ impl ChatWidget {
                 ..
             } = &notification.item.payload
         {
-            self.add_async_questions(id, questions);
+            self.add_turn_questions(&notification.turn_id, id, questions);
         }
         if replay_kind.is_none()
             && let ThreadItemPayload::Reasoning { id, .. } = &notification.item.payload

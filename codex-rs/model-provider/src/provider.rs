@@ -539,9 +539,33 @@ struct ConfiguredModelProvider {
 }
 
 // [ag] Exact provider settings override both remote and bundled capability metadata.
-pub(crate) fn apply_model_settings(provider: &ModelProviderInfo, models: &mut [ModelInfo]) {
+pub(crate) fn apply_model_settings(provider: &ModelProviderInfo, models: &mut Vec<ModelInfo>) {
+    let Some(configured) = &provider.models else {
+        return;
+    };
+    let mut existing: std::collections::HashSet<_> =
+        models.iter().map(|model| model.slug.as_str()).collect();
+    let missing = configured
+        .iter()
+        .filter(|model| existing.insert(&model.id))
+        .map(|model| model.id.clone());
+    let mut additions = models_from_ids(missing).models;
+    let offset = models
+        .iter()
+        .map(|model| model.priority)
+        .max()
+        .unwrap_or(-1)
+        .saturating_add(1);
+    for model in &mut additions {
+        model.priority = model.priority.saturating_add(offset);
+    }
+    models.extend(additions);
     for model in models {
-        let Some(settings) = provider.model_settings.get(&model.slug) else {
+        let Some(settings) = configured
+            .iter()
+            .find(|entry| entry.id == model.slug)
+            .and_then(|entry| entry.reasoning.as_ref())
+        else {
             continue;
         };
         model.supported_reasoning_levels = settings
@@ -847,8 +871,8 @@ impl ModelProvider for ConfiguredModelProvider {
         // [ag] Keep a named API key independent of the signed-in account's catalog.
         let byok = self.info.env_key.is_some();
         let auth_manager = if byok { None } else { self.auth_manager() };
-        if let Some(ids) = &self.info.models {
-            let mut catalog = models_from_ids(ids.iter().cloned());
+        if self.info.discover_models == Some(false) {
+            let mut catalog = ModelsResponse { models: Vec::new() };
             apply_model_settings(&self.info, &mut catalog.models);
             return Arc::new(StaticModelsManager::new(
                 auth_manager,

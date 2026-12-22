@@ -101,7 +101,8 @@ model_provider = "workspace-test"
 sandbox_mode = "workspace-write"
 [sandbox_workspace_write]
 writable_roots = [{extra_root_toml}]
-[model_providers.workspace-test]
+[[model_providers]]
+id = 'workspace-test'
 name = "OpenAI"
 base_url = "{base_url}/v1"
 wire_api = "responses"

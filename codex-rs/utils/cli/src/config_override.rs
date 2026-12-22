@@ -41,6 +41,14 @@ impl CliConfigOverrides {
         // Leave syntax errors to each command's usual channel, including startup JSON.
         for entry in self.entries(/*validating*/ true) {
             let (path, value) = entry?;
+            if path.starts_with("model_providers.")
+                || (path == "model_providers" && !value.is_array())
+            {
+                return Err(
+                    "Use -c 'model_providers=[{id=\"work\", ...}]' with an explicit provider ID."
+                        .into(),
+                );
+            }
             let mut field = String::new();
             for segment in path.split('.') {
                 field = legacy_field(&field, segment)?;
@@ -106,6 +114,18 @@ impl CliConfigOverrides {
 }
 
 fn legacy_field(parent: &str, segment: &str) -> Result<String, String> {
+    let path = if parent.is_empty() {
+        segment.to_string()
+    } else {
+        format!("{parent}.{segment}")
+    };
+    let suffix = path.strip_prefix("profiles.*.").unwrap_or(&path);
+    if let Some((_, replacement)) = codex_protocol::config_types::REMOVED_FORK_SETTINGS
+        .iter()
+        .find(|(old, _)| *old == suffix)
+    {
+        return Err(format!("Replace {path} with {replacement} in -c/--config."));
+    }
     let fields = crate::legacy_fields::fields(parent);
     if fields == "**" {
         return Ok(parent.to_owned());
@@ -179,6 +199,11 @@ fn collect_legacy_keys(
             }
         }
         Value::Array(items) if !items.is_empty() => {
+            let path = if path == "model_providers" {
+                "model_providers.*"
+            } else {
+                path
+            };
             for item in items {
                 collect_legacy_keys(path, item, keys)?;
             }
@@ -299,11 +324,11 @@ mod tests {
     #[test]
     fn ag_prompt_suggestions_accepts_a_launch_override() {
         let overrides = CliConfigOverrides {
-            raw_overrides: vec!["tui.prompt_suggestions=false".into()],
+            raw_overrides: vec!["tui.suggestions.automatic=false".into()],
         };
         pretty_assertions::assert_eq!(
             overrides.legacy_keys().expect("prompt suggestion setting"),
-            BTreeSet::from(["tui.prompt_suggestions".to_string()])
+            BTreeSet::from(["tui.suggestions.automatic".to_string()])
         );
     }
 
@@ -311,17 +336,28 @@ mod tests {
     fn ag_blocking_questions_accept_a_launch_override() {
         let overrides = CliConfigOverrides {
             raw_overrides: vec![
-                "tools.experimental_request_user_input.blocking_only=true".into(),
-                "profiles.work.tools.experimental_request_user_input.blocking_only=false".into(),
+                "tools.experimental_request_user_input.mode=wait".into(),
+                "profiles.work.tools.experimental_request_user_input.mode=shortcut".into(),
             ],
         };
         pretty_assertions::assert_eq!(
             overrides.legacy_keys().expect("blocking question settings"),
             BTreeSet::from([
-                "tools.experimental_request_user_input.blocking_only".to_string(),
-                "profiles.*.tools.experimental_request_user_input.blocking_only".to_string(),
+                "tools.experimental_request_user_input.mode".to_string(),
+                "profiles.*.tools.experimental_request_user_input.mode".to_string(),
             ])
         );
+    }
+
+    #[test]
+    fn ag_obsolete_fork_overrides_identify_the_replacement() {
+        for &(old, replacement) in codex_protocol::config_types::REMOVED_FORK_SETTINGS {
+            let raw_overrides = vec![format!("{old}=true")];
+            let err = CliConfigOverrides { raw_overrides }
+                .legacy_keys()
+                .unwrap_err();
+            assert!(err.contains(replacement), "{err}");
+        }
     }
 
     #[test]

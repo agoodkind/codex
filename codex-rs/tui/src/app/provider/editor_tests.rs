@@ -17,6 +17,9 @@ fn wire(params: ModelProviderConfigWriteParams) -> serde_json::Value {
 
 fn gateway(auth: GatewayAuth) -> ModelProviderSummary {
     ModelProviderSummary {
+        group: None,
+        account: None,
+        discover_models: true,
         models: None,
         id: "team".into(),
         name: "Team".into(),
@@ -58,12 +61,12 @@ async fn clearing_configured_url_keeps_the_form_open_until_corrected() {
     assert_eq!(buf[form.cursor_pos(area).unwrap()].symbol(), "h");
     let chat = &mut app.chat_widget;
     chat.show_bottom_pane_view(form);
-    for key in [KeyCode::Tab, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter] {
+    for key in [KeyCode::Tab; 6].into_iter().chain([KeyCode::Enter]) {
         chat.handle_key_event(key.into());
     }
     assert!(rx.try_recv().is_err());
     assert!(render_bottom_popup(chat, /*width*/ 72).contains("Enter a base URL."));
-    for _ in 0..3 {
+    for _ in 0..6 {
         let back = KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT);
         chat.handle_key_event(back);
         chat.handle_key_event(KeyEvent {
@@ -72,9 +75,9 @@ async fn clearing_configured_url_keeps_the_form_open_until_corrected() {
         });
     }
     chat.handle_paste("https://new.example".into());
-    chat.handle_key_event(KeyCode::Tab.into());
-    chat.handle_key_event(KeyCode::Tab.into());
-    chat.handle_key_event(KeyCode::Tab.into());
+    for _ in 0..6 {
+        chat.handle_key_event(KeyCode::Tab.into());
+    }
     chat.handle_key_event(KeyEvent {
         kind: KeyEventKind::Repeat,
         ..KeyCode::Enter.into()
@@ -102,7 +105,16 @@ fn hidden_gateway_settings_stay_out_of_rename_patch() {
     });
     provider.base_url = None;
     let mut draft = Draft::new(Some(provider), &[]);
-    assert_eq!(draft.fields(), vec![(Field::Name, Some("Team"))]);
+    assert_eq!(
+        draft.fields(),
+        vec![
+            (Field::Name, Some("Team")),
+            (Field::Models, None),
+            (Field::Discover, Some("On")),
+            (Field::Group, None),
+            (Field::Account, None)
+        ]
+    );
     draft.changes.insert(Field::Name, "Renamed".into());
     assert_eq!(
         wire(draft.patch().unwrap()),
@@ -128,16 +140,20 @@ async fn entering_a_key_for_a_legacy_gateway_prompts_for_its_address() {
     chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_paste("TEAM_KEY".into());
-    chat.handle_key_event(KeyCode::Tab.into());
-    chat.handle_key_event(KeyCode::Tab.into());
+    for _ in 0..5 {
+        chat.handle_key_event(KeyCode::Tab.into());
+    }
     chat.handle_key_event(KeyCode::Enter.into());
     insta::assert_snapshot!(render_bottom_popup(chat, /*width*/ 72), @r"
     Edit Team
 
-      Name*  Team
+      Name  Team
       Base URL*  https://gateway.example/v1
       API key variable  $TEAM_KEY
-      Models  Auto-discover or enter IDs separated by commas
+      Models  Enter IDs separated by commas
+      Discover models  On  Space to toggle
+      Group  Provider group (optional)
+      Account  Account label (optional)
     › Save
     Enter a base URL to use this API key variable.
 

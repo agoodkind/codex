@@ -3653,11 +3653,11 @@ impl Config {
                 "model_post_turn_compact_threshold_percent must be between 0 and 100",
             ));
         }
-        let compact_keep_percent = cfg.compact_keep_percent.unwrap_or_default();
+        let compact_keep_percent = cfg.compaction.as_ref().map_or(0, |settings| settings.keep_recent_percent);
         if compact_keep_percent > 99 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                "compact_keep_percent must be between 0 and 99",
+                "compaction.keep_recent_percent must be between 0 and 99",
             ));
         }
         let async_compaction_threshold_percent = cfg.features.as_ref()
@@ -4325,7 +4325,7 @@ impl Config {
         let web_search_config = resolve_web_search_config(&cfg);
         let user_input = cfg.tools.as_ref().and_then(|tools| tools.experimental_request_user_input.as_ref());
         let experimental_request_user_input_enabled = user_input.is_none_or(|config| config.enabled);
-        let request_user_input_blocking_only = user_input.is_some_and(|config| config.blocking_only);
+        let request_user_input_blocking_only = user_input.is_none_or(|config| config.mode == codex_config::config_toml::QuestionMode::Wait);
         let update_plan_enabled = resolve_update_plan_enabled(&cfg);
         let response_process_mode = cfg.responses.as_ref().and_then(|responses| responses.process_mode);
         let response_process_mode = response_process_mode.unwrap_or_default();

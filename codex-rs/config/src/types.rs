@@ -991,14 +991,45 @@ where
     Ok(width)
 }
 
+// [ag] Shared defaults apply independently to suggestions and chat titles.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundModels {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PromptSuggestions {
+    /// Suggest a next message automatically. Omit to enable.
+    #[schemars(default = "default_true")]
+    pub automatic: Option<bool>,
+    #[serde(default)]
+    pub accept_key: TuiPromptSuggestionKey,
+    pub model: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatTitles {
+    pub model: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PromptHooks {
+    /// Only the local user configuration can share variables with UserPromptSubmit hooks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub share_env: Vec<String>,
+}
+
 /// Collection of settings that are specific to the TUI.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct Tui {
-    /// [ag] Local terminals share these nonsecret environment variables with
-    /// UserPromptSubmit hooks. Only the user configuration can select variables.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hook_context_env: Vec<String>,
+    #[serde(default)]
+    pub prompt_hooks: PromptHooks,
 
     /// Preferred hosts for new conversations, indexed by project and local user identity.
     /// Read from the user configuration only; values are never endpoints or credentials.
@@ -1044,24 +1075,12 @@ pub struct Tui {
     #[serde(default = "default_true")]
     pub auto_recap: bool,
 
-    // [ag] Configure prompt suggestions and the acceptance key.
-    /// Choose the key that accepts a suggestion for editing. Auto uses Tab and also accepts Space when a Rex mobile app owns the pane.
     #[serde(default)]
-    pub prompt_suggestion_key: TuiPromptSuggestionKey,
-
-    /// Suggest a next message after successful turns. Defaults to `true`.
-    #[schemars(default = "default_true")]
-    pub prompt_suggestions: Option<bool>,
-
-    /// Override the conversation model for next-message suggestions.
-    pub prompt_suggestion_model: Option<String>,
-
-    /// Choose the model for automatic titles and /rename without arguments.
-    pub thread_title_model: Option<String>,
-
-    /// Use this provider for prompt suggestions and generated titles.
-    /// Omit to use the conversation's provider.
-    pub background_provider: Option<String>,
+    pub suggestions: PromptSuggestions,
+    #[serde(default)]
+    pub background: BackgroundModels,
+    #[serde(default)]
+    pub chat_titles: ChatTitles,
 
     /// The 2026 recap has been watched or explicitly dismissed on this device.
     #[serde(default)]
@@ -1227,8 +1246,22 @@ pub struct Tui {
 
 // [ag] Enable suggestions unless the user opts out.
 impl Tui {
+    pub fn suggestion_model(&self) -> Option<&str> {
+        self.suggestions
+            .model
+            .as_deref()
+            .or(self.background.model.as_deref())
+    }
+
+    pub fn title_model(&self) -> Option<&str> {
+        self.chat_titles
+            .model
+            .as_deref()
+            .or(self.background.model.as_deref())
+    }
+
     pub fn prompt_suggestions_enabled(&self) -> bool {
-        self.prompt_suggestions.unwrap_or(true)
+        self.suggestions.automatic.unwrap_or(true)
     }
 }
 

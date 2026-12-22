@@ -2,8 +2,8 @@
 source: tui/src/onboarding/gateway_tests.rs
 expression: "screen(&widget, 8)"
 ---
-  API key variable  $TEAM_KEY
-  Models  Auto-discover or enter IDs separated by commas
+  Group  Provider group (optional)
+  Account  Account label (optional)
 › Save
 Enter an HTTP(S) base URL without credentials, a query, or a fragment.
 

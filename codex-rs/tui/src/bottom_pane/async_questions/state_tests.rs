@@ -28,49 +28,6 @@ fn editor() -> AsyncQuestions {
 }
 
 #[test]
-fn taking_pending_drafts_preserves_order_expands_pastes_and_skips_blank_drafts() {
-    let mut editor = editor();
-    editor.state.pending[0].question.title = "First\n\n".into();
-    editor.set_expanded(/*expanded*/ true);
-    let large_answer = "typed answer ".repeat(/*n*/ 200);
-    editor.handle_paste(large_answer.clone());
-    editor.navigate(/*forward*/ true);
-    editor.handle_key_event(KeyEvent::from(KeyCode::Char('2')));
-    editor.handle_paste(" other answer ".into());
-    editor.append("blank", &[question("Blank?", /*options*/ None)]);
-
-    assert_eq!(
-        editor.take_pending_drafts(),
-        vec![
-            format!("> First\n>\n\n{}", large_answer.trim()),
-            "> Second\n\nother answer".to_string()
-        ]
-    );
-    assert_eq!((editor.unanswered_count(), editor.expanded), (0, false));
-    assert!(editor.submission.is_none());
-}
-
-#[test]
-fn taking_pending_drafts_bounds_question_titles_without_truncating_answers() {
-    for (character, retained_count) in [("a", 512), ("界", 170), ("\x07", 0)] {
-        let mut editor = editor();
-        editor.state.pending[0].question.title =
-            character.repeat(codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS + 1);
-        let answer = "typed answer ".repeat(/*n*/ 200);
-        editor.handle_paste(answer.clone());
-
-        assert_eq!(
-            editor.take_pending_drafts(),
-            vec![format!(
-                "> {}…\n\n{}",
-                character.repeat(retained_count),
-                answer.trim(),
-            )]
-        );
-    }
-}
-
-#[test]
 fn replay_preserves_drafts_and_does_not_reopen_handled_questions() {
     let mut original = editor();
     original.set_expanded(/*expanded*/ true);
@@ -701,7 +658,7 @@ fn oversized_question_ids_keep_questions_answerable_without_echoing_the_id() {
     editor.handle_paste("Answer".into());
     render_editor(&editor, /*width*/ 80, /*height*/ 20);
     editor.go_next_or_submit();
-    let Some(QuestionSubmission::Submit(reply)) = editor.submission else {
+    let Some(QuestionSubmission::Submit(reply)) = editor.submission.take() else {
         panic!("submitted answer");
     };
     assert_eq!(reply, "> Question\n\nAnswer");

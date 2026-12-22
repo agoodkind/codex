@@ -42,12 +42,13 @@ impl Sample<'_> {
     pub(super) fn model(&self, widget: &ChatWidget) -> Option<String> {
         let settings = &widget.local_settings.tui;
         match self {
-            Self::Suggestion => settings.prompt_suggestion_model.clone(),
-            Self::Rename(_) | Self::Review(_) => settings.thread_title_model.clone(),
+            Self::Suggestion => settings.suggestion_model().map(str::to_owned),
+            Self::Rename(_) | Self::Review(_) => settings.title_model().map(str::to_owned),
         }
         .or_else(|| {
             settings
-                .background_provider
+                .background
+                .provider
                 .as_ref()
                 .map(|_| widget.current_model().to_owned())
         })
@@ -399,7 +400,7 @@ impl App {
             Sample::Suggestion
         };
         let model = kind.model(widget);
-        let provider = widget.local_settings.tui.background_provider.clone();
+        let provider = widget.local_settings.tui.background.provider.clone();
         let usage = widget.background_usage.clone();
         let completion = events.clone();
         let finish = move |request: SuggestionRequest,

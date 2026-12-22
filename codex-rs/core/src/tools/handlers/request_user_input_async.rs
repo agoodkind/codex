@@ -103,50 +103,60 @@ impl ToolExecutor<ToolInvocation> for RequestUserInputAsyncHandler {
                 )));
             };
             let args: RequestUserInputAsyncArgs = parse_arguments(&arguments)?;
-            if args.questions.is_empty() {
-                return Err(FunctionCallError::RespondToModel(
-                    "questions must not be empty".to_string(),
-                ));
-            }
-            let mut messages = Vec::with_capacity(args.questions.len());
-            for question in &args.questions {
-                if question.title.trim().is_empty() {
-                    return Err(FunctionCallError::RespondToModel(
-                        "question titles must not be empty".to_string(),
-                    ));
-                }
-                let mut lines = vec![question.title.clone()];
-                if let Some(options) = &question.options {
-                    if options.is_empty() || options.iter().any(|option| option.trim().is_empty()) {
-                        return Err(FunctionCallError::RespondToModel(
-                            "options must contain at least one non-empty answer".to_string(),
-                        ));
-                    }
-                    lines.extend(options.iter().map(|option| format!("- {option}")));
-                }
-                messages.push(lines.join("\n"));
-            }
-
-            let item = TurnItem::AgentMessage(AgentMessageItem {
-                moderation: None,
-                id: call_id.into(),
-                content: vec![AgentMessageContent::Text {
-                    text: messages.join("\n\n"),
-                }],
-                phase: Some(MessagePhase::FinalAnswer),
-                memory_citation: None,
-                delivery: Some(AgentMessageDelivery::Async),
-                questions: Some(args.questions),
-            });
-            session.emit_turn_item_started(turn.as_ref(), &item).await;
-            session.emit_turn_item_completed(turn.as_ref(), item).await;
-
-            Ok(boxed_tool_output(FunctionToolOutput::from_text(
-                r#"{"accepted":true}"#.to_string(),
-                /*success*/ Some(true),
-            )))
+            publish_questions(&session, &turn, call_id, args.questions).await
         })
     }
+}
+
+// [ag] Both question tool schemas must create the same answerable message.
+pub(super) async fn publish_questions(
+    session: &crate::session::session::Session,
+    turn: &crate::session::turn_context::TurnContext,
+    call_id: codex_tool_call_id::ToolCallId,
+    questions: Vec<AsyncUserInputQuestion>,
+) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
+    if questions.is_empty() {
+        return Err(FunctionCallError::RespondToModel(
+            "questions must not be empty".to_string(),
+        ));
+    }
+    let mut messages = Vec::with_capacity(questions.len());
+    for question in &questions {
+        if question.title.trim().is_empty() {
+            return Err(FunctionCallError::RespondToModel(
+                "question titles must not be empty".to_string(),
+            ));
+        }
+        let mut lines = vec![question.title.clone()];
+        if let Some(options) = &question.options {
+            if options.is_empty() || options.iter().any(|option| option.trim().is_empty()) {
+                return Err(FunctionCallError::RespondToModel(
+                    "options must contain at least one non-empty answer".to_string(),
+                ));
+            }
+            lines.extend(options.iter().map(|option| format!("- {option}")));
+        }
+        messages.push(lines.join("\n"));
+    }
+
+    let item = TurnItem::AgentMessage(AgentMessageItem {
+        moderation: None,
+        id: call_id.into(),
+        content: vec![AgentMessageContent::Text {
+            text: messages.join("\n\n"),
+        }],
+        phase: Some(MessagePhase::FinalAnswer),
+        memory_citation: None,
+        delivery: Some(AgentMessageDelivery::Async),
+        questions: Some(questions),
+    });
+    session.emit_turn_item_started(turn, &item).await;
+    session.emit_turn_item_completed(turn, item).await;
+
+    Ok(boxed_tool_output(FunctionToolOutput::from_text(
+        r#"{"accepted":true}"#.to_string(),
+        /*success*/ Some(true),
+    )))
 }
 
 impl CoreToolRuntime for RequestUserInputAsyncHandler {

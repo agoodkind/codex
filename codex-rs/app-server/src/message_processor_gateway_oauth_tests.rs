@@ -69,12 +69,13 @@ async fn gateway_oauth_login_updates_existing_requests(selected: bool) -> Result
         format!(
             r#"
 model_provider = "gateway"
-[model_providers.gateway]
+[[model_providers]]
+id = 'gateway'
 name = "OpenAI"
 requires_openai_auth = true
 base_url = "{url}/v1"
 wire_api = "responses"
-[model_providers.gateway.gateway_oauth]
+[model_providers.gateway_oauth]
 authorization_url = "{url}/authorize"
 device_authorization_url = "{url}/devicecode"
 token_url = "{url}/token"
@@ -315,11 +316,12 @@ async fn gateway_oauth_read_retains_each_provider_status() -> Result<()> {
     for id in ["first", "second"] {
         text.push_str(&format!(
             r#"
-[model_providers.{id}]
+[[model_providers]]
+id = '{id}'
 name = "{id}"
 base_url = "https://{id}.example/v1"
 wire_api = "responses"
-[model_providers.{id}.gateway_oauth]
+[model_providers.gateway_oauth]
 authorization_url = "https://{id}.example/authorize"
 token_url = "https://{id}.example/token"
 client_id = "{id}"

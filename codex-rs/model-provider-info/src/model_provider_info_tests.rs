@@ -86,15 +86,17 @@ fn test_api_provider_applies_current_managed_residency() {
 fn ag_model_settings_validate_reasoning_levels_and_default() {
     let provider: ModelProviderInfo = toml::from_str(
         r#"
-        [model_settings."coding/model-v1.2"]
-        reasoning_efforts = ["none", "low", "high"]
-        default_reasoning_effort = "low"
-        supports_reasoning_summary = true
+        [[models]]
+        id = "coding/model-v1.2"
+        [models.reasoning]
+        levels = ["none", "low", "high"]
+        default = "low"
+        supports_summary = true
     "#,
     )
     .unwrap();
     provider.validate().unwrap();
-    let settings = &provider.model_settings["coding/model-v1.2"];
+    let settings = provider.models.unwrap()[0].reasoning.clone().unwrap();
     assert_eq!(
         settings.default_reasoning_effort,
         Some(ReasoningEffort::Low)
@@ -104,13 +106,15 @@ fn ag_model_settings_validate_reasoning_levels_and_default() {
         Some(&ReasoningEffort::None)
     );
     for invalid in [
-        "reasoning_efforts = ['ultra']",
-        "reasoning_efforts = ['invalid']",
-        "reasoning_efforts = ['low', 'low']",
-        "reasoning_efforts = ['low']\ndefault_reasoning_effort = 'none'",
+        "levels = ['ultra']",
+        "levels = ['invalid']",
+        "levels = ['low', 'low']",
+        "levels = ['low']\ndefault = 'none'",
     ] {
-        let provider: ModelProviderInfo =
-            toml::from_str(&format!("[model_settings.test]\n{invalid}")).unwrap();
+        let provider: ModelProviderInfo = toml::from_str(&format!(
+            "[[models]]\nid = 'test'\n[models.reasoning]\n{invalid}"
+        ))
+        .unwrap();
         assert!(provider.validate().is_err(), "{invalid}");
     }
 }
@@ -136,14 +140,14 @@ fn ag_provider_group_and_account_require_both_labels() {
 
 #[test]
 fn ag_provider_models_require_unique_nonempty_ids() {
-    for models in ["[]", "['']", "[' gpt']", "['a', 'a']"] {
+    for models in ["[]", "[{id=''}]", "[{id=' gpt'}]", "[{id='a'}, {id='a'}]"] {
         let provider: ModelProviderInfo = toml::from_str(&format!("models = {models}")).unwrap();
         assert!(provider.validate().is_err(), "{models}");
     }
     let provider: ModelProviderInfo =
-        toml::from_str("models = ['gateway/a', 'gateway/b']").unwrap();
+        toml::from_str("models = [{id='gateway/a'}, {id='gateway/b'}]").unwrap();
     provider.validate().unwrap();
-    assert_eq!(provider.models.unwrap(), ["gateway/a", "gateway/b"]);
+    assert_eq!(provider.models.unwrap()[1].id, "gateway/b");
 }
 
 #[test]
@@ -159,7 +163,7 @@ base_url = "http://localhost:11434/v1"
         models: None,
         group: None,
         account: None,
-        model_settings: Default::default(),
+        discover_models: None,
         usage_url: None,
         env_key: None,
         env_key_instructions: None,
@@ -204,7 +208,7 @@ query_params = { api-version = "2025-04-01-preview" }
         models: None,
         group: None,
         account: None,
-        model_settings: Default::default(),
+        discover_models: None,
         usage_url: None,
         env_key: Some("AZURE_OPENAI_API_KEY".into()),
         env_key_instructions: None,
@@ -253,7 +257,7 @@ supports_standalone_web_search = true
         models: None,
         group: None,
         account: None,
-        model_settings: Default::default(),
+        discover_models: None,
         usage_url: None,
         env_key: Some("API_KEY".into()),
         env_key_instructions: None,
@@ -449,7 +453,7 @@ fn test_create_amazon_bedrock_provider() {
             models: None,
             group: None,
             account: None,
-            model_settings: Default::default(),
+            discover_models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,

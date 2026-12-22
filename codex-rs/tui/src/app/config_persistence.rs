@@ -515,17 +515,12 @@ impl App {
         self.chat_widget.local_settings.tui.session_picker_view =
             self.local_settings.tui.session_picker_view;
         self.chat_widget.local_settings.tui.resume_cwd = self.local_settings.tui.resume_cwd;
-        // [ag] Apply the prompt suggestion settings to the active chat.
-        self.chat_widget.local_settings.tui.prompt_suggestion_key =
-            self.local_settings.tui.prompt_suggestion_key;
-        self.chat_widget.local_settings.tui.prompt_suggestions =
-            self.local_settings.tui.prompt_suggestions;
-        self.chat_widget.local_settings.tui.prompt_suggestion_model =
-            self.local_settings.tui.prompt_suggestion_model.clone();
-        self.chat_widget.local_settings.tui.thread_title_model =
-            self.local_settings.tui.thread_title_model.clone();
-        self.chat_widget.local_settings.tui.background_provider =
-            self.local_settings.tui.background_provider.clone();
+        // [ag] Apply fork settings to the active chat.
+        self.thread_views
+            .current_mut()
+            .chat_widget
+            .local_settings
+            .adopt_fork(&self.local_settings);
         if !self.local_settings.tui.prompt_suggestions_enabled() {
             self.chat_widget.clear_prompt_suggestion();
             self.threads.suggestions.clear();

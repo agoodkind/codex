@@ -16,6 +16,8 @@ use codex_extension_items::image_generation::ImageGenerationInputImage;
 use codex_extension_items::sleep::SleepItem as CoreSleepItem;
 use codex_protocol::ThreadId;
 use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem as CoreDynamicToolCallOutputContentItem;
+use codex_protocol::items::AgentMessageContent;
+use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::CommandExecutionItem as CoreCommandExecutionItem;
 use codex_protocol::items::CommandExecutionStatus as CoreCommandExecutionStatus;
 use codex_protocol::items::EnteredReviewModeItem as CoreEnteredReviewModeItem;
@@ -49,6 +51,7 @@ use codex_protocol::protocol::PatchApplyBeginEvent;
 use codex_protocol::protocol::PatchApplyStatus as CorePatchApplyStatus;
 use codex_protocol::protocol::ReviewTarget;
 use codex_protocol::protocol::SubAgentActivityKind as CoreSubAgentActivityKind;
+use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
@@ -845,6 +848,91 @@ fn preserves_user_message_client_id_from_legacy_event() {
                 text_elements: Vec::new(),
             }],
         })]
+    );
+}
+
+#[test]
+fn ag_reopen_preserves_question_ids_and_late_skips_in_both_history_formats() {
+    let question = AgentMessageItem {
+        moderation: None,
+        id: "call-region".into(),
+        content: vec![AgentMessageContent::Text {
+            text: "Which region?".into(),
+        }],
+        phase: Some(CoreMessagePhase::FinalAnswer),
+        memory_citation: None,
+        delivery: Some(AgentMessageDelivery::Async),
+        questions: Some(vec![AsyncUserInputQuestion {
+            title: "Which region?".into(),
+            options: None,
+        }]),
+    };
+    let skip = crate::skipped_question_item("first", "Skipped region".into());
+    let skip_id = skip.id().unwrap().to_string();
+    let mut events = vec![
+        RolloutItem::EventMsg(turn_started("first")),
+        RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+            content_token_count: None,
+            thread_id: ThreadId::default(),
+            turn_id: "first".into(),
+            item: CoreTurnItem::AgentMessage(question.clone()),
+            started_at_ms: Some(100),
+            completed_at_ms: 123,
+        })),
+    ];
+    events.extend(
+        question
+            .as_legacy_events()
+            .into_iter()
+            .map(RolloutItem::EventMsg),
+    );
+    events.extend([
+        RolloutItem::EventMsg(turn_completed("first")),
+        RolloutItem::EventMsg(turn_started("second")),
+        RolloutItem::ResponseItem(skip.into()),
+    ]);
+
+    let legacy = codex_rollout::persisted_rollout_items(&events, ThreadHistoryMode::Legacy);
+    let turns = build_turns_from_rollout_items(&legacy);
+    let [first, second] = turns.as_slice() else {
+        panic!("skip must not start a turn")
+    };
+    assert_eq!(first.status, TurnStatus::Completed);
+    assert!(second.items.is_empty());
+    let [prompt, reply] = first.items.as_slice() else {
+        panic!("expected one question and one skip")
+    };
+    assert_eq!(prompt.id(), "call-region");
+    assert_eq!(reply.id(), skip_id);
+    assert!(
+        matches!(&reply.payload, ThreadItemPayload::UserMessage { content, .. }
+        if matches!(content.as_slice(), [UserInput::Text { text, .. }] if text == "Skipped region"))
+    );
+
+    let paginated = codex_rollout::persisted_rollout_items(&events, ThreadHistoryMode::Paginated);
+    let changes: Vec<_> = paginated
+        .into_iter()
+        .map(|item| {
+            let line = codex_rollout::RolloutLine {
+                timestamp: "2026-07-09T00:00:00.000Z".into(),
+                ordinal: None,
+                item,
+            };
+            let encoded = serde_json::to_vec(&line).unwrap();
+            crate::project_rollout_line(&codex_rollout::parse_rollout_line_bytes(&encoded).unwrap())
+        })
+        .flat_map(|changes| changes.changed_items)
+        .collect();
+    assert_eq!(
+        changes,
+        first
+            .items
+            .iter()
+            .map(|item| ThreadHistoryItemChange {
+                turn_id: first.id.clone(),
+                item: item.clone(),
+            })
+            .collect::<Vec<_>>()
     );
 }
 

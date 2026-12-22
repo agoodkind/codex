@@ -20,7 +20,9 @@ async fn bedrock_model_list_advertises_ultrafast_without_changing_default(
         home.path().join("config.toml"),
         format!(
             r#"model_provider = "{provider_id}"
-[model_providers.{provider_id}.aws]
+[[model_providers]]
+id = "{provider_id}"
+[model_providers.aws]
 region = "us-west-2"
 "#
         ),
@@ -103,7 +105,9 @@ async fn bedrock_model_list_preserves_custom_service_tiers(
         format!(
             r#"model_provider = "{provider_id}"
 model_catalog_json = {catalog_path}
-[model_providers.{provider_id}.aws]
+[[model_providers]]
+id = "{provider_id}"
+[model_providers.aws]
 region = "us-west-2"
 "#
         ),

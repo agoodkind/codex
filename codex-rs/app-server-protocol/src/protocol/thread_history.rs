@@ -514,6 +514,11 @@ impl ThreadHistoryBuilder {
             return;
         }
 
+        if let Some(change) = super::thread_history_projection::skipped_question_change(item) {
+            self.upsert_item_in_turn_id(&change.turn_id, change.item.payload);
+            return;
+        }
+
         let Some(hook_prompt) = parse_hook_prompt_message(id.as_deref(), content) else {
             return;
         };
@@ -549,6 +554,20 @@ impl ThreadHistoryBuilder {
 
     fn handle_agent_message(&mut self, payload: &AgentMessageEvent) {
         if payload.message.is_empty() {
+            return;
+        }
+
+        // The live stream also delivers the compatibility copy after the canonical question.
+        if payload.questions.is_some()
+            && let Some(ThreadItemPayload::AgentMessage {
+                questions, text, ..
+            }) = self
+                .current_turn
+                .as_ref()
+                .and_then(|turn| turn.items.last())
+            && *questions == payload.questions
+            && *text == payload.message
+        {
             return;
         }
 
@@ -718,8 +737,8 @@ impl ThreadHistoryBuilder {
             | codex_protocol::items::TurnItem::Extension(_)
             | codex_protocol::items::TurnItem::EnteredReviewMode(_)
             | codex_protocol::items::TurnItem::ExitedReviewMode(_) => true,
+            codex_protocol::items::TurnItem::AgentMessage(message) => message.questions.is_some(),
             codex_protocol::items::TurnItem::UserMessage(_)
-            | codex_protocol::items::TurnItem::AgentMessage(_)
             | codex_protocol::items::TurnItem::Reasoning(_)
             | codex_protocol::items::TurnItem::WebSearch(_)
             | codex_protocol::items::TurnItem::ImageView(_)
@@ -1779,12 +1798,12 @@ impl ThreadHistoryBuilder {
 /// These items get synthetic IDs when reconstructed from compatibility events.
 fn has_idless_legacy_copy(item: &codex_protocol::items::TurnItem) -> bool {
     use codex_protocol::items::TurnItem;
+    if let TurnItem::AgentMessage(message) = item {
+        return message.questions.is_none();
+    }
     matches!(
         item,
-        TurnItem::UserMessage(_)
-            | TurnItem::AgentMessage(_)
-            | TurnItem::Reasoning(_)
-            | TurnItem::ContextCompaction(_)
+        TurnItem::UserMessage(_) | TurnItem::Reasoning(_) | TurnItem::ContextCompaction(_)
     )
 }
 

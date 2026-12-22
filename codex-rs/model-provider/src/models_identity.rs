@@ -40,9 +40,9 @@ pub(crate) fn identity(
         field(catalog_url.as_bytes());
     }
     // [ag] Cached catalogs contain the effective reasoning settings.
-    if !provider_info.model_settings.is_empty() {
-        field(b"model_settings");
-        field(&serde_json::to_vec(&provider_info.model_settings)?);
+    if let Some(models) = &provider_info.models {
+        field(b"configured_models");
+        field(&serde_json::to_vec(models)?);
     }
     let mut query: Vec<_> = api_provider.query_params.iter().flatten().collect();
     query.sort();

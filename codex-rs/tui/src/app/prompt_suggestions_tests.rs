@@ -47,7 +47,7 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
         ],
     )
     .await?;
-    app.chat_widget.local_settings.tui.thread_title_model = Some("missing-model".into());
+    app.chat_widget.local_settings.tui.chat_titles.model = Some("missing-model".into());
     app.suggest_thread_name(&mut server, id, uuid::Uuid::new_v4())
         .await;
     let failed = commands.recv().await.expect("title request");
@@ -72,7 +72,7 @@ async fn ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_t
         }
     }
     assert!(commands.try_recv().is_err());
-    app.chat_widget.local_settings.tui.thread_title_model = None;
+    app.chat_widget.local_settings.tui.chat_titles.model = None;
     app.ensure_thread_channel(id)
         .store
         .lock()
@@ -153,7 +153,7 @@ async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Resul
         (TurnStatus::Completed, "draft", vec!["latest"]),
     ] {
         let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-        app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+        app.chat_widget.local_settings.tui.suggestions.automatic = Some(true);
         let id = ThreadId::new();
         let answer = |turn_id: &str, status| {
             test_turn(
@@ -211,8 +211,8 @@ async fn ag_manual_requests_supersede_each_other_without_replacing_the_cached_su
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     let backend = crate::backend_id::BackendId::new();
     app.bind_test_backend(backend);
-    app.local_settings.tui.prompt_suggestions = Some(true);
-    app.chat_widget.local_settings.tui.prompt_suggestions = Some(true);
+    app.local_settings.tui.suggestions.automatic = Some(true);
+    app.chat_widget.local_settings.tui.suggestions.automatic = Some(true);
     let id = ThreadId::new();
     let session = test_thread_session(id, app.config.cwd.to_path_buf());
     app.enqueue_primary_thread_session(
@@ -434,12 +434,12 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
              model_provider = \"{provider_id}\"\n\n\
              [agents]\nenabled = true\n\
              [features]\nmulti_agent = true\n\
-             [model_providers.background]\n\
+             [[model_providers]]\nid = 'background'\n\
              name = \"Background\"\n\
              base_url = \"{0}/v1\"\n\
              env_key = \"CARGO_PKG_NAME\"\n\
-             models = [\"gpt-5.1\", \"gpt-5.4\"]\n\
-             [model_providers.{provider_id}]\n\
+             discover_models = false\nmodels = [{{id='gpt-5.1'}}, {{id='gpt-5.4'}}]\n\
+             [[model_providers]]\nid = '{provider_id}'\n\
              name = \"Suggestion test\"\n\
              base_url = \"{}/v1\"\n\
              wire_api = \"responses\"\n\
@@ -452,7 +452,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     let mut app = make_test_app().await;
     let (event_tx, mut event_rx) = unbounded_channel();
     app.local_settings.tui.animations = false;
-    app.local_settings.tui.prompt_suggestions = Some(true);
+    app.local_settings.tui.suggestions.automatic = Some(true);
     app.app_event_tx = AppEventSender::new(event_tx);
     app.config.codex_home = codex_home.path().to_path_buf().abs();
     app.config.sqlite =
@@ -545,10 +545,10 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             ));
     }
     if override_model {
-        app.chat_widget.local_settings.tui.background_provider = Some("background".into());
-        app.chat_widget.local_settings.tui.prompt_suggestion_model = Some("gpt-5.1".into());
+        app.chat_widget.local_settings.tui.background.provider = Some("background".into());
+        app.chat_widget.local_settings.tui.suggestions.model = Some("gpt-5.1".into());
     }
-    app.chat_widget.local_settings.tui.thread_title_model = Some("gpt-5.4".into());
+    app.chat_widget.local_settings.tui.chat_titles.model = Some("gpt-5.4".into());
     if scenario != Scenario::Success {
         let mut side = crate::app::side::SideThreadState::new(parent.expect("side chat parent"));
         side.storage = storage;
@@ -563,8 +563,8 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         .on_thread_name_updated(thread_id, Some("Timeout fix".into()));
     while event_rx.try_recv().is_ok() {}
     if blank {
-        app.local_settings.tui.prompt_suggestions = Some(false);
-        app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
+        app.local_settings.tui.suggestions.automatic = Some(false);
+        app.chat_widget.local_settings.tui.suggestions.automatic = Some(false);
         app.chat_widget.dispatch_command(SlashCommand::Suggest);
     } else {
         let _: TurnStartResponse = app_server
@@ -740,8 +740,8 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             .contains("Add a regression test")
     );
     if rename {
-        app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
-        app.chat_widget.local_settings.tui.background_provider = Some("background".into());
+        app.chat_widget.local_settings.tui.suggestions.automatic = Some(false);
+        app.chat_widget.local_settings.tui.background.provider = Some("background".into());
         for (text, expected) in [
             ("invalid", "Timeout fix"),
             (r#"{"title":"Fix daemon updates."}"#, "Timeout fix"),

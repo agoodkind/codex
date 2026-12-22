@@ -43,7 +43,8 @@ async fn builtin_openai_catalog_override_preserves_inference(
 openai_base_url = "{}/v1"
 [features]
 api_key_model_discovery = true
-[model_providers.openai]
+[[model_providers]]
+id = 'openai'
 model_catalog_url = "https://chatgpt.com/backend-api/codex/models"
 "#,
             inference.uri(),

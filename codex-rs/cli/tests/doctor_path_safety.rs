@@ -75,7 +75,8 @@ check_for_update_on_startup = false
 model_provider = "local"
 [analytics]
 enabled = false
-[model_providers.local]
+[[model_providers]]
+id = 'local'
 name = "local test"
 base_url = "http://127.0.0.1:9/v1"
 wire_api = "responses"

@@ -110,13 +110,14 @@ async fn start_title_chat(
         .open(home.path().join("config.toml"))?;
     writeln!(
         config,
-        "[model_providers.test]
+        "[[model_providers]]
+id = 'test'
 name = 'Mock'
 base_url = '{}/v1'
 wire_api = 'responses'
 
 [tui]
-prompt_suggestions = false
+suggestions.automatic = false
 status_line = ['thread-title']",
         server.uri(),
     )?;

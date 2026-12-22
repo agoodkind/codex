@@ -95,7 +95,8 @@ async fn projectless_permissions_survive_session_transitions_without_trust() -> 
         format!(
             r#"model = "gpt-5.2"
 model_provider = "test"
-[model_providers.test]
+[[model_providers]]
+id = 'test'
 name = "test"
 base_url = "{}/v1"
 wire_api = "responses"

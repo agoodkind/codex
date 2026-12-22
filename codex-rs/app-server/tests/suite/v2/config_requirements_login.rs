@@ -143,9 +143,10 @@ async fn config_requirements_read_preserves_api_only_bedrock_without_chatgpt_req
 forced_login_method = "api"
 chatgpt_base_url = "{}/backend-api"
 model_provider = "amazon-bedrock"
-[model_providers.amazon-bedrock]
+[[model_providers]]
+id = "amazon-bedrock"
 base_url = "https://bedrock.example.com/v1"
-[model_providers.amazon-bedrock.auth]
+[model_providers.auth]
 command = "print-token"
 "#,
             backend.uri()

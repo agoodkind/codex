@@ -982,7 +982,7 @@ With explicit login enabled, app-server refreshes existing credentials, but only
 `account/gatewayOAuth/login` RPC starts browser authorization. Requests needing
 sign-in fail promptly so the client can offer that flow.
 
-Configure `[model_providers.<id>.gateway_oauth.credential_export]` to obtain the
+Configure `[model_providers.gateway_oauth.credential_export]` to obtain the
 gateway access token from a command on first use. Set `command`, optional `args`,
 and optional `timeout_ms` (default 30000). The command prints one access token to
 stdout. Codex caches it in memory and applies the configured gateway header or
@@ -1003,7 +1003,7 @@ managers using the same home and network configuration within the process and
 cannot be undone by a later connection that omits the capability.
 
 To recover in the TUI, start `codex` with the same provider, sign in, and retry
-the request. If sign-in doesn't start for `[model_providers.<id>.gateway_oauth]`,
+the request. If sign-in doesn't start for `[model_providers.gateway_oauth]`,
 run `codex --no-daemon`. This lets Codex open a browser available to the current
 terminal even when the shared daemon is headless.
 
@@ -1296,7 +1296,9 @@ another host.
 # Model provider configuration
 
 Use `modelProvider/list` with `{}` to list OpenAI and providers explicitly defined
-under `[model_providers.<id>]` in the effective configuration, including requirements.
+in the effective configuration, including requirements. A user configuration
+defines one `[[model_providers]]` entry per account with a stable `id` and
+optional `name`. Managed requirements continue to identify providers by table key.
 
 Admins can restrict inference by setting `allowed_model_providers` in
 `requirements.toml`. This example lets users choose between Company and OpenAI.
@@ -1362,9 +1364,15 @@ whether a setup flow that also selects a default provider will succeed.
 to select Runtime. Direct edits must use the selected provider's configuration paths.
 
 Use `modelProvider/config/write` with a tagged `settings` patch. To create a
-custom gateway, send `type: "customGateway"`, `name`, and `baseUrl`. Omit
-`providerId` or pass null to allocate an ID. To edit an existing gateway,
-include its ID inside `settings`.
+custom gateway, set `type` to `customGateway`, set `newId` to a unique ID and
+supply `baseUrl`. The picker displays the ID when the entry omits `name`.
+Clients that supply only a name and URL let Codex allocate an ID. To edit
+an existing gateway, set `providerId` and omit `newId`.
+
+Set both `group` and `account` to group related accounts. Set both to null to
+clear the labels. The `models` field accepts a list of model IDs. Codex preserves
+reasoning settings for IDs that remain on the list. Set `discoverModels` to
+false to show only configured models.
 
 ```json
 {
@@ -1409,8 +1417,7 @@ Send only edited configuration fields. A null `baseUrl` in a summary can mean
 that the endpoint was redacted. When `settings.auth.mode` is `externallyConfigured`,
 including for an endpoint with embedded credentials, writes to `envKey` are rejected. Other edits preserve unexposed authentication,
 headers, query parameters, and commands, including when changing the endpoint.
-Each supplied field must be writable. A new user-layer custom override retains the
-inherited name because custom provider tables require a name.
+Each supplied field must be writable. Changing the label preserves the saved provider ID.
 
 The response is `{ "provider": ModelProviderSummary }`, using the same safe summary
 as list. There are no public version tokens. Provider, value, and batch writes in

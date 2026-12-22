@@ -136,7 +136,19 @@ impl ProviderForm {
             editor.insert_str(suffix);
             return None;
         }
-        if let Some((_, input)) = self.inputs.get_mut(self.draft.selected) {
+        if let Some((field, input)) = self.inputs.get_mut(self.draft.selected) {
+            if *field == Field::Discover {
+                if key.kind == KeyEventKind::Press
+                    && matches!(
+                        key.code,
+                        KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
+                    )
+                {
+                    let enabled = input.value().as_deref() == Some("On");
+                    *input = ProviderInput::from(if enabled { "Off" } else { "On" });
+                }
+                return None;
+            }
             input.input(key);
         }
         None
@@ -191,10 +203,13 @@ impl ProviderForm {
             };
             let label = format!("{marker}{}{required}  ", field.label()).bold();
             let example = match field {
+                Field::Id => "team-gateway",
                 Field::Name => "Team gateway",
+                Field::Group => "Provider group (optional)",
+                Field::Account => "Account label (optional)",
                 Field::Url => "https://gateway.example/v1",
                 Field::Variable => "TEAM_API_KEY",
-                Field::Models => "Auto-discover or enter IDs separated by commas",
+                Field::Models => "Enter IDs separated by commas",
                 _ => "",
             };
             let mut line = Line::from(label);
@@ -219,6 +234,9 @@ impl ProviderForm {
             }
             let value = input.line("", example, display, area.width);
             line.spans.extend(value.spans);
+            if *field == Field::Discover {
+                line.push_span("  Space to toggle".dim());
+            }
             lines.push(truncate_line_to_width(line, usize::from(width)));
         }
         lines.push(if self.draft.selected == self.inputs.len() {

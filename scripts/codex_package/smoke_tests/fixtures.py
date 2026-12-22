@@ -193,7 +193,8 @@ model_provider = "package_smoke"
 
 {original_config}
 
-[model_providers.package_smoke]
+[[model_providers]]
+id = 'package_smoke'
 name = "package smoke"
 base_url = "{server.url}/v1"
 wire_api = "responses"

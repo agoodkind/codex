@@ -8,7 +8,9 @@ use super::ConfigToml;
 fn runtime_provider_accepts_aws_profile_and_region_overrides() {
     let config = toml::from_str::<ConfigToml>(
         r#"
-[model_providers.amazon-bedrock-runtime.aws]
+[[model_providers]]
+id = "amazon-bedrock-runtime"
+[model_providers.aws]
 profile = "runtime-profile"
 region = "us-west-2"
 "#,
@@ -33,10 +35,11 @@ region = "us-west-2"
 fn custom_provider_still_rejects_aws_auth() {
     let error = toml::from_str::<ConfigToml>(
         r#"
-[model_providers.custom]
+[[model_providers]]
+id = "custom"
 name = "Custom"
 
-[model_providers.custom.aws]
+[model_providers.aws]
 region = "us-west-2"
 "#,
     )

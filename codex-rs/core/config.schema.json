@@ -537,6 +537,18 @@
       ],
       "type": "object"
     },
+    "BackgroundModels": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "BodySecretReplacement": {
       "additionalProperties": false,
       "properties": {
@@ -633,6 +645,15 @@
       },
       "type": "object"
     },
+    "ChatTitles": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "CircuitBreakAction": {
       "oneOf": [
         {
@@ -724,6 +745,20 @@
         "heartbeat_interval_s": {
           "description": "Idle seconds between gRPC stream heartbeats. Zero (the default) disables them.",
           "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Compaction": {
+      "additionalProperties": false,
+      "properties": {
+        "keep_recent_percent": {
+          "default": 0,
+          "description": "Keep up to this percentage of recent tokens verbatim. Zero requests ordinary compaction.",
+          "format": "uint8",
+          "maximum": 99.0,
           "minimum": 0.0,
           "type": "integer"
         }
@@ -1665,7 +1700,7 @@
           "description": "Optional path to a file containing model instructions."
         },
         "model_provider": {
-          "description": "The key in the `model_providers` map identifying the [`ModelProviderInfo`] to use.",
+          "description": "ID of the provider to use.",
           "type": "string"
         },
         "model_reasoning_effort": {
@@ -1722,6 +1757,22 @@
           "default": null
         }
       },
+      "type": "object"
+    },
+    "ConfiguredModel": {
+      "additionalProperties": false,
+      "description": "[ag] One model available on this provider.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "reasoning": {
+          "$ref": "#/definitions/ModelReasoningSettings"
+        }
+      },
+      "required": [
+        "id"
+      ],
       "type": "object"
     },
     "ContextManagementConfigToml": {
@@ -1903,14 +1954,17 @@
     "ExperimentalRequestUserInput": {
       "additionalProperties": false,
       "properties": {
-        "blocking_only": {
-          "default": false,
-          "description": "[ag] Wait for a reply and disable asynchronous user messaging tools.",
-          "type": "boolean"
-        },
         "enabled": {
           "default": true,
           "type": "boolean"
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/QuestionMode"
+            }
+          ],
+          "default": "wait"
         }
       },
       "type": "object"
@@ -3531,182 +3585,11 @@
       },
       "type": "object"
     },
-    "ModelProviderInfo": {
-      "additionalProperties": false,
-      "description": "Serializable representation of a provider definition.",
-      "properties": {
-        "account": {
-          "description": "[ag] Account label under the group heading. The model picker still uses name.",
-          "type": "string"
-        },
-        "auth": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ModelProviderAuthInfo"
-            }
-          ],
-          "description": "Command-backed bearer-token configuration for this provider."
-        },
-        "aws": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ModelProviderAwsAuthInfo"
-            }
-          ],
-          "description": "AWS SigV4 auth configuration for this provider."
-        },
-        "base_url": {
-          "description": "Base URL for the provider's OpenAI-compatible API.",
-          "type": "string"
-        },
-        "capabilities": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ModelProviderCapabilities"
-            }
-          ],
-          "description": "Optional API capability overrides for a custom Responses-compatible provider. Unspecified capabilities retain their existing provider defaults."
-        },
-        "credential_file": {
-          "description": "Absolute path to a Google ADC credential file. For GCP, overrides GOOGLE_APPLICATION_CREDENTIALS in the auth command's environment only.",
-          "type": "string"
-        },
-        "env_http_headers": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Optional HTTP headers to include in requests to this provider where the (key, value) pairs are the header name and _environment variable_ whose value should be used. If the environment variable is not set, or the value is empty, the header will not be included in the request.",
-          "type": "object"
-        },
-        "env_key": {
-          "description": "Environment variable that stores the user's API key for this provider.",
-          "type": "string"
-        },
-        "env_key_instructions": {
-          "description": "Optional instructions to help the user get a valid value for the variable and set it.",
-          "type": "string"
-        },
-        "experimental_bearer_token": {
-          "description": "Value to use with `Authorization: Bearer <token>` header. Use of this config is discouraged in favor of `env_key` for security reasons, but this may be necessary when using this programmatically.",
-          "type": "string"
-        },
-        "gateway_oauth": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/GatewayOAuthConfig"
-            }
-          ],
-          "description": "Gateway access token from OAuth or a credential export command."
-        },
-        "group": {
-          "description": "[ag] Group heading in the Providers tab. Set this together with account.",
-          "type": "string"
-        },
-        "http_headers": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Additional HTTP headers to include in requests to this provider where the (key, value) pairs are the header name and value.",
-          "type": "object"
-        },
-        "location": {
-          "description": "Google Cloud location for the built-in GCP provider. Takes precedence over `GOOGLE_CLOUD_LOCATION`; defaults to `global` when neither is set.",
-          "type": "string"
-        },
-        "model_catalog_url": {
-          "description": "Optional full URL for a Codex-native model catalog. When unset, OpenAI discovery uses the Codex backend unless `base_url` overrides the inference endpoint. The endpoint must serve the Codex catalog format, not the public `/v1/models` API.\n\nFor built-in OpenAI, set this under `[model_providers.openai]`; other non-default provider overrides are rejected. The URL must use HTTPS and an allowed ChatGPT host. Other hosts require a custom provider. Inference still uses `openai_base_url`.\n\nCatalog requests use the provider's credentials, including an API key or ChatGPT access token. Only configure an endpoint you trust with those credentials. Setting this URL does not grant catalog access or guarantee that the endpoint accepts a regional API key. Existing discovery gates and entitlement checks apply.",
-          "type": "string"
-        },
-        "model_settings": {
-          "additionalProperties": {
-            "$ref": "#/definitions/ModelReasoningSettings"
-          },
-          "description": "Configure reasoning by model ID without replacing provider discovery.",
-          "type": "object"
-        },
-        "models": {
-          "description": "List these model IDs in the picker instead of requesting a catalog.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "name": {
-          "default": "",
-          "description": "Friendly display name.",
-          "type": "string"
-        },
-        "project_id": {
-          "description": "Google Cloud project ID for the built-in GCP provider. Takes precedence over `GOOGLE_CLOUD_PROJECT` when deriving the Vertex AI endpoint.",
-          "type": "string"
-        },
-        "query_params": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Optional query parameters to append to the base URL.",
-          "type": "object"
-        },
-        "request_max_retries": {
-          "description": "Maximum number of times to retry a failed HTTP request to this provider.",
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "requires_openai_auth": {
-          "default": false,
-          "description": "Does this provider require an OpenAI API key or ChatGPT login token? If true, the user is presented with a login screen on first run, and credentials are stored using the backend selected by `cli_auth_credentials_store`. If false (the default), the login screen is skipped, and the API key (if needed) comes from the environment variable specified by `env_key`.",
-          "type": "boolean"
-        },
-        "stream_idle_timeout_ms": {
-          "description": "Idle timeout (in milliseconds) to wait for activity on a streaming response before treating the connection as lost.",
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "stream_max_retries": {
-          "description": "Number of times to retry reconnecting a dropped streaming response before failing.",
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "supports_standalone_web_search": {
-          "default": false,
-          "description": "Whether this provider supports the standalone web-search endpoint.",
-          "type": "boolean"
-        },
-        "supports_websockets": {
-          "default": false,
-          "description": "Whether this provider supports the Responses API WebSocket transport.",
-          "type": "boolean"
-        },
-        "usage_url": {
-          "description": "Full URL for the provider's current-user spending or quota windows (typically /v1/usage/me). Only configure a trusted endpoint. Reads use the provider's credentials. When omitted, account/rateLimits/read keeps its existing account backend.",
-          "type": "string"
-        },
-        "websocket_connect_timeout_ms": {
-          "description": "Maximum time (in milliseconds) to wait for a websocket connection attempt before treating it as failed.",
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "wire_api": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/WireApi"
-            }
-          ],
-          "default": "responses",
-          "description": "Which wire protocol this provider expects."
-        }
-      },
-      "type": "object"
-    },
     "ModelReasoningSettings": {
       "additionalProperties": false,
       "description": "[ag] Override reasoning capabilities for one exact model ID on this provider.",
       "properties": {
-        "default_reasoning_effort": {
+        "default": {
           "allOf": [
             {
               "$ref": "#/definitions/ReasoningEffort"
@@ -3714,20 +3597,20 @@
           ],
           "description": "Select the initial level. Omit to let the provider choose."
         },
-        "reasoning_efforts": {
+        "levels": {
           "description": "List supported reasoning levels. Include \"none\" only if the model can disable reasoning.",
           "items": {
             "$ref": "#/definitions/ReasoningEffort"
           },
           "type": "array"
         },
-        "supports_reasoning_summary": {
+        "supports_summary": {
           "description": "Allow requesting reasoning summaries when the provider supports them.",
           "type": "boolean"
         }
       },
       "required": [
-        "reasoning_efforts"
+        "levels"
       ],
       "type": "object"
     },
@@ -4758,6 +4641,214 @@
       },
       "type": "object"
     },
+    "PromptHooks": {
+      "additionalProperties": false,
+      "properties": {
+        "share_env": {
+          "description": "Only the local user configuration can share variables with UserPromptSubmit hooks.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "PromptSuggestions": {
+      "additionalProperties": false,
+      "properties": {
+        "accept_key": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TuiPromptSuggestionKey"
+            }
+          ],
+          "default": "auto"
+        },
+        "automatic": {
+          "default": true,
+          "description": "Suggest a next message automatically. Omit to enable.",
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderEntry": {
+      "description": "Serializable representation of a provider definition.",
+      "properties": {
+        "account": {
+          "description": "[ag] Account label under the group heading. The model picker still uses name.",
+          "type": "string"
+        },
+        "auth": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ModelProviderAuthInfo"
+            }
+          ],
+          "description": "Command-backed bearer-token configuration for this provider."
+        },
+        "aws": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ModelProviderAwsAuthInfo"
+            }
+          ],
+          "description": "AWS SigV4 auth configuration for this provider."
+        },
+        "base_url": {
+          "description": "Base URL for the provider's OpenAI-compatible API.",
+          "type": "string"
+        },
+        "capabilities": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ModelProviderCapabilities"
+            }
+          ],
+          "description": "Optional API capability overrides for a custom Responses-compatible provider. Unspecified capabilities retain their existing provider defaults."
+        },
+        "credential_file": {
+          "description": "Absolute path to a Google ADC credential file. For GCP, overrides GOOGLE_APPLICATION_CREDENTIALS in the auth command's environment only.",
+          "type": "string"
+        },
+        "discover_models": {
+          "description": "Also list models from the provider's catalog. Defaults to true.",
+          "type": "boolean"
+        },
+        "env_http_headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Optional HTTP headers to include in requests to this provider where the (key, value) pairs are the header name and _environment variable_ whose value should be used. If the environment variable is not set, or the value is empty, the header will not be included in the request.",
+          "type": "object"
+        },
+        "env_key": {
+          "description": "Environment variable that stores the user's API key for this provider.",
+          "type": "string"
+        },
+        "env_key_instructions": {
+          "description": "Optional instructions to help the user get a valid value for the variable and set it.",
+          "type": "string"
+        },
+        "experimental_bearer_token": {
+          "description": "Value to use with `Authorization: Bearer <token>` header. Use of this config is discouraged in favor of `env_key` for security reasons, but this may be necessary when using this programmatically.",
+          "type": "string"
+        },
+        "gateway_oauth": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GatewayOAuthConfig"
+            }
+          ],
+          "description": "Gateway access token from OAuth or a credential export command."
+        },
+        "group": {
+          "description": "[ag] Group heading in the Providers tab. Set this together with account.",
+          "type": "string"
+        },
+        "http_headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Additional HTTP headers to include in requests to this provider where the (key, value) pairs are the header name and value.",
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "location": {
+          "description": "Google Cloud location for the built-in GCP provider. Takes precedence over `GOOGLE_CLOUD_LOCATION`; defaults to `global` when neither is set.",
+          "type": "string"
+        },
+        "model_catalog_url": {
+          "description": "Optional full URL for a Codex-native model catalog. When unset, OpenAI discovery uses the Codex backend unless `base_url` overrides the inference endpoint. The endpoint must serve the Codex catalog format, not the public `/v1/models` API.\n\nFor built-in OpenAI, set this in the entry with `id = \"openai\"`. Other non-default provider overrides are rejected. The URL must use HTTPS and an allowed ChatGPT host. Other hosts require a custom provider. Inference still uses `openai_base_url`.\n\nCatalog requests use the provider's credentials, including an API key or ChatGPT access token. Only configure an endpoint you trust with those credentials. Setting this URL does not grant catalog access or guarantee that the endpoint accepts a regional API key. Existing discovery gates and entitlement checks apply.",
+          "type": "string"
+        },
+        "models": {
+          "description": "Include these models and apply their reasoning settings to matching catalog entries.",
+          "items": {
+            "$ref": "#/definitions/ConfiguredModel"
+          },
+          "type": "array"
+        },
+        "name": {
+          "default": "",
+          "description": "Friendly display name.",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "Google Cloud project ID for the built-in GCP provider. Takes precedence over `GOOGLE_CLOUD_PROJECT` when deriving the Vertex AI endpoint.",
+          "type": "string"
+        },
+        "query_params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Optional query parameters to append to the base URL.",
+          "type": "object"
+        },
+        "request_max_retries": {
+          "description": "Maximum number of times to retry a failed HTTP request to this provider.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "requires_openai_auth": {
+          "default": false,
+          "description": "Does this provider require an OpenAI API key or ChatGPT login token? If true, the user is presented with a login screen on first run, and credentials are stored using the backend selected by `cli_auth_credentials_store`. If false (the default), the login screen is skipped, and the API key (if needed) comes from the environment variable specified by `env_key`.",
+          "type": "boolean"
+        },
+        "stream_idle_timeout_ms": {
+          "description": "Idle timeout (in milliseconds) to wait for activity on a streaming response before treating the connection as lost.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "stream_max_retries": {
+          "description": "Number of times to retry reconnecting a dropped streaming response before failing.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "supports_standalone_web_search": {
+          "default": false,
+          "description": "Whether this provider supports the standalone web-search endpoint.",
+          "type": "boolean"
+        },
+        "supports_websockets": {
+          "default": false,
+          "description": "Whether this provider supports the Responses API WebSocket transport.",
+          "type": "boolean"
+        },
+        "usage_url": {
+          "description": "Full URL for the provider's current-user spending or quota windows (typically /v1/usage/me). Only configure a trusted endpoint. Reads use the provider's credentials. When omitted, account/rateLimits/read keeps its existing account backend.",
+          "type": "string"
+        },
+        "websocket_connect_timeout_ms": {
+          "description": "Maximum time (in milliseconds) to wait for a websocket connection attempt before treating it as failed.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "wire_api": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WireApi"
+            }
+          ],
+          "default": "responses",
+          "description": "Which wire protocol this provider expects."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "ProxySecretSource": {
       "description": "A credential source in the trusted proxy process, never in the executor environment.",
       "oneOf": [
@@ -4786,6 +4877,14 @@
           "type": "object"
         }
       ]
+    },
+    "QuestionMode": {
+      "enum": [
+        "wait",
+        "open",
+        "shortcut"
+      ],
+      "type": "string"
     },
     "RawMcpServerConfig": {
       "additionalProperties": false,
@@ -5800,9 +5899,26 @@
           "description": "Generate automatic conversation recaps when the terminal is unfocused. Defaults to `true`. Disabling this leaves `/recap` available on demand.",
           "type": "boolean"
         },
-        "background_provider": {
-          "description": "Use this provider for prompt suggestions and generated titles. Omit to use the conversation's provider.",
-          "type": "string"
+        "background": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/BackgroundModels"
+            }
+          ],
+          "default": {
+            "model": null,
+            "provider": null
+          }
+        },
+        "chat_titles": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ChatTitles"
+            }
+          ],
+          "default": {
+            "model": null
+          }
         },
         "close_command_center_on_chat_switch": {
           "default": false,
@@ -5874,13 +5990,6 @@
           "default": true,
           "description": "Own the fullscreen transcript, including scrolling, selection, and search. Defaults to `true`; alternate-screen restrictions take precedence.",
           "type": "boolean"
-        },
-        "hook_context_env": {
-          "description": "[ag] Local terminals share these nonsecret environment variables with UserPromptSubmit hooks. Only the user configuration can select variables.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         },
         "keymap": {
           "allOf": [
@@ -6178,23 +6287,13 @@
           "description": "Saved inputs keyed by a single digit (`0` through `9`).",
           "type": "object"
         },
-        "prompt_suggestion_key": {
+        "prompt_hooks": {
           "allOf": [
             {
-              "$ref": "#/definitions/TuiPromptSuggestionKey"
+              "$ref": "#/definitions/PromptHooks"
             }
           ],
-          "default": "auto",
-          "description": "Choose the key that accepts a suggestion for editing. Auto uses Tab and also accepts Space when a Rex mobile app owns the pane."
-        },
-        "prompt_suggestion_model": {
-          "description": "Override the conversation model for next-message suggestions.",
-          "type": "string"
-        },
-        "prompt_suggestions": {
-          "default": true,
-          "description": "Suggest a next message after successful turns. Defaults to `true`.",
-          "type": "boolean"
+          "default": {}
         },
         "question_esc_back": {
           "default": true,
@@ -6295,6 +6394,18 @@
           "description": "Color status line items with colors derived from the active syntax theme. Defaults to `true`.",
           "type": "boolean"
         },
+        "suggestions": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PromptSuggestions"
+            }
+          ],
+          "default": {
+            "accept_key": "auto",
+            "automatic": null,
+            "model": null
+          }
+        },
         "terminal_resize_reflow_max_rows": {
           "default": null,
           "description": "Trim terminal resize-reflow replay to the most recent rendered terminal rows when the transcript exceeds this cap. Omit to use Codex's terminal-specific default. Set to `0` to keep all rendered rows.",
@@ -6313,10 +6424,6 @@
         "theme": {
           "default": null,
           "description": "Syntax highlighting theme name (kebab-case).\n\nWhen set, overrides automatic light/dark theme detection. Use `/theme` in the TUI or see `$CODEX_HOME/themes` for custom themes.",
-          "type": "string"
-        },
-        "thread_title_model": {
-          "description": "Choose the model for automatic titles and /rename without arguments.",
           "type": "string"
         },
         "vim_mode_default": {
@@ -8562,16 +8669,12 @@
       ],
       "description": "Code Mode session settings."
     },
-    "compact_keep_percent": {
-      "description": "[ag] Codex keeps up to this percentage of the newest conversation tokens verbatim during manual and automatic compaction. Omit this setting or use zero for ordinary compaction.",
-      "format": "uint8",
-      "maximum": 99.0,
-      "minimum": 0.0,
-      "type": "integer"
-    },
     "compact_prompt": {
       "description": "Compact prompt used for history compaction.",
       "type": "string"
+    },
+    "compaction": {
+      "$ref": "#/definitions/Compaction"
     },
     "computer_use": {
       "$ref": "#/definitions/ComputerUseConfigToml"
@@ -9659,16 +9762,16 @@
       "type": "integer"
     },
     "model_provider": {
-      "description": "Provider to use from the model_providers map.",
+      "description": "ID of the provider to use.",
       "type": "string"
     },
     "model_providers": {
-      "additionalProperties": {
-        "$ref": "#/definitions/ModelProviderInfo"
+      "default": [],
+      "description": "Provider accounts identified by their stable IDs.",
+      "items": {
+        "$ref": "#/definitions/ProviderEntry"
       },
-      "default": {},
-      "description": "User-defined provider entries that extend the built-in list. Built-in IDs cannot be overridden.",
-      "type": "object"
+      "type": "array"
     },
     "model_reasoning_effort": {
       "$ref": "#/definitions/ReasoningEffort"

@@ -20,7 +20,7 @@ fn gov_cloud_startup_persists_only_acknowledgment() -> Result<()> {
             "model_provider = \"amazon-bedrock\"",
         );
         let config = format!(
-            "{config}\n[model_providers.amazon-bedrock]\nbase_url = 'https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1'\n"
+            "{config}\n[[model_providers]]\nid = 'amazon-bedrock'\nbase_url = 'https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1'\n"
         );
         std::fs::write(&path, &config)?;
         let mut terminal = PtyCodex::start(&cwd, home, &args)?;

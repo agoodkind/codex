@@ -1973,6 +1973,21 @@ impl BottomPane {
             .and_then(|view| view.selected_index())
     }
 
+    /// Preserve the correct highlighted row when a search uses its own flat list.
+    pub(crate) fn selection_state_for_present_view(
+        &self,
+        view_id: &'static str,
+    ) -> Option<(Option<usize>, bool)> {
+        let view = self
+            .view_stack
+            .iter()
+            .rfind(|view| view.view_id() == Some(view_id))?;
+        Some((
+            view.selected_index(),
+            view.search_query().is_some_and(|q| !q.is_empty()),
+        ))
+    }
+
     pub(crate) fn active_tab_id_for_active_view(&self, view_id: &'static str) -> Option<&str> {
         self.view_stack
             .last()
@@ -3009,7 +3024,7 @@ impl BottomPane {
             {
                 flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));
             }
-            let question_summary = self.question_summary(Instant::now());
+            let question_summary = self.question_summary();
             // History overlays must not clear the status and previews above this composer.
             if options.command_popup_placement == CommandPopupPlacement::Overlay
                 && (has_status_or_footer

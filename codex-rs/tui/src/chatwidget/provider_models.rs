@@ -3,14 +3,37 @@
 use super::model_popups::MODEL_LOADING_VIEW_ID;
 use super::model_popups::MODEL_SELECTION_VIEW_ID;
 use super::*;
+use crate::app_event::PickerProvider;
+use crate::app_event::ProviderPage;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+pub(super) const ACCOUNT_VIEW_ID: &str = "model-accounts";
+pub(super) const PROVIDER_MODELS_VIEW_ID: &str = "provider-models";
+
+// Keep both lists because a live discovery reply can change the index of a search result.
+struct PickerPage {
+    page: ProviderPage,
+    rows: Vec<String>,
+    search: Vec<String>,
+}
+
+impl PickerPage {
+    fn keys(&self, searching: bool) -> &[String] {
+        if searching && !self.search.is_empty() {
+            &self.search
+        } else {
+            &self.rows
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ProviderPicker {
     request: Option<Uuid>,
-    labels: Vec<(String, String)>,
+    labels: Vec<PickerProvider>,
+    pages: HashMap<&'static str, PickerPage>,
     efforts: HashMap<(String, String), Option<ReasoningEffortConfig>>,
     // Pending providers do not participate in selection until their own request completes.
     results: HashMap<String, Result<(), String>>,
@@ -28,6 +51,7 @@ impl ProviderPicker {
     pub(super) fn reset(&mut self) {
         self.request = None;
         self.results.clear();
+        self.pages.clear();
     }
 
     pub(super) fn waiting_for_providers(&self) -> bool {
@@ -68,7 +92,7 @@ impl ChatWidget {
     pub(crate) fn on_picker_providers(
         &mut self,
         request_id: Uuid,
-        mut providers: Vec<(String, String)>,
+        mut providers: Vec<PickerProvider>,
     ) {
         if self.picker_provider(request_id).is_none() {
             return;
@@ -94,13 +118,13 @@ impl ChatWidget {
             return;
         }
         if self.has_chatgpt_account()
-            && let Some((_, label)) = providers
+            && let Some(entry) = providers
                 .iter_mut()
-                .find(|(id, _)| id == OPENAI_PROVIDER_ID)
+                .find(|entry| entry.id == OPENAI_PROVIDER_ID)
         {
-            *label = "ChatGPT".to_string();
+            entry.name = "ChatGPT".to_string();
         }
-        providers.sort_by_key(|(id, _)| id != OPENAI_PROVIDER_ID);
+        providers.sort_by_key(|entry| entry.id != OPENAI_PROVIDER_ID);
         self.provider_picker.labels = providers;
         self.refresh_provider_picker();
         self.refresh_status_line();
@@ -117,7 +141,7 @@ impl ChatWidget {
                 .provider_picker
                 .labels
                 .iter()
-                .any(|(id, _)| *id == provider)
+                .any(|entry| entry.id == provider)
         {
             return;
         }
@@ -143,113 +167,299 @@ impl ChatWidget {
         }
     }
 
+    pub(super) fn model_details(preset: &ModelPreset) -> String {
+        let levels = preset
+            .supported_reasoning_efforts
+            .iter()
+            .map(|level| Self::reasoning_effort_label(&level.effort))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let levels = if levels.is_empty() {
+            "Not advertised"
+        } else {
+            &levels
+        };
+        let default = if preset.default_reasoning_effort == ReasoningEffortConfig::None {
+            "Provider default".into()
+        } else {
+            Self::reasoning_effort_label(&preset.default_reasoning_effort)
+        };
+        let summaries = if preset.supports_reasoning_summary {
+            "Supported"
+        } else {
+            "Not advertised"
+        };
+        format!("Reasoning levels: {levels} · Preset: {default} · Reasoning summaries: {summaries}")
+    }
+
     pub(super) fn refresh_provider_picker(&mut self) {
         if !self.provider_picker.has_providers() || self.restrict_model_picker_to_luna_reserve() {
             return;
         }
-        if self.bottom_pane.active_view_id() == Some(MODEL_LOADING_VIEW_ID) {
-            self.bottom_pane.dismiss_view_by_id(MODEL_LOADING_VIEW_ID);
-        } else if self.bottom_pane.active_view_id() != Some(MODEL_SELECTION_VIEW_ID)
+        let loading = self
+            .bottom_pane
+            .dismiss_active_view_if_id(MODEL_LOADING_VIEW_ID);
+        if !loading
             && self
                 .bottom_pane
-                .selected_index_for_present_view(MODEL_SELECTION_VIEW_ID)
+                .selection_state_for_present_view(MODEL_SELECTION_VIEW_ID)
                 .is_none()
         {
             return;
         }
-        let mut items = Vec::new();
-        let mut ids = Vec::new();
-        for (provider, label) in &self.provider_picker.labels {
-            let label = if self
-                .provider_picker
-                .labels
-                .iter()
-                .any(|(id, name)| id != provider && name == label)
+        let root = self.provider_picker.root();
+        self.show_provider_page(MODEL_SELECTION_VIEW_ID, root);
+        for view_id in [ACCOUNT_VIEW_ID, PROVIDER_MODELS_VIEW_ID] {
+            if self
+                .bottom_pane
+                .selection_state_for_present_view(view_id)
+                .is_some()
+                && let Some(current) = self.provider_picker.pages.get(view_id)
             {
-                format!("{label} ({provider})")
-            } else {
-                label.clone()
-            };
+                self.show_provider_page(view_id, current.page.clone());
+            }
+        }
+    }
+
+    pub(crate) fn open_provider_page(
+        &mut self,
+        request_id: Uuid,
+        parent: &'static str,
+        page: ProviderPage,
+    ) {
+        if self.picker_provider(request_id).is_none()
+            || self.bottom_pane.active_view_id() != Some(parent)
+        {
+            return;
+        }
+        let view_id = match page {
+            ProviderPage::Providers => return,
+            ProviderPage::Accounts(_) => ACCOUNT_VIEW_ID,
+            ProviderPage::Models(_) => PROVIDER_MODELS_VIEW_ID,
+        };
+        self.show_provider_page(view_id, page);
+    }
+
+    fn show_provider_page(&mut self, view_id: &'static str, page: ProviderPage) {
+        let Some(request_id) = self.provider_picker.request else {
+            return;
+        };
+        let mut items = Vec::new();
+        let mut search_items = Vec::new();
+        let mut keys = PickerPage {
+            page: page.clone(),
+            rows: Vec::new(),
+            search: Vec::new(),
+        };
+        let mut title = match &page {
+            ProviderPage::Providers => "Select provider".to_string(),
+            ProviderPage::Accounts(group) => format!("{group} › Select account"),
+            ProviderPage::Models(_) => "Select model".to_string(),
+        };
+        for provider in &self.provider_picker.labels {
+            if !page.includes(provider) {
+                continue;
+            }
             let active = !self.can_replace_missing_provider()
-                && Some(provider.as_str()) == self.model_catalog.provider();
-            let models = self.model_catalog.models_for(&Some(provider.clone()));
-            let mut choices = models
-                .iter()
-                .filter(|preset| preset.show_in_picker)
-                .filter_map(|preset| self.model_for_selection(preset.clone()))
-                .peekable();
-            let error = match self.provider_picker.results.get(provider) {
-                Some(Err(message)) => Some(message.clone()),
-                None if !active || models.is_empty() => Some("Loading models…".into()),
-                _ if choices.peek().is_none() => Some("No models available.".into()),
-                _ => None,
+                && self.model_catalog.provider() == Some(provider.id.as_str());
+            let label = self.provider_picker.display_name(provider);
+            let choices = self.provider_choices(provider, active);
+            if matches!(page, ProviderPage::Models(_)) {
+                if view_id != MODEL_SELECTION_VIEW_ID {
+                    title = format!("{label} › Select model");
+                }
+                self.add_model_rows(
+                    provider,
+                    active,
+                    choices,
+                    (view_id == MODEL_SELECTION_VIEW_ID).then_some(label.as_str()),
+                    &mut keys.rows,
+                    &mut items,
+                );
+                continue;
+            }
+            let (row_name, target) = self.provider_picker.destination(&page, provider, &label);
+            let (row_id, disabled_reason) = match &target {
+                ProviderPage::Accounts(group) => (format!("group\0{group}"), None),
+                _ => (provider.id.clone(), choices.as_ref().err().cloned()),
             };
-            if let Some(message) = error {
-                ids.push(provider.clone());
+            if let Some(index) = keys.rows.iter().position(|id| id == &row_id) {
+                items[index].is_current |= active;
+            } else {
+                keys.rows.push(row_id);
+                let scoped = self.scope_model_picker_event();
                 items.push(SelectionItem {
-                    name: label.clone(),
-                    search_value: Some(format!("{label} {provider}")),
+                    name: format!("{row_name} ›"),
+                    is_current: active,
+                    disabled_reason,
+                    actions: vec![Box::new(move |tx| {
+                        tx.send(scoped(AppEvent::OpenProviderPage {
+                            request_id,
+                            parent: view_id,
+                            page: target.clone(),
+                        }))
+                    })],
+                    dismiss_parent_on_child_accept: true,
+                    ..Default::default()
+                });
+            }
+            self.add_model_rows(
+                provider,
+                active,
+                choices,
+                Some(&label),
+                &mut keys.search,
+                &mut search_items,
+            );
+        }
+        let header = if let Some(provider) = self.missing_provider() {
+            let heading = if view_id == MODEL_SELECTION_VIEW_ID {
+                "Choose a replacement model"
+            } else {
+                &title
+            };
+            self.model_menu_header(heading,
+                &format!("Codex cannot find provider “{provider}”. The selected provider will receive this chat’s history."))
+        } else {
+            self.model_menu_header(
+                &title,
+                "The selected provider receives this chat’s history on the next turn.",
+            )
+        };
+        let previous = self.provider_picker.pages.get(view_id);
+        let state = self.bottom_pane.selection_state_for_present_view(view_id);
+        let (index, searching) = state.unwrap_or((None, false));
+        let selected = index.and_then(|i| previous?.keys(searching).get(i));
+        let initial_selected_idx = keys
+            .keys(searching)
+            .iter()
+            .position(|key| Some(key) == selected)
+            .or_else(|| {
+                items
+                    .iter()
+                    .position(|item| item.is_current)
+                    .filter(|_| !searching)
+            });
+        self.provider_picker.pages.insert(view_id, keys);
+        let params = SelectionViewParams {
+            view_id: Some(view_id),
+            header,
+            items,
+            search_items,
+            initial_selected_idx,
+            is_searchable: true,
+            auto_number_shortcuts: false,
+            search_placeholder: Some(
+                match page {
+                    ProviderPage::Providers => "Search providers, accounts and models",
+                    ProviderPage::Accounts(_) => "Search accounts and models",
+                    ProviderPage::Models(_) => "Search models",
+                }
+                .into(),
+            ),
+            ..SelectionViewParams::picker()
+        };
+        if state.is_some() {
+            self.bottom_pane
+                .replace_selection_view_if_present(view_id, params);
+        } else {
+            self.bottom_pane.show_selection_view(params);
+        }
+    }
+
+    fn provider_choices(
+        &self,
+        provider: &PickerProvider,
+        active: bool,
+    ) -> Result<Vec<ModelPreset>, String> {
+        let models = self.model_catalog.models_for(&Some(provider.id.clone()));
+        match self.provider_picker.results.get(&provider.id) {
+            Some(Err(message)) => return Err(message.clone()),
+            None if !active || models.is_empty() => return Err("Loading models…".into()),
+            _ => {}
+        }
+        let choices = models
+            .iter()
+            .filter(|preset| preset.show_in_picker)
+            .filter_map(|preset| self.model_for_selection(preset.clone()))
+            .collect::<Vec<_>>();
+        if choices.is_empty() {
+            return Err("No models available.".into());
+        }
+        Ok(choices)
+    }
+
+    fn add_model_rows(
+        &self,
+        provider: &PickerProvider,
+        active: bool,
+        choices: Result<Vec<ModelPreset>, String>,
+        label: Option<&str>,
+        ids: &mut Vec<String>,
+        items: &mut Vec<SelectionItem>,
+    ) {
+        let provider_id = &provider.id;
+        let search = label.map_or_else(String::new, |name| {
+            format!("{name} {} {provider_id} ", provider.name)
+        });
+        let choices = match choices {
+            Ok(choices) => choices,
+            Err(message) => {
+                ids.push(provider_id.clone());
+                items.push(SelectionItem {
+                    name: label.unwrap_or(&provider.name).to_owned(),
+                    search_value: Some(search),
                     disabled_reason: Some(message),
                     ..Default::default()
                 });
-                continue;
+                return;
             }
-            for preset in choices {
-                ids.push(format!("{provider}\0{}", preset.model));
-                let direct = match preset.supported_reasoning_efforts.as_slice() {
-                    [] => !Self::is_advanced_reasoning_effort(&preset.default_reasoning_effort),
-                    [one] => {
-                        provider == OPENAI_PROVIDER_ID
-                            && !Self::is_advanced_reasoning_effort(&one.effort)
-                    }
-                    _ => false,
-                };
-                let scoped = self.scope_model_picker_event();
-                let provider_id = provider.clone();
-                items.push(SelectionItem {
-                    name: format!("{label} · {}", preset.display_name),
-                    search_value: Some(format!(
-                        "{label} {provider} {} {}",
-                        preset.display_name, preset.model
-                    )),
-                    description: (!preset.description.is_empty())
-                        .then(|| preset.description.clone()),
-                    is_current: active && preset.model == self.current_model(),
-                    actions: vec![Box::new(move |tx| {
-                        tx.send(scoped(AppEvent::ProviderReasoning {
-                            provider: provider_id.clone(),
-                            model: preset.clone(),
-                            advanced: false,
-                        }));
-                    })],
-                    dismiss_on_select: direct,
-                    dismiss_parent_on_child_accept: !direct,
-                    ..Default::default()
-                });
-            }
+        };
+        let mut name_counts = HashMap::new();
+        for preset in &choices {
+            *name_counts.entry(preset.display_name.clone()).or_insert(0) += 1;
         }
-        self.show_model_selection_view(
-            ids,
-            SelectionViewParams {
-                view_id: Some(MODEL_SELECTION_VIEW_ID),
-                header: if let Some(provider) = self.missing_provider() {
-                    self.model_menu_header(
-                        "Choose a replacement model",
-                        &format!("Codex cannot find provider “{provider}”. The selected provider will receive this chat’s history."),
-                    )
-                } else {
-                    self.model_menu_header(
-                        "Select Provider and Model",
-                        "The selected provider receives this chat’s history on the next turn.",
-                    )
+        for preset in choices {
+            ids.push(format!("{provider_id}\0{}", preset.model));
+            let model_name = if name_counts[&preset.display_name] > 1 {
+                format!("{} ({})", preset.display_name, preset.model)
+            } else {
+                preset.display_name.clone()
+            };
+            let direct = match preset.supported_reasoning_efforts.as_slice() {
+                [] => !Self::is_advanced_reasoning_effort(&preset.default_reasoning_effort),
+                [one] => {
+                    provider_id == OPENAI_PROVIDER_ID
+                        && !Self::is_advanced_reasoning_effort(&one.effort)
+                }
+                _ => false,
+            };
+            let scoped = self.scope_model_picker_event();
+            let provider_id = provider_id.clone();
+            items.push(SelectionItem {
+                name: match label {
+                    Some(label) => format!("{label} · {model_name}"),
+                    None => model_name,
                 },
-                items,
-                is_searchable: true,
-                auto_number_shortcuts: false,
-                search_placeholder: Some("Search providers and models".into()),
-                ..SelectionViewParams::picker()
-            },
-        );
+                search_value: Some(format!(
+                    "{search}{} {} {}",
+                    preset.display_name, preset.model, preset.id
+                )),
+                description: (!preset.description.is_empty()).then(|| preset.description.clone()),
+                selected_note: Some(Self::model_details(&preset)),
+                is_current: active && preset.model == self.current_model(),
+                actions: vec![Box::new(move |tx| {
+                    tx.send(scoped(AppEvent::ProviderReasoning {
+                        provider: provider_id.clone(),
+                        model: preset.clone(),
+                        advanced: false,
+                    }))
+                })],
+                dismiss_on_select: direct,
+                dismiss_parent_on_child_accept: !direct,
+                ..Default::default()
+            });
+        }
     }
 
     pub(super) fn provider_model_label(&self, model: &str) -> String {
@@ -258,8 +468,8 @@ impl ChatWidget {
             .provider_picker
             .labels
             .iter()
-            .find(|(key, _)| key == id)
-            .map(|(_, label)| label.as_str())
+            .find(|entry| &entry.id == id)
+            .map(|entry| entry.name.as_str())
             .or_else(|| {
                 let info = self.config.model_providers.get(id)?;
                 if id == OPENAI_PROVIDER_ID
@@ -281,6 +491,90 @@ impl ChatWidget {
         match provider {
             Some(provider) => format!("{provider} · {model}"),
             None => model.to_owned(),
+        }
+    }
+}
+
+impl ProviderPage {
+    fn includes(&self, provider: &PickerProvider) -> bool {
+        match self {
+            Self::Providers => true,
+            Self::Accounts(group) => provider
+                .account
+                .as_ref()
+                .is_some_and(|(name, _)| name == group),
+            Self::Models(id) => id == &provider.id,
+        }
+    }
+}
+
+impl ProviderPicker {
+    fn destination(
+        &self,
+        page: &ProviderPage,
+        provider: &PickerProvider,
+        label: &str,
+    ) -> (String, ProviderPage) {
+        let models = ProviderPage::Models(provider.id.clone());
+        let Some((group, account)) = &provider.account else {
+            return (label.to_owned(), models);
+        };
+        if matches!(page, ProviderPage::Accounts(_)) {
+            return (self.account_label(group, account, &provider.id), models);
+        }
+        if self.labels.iter().any(|other| {
+            other.id != provider.id
+                && other
+                    .account
+                    .as_ref()
+                    .is_some_and(|(other_group, _)| other_group == group)
+        }) {
+            return (group.clone(), ProviderPage::Accounts(group.clone()));
+        }
+        (group.clone(), models)
+    }
+
+    fn root(&self) -> ProviderPage {
+        if let [provider] = self.labels.as_slice() {
+            return ProviderPage::Models(provider.id.clone());
+        }
+        if let Some((group, _)) = self.labels.first().and_then(|p| p.account.as_ref())
+            && self
+                .labels
+                .iter()
+                .all(|p| p.account.as_ref().is_some_and(|(g, _)| g == group))
+        {
+            return ProviderPage::Accounts(group.clone());
+        }
+        ProviderPage::Providers
+    }
+
+    fn account_label(&self, group: &str, account: &str, id: &str) -> String {
+        if self.labels.iter().any(|p| {
+            p.id != id
+                && p.account
+                    .as_ref()
+                    .is_some_and(|(g, a)| g == group && a == account)
+        }) {
+            format!("{account} ({id})")
+        } else {
+            account.to_string()
+        }
+    }
+
+    fn display_name(&self, provider: &PickerProvider) -> String {
+        let id = &provider.id;
+        if let Some((group, account)) = &provider.account {
+            return format!("{group} › {}", self.account_label(group, account, id));
+        }
+        if self.labels.iter().any(|p| {
+            &p.id != id
+                && (p.name == provider.name
+                    || p.account.as_ref().is_some_and(|(g, _)| g == &provider.name))
+        }) {
+            format!("{} ({id})", provider.name)
+        } else {
+            provider.name.clone()
         }
     }
 }

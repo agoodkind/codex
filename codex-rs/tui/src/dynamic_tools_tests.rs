@@ -228,7 +228,8 @@ async fn oversized_read_preserves_answer_in_next_model_request() -> color_eyre::
 model = "gpt-5.5"
 model_provider = "readback-test"
 tool_output_token_limit = 2500
-[model_providers.readback-test]
+[[model_providers]]
+id = 'readback-test'
 name = "Readback test"
 base_url = "{base_url}/v1"
 wire_api = "responses"

@@ -35,7 +35,19 @@ pub struct ModelProviderSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub models: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub account: Option<String>,
+    #[serde(default = "discovery_enabled")]
+    pub discover_models: bool,
     pub settings: ProviderSettings,
+}
+
+fn discovery_enabled() -> bool {
+    true
 }
 
 impl std::fmt::Debug for ModelProviderSummary {
@@ -123,7 +135,34 @@ pub enum GcpProviderId {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export_to = "v2/")]
 pub struct CustomGatewaySettingsParams {
-    /// Omit or pass null to allocate a new custom provider ID.
+    /// Set an ID when creating a provider. Existing providers use providerId.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub new_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub discover_models: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "crate::protocol::serde_helpers::deserialize_double_option",
+        serialize_with = "crate::protocol::serde_helpers::serialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>", skip_serializing_if = "Option::is_none")]
+    #[ts(type = "string | null")]
+    #[ts(optional = nullable)]
+    pub group: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::protocol::serde_helpers::deserialize_double_option",
+        serialize_with = "crate::protocol::serde_helpers::serialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>", skip_serializing_if = "Option::is_none")]
+    #[ts(type = "string | null")]
+    #[ts(optional = nullable)]
+    pub account: Option<Option<String>>,
+    /// ID of the existing provider to edit.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub provider_id: Option<String>,
@@ -155,7 +194,7 @@ pub struct CustomGatewaySettingsParams {
     #[ts(type = "string | null")]
     #[ts(optional = nullable)]
     pub env_key: Option<Option<String>>,
-    /// Omit to preserve the list. An empty list restores discovery.
+    /// Omit to preserve the list. Use discoverModels to control catalog requests.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub models: Option<Vec<String>>,

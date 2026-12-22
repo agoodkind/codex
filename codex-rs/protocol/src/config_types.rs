@@ -18,6 +18,21 @@ use std::time::Duration;
 use strum_macros::Display;
 use strum_macros::EnumIter;
 use ts_rs::TS;
+
+/// [ag] The file loader and CLI reject these obsolete paths and show the replacement.
+pub const REMOVED_FORK_SETTINGS: &[(&str, &str)] = &[
+    ("tui.prompt_suggestions", "tui.suggestions.automatic"),
+    ("tui.prompt_suggestion_key", "tui.suggestions.accept_key"),
+    ("tui.prompt_suggestion_model", "tui.suggestions.model"),
+    ("tui.thread_title_model", "tui.chat_titles.model"),
+    ("tui.background_provider", "tui.background.provider"),
+    ("tui.hook_context_env", "tui.prompt_hooks.share_env"),
+    ("compact_keep_percent", "compaction.keep_recent_percent"),
+    (
+        "tools.experimental_request_user_input.blocking_only",
+        "tools.experimental_request_user_input.mode",
+    ),
+];
 use wildmatch::WildMatchPattern;
 
 use crate::openai_models::ReasoningEffort;

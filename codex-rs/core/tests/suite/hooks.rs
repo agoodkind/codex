@@ -1310,6 +1310,7 @@ async fn async_messaging_hooks_keep_their_legacy_tool_name(
             ];
         })
         .with_config(|config| {
+            config.request_user_input_blocking_only = false;
             trust_discovered_hooks(config);
             config.experimental_request_user_input_enabled = true;
         })

@@ -200,12 +200,35 @@ fn ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings() {
     assert!(Tui::default().prompt_suggestions_enabled());
     for (config, expected) in [
         ("[tui]", true),
-        ("[tui]\nprompt_suggestions = true", true),
-        ("[tui]\nprompt_suggestions = false", false),
+        ("[tui]\nsuggestions.automatic = true", true),
+        ("[tui]\nsuggestions.automatic = false", false),
     ] {
         let parsed: ConfigToml = toml::from_str(config).expect("valid config");
         assert_eq!(parsed.tui.unwrap().prompt_suggestions_enabled(), expected);
     }
+}
+
+#[test]
+fn ag_background_model_defaults_are_independent() {
+    let mut settings: Tui = toml::from_str(
+        r#"
+        [background]
+        provider = "work"
+        model = "shared"
+        [suggestions]
+        model = "draft"
+        [chat_titles]
+        model = "title"
+    "#,
+    )
+    .unwrap();
+    assert_eq!(settings.suggestion_model(), Some("draft"));
+    assert_eq!(settings.title_model(), Some("title"));
+    settings.suggestions.model = None;
+    assert_eq!(settings.suggestion_model(), Some("shared"));
+    assert_eq!(settings.title_model(), Some("title"));
+    settings.chat_titles.model = None;
+    assert_eq!(settings.title_model(), Some("shared"));
 }
 
 fn notification_settings(toml: &str) -> TuiNotificationSettings {

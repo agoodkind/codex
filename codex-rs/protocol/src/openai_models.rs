@@ -265,6 +265,9 @@ pub struct ModelPreset {
     pub model_specialty: Option<String>,
     /// Reasoning effort applied when none is explicitly chosen.
     pub default_reasoning_effort: ReasoningEffort,
+    /// [ag] Whether the catalog or provider override advertises reasoning summaries.
+    #[serde(default)]
+    pub supports_reasoning_summary: bool,
     /// Supported reasoning effort options.
     pub supported_reasoning_efforts: Vec<ReasoningEffortPreset>,
     /// Compatibility field retained for consumers of model presets; personality selection is no
@@ -1196,6 +1199,7 @@ impl From<ModelInfo> for ModelPreset {
             default_reasoning_effort: info
                 .default_reasoning_level
                 .unwrap_or(ReasoningEffort::None),
+            supports_reasoning_summary: info.supports_reasoning_summary_parameter,
             supported_reasoning_efforts: info.supported_reasoning_levels.clone(),
             supports_personality: false,
             additional_speed_tiers: info.additional_speed_tiers,

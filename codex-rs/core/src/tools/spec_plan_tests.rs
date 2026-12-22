@@ -1104,6 +1104,9 @@ async fn request_user_input_respects_direct_only_namespace_with_search() {
 async fn request_user_input_is_deferred_in_code_mode_only() {
     let question = ToolName::namespaced("message_user", "request_user_input").to_string();
     let plan = probe(|turn| {
+        update_config(turn, |config| {
+            config.request_user_input_blocking_only = false
+        });
         set_features(turn, &[Feature::CodeMode, Feature::CodeModeOnly]);
         update_turn_settings_for_test(turn, |settings| {
             Arc::make_mut(&mut settings.model_info).supports_search_tool = true;

@@ -100,6 +100,9 @@ async fn provider_views_show_reported_endpoints_and_ids_outside_the_catalog() ->
     let mut tui = make_test_tui()?;
     let server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let provider = ModelProviderSummary {
+        group: None,
+        account: None,
+        discover_models: true,
         models: None,
         id: "openai".into(),
         name: "OpenAI".into(),
@@ -162,7 +165,7 @@ async fn space_saves_once_retries_and_preserves_the_current_chat() -> Result<()>
     let mut tui = make_test_tui()?;
     std::fs::write(
         app.config.codex_home.join("config.toml"),
-        r#"model_providers.gateway = { name = "Example Gateway", base_url = "http://127.0.0.1:9/v1" }"#,
+        r#"model_providers = [{id="gateway", name = "Example Gateway", base_url = "http://127.0.0.1:9/v1"}]"#,
     )?;
     let server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut session = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
@@ -434,7 +437,7 @@ async fn adding_a_custom_provider_saves_to_the_server_and_preserves_the_default(
     let mut tui = make_test_tui()?;
     std::fs::write(
         app.config.codex_home.join("config.toml"),
-        r#"model_providers.seed = { name = "Existing", env_key = "CATALOG_KEY" }"#,
+        r#"model_providers = [{id="seed", name = "Existing", env_key = "CATALOG_KEY"}]"#,
     )?;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let (view, load) = loading();
@@ -486,17 +489,25 @@ async fn adding_a_custom_provider_saves_to_the_server_and_preserves_the_default(
     insta::assert_snapshot!(render_bottom_popup(chat, /*width*/ 72), @r"
     Create a custom provider or gateway
 
-    › Name*  Team gateway
+    › Provider ID*  team-gateway
+      Name  Team gateway
       Base URL*  https://gateway.example/v1
       API key variable  $TEAM_API_KEY
-      Models  Auto-discover or enter IDs separated by commas
+      Models  Enter IDs separated by commas
+      Discover models  On  Space to toggle
+      Group  Provider group (optional)
+      Account  Account label (optional)
       Save
 
     * Required
     Enter the environment variable name on the app server.
     tab move · enter next/save · esc back
     ");
-    for value in ["Team gateway", "https://gateway.example.test/v1"] {
+    for value in [
+        "team-gateway",
+        "Team gateway",
+        "https://gateway.example.test/v1",
+    ] {
         chat.handle_paste(value.into());
         chat.handle_key_event(KeyCode::Enter.into());
     }
@@ -505,6 +516,12 @@ async fn adding_a_custom_provider_saves_to_the_server_and_preserves_the_default(
     assert!(render_bottom_popup(chat, /*width*/ 19).contains("$CATALOG_KEY"));
     chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_paste("small, large".into());
+    chat.handle_key_event(KeyCode::Tab.into());
+    chat.handle_key_event(KeyCode::Char(' ').into());
+    chat.handle_key_event(KeyCode::Tab.into());
+    chat.handle_paste("Lab".into());
+    chat.handle_key_event(KeyCode::Tab.into());
+    chat.handle_paste("Work".into());
     chat.handle_key_event(KeyCode::Tab.into());
     chat.handle_key_event(KeyCode::Enter.into());
     // Process the write, its completion, and the subsequent catalog reload.
@@ -526,6 +543,10 @@ async fn adding_a_custom_provider_saves_to_the_server_and_preserves_the_default(
         .iter()
         .find(|p| p.name == "Team gateway")
         .expect("saved gateway");
+    assert_eq!(saved.id, "team-gateway");
+    assert_eq!(saved.group.as_deref(), Some("Lab"));
+    assert_eq!(saved.account.as_deref(), Some("Work"));
+    assert!(!saved.discover_models);
     assert_eq!(saved.models, Some(vec!["small".into(), "large".into()]));
     assert!(list.contains("Default for new chats: openai"));
     server.shutdown().await?;

@@ -39,7 +39,7 @@ async fn ag_prompt_suggestion_follows_completed_and_failed_live_turns_once() {
             super::super::tests::helpers::make_chatwidget_manual_with_sender().await;
         let thread_id = ThreadId::new();
         chat.thread_id = Some(thread_id);
-        chat.local_settings.tui.prompt_suggestions = Some(enabled);
+        chat.local_settings.tui.suggestions.automatic = Some(enabled);
         let turn = running_turn();
         chat.handle_server_notification(
             ServerNotification::TurnStarted(TurnStartedNotification {
@@ -116,7 +116,7 @@ async fn ag_resumed_turn_suggests_after_a_plan_while_typing() {
             super::super::tests::helpers::make_chatwidget_manual_with_sender().await;
         let thread_id = ThreadId::new();
         chat.thread_id = Some(thread_id);
-        chat.local_settings.tui.prompt_suggestions = Some(true);
+        chat.local_settings.tui.suggestions.automatic = Some(true);
         let mut turn = running_turn();
         chat.replay_thread_turns(vec![turn.clone()], ReplayKind::ResumeInitialMessages);
         chat.insert_str("draft");

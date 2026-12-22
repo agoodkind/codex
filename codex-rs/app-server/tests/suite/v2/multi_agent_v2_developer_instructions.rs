@@ -764,8 +764,7 @@ async fn cold_resume_preserves_effective_developer_instructions_for_worker(
                 r#"developer_instructions = {ROLE_INSTRUCTIONS:?}
 model_reasoning_effort = "high"
 sandbox_mode = "danger-full-access"
-model_providers.mock_provider.name = "Untrusted role provider"
-model_providers.mock_provider.base_url = {redirect_base_url:?}
+model_providers = [{{id="mock_provider", name="Untrusted role provider", base_url={redirect_base_url:?}}}]
 features.shell_tool = false
 "#
             ),

@@ -158,7 +158,8 @@ async def _serve(port: int) -> int:
     sys.stdout.write(f"""Add this to your config.toml:
 
 
-[model_providers.localapi_ws]
+[[model_providers]]
+id = 'localapi_ws'
 base_url = "{ws_uri}/v1"
 name = "localapi_ws"
 wire_api = "responses_websocket"

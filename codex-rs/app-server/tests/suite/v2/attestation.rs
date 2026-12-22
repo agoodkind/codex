@@ -190,7 +190,8 @@ sandbox_mode = "read-only"
 
 model_provider = "mock_provider"
 
-[model_providers.mock_provider]
+[[model_providers]]
+id = 'mock_provider'
 name = "Mock ChatGPT provider for test"
 base_url = "{server_uri}/v1"
 wire_api = "responses"

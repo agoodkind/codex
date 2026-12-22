@@ -264,6 +264,9 @@ fn persisted_item_completed_event<'a>(
                 &event.item,
                 TurnItem::SubAgentActivity(item)
                     if item.kind == SubAgentActivityKind::Completed
+            ) || matches!(
+                &event.item,
+                TurnItem::AgentMessage(message) if message.questions.is_some()
             ))
             .then_some(Cow::Borrowed(ev))
         }

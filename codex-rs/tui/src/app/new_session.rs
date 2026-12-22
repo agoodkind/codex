@@ -42,8 +42,13 @@ pub(super) fn overlay_model_providers(
     {
         for (id, definition) in providers {
             if !is_reserved_model_provider_id(id)
-                && let Ok(provider) = serde_json::from_value(definition.clone())
+                && let Ok(mut provider) = serde_json::from_value::<
+                    codex_model_provider_info::ModelProviderInfo,
+                >(definition.clone())
             {
+                if provider.name.is_empty() {
+                    provider.name.clone_from(id);
+                }
                 config.model_providers.insert(id.clone(), provider);
             }
         }

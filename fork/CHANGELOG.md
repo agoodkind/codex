@@ -2,6 +2,14 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #127](https://github.com/agoodkind/codex/pull/127)
+
+- The Fork tab in `/config` groups questions, suggestions, background models, chat titles, compaction, prompt hooks, provider models, draft shortcuts, and Mac Keychain access.
+- Set `tools.experimental_request_user_input.mode` to `wait`, `open`, or `shortcut`. Codex waits by default. Both background modes keep unanswered questions and drafts available after the turn ends and when a chat reopens. Skipping a question tells the model about the decision without starting another turn.
+- The new settings use `tui.background`, `tui.suggestions`, `tui.chat_titles`, `tui.prompt_hooks.share_env`, and `compaction.keep_recent_percent`. Codex rejects the old keys.
+- Each `[[model_providers]]` entry uses an explicit ID and an optional display name. The model picker groups accounts by provider and supports search across providers. Model entries can override reasoning settings. Set `discover_models = false` to use only local entries.
+- Tests cover saving preferences, reopening questions, answering after a turn, skipping without a new turn, validating provider entries, and selecting a model for a specific account.
+
 ## [PR #128](https://github.com/agoodkind/codex/pull/128)
 
 - Linux ARM64 releases link with LLD and pass `--no-dynamic-linker`. This option prevents the startup crash that led PR #121 to revert LLD. ThinLTO, compiler optimization settings, and the Cortex-A53 workaround stay the same.

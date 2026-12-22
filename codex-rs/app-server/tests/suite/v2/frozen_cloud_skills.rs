@@ -85,7 +85,8 @@ include_instructions = true
 enabled = false
 [cloud.skills]
 enabled = true
-[model_providers.mock_provider]
+[[model_providers]]
+id = 'mock_provider'
 name = "Mock provider"
 base_url = "{}/v1"
 wire_api = "responses"

@@ -230,7 +230,7 @@ impl ThreadEventStore {
         }
     }
 
-    /// Ignore overlapping lifecycle events and don't reopen questions from completed turns.
+    /// Ignore overlapping lifecycle events and retain pending questions for replay.
     pub(super) fn repeats_cloud_history(&self, notification: &mut ServerNotification) -> bool {
         let saved = |id: &str| self.turns.iter().rev().find(|turn| turn.id == id);
         match notification {
@@ -239,11 +239,6 @@ impl ThreadEventStore {
                 turn.status != TurnStatus::InProgress && turn.status == n.turn.status
             }),
             ServerNotification::ItemCompleted(n) => saved(&n.turn_id).is_some_and(|turn| {
-                if let ThreadItemPayload::AgentMessage { questions, .. } = &mut n.item.payload
-                    && turn.status != TurnStatus::InProgress
-                {
-                    *questions = None;
-                }
                 matches!(n.item.payload, ThreadItemPayload::UserMessage { .. })
                     && turn.items.iter().any(|item| item.id() == n.item.id())
             }),
@@ -382,26 +377,6 @@ impl ThreadEventStore {
                 }
             }
             ServerNotification::TurnCompleted(turn) => {
-                if self.preloaded && turn.turn.status != TurnStatus::InProgress {
-                    let retire_questions = |item: &mut ThreadItemPayload| {
-                        if let ThreadItemPayload::AgentMessage { questions, .. } = item {
-                            *questions = None;
-                        }
-                    };
-                    if let Some(saved) = self.turns.iter_mut().find(|t| t.id == turn.turn.id) {
-                        for item in &mut saved.items {
-                            retire_questions(&mut item.payload);
-                        }
-                    }
-                    for event in &mut self.buffer {
-                        if let ThreadBufferedEvent::Notification(n) = event
-                            && let ServerNotification::ItemCompleted(n) = n.as_mut()
-                            && n.turn_id == turn.turn.id
-                        {
-                            retire_questions(&mut n.item.payload);
-                        }
-                    }
-                }
                 if self
                     .active_reasoning_item
                     .as_ref()
@@ -1339,9 +1314,12 @@ mod tests {
         let ThreadBufferedEvent::Notification(actual) = &store.snapshot().events[0] else {
             panic!("missing completed item");
         };
-        assert!(serde_json::to_value(actual).unwrap()["params"]["item"]["questions"].is_null());
+        assert_eq!(
+            serde_json::to_value(actual).unwrap()["params"]["item"]["questions"],
+            expected["params"]["item"]["questions"]
+        );
         let saved = serde_json::to_value(&store.turns[0].items[0]).unwrap();
-        assert!(saved["questions"].is_null());
+        assert_eq!(saved["questions"], expected["params"]["item"]["questions"]);
         assert_eq!(saved["text"], "already in the snapshot");
     }
 

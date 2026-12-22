@@ -74,8 +74,8 @@ async fn ag_title_review_only_saves_a_changed_valid_title() -> color_eyre::Resul
     app.enqueue_primary_thread_session(session, vec![]).await?;
     app.chat_widget
         .on_thread_name_updated(id, Some(original.into()));
-    app.chat_widget.local_settings.tui.prompt_suggestions = Some(false);
-    app.chat_widget.local_settings.tui.thread_title_model = Some("titles".into());
+    app.chat_widget.local_settings.tui.suggestions.automatic = Some(false);
+    app.chat_widget.local_settings.tui.chat_titles.model = Some("titles".into());
     app.chat_widget.apply_external_edit("unsent draft".into());
     app.title_history(owner.thread(id))
         .saved(Some(original.into()))

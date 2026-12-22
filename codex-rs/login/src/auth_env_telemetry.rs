@@ -67,7 +67,7 @@ mod tests {
             models: None,
             group: None,
             account: None,
-            model_settings: Default::default(),
+            discover_models: None,
             model_catalog_url: None,
             usage_url: None,
             env_key: Some("sk-should-not-leak".to_string()),

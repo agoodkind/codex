@@ -2983,7 +2983,9 @@ async fn plugin_list_includes_api_curated_marketplace_for_bedrock_without_codex_
         codex_home.path().join("config.toml"),
         r#"model_provider = "amazon-bedrock"
 
-[model_providers.amazon-bedrock.aws]
+[[model_providers]]
+id = 'amazon-bedrock'
+[model_providers.aws]
 region = "us-east-2"
 profile = "default"
 
@@ -3038,7 +3040,9 @@ async fn plugin_list_includes_chatgpt_curated_marketplace_for_bedrock_with_chatg
         codex_home.path().join("config.toml"),
         r#"model_provider = "amazon-bedrock"
 
-[model_providers.amazon-bedrock.aws]
+[[model_providers]]
+id = 'amazon-bedrock'
+[model_providers.aws]
 region = "us-east-2"
 profile = "default"
 

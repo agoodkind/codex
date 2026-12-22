@@ -4202,19 +4202,27 @@ class CustomGatewayProviderSettingsPatch(BaseModel):
         extra="forbid",
         populate_by_name=True,
     )
+    account: str | None = None
     base_url: Annotated[str | None, Field(alias="baseUrl")] = None
+    discover_models: Annotated[bool | None, Field(alias="discoverModels")] = None
     env_key: Annotated[str | None, Field(alias="envKey")] = None
+    group: str | None = None
     models: Annotated[
         list[str] | None,
-        Field(description="Omit to preserve the list. An empty list restores discovery."),
+        Field(
+            description="Omit to preserve the list. Use discoverModels to control catalog requests."
+        ),
     ] = None
     name: str | None = None
-    provider_id: Annotated[
+    new_id: Annotated[
         str | None,
         Field(
-            alias="providerId",
-            description="Omit or pass null to allocate a new custom provider ID.",
+            alias="newId",
+            description="Set an ID when creating a provider. Existing providers use providerId.",
         ),
+    ] = None
+    provider_id: Annotated[
+        str | None, Field(alias="providerId", description="ID of the existing provider to edit.")
     ] = None
     type: Annotated[Literal["customGateway"], Field(title="CustomGatewayProviderSettingsPatchType")]
 
@@ -10426,6 +10434,13 @@ class Model(BaseModel):
             description="@deprecated Always false; models no longer support personality selection.",
         ),
     ] = False
+    supports_reasoning_summary: Annotated[
+        bool | None,
+        Field(
+            alias="supportsReasoningSummary",
+            description="[ag] Whether the model advertises support for reasoning summaries.",
+        ),
+    ] = False
     upgrade: str | None = None
     upgrade_info: Annotated[ModelUpgradeInfo | None, Field(alias="upgradeInfo")] = None
 
@@ -10456,6 +10471,7 @@ class ModelProviderSummary(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    account: str | None = None
     base_url: Annotated[
         str | None,
         Field(
@@ -10470,6 +10486,8 @@ class ModelProviderSummary(BaseModel):
             description="Whether a supported configuration field can be edited in the active user layer.",
         ),
     ]
+    discover_models: Annotated[bool | None, Field(alias="discoverModels")] = True
+    group: str | None = None
     id: str
     models: list[str] | None = None
     name: str

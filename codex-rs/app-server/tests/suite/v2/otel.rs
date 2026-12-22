@@ -321,7 +321,8 @@ fn write_otel_config(
             r#"model = "mock-model"
 model_provider = "mock_provider"
 
-[model_providers.mock_provider]
+[[model_providers]]
+id = 'mock_provider'
 name = "Mock provider"
 base_url = "http://127.0.0.1:1/v1"
 wire_api = "responses"

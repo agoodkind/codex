@@ -402,6 +402,7 @@ impl ThreadView {
             | AppEvent::UpdateApprovalsReviewer(_)
             | AppEvent::ScopedModelPicker { .. }
             | AppEvent::ProviderModels { .. }
+            | AppEvent::OpenProviderPage { .. }
             | AppEvent::ProviderModelsLoaded { .. }
             | AppEvent::UpdateModel(_)
             | AppEvent::DisableUnavailableDaybreak { .. }

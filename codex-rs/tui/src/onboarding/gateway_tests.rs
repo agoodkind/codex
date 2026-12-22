@@ -56,7 +56,8 @@ async fn select_a_saved_gateway_during_sign_in() -> color_eyre::Result<()> {
     std::fs::write(
         home.path().join("config.toml"),
         r#"
-[model_providers.office]
+[[model_providers]]
+id = 'office'
 name = "Office"
 base_url = "https://office.example.test/v1"
 wire_api = "responses"
@@ -99,46 +100,55 @@ async fn create_highlights_the_saved_gateway_until_explicitly_selected() -> colo
     widget.advance_gateway_request().await;
     widget.handle_key_event(KeyCode::Down.into());
     widget.handle_key_event(KeyCode::Enter.into());
-    insta::assert_snapshot!(screen(&widget, /*height*/ 12), @r"
+    insta::assert_snapshot!(screen(&widget, /*height*/ 19), @r"
     Create a custom provider or gateway
 
-    › Name*  Team gateway
+    › Provider ID*  team-gateway
+      Name  Team gateway
       Base URL*  https://gateway.example/v1
       API key variable  $TEAM_API_KEY
-      Models  Auto-discover or enter IDs separated by commas
+      Models  Enter IDs separated by commas
+      Discover models  On  Space to toggle
+      Group  Provider group (optional)
+      Account  Account label (optional)
       Save
 
     * Required
     Enter the environment variable name on the app server.
     tab move · enter next/save · esc back
     ");
+    widget.handle_paste("team-gateway".into());
+    widget.handle_key_event(KeyCode::Down.into());
     widget.handle_paste("Team\r\nga\tteway".into());
     widget.handle_key_event(KeyCode::Down.into());
     widget.handle_paste("https://team.example.test/v1?".into());
     widget.handle_key_event(KeyCode::Down.into());
     widget.handle_paste("TEAM_KEY-".into());
-    widget.handle_key_event(KeyCode::Down.into());
-    widget.handle_key_event(KeyCode::Down.into());
+    for _ in 0..5 {
+        widget.handle_key_event(KeyCode::Down.into());
+    }
     insta::assert_snapshot!("gateway_save_focused_short", screen(&widget, /*height*/ 4));
     widget.handle_key_event(KeyCode::Enter.into());
     insta::assert_snapshot!("gateway_save_error_short", screen(&widget, /*height*/ 4));
-    widget.handle_key_event(KeyCode::Up.into());
-    widget.handle_key_event(KeyCode::Up.into());
+    for _ in 0..5 {
+        widget.handle_key_event(KeyCode::Up.into());
+    }
     widget.handle_key_event(KeyCode::Backspace.into());
-    widget.handle_key_event(KeyCode::Down.into());
-    widget.handle_key_event(KeyCode::Down.into());
+    for _ in 0..5 {
+        widget.handle_key_event(KeyCode::Down.into());
+    }
     widget.handle_key_event(KeyCode::Enter.into());
     widget.advance_gateway_request().await;
     insta::assert_snapshot!("gateway_validation_retry", screen(&widget, /*height*/ 8));
 
     // Correct the invalid URL and keep the other fields.
-    widget.handle_key_event(KeyCode::Up.into());
-    widget.handle_key_event(KeyCode::Up.into());
-    widget.handle_key_event(KeyCode::Up.into());
+    for _ in 0..6 {
+        widget.handle_key_event(KeyCode::Up.into());
+    }
     widget.handle_key_event(KeyCode::Backspace.into());
-    widget.handle_key_event(KeyCode::Down.into());
-    widget.handle_key_event(KeyCode::Down.into());
-    widget.handle_key_event(KeyCode::Down.into());
+    for _ in 0..6 {
+        widget.handle_key_event(KeyCode::Down.into());
+    }
     widget.handle_key_event(KeyCode::Enter.into());
     widget.advance_gateway_request().await;
     assert_eq!(widget.error_message(), None);
@@ -168,19 +178,19 @@ async fn create_highlights_the_saved_gateway_until_explicitly_selected() -> colo
         saved,
         json!({
             "model_provider": "team-gateway",
-            "model_providers": {
-                "office": {
+            "model_providers": [
+                {"id":"office",
                     "name": "Office",
                     "base_url": "https://office.example.test/v1",
                     "wire_api": "responses",
                 },
-                "team-gateway": {
+                {"id":"team-gateway",
                     "name": "Team gateway",
                     "base_url": "https://team.example.test/v1",
                     "env_key": "TEAM_KEY",
                     "wire_api": "responses",
                 },
-            },
+            ],
         })
     );
     Ok(())

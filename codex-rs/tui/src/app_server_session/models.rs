@@ -4,6 +4,7 @@ use super::AppServerSession;
 use super::ThreadParamsMode;
 use super::model_preset_from_api_model;
 use crate::app_event::AppEvent;
+use crate::app_event::PickerProvider;
 use crate::app_event_sender::AppEventSender;
 use crate::model_catalog::ModelCatalog;
 use codex_app_server_client::AppServerRequestHandle;
@@ -94,6 +95,19 @@ async fn startup_catalog_provider(
 }
 
 impl AppServerSession {
+    pub(crate) fn list_provider_models(
+        &self,
+        provider: String,
+    ) -> impl Future<Output = Result<Vec<ModelPreset>, TypedRequestError>> + Send + 'static + use<>
+    {
+        list(
+            self.thread_params_mode,
+            self.request_handle(),
+            RequestId::String(Uuid::new_v4().to_string()),
+            Some(provider),
+        )
+    }
+
     pub(crate) fn set_available_models(&mut self, models: Vec<ModelPreset>) {
         self.default_model = models
             .iter()
@@ -138,19 +152,27 @@ impl AppServerSession {
                                     | GatewayAuth::ExternallyConfigured { env_key: Some(_) },
                             }
                     ) {
-                        labels.push((provider.id, provider.name));
+                        labels.push(PickerProvider {
+                            id: provider.id,
+                            name: provider.name,
+                            account: provider.group.zip(provider.account).map(
+                                |(group, account)| {
+                                    (group.trim().to_owned(), account.trim().to_owned())
+                                },
+                            ),
+                        });
                     }
                 }
                 if replace_missing {
-                    labels.retain(|(id, _)| id != &active);
-                } else if !labels.iter().any(|(id, _)| id == &active) || labels.len() < 2 {
+                    labels.retain(|entry| entry.id != active);
+                } else if !labels.iter().any(|entry| entry.id == active) || labels.len() < 2 {
                     labels.clear();
                 }
             }
             let others = labels
                 .iter()
-                .filter(|(id, _)| id != &active)
-                .map(|(id, _)| id.clone())
+                .filter(|entry| entry.id != active)
+                .map(|entry| entry.id.clone())
                 .collect::<Vec<_>>();
             tx.send(AppEvent::ProviderModels {
                 request_id,

@@ -161,6 +161,7 @@ impl App {
                     | AppEvent::KeymapCleared { .. }
                     | AppEvent::TestConfigNotification
                     | AppEvent::SendConfigTestNotification { .. }
+                    | AppEvent::ForkSetting(_)
                     | AppEvent::SaveConfigPreference(_)
                     | AppEvent::SaveReasoningSummary { .. }
                     | AppEvent::RefreshConfigReasoningSummary
@@ -3058,6 +3059,9 @@ impl App {
             AppEvent::ProviderModels { request_id, providers } => {
                 self.chat_widget.on_picker_providers(request_id, providers);
             }
+            AppEvent::OpenProviderPage { request_id, parent, page } => {
+                self.chat_widget.open_provider_page(request_id, parent, page);
+            }
             AppEvent::ProviderModelsLoaded { request_id, provider, result } => {
                 self.chat_widget.on_picker_models(request_id, provider, result);
             }
@@ -3948,6 +3952,12 @@ impl App {
                     app_server, backend_id, request_id, thread_id, pinned, result,
                 );
             }
+            AppEvent::SkipQuestion { thread_id, turn_id, reply } => {
+                let item = codex_app_server_protocol::skipped_question_item(&turn_id, reply);
+                if let Err(error) = Box::pin(app_server.thread_inject_items(thread_id, vec![item])).await {
+                    self.chat_widget.add_error_message(format!("Skipped the question locally but could not tell the model: {error}"));
+                }
+            }
             AppEvent::SuggestThreadName {
                 thread_id,
                 request_id,
@@ -4643,6 +4653,10 @@ impl App {
             AppEvent::TestConfigNotification => self.schedule_config_notification_test(),
             AppEvent::SendConfigTestNotification { generation } => {
                 self.send_config_notification_test(tui, generation)
+            }
+            AppEvent::ForkSetting(event) => {
+                Box::pin(self.handle_fork_setting(app_server, event)).await;
+                tui.frame_requester().schedule_frame();
             }
             AppEvent::SaveConfigPreference(preference) => {
                 self.save_config_preference(tui, preference).await;

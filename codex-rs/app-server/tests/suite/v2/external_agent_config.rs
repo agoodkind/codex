@@ -1956,7 +1956,8 @@ async fn external_agent_config_import_creates_session_rollouts() -> Result<()> {
     MockResponsesConfig::new(&url)
         .enable_feature(codex_features::Feature::ApiKeyModelDiscovery)
         .with_extra_config(&format!(
-            r#"[model_providers.destination]
+            r#"[[model_providers]]
+id = 'destination'
 name = "Destination"
 base_url = "{url}/v1"
 model_catalog_url = "{url}/v1/models"

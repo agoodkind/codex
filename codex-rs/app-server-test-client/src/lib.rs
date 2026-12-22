@@ -129,7 +129,7 @@ struct Cli {
     /// Forwarded to the `codex` CLI as `--config key=value`. Repeatable.
     ///
     /// Example:
-    ///   `--config 'model_providers.mock.base_url="http://localhost:4010/v2"'`
+    ///   `--config 'model_providers=[{id="mock",base_url="http://localhost:4010/v2"}]'`
     #[arg(
         short = 'c',
         long = "config",

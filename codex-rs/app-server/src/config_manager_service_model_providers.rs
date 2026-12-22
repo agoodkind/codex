@@ -220,11 +220,16 @@ pub(super) fn summarize_provider(
             && field_is_writable(layers, writable_user_layer, id, field)
     });
     ModelProviderSummary {
+        group: string_field(config, "group"),
+        account: string_field(config, "account"),
+        discover_models: config
+            .and_then(|p| p.get("discover_models")?.as_bool())
+            .unwrap_or(true),
         models: config
             .and_then(|table| table.get("models")?.as_array())
             .map(|ids| {
                 ids.iter()
-                    .filter_map(TomlValue::as_str)
+                    .filter_map(|row| row.get("id")?.as_str())
                     .map(str::to_owned)
                     .collect()
             }),
@@ -263,7 +268,15 @@ pub(super) fn supported_fields(
         }
         (Some(_), GCP_PROVIDER_ID) => &["project_id", "location", "credential_file"],
         (Some(_), _) => &[],
-        (None, _) => &["name", "base_url", "env_key", "models"],
+        (None, _) => &[
+            "name",
+            "base_url",
+            "env_key",
+            "models",
+            "discover_models",
+            "group",
+            "account",
+        ],
     }
 }
 

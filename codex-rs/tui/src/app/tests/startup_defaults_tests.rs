@@ -393,7 +393,8 @@ model_reasoning_effort = "low"
 model_provider = "client-provider"
 approval_policy = "never"
 approvals_reviewer = "auto_review"
-[model_providers.client-provider]
+[[model_providers]]
+id = 'client-provider'
 name = "Client provider"
 base_url = "http://127.0.0.1:9/v1"
 wire_api = "responses"
@@ -939,7 +940,8 @@ model = "gpt-6-luna"
 model_catalog_json = {catalog_path:?}
 daybreak = false
 features.api_key_cyber_access_programs = {forwarding}
-[model_providers.proxy]
+[[model_providers]]
+id = 'proxy'
 name = "Proxy"
 base_url = "http://127.0.0.1:1/v1"
 wire_api = "responses"
@@ -987,7 +989,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         )?;
         std::fs::write(
             server_home.path().join("config.toml"),
-            "model_reasoning_effort = \"high\"\nsandbox_mode = \"read-only\"\nmodel_reasoning_summary = \"concise\"\n[model_providers.server-only]\nname = \"OpenAI\"\nwire_api = \"responses\"\n",
+            "model_reasoning_effort = \"high\"\nsandbox_mode = \"read-only\"\nmodel_reasoning_summary = \"concise\"\n[[model_providers]]\nid = 'server-only'\nname = \"OpenAI\"\nwire_api = \"responses\"\n",
         )?;
         let mut config = ConfigBuilder::default()
             .codex_home(client_home.path().to_path_buf())

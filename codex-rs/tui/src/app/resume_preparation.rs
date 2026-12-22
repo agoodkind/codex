@@ -225,7 +225,7 @@ fn restore_visible_reply(
         }
         index
     } else {
-        let mut row = started.cloned().unwrap_or_else(|| {
+        let row = started.cloned().unwrap_or_else(|| {
             ThreadItem::untimed(ThreadItemPayload::AgentMessage {
                 id: id.to_owned(),
                 text: String::new(),
@@ -236,9 +236,6 @@ fn restore_visible_reply(
                 questions: None,
             })
         });
-        if !running && let ThreadItemPayload::AgentMessage { questions, .. } = &mut row.payload {
-            *questions = None;
-        }
         let rank = |other: &str| match neighbors {
             Some(ranks) => ranks.get(other).copied(),
             None => order.get(other).map(|row| row.0),

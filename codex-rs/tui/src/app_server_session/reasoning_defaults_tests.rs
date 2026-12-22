@@ -58,7 +58,8 @@ async fn reasoning_defaults_reach_responses() -> Result<()> {
 model = "gpt-5.5"
 model_provider = "reasoning-test"
 {settings}
-[model_providers.reasoning-test]
+[[model_providers]]
+id = 'reasoning-test'
 name = "OpenAI"
 base_url = "{base_url}/v1"
 wire_api = "responses"
@@ -228,7 +229,8 @@ async fn reasoning_summary_default_preserves_websocket_prewarm() -> Result<()> {
             r#"
 model = "gpt-5.5"
 model_provider = "reasoning-test"
-[model_providers.reasoning-test]
+[[model_providers]]
+id = 'reasoning-test'
 name = "OpenAI"
 base_url = "{base_url}/v1"
 wire_api = "responses"

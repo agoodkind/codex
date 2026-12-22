@@ -1161,7 +1161,8 @@ async fn interrupt_after_inactive_steer(switch: SteerSwitch) -> Result<()> {
 model = "{CURRENT_MODEL}"
 model_provider = "{MODEL_PROVIDER_ID}"
 
-[model_providers.{MODEL_PROVIDER_ID}]
+[[model_providers]]
+id = '{MODEL_PROVIDER_ID}'
 name = "Interrupt test"
 base_url = "{}/v1"
 wire_api = "responses"
@@ -1533,7 +1534,8 @@ model = "{CURRENT_MODEL}"
 model_provider = "{MODEL_PROVIDER_ID}"
 model_catalog_json = {model_catalog_path}
 
-[model_providers.{MODEL_PROVIDER_ID}]
+[[model_providers]]
+id = '{MODEL_PROVIDER_ID}'
 name = "Safety retry test"
 base_url = "{}/v1"
 wire_api = "responses"

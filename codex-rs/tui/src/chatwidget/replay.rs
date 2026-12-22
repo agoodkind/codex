@@ -558,16 +558,14 @@ impl ChatWidget {
                         .recovered_cloud_partials
                         .insert((turn_id.clone(), item.id().to_owned()));
                 }
-                if (self.thread_stream_disconnected || self.cloud_connection_pending())
-                    && (entry.completed_at_ms.is_some() || entry.started_at_ms.is_none())
-                    && status == TurnStatus::InProgress
+                if (entry.completed_at_ms.is_some() || entry.started_at_ms.is_none())
                     && let ThreadItemPayload::AgentMessage {
                         id,
                         questions: Some(questions),
                         ..
                     } = &item
                 {
-                    self.bottom_pane.push_async_questions(id, questions);
+                    self.restore_async_questions(&turn_id, id, questions);
                 }
                 if let Some(prior) = prior {
                     let previous = self

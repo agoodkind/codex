@@ -170,7 +170,7 @@ async fn ag_blocking_question_survives_two_daemon_exits() -> Result<()> {
         2,
         json!({"config":{
             "features.default_mode_request_user_input":true,
-            "tools.experimental_request_user_input.blocking_only":true
+            "tools.experimental_request_user_input.mode":"wait"
         }}),
     )
     .await?

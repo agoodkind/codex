@@ -67,7 +67,7 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         models: None,
         group: None,
         account: None,
-        model_settings: Default::default(),
+        discover_models: None,
         usage_url: None,
         env_key: None,
         env_key_instructions: None,
@@ -1018,21 +1018,51 @@ async fn ag_missing_provider_key_does_not_expose_the_chatgpt_login() {
     assert!(login.auth_cached().unwrap().is_chatgpt_auth());
 }
 
+#[test]
+fn ag_discovery_retains_catalog_metadata_and_adds_configured_models() {
+    let mut info = provider_for("https://gateway.example/v1".into());
+    info.models = Some(
+        ["work-coder", "private"]
+            .map(|id| codex_model_provider_info::ConfiguredModel {
+                id: id.into(),
+                reasoning: None,
+            })
+            .to_vec(),
+    );
+    let listed = remote_model("work-coder");
+    let mut catalog = vec![listed.clone(), remote_model("public")];
+    super::apply_model_settings(&info, &mut catalog);
+    assert_eq!(catalog[0], listed);
+    assert_eq!(
+        catalog
+            .iter()
+            .map(|model| model.slug.as_str())
+            .collect::<Vec<_>>(),
+        ["work-coder", "public", "private"]
+    );
+}
+
 #[tokio::test]
 async fn ag_explicit_models_override_discovery_and_the_session_catalog() {
     let server = MockServer::start().await;
     let mut info = provider_for(server.uri());
     info.env_key = Some("CODEX_TEST_UNUSED_PROVIDER_KEY".into());
     info.model_catalog_url = Some(format!("{}/catalog", server.uri()).into());
-    info.models = Some(vec!["work-coder".into(), "work-reviewer".into()]);
-    info.model_settings.insert(
-        "work-coder".into(),
-        codex_model_provider_info::ModelReasoningSettings {
-            reasoning_efforts: vec![codex_protocol::openai_models::ReasoningEffort::Low],
-            default_reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::Low),
-            supports_reasoning_summary: Some(true),
+    info.discover_models = Some(false);
+    info.models = Some(vec![
+        codex_model_provider_info::ConfiguredModel {
+            id: "work-coder".into(),
+            reasoning: Some(codex_model_provider_info::ModelReasoningSettings {
+                reasoning_efforts: vec![codex_protocol::openai_models::ReasoningEffort::Low],
+                default_reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::Low),
+                supports_reasoning_summary: Some(true),
+            }),
         },
-    );
+        codex_model_provider_info::ConfiguredModel {
+            id: "work-reviewer".into(),
+            reasoning: None,
+        },
+    ]);
     let provider = create_model_provider(info, None);
     let manager = provider.models_manager_without_cache(Some(ModelsResponse {
         models: vec![remote_model("session-default")],

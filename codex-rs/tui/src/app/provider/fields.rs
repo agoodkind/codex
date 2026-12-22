@@ -6,6 +6,10 @@ use codex_app_server_protocol::ProviderSettings;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Field {
+    Id,
+    Group,
+    Account,
+    Discover,
     Name,
     Url,
     ManagedUrl,
@@ -22,6 +26,10 @@ pub(super) enum Field {
 impl Field {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Id => "Provider ID",
+            Self::Group => "Group",
+            Self::Account => "Account",
+            Self::Discover => "Discover models",
             Self::Name => "Name",
             Self::Url | Self::ManagedUrl => "Base URL",
             Self::Variable => "API key variable",

@@ -1592,7 +1592,8 @@ model = "gpt-5.4"
 approval_policy = "never"
 model_provider = "mock_provider"
 
-[model_providers.mock_provider]
+[[model_providers]]
+id = 'mock_provider'
 name = "Mock provider for test"
 base_url = "{}/v1"
 wire_api = "responses"
@@ -7316,7 +7317,7 @@ async fn thread_resume_returns_provider_error_even_with_provider_override(
         std::fs::write(
             config_path,
             format!(
-                "{config}\n[model_providers.old_provider]\nname = 'Original provider'\nbase_url = '{server_uri}/v1'\n"
+                "{config}\n[[model_providers]]\nid = 'old_provider'\nname = 'Original provider'\nbase_url = '{server_uri}/v1'\n"
             ),
         )?;
         std::fs::write(
@@ -7443,7 +7444,7 @@ async fn thread_resume_recovers_after_provider_configuration_is_restored() -> Re
     std::fs::write(
         &config_path,
         format!(
-            "{config}\n[model_providers.old_provider]\nname = 'Original provider'\nbase_url = '{server_uri}/v1'\n"
+            "{config}\n[[model_providers]]\nid = 'old_provider'\nname = 'Original provider'\nbase_url = '{server_uri}/v1'\n"
         ),
     )?;
     let id = client

@@ -2219,8 +2219,7 @@ impl App {
                 editor.record_cloud_interrupt(&id);
             }
             if editor.thread_stream_disconnected || editor.needs_question_answer_history() {
-                let ended = owner.is_none_or(|t| t.status != TurnStatus::InProgress);
-                editor.recover_questions(&snapshot.turns, ended);
+                editor.recover_questions(&snapshot.turns);
             }
         }
         if let Some(session) = snapshot.session {

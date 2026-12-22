@@ -208,12 +208,13 @@ impl CatalogRequestProcessor {
         };
         // Gate the same provider used by the catalog, including when its model cache is warm.
         // Resolving credentials may refresh them, but explicit host policy prevents browser login.
-        if let Some(gateway) = codex_model_provider::create_model_provider(
+        let provider = codex_model_provider::create_model_provider(
             config.model_provider.clone(),
             Some(self.thread_manager.auth_manager()),
-        )
-        .gateway_auth_manager()
-        .map_err(|error| internal_error(error.to_string()))?
+        );
+        if let Some(gateway) = provider
+            .gateway_auth_manager()
+            .map_err(|error| internal_error(error.to_string()))?
         {
             // Refreshing credentials can contact the gateway before the catalog's own check.
             self.config_manager
@@ -239,9 +240,14 @@ impl CatalogRequestProcessor {
                 return Err(invalid_request(error.to_string()));
             }
         }
-        self.list_models(params, config, models_manager)
-            .await
-            .map(|response| Some(response.into()))
+        self.list_models(
+            params,
+            config,
+            models_manager,
+            provider.capabilities().reasoning_summaries,
+        )
+        .await
+        .map(|response| Some(response.into()))
     }
 
     pub(crate) async fn experimental_feature_list(
@@ -310,6 +316,7 @@ impl CatalogRequestProcessor {
         params: ModelListParams,
         config: Arc<Config>,
         models_manager: codex_models_manager::manager::SharedModelsManager,
+        provider_supports_summaries: bool,
     ) -> Result<ModelListResponse, JSONRPCErrorError> {
         let ModelListParams {
             limit,
@@ -326,7 +333,11 @@ impl CatalogRequestProcessor {
             )
             .await
             .map_err(|err| config_load_error(&err))?;
-        let models = supported_models(presets, include_hidden.unwrap_or(false));
+        let mut models = supported_models(presets, include_hidden.unwrap_or(false));
+        // [ag] A provider can disable summaries even when the model supports them.
+        for model in &mut models {
+            model.supports_reasoning_summary &= provider_supports_summaries;
+        }
         let total = models.len();
 
         if total == 0 {

@@ -101,6 +101,9 @@ fn provider_edits(
                     "Unknown provider ID.",
                 ));
             }
+            if target.is_some() && patch.new_id.is_some() {
+                return Err(invalid("A saved provider ID cannot change."));
+            }
             let name = validate_custom_patch(patch, existing)?;
             let id = if let Some(id) = target {
                 id.to_owned()
@@ -113,14 +116,36 @@ fn provider_edits(
                 let default_id = layers
                     .required_model_provider()
                     .or_else(|| effective.get("model_provider")?.as_str());
-                allocate_custom_id(name, |id| {
+                let taken = |id: &str| {
                     builtins.contains_key(id)
                         || configured.is_some_and(|table| table.get(id).is_some())
                         || default_id == Some(id)
-                })
+                        || id == LEGACY_OLLAMA_CHAT_PROVIDER_ID
+                };
+                if let Some(id) = &patch.new_id {
+                    if id.is_empty()
+                        || id.trim() != id
+                        || id.chars().any(char::is_control)
+                        || taken(id)
+                    {
+                        return Err(invalid(
+                            "Enter a unique provider ID without surrounding spaces.",
+                        ));
+                    }
+                    id.clone()
+                } else {
+                    allocate_custom_id(name, taken)
+                }
             };
-            let mut fields =
-                patch_fields([("base_url", &patch.base_url), ("env_key", &patch.env_key)]);
+            let mut fields = patch_fields([
+                ("base_url", &patch.base_url),
+                ("env_key", &patch.env_key),
+                ("group", &patch.group),
+                ("account", &patch.account),
+            ]);
+            if let Some(enabled) = patch.discover_models {
+                fields.push(("discover_models", Some(enabled.into())));
+            }
             if let Some(ids) = &patch.models {
                 if ids
                     .iter()
@@ -128,10 +153,27 @@ fn provider_edits(
                 {
                     return Err(invalid("Enter model IDs separated by commas."));
                 }
-                fields.push(("models", (!ids.is_empty()).then(|| serde_json::json!(ids))));
+                // Keep settings for unchanged IDs, including per-model reasoning overrides.
+                let existing_models =
+                    existing.and_then(|provider| provider.get("models")?.as_array());
+                let rows: Vec<_> = ids
+                    .iter()
+                    .map(|id| {
+                        let row = existing_models.and_then(|models| {
+                            models.iter().find(|row| {
+                                row.get("id").and_then(TomlValue::as_str) == Some(id.as_str())
+                            })
+                        });
+                        match row {
+                            Some(existing) => serde_json::json!(existing),
+                            None => serde_json::json!({"id":id}),
+                        }
+                    })
+                    .collect();
+                fields.push(("models", (!rows.is_empty()).then(|| rows.into())));
             }
             if patch.name.is_some() {
-                fields.push(("name", Some(name.into())));
+                fields.push(("name", (!name.is_empty()).then(|| name.into())));
             }
             (id, fields)
         }
@@ -184,20 +226,6 @@ fn provider_edits(
                 "This configuration field is read-only.",
             ));
         }
-    }
-    // Custom override tables require a name, but clearing an absent leaf needs no table.
-    let user_provider =
-        user_layer.and_then(|layer| layer.config.get("model_providers")?.get(&provider_id));
-    if builtin.is_none()
-        && !fields.is_empty()
-        && !fields.iter().any(|(field, _)| *field == "name")
-        && (user_provider.is_some() || fields.iter().any(|(_, value)| value.is_some()))
-        && user_provider
-            .and_then(|provider| provider.get("name"))
-            .is_none()
-        && let Some(name) = existing.and_then(|provider| provider.get("name")?.as_str())
-    {
-        fields.push(("name", Some(name.into())));
     }
     if builtin.is_none() && existing.is_none() {
         fields.push(("wire_api", Some("responses".into())));
@@ -270,10 +298,14 @@ fn validate_custom_patch<'a>(
         .as_deref()
         .map(str::trim)
         .or(existing_name)
-        .filter(|name| !name.trim().is_empty())
+        .or(patch.new_id.as_deref())
+        .or(patch.provider_id.as_deref())
+        .filter(|name| !name.trim().is_empty() || patch.provider_id.is_some())
         .ok_or_else(|| invalid("Enter a provider name."))?;
     // Legacy names select built-in authentication even on a custom provider.
-    if uses_builtin_auth(name) {
+    if uses_builtin_auth(name)
+        || (name.is_empty() && patch.provider_id.as_deref().is_some_and(uses_builtin_auth))
+    {
         return Err(invalid(
             "This name is reserved for a built-in provider. Enter a different custom provider name.",
         ));
