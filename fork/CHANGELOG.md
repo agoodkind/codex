@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #124](https://github.com/agoodkind/codex/pull/124)
+
+- Running `/clear` or `/clear <name>` copies the stash to the new chat. Ctrl+S restores the draft independently in either chat.
+- A regression test checks the stash hint, the restored cursor position, and the original draft after an edit in the new chat.
+
 ## [PR #122](https://github.com/agoodkind/codex/pull/122)
 
 - Linux x86-64 and ARM64 release jobs run `codex --version` on the built executable before packaging. If the command fails, the workflow does not publish a release for any target.
