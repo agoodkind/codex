@@ -244,6 +244,52 @@ fn ag_backspace_restores_the_same_suggestion_for_keys_and_taps() {
 }
 
 #[test]
+fn ag_title_progress_hides_suggestions_without_accepting_or_canceling_them() {
+    use codex_config::types::TuiPromptSuggestionKey;
+
+    for (setting, key, expected) in [
+        (TuiPromptSuggestionKey::Tab, KeyCode::Tab, ""),
+        (TuiPromptSuggestionKey::Space, KeyCode::Char(' '), " "),
+    ] {
+        let (mut composer, _rx) = new_test_composer();
+        composer.set_disable_paste_burst(true);
+        let mut pending = request();
+        pending.keys = crate::prompt_suggestions::SuggestionKeys::resolve(
+            setting,
+            pending.cancellation.clone(),
+        );
+        composer.set_prompt_suggestion(pending.clone());
+        let area = Rect::new(0, 0, 60, 8);
+        let (x, y) = composer.cursor_pos(area).expect("composer cursor");
+        let input_line = |composer: &ChatComposer| {
+            let mut buffer = Buffer::empty(area);
+            composer.render(area, &mut buffer);
+            (x..area.right())
+                .map(|column| buffer[(column, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        };
+        assert_eq!(input_line(&composer), "Generating suggestion…");
+        composer.generating_title = true;
+        assert_eq!(input_line(&composer), "Generating title…");
+        composer.apply_prompt_suggestion(&pending, Some("Run tests".into()));
+        assert_eq!(input_line(&composer), "Generating title…");
+        assert!(composer.suggestion_rows.borrow().is_empty());
+        composer.handle_key_event(key.into());
+        assert_eq!(composer.current_text(), expected);
+        composer.handle_key_event(KeyCode::Char('x').into());
+        assert_eq!(input_line(&composer), format!("{expected}x"));
+        composer.clear_for_ctrl_c();
+        assert_eq!(input_line(&composer), "Generating title…");
+        composer.generating_title = false;
+        assert_eq!(input_line(&composer), "Run tests");
+        composer.handle_key_event(key.into());
+        assert_eq!(composer.current_text(), "Run tests");
+    }
+}
+
+#[test]
 fn ag_progress_never_becomes_a_draft() {
     let (mut composer, _rx) = new_test_composer();
     let pending = request();

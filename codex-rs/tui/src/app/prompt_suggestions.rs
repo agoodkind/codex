@@ -34,7 +34,7 @@ const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) enum Sample<'a> {
     Suggestion,
-    Rename,
+    Rename(String),
     Review(&'a str),
 }
 
@@ -43,7 +43,7 @@ impl Sample<'_> {
         let settings = &widget.local_settings.tui;
         match self {
             Self::Suggestion => settings.prompt_suggestion_model.clone(),
-            Self::Rename | Self::Review(_) => settings.thread_title_model.clone(),
+            Self::Rename(_) | Self::Review(_) => settings.thread_title_model.clone(),
         }
         .or_else(|| {
             settings
@@ -104,11 +104,11 @@ pub(super) async fn sample_suggestion(
         params: ThreadSampleParams {
             thread_id: request.thread_id.to_string(),
             expected_turn_id: turn_id.to_owned(),
-            allow_in_progress_turn: matches!(kind, Sample::Rename) || request.manual,
+            allow_in_progress_turn: matches!(kind, Sample::Rename(_)) || request.manual,
             model_provider,
             model,
             prompt: match kind {
-                Sample::Rename => super::thread_title::rename_prompt(),
+                Sample::Rename(prompt) => prompt,
                 Sample::Review(title) => super::thread_title::review_prompt(title),
                 Sample::Suggestion => format!(
                     "{}Return only the suggested message.",
@@ -302,15 +302,15 @@ impl App {
         }
         if self.chat_widget.has_provider_error() {
             self.chat_widget.set_generating_title(false);
+            self.chat_widget
+                .add_error_message("Choose an available provider before running /rename.".into());
             return;
         }
         self.cancel_thread_title_generation(thread_id);
         let turn_id = if let Some(channel) = self.threads.thread_event_channels.get(&thread_id) {
-            let store = channel.store.lock().await;
-            store
-                .active_turn_id()
-                .map(str::to_owned)
-                .or_else(|| store.latest_turn_id.clone())
+            // A resumed snapshot can include an older unfinished turn. Sampling requires
+            // the newest turn, including when that turn is still in progress.
+            channel.store.lock().await.latest_turn_id.clone()
         } else {
             None
         };
@@ -392,7 +392,9 @@ impl App {
         let backend_id = app_server.backend_id();
         let rename = title_cancel.is_some();
         let kind = if rename {
-            Sample::Rename
+            Sample::Rename(super::thread_title::rename_prompt(
+                widget.thread_name().as_deref(),
+            ))
         } else {
             Sample::Suggestion
         };
@@ -533,11 +535,8 @@ impl App {
                 unsubscribe_temporary_thread(&handle, thread).await;
                 None
             } else {
-                let (prompt, schema) = if rename {
-                    (
-                        super::thread_title::rename_prompt(),
-                        super::thread_title::thread_title_output_schema(),
-                    )
+                let (prompt, schema) = if let Sample::Rename(prompt) = kind {
+                    (prompt, super::thread_title::thread_title_output_schema())
                 } else {
                     let prompt = format!(
                         "{}Return the message in the suggestion field.",

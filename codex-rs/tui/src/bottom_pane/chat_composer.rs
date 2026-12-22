@@ -5,6 +5,8 @@
 //! history. Only an empty composer can restore the stash. History search handles Ctrl+S first.
 //! The empty composer shows "1 message stashed" in place of automatic suggestions.
 //! [ag] The composer shows progress while Codex generates a visible suggestion.
+//! While `/rename` generates a title, the empty composer shows its progress in place of the
+//! suggestion. Keys and taps cannot accept the hidden suggestion.
 //! The user accepts automatic suggestions by key or tap. `/suggest` inserts its own result as an
 //! unsent draft. Typing, pasting, or pressing Escape cancels a pending manual request.
 //! Clearing the draft reveals any earlier automatic suggestion.
@@ -720,6 +722,7 @@ pub(crate) struct ChatComposer {
     attachments: AttachmentState,
     placeholder_text: String,
     // [ag] Track suggestion text, tap targets, and key bindings.
+    pub(super) generating_title: bool,
     prompt_suggestion: Option<crate::prompt_suggestions::PromptSuggestion>,
     manual_suggestion: Option<Box<crate::prompt_suggestions::PromptSuggestion>>,
     pub(super) mcp_startup_only: bool,
@@ -903,6 +906,7 @@ impl ChatComposer {
             attachments: AttachmentState::default(),
             placeholder_text,
             // [ag] Start with an empty suggestion and key state.
+            generating_title: false,
             prompt_suggestion: None,
             manual_suggestion: None,
             mcp_startup_only: false,
