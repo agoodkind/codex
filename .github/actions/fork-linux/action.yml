@@ -1,6 +1,6 @@
 # [ag] Configure Linux release builds.
 name: Set up Linux release builds
-description: Install Rust and Zig, configure musl, and verify V8 artifacts.
+description: Install Rust, Zig, and an x86-64 cross-compiler on an ARM64 runner, configure musl, and verify V8 artifacts.
 inputs:
   target:
     description: Linux release target triple.
@@ -12,6 +12,19 @@ runs:
       with:
         toolchain: "1.99.1"
         targets: ${{ inputs.target }}
+    # Upstream scripts select this compiler as the x86-64 linker. ARM64 builds ignore it.
+    - name: Install the x86-64 musl cross-compiler
+      uses: jaxxstorm/action-install-gh-release@v4.0.0
+      with:
+        repo: userdocs/qbt-musl-cross-make
+        tag: "2652"
+        asset-name: aarch64-x86_64-linux-musl.tar.xz
+        binaries-location: x86_64-linux-musl/bin
+        digest: b9c373f07468b1ed7188b4f1119c2cacada6fefba3bd3a560bb45637f52ab1e0
+    - name: Let the ARM64 runner start x86-64 executables
+      uses: docker/setup-qemu-action@v4
+      with:
+        platforms: amd64
     - uses: mlugg/setup-zig@v2
       with:
         version: 0.14.0
