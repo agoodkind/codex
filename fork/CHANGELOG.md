@@ -8,6 +8,10 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Codex keeps titles that people enter directly and existing titles of unknown origin. Running `/rename` without arguments generates a new title and resumes automatic updates.
 - Tests cover title format, plan completion, periodic reviews, and ownership after a restart. A terminal test checks that one press of Enter runs `/rename` and that the fifth completed turn updates the status line.
 
+## [PR #121](https://github.com/agoodkind/codex/pull/121)
+
+- Linux ARM64 releases link with the default GNU linker again. This reverts the LLD setting from PR #118 because `codex` crashed with a segmentation fault at startup when LLD linked it for ARM64.
+
 ## [PR #119](https://github.com/agoodkind/codex/pull/119)
 
 - The Providers tab in `/status` shows remaining percentages and reset times for configured accounts that report rolling limits through `usage_url`. The endpoint can return the quota windows from `account/rateLimits/read` or monthly spending in dollars.
