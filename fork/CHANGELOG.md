@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #122](https://github.com/agoodkind/codex/pull/122)
+
+- Linux x86-64 and ARM64 release jobs run `codex --version` on the built executable before packaging. If the command fails, the workflow does not publish a release for any target.
+
 ## [PR #121](https://github.com/agoodkind/codex/pull/121)
 
 - Linux ARM64 releases link with the default GNU linker again. This reverts the LLD setting from PR #118 because `codex` crashed with a segmentation fault at startup when LLD linked it for ARM64.
