@@ -11,6 +11,13 @@ mod status;
 mod trust;
 mod worktree;
 
+// [ag] Apply the turn's environment before Git-specific restrictions and overrides.
+pub fn git_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut command = codex_utils_process::background_command(program);
+    codex_protocol::launch_environment::apply(&mut command);
+    command
+}
+
 /// Git configuration that rejects implicitly discovered bare repositories while
 /// preserving repositories selected explicitly through `GIT_DIR` or `--git-dir`.
 pub const SAFE_BARE_REPOSITORY_CONFIG: &str = "safe.bareRepository=explicit";

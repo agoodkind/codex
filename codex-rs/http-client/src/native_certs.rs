@@ -1,16 +1,16 @@
-#[cfg(any(target_os = "macos", windows))]
-use rama_tls_rustls::dep::pki_types::CertificateDer;
 use rustls_native_certs::CertificateResult;
 #[cfg(any(target_os = "macos", windows))]
 use rustls_native_certs::Error;
 #[cfg(any(target_os = "macos", windows))]
 use rustls_native_certs::ErrorKind;
+#[cfg(any(target_os = "macos", windows))]
+use rustls_pki_types::CertificateDer;
 
 // `rustls_native_certs::load_native_certs()` first consults SSL_CERT_FILE and
 // SSL_CERT_DIR. Load platform roots directly so a startup custom CA can be
 // layered onto the managed bundle without replacing the platform trust store.
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) fn load_platform_native_certs() -> CertificateResult {
+pub fn load_platform_native_certs() -> CertificateResult {
     let mut result =
         rustls_native_certs::load_certs_from_paths(platform_cert_file().as_deref(), None);
     for cert_dir in platform_cert_dirs() {
@@ -24,7 +24,7 @@ pub(crate) fn load_platform_native_certs() -> CertificateResult {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn load_platform_native_certs() -> CertificateResult {
+pub fn load_platform_native_certs() -> CertificateResult {
     use security_framework::trust_settings::Domain;
     use security_framework::trust_settings::TrustSettings;
     use security_framework::trust_settings::TrustSettingsForCertificate;
@@ -76,7 +76,7 @@ pub(crate) fn load_platform_native_certs() -> CertificateResult {
 }
 
 #[cfg(windows)]
-pub(crate) fn load_platform_native_certs() -> CertificateResult {
+pub fn load_platform_native_certs() -> CertificateResult {
     use schannel::cert_store::CertStore;
 
     let mut result = CertificateResult::default();
@@ -122,7 +122,7 @@ pub(crate) fn load_platform_native_certs() -> CertificateResult {
 }
 
 #[cfg(not(any(all(unix, not(target_os = "macos")), target_os = "macos", windows)))]
-pub(crate) fn load_platform_native_certs() -> CertificateResult {
+pub fn load_platform_native_certs() -> CertificateResult {
     rustls_native_certs::load_native_certs()
 }
 

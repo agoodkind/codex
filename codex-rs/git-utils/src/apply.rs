@@ -60,7 +60,7 @@ pub fn apply_git_patch(req: &ApplyGitRequest) -> io::Result<ApplyGitResult> {
 
     // Optional: additional git config via env knob (defaults OFF)
     let mut cfg_parts: Vec<String> = Vec::new();
-    if let Ok(cfg) = std::env::var("CODEX_APPLY_GIT_CFG") {
+    if let Ok(cfg) = codex_protocol::launch_environment::var("CODEX_APPLY_GIT_CFG") {
         for pair in cfg.split(',') {
             let p = pair.trim();
             if p.is_empty() || !p.contains('=') {
@@ -125,7 +125,7 @@ pub fn apply_git_patch(req: &ApplyGitRequest) -> io::Result<ApplyGitResult> {
 }
 
 fn resolve_git_root(cwd: &Path) -> io::Result<PathBuf> {
-    let mut command = codex_utils_process::background_command("git");
+    let mut command = crate::git_command("git");
     command
         .args(["-c", crate::SAFE_BARE_REPOSITORY_CONFIG])
         .arg("rev-parse")
@@ -153,7 +153,7 @@ fn write_temp_patch(diff: &str) -> io::Result<(tempfile::TempDir, PathBuf)> {
 }
 
 fn run_git(cwd: &Path, git_cfg: &[String], args: &[String]) -> io::Result<(i32, String, String)> {
-    let mut cmd = codex_utils_process::background_command("git");
+    let mut cmd = crate::git_command("git");
     cmd.args(git_cfg)
         .args(["-c", crate::SAFE_BARE_REPOSITORY_CONFIG])
         .args(args);
@@ -331,7 +331,7 @@ pub fn stage_paths(git_root: &Path, diff: &str) -> io::Result<()> {
     if existing.is_empty() {
         return Ok(());
     }
-    let mut cmd = codex_utils_process::background_command("git");
+    let mut cmd = crate::git_command("git");
     cmd.args(["-c", crate::SAFE_BARE_REPOSITORY_CONFIG]);
     cmd.arg("add");
     cmd.arg("--");

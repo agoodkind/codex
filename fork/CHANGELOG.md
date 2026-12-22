@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #116](https://github.com/agoodkind/codex/pull/116)
+
+- New turns and requests use the latest terminal exports for provider login commands, Amazon Bedrock, Vertex AI, Codex Apps, remote message boards, HTTP clients, and Git. Active turns keep their original values.
+- Codex reuses model lists when login commands return the same credentials. HTTP and WebSocket clients check proxy and certificate settings before reusing connections.
+- Tests check changes and removals, active turns, command overrides, and cache reuse.
+
 ## [PR #115](https://github.com/agoodkind/codex/pull/115)
 
 - The model picker now uses provider keys and HTTP headers from the latest local launch. Active turns keep their original values. Codex selects each key’s model cache separately and reports a missing variable when a launch removes the key.

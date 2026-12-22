@@ -47,10 +47,10 @@ impl RouteAwareClientPool {
         &self,
         request: RequestDraft,
     ) -> BoxFuture<'_, Result<HttpResponse, RouteAwareRequestError>> {
-        self.send_with_resolver(request, |request_url| {
+        codex_launch_environment::scope(self.send_with_resolver(request, |request_url| {
             self.http_client_factory
                 .resolve_proxy_route_async(request_url)
-        })
+        }))
         .boxed()
     }
 

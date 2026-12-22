@@ -173,6 +173,46 @@ pub struct HttpClientFactory {
     network_policy: NetworkPolicy,
 }
 
+// [ag] A cached WebSocket handshake also depends on the terminal's proxy and trust settings.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct TransportEnvironment(Option<[Option<String>; 8]>);
+
+impl TransportEnvironment {
+    pub fn current() -> Self {
+        Self(codex_launch_environment::snapshot().map(|snapshot| {
+            let vars = snapshot.vars();
+            [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "NO_PROXY",
+                "REQUEST_METHOD",
+                "CODEX_CA_CERTIFICATE",
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+            ]
+            .map(|key| {
+                vars.get(key)
+                    .or_else(|| match key {
+                        "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY" => {
+                            vars.get(&key.to_ascii_lowercase())
+                        }
+                        _ => None,
+                    })
+                    .cloned()
+            })
+        }))
+    }
+}
+
+impl fmt::Debug for TransportEnvironment {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TransportEnvironment")
+            .finish_non_exhaustive()
+    }
+}
+
 /// A pool is valid only for the same proxy route and native trust settings.
 /// If a lazy build falls back to another configuration, discard it on the next request.
 #[derive(PartialEq, Eq)]
@@ -180,6 +220,8 @@ pub struct HttpClientReuseKey {
     #[cfg(target_os = "macos")]
     trust: crate::native_roots::PlatformTrust,
     pub(crate) proxy: ProxyRouting,
+    // [ag] Match the selected proxy settings when reusing the outer transport.
+    environment: TransportEnvironment,
     pub(crate) fallback: OnceLock<()>,
 }
 
@@ -249,12 +291,13 @@ impl HttpClientFactory {
             return None;
         }
         #[cfg(target_os = "macos")]
-        let (proxy, trust) = tokio::task::spawn_blocking(|| {
-            let proxy = reusable_default_proxy(&ProcessEnv, macos::manual_proxies_disabled)?;
-            Some((proxy, crate::native_roots::platform_trust()?))
-        })
-        .await
-        .ok()??;
+        let (proxy, trust) =
+            tokio::task::spawn_blocking(codex_launch_environment::capture_blocking(|| {
+                let proxy = reusable_default_proxy(&ProcessEnv, macos::manual_proxies_disabled)?;
+                Some((proxy, crate::native_roots::platform_trust()?))
+            }))
+            .await
+            .ok()??;
         Some(HttpClientReuseKey {
             #[cfg(target_os = "macos")]
             trust,
@@ -262,6 +305,7 @@ impl HttpClientFactory {
             proxy,
             #[cfg(not(target_os = "macos"))]
             proxy: ProxyRouting::TransportDefault,
+            environment: TransportEnvironment::current(),
             fallback: OnceLock::new(),
         })
     }
@@ -342,12 +386,18 @@ impl HttpClientFactory {
     /// to a direct route. Ordered PAC candidates are collapsed to one route on Windows and macOS;
     /// later proxy or `DIRECT` candidates are not retried after a connection failure.
     pub fn resolve_proxy_route(&self, request_url: &str) -> OutboundProxyRoute {
-        resolve_proxy_route(
+        if self.outbound_proxy_policy == OutboundProxyPolicy::ReqwestDefault
+            && codex_launch_environment::snapshot().is_some()
+        {
+            return apply_launch_bypass(launch_proxy_route(request_url), request_url);
+        }
+        let route = resolve_proxy_route(
             &ProcessEnv,
             request_url,
             self.outbound_proxy_policy,
             resolve_system_proxy,
-        )
+        );
+        apply_launch_bypass(route, request_url)
     }
 
     /// Resolves the proxy route for a concrete destination without blocking a Tokio worker.
@@ -359,7 +409,7 @@ impl HttpClientFactory {
             self.outbound_proxy_policy,
             OutboundProxyPolicy::ReqwestDefault
         ) {
-            return Ok(OutboundProxyRoute::TransportDefault);
+            return Ok(self.resolve_proxy_route(&request_url));
         }
 
         if let Some(route) = self.cached_proxy_route(&request_url) {
@@ -376,14 +426,15 @@ impl HttpClientFactory {
                 .await
                 .map_err(io::Error::other)?;
             let factory = self.clone();
-            tokio::task::spawn_blocking(move || {
+            let resolve = move || {
                 // Keep the permit with the blocking task: cancelling the caller must not allow a
                 // second PAC/WinHTTP lookup to start while this one is still running.
                 let _permit = permit;
                 factory.resolve_proxy_route(&request_url)
-            })
-            .await
-            .map_err(io::Error::other)
+            };
+            tokio::task::spawn_blocking(codex_launch_environment::capture_blocking(resolve))
+                .await
+                .map_err(io::Error::other)
         }
     }
 
@@ -395,6 +446,7 @@ impl HttpClientFactory {
         }
         cached_system_proxy_decision(&request_url)
             .map(|decision| route_from_system_decision(&ProcessEnv, env_proxy_kind, decision))
+            .map(|route| apply_launch_bypass(route, &request_url))
     }
 }
 
@@ -433,6 +485,43 @@ fn route_from_system_decision(
             no_proxy: None,
         },
         SystemProxyDecision::Unavailable { .. } => resolve_env_proxy_route(env, env_proxy_kind),
+    }
+}
+
+// [ag] Give the transport a concrete route. Its automatic discovery reads stale exports.
+fn launch_proxy_route(request_url: &str) -> OutboundProxyRoute {
+    if codex_launch_environment::var_os("REQUEST_METHOD").is_some() {
+        return OutboundProxyRoute::Direct;
+    }
+    resolve_env_proxy_route(&ProcessEnv, EnvProxyKind::from_request_url(request_url))
+}
+
+// The WebSocket dialer consults the process environment if a bypass list remains.
+fn apply_launch_bypass(route: OutboundProxyRoute, request_url: &str) -> OutboundProxyRoute {
+    if codex_launch_environment::snapshot().is_none() {
+        return route;
+    }
+    let OutboundProxyRoute::Proxy {
+        url,
+        no_proxy: Some(exclusions),
+    } = route
+    else {
+        return route;
+    };
+    let Ok(uri) = proxy_resolution_url(request_url).parse::<http::Uri>() else {
+        return OutboundProxyRoute::Direct;
+    };
+    let matcher = hyper_util::client::proxy::matcher::Matcher::builder()
+        .all("http://proxy.invalid")
+        .no(exclusions)
+        .build();
+    if matcher.intercept(&uri).is_none() {
+        OutboundProxyRoute::Direct
+    } else {
+        OutboundProxyRoute::Proxy {
+            url,
+            no_proxy: None,
+        }
     }
 }
 
@@ -945,7 +1034,7 @@ struct ProcessEnv;
 
 impl EnvSource for ProcessEnv {
     fn var(&self, key: &str) -> Option<String> {
-        std::env::var(key).ok()
+        codex_launch_environment::var(key).ok()
     }
 }
 

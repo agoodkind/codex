@@ -44,10 +44,12 @@ pub async fn read_provider_usage(
         let (resolved, factory) = if provider_uses_first_party_auth_path(info) {
             // Let a rotating login finish saving even if the usage read times out.
             let (credential, captured) =
-                tokio::spawn(async move { owner.auth_with_http_client_factory().await })
-                    .await
-                    .map_err(|_| "Could not resolve provider credentials for usage")?
-                    .ok_or("Sign in to your primary account to read gateway usage")?;
+                tokio::spawn(codex_protocol::launch_environment::scope(async move {
+                    owner.auth_with_http_client_factory().await
+                }))
+                .await
+                .map_err(|_| "Could not resolve provider credentials for usage")?
+                .ok_or("Sign in to your primary account to read gateway usage")?;
             // Keep the thread's transport settings, bound to the login selected before gateway OAuth.
             let policy = factory
                 .network_policy()
@@ -120,7 +122,7 @@ pub async fn read_provider_usage(
     };
     tokio::time::timeout(
         USAGE_TIMEOUT,
-        codex_protocol::launch_environment::scope_provider_request(request),
+        codex_protocol::launch_environment::scope(request),
     )
     .await
     .map_err(|_| "Gateway usage request timed out".to_string())?

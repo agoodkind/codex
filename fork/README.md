@@ -237,7 +237,11 @@ Each new interactive launch captures terminal exports before Codex reads its pri
 
 Every conversation on that server uses updated variables on its next turn, including conversations in Remote Control. For example, if a terminal removes an export before launching Codex, new turns omit that variable. Active turns finish with their original values. Each conversation retains its own working directory.
 
-The model picker reads `env_key` and `env_http_headers` from the latest launch. For example, after a new launch changes `WORK_API_KEY`, the picker uses the new key’s catalog. An active turn keeps its original key and headers. If a launch removes the key, Codex reports the missing variable even if the server started with a value.
+Each independent request also uses the environment in effect when it starts. For example, after a new launch changes `WORK_API_KEY`, the model picker uses the new key’s catalog. If a launch removes the key, Codex reports the missing variable even if the server started with a value.
+
+Provider login commands can read any export. When exports change, Codex runs each command the next time it needs that credential. If the command returns the same credential, Codex can reuse the model list. Changing only `PATH` also updates how Codex finds Git.
+
+Codex Apps and remote message boards use the current turn’s tokens. HTTP and WebSocket clients check proxy and certificate settings before they reuse a connection. Amazon Bedrock and Vertex AI use the current cloud settings.
 
 Explicit `shell_environment_policy.set` values override terminal exports for shell commands. Hooks and Model Context Protocol (MCP) servers apply their own access rules. Codex refreshes local MCP connections when variables they use change.
 
@@ -455,7 +459,12 @@ Fork Rust tests:
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Provider credentials](../codex-rs/model-provider/tests/provider_environment.rs) | `ag_provider_uses_launch_credentials_for_models_and_inference` |
-| [Turn isolation](../codex-rs/protocol/src/launch_environment.rs) | `ag_new_launch_replaces_exports_only_for_future_turns` |
+| [Turn isolation](../codex-rs/launch-environment/src/lib.rs) | `ag_active_tasks_keep_their_environment_across_launches`, `ag_new_launch_replaces_exports_only_for_future_turns` |
+| Provider login commands | `ag_command_auth_tracks_launch_output_and_keeps_active_turns` |
+| Cloud providers | `ag_container_credentials_follow_each_turn`, `ag_aws_sdk_uses_launch_keys_and_resolves_profiles_after_removal`, `ag_bedrock_selects_the_turn_bearer_and_region`, `ag_export_keeps_each_turn_aws_session`, `ag_vertex_routes_with_the_turn_project_and_location` |
+| Codex Apps and message boards | `ag_apps_detects_new_changed_and_removed_tokens`, `ag_remote_board_uses_each_turn_token` |
+| Proxy settings and certificates | `ag_clients_follow_the_turn_proxy_and_certificate_settings`, `ag_connect_uses_the_current_proxy_without_changing_an_active_turn` |
+| Internal Git commands | `ag_git_uses_the_turn_environment_before_command_overrides` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [Terminal selection](../codex-rs/tui/src/app_server_session.rs) | `ag_prompt_hook_context_only_sends_user_selected_local_values` |
 | [Prompt context](../codex-rs/core/src/session/turn_input_tests.rs) | `ag_prompt_hook_context_stays_with_the_live_input` |

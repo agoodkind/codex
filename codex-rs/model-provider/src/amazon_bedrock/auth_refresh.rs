@@ -1,8 +1,7 @@
+use codex_protocol::launch_environment::command_cache::CommandCache;
 use std::io::IsTerminal;
 use std::ops::Deref;
 use std::process::Stdio;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use codex_model_provider_info::AwsAuthRefreshConfig;
 use tokio::process::Command;
@@ -13,7 +12,7 @@ use tokio::sync::Semaphore;
 pub(crate) struct AwsAuthRecovery {
     config: AwsAuthRefreshConfig,
     refresh_lock: Semaphore,
-    generation: AtomicU64,
+    generation: CommandCache<u64>,
 }
 
 impl AwsAuthRecovery {
@@ -21,7 +20,7 @@ impl AwsAuthRecovery {
         Self {
             config,
             refresh_lock: Semaphore::new(/*permits*/ 1),
-            generation: AtomicU64::new(0),
+            generation: CommandCache::default(),
         }
     }
 
@@ -33,13 +32,14 @@ impl AwsAuthRecovery {
             ));
         }
 
-        let generation = self.generation.load(Ordering::Acquire);
+        let launches = self.generation.current();
+        let generation = *launches.lock().await;
         let _refresh_lock = self
             .refresh_lock
             .acquire()
             .await
             .map_err(std::io::Error::other)?;
-        if self.generation.load(Ordering::Acquire) != generation {
+        if *launches.lock().await != generation {
             return Ok(());
         }
 
@@ -51,6 +51,7 @@ impl AwsAuthRecovery {
                 &self.config.command,
             ))
         };
+        codex_protocol::launch_environment::apply(command.as_std_mut());
         command
             .args(self.config.args.iter().map(Deref::deref))
             .stdin(if interactive {
@@ -79,7 +80,7 @@ impl AwsAuthRecovery {
             })?;
 
         if status.success() {
-            self.generation.fetch_add(1, Ordering::Release);
+            *launches.lock().await = Some(generation.unwrap_or_default() + 1);
             Ok(())
         } else {
             Err(std::io::Error::other(format!(

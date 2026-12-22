@@ -102,6 +102,11 @@ pub trait ModelsEndpointClient: fmt::Debug + Send + Sync {
         true
     }
 
+    // [ag] Resolve command output before comparing this launch with a cached catalog.
+    fn prepare_command_auth(&self) -> ModelsEndpointFuture<'_, CoreResult<()>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
     /// Returns whether this provider can authenticate command-scoped requests.
     fn has_command_auth(&self) -> bool;
 
@@ -969,6 +974,13 @@ impl OpenAiModelsManager {
         // Command-auth providers retain their existing discovery behavior.
         if self.api_key_discovery_disabled() {
             return Ok(Resolution::Disabled);
+        }
+        if matches!(
+            mode,
+            CatalogLoadMode::Initialize
+                | CatalogLoadMode::Refresh(RefreshStrategy::OnlineIfUncached)
+        ) {
+            self.endpoint_client.prepare_command_auth().await?;
         }
         let should_refresh = self.should_refresh_models().await;
         if mode == CatalogLoadMode::Initialize

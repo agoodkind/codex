@@ -82,13 +82,11 @@ async fn ag_provider_uses_launch_credentials_for_models_and_inference() {
     // The second key must not overwrite the first key's disk cache.
     let cached = turn
         .clone()
-        .scope_provider(
-            models.try_model_catalog_with_origins(RefreshStrategy::Offline, factory.clone()),
-        )
+        .scope(models.try_model_catalog_with_origins(RefreshStrategy::Offline, factory.clone()))
         .await
         .unwrap();
     assert_eq!(cached[0].slug.as_str(), "first");
-    let active = turn.scope_provider(request()).await.unwrap();
+    let active = turn.scope(request()).await.unwrap();
     assert_eq!(active.auth_owner, Some(owner));
     assert_eq!(active.api_provider.headers["x-project"], "first");
     assert_eq!(

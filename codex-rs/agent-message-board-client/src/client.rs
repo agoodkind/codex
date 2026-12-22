@@ -55,6 +55,30 @@ use std::task::Poll;
 use std::time::Duration;
 use url::Url;
 
+// [ag] Look up a configured token again for each turn, including notification retries.
+#[derive(Clone)]
+enum BoardToken {
+    Fixed(AccessToken),
+    Environment(String),
+}
+
+impl BoardToken {
+    fn resolve(&self) -> Result<AccessToken> {
+        match self {
+            Self::Fixed(token) => Ok(token.clone()),
+            Self::Environment(name) => {
+                let value = codex_protocol::launch_environment::var(name).map_err(|_| {
+                    CodexErr::InvalidRequest(
+                        "message-board credential environment variable is missing or invalid"
+                            .into(),
+                    )
+                })?;
+                AccessToken::new(value).map_err(|err| CodexErr::InvalidRequest(err.to_string()))
+            }
+        }
+    }
+}
+
 /// A client for one session's board. Use the shared HTTP client's configured
 /// proxy and CA policy.
 #[derive(Clone)]
@@ -62,7 +86,7 @@ pub struct RemoteAgentMessageBoard {
     http: HttpClient,
     board_url: Url,
     board: SessionId,
-    token: AccessToken,
+    token: BoardToken,
     clock: Arc<dyn Fn(ThreadId) -> BoxFuture<'static, Result<DateTime<Utc>>> + Send + Sync>,
 }
 
@@ -73,6 +97,26 @@ impl RemoteAgentMessageBoard {
         endpoint: &str,
         board: SessionId,
         token: AccessToken,
+    ) -> anyhow::Result<Self> {
+        Self::with_token(http, endpoint, board, BoardToken::Fixed(token))
+    }
+
+    pub fn from_environment(
+        http: HttpClient,
+        endpoint: &str,
+        board: SessionId,
+        name: String,
+    ) -> anyhow::Result<Self> {
+        let token = BoardToken::Environment(name);
+        token.resolve()?;
+        Self::with_token(http, endpoint, board, token)
+    }
+
+    fn with_token(
+        http: HttpClient,
+        endpoint: &str,
+        board: SessionId,
+        token: BoardToken,
     ) -> anyhow::Result<Self> {
         let mut board_url = Url::parse(endpoint).context("invalid message-board endpoint")?;
         anyhow::ensure!(
@@ -109,7 +153,7 @@ impl RemoteAgentMessageBoard {
         let response = self
             .http
             .request(http::Method::PUT, self.url(""))
-            .bearer_auth(&self.token.0)
+            .bearer_auth(&self.token.resolve()?.0)
             .timeout(Duration::from_secs(/*secs*/ 30))
             .send()
             .await
@@ -121,7 +165,7 @@ impl RemoteAgentMessageBoard {
         let response = self
             .http
             .delete(self.url(""))
-            .bearer_auth(&self.token.0)
+            .bearer_auth(&self.token.resolve()?.0)
             .timeout(Duration::from_secs(/*secs*/ 30))
             .send()
             .await
@@ -141,7 +185,7 @@ impl RemoteAgentMessageBoard {
         let response = self
             .http
             .post(self.url("/members"))
-            .bearer_auth(&self.token.0)
+            .bearer_auth(&self.token.resolve()?.0)
             .json(&Registration { members })
             .timeout(Duration::from_secs(/*secs*/ 30))
             .send()
@@ -163,7 +207,7 @@ impl RemoteAgentMessageBoard {
             deadline,
             self.http
                 .post(self.url("/notifications"))
-                .bearer_auth(&self.token.0)
+                .bearer_auth(&self.token.resolve()?.0)
                 .json(&Watch {
                     caller,
                     turn_id: turn_id.clone(),
@@ -296,7 +340,7 @@ impl RemoteAgentMessageBoard {
         let response = self
             .http
             .post(self.url("/call"))
-            .bearer_auth(&self.token.0)
+            .bearer_auth(&self.token.resolve()?.0)
             .header("content-type", "application/json")
             .body(body)
             .timeout(Duration::from_secs(/*secs*/ 30))

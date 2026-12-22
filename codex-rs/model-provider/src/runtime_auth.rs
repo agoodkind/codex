@@ -72,7 +72,7 @@ pub(crate) async fn select_runtime_auth_for_source(
 pub(crate) async fn finish_runtime_selection(
     selection: impl Future<Output = Result<RuntimeAuth, RuntimeAuthError>> + Send + 'static,
 ) -> Result<RuntimeAuth, RuntimeAuthError> {
-    tokio::spawn(selection).await?
+    tokio::spawn(codex_protocol::launch_environment::scope(selection)).await?
 }
 
 pub(crate) fn resource_selection(

@@ -124,7 +124,7 @@ async fn with_baseline_lock<T: Send + 'static>(
     operation: impl FnOnce(&Path) -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
     let root = root.to_owned();
-    task::spawn_blocking(move || {
+    let run = codex_protocol::launch_environment::capture_blocking(move || {
         fs::create_dir_all(&root)?;
         let root = fs::canonicalize(root)?;
         let control = baseline_control(&root);
@@ -150,8 +150,8 @@ async fn with_baseline_lock<T: Send + 'static>(
             .open(control.join("codex-baseline.lock"))?;
         lock.lock().context("lock git baseline")?;
         operation(&root)
-    })
-    .await?
+    });
+    task::spawn_blocking(run).await?
 }
 
 fn baseline_control(root: &Path) -> PathBuf {

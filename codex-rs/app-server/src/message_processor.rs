@@ -1248,18 +1248,18 @@ impl MessageProcessor {
                     session.app_server_client_name().unwrap_or("none"),
                 );
                 // Keep queued requests small to avoid large stack temporaries during construction.
-                let result = originator
-                    .scope(Box::pin(
-                        processor_for_request.handle_initialized_client_request(
-                            connection_request_id,
-                            codex_request,
-                            request_context,
-                            session,
-                            event_stream_ready,
-                            search_cancel_target,
-                        ),
-                    ))
-                    .await;
+                // [ag] A request uses the exports in effect when it starts running.
+                let request = processor_for_request.handle_initialized_client_request(
+                    connection_request_id,
+                    codex_request,
+                    request_context,
+                    session,
+                    event_stream_ready,
+                    search_cancel_target,
+                );
+                let result =
+                    codex_protocol::launch_environment::scope(originator.scope(Box::pin(request)))
+                        .await;
                 if let Err(error) = result {
                     processor.outgoing.send_error(error_request_id, error).await;
                 }

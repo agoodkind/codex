@@ -355,6 +355,7 @@ pub struct NetworkProxyState {
     pub(crate) local_binding_policy: LocalBindingPolicy,
     standalone: bool,
     pub(crate) proxy_private_ips_via_upstream: bool,
+    pub(crate) turn_proxy: Arc<std::sync::RwLock<Option<crate::upstream::ProxyConfig>>>,
     pub(crate) tcp_upstream_proxy: Option<crate::TcpUpstreamProxy>,
     reloader: Arc<dyn ConfigReloader>,
     blocked_request_observer: Arc<RwLock<Option<Arc<dyn BlockedRequestObserver>>>>,
@@ -401,6 +402,7 @@ impl Clone for NetworkProxyState {
             local_binding_policy: self.local_binding_policy,
             standalone: self.standalone,
             proxy_private_ips_via_upstream: self.proxy_private_ips_via_upstream,
+            turn_proxy: Arc::clone(&self.turn_proxy),
             tcp_upstream_proxy: self.tcp_upstream_proxy.clone(),
             reloader: self.reloader.clone(),
             blocked_request_observer: self.blocked_request_observer.clone(),
@@ -575,6 +577,7 @@ impl NetworkProxyState {
             local_binding_policy,
             standalone: false,
             proxy_private_ips_via_upstream: false,
+            turn_proxy: Arc::default(),
             tcp_upstream_proxy: None,
             reloader,
             blocked_request_observer: Arc::new(RwLock::new(blocked_request_observer)),
@@ -777,12 +780,10 @@ impl NetworkProxyState {
         env: &mut HashMap<String, String>,
         environment_id: Option<&str>,
     ) {
-        let parent_env = std::env::vars_os()
-            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-            .collect();
+        let environment = codex_launch_environment::EnvironmentSnapshot::current();
         let credential_broker = self.credential_broker();
         credential_broker.discover_parent_credentials_for_environment(
-            &parent_env,
+            environment.vars(),
             env,
             environment_id,
         );

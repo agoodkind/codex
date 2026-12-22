@@ -30,8 +30,8 @@ use tokio_tungstenite::tungstenite::http::header::SET_COOKIE;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::AsyncIo;
-use crate::TcpNodelay;
 use crate::WebSocketConnector;
+use crate::WebSocketTlsMode;
 
 #[tokio::test]
 async fn websocket_handshakes_share_routing_cookies_and_respect_cookie_scope() {
@@ -179,11 +179,11 @@ async fn websocket_handshakes_share_routing_cookies_and_respect_cookie_scope() {
     let last_request = requests.len() - 1;
     for (index, (url, explicit_cookie)) in requests.into_iter().enumerate() {
         // Separate connector/factory instances must still see the shared routing cookie.
-        let connector = WebSocketConnector {
-            http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-            tls_config: Some(Arc::clone(&tls_config)),
-            tcp_nodelay: TcpNodelay::Default,
-        };
+        let connector = WebSocketConnector::new_with_tls_mode(
+            &HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+            WebSocketTlsMode::Rustls(Arc::clone(&tls_config)),
+        )
+        .unwrap();
         let mut request = url.into_client_request().unwrap();
         if let Some(cookie) = explicit_cookie {
             request

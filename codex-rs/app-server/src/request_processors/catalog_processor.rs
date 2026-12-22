@@ -179,17 +179,6 @@ impl CatalogRequestProcessor {
         &self,
         params: ModelListParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        // [ag] Check the key and read its catalog under the same launch environment.
-        codex_protocol::launch_environment::scope_provider_request(
-            self.model_list_for_provider(params),
-        )
-        .await
-    }
-
-    async fn model_list_for_provider(
-        &self,
-        params: ModelListParams,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let (config, models_manager) = match params.model_provider.as_deref() {
             None => self
                 .model_catalog

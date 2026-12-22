@@ -1,0 +1,256 @@
+//! [ag] Replace child environments without changing daemon process variables.
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fmt;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::RwLock;
+
+pub mod command_cache;
+
+pub const CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR: &str = "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN";
+pub const OPENAI_FEDERATION_RULE_ID_ENV_VAR: &str = "OPENAI_FEDERATION_RULE_ID";
+pub const OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR: &str = "OPENAI_IDENTITY_TOKEN_FILE";
+pub const OPENAI_IDENTITY_TOKEN_SOURCE_ENV_VAR: &str = "OPENAI_IDENTITY_TOKEN_SOURCE";
+pub const OPENAI_SPIFFE_AUDIENCE_ENV_VAR: &str = "OPENAI_SPIFFE_AUDIENCE";
+pub const OPENAI_SPIFFE_ID_ENV_VAR: &str = "OPENAI_SPIFFE_ID";
+pub const SPIFFE_ENDPOINT_SOCKET_ENV_VAR: &str = "SPIFFE_ENDPOINT_SOCKET";
+pub const OPENAI_WORKLOAD_IDENTITY_CONTEXT_ENV_VAR: &str = "OPENAI_WORKLOAD_IDENTITY_CONTEXT";
+
+/// Environment variables that model-reachable child processes must not inherit.
+pub const NON_INHERITABLE_ENV_VARS: &[&str] = &[
+    CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR,
+    "NODE_REPL_AUTH_TOKEN",
+    "CODEX_GUARDIAN_DECISIONS_API_KEY",
+    OPENAI_FEDERATION_RULE_ID_ENV_VAR,
+    OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR,
+    OPENAI_IDENTITY_TOKEN_SOURCE_ENV_VAR,
+    OPENAI_SPIFFE_AUDIENCE_ENV_VAR,
+    OPENAI_SPIFFE_ID_ENV_VAR,
+    OPENAI_WORKLOAD_IDENTITY_CONTEXT_ENV_VAR,
+];
+
+pub fn is_non_inheritable_env_var(name: &str) -> bool {
+    NON_INHERITABLE_ENV_VARS
+        .iter()
+        .any(|restricted| restricted.eq_ignore_ascii_case(name))
+}
+
+type Variables = HashMap<String, String>;
+static LAUNCH: Mutex<Option<std::io::Result<Variables>>> = Mutex::new(None);
+static CURRENT: RwLock<Option<EnvironmentSnapshot>> = RwLock::new(None);
+
+// [ag] Each operation keeps its launch environment until it finishes.
+tokio::task_local! {
+    static ACTIVE: EnvironmentSnapshot;
+}
+
+pub fn snapshot() -> Option<EnvironmentSnapshot> {
+    ACTIVE
+        .try_with(Clone::clone)
+        .ok()
+        .or_else(EnvironmentSnapshot::managed_current)
+}
+
+pub fn var(name: &str) -> Result<String, std::env::VarError> {
+    match snapshot() {
+        Some(environment) => environment
+            .vars()
+            .get(name)
+            .cloned()
+            .ok_or(std::env::VarError::NotPresent),
+        None => std::env::var(name),
+    }
+}
+
+pub fn var_os(name: &str) -> Option<OsString> {
+    match snapshot() {
+        Some(environment) => environment.vars().get(name).map(OsString::from),
+        None => std::env::var_os(name),
+    }
+}
+
+/// Apply the snapshot before adding command-specific overrides.
+pub fn apply(command: &mut std::process::Command) {
+    if let Some(environment) = snapshot() {
+        command.env_clear().envs(environment.vars());
+    }
+}
+
+pub fn capture_blocking<R>(operation: impl FnOnce() -> R) -> impl FnOnce() -> R {
+    let environment = snapshot();
+    move || match environment {
+        Some(environment) => ACTIVE.sync_scope(environment, operation),
+        None => operation(),
+    }
+}
+
+// Capture before spawning because Tokio does not inherit task-local values.
+pub fn scope<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    let environment = snapshot();
+    async move {
+        match environment {
+            Some(environment) => environment.scope(future).await,
+            None => future.await,
+        }
+    }
+}
+
+fn exported() -> Variables {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
+/// Capture exports before dotenv or temporary PATH changes.
+pub fn capture_launch() {
+    let mut vars = std::env::vars_os()
+        .map(|(key, value)| {
+            let invalid = |_| std::io::Error::other("Cannot synchronize non-UTF-8 shell exports");
+            Ok((
+                key.into_string().map_err(invalid)?,
+                value.into_string().map_err(invalid)?,
+            ))
+        })
+        .collect::<std::io::Result<Variables>>();
+    if let Ok(exports) = &mut vars {
+        scrub(exports);
+    }
+    *LAUNCH.lock().expect("launch environment lock") = Some(vars);
+}
+
+/// Only a new invocation may publish. A reconnect cannot replay old exports.
+pub fn take_launch() -> std::io::Result<Option<Variables>> {
+    LAUNCH
+        .lock()
+        .expect("launch environment lock")
+        .take()
+        .transpose()
+}
+
+#[derive(Clone)]
+pub struct EnvironmentSnapshot {
+    revision: u64,
+    variables: Arc<Variables>,
+}
+
+impl fmt::Debug for EnvironmentSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnvironmentSnapshot")
+            .field("revision", &self.revision)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for EnvironmentSnapshot {
+    fn default() -> Self {
+        Self::current()
+    }
+}
+
+fn scrub(vars: &mut Variables) {
+    vars.retain(|key, _| {
+        !is_non_inheritable_env_var(key)
+            && !matches!(
+                key.as_str(),
+                "CODEX_THREAD_ID"
+                    | "CODEX_SESSION_ID"
+                    | "CODEX_TOOL_CALL_ID"
+                    | "CODEX_PERMISSION_PROFILE"
+                    | "CODEX_VERSION"
+            )
+    });
+}
+
+impl EnvironmentSnapshot {
+    pub async fn scope<F: Future>(self, future: F) -> F::Output {
+        if self.is_managed() {
+            ACTIVE.scope(self, future).await
+        } else {
+            future.await
+        }
+    }
+
+    pub fn managed() -> bool {
+        CURRENT.read().expect("daemon environment lock").is_some()
+    }
+
+    // [ag] A successor may only inherit exports that a managed launch published.
+    pub fn managed_current() -> Option<Self> {
+        CURRENT.read().expect("daemon environment lock").clone()
+    }
+
+    pub fn current() -> Self {
+        snapshot().unwrap_or_else(|| Self {
+            revision: 0,
+            variables: Arc::new(exported()),
+        })
+    }
+
+    pub fn from_vars(mut vars: Variables) -> Self {
+        scrub(&mut vars);
+        Self {
+            revision: 1,
+            variables: Arc::new(vars),
+        }
+    }
+
+    pub fn vars(&self) -> &Variables {
+        &self.variables
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn is_managed(&self) -> bool {
+        self.revision != 0
+    }
+
+    pub fn downgrade(&self) -> std::sync::Weak<Variables> {
+        Arc::downgrade(&self.variables)
+    }
+}
+
+fn replace(current: &mut Option<EnvironmentSnapshot>, vars: Variables) -> u64 {
+    let mut next = EnvironmentSnapshot::from_vars(vars);
+    if let Some(previous) = current {
+        if previous.variables == next.variables {
+            return previous.revision;
+        }
+        next.revision = previous.revision + 1;
+    }
+    let revision = next.revision;
+    *current = Some(next);
+    revision
+}
+
+pub fn publish(vars: Variables) -> u64 {
+    replace(&mut CURRENT.write().expect("daemon environment lock"), vars)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ag_active_tasks_keep_their_environment_across_launches() {
+        publish(Variables::from([("PROJECT".into(), "first".into())]));
+        let original = snapshot().unwrap();
+        let task = scope(async {
+            let read = capture_blocking(|| var("PROJECT").unwrap());
+            tokio::task::spawn_blocking(read).await.unwrap()
+        });
+        publish(Variables::from([("PROJECT".into(), "second".into())]));
+        assert_eq!(tokio::spawn(task).await.unwrap(), "first");
+        assert_eq!(var("PROJECT").unwrap(), "second");
+        assert_eq!(
+            publish(snapshot().unwrap().vars().clone()),
+            original.revision() + 1
+        );
+        publish(Variables::new());
+        assert!(var_os("PROJECT").is_none());
+        assert!(var_os("PATH").is_none());
+        assert!(!format!("{original:?}").contains("first"));
+    }
+}

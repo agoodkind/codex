@@ -84,6 +84,13 @@ impl GatewayAuthManager {
         ))))
     }
 
+    pub(crate) fn cached_export(&self) -> Option<Arc<str>> {
+        match &self.0 {
+            GatewayCredentialSource::Export(export) => export.cached(),
+            GatewayCredentialSource::OAuth(_) => None,
+        }
+    }
+
     pub async fn resolve_access_token(&self) -> Result<Arc<str>> {
         match &self.0 {
             GatewayCredentialSource::Export(export) => export.token().await,

@@ -83,6 +83,7 @@ members = [
     "ext/web-search",
     "external-agent-migration",
     "keyring-store",
+    "launch-environment",
     "file-search",
     "file-watcher",
     "linux-sandbox",
@@ -272,6 +273,7 @@ codex-guardian-context = { path = "guardian-context" }
 codex-hooks = { path = "hooks" }
 codex-history = { path = "history" }
 codex-keyring-store = { path = "keyring-store" }
+codex-launch-environment = { path = "launch-environment" }
 codex-linux-sandbox = { path = "linux-sandbox" }
 codex-lmstudio = { path = "lmstudio" }
 codex-login = { path = "login" }
@@ -376,6 +378,7 @@ async-stream = "0.3.6"
 aws-config = "1"
 aws-credential-types = "1"
 aws-lc-rs = "1.18.1"
+aws-runtime = "1"
 aws-sigv4 = "1"
 aws-smithy-runtime-api = { version = "1", features = ["client", "http-1x"] }
 aws-smithy-types = { version = "1", features = ["http-body-1-x"] }

@@ -69,8 +69,8 @@ impl GcpModelProvider {
             return Ok(Some(base_url));
         }
 
-        let project = std::env::var(GOOGLE_CLOUD_PROJECT_ENV_VAR).ok();
-        let location = std::env::var(GOOGLE_CLOUD_LOCATION_ENV_VAR).ok();
+        let project = codex_protocol::launch_environment::var(GOOGLE_CLOUD_PROJECT_ENV_VAR).ok();
+        let location = codex_protocol::launch_environment::var(GOOGLE_CLOUD_LOCATION_ENV_VAR).ok();
         vertex_base_url(&self.info, project.as_deref(), location.as_deref()).map(Some)
     }
 }

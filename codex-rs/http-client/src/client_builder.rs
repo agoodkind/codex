@@ -228,6 +228,7 @@ impl HttpClientBuilder {
     ) -> Result<HttpClient, BuildRouteAwareHttpClientError> {
         if http_client_factory.network_policy().is_managed()
             || http_client_factory.protects_sensitive_headers()
+            || codex_launch_environment::snapshot().is_some()
         {
             return Ok(crate::RouteAwareClientPool::with_builder(
                 http_client_factory.clone(),
@@ -265,7 +266,9 @@ impl HttpClientBuilder {
         route_class: ClientRouteClass,
         route: &OutboundProxyRoute,
     ) -> Result<TransportClient, BuildRouteAwareHttpClientError> {
-        self.chatgpt_cookie_store = http_client_factory.chatgpt_cookie_store();
+        self.chatgpt_cookie_store = http_client_factory
+            .chatgpt_cookie_store()
+            .or(self.chatgpt_cookie_store);
         let explicit_roots = self.tls.root_certificate.is_some();
         let (builder, request_logging, default_headers) = self.into_reqwest_parts();
         let inner = if explicit_roots {
@@ -305,10 +308,19 @@ impl HttpClientBuilder {
     /// traffic must use [`Self::build_respecting_outbound_proxy_policy`] or
     /// [`HttpClientFactory::build_client`].
     pub fn build_direct(mut self) -> Result<HttpClient, BuildCustomCaTransportError> {
+        if codex_launch_environment::snapshot().is_some() {
+            return Ok(self.launch_pool().with_direct_proxy().into_client());
+        }
         let request_logging = self.request_logging;
         let default_headers = self.default_headers.take().unwrap_or_default();
         build_reqwest_client_with_custom_ca(self.reqwest_builder(ProxyRouting::Direct))
             .map(|inner| HttpClient::from_parts(inner, request_logging, default_headers))
+    }
+
+    // [ag] Reuse connections only while the route and trust settings match the request.
+    fn launch_pool(self) -> crate::RouteAwareClientPool {
+        let factory = HttpClientFactory::new(crate::OutboundProxyPolicy::ReqwestDefault);
+        crate::RouteAwareClientPool::with_builder(factory, ClientRouteClass::Other, self)
     }
 
     /// Builds a transport-default client while preserving the legacy custom-CA fallback.
@@ -322,6 +334,9 @@ impl HttpClientBuilder {
         note = "legacy custom-CA fallback only; use HttpClientFactory::build_client or build_respecting_outbound_proxy_policy"
     )]
     pub fn build_with_transport_default_proxy_and_custom_ca_fallback(self) -> HttpClient {
+        if codex_launch_environment::snapshot().is_some() {
+            return self.launch_pool().into_client();
+        }
         HttpClient {
             backend: HttpClientBackend::Direct(
                 self.build_with_custom_ca_fallback(ProxyRouting::TransportDefault),
@@ -339,6 +354,9 @@ impl HttpClientBuilder {
         note = "legacy custom-CA fallback only; use build_direct and propagate construction errors"
     )]
     pub fn build_direct_with_custom_ca_fallback(self) -> HttpClient {
+        if codex_launch_environment::snapshot().is_some() {
+            return self.launch_pool().with_direct_proxy().into_client();
+        }
         HttpClient {
             backend: HttpClientBackend::Direct(
                 self.build_with_custom_ca_fallback(ProxyRouting::Direct),

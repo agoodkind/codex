@@ -31,6 +31,35 @@ use crate::tls_backend_fallback::RustlsClientCache;
 
 const MAX_CACHED_ROUTES: usize = 16;
 
+// [ag] A connection can only serve requests that use the same route and trust inputs.
+#[derive(Clone, Hash, PartialEq, Eq)]
+pub(crate) struct TransportKey {
+    route: OutboundProxyRoute,
+    trust: CertificateEnvironment,
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+pub struct CertificateEnvironment(Option<[Option<String>; 3]>);
+
+impl CertificateEnvironment {
+    pub fn current() -> Self {
+        Self(codex_launch_environment::snapshot().map(|environment| {
+            ["CODEX_CA_CERTIFICATE", "SSL_CERT_FILE", "SSL_CERT_DIR"]
+                .map(|name| environment.vars().get(name).cloned())
+        }))
+    }
+}
+
+impl TransportKey {
+    pub(crate) fn new(route: &OutboundProxyRoute) -> Self {
+        let trust = CertificateEnvironment::current();
+        Self {
+            route: route.clone(),
+            trust,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum CustomCaFallback {
     LegacyDirect,
@@ -64,7 +93,7 @@ pub struct RouteAwareClientPool {
     pub(super) default_headers: HeaderMap,
     custom_ca_fallback: CustomCaFallback,
     direct_proxy: bool,
-    clients: Arc<Mutex<HashMap<OutboundProxyRoute, TransportClient>>>,
+    clients: Arc<Mutex<HashMap<TransportKey, TransportClient>>>,
     client_build: Arc<tokio::sync::Mutex<ClientBuildState>>,
     rustls_clients: Option<RustlsClientCache>,
 }
@@ -332,7 +361,10 @@ impl RouteAwareClientPool {
             pool.route_class,
             &route,
         )?;
-        pool.clients = Arc::new(Mutex::new(HashMap::from([(route, client)])));
+        pool.clients = Arc::new(Mutex::new(HashMap::from([(
+            TransportKey::new(&route),
+            client,
+        )])));
         Ok(pool)
     }
 
@@ -538,6 +570,7 @@ impl RouteAwareClientPool {
             .await
             .map_err(RouteAwareClientPoolError::BuildTask)?;
         }
+        let key = TransportKey::new(&route);
         if let Some(rustls_clients) = self.rustls_clients.as_ref()
             && let Ok(url) = reqwest::Url::parse(request_url)
             && rustls_clients.requires_rustls(&url, &route)
@@ -552,7 +585,7 @@ impl RouteAwareClientPool {
                     panic!("route-aware client cache lock should not be poisoned: {error}")
                 }
             };
-            if let Some(client) = clients.get(&route) {
+            if let Some(client) = clients.get(&key) {
                 return Ok((route, client.clone(), SelectedTlsBackend::TransportDefault));
             }
         }
@@ -562,20 +595,22 @@ impl RouteAwareClientPool {
             let clients = self.clients.lock().unwrap_or_else(|error| {
                 panic!("route-aware client cache lock should not be poisoned: {error}")
             });
-            if let Some(client) = clients.get(&route) {
+            if let Some(client) = clients.get(&key) {
                 return Ok((route, client.clone(), SelectedTlsBackend::TransportDefault));
             }
         }
         let client_builder = self.client_builder_for_route();
         let pool = self.clone();
         let build_route = route.clone();
-        let client = tokio::task::spawn_blocking(move || {
+        let build = move || {
             // A timed-out caller must not release the slot or discard a successful build.
             let _build_permit = build_permit;
-            let client = match (
-                pool.http_client_factory.outbound_proxy_policy(),
-                pool.custom_ca_fallback,
-            ) {
+            let fallback = if codex_launch_environment::snapshot().is_some() {
+                CustomCaFallback::Disabled
+            } else {
+                pool.custom_ca_fallback
+            };
+            let client = match (pool.http_client_factory.outbound_proxy_policy(), fallback) {
                 (_, CustomCaFallback::LegacyDirect) => {
                     Ok(client_builder.build_with_custom_ca_fallback(ProxyRouting::Direct))
                 }
@@ -604,11 +639,12 @@ impl RouteAwareClientPool {
             {
                 clients.remove(&route_to_evict);
             }
-            clients.insert(build_route, client.clone());
+            clients.insert(key, client.clone());
             Ok::<_, BuildRouteAwareHttpClientError>(client)
-        })
-        .await
-        .map_err(RouteAwareClientPoolError::BuildTask)??;
+        };
+        let client = tokio::task::spawn_blocking(codex_launch_environment::capture_blocking(build))
+            .await
+            .map_err(RouteAwareClientPoolError::BuildTask)??;
         Ok((route, client, SelectedTlsBackend::TransportDefault))
     }
 
@@ -618,7 +654,8 @@ impl RouteAwareClientPool {
                 == OutboundProxyPolicy::RespectSystemProxy
                 || self.http_client_factory.network_policy().is_managed()
                 || self.http_client_factory.protects_sensitive_headers()
-                || self.rustls_clients.is_some())
+                || self.rustls_clients.is_some()
+                || codex_launch_environment::snapshot().is_some())
     }
 
     fn client_builder_for_route(&self) -> HttpClientBuilder {

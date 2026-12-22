@@ -42,8 +42,9 @@ impl TurnLifecycleContributor for Notifications {
             };
             let turn_id = input.turn_id.to_owned();
             let (first_attempt_tx, first_attempt_rx) = oneshot::channel();
+            let spawn = |task| tokio::spawn(codex_protocol::launch_environment::scope(task));
             input.turn_store.insert(Receiver {
-                _task: AbortOnDropHandle::new(tokio::spawn(async move {
+                _task: AbortOnDropHandle::new(spawn(async move {
                     let mut first_attempt_tx = Some(first_attempt_tx);
                     loop {
                         let connection = board.notifications(caller, turn_id.clone()).await;

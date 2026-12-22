@@ -358,6 +358,15 @@ pub(crate) fn resolve_provider_auth(
         return Ok(Arc::new(auth));
     }
 
+    if provider.has_command_auth()
+        && auth.is_none()
+        && codex_protocol::launch_environment::snapshot().is_some()
+    {
+        return Err(CodexErr::InvalidRequest(
+            "The provider authentication command did not return a credential.".into(),
+        ));
+    }
+
     if !provider.requires_openai_auth && provider.auth.is_none() {
         return Ok(unauthenticated_auth_provider());
     }
