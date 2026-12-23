@@ -146,6 +146,7 @@ impl ThreadOpenState {
             if matches!(self.restriction, Some(Restriction::Provider(_))) {
                 app.cancel_thread_title_generation(thread_id);
                 app.threads
+                    .fork
                     .suggestions
                     .remove(&app.thread_view_key(thread_id));
             }

@@ -687,7 +687,7 @@ async fn check_opening(opening: Opening) -> Result<()> {
         ))
         .await?;
         drain_app_events(&mut fresh, &mut tui, &mut server, &mut events).await?;
-        fresh.threads.suggestions.clear();
+        fresh.threads.fork.suggestions.clear();
         fresh.chat_widget.clear_prompt_suggestion();
         boxed_future!(fresh.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)).await?;
         drain_app_events(&mut fresh, &mut tui, &mut server, &mut events).await?;

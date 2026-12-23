@@ -3431,10 +3431,10 @@ async fn try_run_sampling_request(
             break Ok(SamplingRequestResult {
                 lineage,
                 needs_follow_up,
-                completed_for_update: !*draining_for_mailbox && !tool_cancellation.is_cancelled(),
                 worker_self_stop: false,
                 mailbox_preempted,
                 last_agent_message,
+                completed_for_update: !*draining_for_mailbox && !tool_cancellation.is_cancelled(),
             });
         }
         let handle_responses = trace_span!(

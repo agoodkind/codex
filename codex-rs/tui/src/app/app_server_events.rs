@@ -971,8 +971,8 @@ impl App {
         // [ag] Reject tool and user requests from suggestion threads.
         if thread_id.is_some_and(|id| {
             let key = backend_id.thread(id);
-            self.threads.hidden_prompt_threads.contains(&key)
-                || self.threads.prompt_requests.contains_key(&key)
+            self.threads.fork.hidden_prompt_threads.contains(&key)
+                || self.threads.fork.prompt_requests.contains_key(&key)
         }) {
             if buffered_request
                 .reply

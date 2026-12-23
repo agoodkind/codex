@@ -28,7 +28,7 @@ impl ChatWidget {
     ) -> Option<String> {
         let active = &self.transcript.active_cell;
         let idle = self.thread_id == Some(thread_id)
-            && !self.side_conversation_active()
+            && !self.active_side_conversation
             && !self.blocks_direct_input
             && !self.config.ephemeral
             && !self.is_user_turn_pending_or_running()

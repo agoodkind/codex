@@ -1694,7 +1694,7 @@ async fn ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshol
     use codex_protocol::protocol::ProviderRateLimits;
 
     let (mut chat, mut rx, _) = make_chatwidget_manual(Some("gpt-5")).await;
-    chat.set_model_provider("custom");
+    chat.change_model_provider("custom");
     chat.requires_openai_auth = false;
     let mut usage = snapshot(96.0);
     usage.primary.as_mut().unwrap().window_duration_mins = Some(10080);

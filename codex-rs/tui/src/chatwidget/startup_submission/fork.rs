@@ -63,7 +63,7 @@ impl ChatWidget {
             && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, target)
         {
             self.set_collaboration_mask_from_user_action(mask);
-            if self.turn_lifecycle.pending_mode.is_some() {
+            if self.turn_lifecycle.fork.pending_mode.is_some() {
                 self.input_queue.startup_mode = StartupMode::Switching;
             } else if self.active_mode_kind() != target {
                 self.reject_startup_mode();
@@ -84,7 +84,7 @@ impl ChatWidget {
         }
         if !accepted {
             self.reject_startup_mode();
-        } else if self.turn_lifecycle.pending_mode.is_none() {
+        } else if self.turn_lifecycle.fork.pending_mode.is_none() {
             self.input_queue.startup_mode = StartupMode::Unchanged;
             self.submit_initial_user_message_if_pending();
         }

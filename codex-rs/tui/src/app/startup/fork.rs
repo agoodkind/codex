@@ -15,7 +15,7 @@ pub(super) fn share_request_status(
     others: &mut [AppServerSession],
 ) {
     for server in std::iter::once(server).chain(others) {
-        server.request_status = events.request_status.clone();
+        server.fork.request_status = events.request_status.clone();
     }
 }
 

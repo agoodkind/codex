@@ -421,11 +421,8 @@ pub(crate) struct AttachmentMetadata {
 }
 
 pub(crate) struct AppServerSession {
-    // [ag] Only the submitting terminal can identify its own environment.
-    hook_context: Option<HashMap<String, String>>,
+    pub(crate) fork: fork::SessionForkState, // [ag]
     backend_id: crate::backend_id::BackendId,
-    // [ag] Request-only views need the same server assignment as their owner.
-    pub(crate) request_status: crate::app_event_sender::RequestStatus,
     /// Owns events and the connection lifetime for live sessions. Request-only views share the
     /// request handle below and have no connection owner.
     connection_owner: Option<AppServerClient>,
@@ -452,8 +449,6 @@ pub(crate) struct AppServerSession {
     thread_params_mode: ThreadParamsMode,
     /// Explicit CLI provider selection, distinct from resolved configuration defaults.
     pub(crate) model_provider_override: Option<String>,
-    // [ag] The daemon may exit before the locked view finishes reading history.
-    update_preview: Option<Box<Thread>>,
     history_support: ThreadHistorySupport,
     pub(crate) thread_settings_update_supported: bool,
     cloud_turn_settings: user_message_submission::PendingCloudTurnSettings,
@@ -743,9 +738,8 @@ impl AppServerSession {
         thread_params_mode: ThreadParamsMode,
     ) -> Self {
         Self {
+            fork: Default::default(),
             backend_id,
-            hook_context: None,
-            request_status: crate::app_event_sender::RequestStatus::default(),
             connection_owner,
             request_handle,
             request_id_namespace: None,
@@ -766,7 +760,6 @@ impl AppServerSession {
             remote_cwd_override: None,
             thread_params_mode,
             model_provider_override: None,
-            update_preview: None,
             history_support: ThreadHistorySupport::Paginated,
             thread_settings_update_supported: true,
             cloud_turn_settings: Default::default(),
@@ -851,10 +844,10 @@ impl AppServerSession {
             self.thread_params_mode,
         );
         view.request_id_namespace = Some(Uuid::new_v4());
-        view.hook_context.clone_from(&self.hook_context);
-        view.request_status = self.request_status.clone();
+        view.fork.hook_context.clone_from(&self.fork.hook_context);
+        view.fork.request_status = self.fork.request_status.clone();
         if let Some(version) = self.server_version() {
-            view.request_status.connection = Some(version.to_owned());
+            view.fork.request_status.connection = Some(version.to_owned());
         }
         view.cloud_layout_slots = Arc::clone(&self.cloud_layout_slots);
         view.remote_cwd_override = self.remote_cwd_override.clone();
@@ -2534,7 +2527,7 @@ impl AppServerSession {
         cloud_selection: Option<&user_message_submission::CloudTurnSettings>,
     ) -> Result<TurnStartResponse> {
         let mut params = TurnStartParams {
-            client_context: self.hook_context.clone(),
+            client_context: self.fork.hook_context.clone(),
             thread_id: thread_id.to_string(),
             turn_trigger: Some(turn_trigger.to_string()),
             client_user_message_id: Some(client_user_message_id),

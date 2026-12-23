@@ -18,13 +18,13 @@ mod fork;
 
 impl App {
     pub(super) fn disconnect_backend(&mut self, owner: BackendId) {
-        self.forget_server_updates(owner);
         self.cloud_account_access_lost(owner);
         self.backend_registry.disconnect(owner);
         self.agents_overview
             .pending_pin_change
             .take_if(|(_, id)| *id == owner);
         self.invalidate_side_subscriptions(owner);
+        self.forget_server_updates(owner); // [ag]
         for pane in self.threads.sidebars.values_mut() {
             for doc in pane
                 .documents

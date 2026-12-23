@@ -126,7 +126,7 @@ impl ChatWidget {
     }
 
     pub(super) fn handle_service_tier_command_dispatch(&mut self, command: ServiceTierCommand) {
-        if self.side_conversation_active() {
+        if self.active_side_conversation {
             self.add_error_message(format!(
                 "'/{}' is unavailable in side conversations. {SIDE_SLASH_COMMAND_UNAVAILABLE_HINT}",
                 command.name
@@ -410,7 +410,7 @@ impl ChatWidget {
                 self.show_session_checkout_picker(ManagedWorktreeMode::New, /*name*/ None);
             }
             SlashCommand::Archive => {
-                if self.side_conversation_active() {
+                if self.active_side_conversation {
                     if let Some(target) = self.thread_id {
                         self.app_event_tx.send(AppEvent::RequestSideArchive(target));
                     }
@@ -1133,7 +1133,7 @@ impl ChatWidget {
                     self.restore_user_message_to_composer(user_message);
                     return;
                 }
-                if self.turn_lifecycle.pending_mode.is_some() {
+                if self.turn_lifecycle.fork.pending_mode.is_some() {
                     if self.input_queue.pending_plan_message.is_some() {
                         user_message.prepend_prefix("/plan ");
                         self.restore_user_message_to_composer(user_message);
@@ -1450,7 +1450,7 @@ impl ChatWidget {
             voice_command_enabled: self.realtime_conversation_available_for_thread,
             worktrees_enabled: self.local_worktree_operations,
             allow_elevate_sandbox,
-            side_conversation_active: self.side_conversation_active(),
+            side_conversation_active: self.active_side_conversation,
         }
     }
 
@@ -1515,7 +1515,7 @@ impl ChatWidget {
                 }
             }
             // Rejected mode commands won't open settings to restart the queue.
-            SlashCommand::Goal | SlashCommand::Persistent if self.side_conversation_active() => {
+            SlashCommand::Goal | SlashCommand::Persistent if self.active_side_conversation => {
                 QueueDrain::Continue
             }
             SlashCommand::Feedback
@@ -1562,7 +1562,7 @@ impl ChatWidget {
     }
 
     fn ensure_slash_command_allowed_in_side_conversation(&mut self, cmd: SlashCommand) -> bool {
-        if !self.side_conversation_active() || cmd.available_in_side_conversation() {
+        if !self.active_side_conversation || cmd.available_in_side_conversation() {
             return true;
         }
         self.add_error_message(format!(

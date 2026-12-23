@@ -169,6 +169,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::debug;
 use tracing::warn;
 
+// [ag] See fork.rs.
+mod fork;
+
 const DEFAULT_MODEL_DISPLAY_NAME: &str = "loading";
 const TRUSTED_ACCESS_FOR_CYBER_VERIFICATION_WARNING: &str = "Your conversations have multiple flags for possible cybersecurity risk. Responses may take longer because extra safety checks are on. To get authorized for security work, join the Trusted Access for Cyber program: https://chatgpt.com/cyber";
 const MEMORIES_ENABLE_NOTICE: &str = "Memories will be enabled in the next session.";
@@ -569,6 +572,7 @@ pub(crate) enum PendingCloudStatus {
 /// (which view gets Ctrl+C), while `ChatWidget` owns process-level decisions such as interrupting
 /// active work, arming the double-press quit shortcut, and requesting shutdown-first exit.
 pub(crate) struct ChatWidget {
+    pub(crate) fork: fork::WidgetForkState, // [ag]
     pub(crate) bidi_layout: bool,
     pub(crate) model_welcome: Option<crate::app::ModelWelcome>,
     pub(crate) empty_state_animation:
@@ -600,7 +604,6 @@ pub(crate) struct ChatWidget {
     has_codex_backend_auth: bool,
     model_catalog: Arc<ModelCatalog>,
     model_popup_request_id: Option<uuid::Uuid>,
-    provider_picker: provider_models::ProviderPicker,
     /// The inherited or invalidated catalog needs a forwarding check before starting a turn.
     pub(crate) daybreak_refresh_pending: bool,
     /// Cloud settings accepted for future turns. Serving model metadata comes from the session.
@@ -631,8 +634,6 @@ pub(crate) struct ChatWidget {
     /// Remote app servers cannot read image paths on the TUI host.
     pub(crate) snapshot_local_images: bool,
     pub(crate) thread_params_mode: crate::app_server_session::ThreadParamsMode,
-    // [ag] Keep discovery and invocation scoped to this editor.
-    mcp_commands: mcp_commands::CommandCatalog,
     pending_image_submission: Option<image_submission::PendingImageSubmission>,
     pub(crate) local_worktree_operations: bool,
     pub(crate) windows_sandbox_local_server: bool,
@@ -641,9 +642,6 @@ pub(crate) struct ChatWidget {
     #[cfg(any(target_os = "windows", test))]
     pub(crate) windows_sandbox_elevated_setup_complete: bool,
     token_info: Option<TokenUsageInfo>,
-    provider_usage: Vec<codex_protocol::protocol::ModelTokenUsage>,
-    provider_limits: provider_limits::ProviderLimits,
-    pub(crate) background_usage: crate::token_usage::BackgroundUsage,
     token_usage_pending: bool,
     // ChatGPT limits are shared across chats. Gateway spend belongs to this widget's thread.
     rate_limit_snapshots_by_limit_id: BTreeMap<String, RateLimitSnapshotDisplay>,
@@ -765,7 +763,7 @@ pub(crate) struct ChatWidget {
     pub(crate) cloud_task_login: std::sync::Weak<()>,
     thread_name: Option<String>,
     thread_rename_block_message: Option<String>,
-    side_storage: Option<crate::app_server_session::SideChatStorage>,
+    active_side_conversation: bool,
     pub(crate) opening_dot: Option<crate::dot::Opening>,
     pub(crate) dot_room: Option<String>,
     dot_typing: Option<crate::dot::cell::TypingIndicator>,

@@ -62,7 +62,7 @@ async fn ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_dr
             AppServerClient::Cloud(client),
             crate::ThreadParamsMode::Remote,
         );
-        server.request_status = sender.request_status.clone();
+        server.fork.request_status = sender.request_status.clone();
         let worker = tokio::spawn(async move {
             let command = commands.recv().await.unwrap();
             let CloudOperation::Request(request) = command.operation else {

@@ -9,6 +9,9 @@ use super::*;
 
 const PERSISTENT_MODEL_VIEW_ID: &str = "persistent-models";
 
+// [ag] Provider changes.
+mod fork;
+
 impl ChatWidget {
     pub(super) fn open_persistent_model_picker(&mut self) {
         let (model_ids, items): (Vec<_>, Vec<_>) = self
@@ -68,7 +71,7 @@ impl ChatWidget {
 
     pub(crate) fn dismiss_stale_model_picker(&mut self) {
         self.model_popup_request_id = None;
-        self.provider_picker.reset();
+        self.fork.provider_picker.reset();
         self.daybreak_refresh_pending = false;
         if let Some((fork_id, prompt)) = self.pending_safety_rewrite.take()
             && self.thread_id == Some(fork_id)
@@ -95,20 +98,11 @@ impl ChatWidget {
         }
     }
 
-    pub(crate) fn set_model_provider(&mut self, provider: &str) {
+    pub(super) fn set_model_provider(&mut self, provider: &str) {
         if self.config.model_provider_id != provider {
             // A menu or reset request from the previous provider may no longer apply.
             self.clear_pending_rate_limit_reset_requests();
-            if let Some(info) = self.config.model_providers.get(provider) {
-                self.config.model_provider = info.clone();
-            }
             self.config.model_provider_id = provider.to_owned();
-            // [ag] A provider ID can also be a ChatGPT bucket ID.
-            self.rate_limit_snapshots_by_limit_id.clear();
-            self.provider_usage_unavailable_for = None;
-            self.usage_notice_state.spend_notice = None;
-            self.refresh_backend_banner_visibility();
-            self.refresh_status_surfaces();
         }
         self.sync_usage_command_enabled();
         if self.thread_params_mode == crate::ThreadParamsMode::Cloud
@@ -210,7 +204,7 @@ impl ChatWidget {
         let loading = self.bottom_pane.active_view_id() == Some(MODEL_LOADING_VIEW_ID);
         // Another provider may still be usable when the current one fails.
         if loading
-            && self.provider_picker.waiting_for_providers()
+            && self.fork.provider_picker.waiting_for_providers()
             && !result
                 .as_ref()
                 .is_ok_and(|models| models.iter().any(|m| m.show_in_picker))
@@ -218,7 +212,7 @@ impl ChatWidget {
             return false;
         }
         self.bottom_pane.dismiss_view_by_id(MODEL_LOADING_VIEW_ID);
-        if loading && !self.provider_picker.has_providers() {
+        if loading && !self.fork.provider_picker.has_providers() {
             match &result {
                 Ok(presets) => self.open_model_popup_with_presets(presets.clone()),
                 Err(_) => self.add_error_message("Could not load models. Try /model again.".into()),

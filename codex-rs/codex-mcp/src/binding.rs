@@ -569,15 +569,8 @@ impl PreparedMcpCall {
                         on_progress,
                     };
                     self.connections
-                        .dispatch_tool(
-                            self.server_key(),
-                            &self.client,
-                            tool_name.clone(),
-                            arguments,
-                            policy_meta,
-                            options,
-                            admit,
-                        )
+                        .route(self.server_key(), &self.client)
+                        .call_tool(tool_name.clone(), arguments, policy_meta, options, admit)
                         .await
                         .with_context(|| {
                             format!("tool call failed for `{server_name}/{tool_name}`")

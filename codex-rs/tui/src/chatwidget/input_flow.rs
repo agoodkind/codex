@@ -385,11 +385,11 @@ impl ChatWidget {
     pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
         self.input_queue.wait_for_picker &=
             self.has_active_modal() || self.input_queue.picker_handoff.strong_count() > 0;
+        if self.cloud_connection_pending() || !self.app_event_tx.view_focused() {
+            return false;
+        }
         // [ag] Do not remove a queued prompt until this backend can start a turn.
-        if self.daemon_updating()
-            || self.cloud_connection_pending()
-            || !self.app_event_tx.view_focused()
-        {
+        if self.daemon_updating() {
             return false;
         }
         if self.thread_stream_disconnected

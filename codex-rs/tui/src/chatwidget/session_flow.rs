@@ -155,9 +155,9 @@ impl ChatWidget {
         if previous_thread_id != Some(session.thread_id) {
             self.effort_before_persistent.clear();
             if previous_thread_id.is_some() {
-                self.provider_limits = Default::default();
-                self.provider_usage.clear();
-                self.background_usage = Default::default();
+                self.fork.provider_limits = Default::default();
+                self.fork.provider_usage.clear();
+                self.fork.background_usage = Default::default();
             }
         }
         // Before the first thread, /model cannot open. Keep a populated catalog's
@@ -216,7 +216,7 @@ impl ChatWidget {
         // A server-only provider may already match the catalog even though bootstrap used
         // the client's default (for example, when the server returned an unscoped list).
         let provider_changed = self.config.model_provider_id != session.model_provider_id;
-        self.set_model_provider(&session.model_provider_id);
+        self.change_model_provider(&session.model_provider_id);
         if previous_thread_id != self.thread_id {
             if previous_thread_id.is_some() {
                 self.dismiss_getting_started();

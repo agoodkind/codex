@@ -145,27 +145,54 @@ impl BrowserHost {
     }
 }
 
+/// The client for one server. Chrome calls use the chat's own browser session.
+pub(crate) struct RoutedClient<'a> {
+    connections: &'a McpConnectionSet,
+    key: &'a McpServerKey,
+    client: &'a ManagedClient,
+}
+
+impl std::ops::Deref for RoutedClient<'_> {
+    type Target = ManagedClient;
+
+    fn deref(&self) -> &ManagedClient {
+        self.client
+    }
+}
+
 impl McpConnectionSet {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Preserve the negotiated tool call and its admission check."
-    )]
-    pub(crate) async fn dispatch_tool(
+    pub(crate) fn route<'a>(
+        &'a self,
+        key: &'a McpServerKey,
+        client: &'a ManagedClient,
+    ) -> RoutedClient<'a> {
+        RoutedClient {
+            connections: self,
+            key,
+            client,
+        }
+    }
+}
+
+impl RoutedClient<'_> {
+    pub(crate) async fn call_tool<'a>(
         &self,
-        key: &McpServerKey,
-        client: &ManagedClient,
         name: String,
         arguments: Option<Value>,
         metadata: impl Fn(&ServerCapabilities) -> Result<Option<Value>> + Send + Sync,
-        options: ToolCallOptions<'_>,
+        options: impl Into<ToolCallOptions<'a>>,
         admit: impl Fn() -> Result<()> + Send + Sync,
     ) -> Result<CallToolResult> {
-        let Some(host) = self.browser_host.as_ref().filter(|h| &h.key == key) else {
-            return client
+        let options = options.into();
+        let browser_host = self.connections.browser_host.as_ref();
+        let Some(host) = browser_host.filter(|host| &host.key == self.key) else {
+            return self
+                .client
                 .call_tool(name, arguments, metadata, options, admit)
                 .await;
         };
         let config = self
+            .connections
             .config
             .as_ref()
             .context("Missing browser MCP configuration")?;

@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #149](https://github.com/agoodkind/codex/pull/149)
+
+- Fork edits in `core`, `app-server`, `codex-mcp`, and `tui` are farther from lines that OpenAI changes. Three upstream functions match OpenAI’s versions again.
+- Five terminal interface structs store fork state in one `fork` field.
+- When Codex restores an unfinished answer to a question longer than 512 bytes, the shortened question ends with `…`.
+
 ## [PR #148](https://github.com/agoodkind/codex/pull/148)
 
 - macOS and Linux releases run ThinLTO in LLD and save each optimized module. The next release optimizes only the modules that changed.

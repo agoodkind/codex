@@ -27,7 +27,7 @@ async fn ag_request_failure_shows_and_logs_side_chat_owner_and_server_details() 
         AppServerClient::Cloud(client),
         crate::ThreadParamsMode::Remote,
     );
-    server.request_status = app.app_event_tx.request_status.clone();
+    server.fork.request_status = app.app_event_tx.request_status.clone();
     let operation = server.sidebar_fork(
         app.local_settings.clone(),
         app.side_fork_config(),
@@ -111,7 +111,7 @@ async fn ag_request_failure_reports_settings_cause_without_guessing_from_update_
         AppServerClient::Cloud(client),
         crate::ThreadParamsMode::Remote,
     );
-    server.request_status = app.app_event_tx.request_status.clone();
+    server.fork.request_status = app.app_event_tx.request_status.clone();
     app.app_event_tx.set_daemon_updating(owner, true);
     while events.try_recv().is_ok() {}
     for (result, reason) in [

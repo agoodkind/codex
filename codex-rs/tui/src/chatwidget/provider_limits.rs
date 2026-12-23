@@ -142,7 +142,7 @@ impl ChatWidget {
     }
 
     fn active_reading(&self) -> Option<&ProviderRateLimits> {
-        self.provider_limits.readings.get(&(
+        self.fork.provider_limits.readings.get(&(
             self.quota_provider_id().to_owned(),
             self.current_model().to_owned(),
         ))
@@ -187,7 +187,7 @@ impl ChatWidget {
 
     pub(super) fn receive_provider_limits(&mut self, reading: ProviderRateLimits) {
         let key = (reading.provider.clone(), reading.model.clone());
-        let previous = self.provider_limits.readings.get(&key);
+        let previous = self.fork.provider_limits.readings.get(&key);
         if previous.is_some_and(|old| old.observed_at_ms > reading.observed_at_ms) {
             return;
         }
@@ -211,7 +211,7 @@ impl ChatWidget {
                 }
             }
         }
-        self.provider_limits.readings.insert(key, reading);
+        self.fork.provider_limits.readings.insert(key, reading);
         for message in warnings {
             self.add_to_history(crate::history_cell::new_visible_warning_event(message));
         }
@@ -221,10 +221,11 @@ impl ChatWidget {
     }
 
     pub(super) fn tick_provider_limits(&mut self) {
-        for reading in self.background_usage.take_limits() {
+        for reading in self.fork.background_usage.take_limits() {
             self.receive_provider_limits(reading);
         }
         if self
+            .fork
             .provider_limits
             .next_update
             .is_some_and(|at| at <= Local::now().timestamp_millis())
@@ -238,6 +239,7 @@ impl ChatWidget {
         if id == OPENAI_PROVIDER_ID
             && (self.has_chatgpt_account
                 || self
+                    .fork
                     .provider_limits
                     .sections
                     .get(id)
@@ -276,9 +278,9 @@ impl ChatWidget {
 
     pub(super) fn start_provider_status(&mut self) {
         let request_id = Uuid::new_v4();
-        self.provider_limits.refresh = Some(request_id);
-        self.provider_limits.active_refresh_failed = false;
-        self.provider_limits.sections.clear();
+        self.fork.provider_limits.refresh = Some(request_id);
+        self.fork.provider_limits.active_refresh_failed = false;
+        self.fork.provider_limits.sections.clear();
         for id in self.status_provider_ids() {
             if id == self.quota_provider_id() && self.rate_limit_source().is_some() {
                 continue;
@@ -290,7 +292,8 @@ impl ChatWidget {
                     .get(&id)
                     .is_some_and(|info| info.usage_url.is_some())
             {
-                self.provider_limits
+                self.fork
+                    .provider_limits
                     .sections
                     .insert(id.clone(), vec![("Limits".into(), "Refreshing…".into())]);
                 self.app_event_tx.send(AppEvent::ReadProviderUsage {
@@ -308,7 +311,7 @@ impl ChatWidget {
         id: String,
         result: Result<GetAccountRateLimitsResponse, RateLimitReadError>,
     ) {
-        if self.provider_limits.refresh != Some(request_id)
+        if self.fork.provider_limits.refresh != Some(request_id)
             || self.active_status.upgrade().is_none()
         {
             return;
@@ -344,7 +347,7 @@ impl ChatWidget {
             Err(_) if id == OPENAI_PROVIDER_ID && !self.has_chatgpt_account => Vec::new(),
             Err(_) => vec![("Usage".into(), "Could not refresh".into())],
         };
-        self.provider_limits.sections.insert(id, rows);
+        self.fork.provider_limits.sections.insert(id, rows);
         self.update_provider_sections();
         self.request_redraw();
     }
@@ -355,7 +358,7 @@ impl ChatWidget {
             .get(&request_id)
             .is_some_and(|panel| panel.ptr_eq(&self.active_status))
         {
-            self.provider_limits.active_refresh_failed = true;
+            self.fork.provider_limits.active_refresh_failed = true;
         }
     }
 
@@ -363,6 +366,7 @@ impl ChatWidget {
         let now = Local::now().timestamp_millis();
         let report = self.active_status.upgrade();
         let next = self
+            .fork
             .provider_limits
             .readings
             .values()
@@ -370,14 +374,14 @@ impl ChatWidget {
             .filter_map(|(_, limit)| limit.resets_at_ms)
             .filter(|at| *at > now)
             .min();
-        self.provider_limits.next_update = next.map(|at| {
+        self.fork.provider_limits.next_update = next.map(|at| {
             if report.is_some() {
                 at.min(now + 1000)
             } else {
                 at
             }
         });
-        if let Some(at) = self.provider_limits.next_update {
+        if let Some(at) = self.fork.provider_limits.next_update {
             self.frame_requester
                 .schedule_frame_in(std::time::Duration::from_millis((at - now) as u64));
         }
@@ -400,6 +404,7 @@ impl ChatWidget {
                 .map(|(group, account)| (group.to_owned(), account.to_owned()));
             let mut rows = Vec::new();
             for reading in self
+                .fork
                 .provider_limits
                 .readings
                 .values()
@@ -407,7 +412,7 @@ impl ChatWidget {
             {
                 limit_rows(reading, now, &mut rows);
             }
-            if active && !self.provider_limits.sections.contains_key(&id) {
+            if active && !self.fork.provider_limits.sections.contains_key(&id) {
                 let snapshots = self
                     .rate_limit_snapshots_by_limit_id
                     .values()
@@ -425,15 +430,16 @@ impl ChatWidget {
                     .cloned()
                     .collect::<Vec<_>>();
                 rows.extend(provider_limit_rows(&snapshots));
-                if self.provider_limits.active_refresh_failed && self.uses_provider_limits() {
+                if self.fork.provider_limits.active_refresh_failed && self.uses_provider_limits() {
                     rows.push(("Usage".into(), "Could not refresh".into()));
                 }
-            } else if let Some(extra) = self.provider_limits.sections.get(&id) {
+            } else if let Some(extra) = self.fork.provider_limits.sections.get(&id) {
                 rows.extend(extra.iter().cloned());
             }
             let usage = self
+                .fork
                 .background_usage
-                .provider_rows(&self.provider_usage, Some(&id));
+                .provider_rows(&self.fork.provider_usage, Some(&id));
             // [ag] A built-in provider can exist without a configured account.
             if !active
                 && id == OPENAI_PROVIDER_ID

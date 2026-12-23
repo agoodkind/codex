@@ -89,7 +89,7 @@ impl ChatWidget {
         }
         if pending_draft.is_some()
             || !self.is_session_configured()
-            || self.turn_lifecycle.pending_mode.is_some()
+            || self.turn_lifecycle.fork.pending_mode.is_some()
             || self
                 .effective_collaboration_mode()
                 .model()

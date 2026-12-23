@@ -161,12 +161,12 @@ impl App {
                 .join(format!("{}.json", request.thread_id))
         });
         if !request.manual
-            && !self.threads.suggestions.contains_key(&key)
+            && !self.threads.fork.suggestions.contains_key(&key)
             && let Some(path) = &path
         {
             match TurnSuggestion::read(path).await {
                 Ok(Some(saved)) => {
-                    self.threads.suggestions.insert(key, saved);
+                    self.threads.fork.suggestions.insert(key, saved);
                 }
                 Ok(None) => {}
                 Err(err) => tracing::warn!(%err, "could not read saved prompt suggestion"),
@@ -174,6 +174,7 @@ impl App {
         }
         let saved = self
             .threads
+            .fork
             .suggestions
             .entry(key)
             .or_insert_with(|| TurnSuggestion {
@@ -219,6 +220,7 @@ impl App {
     ) {
         if let Some(saved) = self
             .threads
+            .fork
             .suggestions
             .get_mut(&backend.thread(request.thread_id))
             && saved.turn_id == request.turn_id
@@ -244,7 +246,7 @@ impl App {
         text: Option<String>,
     ) {
         let key = backend.thread(request.thread_id);
-        let Some(saved) = self.threads.suggestions.get_mut(&key) else {
+        let Some(saved) = self.threads.fork.suggestions.get_mut(&key) else {
             return;
         };
         if saved.turn_id != request.turn_id

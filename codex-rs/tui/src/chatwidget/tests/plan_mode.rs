@@ -1465,7 +1465,7 @@ async fn ag_inline_plan_waits_for_the_server_or_restores_the_prompt() {
     handle_turn_started(&mut chat, "running");
     chat.insert_str("/plan check the release notes");
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
-    assert_eq!(chat.turn_lifecycle.pending_mode, Some(ModeKind::Plan));
+    assert_eq!(chat.turn_lifecycle.fork.pending_mode, Some(ModeKind::Plan));
     assert_no_submit_op(&mut ops);
     chat.finish_mode_switch(ModeKind::Plan, Err(color_eyre::eyre::eyre!("turn ended")));
     assert_eq!(

@@ -4061,15 +4061,15 @@ impl App {
             } => {
                 let key = backend_id.thread(temporary_thread_id);
                 if !request.cancellation.is_cancelled() && self.backend_registry.owner(temporary_thread_id).is_none() {
-                    self.threads.prompt_requests.insert(key, sender);
+                    self.threads.fork.prompt_requests.insert(key, sender);
                     if registered.send(()).is_err() {
-                        self.threads.prompt_requests.remove(&key);
+                        self.threads.fork.prompt_requests.remove(&key);
                     }
                 }
             }
             AppEvent::PromptSuggestionFinished { backend_id, request, temporary_thread_id, text } => {
                 if let Some(id) = temporary_thread_id {
-                    self.threads.prompt_requests.remove(&backend_id.thread(id));
+                    self.threads.fork.prompt_requests.remove(&backend_id.thread(id));
                 }
                 Box::pin(self.finish_prompt_suggestion(backend_id, &request, text)).await;
             }
@@ -4109,7 +4109,7 @@ impl App {
                 let rename = matches!(destination, ThreadTitleDestination::RenameSuggestion { .. });
                 if let Some(id) = temporary_thread_id {
                     if rename {
-                        self.threads.prompt_requests.remove(&app_server.backend_id().thread(id));
+                        self.threads.fork.prompt_requests.remove(&app_server.backend_id().thread(id));
                     } else {
                         self.threads.temporary_structured_requests.remove(&id);
                     }

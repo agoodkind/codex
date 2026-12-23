@@ -52,3 +52,13 @@ impl InputQueue {
         })
     }
 }
+
+impl TurnInput {
+    /// Only this submission supplies the hook context.
+    pub(crate) fn client_context(&self) -> Option<std::collections::HashMap<String, String>> {
+        match self {
+            TurnInput::UserInput { metadata, .. } => metadata.client_context.clone(),
+            _ => None,
+        }
+    }
+}

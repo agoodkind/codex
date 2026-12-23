@@ -140,6 +140,7 @@ impl App {
                 .is_some_and(|side| side.storage == SideChatStorage::Temporary);
         let home = &self.local_settings.codex_home;
         self.threads
+            .fork
             .title_history
             .entry(key)
             .or_insert_with(|| TitleHistory {
@@ -207,7 +208,7 @@ impl App {
             return;
         }
         let model = Sample::Review(&title).model(widget);
-        let usage = widget.background_usage.clone();
+        let usage = widget.fork.background_usage.clone();
         let destination = ThreadTitleDestination::Review;
         let cancellation = CancellationToken::new();
         self.threads

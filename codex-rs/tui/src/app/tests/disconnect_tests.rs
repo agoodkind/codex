@@ -817,7 +817,7 @@ async fn ag_handoff_timeout_keeps_retrying_and_preserves_the_draft() -> Result<(
         /*remote_cwd*/ None,
         crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
         app.reconnect.presentation.clone(),
-        Arc::clone(&app.reconnect.retry_now),
+        Arc::clone(&app.reconnect.fork.retry_now),
     )
     .await
     .err()
@@ -832,7 +832,7 @@ async fn ag_handoff_timeout_keeps_retrying_and_preserves_the_draft() -> Result<(
     assert!(frame.contains(&id.to_string()), "{frame}");
     assert!(frame.contains("keep editing"), "{frame}");
     app.retry_reconnect();
-    assert!(futures::FutureExt::now_or_never(app.reconnect.retry_now.notified()).is_some());
+    assert!(futures::FutureExt::now_or_never(app.reconnect.fork.retry_now.notified()).is_some());
     assert!(
         !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))
     );

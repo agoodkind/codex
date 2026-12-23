@@ -67,7 +67,6 @@ use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::plain_output_text;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::ThreadHistoryMode;
-use codex_protocol::protocol::ThreadSource;
 use codex_thread_store::ImageHydration;
 use codex_thread_store::LocalHistoryAccount;
 use codex_thread_store::PendingDaybreakPreference;
@@ -5891,7 +5890,7 @@ impl ThreadRequestProcessor {
             ));
         }
         // [ag] Only the subscribed client can request a saved copy of a live side chat.
-        let side_fork = matches!(&thread_source, Some(codex_app_server_protocol::ThreadSource::Feature(name)) if name == ThreadSource::TUI_SIDE_CHAT_FORK);
+        let side_fork = matches!(&thread_source, Some(codex_app_server_protocol::ThreadSource::Feature(name)) if name == codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT_FORK);
         let mut side_cwd = None;
         let (source_thread_id, source_thread, loaded_parent, live_history) = if side_fork {
             if ephemeral
@@ -5921,8 +5920,11 @@ impl ThreadRequestProcessor {
                 .await
                 .map_err(|_| invalid_request("Reopen the side chat before forking it."))?;
             let snapshot = parent.config_snapshot().await;
-            if snapshot.thread_source.as_ref().map(ThreadSource::as_str)
-                != Some(ThreadSource::TUI_SIDE_CHAT)
+            if snapshot
+                .thread_source
+                .as_ref()
+                .map(codex_protocol::protocol::ThreadSource::as_str)
+                != Some(codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT)
             {
                 return Err(invalid_request("Select a side chat to fork."));
             }
@@ -6294,7 +6296,7 @@ impl ThreadRequestProcessor {
         let fallback_model_provider = options.config.model_provider_id.clone();
         let parent_trace = self.request_trace_context(&request_id).await;
         let thread_source = if side_fork {
-            Some(ThreadSource::User)
+            Some(codex_protocol::protocol::ThreadSource::User)
         } else {
             thread_source.map(Into::into)
         };

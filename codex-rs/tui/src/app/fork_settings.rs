@@ -235,7 +235,7 @@ impl App {
             }
         }
         if !resolved.tui.prompt_suggestions_enabled() {
-            self.threads.suggestions.clear();
+            self.threads.fork.suggestions.clear();
         }
         Ok(())
     }

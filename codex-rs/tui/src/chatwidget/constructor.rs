@@ -165,6 +165,7 @@ impl ChatWidget {
         );
         let config_panel_tui = local_settings.tui.clone();
         let mut widget = Self {
+            fork: Default::default(),
             model_welcome: (!is_first_run).then(crate::app::ModelWelcome::default),
             empty_state_animation: std::cell::RefCell::new(empty_state_animation),
             daybreak_enabled: false,
@@ -201,7 +202,6 @@ impl ChatWidget {
             has_codex_backend_auth,
             model_catalog,
             model_popup_request_id: None,
-            provider_picker: Default::default(),
             daybreak_refresh_pending: false,
             cloud_picker_selection: None,
             pending_cloud_turn_settings: None,
@@ -225,7 +225,6 @@ impl ChatWidget {
             snapshot_local_images: false,
             thread_params_mode: crate::app_server_session::ThreadParamsMode::Embedded,
             // [ag] Load commands after thread configuration.
-            mcp_commands: Default::default(),
             pending_image_submission: None,
             local_worktree_operations: true,
             windows_sandbox_local_server: false,
@@ -234,9 +233,6 @@ impl ChatWidget {
             #[cfg(any(target_os = "windows", test))]
             windows_sandbox_elevated_setup_complete: false,
             token_info: None,
-            provider_usage: Vec::new(),
-            provider_limits: Default::default(),
-            background_usage: Default::default(),
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),
             provider_usage_unavailable_for: None,
@@ -333,7 +329,7 @@ impl ChatWidget {
             cloud_task_login: Default::default(),
             thread_name: None,
             thread_rename_block_message: None,
-            side_storage: None,
+            active_side_conversation: false,
             opening_dot: None,
             dot_room: None,
             dot_typing: None,

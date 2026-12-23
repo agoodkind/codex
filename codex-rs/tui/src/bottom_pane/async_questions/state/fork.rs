@@ -33,20 +33,7 @@ impl AsyncQuestions {
             .filter(|question| {
                 ids.contains(&question.message_id) || ids.contains(&question.question_id)
             })
-            .filter_map(|question| {
-                let text = question.draft.text_with_pending();
-                let text = text.trim();
-                if text.is_empty() {
-                    return None;
-                }
-                let title =
-                    codex_utils_string::take_bytes_at_char_boundary(&question.question.title, 512);
-                let title = crate::history_cell::sanitize_user_text(title.into());
-                Some(format!(
-                    "{}\n\n{text}",
-                    AnsweredQuestion::quoted_question(&title)
-                ))
-            })
+            .filter_map(PendingQuestion::recovered_draft)
             .collect()
     }
 }

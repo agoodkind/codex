@@ -103,7 +103,7 @@ impl ChatWidget {
                 .default_environment_cwd
                 .as_ref()
                 .is_none_or(|cwd| cwd.is_server_local)
-            && !self.side_conversation_active()
+            && !self.active_side_conversation
             && !self.is_user_turn_pending_or_running()
     }
 

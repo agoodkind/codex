@@ -65,22 +65,23 @@ impl ProviderPicker {
 
 impl ChatWidget {
     pub(super) fn start_provider_picker(&mut self, request_id: Uuid) {
-        self.provider_picker.reset();
-        self.provider_picker.labels.clear();
+        self.fork.provider_picker.reset();
+        self.fork.provider_picker.labels.clear();
         if self.thread_params_mode != crate::ThreadParamsMode::Cloud
             && (self.can_replace_missing_provider() || self.model_catalog.provider().is_some())
             && !self.restrict_model_picker_to_luna_reserve()
         {
             let (model, effort) = self.selected_model_and_effort();
-            self.provider_picker
+            self.fork
+                .provider_picker
                 .efforts
                 .insert((self.config.model_provider_id.clone(), model), effort);
-            self.provider_picker.request = Some(request_id);
+            self.fork.provider_picker.request = Some(request_id);
         }
     }
 
     pub(crate) fn picker_provider(&self, request_id: Uuid) -> Option<&str> {
-        if self.provider_picker.request != Some(request_id)
+        if self.fork.provider_picker.request != Some(request_id)
             || self.model_catalog.provider_may_have_changed()
         {
             return None;
@@ -101,7 +102,7 @@ impl ChatWidget {
             self.model_popup_request_id = None;
         }
         if providers.is_empty() {
-            self.provider_picker.reset();
+            self.fork.provider_picker.reset();
             if self.model_popup_request_id.is_none()
                 && self
                     .bottom_pane
@@ -125,7 +126,7 @@ impl ChatWidget {
             entry.name = "ChatGPT".to_string();
         }
         providers.sort_by_key(|entry| entry.id != OPENAI_PROVIDER_ID);
-        self.provider_picker.labels = providers;
+        self.fork.provider_picker.labels = providers;
         self.refresh_provider_picker();
         self.refresh_status_line();
     }
@@ -138,6 +139,7 @@ impl ChatWidget {
     ) {
         if self.picker_provider(request_id).is_none()
             || !self
+                .fork
                 .provider_picker
                 .labels
                 .iter()
@@ -148,7 +150,7 @@ impl ChatWidget {
         let status = result.map(|models| {
             Arc::make_mut(&mut self.model_catalog).set_provider_models(provider.clone(), models);
         });
-        self.provider_picker.results.insert(provider, status);
+        self.fork.provider_picker.results.insert(provider, status);
         self.refresh_provider_picker();
     }
 
@@ -163,7 +165,7 @@ impl ChatWidget {
                 Ok(_) => Err("No models available.".into()),
                 Err(_) => Err("Check this provider’s credentials and model list.".into()),
             };
-            self.provider_picker.results.insert(active, status);
+            self.fork.provider_picker.results.insert(active, status);
         }
     }
 
@@ -193,7 +195,9 @@ impl ChatWidget {
     }
 
     pub(super) fn refresh_provider_picker(&mut self) {
-        if !self.provider_picker.has_providers() || self.restrict_model_picker_to_luna_reserve() {
+        if !self.fork.provider_picker.has_providers()
+            || self.restrict_model_picker_to_luna_reserve()
+        {
             return;
         }
         let loading = self
@@ -207,14 +211,14 @@ impl ChatWidget {
         {
             return;
         }
-        let root = self.provider_picker.root();
+        let root = self.fork.provider_picker.root();
         self.show_provider_page(MODEL_SELECTION_VIEW_ID, root);
         for view_id in [ACCOUNT_VIEW_ID, PROVIDER_MODELS_VIEW_ID] {
             if self
                 .bottom_pane
                 .selection_state_for_present_view(view_id)
                 .is_some()
-                && let Some(current) = self.provider_picker.pages.get(view_id)
+                && let Some(current) = self.fork.provider_picker.pages.get(view_id)
             {
                 self.show_provider_page(view_id, current.page.clone());
             }
@@ -241,7 +245,7 @@ impl ChatWidget {
     }
 
     fn show_provider_page(&mut self, view_id: &'static str, page: ProviderPage) {
-        let Some(request_id) = self.provider_picker.request else {
+        let Some(request_id) = self.fork.provider_picker.request else {
             return;
         };
         let mut items = Vec::new();
@@ -256,13 +260,13 @@ impl ChatWidget {
             ProviderPage::Accounts(group) => format!("{group} › Select account"),
             ProviderPage::Models(_) => "Select model".to_string(),
         };
-        for provider in &self.provider_picker.labels {
+        for provider in &self.fork.provider_picker.labels {
             if !page.includes(provider) {
                 continue;
             }
             let active = !self.can_replace_missing_provider()
                 && self.model_catalog.provider() == Some(provider.id.as_str());
-            let label = self.provider_picker.display_name(provider);
+            let label = self.fork.provider_picker.display_name(provider);
             let choices = self.provider_choices(provider, active);
             if matches!(page, ProviderPage::Models(_)) {
                 if view_id != MODEL_SELECTION_VIEW_ID {
@@ -278,7 +282,10 @@ impl ChatWidget {
                 );
                 continue;
             }
-            let (row_name, target) = self.provider_picker.destination(&page, provider, &label);
+            let (row_name, target) = self
+                .fork
+                .provider_picker
+                .destination(&page, provider, &label);
             let (row_id, disabled_reason) = match &target {
                 ProviderPage::Accounts(group) => (format!("group\0{group}"), None),
                 _ => (provider.id.clone(), choices.as_ref().err().cloned()),
@@ -326,7 +333,7 @@ impl ChatWidget {
                 "The selected provider receives this chat’s history on the next turn.",
             )
         };
-        let previous = self.provider_picker.pages.get(view_id);
+        let previous = self.fork.provider_picker.pages.get(view_id);
         let state = self.bottom_pane.selection_state_for_present_view(view_id);
         let (index, searching) = state.unwrap_or((None, false));
         let selected = index.and_then(|i| previous?.keys(searching).get(i));
@@ -340,7 +347,7 @@ impl ChatWidget {
                     .position(|item| item.is_current)
                     .filter(|_| !searching)
             });
-        self.provider_picker.pages.insert(view_id, keys);
+        self.fork.provider_picker.pages.insert(view_id, keys);
         let params = SelectionViewParams {
             view_id: Some(view_id),
             header,
@@ -373,7 +380,7 @@ impl ChatWidget {
         active: bool,
     ) -> Result<Vec<ModelPreset>, String> {
         let models = self.model_catalog.models_for(&Some(provider.id.clone()));
-        match self.provider_picker.results.get(&provider.id) {
+        match self.fork.provider_picker.results.get(&provider.id) {
             Some(Err(message)) => return Err(message.clone()),
             None if !active || models.is_empty() => return Err("Loading models…".into()),
             _ => {}
@@ -465,6 +472,7 @@ impl ChatWidget {
     pub(super) fn provider_model_label(&self, model: &str) -> String {
         let id = &self.config.model_provider_id;
         let provider = self
+            .fork
             .provider_picker
             .labels
             .iter()
