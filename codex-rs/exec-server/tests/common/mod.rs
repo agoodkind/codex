@@ -194,7 +194,7 @@ fn maybe_run_exec_server_from_test_binary(guard: Option<&TestBinaryDispatchGuard
         std::process::exit(1);
     }
     // Initialize in the executor child, just as the real CLI does at startup.
-    codex_build_info::BuildInfo::initialize(TEST_BUILD_COMMIT);
+    codex_build_info::BuildInfo::initialize(TEST_BUILD_COMMIT, None);
 
     let Some(flag) = args.next() else {
         eprintln!("expected --listen");

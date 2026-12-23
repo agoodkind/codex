@@ -93,6 +93,16 @@ impl ProcessStore {
         self.transferred = true;
     }
 
+    fn id_in_use(&self, id: i32) -> bool {
+        self.processes.contains_key(&id)
+            || self.completed.contains_key(&id)
+            || self
+                .launch_ids
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&id)
+    }
+
     fn empty(&self) -> bool {
         self.processes.is_empty() && self.completed.is_empty()
     }
@@ -184,7 +194,7 @@ impl UnifiedExecProcessManager {
                 > MAX_UNIFIED_EXEC_PROCESSES
             || commands.iter().any(|command| {
                 !(1_000..100_000).contains(&command.process_id)
-                    || store.reserved_process_ids.contains(&command.process_id)
+                    || store.id_in_use(command.process_id)
                     || !ids.insert(command.process_id)
             })
         {
@@ -193,7 +203,6 @@ impl UnifiedExecProcessManager {
             ));
         }
         store.captured = false;
-        store.reserved_process_ids.extend(ids);
         for command in commands {
             store
                 .completed

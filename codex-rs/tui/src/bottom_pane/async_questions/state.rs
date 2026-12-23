@@ -184,7 +184,10 @@ impl AsyncQuestions {
                 let title =
                     codex_utils_string::take_bytes_at_char_boundary(&question.question.title, 512);
                 let title = crate::history_cell::sanitize_user_text(title.into());
-                Some(format!("{}\n\n{text}", textwrap::indent(&title, "> ")))
+                Some(format!(
+                    "{}\n\n{text}",
+                    AnsweredQuestion::quoted_question(&title)
+                ))
             })
             .collect()
     }

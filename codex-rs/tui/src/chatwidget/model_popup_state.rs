@@ -96,14 +96,13 @@ impl ChatWidget {
     }
 
     pub(crate) fn set_model_provider(&mut self, provider: &str) {
-        if self.config.model_provider_id != provider
-            && let Some(info) = self.config.model_providers.get(provider)
-        {
-            self.config.model_provider = info.clone();
-        }
-        let changed = self.config.model_provider_id != provider;
-        self.config.model_provider_id = provider.to_owned();
-        if changed {
+        if self.config.model_provider_id != provider {
+            // A menu or reset request from the previous provider may no longer apply.
+            self.clear_pending_rate_limit_reset_requests();
+            if let Some(info) = self.config.model_providers.get(provider) {
+                self.config.model_provider = info.clone();
+            }
+            self.config.model_provider_id = provider.to_owned();
             // [ag] A provider ID can also be a ChatGPT bucket ID.
             self.rate_limit_snapshots_by_limit_id.clear();
             self.provider_usage_unavailable_for = None;
@@ -111,6 +110,7 @@ impl ChatWidget {
             self.refresh_backend_banner_visibility();
             self.refresh_status_surfaces();
         }
+        self.sync_usage_command_enabled();
         if self.thread_params_mode == crate::ThreadParamsMode::Cloud
             || self.model_catalog.provider().is_none()
             || self.model_catalog.provider() == Some(provider)

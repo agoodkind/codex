@@ -58,6 +58,7 @@ async fn ag_skip_reports_the_question_without_starting_a_turn() {
     let mut turn = app_server_turn("original", AppServerTurnStatus::Completed, None, None);
     turn.items.push(ThreadItem::untimed(
         AppServerThreadItemPayload::AgentMessage {
+            file_environment: None,
             moderation: None,
             id: "question".into(),
             text: "Which region?".into(),

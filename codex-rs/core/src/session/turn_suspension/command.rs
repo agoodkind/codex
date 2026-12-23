@@ -308,7 +308,7 @@ pub(super) async fn restore(
     );
     let request = ExecCommandRequest {
         prepared,
-        process_id: manager.allocate_process_id().await,
+        reservation: manager.reserve_process_id().await,
         network: None,
     };
     turn.extension_data.insert(Resuming {

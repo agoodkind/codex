@@ -163,6 +163,7 @@ web_search = true
             web_search: None,
             experimental_request_user_input: None,
             update_plan: None,
+            image_generation: None,
         })
     );
 }
@@ -183,6 +184,7 @@ web_search = false
             web_search: None,
             experimental_request_user_input: None,
             update_plan: None,
+            image_generation: None,
         })
     );
 }
@@ -205,6 +207,7 @@ fn tools_experimental_request_user_input_defaults_to_enabled() {
                 mode: crate::config_toml::QuestionMode::Wait
             }),
             update_plan: None,
+            image_generation: None,
         })
     );
 }
@@ -228,6 +231,7 @@ enabled = false
                 mode: crate::config_toml::QuestionMode::Wait
             }),
             update_plan: None,
+            image_generation: None,
         })
     );
 }

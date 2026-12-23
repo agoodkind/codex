@@ -96,14 +96,13 @@ impl ToolExecutor<ToolInvocation> for RequestUserInputAsyncHandler {
                 payload,
                 ..
             } = invocation;
-            let turn = step_context.turn.clone();
             let ToolPayload::Function { arguments } = payload else {
                 return Err(FunctionCallError::RespondToModel(format!(
                     "{TOOL_NAME} handler received unsupported payload"
                 )));
             };
             let args: RequestUserInputAsyncArgs = parse_arguments(&arguments)?;
-            publish_questions(&session, &turn, call_id, args.questions).await
+            publish_questions(&session, &step_context, call_id, args.questions).await
         })
     }
 }
@@ -111,7 +110,7 @@ impl ToolExecutor<ToolInvocation> for RequestUserInputAsyncHandler {
 // [ag] Both question tool schemas must create the same answerable message.
 pub(super) async fn publish_questions(
     session: &crate::session::session::Session,
-    turn: &crate::session::turn_context::TurnContext,
+    step_context: &crate::session::step_context::StepContext,
     call_id: codex_tool_call_id::ToolCallId,
     questions: Vec<AsyncUserInputQuestion>,
 ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
@@ -139,7 +138,9 @@ pub(super) async fn publish_questions(
         messages.push(lines.join("\n"));
     }
 
+    let turn = &step_context.turn;
     let item = TurnItem::AgentMessage(AgentMessageItem {
+        file_environment: step_context.environments.message_file_environment(),
         moderation: None,
         id: call_id.into(),
         content: vec![AgentMessageContent::Text {

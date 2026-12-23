@@ -384,6 +384,7 @@ async fn run_local_attempt(
             base_instructions,
             prompt_cache_ttl: turn_context.prompt_cache_ttl,
             cyber_access_program: turn_context.cyber_access_program,
+            saved_program: turn_context.extension_data.get(),
             ..Default::default()
         };
         let responses_metadata = sess
