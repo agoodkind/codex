@@ -13,6 +13,48 @@
       ],
       "type": "string"
     },
+    "ModelTokenUsage": {
+      "properties": {
+        "cacheWriteInputTokens": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "cachedInputTokens": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "inputTokens": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "outputTokens": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reasoningOutputTokens": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "totalTokens": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "inputTokens",
+        "model",
+        "outputTokens",
+        "provider",
+        "totalTokens"
+      ],
+      "type": "object"
+    },
     "NullableString": {
       "type": [
         "string",
@@ -29,6 +71,12 @@
     },
     "TokenUsage": {
       "properties": {
+        "by_model": {
+          "items": {
+            "$ref": "#/definitions/ModelTokenUsage"
+          },
+          "type": "array"
+        },
         "cache_write_input_tokens": {
           "default": 0,
           "format": "int64",

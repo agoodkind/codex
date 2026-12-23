@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from releases import MARKER, conflict_files, git
+from releases import MARKER, conflict_files, git, is_generated
 
 
 def main() -> None:
@@ -23,7 +23,11 @@ def main() -> None:
     edit_count = len(re.findall(r"^@@ ", diff, re.MULTILINE))
 
     # Merge the last release in reverse. Its changes meet the same fork edits.
-    conflicts = conflict_files(snapshot, "HEAD", f"{snapshot}^")
+    conflicts = [
+        file
+        for file in conflict_files(snapshot, "HEAD", f"{snapshot}^")
+        if not is_generated(file)
+    ]
 
     print(f"Upstream Rust files edited by the fork: {file_count}")
     print(f"Edit locations in those files: {edit_count}")

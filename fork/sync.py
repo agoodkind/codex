@@ -14,6 +14,7 @@ from releases import (
     conflict_files,
     git,
     import_release,
+    is_generated,
     newer_release,
     prepare_candidate,
     records_snapshot,
@@ -94,16 +95,21 @@ def required_check_failed(url: str) -> bool:
 
 
 def report_import_conflicts(url: str, snapshot: str) -> str:
-    files = conflict_files(f"{snapshot}^", "origin/main", snapshot)
+    conflicts = conflict_files(f"{snapshot}^", "origin/main", snapshot)
+    files = [file for file in conflicts if not is_generated(file)]
+    generated_count = len(conflicts) - len(files)
     file_list = "\n".join(f"- `{file}`" for file in files)
     body = f"""\
 Merge the verified upstream release snapshot and retain the fork workflows.
 
 GitHub compares this branch with an older release and overstates the conflicts. \
-Compared with the last imported release, {len(files)} files conflict.
+Compared with the last imported release, {len(files)} files need a decision. \
+{generated_count} generated files also conflict.
 
-To see only these conflicts, create a branch from `main` and run \
-`git cherry-pick {snapshot}`.
+1. Create a worktree with a new branch from `main`.
+2. Run `python3 fork/resolve.py start {snapshot}`.
+3. Resolve and stage the files that the command lists.
+4. Run `python3 fork/resolve.py finish` to write the generated files again.
 
 {file_list}
 """

@@ -9,6 +9,14 @@ import sys
 MARKER = "fork/upstream.txt"
 WORKFLOWS = ".github/workflows"
 MERGE_CONFLICT_EXIT_CODE = 1
+GENERATED = (
+    "MODULE.bazel.lock",
+    "codex-rs/Cargo.lock",
+    "codex-rs/app-server-protocol/schema/",
+    "codex-rs/core/config.schema.json",
+    "codex-rs/hooks/schema/generated/",
+    "sdk/python/src/openai_codex/generated/",
+)
 
 Version = tuple[int, int, int]
 
@@ -69,6 +77,10 @@ def records_snapshot(ref: str, snapshot: str) -> bool:
     if git("ls-tree", "--name-only", ref, "--", MARKER) != MARKER:
         return False
     return git("show", f"{ref}:{MARKER}") == snapshot
+
+
+def is_generated(file: str) -> bool:
+    return file.startswith(GENERATED)
 
 
 def conflict_files(base: str, main: str, incoming: str) -> list[str]:
