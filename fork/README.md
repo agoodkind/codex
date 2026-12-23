@@ -450,7 +450,7 @@ When Git reports a conflict, the importer leaves the candidate open for manual r
 
 To resolve an import, create a worktree with a new branch from `main`:
 
-1. Run `python3 fork/resolve.py start`. The command applies the release snapshot, keeps the fork workflows, and updates [upstream.txt](upstream.txt). It accepts the upstream version of each generated file and lists the other conflicts.
+1. Run `python3 fork/resolve.py start`. The command applies the release snapshot, keeps the fork workflows, and records the new snapshot ID. It accepts the upstream version of each generated file and lists the other conflicts.
 2. Resolve and stage the listed files.
 3. Run `python3 fork/resolve.py finish`. The command updates `Cargo.lock` and writes the protocol, configuration, hook, and Python SDK schemas again.
 4. Review and commit the staged changes.
