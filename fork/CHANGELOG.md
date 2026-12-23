@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #148](https://github.com/agoodkind/codex/pull/148)
+
+- macOS and Linux releases run ThinLTO in LLD and save each optimized module. The next release optimizes only the modules that changed.
+- The `codex-allocator` crate selects the Linux memory allocator. The allocator stays unchanged.
+
 ## [PR #147](https://github.com/agoodkind/codex/pull/147)
 
 - `python3 fork/resolve.py start` applies an upstream release in a local worktree and lists the files that need a decision. `finish` writes `Cargo.lock` and the schemas again.
