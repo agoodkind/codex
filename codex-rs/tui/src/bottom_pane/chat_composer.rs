@@ -1,15 +1,6 @@
 //! Numeric Vim prefixes stay in the textarea and keep counted operators in one undo transaction.
 //! Explicit paste and removing the shell prefix cancel bare counts before starting their edits.
 //! The chat composer is the bottom-pane text input state machine.
-//! [ag] Ctrl+S stashes the complete draft for this chat without submitting it or adding it to
-//! history. Only an empty composer can restore the stash. History search handles Ctrl+S first.
-//! The empty composer shows "1 message stashed" in place of automatic suggestions.
-//! [ag] The composer shows progress while Codex generates a visible suggestion.
-//! While `/rename` generates a title, the empty composer shows its progress in place of the
-//! suggestion. Keys and taps cannot accept the hidden suggestion.
-//! The user accepts automatic suggestions by key or tap. `/suggest` inserts its own result as an
-//! unsent draft. Typing, pasting, or pressing Escape cancels a pending manual request.
-//! Clearing the draft reveals any earlier automatic suggestion.
 //! A Cloud editor uses its connection's last skill list immediately. Opening a `$` query
 //! also requests a background refresh, even when the list is empty. A draft-only handoff
 //! defers the picker until the first frame where the user can accept a suggestion.
@@ -56,8 +47,6 @@
 //! owning plugin is listed. `$` lists individual skills and apps, but not plugins.
 //! Cloud threads link hosted and built-in skills and complete other ChatGPT skills as plain `$name` text.
 //! Disabling `mentions_v2` restores file-only `@` search and adds plugins back to `$`.
-//! [ag] The `$` popup also lists MCP prompts and skills. The composer binds
-//! `$server:name` to the selected MCP entry for submission and history recall.
 //! Confirmed `$` selections and dispatched slash commands rank future matches within each
 //! tier using separate rolling usage windows.
 //! A cached plugin skill keeps its ranking when its installed version changes.
@@ -138,13 +127,6 @@
 //! - Local in-session history (full text + text elements + local/remote image attachments).
 //!
 //! Plain-text history recall strips images and their placeholders.
-//!
-// [ag] The composer keeps suggestions separate from draft text.
-//! An empty composer shows the suggestion in dim text. Typing hides it until the draft
-//! is empty again. Accepting copies the text into the draft. Escape cancels
-//! even a pending suggestion. Popups, Vim Escape, attachments, and paste bursts take precedence.
-//! MCP startup hides a suggestion temporarily. A new turn cancels it.
-//! Interactive transcript footers hide the suggestion and its reserved height until editing resumes.
 //! When recalling a persistent entry, encoded task links restore atomic elements and bindings.
 //! Recall moves the cursor to the end. Question editors copy primary history on recall/search;
 //! draft capture cancels previews, and restoration resets traversal.
@@ -473,8 +455,9 @@ mod reconnect;
 pub(crate) use reconnect::DisconnectedCommandState;
 pub(crate) use reconnect::RestrictedInputMode;
 mod edit_history;
+// [ag] Suggestions, stashed drafts, and MCP mentions.
+mod fork;
 mod mcp_picker;
-// [ag] The composer handles prompt suggestions.
 mod prompt_suggestions;
 mod slash_argument;
 mod slash_input;
@@ -513,7 +496,6 @@ use crate::history_cell;
 use crate::skills_helpers::skill_display_name;
 use crate::tui::FrameRequester;
 use crate::ui_consts::LIVE_PREFIX_COLS;
-use codex_app_server_protocol::McpCommand;
 #[cfg(test)]
 use codex_app_server_protocol::SkillInterface;
 use codex_app_server_protocol::SkillMetadata;
@@ -726,14 +708,6 @@ pub(crate) struct ChatComposer {
     luna_reserve_active: bool,
     attachments: AttachmentState,
     placeholder_text: String,
-    // [ag] Track suggestion text, tap targets, and key bindings.
-    pub(super) generating_title: bool,
-    prompt_suggestion: Option<crate::prompt_suggestions::PromptSuggestion>,
-    manual_suggestion: Option<Box<crate::prompt_suggestions::PromptSuggestion>>,
-    pub(super) mcp_startup_only: bool,
-    suggestion_rows: std::cell::RefCell<Vec<Rect>>,
-    suggestion_reserved: HashMap<KeyCode, KeymapContextSet>,
-    suggestion_accepted: Option<KeyCode>,
     blocks_direct_input: bool,
     is_task_running: bool,
     pub(super) persistent_turn: bool,
@@ -744,8 +718,6 @@ pub(crate) struct ChatComposer {
     /// prepare their argument text without also double-recording the full command invocation.
     pending_slash_command_history: Option<HistoryEntry>,
     skills: Option<Vec<SkillMetadata>>,
-    // [ag] Only the main composer receives a thread's MCP catalog.
-    mcp_commands: Option<Vec<McpCommand>>,
     cloud_account_skills: super::CloudSkillList,
     plugins: Option<Vec<PluginCapabilitySummary>>,
     task_mentions: Option<Vec<crate::task_mentions::TaskMention>>,
@@ -767,7 +739,7 @@ pub(crate) struct ChatComposer {
     windows_degraded_sandbox_active: bool,
     side_conversation_active: bool,
     history_search: Option<HistorySearchSession>,
-    pub(super) stashed_draft: Option<ComposerDraft>,
+    pub(super) fork: fork::ForkState,
     edit_history: EditHistory,
     vim_register: vim_register::VimRegister,
     pub(super) keymap: RuntimeKeymap,
@@ -910,21 +882,12 @@ impl ChatComposer {
             luna_reserve_active: false,
             attachments: AttachmentState::default(),
             placeholder_text,
-            // [ag] Start with an empty suggestion and key state.
-            generating_title: false,
-            prompt_suggestion: None,
-            manual_suggestion: None,
-            mcp_startup_only: false,
-            suggestion_rows: Default::default(),
-            suggestion_reserved: HashMap::new(),
-            suggestion_accepted: None,
             blocks_direct_input: false,
             is_task_running: false,
             persistent_turn: false,
             queue_submissions: false,
             pending_slash_command_history: None,
             skills: None,
-            mcp_commands: None,
             cloud_account_skills: Default::default(),
             plugins: None,
             task_mentions: None,
@@ -946,7 +909,7 @@ impl ChatComposer {
             windows_degraded_sandbox_active: false,
             side_conversation_active: false,
             history_search: None,
-            stashed_draft: None,
+            fork: fork::ForkState::default(),
             edit_history: EditHistory::default(),
             vim_register: vim_register::VimRegister::default(),
             keymap: default_keymap,
@@ -1775,32 +1738,6 @@ impl ChatComposer {
             .set_cursor(visible_cursor.min(self.draft.textarea.text().len()));
     }
 
-    // [ag] Keep the stash separate from recall and from the next draft's undo history.
-    fn toggle_stash(&mut self) {
-        self.flush_pending_input();
-        if self.guard_pending_image() {
-            return;
-        }
-        let draft = if self.is_empty() {
-            let Some(draft) = self.stashed_draft.take() else {
-                return;
-            };
-            draft
-        } else if self.stashed_draft.is_some() {
-            self.show_footer_flash(
-                Line::from("Send or clear the current draft before restoring."),
-                Duration::from_secs(3),
-            );
-            return;
-        } else {
-            self.stashed_draft = Some(self.snapshot_draft());
-            ComposerDraft::default()
-        };
-        self.history.reset_navigation();
-        self.footer.mode = reset_mode_after_activity(self.footer.mode);
-        self.restore_draft(draft);
-    }
-
     pub(super) fn snapshot_draft(&self) -> ComposerDraft {
         let (mention_bindings, mention_ranges) = self.snapshot_mention_bindings_with_ranges();
         ComposerDraft {
@@ -1851,14 +1788,6 @@ impl ChatComposer {
         self.set_pending_pastes(pending_pastes);
         self.set_current_cursor(cursor);
         self.sync_popups();
-    }
-
-    fn empty_placeholder(&self) -> &str {
-        if self.stashed_draft.is_some() && self.is_empty() && !self.blocks_direct_input {
-            "1 message stashed"
-        } else {
-            &self.placeholder_text
-        }
     }
 
     /// Update the placeholder text without changing input enablement.
@@ -2149,21 +2078,14 @@ impl ChatComposer {
             return (InputResult::None, false);
         }
 
-        // [ag] Ignore repeated keys after accepting a suggestion.
         if matches!(key_event.kind, KeyEventKind::Release) {
-            if self.suggestion_accepted == Some(key_event.code) {
-                self.suggestion_accepted = None;
-            }
+            self.fork.release_key(key_event);
             return (InputResult::None, false);
         }
 
-        if self.suggestion_accepted == Some(key_event.code)
-            && key_event.modifiers.is_empty()
-            && (key_event.kind == KeyEventKind::Repeat || key_event.code == KeyCode::Tab)
-        {
+        if self.fork.ignores_repeat(key_event) {
             return (InputResult::None, false);
         }
-        self.suggestion_accepted = None;
         let is_char = matches!(key_event.code, KeyCode::Char(_));
         if !is_char {
             if self.draft.skill_completion_space.is_some() && self.draft.paste_burst.is_active() {
@@ -2191,10 +2113,7 @@ impl ChatComposer {
         }
         self.begin_composer_key_edit(key_event);
         let result = self.handle_key_event_inner(key_event);
-        // A paste burst can buffer the first character before the textarea changes.
-        if self.manual_suggestion.is_some() && (!self.is_empty() || self.is_in_paste_burst()) {
-            self.cancel_manual_suggestion();
-        }
+        self.cancel_suggestion_for_typing();
         if !self.draft.textarea.is_vim_enabled() {
             self.finish_edit();
         }
@@ -2217,13 +2136,7 @@ impl ChatComposer {
             return self.handle_history_search_key(key_event);
         }
 
-        if self.config.stash_enabled
-            && !self.blocks_direct_input
-            && self.keymap.composer.stash.is_pressed(key_event)
-        {
-            if key_event.kind == KeyEventKind::Press {
-                self.toggle_stash();
-            }
+        if self.handle_stash_key(key_event) {
             return (InputResult::None, true);
         }
 
@@ -2926,7 +2839,7 @@ impl ChatComposer {
             || plugins_ready
             || connectors_ready
             || !self.cloud_account_skills.entries.is_empty()
-            || self.mcp_commands.is_some()
+            || self.fork.mcp_commands.is_some()
     }
 
     fn current_prefixed_token(
@@ -3166,13 +3079,6 @@ impl ChatComposer {
             token_range.end += 1;
         }
         token_range
-    }
-
-    fn can_bind_mention(mention: &MentionItem) -> bool {
-        mention.path.as_deref().is_some_and(|path| {
-            crate::mention_codec::is_mcp_command_path(path)
-                || Self::mention_token_from_insert_text(&mention.insert_text).is_some()
-        })
     }
 
     fn mention_token_from_insert_text(insert_text: &str) -> Option<(char, String)> {
@@ -4223,13 +4129,7 @@ impl ChatComposer {
         // Track queries independently of rows so an empty catalog can recover.
         let previous = self.popups.active_plugin_query.take();
         self.sync_popup_state();
-        // [ag] Refresh only when opening the dollar picker.
-        if self.mcp_commands.is_some()
-            && self.popups.active_plugin_query == Some('$')
-            && previous != Some('$')
-        {
-            self.app_event_tx.send(AppEvent::RefreshMcpCommands);
-        }
+        self.refresh_mcp_commands(previous);
         if self.popups.refresh_cloud_plugins
             && self.popups.active_plugin_query.is_some()
             && previous != self.popups.active_plugin_query
@@ -4711,7 +4611,7 @@ impl ChatComposer {
 
     pub fn set_task_running(&mut self, running: bool) {
         self.is_task_running = running;
-        self.mcp_startup_only = false;
+        self.fork.mcp_startup_only = false;
     }
 
     pub(crate) fn set_queue_submissions(&mut self, queue_submissions: bool) {
@@ -5156,21 +5056,8 @@ impl ChatComposer {
                 textarea_is_empty = false;
             }
         }
-        // [ag] Draw pending progress or the finished suggestion. Only completed text accepts taps.
-        self.suggestion_rows.borrow_mut().clear();
-        if let Some(lines) = self.prompt_suggestion_lines(textarea_rect.width, options) {
-            if self.visible_prompt_suggestion().is_some() {
-                self.suggestion_rows.borrow_mut().extend(
-                    lines
-                        .iter()
-                        .zip(textarea_rect.rows())
-                        .map(|(line, mut row)| {
-                            row.width = row.width.min(line.width() as u16);
-                            row
-                        }),
-                );
-            }
-            Paragraph::new(lines).render(textarea_rect, buf);
+        if self.render_prompt_suggestion(textarea_rect, buf, options) {
+            // [ag] The suggestion replaces the placeholder.
         } else if !options.unfocused && (!self.draft.input_enabled || textarea_is_empty) {
             let text = if self.draft.input_enabled {
                 self.empty_placeholder().to_string()
@@ -6545,77 +6432,6 @@ mod tests {
             composer.history.navigate_up(&composer.app_event_tx),
             Some(HistoryEntry::new("draft text".to_string()))
         );
-    }
-
-    #[test]
-    fn ag_stash_restores_a_rich_draft_after_sending_another_message() {
-        let (mut composer, _rx) = new_test_composer();
-        let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
-        composer.set_text_content_with_mention_bindings(
-            "Review $audit\n".into(),
-            Vec::new(),
-            Vec::new(),
-            vec![test_skill_binding("audit")],
-        );
-        composer.set_current_cursor(composer.current_text().len());
-        let pasted = "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1);
-        composer.handle_paste(pasted.clone());
-        composer.set_remote_image_urls(vec!["https://example.com/image.png".into()]);
-        composer.set_current_cursor(3);
-        let original = composer.snapshot_draft();
-
-        assert!(matches!(
-            composer.handle_key_event(stash).0,
-            InputResult::None
-        ));
-        assert!(composer.is_empty());
-        assert!(
-            composer
-                .history
-                .navigate_up(&composer.app_event_tx)
-                .is_none()
-        );
-        composer.handle_paste("Second draft".into());
-        composer.handle_key_event(stash);
-        assert_eq!(composer.current_text(), "Second draft");
-        let (result, _) = composer.handle_key_event(KeyCode::Enter.into());
-        assert!(matches!(result, InputResult::Submitted { text, .. } if text == "Second draft"));
-
-        composer.handle_key_event(stash);
-        assert_eq!(composer.snapshot_draft(), original);
-        assert_eq!(
-            composer.current_text_with_pending(),
-            format!("Review $audit\n{pasted}")
-        );
-        assert_eq!(
-            composer.mention_bindings(),
-            vec![test_skill_binding("audit")]
-        );
-    }
-
-    #[test]
-    fn ag_stash_flushes_typing_and_preserves_history_search_navigation() {
-        let (mut composer, _rx) = new_test_composer();
-        let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
-        let search = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
-        composer.handle_key_event(stash);
-        composer.handle_key_event(KeyCode::Char('x').into());
-        composer.handle_key_event(stash);
-        assert!(composer.is_empty());
-        for entry in ["test first", "test second"] {
-            composer
-                .history
-                .record_local_submission(HistoryEntry::new(entry.into()));
-        }
-        composer.handle_key_event(search);
-        composer.handle_key_event(KeyCode::Char('t').into());
-        composer.handle_key_event(search);
-        assert_eq!(composer.current_text(), "test first");
-        composer.handle_key_event(stash);
-        assert_eq!(composer.current_text(), "test second");
-        composer.handle_key_event(KeyCode::Esc.into());
-        composer.handle_key_event(stash);
-        assert_eq!(composer.current_text(), "x");
     }
 
     #[test]

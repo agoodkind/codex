@@ -364,7 +364,7 @@ impl super::ChatComposer {
     }
 
     pub(super) fn restore_hint(&self) -> Option<ShortcutHint> {
-        self.stashed_draft.as_ref()?;
+        self.fork.stashed_draft.as_ref()?;
         self.footer.shortcut_guide_keys.stash
     }
 

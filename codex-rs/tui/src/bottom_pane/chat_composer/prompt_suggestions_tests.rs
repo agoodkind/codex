@@ -271,18 +271,18 @@ fn ag_title_progress_hides_suggestions_without_accepting_or_canceling_them() {
                 .to_string()
         };
         assert_eq!(input_line(&composer), "Generating suggestion…");
-        composer.generating_title = true;
+        composer.fork.generating_title = true;
         assert_eq!(input_line(&composer), "Generating title…");
         composer.apply_prompt_suggestion(&pending, Some("Run tests".into()));
         assert_eq!(input_line(&composer), "Generating title…");
-        assert!(composer.suggestion_rows.borrow().is_empty());
+        assert!(composer.fork.suggestion_rows.borrow().is_empty());
         composer.handle_key_event(key.into());
         assert_eq!(composer.current_text(), expected);
         composer.handle_key_event(KeyCode::Char('x').into());
         assert_eq!(input_line(&composer), format!("{expected}x"));
         composer.clear_for_ctrl_c();
         assert_eq!(input_line(&composer), "Generating title…");
-        composer.generating_title = false;
+        composer.fork.generating_title = false;
         assert_eq!(input_line(&composer), "Run tests");
         composer.handle_key_event(key.into());
         assert_eq!(composer.current_text(), "Run tests");
@@ -305,7 +305,7 @@ fn ag_progress_never_becomes_a_draft() {
             .collect::<String>()
             .contains("Generating suggestion…")
     );
-    assert!(composer.suggestion_rows.borrow().is_empty());
+    assert!(composer.fork.suggestion_rows.borrow().is_empty());
     composer.handle_key_event(KeyCode::Tab.into());
     assert!(composer.current_text().is_empty());
     composer.apply_prompt_suggestion(&pending, None);

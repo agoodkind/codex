@@ -1,0 +1,160 @@
+//! [ag] Fork behavior in the composer.
+//!
+//! Ctrl+S stashes the complete draft for this chat without submitting it or adding it to
+//! history. Only an empty composer can restore the stash. History search handles Ctrl+S first.
+//! The empty composer shows "1 message stashed" in place of automatic suggestions.
+//! The composer shows progress while Codex generates a visible suggestion.
+//! While `/rename` generates a title, the empty composer shows its progress in place of the
+//! suggestion. Keys and taps cannot accept the hidden suggestion.
+//! The user accepts automatic suggestions by key or tap. `/suggest` inserts its own result as an
+//! unsent draft. Typing, pasting, or pressing Escape cancels a pending manual request.
+//! Clearing the draft reveals any earlier automatic suggestion.
+//!
+//! The `$` popup also lists MCP prompts and skills. The composer binds
+//! `$server:name` to the selected MCP entry for submission and history recall.
+//!
+//! The composer keeps suggestions separate from draft text.
+//! An empty composer shows the suggestion in dim text. Typing hides it until the draft
+//! is empty again. Accepting copies the text into the draft. Escape cancels
+//! even a pending suggestion. Popups, Vim Escape, attachments, and paste bursts take precedence.
+//! MCP startup hides a suggestion temporarily. A new turn cancels it.
+//! Interactive transcript footers hide the suggestion and its reserved height until editing resumes.
+
+use super::*;
+use crate::prompt_suggestions::PromptSuggestion;
+use codex_app_server_protocol::McpCommand;
+
+#[derive(Default)]
+pub(in crate::bottom_pane) struct ForkState {
+    pub(in crate::bottom_pane) generating_title: bool,
+    pub(super) prompt_suggestion: Option<PromptSuggestion>,
+    pub(super) manual_suggestion: Option<Box<PromptSuggestion>>,
+    pub(in crate::bottom_pane) mcp_startup_only: bool,
+    // Tap targets for the visible suggestion.
+    pub(super) suggestion_rows: std::cell::RefCell<Vec<Rect>>,
+    pub(super) suggestion_reserved: HashMap<KeyCode, KeymapContextSet>,
+    pub(super) suggestion_accepted: Option<KeyCode>,
+    // Only the main composer receives a thread's MCP catalog.
+    pub(super) mcp_commands: Option<Vec<McpCommand>>,
+    pub(in crate::bottom_pane) stashed_draft: Option<ComposerDraft>,
+}
+
+impl ForkState {
+    pub(super) fn release_key(&mut self, key: KeyEvent) {
+        if self.suggestion_accepted == Some(key.code) {
+            self.suggestion_accepted = None;
+        }
+    }
+
+    /// Ignore repeats of the key that accepted a suggestion.
+    pub(super) fn ignores_repeat(&mut self, key: KeyEvent) -> bool {
+        if self.suggestion_accepted == Some(key.code)
+            && key.modifiers.is_empty()
+            && (key.kind == KeyEventKind::Repeat || key.code == KeyCode::Tab)
+        {
+            return true;
+        }
+        self.suggestion_accepted = None;
+        false
+    }
+}
+
+impl ChatComposer {
+    /// A paste burst can buffer the first character before the textarea changes.
+    pub(super) fn cancel_suggestion_for_typing(&mut self) {
+        if self.fork.manual_suggestion.is_some() && (!self.is_empty() || self.is_in_paste_burst()) {
+            self.cancel_manual_suggestion();
+        }
+    }
+
+    pub(super) fn handle_stash_key(&mut self, key: KeyEvent) -> bool {
+        if !self.config.stash_enabled
+            || self.blocks_direct_input
+            || !self.keymap.composer.stash.is_pressed(key)
+        {
+            return false;
+        }
+        if key.kind == KeyEventKind::Press {
+            self.toggle_stash();
+        }
+        true
+    }
+
+    /// Refresh only when the user opens the dollar picker.
+    pub(super) fn refresh_mcp_commands(&self, previous: Option<char>) {
+        if self.fork.mcp_commands.is_some()
+            && self.popups.active_plugin_query == Some('$')
+            && previous != Some('$')
+        {
+            self.app_event_tx.send(AppEvent::RefreshMcpCommands);
+        }
+    }
+
+    /// Draw pending progress or the finished suggestion. Only completed text accepts taps.
+    pub(super) fn render_prompt_suggestion(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        options: ComposerRenderOptions<'_>,
+    ) -> bool {
+        self.fork.suggestion_rows.borrow_mut().clear();
+        let Some(lines) = self.prompt_suggestion_lines(area.width, options) else {
+            return false;
+        };
+        if self.visible_prompt_suggestion().is_some() {
+            self.fork
+                .suggestion_rows
+                .borrow_mut()
+                .extend(lines.iter().zip(area.rows()).map(|(line, mut row)| {
+                    row.width = row.width.min(line.width() as u16);
+                    row
+                }));
+        }
+        Paragraph::new(lines).render(area, buf);
+        true
+    }
+
+    /// Keep the stash separate from recall and from the next draft's undo history.
+    fn toggle_stash(&mut self) {
+        self.flush_pending_input();
+        if self.guard_pending_image() {
+            return;
+        }
+        let draft = if self.is_empty() {
+            let Some(draft) = self.fork.stashed_draft.take() else {
+                return;
+            };
+            draft
+        } else if self.fork.stashed_draft.is_some() {
+            self.show_footer_flash(
+                Line::from("Send or clear the current draft before restoring."),
+                Duration::from_secs(3),
+            );
+            return;
+        } else {
+            self.fork.stashed_draft = Some(self.snapshot_draft());
+            ComposerDraft::default()
+        };
+        self.history.reset_navigation();
+        self.footer.mode = reset_mode_after_activity(self.footer.mode);
+        self.restore_draft(draft);
+    }
+
+    pub(super) fn empty_placeholder(&self) -> &str {
+        if self.fork.stashed_draft.is_some() && self.is_empty() && !self.blocks_direct_input {
+            "1 message stashed"
+        } else {
+            &self.placeholder_text
+        }
+    }
+
+    pub(super) fn can_bind_mention(mention: &MentionItem) -> bool {
+        mention.path.as_deref().is_some_and(|path| {
+            crate::mention_codec::is_mcp_command_path(path)
+                || Self::mention_token_from_insert_text(&mention.insert_text).is_some()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

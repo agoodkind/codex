@@ -146,6 +146,7 @@ impl ChatComposer {
         let tapped_suggestion = event.kind == MouseEventKind::Down(MouseButton::Left)
             && event.modifiers.is_empty()
             && self
+                .fork
                 .suggestion_rows
                 .borrow()
                 .iter()
