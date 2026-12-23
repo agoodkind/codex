@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #144](https://github.com/agoodkind/codex/pull/144)
+
+- Fork functions and types in `core`, the app server crates, `rmcp-client`, `codex-mcp`, `aws-auth`, and `codex-api` are in fork modules.
+- Background questions use OpenAI’s asynchronous question handler, and `request_user_input_async.rs` matches the upstream file. Codex creates the same question message.
+
 ## [PR #138](https://github.com/agoodkind/codex/pull/138)
 
 - Run `/fork` or `/fork Release notes` in a saved or temporary side chat to open a new main chat in the same terminal. Codex saves the parent conversation up to the point where the side chat started, followed by the side chat messages.
