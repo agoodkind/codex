@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #135](https://github.com/agoodkind/codex/pull/135)
+
+- When an upstream import conflicts, the pull request description lists the files that conflict with the last imported release. Codex status shows the number of files. The description includes a `git cherry-pick` command that reproduces only those conflicts.
+- Pull request checks print the number of upstream Rust files and locations that the fork edits. They also list the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
+
 ## [PR #133](https://github.com/agoodkind/codex/pull/133)
 
 - Codex 0.180.0 replaces 0.179.0 as the upstream base. Schemas for the app server protocol include the new upstream fields and the fork fields.
