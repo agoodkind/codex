@@ -2,6 +2,15 @@
 
 When adding, modifying, or removing fork behavior, audit all fork-specific code, `[ag]` comment markers, `ag_` Rust tests, and upstream integration test contracts, then update [README.md](fork/README.md) and [CHANGELOG.md](fork/CHANGELOG.md) to document new features, settings, test coverage, and contract changes.
 
+## Keep configuration files compatible
+
+Open terminals, the daemon, OpenAI’s CLI, and the ChatGPT app read the same `~/.codex/config.toml` file. They can run different versions during an update.
+
+- Every release must load any configuration that the previous fork release accepts.
+- Do not change the TOML type of a setting that OpenAI defines, such as `model_providers`.
+- To rename a fork setting, accept both names in one release. Remove the old name in a later release.
+- Do not edit the live configuration to a format that the installed release rejects.
+
 ## Format the changelog
 
 Follow these rules for every changelog edit:
