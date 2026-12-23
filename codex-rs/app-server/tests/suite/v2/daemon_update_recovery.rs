@@ -785,11 +785,18 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     let client_turn_id = "caller/turn:017";
     if outcome == "running" {
         let mut snapshot = daemon_recovery::read_snapshot(&path)?;
-        snapshot
+        let saved = snapshot
             .interrupted
             .get_mut(&id)
-            .context("interrupted turn")?
-            .client_turn_id = Some(client_turn_id.to_owned());
+            .context("interrupted turn")?;
+        saved.client_turn_id = Some(client_turn_id.to_owned());
+        saved.upgrade = Some(daemon_recovery::UpgradeContext {
+            update_id: "update-1".into(),
+            thread_id: id.clone(),
+            settings: json!({}),
+            operations: Vec::new(),
+            children: Vec::new(),
+        });
         daemon_recovery::write_snapshot(&path, &snapshot)?;
         // A prior recovery can append an older turn's abort after this turn started.
         codex_rollout::append_rollout_item_to_path(
@@ -963,7 +970,11 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     assert_eq!(body["text"]["format"]["schema"], schema);
     let input = body["input"].to_string();
     assert!(
-        input.contains("Do the work") && input.contains("Continue the unfinished work"),
+        input.contains("Do the work")
+            && input.contains("Continue the unfinished work")
+            && input.contains("Do not announce a daemon or CLI restart")
+            && input.contains("Report an update problem only if it blocks the requested work")
+            && input.contains("ask the user first"),
         "{input}"
     );
     let collaboration = input

@@ -168,7 +168,7 @@ fn repeated_prompt_matching_removes_only_the_hidden_occurrence() {
 }
 
 #[tokio::test]
-async fn ag_resume_explains_a_daemon_update_in_saved_history() {
+async fn ag_resume_omits_only_update_interruptions() {
     let (mut app, mut events, _) = crate::app::tests::make_test_app_with_channels().await;
     let thread_id = ThreadId::new();
     app.bind_thread_view(Some(thread_id));
@@ -179,25 +179,36 @@ async fn ag_resume_explains_a_daemon_update_in_saved_history() {
         }))
         .expect("valid interruption"),
     );
-    app.chat_widget.replay_thread_turns(
-        vec![stopped, turn("continued", TurnStatus::Completed, &[])],
-        ReplayKind::ResumeInitialMessages,
-    );
-    let mut notices = Vec::new();
+    let turns = vec![stopped, turn("canceled", TurnStatus::Interrupted, &[])];
+    app.chat_widget
+        .replay_thread_turns(turns.clone(), ReplayKind::ResumeInitialMessages);
+    let mut replayed = Vec::new();
     while let Ok(event) = events.try_recv() {
         if let AppEvent::InsertHistoryCell(cell) = event {
-            notices.extend(
-                cell.display_lines(100)
-                    .iter()
-                    .map(ToString::to_string)
-                    .filter(|line| line.contains("interrupted")),
-            );
+            replayed.extend(cell.display_lines(100));
         }
     }
-    assert_eq!(
-        notices,
-        ["■ Codex interrupted this turn to update the background server."]
+    let cwd = app.config.cwd.clone();
+    let (older, _) = app.project_older_history_cells(
+        Vec::new(),
+        &turns,
+        &HashSet::new(),
+        thread_id,
+        &cwd,
+        RawReasoningVisibility::Hidden,
+        /*relocate_split_images*/ false,
+        /*preloaded*/ true,
     );
+    let paged = older
+        .iter()
+        .flat_map(|cell| cell.display_lines(100))
+        .collect();
+    for lines in [replayed, paged] {
+        assert_eq!(
+            lines.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["■ Conversation interrupted - use /feedback if something went wrong"]
+        );
+    }
 }
 
 #[tokio::test]
