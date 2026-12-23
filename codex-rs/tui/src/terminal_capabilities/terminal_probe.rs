@@ -88,6 +88,13 @@ mod imp {
 
     static DA1_SUPPORTED: AtomicBool = AtomicBool::new(false);
 
+    // [ag] Only terminals that answered the startup query can receive drop requests.
+    static IMAGE_DROPS: AtomicBool = AtomicBool::new(false);
+
+    pub(crate) fn image_drops_supported() -> bool {
+        IMAGE_DROPS.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn da1_supported() -> bool {
         DA1_SUPPORTED.load(Ordering::Relaxed)
     }
@@ -343,6 +350,7 @@ mod imp {
         probe_kitty_graphics: bool,
     ) -> io::Result<StartupProbe> {
         DA1_SUPPORTED.store(false, Ordering::Relaxed);
+        IMAGE_DROPS.store(false, Ordering::Relaxed);
         let mut tty = Tty::open()?;
         let query_identity = crate::terminal_capabilities::should_probe_inline_screen();
         let mut query = Vec::new();
@@ -360,6 +368,11 @@ mod imp {
         if probe_kitty_graphics {
             // Query a single inline RGB pixel without storing or displaying an image.
             query.extend_from_slice(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
+        }
+        let probe_drops = cfg!(any(target_os = "macos", target_os = "linux"))
+            && !crate::terminal_capabilities::is_ssh_session();
+        if probe_drops {
+            query.extend_from_slice(b"\x1b]72;t=q\x1b\\");
         }
         // DA1 finishes keyboard detection and establishes whether we can use it at exit.
         query.extend_from_slice(b"\x1B[c\x1B[6n");
@@ -382,6 +395,7 @@ mod imp {
         let super::startup_replay::StartupInput {
             replay,
             kitty_graphics,
+            image_drops,
             implicit_bidi,
             pending_color_replies,
         } = parse_startup_input(&buffer, probe_kitty_graphics, probe_bidi);
@@ -392,6 +406,10 @@ mod imp {
         )?;
         let saw_da1 = find_primary_device_attributes(&buffer).is_some();
         DA1_SUPPORTED.store(saw_da1, Ordering::Relaxed);
+        IMAGE_DROPS.store(
+            probe_drops && image_drops && result.is_ok(),
+            Ordering::Relaxed,
+        );
         result.map(|probe| StartupProbe {
             implicit_bidi,
             kitty_graphics,

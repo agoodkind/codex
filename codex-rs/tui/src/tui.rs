@@ -65,6 +65,8 @@ use codex_config::types::NotificationCondition;
 use codex_config::types::NotificationMethod;
 
 mod alternate_screen;
+#[cfg(unix)]
+mod drop_reader;
 mod event_stream;
 mod frame_rate_limiter;
 mod frame_requester;

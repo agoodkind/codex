@@ -140,6 +140,8 @@ mod daybreak;
 mod device_login;
 mod experimental_features;
 mod image_decode;
+#[cfg(unix)]
+mod image_drop;
 mod markdown_copy;
 mod permission_discovery;
 mod pets;

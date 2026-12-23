@@ -65,9 +65,10 @@ impl ChatWidget {
         }
     }
 
-    pub(crate) fn finish_image_paste(&mut self, event: &TuiEvent, visible: bool) {
+    /// [ag] Report whether the composer accepted the files before acknowledging a drop.
+    pub(crate) fn finish_image_paste(&mut self, event: &TuiEvent, visible: bool) -> bool {
         let Some(pending) = self.pending_image_paste.as_mut() else {
-            return;
+            return false;
         };
         if !visible
             || matches!(event, TuiEvent::FocusLost | TuiEvent::Resume)
@@ -75,25 +76,29 @@ impl ChatWidget {
             || !self.bottom_pane.image_paste_is_current()
         {
             self.cancel_image_paste();
-            return;
+            return false;
         }
         if !matches!(event, TuiEvent::Draw) {
-            return;
+            return false;
         }
         let Some(result) = pending.job.poll(&self.frame_requester) else {
-            return;
+            return false;
         };
         let context = pending.context;
-        match result {
-            Ok(paths) => {
-                if self.can_attach_clipboard_image(context) {
-                    self.bottom_pane.finish_image_paste(paths);
-                    self.refresh_startup_recovery();
-                }
+        let accepted = match result {
+            Ok(paths) if self.can_attach_clipboard_image(context) => {
+                self.bottom_pane.finish_image_paste(paths);
+                self.refresh_startup_recovery();
+                true
             }
-            Err(error) => self.add_error_message(format!("Failed to paste image: {error}")),
-        }
+            Ok(_) => false,
+            Err(error) => {
+                self.add_error_message(format!("Failed to paste image: {error}"));
+                false
+            }
+        };
         self.cancel_image_paste();
+        accepted
     }
 
     pub(crate) fn handoff_image_deadline(&self) -> Option<Instant> {

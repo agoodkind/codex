@@ -146,7 +146,7 @@ impl PaletteSource {
     }
 
     // Coalesce refreshes while the reader holds a partial paste or queued reports.
-    fn query(&mut self) {
+    pub(super) fn query(&mut self, raw_reader: bool) {
         let (parts, next): (&[&[u8]], _) = match self.phase {
             Phase::Probe => (&[STATUS], Phase::AwaitReset),
             Phase::Enable => (&[ENABLE, DEFAULT_COLOR_QUERY, STATUS], Phase::Listening),
@@ -163,9 +163,13 @@ impl PaletteSource {
             ),
             _ => return,
         };
-        let stream = self.events.get_or_insert_with(TerminalEventStream::default);
         // A late probe reply must count against its own request, even across a pause.
-        if stream.prepare_color_query() {
+        if raw_reader
+            || self
+                .events
+                .get_or_insert_with(TerminalEventStream::default)
+                .prepare_color_query()
+        {
             self.replies = ColorReplies::default();
             self.phase = next;
             if let Err(err) = send(parts) {
@@ -175,7 +179,7 @@ impl PaletteSource {
         }
     }
 
-    fn report(&mut self, event: TerminalEvent) {
+    pub(super) fn report(&mut self, event: TerminalEvent) {
         match (self.phase, event) {
             // An earlier batch can still report "set" after we disabled reporting.
             (Phase::AwaitReset, TerminalEvent::ColorSchemeReporting(2)) => {
@@ -213,7 +217,7 @@ impl EventSource for PaletteSource {
         cx: &mut Context<'_>,
     ) -> Poll<Option<io::Result<Event>>> {
         for _ in 0..32 {
-            self.query();
+            self.query(/*raw_reader*/ false);
             let events = self.events.get_or_insert_with(TerminalEventStream::default);
             match std::task::ready!(Pin::new(events).poll_next(cx)) {
                 Some(Ok(TerminalEvent::Input(event))) => return Poll::Ready(Some(Ok(event))),
