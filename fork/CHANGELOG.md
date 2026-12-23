@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #150](https://github.com/agoodkind/codex/pull/150)
+
+- The live update tests recognize the current side chat label and the current prompt for chat titles.
+
 ## [PR #149](https://github.com/agoodkind/codex/pull/149)
 
 - Fork edits in `core`, `app-server`, `codex-mcp`, and `tui` are farther from lines that OpenAI changes. Three upstream functions match OpenAI’s versions again.
