@@ -6,6 +6,9 @@ use std::time::Instant;
 
 use codex_utils_sleep_inhibitor::SleepInhibitor;
 
+// [ag] See fork.rs.
+mod fork;
+
 /// State of the interrupt-and-send hint in the last terminal frame.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SteerHint {
@@ -16,13 +19,10 @@ pub(super) enum SteerHint {
 
 #[derive(Debug)]
 pub(super) struct TurnLifecycleState {
+    pub(crate) fork: fork::TurnForkState, // [ag]
     pub(super) sleep_inhibitor: SleepInhibitor,
     /// Tracks whether codex-core currently considers an agent turn to be in progress.
     pub(super) agent_turn_running: bool,
-    pub(super) pending_mode: Option<codex_protocol::config_types::ModeKind>,
-    // [ag] Request at most one automatic suggestion per turn.
-    pub(super) suggestion_requested: bool,
-    pub(super) suggestion_summary: Option<codex_protocol::config_types::ReasoningSummary>,
     /// Pin the running turn's behavior even if the next turn's settings change.
     pub(super) persistent_turn: bool,
     pub(super) sleep_item_id: Option<String>,
@@ -46,12 +46,10 @@ pub(super) struct TurnLifecycleState {
 impl TurnLifecycleState {
     pub(super) fn new(prevent_idle_sleep: bool) -> Self {
         Self {
+            fork: Default::default(),
             sleep_inhibitor: SleepInhibitor::new(prevent_idle_sleep),
             agent_turn_running: false,
-            pending_mode: None,
             // [ag] Initialize the suggestion state for a new thread.
-            suggestion_requested: false,
-            suggestion_summary: None,
             persistent_turn: false,
             sleep_item_id: None,
             running_from_history: false,
@@ -105,11 +103,11 @@ impl TurnLifecycleState {
 
     pub(super) fn reset_thread(&mut self) {
         self.finish();
-        self.pending_mode = None;
+        self.fork.pending_mode = None;
         self.last_turn_id = None;
         // [ag] Clear thread-specific suggestion settings and request state.
-        self.suggestion_summary = None;
-        self.suggestion_requested = false;
+        self.fork.suggestion_summary = None;
+        self.fork.suggestion_requested = false;
         self.elapsed_at_idle = None;
         self.has_turn_history = false;
         self.admitted_turn_id = None;

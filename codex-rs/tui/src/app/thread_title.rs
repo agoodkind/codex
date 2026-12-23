@@ -296,7 +296,7 @@ impl App {
         let usage = self
             .thread_views
             .get_mut(backend_id.thread(thread_id))
-            .map(|view| (view.chat_widget.background_usage.clone(), "Titles"));
+            .map(|view| (view.chat_widget.fork.background_usage.clone(), "Titles"));
         let event_sender = self.backend_completion_sender(backend_id);
         tokio::spawn(async move {
             let result = run_temporary_structured_turn(

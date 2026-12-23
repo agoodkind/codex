@@ -638,7 +638,7 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             }
         }
     };
-    assert!(app.threads.prompt_requests.is_empty());
+    assert!(app.threads.fork.prompt_requests.is_empty());
     assert_eq!(hidden_id.is_none(), uses_sample);
     if let Some(hidden_id) = hidden_id {
         assert!(!app.threads.thread_event_channels.contains_key(&hidden_id));

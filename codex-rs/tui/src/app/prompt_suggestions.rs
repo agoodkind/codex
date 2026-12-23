@@ -241,6 +241,7 @@ impl App {
         drop(store);
         let pending = self
             .threads
+            .fork
             .suggestions
             .get(&self.thread_view_key(thread_id))
             .and_then(|saved| saved.pending_for(turn_id.as_deref()));
@@ -262,7 +263,7 @@ impl App {
         let key = backend.thread(id);
         // A new turn supersedes a pending suggestion even when another chat has focus.
         if matches!(notification, ServerNotification::TurnStarted(_)) {
-            self.threads.suggestions.remove(&key);
+            self.threads.fork.suggestions.remove(&key);
             self.cancel_title_review(id);
         }
         if let ServerNotification::ThreadStarted(started) = notification
@@ -270,13 +271,13 @@ impl App {
             && matches!(started.thread.thread_source.as_ref(),
                 Some(ThreadSource::Feature(feature)) if feature == "prompt_suggestion")
         {
-            self.threads.hidden_prompt_threads.push_back(key);
-            if self.threads.hidden_prompt_threads.len() > 32 {
-                self.threads.hidden_prompt_threads.pop_front();
+            self.threads.fork.hidden_prompt_threads.push_back(key);
+            if self.threads.fork.hidden_prompt_threads.len() > 32 {
+                self.threads.fork.hidden_prompt_threads.pop_front();
             }
             return true;
         }
-        if let Some(sender) = self.threads.prompt_requests.get(&key) {
+        if let Some(sender) = self.threads.fork.prompt_requests.get(&key) {
             if matches!(
                 notification,
                 ServerNotification::ItemCompleted(_)
@@ -285,11 +286,11 @@ impl App {
                     | ServerNotification::ThreadProviderRateLimitsUpdated(_)
             ) && sender.send(notification.clone()).is_err()
             {
-                self.threads.prompt_requests.remove(&key);
+                self.threads.fork.prompt_requests.remove(&key);
             }
             return true;
         }
-        self.threads.hidden_prompt_threads.contains(&key)
+        self.threads.fork.hidden_prompt_threads.contains(&key)
     }
 
     // [ag] A rename is independent of automatic prompt suggestions and their cache.
@@ -402,7 +403,7 @@ impl App {
         };
         let model = kind.model(widget);
         let provider = widget.local_settings.tui.background.provider.clone();
-        let usage = widget.background_usage.clone();
+        let usage = widget.fork.background_usage.clone();
         let completion = events.clone();
         let finish = move |request: SuggestionRequest,
                            temporary_thread_id,

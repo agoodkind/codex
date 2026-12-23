@@ -155,9 +155,9 @@ impl ChatWidget {
         if previous_thread_id != Some(session.thread_id) {
             self.effort_before_persistent.clear();
             if previous_thread_id.is_some() {
-                self.provider_limits = Default::default();
-                self.provider_usage.clear();
-                self.background_usage = Default::default();
+                self.fork.provider_limits = Default::default();
+                self.fork.provider_usage.clear();
+                self.fork.background_usage = Default::default();
             }
         }
         // Before the first thread, /model cannot open. Keep a populated catalog's

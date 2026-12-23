@@ -128,7 +128,7 @@ impl ChatWidget {
             self.open_luna_reserve_model_popup(presets, MODEL_SELECTION_VIEW_ID);
             return;
         }
-        if self.provider_picker.has_providers() {
+        if self.fork.provider_picker.has_providers() {
             self.refresh_provider_picker();
             return;
         }
@@ -652,7 +652,7 @@ impl ChatWidget {
             }
         } else if let Some(previous) = provider
             .as_deref()
-            .and_then(|id| self.provider_picker.previous_effort(id, &model_slug))
+            .and_then(|id| self.fork.provider_picker.previous_effort(id, &model_slug))
             .filter(|effort| {
                 effort
                     .as_ref()

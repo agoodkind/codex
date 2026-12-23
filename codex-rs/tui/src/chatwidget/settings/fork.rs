@@ -5,8 +5,8 @@ use super::*;
 impl ChatWidget {
     pub(crate) fn finish_mode_switch(&mut self, mode: ModeKind, result: color_eyre::Result<()>) {
         let accepted = result.is_ok();
-        if self.turn_lifecycle.pending_mode == Some(mode) {
-            self.turn_lifecycle.pending_mode = None;
+        if self.turn_lifecycle.fork.pending_mode == Some(mode) {
+            self.turn_lifecycle.fork.pending_mode = None;
         }
         if let Err(error) = result {
             self.cancel_startup_submission();
@@ -20,7 +20,7 @@ impl ChatWidget {
             self.set_collaboration_mask(mask);
         }
         self.finish_startup_mode_switch(accepted);
-        if self.turn_lifecycle.pending_mode.is_none()
+        if self.turn_lifecycle.fork.pending_mode.is_none()
             && let Some(mut message) = self.input_queue.pending_plan_message.take()
         {
             if accepted && mode == ModeKind::Plan {

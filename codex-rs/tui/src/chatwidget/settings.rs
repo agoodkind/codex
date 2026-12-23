@@ -667,7 +667,7 @@ impl ChatWidget {
         self.current_cwd = cwd;
         self.change_model_provider(&settings.model_provider);
         // [ag] Use the thread's reasoning summary setting for suggestions.
-        self.turn_lifecycle.suggestion_summary = settings.summary;
+        self.turn_lifecycle.fork.suggestion_summary = settings.summary;
         self.set_daybreak_enabled(self.daybreak_enabled);
         if let Err(err) = self
             .config
@@ -797,7 +797,7 @@ impl ChatWidget {
         if !self.collaboration_modes_enabled() {
             return None;
         }
-        if let Some(mode) = self.turn_lifecycle.pending_mode {
+        if let Some(mode) = self.turn_lifecycle.fork.pending_mode {
             return Some(CollaborationModeIndicator::Pending(mode));
         }
         match self.active_mode_kind() {
@@ -885,6 +885,7 @@ impl ChatWidget {
 
         let pending = self
             .turn_lifecycle
+            .fork
             .pending_mode
             .and_then(|mode| collaboration_modes::mask_for_kind(&self.model_catalog, mode));
         if let Some(next_mask) = collaboration_modes::next_mask(
@@ -899,7 +900,7 @@ impl ChatWidget {
         // [ag] TurnStarted supplies the identifier for a prompt the server just accepted.
         if self.input_queue.user_turn_pending_start && !self.turn_lifecycle.is_running_or_admitted()
         {
-            self.turn_lifecycle.pending_mode = mask.mode;
+            self.turn_lifecycle.fork.pending_mode = mask.mode;
             self.update_collaboration_mode_indicator();
             self.request_redraw();
             return;
@@ -921,7 +922,7 @@ impl ChatWidget {
                 turn_id: turn_id.to_owned(),
                 mode,
             });
-            self.turn_lifecycle.pending_mode = Some(mode);
+            self.turn_lifecycle.fork.pending_mode = Some(mode);
             self.update_collaboration_mode_indicator();
             self.request_redraw();
             return;

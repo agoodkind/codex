@@ -81,7 +81,8 @@ impl AppServerSession {
     ) -> TypedRequestError {
         if server_updating(&error) {
             let details = self.record_failure(Some(thread), request, &mut error);
-            self.request_status
+            self.fork
+                .request_status
                 .set_refusal(self.backend_id.thread(thread), details);
         }
         error
@@ -130,13 +131,16 @@ impl AppServerSession {
                 None,
             ),
         };
-        let assignment =
-            thread.and_then(|id| self.request_status.assignment(self.backend_id.thread(id)));
-        let daemon_updating = self.request_status.updating(self.backend_id);
+        let assignment = thread.and_then(|id| {
+            self.fork
+                .request_status
+                .assignment(self.backend_id.thread(id))
+        });
+        let daemon_updating = self.fork.request_status.updating(self.backend_id);
         let server = assignment.as_ref().map(|status| status.version.as_str());
         let connection = self
             .server_version()
-            .or(self.request_status.connection.as_deref());
+            .or(self.fork.request_status.connection.as_deref());
         let cli = codex_build_info::runtime_version();
         let mut details = format!("{explanation}\nMethod: {method}");
         if let Some(server) = server {

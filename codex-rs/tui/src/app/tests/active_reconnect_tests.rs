@@ -831,7 +831,7 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
             /*remote_cwd*/ None,
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
             ReconnectPresentation::Conversation,
-            Arc::clone(&app.reconnect.retry_now),
+            Arc::clone(&app.reconnect.fork.retry_now),
         )
     };
     assert!(reconnect_thread(None).await.is_err());
@@ -1041,7 +1041,7 @@ async fn reconnect_allows_slow_hydration_but_bounds_a_stalled_server() -> Result
             /*remote_cwd*/ None,
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
             ReconnectPresentation::Conversation,
-            Arc::clone(&app.reconnect.retry_now),
+            Arc::clone(&app.reconnect.fork.retry_now),
         )
         .await;
         let elapsed = start.elapsed().as_secs();

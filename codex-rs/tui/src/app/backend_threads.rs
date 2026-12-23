@@ -5,6 +5,9 @@ use crate::backend_id::BackendId;
 use crate::backend_id::ThreadKey;
 use codex_app_server_client::AppServerEvent;
 
+// [ag] See fork.rs.
+mod fork;
+
 impl App {
     pub(super) fn capture_agents_for_navigation(&mut self, root: ThreadKey) {
         if self.voice_owner_thread_id().is_some() {
@@ -266,6 +269,7 @@ impl ParkedSubscription {
 
 #[derive(Default)]
 pub(super) struct BackendThreads {
+    pub(crate) fork: fork::SuggestionThreads, // [ag]
     pub(super) overview: agents_overview::OverviewThreads,
     pub(super) thread_event_channels: HashMap<ThreadId, ThreadEventChannel>,
     /// Saved composer input for conversations that may need a fresh editor.
@@ -288,11 +292,6 @@ pub(super) struct BackendThreads {
         HashMap<ThreadId, VecDeque<crate::chatwidget::RealtimeTranscriptRecord>>,
     pub(super) realtime_replay_order: VecDeque<ThreadId>,
     pub(super) background_voice_error: Option<(ThreadId, String)>,
-    // [ag] Track active and detached suggestion threads by backend.
-    /// Ignore late notifications after the server detaches an ephemeral suggestion fork.
-    pub(super) hidden_prompt_threads: VecDeque<ThreadKey>,
-    pub(super) prompt_requests: HashMap<ThreadKey, mpsc::UnboundedSender<ServerNotification>>,
-    pub(super) suggestions: HashMap<ThreadKey, super::prompt_suggestions::TurnSuggestion>,
     pub(super) temporary_structured_requests: HashMap<
         ThreadId,
         (
@@ -300,7 +299,6 @@ pub(super) struct BackendThreads {
             mpsc::UnboundedSender<ServerNotification>,
         ),
     >,
-    pub(super) title_history: HashMap<ThreadKey, super::title_review::TitleHistory>,
     pub(super) pending_thread_titles:
         HashMap<(ThreadId, ThreadTitleDestination), CancellationToken>,
     pub(super) pending_app_server_requests: PendingAppServerRequests,

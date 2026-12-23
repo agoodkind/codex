@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Fork state for one server connection.
+#[derive(Default)]
+pub(crate) struct SessionForkState {
+    // Only the submitting terminal can identify its own environment.
+    pub(crate) hook_context: Option<HashMap<String, String>>,
+    // Request-only views need the same server assignment as their owner.
+    pub(crate) request_status: crate::app_event_sender::RequestStatus,
+    // The daemon may exit before the locked view finishes reading history.
+    pub(crate) update_preview: Option<Box<Thread>>,
+}
+
 // [ag] Only an explicit refusal of thread/resume can defer the initial attachment.
 pub(crate) fn resume_blocked_by_update(error: &TypedRequestError) -> bool {
     matches!(
@@ -35,7 +46,7 @@ impl AppServerSession {
         let values: HashMap<_, _> = names
             .filter_map(|key| std::env::var(key).ok().map(|value| (key.to_owned(), value)))
             .collect();
-        self.hook_context = (!values.is_empty()).then_some(values);
+        self.fork.hook_context = (!values.is_empty()).then_some(values);
     }
 
     pub(crate) async fn switch_turn_mode(

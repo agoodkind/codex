@@ -71,7 +71,7 @@ impl ChatWidget {
 
     pub(crate) fn dismiss_stale_model_picker(&mut self) {
         self.model_popup_request_id = None;
-        self.provider_picker.reset();
+        self.fork.provider_picker.reset();
         self.daybreak_refresh_pending = false;
         if let Some((fork_id, prompt)) = self.pending_safety_rewrite.take()
             && self.thread_id == Some(fork_id)
@@ -204,7 +204,7 @@ impl ChatWidget {
         let loading = self.bottom_pane.active_view_id() == Some(MODEL_LOADING_VIEW_ID);
         // Another provider may still be usable when the current one fails.
         if loading
-            && self.provider_picker.waiting_for_providers()
+            && self.fork.provider_picker.waiting_for_providers()
             && !result
                 .as_ref()
                 .is_ok_and(|models| models.iter().any(|m| m.show_in_picker))
@@ -212,7 +212,7 @@ impl ChatWidget {
             return false;
         }
         self.bottom_pane.dismiss_view_by_id(MODEL_LOADING_VIEW_ID);
-        if loading && !self.provider_picker.has_providers() {
+        if loading && !self.fork.provider_picker.has_providers() {
             match &result {
                 Ok(presets) => self.open_model_popup_with_presets(presets.clone()),
                 Err(_) => self.add_error_message("Could not load models. Try /model again.".into()),

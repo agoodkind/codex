@@ -288,7 +288,7 @@ impl ChatWidget {
         if self.side_conversation_active() {
             report.session_id_label = "Side chat ID";
         }
-        report.provider_usage = self.background_usage.rows(&self.provider_usage);
+        report.provider_usage = self.fork.background_usage.rows(&self.fork.provider_usage);
         let report = Arc::new(report);
         self.dismiss_status_view();
         self.active_status = Arc::downgrade(&report);

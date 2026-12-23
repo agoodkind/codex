@@ -22,7 +22,7 @@ pub(super) struct CommandCatalog {
 
 impl ChatWidget {
     pub(super) fn reset_mcp_commands(&mut self) {
-        self.mcp_commands = CommandCatalog::default();
+        self.fork.mcp_commands = CommandCatalog::default();
         if self.thread_params_mode != crate::ThreadParamsMode::Cloud {
             self.bottom_pane.set_mcp_commands(Vec::new());
             self.app_event_tx.send(AppEvent::RefreshMcpCommands);
@@ -33,13 +33,13 @@ impl ChatWidget {
         let Some(thread_id) = self.thread_id else {
             return;
         };
-        if self.mcp_commands.pending.is_some() {
-            self.mcp_commands.refresh_again = true;
+        if self.fork.mcp_commands.pending.is_some() {
+            self.fork.mcp_commands.refresh_again = true;
             return;
         }
         let request_id = Uuid::new_v4();
-        self.mcp_commands.handle = Some(handle.clone());
-        self.mcp_commands.pending = Some(request_id);
+        self.fork.mcp_commands.handle = Some(handle.clone());
+        self.fork.mcp_commands.pending = Some(request_id);
         let events = self.app_event_tx.clone();
         tokio::spawn(async move {
             let result = handle
@@ -61,10 +61,10 @@ impl ChatWidget {
         request_id: Uuid,
         result: Result<Vec<McpCommand>, String>,
     ) {
-        if self.mcp_commands.pending != Some(request_id) {
+        if self.fork.mcp_commands.pending != Some(request_id) {
             return;
         }
-        self.mcp_commands.pending = None;
+        self.fork.mcp_commands.pending = None;
         match result {
             Ok(commands) => {
                 self.bottom_pane.set_mcp_commands(commands);
@@ -72,7 +72,7 @@ impl ChatWidget {
             }
             Err(error) => tracing::warn!("MCP command discovery failed: {error}"),
         }
-        if std::mem::take(&mut self.mcp_commands.refresh_again) {
+        if std::mem::take(&mut self.fork.mcp_commands.refresh_again) {
             self.app_event_tx.send(AppEvent::RefreshMcpCommands);
         }
     }

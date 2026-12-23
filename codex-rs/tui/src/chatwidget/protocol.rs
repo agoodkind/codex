@@ -102,7 +102,7 @@ impl ChatWidget {
             }
             ServerNotification::ThreadTokenUsageUpdated(notification) => {
                 if let Some(rows) = &notification.token_usage.by_model {
-                    self.provider_usage.clone_from(rows);
+                    self.fork.provider_usage.clone_from(rows);
                     self.update_provider_sections();
                 }
                 self.set_token_info(Some(token_usage_info_from_app_server(

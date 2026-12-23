@@ -12,16 +12,16 @@ impl ChatWidget {
 
     pub(crate) fn clear_prompt_suggestion(&mut self) {
         self.bottom_pane.clear_prompt_suggestion();
-        self.turn_lifecycle.suggestion_requested = false;
+        self.turn_lifecycle.fork.suggestion_requested = false;
     }
 
     pub(crate) fn detach_prompt_suggestion(&mut self) {
         self.bottom_pane.detach_prompt_suggestion();
-        self.turn_lifecycle.suggestion_requested = false;
+        self.turn_lifecycle.fork.suggestion_requested = false;
     }
 
     pub(crate) fn attach_prompt_suggestion(&mut self, request: SuggestionRequest) {
-        self.turn_lifecycle.suggestion_requested = true;
+        self.turn_lifecycle.fork.suggestion_requested = true;
         self.bottom_pane.set_prompt_suggestion(request);
     }
 
@@ -42,7 +42,7 @@ impl ChatWidget {
             _ => false,
         };
         if !eligible
-            || self.turn_lifecycle.suggestion_requested
+            || self.turn_lifecycle.fork.suggestion_requested
             || self.has_prompt_suggestion()
             || !self.local_settings.tui.prompt_suggestions_enabled()
             || !self.bottom_pane.composer_input_enabled()
@@ -78,6 +78,7 @@ impl ChatWidget {
         };
         let summary = self
             .turn_lifecycle
+            .fork
             .suggestion_summary
             .or(self.config.model_reasoning_summary);
         let cancellation = CancellationToken::new();

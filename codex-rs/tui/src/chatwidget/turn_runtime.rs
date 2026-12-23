@@ -116,7 +116,7 @@ impl ChatWidget {
         self.reset_safety_buffering_for_turn_start();
         self.turn_lifecycle.start(Instant::now());
         if awaiting_start
-            && let Some(mode) = self.turn_lifecycle.pending_mode
+            && let Some(mode) = self.turn_lifecycle.fork.pending_mode
             && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, mode)
         {
             self.set_collaboration_mask_from_user_action(mask);
@@ -469,7 +469,7 @@ impl ChatWidget {
         if !self.input_queue.user_turn_pending_start {
             return false;
         }
-        if let Some(mode) = self.turn_lifecycle.pending_mode {
+        if let Some(mode) = self.turn_lifecycle.fork.pending_mode {
             self.finish_mode_switch(
                 mode,
                 Err(color_eyre::eyre::eyre!("The turn did not start.")),

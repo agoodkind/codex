@@ -1133,7 +1133,7 @@ impl ChatWidget {
                     self.restore_user_message_to_composer(user_message);
                     return;
                 }
-                if self.turn_lifecycle.pending_mode.is_some() {
+                if self.turn_lifecycle.fork.pending_mode.is_some() {
                     if self.input_queue.pending_plan_message.is_some() {
                         user_message.prepend_prefix("/plan ");
                         self.restore_user_message_to_composer(user_message);

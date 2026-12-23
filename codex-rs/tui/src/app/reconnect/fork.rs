@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// Fork state while a chat reconnects after a server update.
+#[derive(Default)]
+pub(in crate::app) struct RecoveryState {
+    pub(in crate::app) voice_ended: bool,
+    pub(in crate::app) pending_forms: Option<(
+        crate::backend_id::ThreadKey,
+        Vec<crate::bottom_pane::RestartForm>,
+    )>,
+    // A timeout changes the notice while the same chat continues to reconnect.
+    pub(in crate::app) recovering: Option<crate::backend_id::ThreadKey>,
+    pub(in crate::app) retry_now: Arc<tokio::sync::Notify>,
+}
+
 // [ag] The daemon refused the first resume before it could apply launch overrides.
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::app) struct DeferredResume {
@@ -49,8 +62,8 @@ impl App {
         {
             return false;
         }
-        if self.reconnect.recovering != Some(key) {
-            self.reconnect.recovering = Some(key);
+        if self.reconnect.fork.recovering != Some(key) {
+            self.reconnect.fork.recovering = Some(key);
             if !matches!(
                 self.reconnect.presentation,
                 ReconnectPresentation::Resume(_)

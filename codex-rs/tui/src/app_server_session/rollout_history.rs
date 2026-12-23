@@ -63,6 +63,7 @@ impl AppServerSession {
     ) -> Result<(AppServerStartedThread, Option<&'static str>)> {
         // [ag] Reuse the metadata that the local daemon returned before refusing resume.
         let preview = self
+            .fork
             .update_preview
             .take()
             .filter(|thread| thread.id == thread_id.to_string());
@@ -388,7 +389,7 @@ impl AppServerSession {
             None
         };
         // Capture the receipt before the resume-time history boundary. Later results are delivered live.
-        self.update_preview = None;
+        self.fork.update_preview = None;
         self.unread_revisions.remove(&thread_id);
         let metadata = Box::pin(self.thread_read(thread_id, /*include_turns*/ false))
             .await
@@ -492,7 +493,7 @@ impl AppServerSession {
                     if self.thread_params_mode() == ThreadParamsMode::Embedded
                         && !self.uses_embedded_app_server()
                     {
-                        self.update_preview = metadata.map(Box::new);
+                        self.fork.update_preview = metadata.map(Box::new);
                     }
                     return Err(self.request_failure(Some(thread_id), request_id, err));
                 }

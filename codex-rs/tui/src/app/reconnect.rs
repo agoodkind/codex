@@ -26,11 +26,7 @@ pub(super) enum ReconnectPresentation {
 
 #[derive(Default)]
 pub(super) struct ReconnectState {
-    pub(super) voice_ended: bool,
-    pub(super) pending_forms: Option<(
-        crate::backend_id::ThreadKey,
-        Vec<crate::bottom_pane::RestartForm>,
-    )>,
+    pub(crate) fork: fork::RecoveryState, // [ag]
     pub(super) startup_cloud_losses: HashMap<
         (crate::backend_id::BackendId, ThreadId),
         Box<codex_app_server_protocol::ErrorNotification>,
@@ -38,9 +34,6 @@ pub(super) struct ReconnectState {
     pub(super) interrupted_daybreak_switch: Option<(crate::backend_id::ThreadKey, String)>,
     pub(super) offline: bool,
     pub(super) failed: bool,
-    // [ag] A timeout changes the notice while the same chat continues to reconnect.
-    pub(super) recovering: Option<crate::backend_id::ThreadKey>,
-    pub(super) retry_now: Arc<tokio::sync::Notify>,
     pub(super) presentation: ReconnectPresentation,
     pub(super) seen_version_notice: Option<String>,
     pub(super) cloud_resume: Option<super::resume_preparation::CloudResume>,
@@ -306,7 +299,7 @@ impl App {
             session.remote_cwd_override().map(Path::to_path_buf),
             session.thread_tool_transport(),
             self.reconnect.presentation.clone(),
-            Arc::clone(&self.reconnect.retry_now),
+            Arc::clone(&self.reconnect.fork.retry_now),
         )
     }
 
@@ -387,7 +380,7 @@ impl App {
     }
 
     pub(super) fn offline_overview_notice(&self) -> &'static str {
-        if self.reconnect.recovering.is_some() {
+        if self.reconnect.fork.recovering.is_some() {
             "Reconnecting to Codex"
         } else if self.can_retry_reconnect() {
             "Offline — Ctrl+R to retry"
@@ -402,7 +395,7 @@ impl App {
 
     pub(super) fn can_retry_reconnect(&self) -> bool {
         self.reconnect.offline
-            && (self.reconnect.failed || self.reconnect.recovering.is_some())
+            && (self.reconnect.failed || self.reconnect.fork.recovering.is_some())
             && matches!(
                 self.app_server_target,
                 AppServerTarget::LocalDaemon { .. } | AppServerTarget::Remote { .. }
@@ -427,8 +420,8 @@ impl App {
 
     // Let the event loop start a fresh bounded attempt without pausing input again.
     pub(super) fn retry_reconnect(&mut self) {
-        if self.reconnect.recovering.is_some() {
-            self.reconnect.retry_now.notify_one();
+        if self.reconnect.fork.recovering.is_some() {
+            self.reconnect.fork.retry_now.notify_one();
             return;
         }
         if self.agents_overview_has_focus() {
@@ -470,14 +463,14 @@ impl App {
             {
                 let forms = self.chat_widget.reconnect_forms();
                 if !forms.is_empty() {
-                    self.reconnect.pending_forms = Some((backend_id.thread(id), forms));
+                    self.reconnect.fork.pending_forms = Some((backend_id.thread(id), forms));
                 }
             }
             if self
                 .voice_owner_thread_id()
                 .is_some_and(|thread| self.thread_view_key(thread).backend_id == backend_id)
             {
-                self.reconnect.voice_ended =
+                self.reconnect.fork.voice_ended =
                     matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. });
                 if let Some(owner) = self.background_voice.as_mut() {
                     owner.record_realtime_disconnect_failure();
@@ -765,7 +758,7 @@ impl App {
         self.rate_limit_refresh_state.invalidate_recovery();
         session.inherit_task_tool_capabilities(app_server);
         *app_server = session;
-        app_server.request_status = self.app_event_tx.request_status.clone();
+        app_server.fork.request_status = self.app_event_tx.request_status.clone();
         #[cfg(any(target_os = "windows", test))]
         let interrupted_windows_setup = self.windows_sandbox.pending_setup.take().is_some();
         #[cfg(any(target_os = "windows", test))]
@@ -829,6 +822,7 @@ impl App {
         self.pending_hook_enabled_writes.clear();
         // [ag] Remove suggestion requests for the reconnecting backend.
         self.threads
+            .fork
             .prompt_requests
             .retain(|key, _| key.backend_id != reconnecting);
         self.threads
@@ -1019,14 +1013,14 @@ impl App {
             self.replace_chat_widget(ChatWidget::new_with_app_event(init));
             self.chat_widget.restore_reconnected_input(input, &[]);
         }
-        if let Some((key, forms)) = self.reconnect.pending_forms.take()
+        if let Some((key, forms)) = self.reconnect.fork.pending_forms.take()
             && displayed.is_some_and(|id| reconnecting.thread(id) == key)
             && !self.chat_widget.is_read_only_view()
             && provider_view.is_none()
         {
             self.chat_widget.restore_reconnect_forms(forms);
         }
-        if std::mem::take(&mut self.reconnect.voice_ended) {
+        if std::mem::take(&mut self.reconnect.fork.voice_ended) {
             self.chat_widget.add_info_message(
                 "The server disconnected and ended the voice call. Start voice again to continue."
                     .into(),
@@ -1076,8 +1070,8 @@ impl App {
             .set_daemon_updating(app_server.backend_id(), false);
         self.reconnect.interrupted_daybreak_switch = None;
         self.reconnect.offline = false;
-        self.reconnect.recovering = None;
-        self.reconnect.retry_now = Arc::default();
+        self.reconnect.fork.recovering = None;
+        self.reconnect.fork.retry_now = Arc::default();
         if matches!(
             self.reconnect.presentation,
             ReconnectPresentation::Resume(_) | ReconnectPresentation::Handoff(_)
