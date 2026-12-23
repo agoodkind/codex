@@ -173,6 +173,10 @@ use codex_response_debug_context::telemetry_api_error_message;
 use codex_response_debug_context::telemetry_transport_error_message;
 use codex_thread_context_ids::ThreadContextIds;
 
+// [ag] See fork.rs.
+mod fork;
+use fork::filter_inherited_items;
+
 pub const OPENAI_BETA_HEADER: &str = "OpenAI-Beta";
 pub const X_CODEX_INSTALLATION_ID_HEADER: &str = "x-codex-installation-id";
 pub const X_CODEX_ROUTING_HINT_HEADER: &str = "x-codex-routing-hint";
@@ -768,77 +772,6 @@ impl ModelClient {
                 cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider,
             required_cyber_access_programs: None,
         }
-    }
-
-    pub(crate) fn with_provider_limit_id(mut self, id: &str) -> Self {
-        if !codex_model_provider::provider_uses_first_party_auth_path(self.state.provider.info()) {
-            self.provider_limit_id = Some(id.to_owned());
-        }
-        self
-    }
-
-    pub(crate) fn with_provider_history_boundary(self, changed: bool) -> Self {
-        if changed {
-            self.state.local_outputs.get_or_init(Default::default);
-        }
-        self
-    }
-
-    pub(crate) fn crossed_provider_boundary(&self) -> bool {
-        self.state.local_outputs.get().is_some()
-    }
-
-    /// A newly selected provider cannot compact using the previous provider's model.
-    pub(crate) fn pending_provider_change(&self) -> bool {
-        self.state.local_outputs.get().is_some_and(|outputs| {
-            outputs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_empty()
-        })
-    }
-
-    /// [ag] Start a fresh connection without inheriting provider credentials or routing headers.
-    pub(crate) fn for_provider(
-        &self,
-        provider: SharedModelProvider,
-        config: &crate::config::Config,
-    ) -> Self {
-        let state = &self.state;
-        let mut next = Self::new(
-            provider,
-            self.agent_identity_policy,
-            state.thread_id,
-            state.context_ids.clone(),
-            state.session_source.clone(),
-            state.originator.clone(),
-            state.model_verbosity,
-            state.content_item_kinds_enabled,
-            state.reasoning_effort_override_enabled,
-            state.enable_request_compression,
-            state.include_timing_metrics,
-            state.beta_features_header.clone(),
-            state.concurrent_reasoning_summaries_enabled,
-            state.output_token_replay_enabled,
-            state.attestation_provider.clone(),
-            self.http_client_factory.clone(),
-            config.workspace_routing_context(),
-            self.request_contributors.clone(),
-        )
-        .with_provider_limit_id(&config.model_provider_id)
-        .with_provider_history_boundary(true);
-        next.quote_guardian_replies = self.quote_guardian_replies;
-        next.prompt_cache_key_policy = self.prompt_cache_key_policy.clone();
-        next.session_id_override = self.session_id_override.clone();
-        next.event_sender = self.event_sender.clone();
-        next.budget_policy = self.budget_policy.clone();
-        next.executed_tool_calls = self.executed_tool_calls.clone();
-        next.usage_attribution_policy = self.usage_attribution_policy;
-        next.required_cyber_access_programs = self.required_cyber_access_programs.clone();
-        next.api_key_cyber_access_programs =
-            cyber_access_program::ApiKeyCyberAccessPrograms::from_config(config);
-        next.restored_history = true;
-        next
     }
 
     pub(crate) fn with_executed_tool_calls(mut self, recorder: ExecutedToolCalls) -> Self {
@@ -2073,10 +2006,6 @@ impl<'a> ResponsesHttpExecutor<'a> {
 }
 
 impl ModelClientSession {
-    pub(crate) fn belongs_to(&self, client: &ModelClient) -> bool {
-        Arc::ptr_eq(&self.client.state, &client.state)
-    }
-
     pub(crate) fn turn_state_with_auth_owner(&self) -> (Option<String>, Option<AuthOwner>) {
         let owner = self.turn_state.owner.clone();
         let turn_state = owner
@@ -3496,88 +3425,6 @@ impl OpenedModelResponse {
         stream.routing_affinity = routing_affinity;
         Ok(stream)
     }
-}
-
-/// [ag] Strip provider-owned artifacts from request copies, preserving call IDs and tool results.
-fn filter_inherited_items(
-    input: &mut Vec<ResponseItem>,
-    local: &HashSet<ResponseItemId>,
-    lite: bool,
-) {
-    use codex_protocol::models::AgentMessageInputContent;
-    use codex_protocol::models::FunctionCallOutputContentItem;
-    input.retain_mut(|item| {
-        if item.id().is_some_and(|id| local.contains(id)) {
-            return true;
-        }
-        // [ag] Standard requests already supply the active tools and base instructions.
-        if !lite
-            && matches!(
-                item,
-                ResponseItem::AdditionalTools { .. } | ResponseItem::ConfigurationUpdate { .. }
-            )
-        {
-            return false;
-        }
-        if !lite
-            && matches!(item, ResponseItem::Message {role, ..} if role == "developer")
-            && let Some(mut content) = codex_context_fragments::to_annotated_content(item)
-        {
-            content.retain(|part| {
-                !matches!(
-                    part.kind().as_str(),
-                    BaseInstructionsFragment::KIND
-                        | crate::context::world_state::IncrementalToolsUpdate::KIND
-                        | "model_switch.instructions"
-                        | "model.instructions"
-                        | "tools.deferred_namespaces"
-                )
-            });
-            if content.is_empty()
-                || codex_context_fragments::set_annotated_content(item, content).is_none()
-            {
-                return false;
-            }
-        }
-        item.set_id(None);
-        item.clear_tool_result_ids();
-        item.clear_tool_result_metadata();
-        item.clear_encrypted_content();
-        item.clear_internal_chat_message_metadata_passthrough();
-        match item {
-            ResponseItem::Reasoning { .. }
-            | ResponseItem::Compaction { .. }
-            | ResponseItem::ContextCompaction { .. } => return false,
-            ResponseItem::FunctionCall {
-                encrypted_function_args,
-                ..
-            } => {
-                *encrypted_function_args = None;
-            }
-            ResponseItem::AgentMessage { content, .. } => {
-                content.retain(|entry| matches!(entry, AgentMessageInputContent::InputText { .. }));
-                return !content.is_empty();
-            }
-            ResponseItem::FunctionCallOutput { output, .. }
-            | ResponseItem::CustomToolCallOutput { output, .. } => {
-                if let Some(parts) = output.content_items_mut() {
-                    parts.retain(|entry| {
-                        !matches!(
-                            entry,
-                            FunctionCallOutputContentItem::EncryptedContent { .. }
-                        )
-                    });
-                    if parts.is_empty() {
-                        *output = codex_protocol::models::FunctionCallOutputPayload::from_text(
-                            "The previous provider encrypted this tool result.".into(),
-                        );
-                    }
-                }
-            }
-            _ => {}
-        }
-        true
-    });
 }
 
 fn map_response_events<S>(

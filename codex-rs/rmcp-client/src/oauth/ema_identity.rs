@@ -26,6 +26,9 @@ use crate::oauth::StoredOAuthCredentialSnapshot;
 use crate::oauth::StoredOAuthTokens;
 use crate::oauth::invalidate_enterprise_credential_version;
 
+// [ag] See fork.rs.
+mod fork;
+
 /// One validated keyring record and its cross-process credential version.
 #[derive(Clone)]
 pub struct EmaCredentialSnapshot {
@@ -92,24 +95,6 @@ pub(crate) fn stored_ema_subject(tokens: &StoredOAuthTokens) -> Result<EmaSubjec
 }
 
 impl StoredOAuthCredentialSnapshot {
-    // [ag] Check OpenAI's grant version as well as the fork's local logout marker.
-    #[cfg(target_os = "macos")]
-    fn shared_version(
-        &self,
-        lock: &RefreshCredentialLock,
-    ) -> Result<Option<EnterpriseOAuthGeneration>> {
-        if !self.store.shared() {
-            return Ok(None);
-        }
-        EnterpriseOAuthGenerationFile::open(
-            &self.credentials.server_name,
-            &self.credentials.url,
-            EnterpriseOAuthGenerationKind::SharedCredential,
-            lock,
-        )?
-        .current()
-    }
-
     /// Bind the record and its version under one lease, validating any earlier snapshot read.
     pub async fn pin_ema_credentials(self) -> Result<EmaCredentialSnapshot> {
         self.pin_ema_credentials_in(&McpKeyringStore).await
@@ -164,18 +149,6 @@ impl StoredOAuthCredentialSnapshot {
 }
 
 impl EmaCredentialSnapshot {
-    fn matches_version(
-        &self,
-        versions: &EnterpriseOAuthGenerationFile,
-        _lock: &RefreshCredentialLock,
-    ) -> Result<bool> {
-        #[cfg(target_os = "macos")]
-        if self.snapshot.shared_version(_lock)? != self.shared_version {
-            return Ok(false);
-        }
-        Ok(versions.current()?.as_ref() == Some(&self.version))
-    }
-
     /// Validate the pinned version under the credential lock without reading the keyring.
     pub async fn acquire_current_ema_credentials(&self) -> Result<EmaCredentialLease> {
         let credential_lock = RefreshCredentialLock::acquire_for_server(

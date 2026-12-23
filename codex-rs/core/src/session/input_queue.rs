@@ -1,6 +1,5 @@
 use crate::IdleUpdateBlocker;
 use crate::agent::api::AgentControl;
-use crate::agent::control::LocalAgentRuntime;
 use crate::agent_communication::PENDING_MAILBOX_MESSAGES;
 use crate::state::ActiveTurn;
 use crate::state::MailboxDeliveryPhase;
@@ -23,6 +22,9 @@ use tokio::sync::Notify;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
+
+// [ag] See fork.rs.
+mod fork;
 
 /// Host capture metadata belonging to one input, including steers within another turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,12 +200,6 @@ pub(crate) struct PendingMailboxCommunication {
 }
 
 impl PendingMailboxCommunication {
-    fn can_save_for_update(&self) -> bool {
-        self.communication.awaits_result_write()
-            && !self.communication.trigger_turn
-            && self.injected_after.is_empty()
-    }
-
     fn new(communication: crate::PendingAgentMessage, start_options: TurnStartOptions) -> Self {
         Self {
             communication,
@@ -345,44 +341,6 @@ impl InputQueue {
         pending
             .iter()
             .all(PendingMailboxCommunication::can_save_for_update)
-    }
-
-    // [ag] Temporary chats cannot append unread results to a writer on shutdown.
-    pub(super) fn temporary_results_for_update(&self) -> Option<Vec<crate::PendingAgentMessage>> {
-        let mut pending = self.mailbox_pending_mails.try_lock().ok()?;
-        self.read_mailbox(&mut pending);
-        pending
-            .iter()
-            .map(|mail| {
-                mail.can_save_for_update()
-                    .then(|| mail.communication.clone())
-            })
-            .collect()
-    }
-
-    // [ag] Defer instead of waiting for a delivery while the tree excludes new starts.
-    pub(super) fn queued_results_for_update(&self) -> Option<usize> {
-        let mut pending = self.mailbox_pending_mails.try_lock().ok()?;
-        self.read_mailbox(&mut pending);
-        pending
-            .iter()
-            .all(PendingMailboxCommunication::can_save_for_update)
-            .then_some(pending.len())
-    }
-
-    pub(super) async fn close_root_for_update(
-        &self,
-        runtime: &LocalAgentRuntime,
-        save_results: bool,
-    ) -> Result<(), IdleUpdateBlocker> {
-        let mut pending = self.mailbox_pending_mails.lock().await;
-        runtime.close_for_update(save_results, || {
-            self.read_mailbox(&mut pending);
-            pending
-                .iter()
-                .all(|mail| save_results && mail.can_save_for_update())
-                .then_some(pending.len())
-        })
     }
 
     pub(crate) async fn has_pending_mailbox_items(&self) -> bool {

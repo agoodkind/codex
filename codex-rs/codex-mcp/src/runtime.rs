@@ -80,6 +80,9 @@ use crate::server::EffectiveMcpServer;
 use crate::tool_catalog_cache::McpToolCatalogCache;
 use crate::tools::ToolInfo;
 
+// [ag] See fork.rs.
+mod fork;
+
 /// Controls when one task starts its eligible MCP servers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum McpStartupPolicy {
@@ -350,43 +353,6 @@ impl McpRuntime {
             resource_origins: Mutex::default(),
             ema_auth: OnceLock::new(),
         }
-    }
-
-    // [ag] Refresh MCP clients at turn start only when their inputs change.
-    pub fn set_launch_environment(&self, snapshot: &EnvironmentSnapshot) -> bool {
-        if !snapshot.is_managed() {
-            return false;
-        }
-        let previous = self.launch_environment.load();
-        if std::ptr::eq(previous.vars(), snapshot.vars()) {
-            return false;
-        }
-        self.launch_environment.store(Arc::new(snapshot.clone()));
-        let changed = self.current.load().config.as_ref().is_some_and(|config| {
-            config.mcp_server_catalog.servers().any(|(_, server)| {
-                let settings = server.config();
-                if !settings.enabled
-                    || !settings.is_local_environment()
-                    || server.credential_policy()
-                        != crate::server::McpCredentialPolicy::HostFallbackAllowed
-                {
-                    return false;
-                }
-                // [ag] The original Apps registration omits the token variable when it is absent.
-                if server.is_host_owned_apps() {
-                    let name = crate::mcp::CODEX_CONNECTORS_TOKEN_ENV_VAR;
-                    if previous.vars().get(name) != snapshot.vars().get(name) {
-                        return true;
-                    }
-                }
-                crate::server::launch_inputs(settings, &previous)
-                    != crate::server::launch_inputs(settings, snapshot)
-            })
-        });
-        if changed {
-            self.invalidate_resource_caches();
-        }
-        changed
     }
 
     /// Updates this thread's bounded resource provenance from a live or restored event.
@@ -1531,18 +1497,6 @@ impl McpRuntimeContext {
 pub(crate) fn emit_duration(metric: &str, duration: Duration, tags: &[(&str, &str)]) {
     if let Some(metrics) = codex_otel::global() {
         let _ = metrics.record_duration(metric, duration, tags);
-    }
-}
-
-// [ag] Attach an in-memory connection without starting an external MCP server.
-#[cfg(test)]
-impl McpRuntime {
-    pub(crate) fn with_test_connections(connections: McpConnectionSet) -> Self {
-        let mut runtime = Self::empty(true);
-        let mut state = Arc::into_inner(runtime.current.into_inner()).unwrap();
-        state.connections = Arc::new(connections);
-        runtime.current = ArcSwap::from_pointee(state);
-        runtime
     }
 }
 

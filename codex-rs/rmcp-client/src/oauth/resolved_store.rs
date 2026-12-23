@@ -38,6 +38,9 @@ use super::save_oauth_tokens_to_secrets_keyring_with_lock_held;
 use super::save_oauth_tokens_with_keyring;
 use super::write_fallback_file;
 
+// [ag] See fork.rs.
+mod fork;
+
 /// Concrete credential store resolved for one MCP OAuth client lifecycle.
 ///
 /// This is intentionally not durable. `Auto` may resolve differently in a later process, but a
@@ -92,37 +95,6 @@ impl ResolvedOAuthCredentialStore {
         self.mode = mode;
         self.kind = kind;
         self
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn openai(self) -> Self {
-        Self {
-            owner: KeyringOwner::OpenAi,
-            ..self
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn shared(self) -> bool {
-        self.owner == KeyringOwner::OpenAi
-            || (self.backend == Backend::File && matches!(self.mode, EnabledStoreMode::Auto))
-    }
-
-    // [ag] A client created before logout must stop reading the shared login too.
-    fn check_access(self, server_name: &str, url: &str) -> Result<()> {
-        #[cfg(target_os = "macos")]
-        if self.shared() {
-            anyhow::ensure!(
-                crate::keychain::sharing_allowed(
-                    &codex_utils_home_dir::find_codex_home()?,
-                    &compute_store_key(server_name, url)?
-                )?,
-                "MCP login sharing stopped after logout"
-            );
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (server_name, url);
-        Ok(())
     }
 
     /// Loads credentials only from this already-resolved authority.
