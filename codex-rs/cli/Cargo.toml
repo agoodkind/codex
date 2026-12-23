@@ -27,6 +27,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+codex-allocator = { workspace = true }
 base64 = { workspace = true }
 codex-utils-process = { workspace = true }
 anyhow = { workspace = true }
@@ -119,9 +120,6 @@ which = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 codex-network-proxy = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
-
-[target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
-tikv-jemallocator = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 codex_windows_sandbox = { package = "codex-windows-sandbox", path = "../windows-sandbox-rs" }

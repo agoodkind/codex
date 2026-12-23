@@ -39,13 +39,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-#[cfg(all(
-    target_os = "linux",
-    target_env = "musl",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-))]
-#[global_allocator]
-static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+// [ag] Link the allocator from a crate that does not change with each release.
+use codex_allocator as _;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod app_cmd;

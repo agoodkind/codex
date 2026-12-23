@@ -72,11 +72,28 @@ jobs:
       RANLIB_aarch64_apple_darwin: llvm-ranlib
       CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: *clang
       TIMINGS_ARTIFACT: cargo-timings-cli
+      # LLD runs ThinLTO and caches each optimized module. Its LLVM version must match Rust.
+      # Two jobs fit in the runner's 16 GB of memory.
+      FINAL_RUSTC_ARGS: >-
+        -Clto=off
+        -Clink-arg=-fuse-ld=lld
+        -Clink-arg=--ld-path=/home/runner/.rustup/toolchains/1.99.1-aarch64-unknown-linux-gnu/lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld/ld64.lld
+        -Clink-arg=-Wl,--lto-O3
+        -Clink-arg=-Wl,--thinlto-jobs=2
+        -Clink-arg=-Wl,-cache_path_lto,${{ github.workspace }}/thinlto
+        -Clink-arg=-Wl,--thinlto-cache-policy=prune_interval=0s:cache_size_bytes=1500m
     steps:
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
       - uses: ./.github/actions/fork-cargo
       - uses: ./.github/actions/fork-macos
+      - &thinlto
+        name: Reuse ThinLTO modules
+        uses: actions/cache@v6
+        with:
+          path: thinlto
+          key: thinlto-${{ env.TARGET }}-${{ github.run_id }}
+          restore-keys: thinlto-${{ env.TARGET }}-
       - &build-cli
         name: Build CLI
         uses: clechasseur/rs-cargo@v5.1.3
@@ -84,11 +101,12 @@ jobs:
           BUILD_PHASE: CLI
         with:
           tool: ${{ github.workspace }}/fork/release/measure.rb
-          command: build
+          command: rustc
           working-directory: codex-rs
           args: >-
             --locked --target ${{ env.TARGET }} --release --timings
             --package codex-cli --bin codex --jobs ${{ env.BUILD_JOBS }}
+            -- ${{ env.FINAL_RUSTC_ARGS }}
       - &timings
         uses: actions/upload-artifact@v7
         with:
@@ -210,6 +228,15 @@ jobs:
       # musl-gcc requests a dynamic loader, which would stop this static executable from starting.
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: >-
         -Clink-arg=-fuse-ld=lld -Clink-arg=-Wl,--no-dynamic-linker
+      # Cache ThinLTO as the macOS build does.
+      FINAL_RUSTC_ARGS: >-
+        -Clinker-plugin-lto
+        -Clink-arg=-fuse-ld=lld
+        -Clink-arg=-B/home/runner/.rustup/toolchains/1.99.1-aarch64-unknown-linux-gnu/lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld
+        -Clink-arg=-Wl,--no-dynamic-linker
+        -Clink-arg=-Wl,--thinlto-jobs=2
+        -Clink-arg=-Wl,--thinlto-cache-dir=${{ github.workspace }}/thinlto
+        -Clink-arg=-Wl,--thinlto-cache-policy=prune_interval=0s:cache_size_bytes=1500m
     steps:
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
@@ -222,6 +249,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
       - uses: ./.github/actions/fork-bwrap
+      - *thinlto
       - *build-cli
       - *timings
       # [ag] Stop the release when the linked executable cannot start.
