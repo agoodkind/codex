@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #138](https://github.com/agoodkind/codex/pull/138)
+
+- Run `/fork` or `/fork Release notes` in a saved or temporary side chat to open a new main chat in the same terminal. Codex saves the parent conversation up to the point where the side chat started, followed by the side chat messages.
+- Once the new chat opens, Codex closes the original side tab without asking. It stops any running side reply and discards unsent input. Saved side chats remain available under **Side chats**. The original main chat continues working.
+- Tests cover both side chat types, messages and images across compaction, automatic closure, independent replies, reopening the fork, and preserving queued input when a fork fails.
+
 ## [PR #140](https://github.com/agoodkind/codex/pull/140)
 
 - Codex preserves plugin references when it restores an oversized `/plan` prompt or a second prompt during a pending mode switch.

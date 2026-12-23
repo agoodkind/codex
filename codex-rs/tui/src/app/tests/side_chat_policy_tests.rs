@@ -31,8 +31,18 @@ pub(super) async fn ask(
         ]),
     )
     .await;
+    start_question(server, thread, text).await?;
+    wait_for_answer(server, thread).await;
+    Ok(mock.single_request())
+}
+
+async fn start_question(
+    server: &mut AppServerSession,
+    thread: ThreadId,
+    text: &str,
+) -> Result<Turn> {
     let request_id = server.next_request_id();
-    let _: TurnStartResponse = server
+    let response: TurnStartResponse = server
         .request_handle()
         .request_typed(ClientRequest::TurnStart {
             request_id,
@@ -46,12 +56,17 @@ pub(super) async fn ask(
             },
         })
         .await?;
+    Ok(response.turn)
+}
+
+async fn wait_for_answer(server: &mut AppServerSession, thread: ThreadId) -> Turn {
     loop {
         let event = server.next_event().await.expect("connected app-server");
         if let AppServerEvent::ServerNotification(n) = event.event
-            && matches!(n.as_ref(), ServerNotification::TurnCompleted(t) if t.thread_id == thread.to_string())
+            && let ServerNotification::TurnCompleted(completed) = *n
+            && completed.thread_id == thread.to_string()
         {
-            return Ok(mock.single_request());
+            return completed.turn;
         }
     }
 }
@@ -66,13 +81,14 @@ fn ag_model_changes_only_the_selected_side_chat() -> Result<()> {
     })
 }
 
-async fn check_side_chat_model(storage: SideChatStorage) -> Result<()> {
-    use crate::app_server_session::ResumeModelSettings;
-    use crossterm::event::KeyCode;
-
-    let (mut app, mut events, _ops) = boxed_future!(make_test_app_with_channels()).await;
-    let model = responses::start_mock_server().await;
-    let config = app_test_support::MockResponsesConfig::new(&model.uri());
+async fn open_side_chat(
+    app: &mut App,
+    tui: &mut crate::tui::Tui,
+    events: &mut UnboundedReceiver<AppEvent>,
+    storage: SideChatStorage,
+    model_uri: &str,
+) -> Result<(AppServerSession, ThreadId, ThreadId)> {
+    let config = app_test_support::MockResponsesConfig::new(model_uri);
     match storage {
         SideChatStorage::Attached => config.enable_feature(Feature::TuiWorkspace),
         SideChatStorage::Temporary => config.disable_feature(Feature::TuiWorkspace),
@@ -83,29 +99,48 @@ async fn check_side_chat_model(storage: SideChatStorage) -> Result<()> {
         .await?;
     app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
     app.local_settings.tui.suggestions.automatic = Some(false);
-    let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut server =
         boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     app.bind_test_backend(server.backend_id());
     let started = server.start_thread(&app.config).await?;
     let parent = started.session.thread_id;
-    ask(&mut server, &model, parent, "Parent question").await?;
+    start_question(&mut server, parent, "Parent question").await?;
+    assert_eq!(
+        wait_for_answer(&mut server, parent).await.status,
+        TurnStatus::Completed
+    );
     server.thread_set_name(parent, "Parent".into()).await?;
     app.enqueue_primary_thread_session(started.session, started.turns)
         .await?;
     boxed_future!(app.handle_start_side(
-        &mut tui,
+        tui,
         &mut server,
         parent,
         None,
         crate::app_event::SideStartMode::New,
     ))
     .await?;
-    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    drain_app_events(app, tui, &mut server, events).await?;
     let child = app.side_thread_for_parent(parent).expect("new side chat");
     assert_eq!(app.threads.side_threads[&child].storage, storage);
     assert_eq!(app.active_thread_id(), Some(child));
+    Ok((server, parent, child))
+}
 
+async fn check_side_chat_model(storage: SideChatStorage) -> Result<()> {
+    use crate::app_server_session::ResumeModelSettings;
+    use crossterm::event::KeyCode;
+
+    let (mut app, mut events, _ops) = boxed_future!(make_test_app_with_channels()).await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let model = responses::start_mock_server().await;
+    responses::mount_sse_once(
+        &model,
+        responses::sse(vec![responses::ev_completed("parent")]),
+    )
+    .await;
+    let (mut server, parent, child) =
+        open_side_chat(&mut app, &mut tui, &mut events, storage, &model.uri()).await?;
     crate::chatwidget::tests::helpers::set_test_model_catalog(
         &mut app.chat_widget,
         crate::test_support::TEST_MODEL_PRESETS.clone(),
@@ -154,6 +189,157 @@ async fn check_side_chat_model(storage: SideChatStorage) -> Result<()> {
         );
         reopened.shutdown().await?;
     }
+    Ok(())
+}
+
+#[test]
+fn ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab() -> Result<()> {
+    super::session_lifecycle_requests::run_embedded_tui_scenario("side-chat-fork", async || {
+        for storage in [SideChatStorage::Attached, SideChatStorage::Temporary] {
+            time::timeout(Duration::from_secs(15), check_side_chat_fork(storage)).await??;
+        }
+        Ok(())
+    })
+}
+
+async fn check_side_chat_fork(storage: SideChatStorage) -> Result<()> {
+    use core_test_support::streaming_sse::StreamingSseChunk;
+    use core_test_support::streaming_sse::start_streaming_sse_server;
+    use tokio::sync::oneshot;
+
+    let answer = |id: &str, gate| {
+        vec![StreamingSseChunk {
+            gate,
+            body: responses::sse(vec![
+                responses::ev_assistant_message(id, id),
+                responses::ev_completed(id),
+            ]),
+        }]
+    };
+    let (finish_parent, parent_gate) = oneshot::channel();
+    let (_finish_side, side_gate) = oneshot::channel();
+    let (model, _) = start_streaming_sse_server(vec![
+        answer("Parent answer", None),
+        answer("Side answer", None),
+        answer("Later parent answer", Some(parent_gate)),
+        answer("Late side answer", Some(side_gate)),
+        answer("Fork answer", None),
+    ])
+    .await;
+    let (mut app, mut events, _ops) = boxed_future!(make_test_app_with_channels()).await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let (mut server, parent, child) =
+        open_side_chat(&mut app, &mut tui, &mut events, storage, model.uri()).await?;
+    start_question(&mut server, child, "Side question").await?;
+    assert_eq!(
+        wait_for_answer(&mut server, child).await.status,
+        TurnStatus::Completed
+    );
+
+    // Keep both replies pending until the new chat opens.
+    let parent_turn = start_question(&mut server, parent, "Later parent question").await?;
+    model.wait_for_request_count(3).await;
+    let side_turn = start_question(&mut server, child, "Pending side question").await?;
+    model.wait_for_request_count(4).await;
+    while !app.chat_widget.is_agent_turn_running() {
+        let event = server.next_event().await.expect("side turn started");
+        app.handle_backend_event(&server, event).await;
+        app.drain_active_thread_events(&mut tui).await?;
+    }
+    assert!(app.chat_widget.queue_user_message_with_options(
+        "Unsent follow-up".into(),
+        crate::bottom_pane::QueuedInputAction::Plain,
+        Vec::new(),
+    ));
+    let command = match storage {
+        SideChatStorage::Attached => "/fork Independent",
+        SideChatStorage::Temporary => "/fork",
+    };
+    app.chat_widget.apply_external_edit(command.into());
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    let fork = app.active_thread_id().expect("forked chat");
+    assert_ne!(fork, child);
+    assert_ne!(fork, parent);
+    while app.threads.side_threads.contains_key(&child) {
+        let event = events.recv().await.expect("side chat cleanup");
+        if let AppEvent::SideChatRemovalFinished { result, .. } = &event {
+            assert!(result.is_ok(), "{result:?}");
+        }
+        boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+    }
+    assert!(!app.chat_widget.has_unsent_input());
+    assert!(!app.chat_widget.side_conversation_active());
+    let thread = server.thread_read(fork, /*include_turns*/ false).await?;
+    assert_eq!(thread.forked_from_id, Some(child.to_string()));
+    assert_eq!(
+        thread.thread_source,
+        Some(codex_app_server_protocol::ThreadSource::User)
+    );
+    assert!(!thread.ephemeral);
+    assert_eq!(thread.attached_to_thread_id, None);
+    if storage == SideChatStorage::Attached {
+        assert_eq!(thread.name.as_deref(), Some("Independent"));
+        let saved = server
+            .list_saved_side_chats(parent, app.config.codex_home.as_path())
+            .await?;
+        assert!(saved.iter().any(|side| side.id == child));
+    }
+    let transcript = app
+        .transcript_cells
+        .iter()
+        .flat_map(|cell| cell.display_lines(/*width*/ 100))
+        .map(|line| line.to_string())
+        .collect::<String>();
+    for message in [
+        "Parent question",
+        "Parent answer",
+        "Side question",
+        "Side answer",
+    ] {
+        assert_eq!(transcript.matches(message).count(), 1, "{transcript}");
+    }
+    assert!(!transcript.contains("Later parent question"));
+    let interrupted = wait_for_answer(&mut server, child).await;
+    assert_eq!(interrupted.id, side_turn.id);
+    assert_eq!(interrupted.status, TurnStatus::Interrupted);
+    finish_parent.send(()).expect("parent still running");
+    let completed = wait_for_answer(&mut server, parent).await;
+    assert_eq!(completed.id, parent_turn.id);
+    assert_eq!(completed.status, TurnStatus::Completed);
+    server.shutdown().await?;
+
+    let mut reopened =
+        boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    boxed_future!(reopened.resume_thread(
+        &app.local_settings,
+        app.config.clone(),
+        fork,
+        crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
+    ))
+    .await?;
+    start_question(&mut reopened, fork, "Continue independently").await?;
+    assert_eq!(
+        wait_for_answer(&mut reopened, fork).await.status,
+        TurnStatus::Completed
+    );
+    let requests = model.requests().await;
+    let request = serde_json::from_slice::<serde_json::Value>(&requests[4])?;
+    let input = request["input"].to_string();
+    for message in ["Parent question", "Side question", "Continue independently"] {
+        assert!(input.contains(message), "{message}");
+    }
+    for excluded in [
+        "<side_conversation>",
+        "Side conversation boundary.",
+        "You are in a side conversation",
+        "Later parent question",
+        "Unsent follow-up",
+    ] {
+        assert!(!input.contains(excluded), "{excluded}");
+    }
+    reopened.shutdown().await?;
+    model.shutdown().await;
     Ok(())
 }
 
@@ -271,15 +457,17 @@ async fn check_side_chat_first_request(storage: SideChatStorage) -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn temporary_side_archive_warns_about_queued_input_and_keeps_chat_on_failure() -> Result<()> {
-    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+async fn missing_side_chat_with_queued_input(
+    app: &mut App,
+    tui: &mut crate::tui::Tui,
+    events: &mut UnboundedReceiver<AppEvent>,
+) -> Result<(AppServerSession, ThreadId, ThreadId)> {
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let primary = server.start_thread(&app.config).await?;
     let parent = primary.session.thread_id;
     app.enqueue_primary_thread_session(primary.session, primary.turns)
         .await?;
-    // The client still has the tab, but the server cannot interrupt this thread.
+    // The client still has the tab, but the server cannot find this thread.
     let child = ThreadId::new();
     let channel = ThreadEventChannel::new(/*capacity*/ 1);
     channel.store.lock().await.set_session(
@@ -290,10 +478,8 @@ async fn temporary_side_archive_warns_about_queued_input_and_keeps_chat_on_failu
     app.threads
         .side_threads
         .insert(child, SideThreadState::new(parent));
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    app.select_agent_thread(&mut tui, &mut server, child)
-        .await?;
-    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    app.select_agent_thread(tui, &mut server, child).await?;
+    drain_app_events(app, tui, &mut server, events).await?;
     app.chat_widget
         .set_queue_autosend_suppressed(/*suppressed*/ true);
     assert!(app.chat_widget.queue_user_message_with_options(
@@ -301,6 +487,45 @@ async fn temporary_side_archive_warns_about_queued_input_and_keeps_chat_on_failu
         crate::bottom_pane::QueuedInputAction::Plain,
         Vec::new(),
     ));
+    Ok((server, parent, child))
+}
+
+#[tokio::test]
+async fn ag_failed_side_chat_fork_preserves_queued_input() -> Result<()> {
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let (mut server, _, child) = boxed_future!(missing_side_chat_with_queued_input(
+        &mut app,
+        &mut tui,
+        &mut events
+    ))
+    .await?;
+    app.chat_widget.insert_str("/fork");
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    assert!(
+        app.transcript_cells
+            .iter()
+            .flat_map(|cell| cell.display_lines(/*width*/ 100))
+            .any(|line| line.to_string().contains("Failed to fork"))
+    );
+    assert_eq!(app.current_displayed_thread_id(), Some(child));
+    assert!(app.threads.side_threads[&child].close_request.is_none());
+    assert!(app.chat_widget.has_queued_follow_up_messages());
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn temporary_side_archive_warns_about_queued_input_and_keeps_chat_on_failure() -> Result<()> {
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let (mut server, parent, child) = boxed_future!(missing_side_chat_with_queued_input(
+        &mut app,
+        &mut tui,
+        &mut events
+    ))
+    .await?;
     app.chat_widget.insert_str("/archive");
     boxed_future!(app.handle_tui_event(
         &mut tui,

@@ -38,6 +38,10 @@ use crate::ThreadStore;
 use crate::local::test_support::test_config;
 use crate::local::test_support::write_session_file_with_history_mode;
 
+// [ag] Verify the full side chat copy against the same frozen history fixtures.
+#[path = "side_chat_fork_tests.rs"]
+mod side_chat_fork_tests;
+
 #[tokio::test]
 async fn model_context_revision_invalidates_after_append_or_removal() {
     let home = TempDir::new().expect("temp dir");

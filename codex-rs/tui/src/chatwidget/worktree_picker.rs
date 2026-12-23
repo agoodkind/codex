@@ -27,7 +27,8 @@ impl ChatWidget {
                 .send(AppEvent::ChooseNewSessionCheckout { name });
             return;
         }
-        if !self.managed_worktree_available() {
+        // [ag] A side chat forks in its current directory, even while the parent works.
+        if self.side_conversation_active() || !self.managed_worktree_available() {
             match mode {
                 ManagedWorktreeMode::New => {
                     self.app_event_tx.send(AppEvent::NewSession { name });
