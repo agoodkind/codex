@@ -477,6 +477,10 @@ Direct client input to V2 workers remains restricted.
 
 ## Thread sampling
 
+When `threadSource` is `"thread_title"`, the server selects recent user requests
+and assistant replies from the active conversation. It excludes tool calls,
+tool results, and media. Other samples retain the conversation’s model context.
+
 `thread/sample` requires the `experimentalApi` opt-in. Set `stream: true` to
 receive `thread/sample/textDelta` notifications on the requesting connection.
 Each notification contains the original JSON-RPC `requestId` and a text
