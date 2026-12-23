@@ -202,6 +202,19 @@ impl ChatWidget {
             .map(|profile| profile.id)
     }
 
+    pub(super) fn submit_inline_plan(&mut self, user_message: UserMessage) {
+        self.reasoning_buffer.clear();
+        self.reasoning_header = None;
+        self.reasoning_summary_parts.clear();
+        self.set_status_header(String::from("Working"));
+        self.submit_user_message_with_history_and_shell_escape_policy(
+            user_message,
+            UserMessageHistoryRecord::UserMessageText,
+            ShellEscapePolicy::Disallow,
+            UserMessageSource::InlinePlan,
+        );
+    }
+
     fn apply_plan_slash_command(&mut self) -> bool {
         if !self.collaboration_modes_enabled() {
             self.add_info_message(
@@ -1098,22 +1111,15 @@ impl ChatWidget {
                     self.restore_user_message_to_composer(user_message);
                     return;
                 }
-                if self.is_session_configured() {
-                    self.reasoning_buffer.clear();
-                    self.reasoning_header = None;
-                    self.reasoning_summary_parts.clear();
-                    self.set_status_header(String::from("Working"));
-                    let (accepted, _) = self
-                        .submit_user_message_with_history_and_shell_escape_policy(
-                            user_message,
-                            UserMessageHistoryRecord::UserMessageText,
-                            ShellEscapePolicy::Disallow,
-                            UserMessageSource::InlinePlan,
-                        );
-                    if !accepted {
-                        // Leave the recovered draft's bindings and attachments intact.
-                        return;
+                if self.turn_lifecycle.pending_mode.is_some() {
+                    if self.input_queue.pending_plan_message.is_some() {
+                        user_message.prepend_prefix("/plan ");
+                        self.restore_user_message_to_composer(user_message);
+                    } else {
+                        self.input_queue.pending_plan_message = Some(user_message);
                     }
+                } else if self.is_session_configured() {
+                    self.submit_inline_plan(user_message);
                 } else {
                     self.queue_user_message_with_options(
                         user_message,

@@ -1425,8 +1425,10 @@ async fn enter_submits_when_plan_stream_is_not_active() {
 }
 
 #[tokio::test]
-async fn collab_mode_shift_tab_cycles_only_when_idle() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+async fn ag_shift_tab_cycles_idle_and_running_modes() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let thread = ThreadId::new();
+    chat.thread_id = Some(thread);
 
     let initial = chat.current_collaboration_mode().clone();
     chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
@@ -1438,9 +1440,37 @@ async fn collab_mode_shift_tab_cycles_only_when_idle() {
     assert_eq!(chat.current_collaboration_mode(), &initial);
 
     chat.on_task_started();
-    let before = chat.active_collaboration_mode_kind();
-    chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
-    assert_eq!(chat.active_collaboration_mode_kind(), before);
+    chat.turn_lifecycle.last_turn_id = Some("running".into());
+    for target in [ModeKind::Plan, ModeKind::Default] {
+        let before = chat.active_collaboration_mode_kind();
+        chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
+        assert_eq!(chat.active_collaboration_mode_kind(), before);
+        assert!(
+            std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(event,
+                AppEvent::SwitchTurnMode {thread_id, turn_id, mode}
+                    if thread_id == thread && turn_id == "running" && mode == target
+            ))
+        );
+        chat.finish_mode_switch(target, Ok(()));
+        assert_eq!(chat.active_collaboration_mode_kind(), target);
+    }
+}
+
+#[tokio::test]
+async fn ag_inline_plan_waits_for_the_server_or_restores_the_prompt() {
+    let (mut chat, _events, mut ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "running");
+    chat.insert_str("/plan check the release notes");
+    chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(chat.turn_lifecycle.pending_mode, Some(ModeKind::Plan));
+    assert_no_submit_op(&mut ops);
+    chat.finish_mode_switch(ModeKind::Plan, Err(color_eyre::eyre::eyre!("turn ended")));
+    assert_eq!(
+        chat.bottom_pane.composer_text(),
+        "/plan check the release notes"
+    );
+    assert_no_submit_op(&mut ops);
 }
 
 #[tokio::test]

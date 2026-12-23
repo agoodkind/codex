@@ -293,13 +293,13 @@ impl SlashCommand {
             | SlashCommand::Memories
             | SlashCommand::Import
             | SlashCommand::Review
-            | SlashCommand::Plan
             | SlashCommand::Cd
             | SlashCommand::Clear
             | SlashCommand::Logout
             | SlashCommand::MemoryDrop
             | SlashCommand::MemoryUpdate => false,
             SlashCommand::Diff
+            | SlashCommand::Plan
             | SlashCommand::Archive
             | SlashCommand::Resume
             | SlashCommand::Model

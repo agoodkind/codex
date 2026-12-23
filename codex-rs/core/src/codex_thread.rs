@@ -1516,6 +1516,17 @@ impl CodexThread {
         Ok(())
     }
 
+    /// [ag] Apply an operator's selection only to the expected running turn and its thread.
+    pub async fn switch_collaboration_mode(
+        &self,
+        turn_id: &str,
+        mode: codex_protocol::config_types::ModeKind,
+    ) -> CodexResult<()> {
+        self.session
+            .switch_collaboration_mode(turn_id, mode, /*agent_step*/ None)
+            .await
+    }
+
     /// Returns the first prompt for an approved plan, recording untrusted context if needed.
     pub async fn prepare_approved_plan(
         &self,
@@ -1526,6 +1537,7 @@ impl CodexThread {
         if !items.is_empty() {
             self.inject_response_items(items).await?;
         }
+        self.session.require_plan_reentry_confirmation();
         Ok(prompt)
     }
 

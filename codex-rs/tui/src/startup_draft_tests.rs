@@ -50,9 +50,16 @@ where
         configured_cwd: None,
         pending_paste_newline: None,
         submission_pending: false,
+        mode_toggle: false,
         key_chord_matcher: Default::default(),
         key_chords: crate::keymap::RuntimeKeymap::defaults().chords.clone(),
     }
+}
+
+pub(crate) fn new_session_test_pump(event: TuiEvent) -> StartupDraftPump {
+    let mut pump = startup_test_pump(std::iter::once(event));
+    pump.session_action = StartupDraftSessionAction::NewWhileRunning;
+    pump
 }
 
 pub(crate) fn quiet_startup_test_pump() -> StartupDraftPump {
@@ -1048,6 +1055,7 @@ async fn startup_draft_waits_for_session_picker_before_accepting_input() {
         [
             TuiEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
             TuiEvent::Paste("not a draft".to_string()),
+            TuiEvent::Key(KeyCode::BackTab.into()),
             TuiEvent::Draw,
         ]
         .into_iter(),
@@ -1058,6 +1066,7 @@ async fn startup_draft_waits_for_session_picker_before_accepting_input() {
     pump.flush_pending_events(&mut tui)
         .await
         .expect("ignore input before the session picker owns the screen");
+    assert!(!pump.mode_toggle);
     assert!(pump.bottom_pane.composer_is_empty());
     assert!(tui.terminal.viewport_area.is_empty());
 

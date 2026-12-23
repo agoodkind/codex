@@ -25,6 +25,9 @@ pub(super) struct PendingInputPreview {
 pub(super) struct InputQueueState {
     /// Client IDs still in the widget's app mailbox, in submission order.
     pub(super) awaiting_dispatch: Vec<(String, super::user_messages::DispatchReceipt)>,
+    pub(super) startup_mode: super::startup_submission::StartupMode,
+    /// [ag] Submit the inline prompt only after the server accepts Plan mode.
+    pub(super) pending_plan_message: Option<UserMessage>,
     /// The visible draft confirmed during startup, awaiting the protected-input handoff.
     pub(super) startup_submission: Option<super::startup_submission::StartupSubmission>,
     /// User inputs queued while a turn is in progress.
@@ -133,6 +136,7 @@ impl InputQueueState {
 
     pub(super) fn clear(&mut self) {
         self.awaiting_dispatch.clear();
+        self.startup_mode = Default::default();
         self.startup_submission = None;
         self.recovered_queue = false;
         self.recovered_answers = false;

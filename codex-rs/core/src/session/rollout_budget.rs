@@ -1,4 +1,5 @@
 use super::session::Session;
+use super::step_context::StepContext;
 use super::turn_context::TurnContext;
 use crate::agent::host::AgentRuntimeServices;
 use crate::agent::host::AgentUsageReport;
@@ -65,7 +66,12 @@ impl Session {
     }
 
     /// Return the diagnostic for a refused tool or propagate an accounting error.
-    pub(crate) fn tool_start_denial(&self) -> CodexResult<Option<String>> {
+    pub(crate) fn tool_start_denial(&self, step: &StepContext) -> CodexResult<Option<String>> {
+        if step.collaboration_mode_changed() {
+            return Ok(Some(
+                "the collaboration mode changed before the tool started".into(),
+            ));
+        }
         match self.check_rollout_budget() {
             Ok(()) => Ok(None),
             Err(error) => match error.details() {

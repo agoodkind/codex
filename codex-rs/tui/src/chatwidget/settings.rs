@@ -796,6 +796,9 @@ impl ChatWidget {
         if !self.collaboration_modes_enabled() {
             return None;
         }
+        if let Some(mode) = self.turn_lifecycle.pending_mode {
+            return Some(CollaborationModeIndicator::Pending(mode));
+        }
         match self.active_mode_kind() {
             ModeKind::Plan => Some(CollaborationModeIndicator::Plan),
             ModeKind::Default => None,
@@ -879,17 +882,82 @@ impl ChatWidget {
             return;
         }
 
+        let pending = self
+            .turn_lifecycle
+            .pending_mode
+            .and_then(|mode| collaboration_modes::mask_for_kind(&self.model_catalog, mode));
         if let Some(next_mask) = collaboration_modes::next_mask(
             self.model_catalog.as_ref(),
-            self.active_collaboration_mask.as_ref(),
+            pending.as_ref().or(self.active_collaboration_mask.as_ref()),
         ) {
             self.set_collaboration_mask_from_user_action(next_mask);
         }
     }
 
     pub(crate) fn set_collaboration_mask_from_user_action(&mut self, mask: CollaborationModeMask) {
+        // [ag] TurnStarted supplies the identifier for a prompt the server just accepted.
+        if self.input_queue.user_turn_pending_start && !self.turn_lifecycle.is_running_or_admitted()
+        {
+            self.turn_lifecycle.pending_mode = mask.mode;
+            self.update_collaboration_mode_indicator();
+            self.request_redraw();
+            return;
+        }
+        if self.turn_lifecycle.is_running_or_admitted() {
+            let turn_id = self
+                .turn_lifecycle
+                .admitted_turn_id
+                .as_deref()
+                .or(self.last_turn_id());
+            let (Some(thread_id), Some(turn_id), Some(mode)) = (self.thread_id, turn_id, mask.mode)
+            else {
+                self.add_error_message("Wait for the turn to start before switching modes.".into());
+                self.cancel_startup_submission();
+                return;
+            };
+            self.app_event_tx.send(AppEvent::SwitchTurnMode {
+                thread_id,
+                turn_id: turn_id.to_owned(),
+                mode,
+            });
+            self.turn_lifecycle.pending_mode = Some(mode);
+            self.update_collaboration_mode_indicator();
+            self.request_redraw();
+            return;
+        }
         self.set_collaboration_mask(mask);
         self.submit_collaboration_mode_settings_update();
+    }
+
+    pub(crate) fn finish_mode_switch(&mut self, mode: ModeKind, result: color_eyre::Result<()>) {
+        let accepted = result.is_ok();
+        if self.turn_lifecycle.pending_mode == Some(mode) {
+            self.turn_lifecycle.pending_mode = None;
+        }
+        if let Err(error) = result {
+            self.cancel_startup_submission();
+            self.add_error_message(format!(
+                "Could not switch to {} mode. {error}",
+                mode.display_name()
+            ));
+        } else if self.active_mode_kind() != mode
+            && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, mode)
+        {
+            self.set_collaboration_mask(mask);
+        }
+        self.finish_startup_mode_switch(accepted);
+        if self.turn_lifecycle.pending_mode.is_none()
+            && let Some(mut message) = self.input_queue.pending_plan_message.take()
+        {
+            if accepted && mode == ModeKind::Plan {
+                self.submit_inline_plan(message);
+            } else {
+                message.prepend_prefix("/plan ");
+                self.restore_user_message_to_composer(message);
+            }
+        }
+        self.update_collaboration_mode_indicator();
+        self.request_redraw();
     }
 
     /// Update the active collaboration mask.

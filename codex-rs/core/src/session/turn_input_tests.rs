@@ -472,6 +472,51 @@ async fn prepared_user_updates_merge_with_settings_at_turn_start() {
 }
 
 #[tokio::test]
+async fn ag_require_reentry_confirmation_only_for_the_implementation_turn() -> anyhow::Result<()> {
+    let (session, _, _events) = make_session_and_context_with_rx().await;
+    let default = session.collaboration_mode().await;
+    let mut plan = default.clone();
+    plan.mode = ModeKind::Plan;
+    session
+        .update_settings(thread_settings::prepare_update(
+            ThreadSettingsOverrides {
+                collaboration_mode: Some(plan),
+                ..Default::default()
+            },
+            &session.services.selected_capability_roots,
+        ))
+        .await?;
+    for (turn_id, confirm) in [("implementation", true), ("next", false)] {
+        let settings = ThreadSettingsOverrides {
+            collaboration_mode: Some(default.clone()),
+            ..Default::default()
+        };
+        let turn =
+            PreparedTurnInputSettings::prepare(&session, settings, TurnStartOptions::default())
+                .await?
+                .apply_started(&session, turn_id.into(), TurnStartKind::User)
+                .await?
+                .expect("start the requested turn");
+        session
+            .spawn_task(
+                turn,
+                Vec::new(),
+                NeverEndingTask {
+                    kind: TaskKind::Regular,
+                    listen_to_cancellation_token: true,
+                },
+            )
+            .await;
+        assert_eq!(
+            session.plan_reentry_requires_confirmation(turn_id).await,
+            confirm
+        );
+        session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn automatic_admission_uses_current_candidate_after_plan_preview() {
     let (session, _turn_context, _rx) = make_session_and_context_with_rx().await;
     let default_mode = session.collaboration_mode().await;

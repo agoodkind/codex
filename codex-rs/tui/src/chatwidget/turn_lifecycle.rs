@@ -19,6 +19,7 @@ pub(super) struct TurnLifecycleState {
     pub(super) sleep_inhibitor: SleepInhibitor,
     /// Tracks whether codex-core currently considers an agent turn to be in progress.
     pub(super) agent_turn_running: bool,
+    pub(super) pending_mode: Option<codex_protocol::config_types::ModeKind>,
     // [ag] Request at most one automatic suggestion per turn.
     pub(super) suggestion_requested: bool,
     pub(super) suggestion_summary: Option<codex_protocol::config_types::ReasoningSummary>,
@@ -45,6 +46,7 @@ impl TurnLifecycleState {
         Self {
             sleep_inhibitor: SleepInhibitor::new(prevent_idle_sleep),
             agent_turn_running: false,
+            pending_mode: None,
             // [ag] Initialize the suggestion state for a new thread.
             suggestion_requested: false,
             suggestion_summary: None,
@@ -100,6 +102,7 @@ impl TurnLifecycleState {
 
     pub(super) fn reset_thread(&mut self) {
         self.finish();
+        self.pending_mode = None;
         self.last_turn_id = None;
         // [ag] Clear thread-specific suggestion settings and request state.
         self.suggestion_summary = None;

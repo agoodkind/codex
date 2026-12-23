@@ -247,6 +247,135 @@ async fn rejected_initial_prompt_is_not_recorded_in_recall_history() {
 }
 
 #[tokio::test]
+async fn ag_startup_shift_tab_applies_to_first_turn_in_restored_mode() {
+    for (saved, presses, expected) in [
+        (ModeKind::Default, 1, ModeKind::Plan),
+        (ModeKind::Plan, 1, ModeKind::Default),
+        (ModeKind::Default, 2, ModeKind::Default),
+    ] {
+        let mut tui = crate::tui::test_support::make_test_tui().unwrap();
+        let key = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
+        let mut pump = crate::startup_draft::tests::startup_test_pump(
+            std::iter::repeat_with(move || crate::tui::TuiEvent::Key(key))
+                .take(presses)
+                .chain([
+                    crate::tui::TuiEvent::Paste("review changes".into()),
+                    crate::tui::TuiEvent::Key(KeyCode::Enter.into()),
+                ]),
+        );
+        pump.flush_pending_events(&mut tui).await.unwrap();
+        let (mut chat, _events, mut ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
+        let mut session = super::app_server::configured_thread_session(ThreadId::new());
+        let mut mode = chat.effective_collaboration_mode();
+        mode.mode = saved;
+        session.collaboration_mode = Some(Box::new(mode));
+        if saved == ModeKind::Plan {
+            chat.handle_thread_session(session.clone());
+        }
+        pump.handoff_mode(&mut chat);
+        let mut confirmed = pump.take_submission_intent();
+        let mut draft = Some(pump.into_draft());
+        chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
+        if saved == ModeKind::Default {
+            assert_no_submit_op(&mut ops);
+            chat.handle_thread_session(session);
+        }
+        chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
+        assert_matches!(next_submit_op(&mut ops), Op::UserTurn {
+            collaboration_mode: Some(CollaborationMode { mode, .. }), items, ..
+        } if mode == expected && items == vec![UserInput::Text {
+            text: "review changes".into(), text_elements: Vec::new(),
+        }]);
+        assert_no_submit_op(&mut ops);
+    }
+}
+
+#[tokio::test]
+async fn ag_shift_tab_after_startup_enter_preserves_confirmation_or_draft() {
+    for available in [true, false] {
+        let (mut chat, _events, mut ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
+        if !available {
+            Arc::make_mut(&mut chat.model_catalog)
+                .collaboration_modes
+                .clear();
+        }
+        chat.insert_str("keep this draft");
+        let mut draft = Some(chat.composer_draft_snapshot());
+        chat.bottom_pane
+            .set_composer_text(String::new(), Vec::new(), Vec::new());
+        let mut confirmed = true;
+        chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
+        chat.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert!(render_bottom_popup(&chat, 100).contains("Plan pending"));
+        chat.handle_thread_session(super::app_server::configured_thread_session(ThreadId::new()));
+        chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
+        if available {
+            assert_matches!(
+                next_submit_op(&mut ops),
+                Op::UserTurn {
+                    collaboration_mode: Some(CollaborationMode {
+                        mode: ModeKind::Plan,
+                        ..
+                    }),
+                    ..
+                }
+            );
+        } else {
+            assert_eq!(chat.bottom_pane.composer_text(), "keep this draft");
+        }
+        assert_no_submit_op(&mut ops);
+    }
+}
+
+#[tokio::test]
+async fn ag_new_chat_shift_tab_only_applies_if_navigation_succeeds() {
+    for opened in [true, false] {
+        let (mut chat, _events, mut ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
+        chat.handle_thread_session(super::app_server::configured_thread_session(ThreadId::new()));
+        let mut tui = crate::tui::test_support::make_test_tui().unwrap();
+        let key = KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT);
+        let mut pump =
+            crate::startup_draft::tests::new_session_test_pump(crate::tui::TuiEvent::Key(key));
+        pump.flush_pending_events(&mut tui).await.unwrap();
+        pump.handoff_after_navigation(&mut tui, &mut chat, opened)
+            .await;
+        assert_eq!(
+            chat.active_mode_kind(),
+            if opened {
+                ModeKind::Plan
+            } else {
+                ModeKind::Default
+            }
+        );
+        assert_no_submit_op(&mut ops);
+    }
+}
+
+#[tokio::test]
+async fn ag_failed_live_startup_switch_keeps_cli_prompt_and_pending_draft() {
+    let (mut chat, _events, mut ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
+    chat.initial_user_message = Some("review changes".into());
+    chat.defer_prompt_for_startup_mode();
+    chat.handle_thread_session(super::app_server::configured_thread_session(ThreadId::new()));
+    handle_turn_started(&mut chat, "active");
+    chat.finish_startup_mode_input(true);
+    assert_no_submit_op(&mut ops);
+    chat.finish_mode_switch(ModeKind::Plan, Err(color_eyre::eyre::eyre!("turn ended")));
+    handle_turn_completed(&mut chat, "active", /*duration_ms*/ None);
+    let (mut source, _events, _ops) = make_chatwidget_manual(None).await;
+    source.insert_str("keep this text");
+    let mut draft = Some(source.composer_draft_snapshot());
+    let mut confirmed = true;
+    chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
+    assert!(!confirmed);
+    assert_eq!(
+        chat.bottom_pane.composer_text(),
+        "review changes\nkeep this text"
+    );
+    assert_no_submit_op(&mut ops);
+}
+
+#[tokio::test]
 async fn startup_submission_waits_for_session_and_sends_exactly_once() {
     let (mut source, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     source.bottom_pane.insert_str("confirmed before startup");

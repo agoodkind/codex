@@ -63,6 +63,14 @@ Use **Shift+Left** or **Alt+Up** by default to open pending questions. An unansw
 
 The waiting mode disables separate asynchronous messages. Progress updates remain available. Codex always waits for secret answers.
 
+## Switch between Plan and Default
+
+Press **Shift+Tab** in the composer to switch modes. During startup, Codex remembers each press and shows a pending selection. When a chat reopens, one press switches its saved mode. Two presses keep it. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
+
+During a turn, **Shift+Tab** switches either way. Enter `/plan` to select Plan directly. Tools already running finish. Codex skips calls from the previous reply that have not started and tells the model why. The next model request uses the selected mode. If the reply finishes the turn, Codex waits for another message.
+
+An agent can call `enter_plan_mode` to start planning. Only the operator can switch back to Default. After the operator selects Default or approves implementation, Codex asks before the agent can return to Plan during that turn. Select **Enter Plan mode** or **Stay in Default**. Codex waits for this decision even when other questions run in the background.
+
 ## Choose a provider and model
 
 Open `/model` to choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back. Browsing keeps the current selection until the final choice.
@@ -587,6 +595,9 @@ Fork Rust tests:
 | [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
 | [Status menu](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_labels_the_side_chat_id_on_the_session_tab`, `ag_status_shows_the_server_running_this_conversation`, `ag_status_uses_rendered_usage_link_and_scrolls_wrapped_rows` |
 | [Status clicks and text selection](../codex-rs/tui/src/app/owned_transcript_tests.rs) | `ag_status_clicks_switch_tabs_and_copy_fields_while_drags_select_text` |
+| [Startup mode selection](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_startup_shift_tab_applies_to_first_turn_in_restored_mode`, `ag_failed_live_startup_switch_keeps_cli_prompt_and_pending_draft` |
+| [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
+| [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Executable version and app-server startup](../codex-rs/cli/tests/app_server.rs) | `ag_updater_reads_the_cli_version_from_the_executable`, `ag_cli_and_startup_oauth_report_the_executable_version` |
 | [Fork revision ordering](../codex-rs/build-info/src/build_info_tests.rs) | `ag_fork_revisions_order_numerically_within_each_release` |

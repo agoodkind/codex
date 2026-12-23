@@ -112,6 +112,14 @@ impl StartupDraftPump {
                     }
                     crate::keymap::KeyChordMatch::Ignored => return Ok(()),
                 };
+                if key.kind == KeyEventKind::Press
+                    && key_hint::plain(KeyCode::BackTab).is_press(key)
+                {
+                    self.mode_toggle = !self.mode_toggle;
+                    self.refresh_pending_hint();
+                    self.draw(tui, screen_size)?;
+                    return Ok(());
+                }
                 if key.code == KeyCode::Enter
                     && key.modifiers.is_empty()
                     && (self.bottom_pane.is_startup_composer_action(key)
@@ -143,10 +151,7 @@ impl StartupDraftPump {
                         && !self.bottom_pane.composer_text().trim().is_empty()
                     {
                         self.submission_pending = true;
-                        self.bottom_pane.set_footer_hint_override(Some(vec![
-                            ("Waiting for startup".into(), String::new()),
-                            ("esc".into(), "cancel".into()),
-                        ]));
+                        self.refresh_pending_hint();
                     }
                     crate::startup_recovery::remember(
                         self.bottom_pane.composer_recovery_snapshot(),

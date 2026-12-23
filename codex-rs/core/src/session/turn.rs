@@ -3542,7 +3542,7 @@ async fn try_run_sampling_request(
             .as_ref())
         .map(std::string::ToString::to_string)
         .unwrap_or_else(|| "default".to_string());
-    let plan_mode = turn_context.mode() == ModeKind::Plan;
+    let plan_mode = step_context.mode() == ModeKind::Plan;
     let sampled_text = turn_context
         .turn_timing_state
         .track_sampled_text(&cancellation_token);

@@ -662,6 +662,74 @@ async fn live_reviewer_updates_route_approvals_without_changing_future_turns(
     Ok(())
 }
 
+#[tokio::test]
+async fn ag_switch_mode_changes_next_request_and_follow_up() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let requests = responses::mount_sse_sequence(
+        &server,
+        vec![
+            create_request_user_input_sse_response("pause")?,
+            responses::sse_completed("after-switch"),
+            responses::sse_completed("next-turn"),
+        ],
+    )
+    .await;
+    let home = TempDir::new()?;
+    mock_config(home.path(), &server.uri())?.write(home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+    let start = app
+        .send_thread_start_request_with_auto_env(ThreadStartParams::default())
+        .await?;
+    let ThreadStartResponse { thread, .. } = app.read_response(start).await?;
+    let turn_id = start_turn(&mut app, &thread.id).await?;
+    let request = timeout(DEFAULT_TIMEOUT, app.read_stream_until_request_message()).await??;
+    let ServerRequest::ToolRequestUserInput { request_id, .. } = request else {
+        anyhow::bail!("expected a question, received {request:?}");
+    };
+    let _: codex_app_server_protocol::TurnModeSwitchResponse = app
+        .request(|id| ClientRequest::TurnModeSwitch {
+            request_id: id,
+            params: codex_app_server_protocol::TurnModeSwitchParams {
+                thread_id: thread.id.clone(),
+                turn_id,
+                mode: codex_protocol::config_types::ModeKind::Plan,
+            },
+        })
+        .await?;
+    let updated: ThreadSettingsUpdatedNotification = timeout(
+        DEFAULT_TIMEOUT,
+        app.read_notification("thread/settings/updated"),
+    )
+    .await??;
+    assert_eq!(
+        updated.thread_settings.collaboration_mode.mode,
+        codex_protocol::config_types::ModeKind::Plan
+    );
+    app.send_response(
+        request_id,
+        json!({"answers":{"confirm_path":{"answers":["Yes (Recommended)"]}}}),
+    )
+    .await?;
+    let _: TurnCompletedNotification = app.read_notification("turn/completed").await?;
+    start_turn(&mut app, &thread.id).await?;
+    let _: TurnCompletedNotification = app.read_notification("turn/completed").await?;
+    let modes: Vec<_> = requests
+        .requests()
+        .iter()
+        .map(|request| {
+            request
+                .message_input_texts("developer")
+                .iter()
+                .any(|text| text.contains("<proposed_plan>"))
+        })
+        .collect();
+    assert_eq!(modes, vec![false, true, true]);
+    Ok(())
+}
+
 async fn start_turn(app: &mut TestAppServer, thread_id: &str) -> Result<String> {
     let request_id = app
         .send_turn_start_request(TurnStartParams {

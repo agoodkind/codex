@@ -81,6 +81,14 @@ pub(crate) struct StepContext {
 }
 
 impl StepContext {
+    pub(crate) fn mode(&self) -> ModeKind {
+        self.settings.selected_collaboration_mode().mode
+    }
+
+    pub(crate) fn collaboration_mode_changed(&self) -> bool {
+        self.settings.mode_revision != self.turn.next_step_settings.load().mode_revision
+    }
+
     pub(super) fn persistent_turn_budget(&self) -> Option<&PersistentTurnBudget> {
         if self.turn.root_capabilities_restricted
             || self.settings.effective_reasoning_effort() != Some(ReasoningEffort::Persistent)

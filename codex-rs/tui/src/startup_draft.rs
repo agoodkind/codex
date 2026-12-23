@@ -123,6 +123,7 @@ pub(crate) struct StartupDraftPump {
     configured_cwd: Option<PathBuf>,
     pending_paste_newline: Option<(Instant, String)>,
     submission_pending: bool,
+    mode_toggle: bool,
     key_chord_matcher: crate::keymap::KeyChordMatcher,
     key_chords: std::sync::Arc<crate::keymap::RuntimeChordKeymap>,
 }
@@ -235,6 +236,7 @@ impl StartupDraftPump {
             resolved_selection: None,
             configured_cwd: None,
             submission_pending: false,
+            mode_toggle: false,
             key_chord_matcher: Default::default(),
             key_chords: RuntimeKeymap::defaults().chords.clone(),
         }
@@ -302,6 +304,7 @@ impl StartupDraftPump {
             tracing::warn!(%error, "failed to finish input for the new conversation composer");
         }
         if opened_new_session {
+            self.handoff_mode(chat_widget);
             chat_widget
                 .empty_state_animation
                 .borrow_mut()
@@ -407,7 +410,9 @@ impl StartupDraftPump {
                 SessionSelection::AgentsOverview | SessionSelection::Exit
             )
         {
-            self.cancel_submission();
+            self.mode_toggle = false;
+            self.submission_pending = false;
+            self.refresh_pending_hint();
         }
         self.resolved_selection = Some(session_selection.clone());
         self.session_action = session_action;
@@ -521,10 +526,36 @@ impl StartupDraftPump {
         std::mem::take(&mut self.submission_pending)
     }
 
+    // [ag] Resolve the toggle against the destination's saved mode after startup.
+    pub(crate) fn handoff_mode(&mut self, chat_widget: &mut crate::chatwidget::ChatWidget) {
+        chat_widget.finish_startup_mode_input(std::mem::take(&mut self.mode_toggle));
+    }
+
     fn cancel_submission(&mut self) {
         if std::mem::take(&mut self.submission_pending) {
-            self.bottom_pane.set_footer_hint_override(/*items*/ None);
+            self.refresh_pending_hint();
         }
+    }
+
+    fn refresh_pending_hint(&mut self) {
+        let mut items = Vec::new();
+        if self.mode_toggle {
+            let label = match self.session_action {
+                StartupDraftSessionAction::New | StartupDraftSessionAction::NewWhileRunning => {
+                    "Plan pending"
+                }
+                StartupDraftSessionAction::Resume | StartupDraftSessionAction::Fork => {
+                    "Mode switch pending"
+                }
+            };
+            items.push((label.into(), String::new()));
+        }
+        if self.submission_pending {
+            items.push(("Waiting for startup".into(), String::new()));
+            items.push(("esc".into(), "cancel".into()));
+        }
+        self.bottom_pane
+            .set_footer_hint_override((!items.is_empty()).then_some(items));
     }
 
     /// Redraw the composer without revealing it while a protected startup screen owns input.

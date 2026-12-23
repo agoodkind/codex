@@ -54,6 +54,8 @@ pub(crate) struct ResolvedStepSettings {
     /// Inputs for later sparse patches. Unset defaults and unsupported requested
     /// tiers must not be reconstructed from the effective values below.
     selected: Arc<StepSettings>,
+    /// [ag] A second switch back must not reactivate calls from an earlier reply.
+    pub(super) mode_revision: u64,
     pub(crate) model_info: Arc<CatalogModel>,
     /// Effective request summary: the configured value or the pinned model's default.
     pub(crate) reasoning_summary: ReasoningSummary,
@@ -86,6 +88,7 @@ impl ResolvedStepSettings {
             super::get_service_tier(selected.service_tier.clone(), features, &model_info);
         Self {
             selected,
+            mode_revision: 0,
             model_info,
             reasoning_summary,
             service_tier,
@@ -115,13 +118,23 @@ impl ResolvedStepSettings {
         next
     }
 
+    pub(super) fn with_mode(&self, mode: CollaborationMode) -> Self {
+        let mut next = self.clone();
+        let selected = Arc::make_mut(&mut next.selected);
+        selected.collaboration_mode = mode;
+        next.mode_revision += 1;
+        next
+    }
+
     pub(super) fn active_collaboration_mode(
         &self,
         previous: Option<&TurnContextItem>,
     ) -> Option<ModeKind> {
         let mode = self.selected.collaboration_mode.mode;
-        (mode == ModeKind::Plan || previous.is_some_and(|item| item.collaboration_mode.is_some()))
-            .then_some(mode)
+        (mode == ModeKind::Plan
+            || self.mode_revision > 0
+            || previous.is_some_and(|item| item.collaboration_mode.is_some()))
+        .then_some(mode)
     }
 
     pub(crate) fn effective_collaboration_mode(&self) -> CollaborationMode {
@@ -173,6 +186,7 @@ impl ResolvedStepSettings {
                 Arc::new(selected.resolve_model_info(models_manager, overrides).await)
             };
         let mut next = Self::new(Arc::new(selected), model_info, features);
+        next.mode_revision = self.mode_revision;
         next.mcp_approvals_reviewer_override = update
             .approvals_reviewer
             .or(self.mcp_approvals_reviewer_override);

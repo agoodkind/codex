@@ -261,6 +261,7 @@ pub(crate) use file_audio::FileAudioDurations;
 
 mod approved_plan;
 mod code_mode_warning;
+mod collaboration_mode;
 mod compaction_replacement;
 mod config_refresh;
 pub(crate) mod context_window;
@@ -2515,6 +2516,10 @@ impl Session {
                     .turn_environments
                     .update_configured_selections(&updated.environments);
             }
+            self.remember_mode_change(
+                &state.session_configuration.step_settings.collaboration_mode,
+                updated.step_settings.collaboration_mode.mode,
+            );
             state.session_configuration = updated;
             let explicit_service_tier = updates.step_settings.service_tier.is_some();
             let retry_failed_handoff = updates.host_acceptance_in_reply
@@ -5117,6 +5122,7 @@ impl Session {
                     Arc::clone(&settings.model_info),
                     &self.features,
                 );
+                inherited_settings.mode_revision = settings.mode_revision;
                 inherited_settings.mcp_approvals_reviewer_override =
                     settings.mcp_approvals_reviewer_override;
                 settings = Arc::new(inherited_settings);
