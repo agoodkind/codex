@@ -1,0 +1,16 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-allocator"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_allocator"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+tikv-jemallocator = { workspace = true }

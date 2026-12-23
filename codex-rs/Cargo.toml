@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "allocator",
     "aws-auth",
     "analytics",
     "agent-graph-store",
@@ -214,6 +215,7 @@ codex-apply-patch = { path = "apply-patch" }
 codex-arg0 = { path = "arg0" }
 codex-async-utils = { path = "async-utils" }
 codex-backend-client = { path = "backend-client" }
+codex-allocator = { path = "allocator" }
 codex-build-info = { path = "build-info" }
 codex-chatgpt = { path = "chatgpt" }
 codex-client = { path = "codex-client" }

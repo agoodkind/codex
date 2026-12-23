@@ -2079,6 +2079,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-allocator"
+version = "0.180.0"
+dependencies = [
+ "tikv-jemallocator",
+]
+
+[[package]]
 name = "codex-analytics"
 version = "0.180.0"
 dependencies = [
@@ -2704,6 +2711,7 @@ dependencies = [
  "chrono",
  "clap",
  "clap_complete",
+ "codex-allocator",
  "codex-api",
  "codex-app-server",
  "codex-app-server-client",
@@ -2781,7 +2789,6 @@ dependencies = [
  "sys-locale",
  "tar",
  "tempfile",
- "tikv-jemallocator",
  "tokio",
  "tokio-tungstenite",
  "toml 0.9.11+spec-1.1.0",

@@ -41,7 +41,7 @@ def measure(group, arguments)
   Tempfile.create("cargo-peak") do |peak|
     cpu = cpu_seconds(group)
     start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    system("/usr/bin/time", "-o", peak.path, "-f", "%M", "cargo", *arguments, *config)
+    system("/usr/bin/time", "-o", peak.path, "-f", "%M", "cargo", *config, *arguments)
     status = $?
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
     utilization = 100 * (cpu_seconds(group) - cpu) / elapsed

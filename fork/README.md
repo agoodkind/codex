@@ -493,7 +493,13 @@ Before CLI compilation on Linux, Cargo builds and strips `bwrap`, the sandbox he
 
 Before packaging, each Linux job runs `codex --version` on the executable that it built. The release stops without publishing if that command fails.
 
-Both Linux targets link with LLD. For ARM64, the release workflow also passes `--no-dynamic-linker`. Without that option, LLD records the musl loader in the static executable, and the executable cannot start.
+Both Linux targets link with LLD.
+
+LLD runs ThinLTO for macOS and Linux releases. It caches each optimized module, and the next release reuses the modules that did not change. The `codex-allocator` crate selects the memory allocator because LLD copies allocator functions into most modules. In the executable crate, the commit ID would change those modules in every Linux release.
+
+The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
+
+For ARM64, the release workflow also passes `--no-dynamic-linker`. Without that option, LLD records the musl loader in the static executable, and the executable cannot start.
 
 GitHub Actions reports elapsed time, CPU use, and peak memory for each complete CLI build. A Linux control group measures each build and its `sccache` server together. Peak memory includes file cache. Each fully occupied CPU counts as 100% usage.
 
