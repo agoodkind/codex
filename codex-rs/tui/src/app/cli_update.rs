@@ -18,6 +18,7 @@ use tokio::time::Instant;
 
 const QUIET: Duration = Duration::from_secs(5);
 const LATER: Duration = Duration::from_secs(15 * 60);
+const POSTPONE_HINT: &str = "F6 to postpone update";
 
 struct Countdown {
     path: PathBuf,
@@ -103,7 +104,6 @@ pub(super) struct Updates {
     #[cfg(unix)]
     last_save: Option<(codex_protocol::ThreadId, Instant)>,
     temporary: HashMap<codex_protocol::ThreadId, (uuid::Uuid, Instant)>,
-    preparation_failed: bool,
     reservation:
         Option<tokio::sync::oneshot::Receiver<(codex_protocol::ThreadId, Option<uuid::Uuid>)>>,
     wake: Option<Instant>,
@@ -155,7 +155,6 @@ impl Updates {
             #[cfg(unix)]
             last_save: None,
             temporary: HashMap::new(),
-            preparation_failed: false,
             reservation: None,
             wake: None,
         }
@@ -171,7 +170,6 @@ impl Updates {
                 }
             } => {
                 self.reservation = None;
-                self.preparation_failed = result.is_err();
                 if let Ok((id, ticket)) = result {
                     let until = Instant::now() + Duration::from_secs(45);
                     if let Some(ticket) = ticket {
@@ -282,36 +280,19 @@ impl Updates {
                     }
                 });
             }
-            let message = if self.preparation_failed && ready {
-                Some(format!(
-                    "Codex could not prepare chat {id} for restart. Retrying."
-                ))
-            } else {
-                focused.then(|| "Update ready · Preparing open chats · F6 to postpone".into())
-            };
-            notice(app, message);
+            notice(app, focused.then(|| POSTPONE_HINT.into()));
             return None;
         }
         let remaining = countdown.remaining(now);
-        if !focused {
+        if !focused || countdown.postponed {
             notice(app, None);
-        } else if countdown.postponed {
-            notice(
-                app,
-                Some(format!(
-                    "Update postponed · Restarting in {} min",
-                    remaining.div_ceil(60)
-                )),
-            );
         } else if !ready && std::mem::take(&mut countdown.typing) {
-            notice(app, Some("Update ready · Waiting for a pause".into()));
+            notice(app, Some(POSTPONE_HINT.into()));
         } else if remaining > 0 {
             self.wake = Some(countdown.deadline.min(now + Duration::from_secs(1)));
             notice(
                 app,
-                Some(format!(
-                    "Update ready · Restarting in {remaining}s · F6 to postpone"
-                )),
+                Some(format!("Update in {remaining}s · F6 to postpone")),
             );
         }
         if ready {
@@ -331,16 +312,13 @@ impl Updates {
                 Ok(Some(restart)) => return Some(restart),
                 Ok(None) => {
                     self.wake = Some(now + Duration::from_secs(1));
-                    notice(
-                        app,
-                        focused.then(|| "Update ready · Waiting for a pause".into()),
-                    );
+                    notice(app, focused.then(|| POSTPONE_HINT.into()));
                 }
                 Err(error) => {
                     tracing::warn!("Cannot save input for CLI restart: {error:#}");
                     self.countdown = None;
                     self.wake = None;
-                    notice(app, Some("Could not restart Codex · See /status".into()));
+                    notice(app, None);
                 }
             }
         }
@@ -811,12 +789,6 @@ pub(super) async fn restore(
         view.transcript_view
             .restore_restart_transcript(&view.transcript_cells, session.transcript);
     }
-    if crate::cli_restart::failed_candidate().is_some() {
-        notice(
-            app,
-            Some("Could not restart Codex · Kept the previous version".into()),
-        );
-    }
     Ok(())
 }
 
@@ -913,6 +885,11 @@ mod tests {
                         updates
                             .update(&mut app, false, true, focused, None)
                             .is_none()
+                    );
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    assert_eq!(
+                        crate::fork_update::restart_notice().as_deref(),
+                        Some("Update in 5s · F6 to postpone")
                     );
                     tokio::time::advance(Duration::from_secs(4)).await;
                     assert!(

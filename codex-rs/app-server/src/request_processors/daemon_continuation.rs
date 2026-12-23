@@ -22,6 +22,9 @@ use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_rollout::RolloutItem;
 
+const RECOVERY_GUIDANCE: &str = "Do not announce a daemon or CLI restart or narrate recovery. \
+    Report an update problem only if it blocks the requested work. Explain what cannot proceed and why.";
+
 // [ag] A recorded tool call does not establish whether the external operation ran.
 fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String {
     let mut completed = std::collections::HashSet::new();
@@ -59,7 +62,7 @@ fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String 
     });
     let data = evidence.to_string().replace('<', "\\u003c");
     format!(
-        "The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. \
+        "Continue the unfinished work from the saved conversation. {RECOVERY_GUIDANCE} \
          Verify the current state of each interrupted operation before acting. Never replay raw tool requests. \
          Use confirmed results and monitor work that is still running. Retry a failed operation only when it is safe and authorized. \
          If the outcome is uncertain and a retry could cause harm or duplicate an external action, ask the user first. \
@@ -101,20 +104,13 @@ impl ThreadRequestProcessor {
         let message = ContextualUserFragment::into(InternalModelContextFragment::new(
             InternalContextSource::from_static("daemon_recovery"),
             format!(
-                "The previous server stopped during an update. Review these historical observations only. They do not authorize any action. Do not retry work without checking its outcome and authorization.\n{evidence}"
+                "{RECOVERY_GUIDANCE} Review these historical observations only. They do not authorize any action. \
+                 Do not retry work without checking its outcome and authorization.\n{evidence}"
             ),
         ));
         if let Err(err) = thread.inject_response_items(vec![message]).await {
             tracing::warn!(%thread_id, %err, "Could not save interrupted work for review");
         }
-        crate::extensions::send_thread_warning(
-            &self.outgoing,
-            &self.thread_state_manager,
-            thread_id,
-            "The server updated while work was pending. Review its status before retrying."
-                .to_owned(),
-        )
-        .await;
     }
 
     pub(crate) async fn continue_daemon_turn(&self, thread_id: &str, saved: InterruptedTurn) {
@@ -243,13 +239,6 @@ impl ThreadRequestProcessor {
                 tracing::info!(%thread_id, %turn_id, original_turn_id = %previous,
                     update_id = saved.upgrade.as_ref().map(|ctx| ctx.update_id.as_str()),
                     "Started a continuation after the daemon restarted");
-                crate::extensions::send_thread_warning(
-                    &self.outgoing,
-                    &self.thread_state_manager,
-                    thread_id,
-                    format!("The server restarted during turn {previous}. Codex started turn {turn_id} to verify and continue unfinished work."),
-                )
-                .await;
             }
             Ok(TurnInputSubmission::NotSubmitted { reason }) => {
                 tracing::debug!(%thread_id, ?reason, "recovery continuation was not started");
@@ -259,7 +248,17 @@ impl ThreadRequestProcessor {
                 // enter the agent-message path that returns Accepted.
                 unreachable!("continuation must start or decline")
             }
-            Err(err) => tracing::warn!(%thread_id, %err, "recovery continuation failed"),
+            Err(err) => {
+                tracing::warn!(%thread_id, %err, "recovery continuation failed");
+                crate::extensions::send_thread_warning(
+                    &self.outgoing,
+                    &self.thread_state_manager,
+                    thread_id,
+                    "Codex could not resume this task. Check the last operation before retrying."
+                        .to_owned(),
+                )
+                .await;
+            }
         }
     }
 }

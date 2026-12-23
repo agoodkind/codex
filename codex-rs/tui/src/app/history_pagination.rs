@@ -343,25 +343,24 @@ impl App {
             {
                 cells[start..].sort_by_key(|cell| generated_image(cell.as_ref()).is_some());
             }
-            let update = turn.status == TurnStatus::Interrupted
+            if turn.status == TurnStatus::Interrupted
                 && turn.error.as_ref().is_some_and(|error| {
                     error.message
                         == codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION
-                });
+                })
+            {
+                continue;
+            }
             if turn.status == TurnStatus::Interrupted
                 && (!preloaded
                     || turn.items_view != codex_app_server_protocol::TurnItemsView::NotLoaded)
                 && !self.threads.side_threads.contains_key(&thread_id)
             {
-                cells.push(Arc::new(history_cell::InterruptionNotice(
-                    Some(turn.id.clone()),
-                    update,
-                )));
+                cells.push(Arc::new(history_cell::InterruptionNotice(Some(
+                    turn.id.clone(),
+                ))));
             }
-            if preloaded
-                && !update
-                && let Some(error) = &turn.error
-            {
+            if preloaded && let Some(error) = &turn.error {
                 cells.push(if crate::chatwidget::is_bio_policy_error(&error.message) {
                     Arc::new(history_cell::new_safety_access_block_event())
                 } else {

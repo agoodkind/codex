@@ -342,7 +342,7 @@ The release manifest determines which version Codex can install. The header and 
 
 Codex can install a published revision while GitHub builds the next one. It verifies each package before selecting it and removes older packages after processes stop using them. Set `check_for_update_on_startup = false` to disable automatic CLI checks.
 
-When the managed local daemon has an update, focused terminals show **Update ready · Restarting in 5s · F6 to postpone**. Typing or pasting resets the countdown. Terminals that do not report focus use the same countdown. With `--no-daemon`, the new CLI starts on the next launch.
+When the managed local daemon has an update, focused terminals show **Update in 5s · F6 to postpone**. Typing or pasting resets the countdown. Terminals that do not report focus use the same countdown. With `--no-daemon`, the new CLI starts on the next launch.
 
 When a terminal loses focus, the CLI skips the countdown for this update and later updates until focus returns. If focus returns before the restart, the countdown starts again. **F6** postpones the restart for 15 minutes even if the terminal loses focus. **Esc** still interrupts a running turn.
 
@@ -368,7 +368,9 @@ The updater checks the contents of both executables before requesting a handoff.
 
 Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
 
-After a server upgrade interrupts a turn, Codex explains the interruption in saved history. When Codex recovers a saved turn after an interruption, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
+When an update restarts the daemon or CLI, Codex continues working without announcing the restart in chat. Codex reports an update problem only when it blocks the task. Reopening a chat or loading older messages still shows cancellations.
+
+When Codex recovers a saved turn, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
 
 When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. Each chat can transfer independently. The current server still accepts answers, approvals and steering messages.
 
@@ -554,7 +556,7 @@ Fork Rust tests:
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |
 | [Client restart confirmation](../codex-rs/app-server-transport/src/transport/unix_socket_tests.rs) | `ag_cli_restart_requires_confirmation_for_the_selected_chat` |
 | [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_published_forks_override_older_build_reports`, `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open`, `ag_fork_publication_tracks_the_exact_tag_independently_of_openai`, `ag_running_cli_installs_the_published_revision_during_the_next_build` |
-| [Upgrade notice in chat history](../codex-rs/tui/src/app/history_pagination_tests.rs) | `ag_resume_explains_a_daemon_update_in_saved_history` |
+| [Cancellations and updates in chat history](../codex-rs/tui/src/app/history_pagination_tests.rs) | `ag_resume_omits_only_update_interruptions` |
 | [Last update](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_last_upgrade_preserves_unknown_counts_and_reports_forced_shutdown` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields`, `ag_updates_distinguishes_running_and_installed_versions` |
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
@@ -626,6 +628,8 @@ The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_
 The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests. In `ag_fork_works_during_a_running_parent_handoff`, the server creates an ordinary fork, a saved side chat, or a temporary side chat while the parent waits for a model response. Each case checks that the fork inherits the conversation, uses the side context once, and completes its own turn before the parent receives its reply. In `ag_blocking_question_survives_two_daemon_exits`, the client reconnects after each promotion and answers the original question once. In `ag_permission_approval_survives_two_daemon_exits`, the third server excludes an unrequested write path from the grant. In `ag_command_review_survives_two_daemon_exits`, the third server launches the command once on approval and skips it on denial.
 
 The fork cases also reconnect a client during the transfer, change the parent’s model, reasoning effort, and collaboration mode, and verify the settings after the new server takes over. On Apple silicon, `CODEX_TEST_HANDOFF_SOURCE_CLI` and `CODEX_TEST_HANDOFF_SUCCESSOR_CLI` each accept an absolute path to a release’s `codex` executable. For each variable that the test runner omits, the test uses the workspace build of `codex-app-server`.
+
+The [daemon recovery tests](../codex-rs/app-server/tests/suite/v2/daemon_update_recovery.rs) check that the replacement server asks the model to continue quietly and seek approval before a risky retry.
 
 The [sampling integration tests](../codex-rs/app-server/tests/suite/v2/thread_sample.rs) check that a third-party suggestion uses Low while the title and the next reply retain the chat’s effort.
 

@@ -9,6 +9,11 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - An agent can call `enter_plan_mode` directly. After the operator selects Default or approves implementation, Codex asks before the agent can return to Plan in that turn.
 - Tests cover startup input, resumed conversations, live switches, queued tools, follow-up requests, and both answers to the confirmation prompt.
 
+## [PR #131](https://github.com/agoodkind/codex/pull/131)
+
+- Codex continues working without announcing daemon or CLI restarts in chat. It reports update problems that block the task. The terminal keeps the F6 option to postpone an update.
+- Tests check the instructions that Codex sends to the model after an update. They also check that chat history shows cancellations and omits update notices when reopening a chat or loading older messages.
+
 ## [PR #137](https://github.com/agoodkind/codex/pull/137)
 
 - The CLI and the daemon load the current configuration with a new release before they select it. If the release rejects a setting, Codex keeps the installed version and shows **Update waiting** with the reason. Automatic checks try again after `config.toml` changes, or after an hour.
