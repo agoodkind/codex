@@ -1,7 +1,5 @@
 //! [ag] Fork state for the running turn: a pending mode change and its automatic suggestion.
 
-use super::*;
-
 /// Fork state for the running turn: a pending mode change and its automatic suggestion.
 #[derive(Debug, Default)]
 pub(in crate::chatwidget) struct TurnForkState {
