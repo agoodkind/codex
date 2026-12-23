@@ -203,6 +203,10 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+// [ag] See fork.rs.
+mod fork;
+pub(crate) use fork::resume_blocked_by_update;
+
 pub(crate) const JSONRPC_INVALID_REQUEST: i64 = -32600;
 const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;
 const JSONRPC_INVALID_PARAMS: i64 = -32602;
@@ -618,17 +622,6 @@ pub(crate) fn is_active_writer_error(err: &color_eyre::eyre::Report) -> bool {
         .any(|cause| cause.to_string().contains("already has an active writer"))
 }
 
-// [ag] Only an explicit refusal of thread/resume can defer the initial attachment.
-pub(crate) fn resume_blocked_by_update(error: &TypedRequestError) -> bool {
-    matches!(
-        error,
-        TypedRequestError::Server { method, source }
-            if method == "thread/resume" && source.code == JSONRPC_INVALID_REQUEST
-                && (is_server_shutting_down_error(source)
-                    || source.data.as_ref().is_some_and(|data| data["reason"] == "serverUpdating"))
-    )
-}
-
 /// Recognizes a draining server's refusal, using the legacy message only when data is absent.
 pub(crate) fn is_server_shutting_down_error(error: &JSONRPCErrorError) -> bool {
     error.code == JSONRPC_INVALID_REQUEST
@@ -804,30 +797,6 @@ impl AppServerSession {
             view.history_pagination.insert(id, page.clone());
         }
         view
-    }
-
-    pub(crate) fn with_local_config(mut self, config: &Config) -> Self {
-        if !self.uses_remote_workspace() {
-            let user = config.config_layer_stack.effective_user_config();
-            let keys = user
-                .as_ref()
-                .and_then(|user| user.get("tui"))
-                .and_then(|tui| tui.get("prompt_hooks"))
-                .and_then(|hooks| hooks.get("share_env"))
-                .and_then(|keys| keys.as_array());
-            self.refresh_hook_context(keys.into_iter().flatten().filter_map(|key| key.as_str()));
-        }
-        self.with_local_codex_home(&config.codex_home)
-    }
-
-    pub(crate) fn refresh_hook_context<'a>(&mut self, names: impl Iterator<Item = &'a str>) {
-        if self.uses_remote_workspace() {
-            return;
-        }
-        let values: HashMap<_, _> = names
-            .filter_map(|key| std::env::var(key).ok().map(|value| (key.to_owned(), value)))
-            .collect();
-        self.hook_context = (!values.is_empty()).then_some(values);
     }
 
     pub(crate) fn take_attachment_metadata(&mut self, id: ThreadId) -> AttachmentMetadata {
@@ -2529,27 +2498,6 @@ impl AppServerSession {
             })
             .await
             .map_err(|err| self.request_failure(Some(thread_id), request_id, err))
-    }
-
-    pub(crate) async fn switch_turn_mode(
-        &mut self,
-        thread_id: ThreadId,
-        turn_id: String,
-        mode: codex_protocol::config_types::ModeKind,
-    ) -> Result<()> {
-        let request_id = self.next_request_id();
-        let _: codex_app_server_protocol::TurnModeSwitchResponse = self
-            .request_handle
-            .request_typed(ClientRequest::TurnModeSwitch {
-                request_id,
-                params: codex_app_server_protocol::TurnModeSwitchParams {
-                    thread_id: thread_id.to_string(),
-                    turn_id,
-                    mode,
-                },
-            })
-            .await?;
-        Ok(())
     }
 
     pub(crate) async fn thread_prepare_approved_plan(

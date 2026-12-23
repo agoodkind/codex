@@ -1,0 +1,112 @@
+//! [ag] Fork additions to `startup_submission`.
+
+use super::*;
+
+// [ag] A protected view can delay the draft beyond the session configuration event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::chatwidget) enum StartupMode {
+    #[default]
+    Unchanged,
+    ReadingKeys,
+    Toggle,
+    Switching,
+    Rejected,
+}
+
+impl ChatWidget {
+    pub(crate) fn defer_prompt_for_startup_mode(&mut self) {
+        if self.initial_user_message.is_some() {
+            self.input_queue.startup_mode = StartupMode::ReadingKeys;
+        }
+    }
+
+    pub(crate) fn finish_startup_mode_input(&mut self, toggle: bool) {
+        let deferred = self.input_queue.startup_mode == StartupMode::ReadingKeys;
+        if deferred {
+            self.input_queue.startup_mode = StartupMode::Unchanged;
+        }
+        if toggle {
+            self.toggle_startup_mode();
+        }
+        if deferred {
+            self.submit_initial_user_message_if_pending();
+        }
+    }
+
+    pub(crate) fn toggle_startup_mode(&mut self) {
+        if self.input_queue.startup_mode == StartupMode::Toggle {
+            self.input_queue.startup_mode = StartupMode::Unchanged;
+            self.refresh_startup_hint();
+            return;
+        }
+        self.input_queue.startup_mode = StartupMode::Toggle;
+        if self.is_session_configured() {
+            self.apply_startup_mode();
+        } else {
+            self.refresh_startup_hint();
+        }
+    }
+
+    pub(in crate::chatwidget) fn apply_startup_mode(&mut self) {
+        if self.input_queue.startup_mode != StartupMode::Toggle {
+            return;
+        }
+        self.input_queue.startup_mode = StartupMode::Unchanged;
+        self.refresh_startup_hint();
+        let target = match self.active_mode_kind() {
+            ModeKind::Plan => ModeKind::Default,
+            ModeKind::Default => ModeKind::Plan,
+        };
+        if !self.blocks_direct_input
+            && !self.read_only_history
+            && !self.is_read_only_view()
+            && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, target)
+        {
+            self.set_collaboration_mask_from_user_action(mask);
+            if self.turn_lifecycle.pending_mode.is_some() {
+                self.input_queue.startup_mode = StartupMode::Switching;
+            } else if self.active_mode_kind() != target {
+                self.reject_startup_mode();
+            }
+            return;
+        }
+
+        self.reject_startup_mode();
+        self.add_error_message(format!(
+            "Cannot switch to {} mode in this chat. Check the mode before submitting.",
+            target.display_name()
+        ));
+    }
+
+    pub(in crate::chatwidget) fn finish_startup_mode_switch(&mut self, accepted: bool) {
+        if self.input_queue.startup_mode != StartupMode::Switching {
+            return;
+        }
+        if !accepted {
+            self.reject_startup_mode();
+        } else if self.turn_lifecycle.pending_mode.is_none() {
+            self.input_queue.startup_mode = StartupMode::Unchanged;
+            self.submit_initial_user_message_if_pending();
+        }
+    }
+
+    pub(in crate::chatwidget) fn reject_startup_mode(&mut self) {
+        self.input_queue.startup_mode = StartupMode::Rejected;
+        self.cancel_startup_submission();
+        self.input_queue.recovered_queue |= self.input_queue.has_queued_follow_up_messages();
+        if let Some(message) = self.initial_user_message.take() {
+            self.restore_user_message_to_composer(message);
+        }
+    }
+
+    pub(in crate::chatwidget) fn refresh_startup_hint(&mut self) {
+        if self.input_queue.startup_submission.is_some() {
+            self.show_startup_submission_hint();
+        } else if self.input_queue.startup_mode == StartupMode::Toggle {
+            self.bottom_pane
+                .set_footer_hint_override(Some(vec![("Plan pending".into(), String::new())]));
+        } else {
+            self.bottom_pane.set_footer_hint_override(None);
+        }
+    }
+}

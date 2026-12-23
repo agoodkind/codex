@@ -38,6 +38,10 @@ use crate::hooks_rpc::write_hook_trust;
 use crate::hooks_rpc::write_hook_trusts;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
+// [ag] See fork.rs.
+mod fork;
+use fork::matches_provider_usage;
+
 pub(super) const THREAD_USAGE_FETCH_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(/*secs*/ 65);
 const RATE_LIMIT_RESET_REQUEST_TIMEOUT: std::time::Duration =
@@ -178,51 +182,6 @@ impl App {
         let source = self.rate_limit_source()?;
         self.rate_limit_refresh_state
             .poll_deadline(self.chat_widget.rate_limit_refresh_interval(&source))
-    }
-
-    pub(super) fn read_provider_usage(
-        &self,
-        app_server: &AppServerSession,
-        request_id: Uuid,
-        provider_id: String,
-    ) {
-        let handle = app_server.request_handle();
-        let tx = self.app_event_tx.clone();
-        tokio::spawn(async move {
-            let params = GetAccountRateLimitsParams {
-                provider_id: Some(provider_id.clone()),
-                exclude_reset_credit_details: true,
-                ..Default::default()
-            };
-            let request = handle.request_typed::<GetAccountRateLimitsResponse>(
-                ClientRequest::GetAccountRateLimits {
-                    request_id: RequestId::String(format!("provider-usage-{}", Uuid::new_v4())),
-                    params: Some(params),
-                },
-            );
-            let result = match tokio::time::timeout(RATE_LIMIT_RESET_REQUEST_TIMEOUT, request).await
-            {
-                Ok(Ok(response))
-                    if provider_id == codex_model_provider_info::OPENAI_PROVIDER_ID
-                        && response
-                            .rate_limits
-                            .individual_limit
-                            .as_ref()
-                            .is_none_or(|limit| {
-                                limit.unit != codex_app_server_protocol::SpendControlUnit::Usd
-                            }) =>
-                {
-                    Ok(response)
-                }
-                Ok(Ok(response)) if matches_provider_usage(&response, &provider_id) => Ok(response),
-                _ => Err(RateLimitReadError::UsageUnavailable),
-            };
-            tx.send(AppEvent::ProviderUsageRead {
-                request_id,
-                provider_id,
-                result,
-            });
-        });
     }
 
     /// Spawns a background task to fetch rate limits and deliver the
@@ -1180,19 +1139,6 @@ pub(super) async fn fetch_all_mcp_server_statuses(
     }
 
     Ok(statuses)
-}
-
-// [ag] Older servers can ignore the requested provider and return ChatGPT limits.
-fn matches_provider_usage(response: &GetAccountRateLimitsResponse, provider_id: &str) -> bool {
-    let limits = &response.rate_limits;
-    provider_id != codex_model_provider_info::OPENAI_PROVIDER_ID
-        && limits.limit_id.as_deref() == Some(provider_id)
-        && limits.limit_name.is_some()
-        && response.account_id.is_none()
-        && limits.plan_type.is_none()
-        && (limits.individual_limit.is_some()
-            || limits.primary.is_some()
-            || limits.secondary.is_some())
 }
 
 async fn fetch_account_rate_limits(

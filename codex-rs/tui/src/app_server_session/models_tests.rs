@@ -2,6 +2,7 @@
 //! Keep Cloud discovery deferred and preserve typed model-list behavior on other targets.
 
 use super::*;
+use crate::app_event::PickerProvider;
 use crate::backend_id::BackendId;
 use assert_matches::assert_matches;
 use codex_app_server_client::AppServerClient;

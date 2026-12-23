@@ -31,6 +31,11 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+// [ag] See fork.rs.
+mod fork;
+pub(super) use fork::rename_prompt;
+pub(super) use fork::review_prompt;
+
 pub(super) const THREAD_TITLE_MAX_CHARS: usize = 36;
 const THREAD_TITLE_MODEL: &str = "gpt-5.6-luna";
 pub(super) const THREAD_TITLE_PROMPT_MAX_BYTES: usize = 960;
@@ -458,33 +463,6 @@ pub(super) fn user_message_text(content: &[UserInput]) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" ");
     (!text.trim().is_empty()).then_some(text)
-}
-
-// [ag] Use the model context already available to the sampler.
-pub(super) fn rename_prompt(current_title: Option<&str>) -> String {
-    let change = current_title.map_or_else(String::new, |title| {
-        format!(
-            " Choose wording different from the current title {}.",
-            json!(title)
-        )
-    });
-    format!(
-        "{} Prioritize the current task and latest substantive user request, even if earlier topics occupy most of the conversation.{change} Return only a JSON object with a single string field called title.",
-        thread_title_instructions()
-    )
-}
-
-// [ag] Review the topic without rewriting a recognizable title for style.
-pub(super) fn review_prompt(current_title: &str) -> String {
-    format!(
-        "{}\nCurrent title: {}\n\
-         Replace the current title if it breaks the format above, is inaccurate, or the main task \
-         has changed. Replace a vague title when the task becomes clearer. Otherwise return the \
-         current title exactly, even after follow-up questions or brief detours. \
-         Return only a JSON object with a single string field called title.",
-        thread_title_instructions(),
-        json!(current_title)
-    )
 }
 
 /// Reject malformed titles instead of truncating a word or losing a separator.
