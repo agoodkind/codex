@@ -18,11 +18,13 @@ fn owned_startup_keeps_the_live_bottom_geometry() {
     );
     let mut buffer = Buffer::empty(area);
     layout.render(area, &mut buffer);
+    // [ag] The version string changes how many blank cells follow the title.
     let frame = (area.y..area.bottom())
         .map(|y| {
-            (area.x..area.right())
+            let row = (area.x..area.right())
                 .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
+                .collect::<String>();
+            row.trim_end().to_owned()
         })
         .collect::<Vec<_>>()
         .join("\n");
