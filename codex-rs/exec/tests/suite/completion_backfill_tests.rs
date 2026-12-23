@@ -86,7 +86,7 @@ async fn ignores_unrelated_turn_completion_before_backfilling_primary_turn() -> 
 
     let test = test_codex_exec();
     let mock_provider = format!(
-        "model_providers=[{{id='mock_provider',name=\"Mock provider for test\",base_url=\"{}/v1\",wire_api=\"responses\",supports_websockets=false}}]",
+        "model_providers.mock_provider={{name=\"Mock provider for test\",base_url=\"{}/v1\",wire_api=\"responses\",supports_websockets=false}}",
         server.uri()
     );
     let output = test

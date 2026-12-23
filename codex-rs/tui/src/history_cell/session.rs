@@ -367,6 +367,7 @@ pub(crate) enum ForkNotice {
     Stale,
     InstallFailed(String),
     CheckFailed(String),
+    ConfigRejected(String),
     Unknown,
 }
 
@@ -414,6 +415,10 @@ impl ForkNotice {
             Self::CheckFailed(reason) => Span::styled(
                 format!("Could not check for updates. {reason}"),
                 status_style(StatusTone::Failure),
+            ),
+            Self::ConfigRejected(reason) => Span::styled(
+                format!("⚠ Update waiting. {reason}"),
+                status_style(StatusTone::Attention),
             ),
             Self::Unknown => Span::styled(
                 "Could not check for the next update · See /status",

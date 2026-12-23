@@ -84,7 +84,7 @@ async fn checks_current_provider_after_login_without_restart() -> Result<()> {
 
 #[test_case("amazon-bedrock", "", "bedrock-mantle.us-gov-west-1.api.aws"; "mantle")]
 #[test_case("amazon-bedrock-runtime", "", "bedrock-runtime.us-gov-west-1.amazonaws.com"; "runtime")]
-#[test_case("amazon-bedrock", "[[model_providers]]\nid = 'amazon-bedrock'\nbase_url = 'https://bedrock.example.com/openai/v1'", "bedrock.example.com"; "custom_endpoint")]
+#[test_case("amazon-bedrock", "[model_providers.amazon-bedrock]\nbase_url = 'https://bedrock.example.com/openai/v1'", "bedrock.example.com"; "custom_endpoint")]
 #[tokio::test]
 async fn checks_required_policy_fields_and_endpoint(
     provider: &str,
@@ -193,7 +193,7 @@ async fn official_endpoint_takes_precedence_over_auth_region(
         home.path().join("config.toml"),
         format!(
             "model_provider = 'amazon-bedrock'\n\
-             [[model_providers]]\nid = 'amazon-bedrock'\n\
+             [model_providers.amazon-bedrock]\n\
              base_url = 'https://{domain}/openai/v1'\n"
         ),
     )?;

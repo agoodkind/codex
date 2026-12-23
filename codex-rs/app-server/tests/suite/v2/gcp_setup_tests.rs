@@ -115,10 +115,10 @@ async fn setup_gcp_saves_overrides_restores_adc_and_refreshes_catalog() -> Resul
     let config_path = home.join("config.toml");
     let mut expected_config = json!({
         "model_catalog_json": catalog_path,
-        "model_providers": [{"id":"gcp", "http_headers": {"X-Existing": "preserved"}}]
+        "model_providers": {"gcp": {"http_headers": {"X-Existing": "preserved"}}}
     });
     let mut initial_config = expected_config.clone();
-    initial_config["model_providers"][0]["base_url"] = json!("https://vertex.example.com/v1");
+    initial_config["model_providers"]["gcp"]["base_url"] = json!("https://vertex.example.com/v1");
     std::fs::write(&config_path, toml::to_string(&initial_config)?)?;
     let selected = home.join("selected.json");
     let ambient = home.join("ambient.json");
@@ -154,9 +154,9 @@ async fn setup_gcp_saves_overrides_restores_adc_and_refreshes_catalog() -> Resul
         })
         .await?;
     expected_config["model_provider"] = json!("gcp");
-    expected_config["model_providers"][0]["project_id"] = json!("selected-project");
-    expected_config["model_providers"][0]["location"] = json!("us-central1");
-    expected_config["model_providers"][0]["credential_file"] = json!(selected);
+    expected_config["model_providers"]["gcp"]["project_id"] = json!("selected-project");
+    expected_config["model_providers"]["gcp"]["location"] = json!("us-central1");
+    expected_config["model_providers"]["gcp"]["credential_file"] = json!(selected);
     assert_eq!(
         toml::from_str::<Value>(&std::fs::read_to_string(&config_path)?)?,
         expected_config
@@ -185,9 +185,9 @@ async fn setup_gcp_saves_overrides_restores_adc_and_refreshes_catalog() -> Resul
         )
         .await?;
     let _: GcpSetupResponse = app_server.read_response(request_id).await?;
-    expected_config["model_providers"][0]["project_id"] = json!("other-project");
-    expected_config["model_providers"][0]["location"] = json!("global");
-    expected_config["model_providers"][0]
+    expected_config["model_providers"]["gcp"]["project_id"] = json!("other-project");
+    expected_config["model_providers"]["gcp"]["location"] = json!("global");
+    expected_config["model_providers"]["gcp"]
         .as_object_mut()
         .unwrap()
         .remove("credential_file");
@@ -214,8 +214,7 @@ async fn setup_gcp_rejects_invalid_inputs_and_credentials_before_saving() -> Res
     let home = TempDir::new()?;
     let home = home.path();
     let config_path = home.join("config.toml");
-    let initial_config =
-        "[[model_providers]]\nid = 'gcp'\nbase_url = 'https://vertex.example.com/v1'\n";
+    let initial_config = "[model_providers.gcp]\nbase_url = 'https://vertex.example.com/v1'\n";
     std::fs::write(&config_path, initial_config)?;
     let invalid = home.join("invalid.json");
     std::fs::write(&invalid, r#"["authorized_user"]"#)?;
@@ -262,7 +261,7 @@ async fn setup_gcp_validates_the_auth_override_relative_to_the_startup_directory
             "CODEX_HOME",
             Some(home.path().to_str().context("non-UTF-8 CODEX_HOME")?),
         )])
-        .with_args(&["-c", &format!("model_providers=[{{id='gcp',auth={auth}}}]")])
+        .with_args(&["-c", &format!("model_providers.gcp.auth={auth}")])
         .build_initialized_with_timeout(READ_TIMEOUT)
         .await?;
 
@@ -333,9 +332,7 @@ async fn setup_gcp_stops_the_credential_command_when_network_permission_is_revok
     let home = TempDir::new()?;
     let config_path = home.path().join("config.toml");
     let initial_config = r#"
-[[model_providers]]
-id = "gcp"
-[model_providers.auth]
+[model_providers.gcp.auth]
 command = "sh"
 args = ["-c", "echo $$ > refresh.pid; exec sleep 120"]
 timeout_ms = 120000

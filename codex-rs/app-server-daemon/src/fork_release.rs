@@ -1,8 +1,13 @@
 // [ag] The CLI and daemon share signature, checksum, and version checks.
 //! Verify fork packages before the CLI or the managed daemon selects a release.
 
+mod config_check;
 mod request_failure;
 mod shared;
+pub use config_check::ConfigRejected;
+pub use config_check::check_config;
+pub use config_check::record_rejection;
+pub use config_check::recorded_rejection;
 pub use shared::INTERVAL;
 pub use shared::metadata;
 pub use shared::package_root;
@@ -348,6 +353,13 @@ impl Signer {
 pub enum Check<'a> {
     Signature(&'a Path, Signer),
     Version(&'a Path, &'a str),
+    /// Load the user's configuration with a new package before selecting it.
+    Config(&'a Path, &'a str),
+}
+
+fn verify_config(cli: &Path, version: &str) -> Result<()> {
+    let home = codex_utils_home_dir::find_codex_home()?;
+    check_config(cli, version, home.as_path(), home.as_path())
 }
 
 pub fn executable_version(path: &Path) -> Result<String> {
@@ -440,6 +452,7 @@ pub fn verify(check: Check<'_>) -> Result<()> {
                 "Expected CLI version {expected}"
             );
         }
+        Check::Config(cli, version) => verify_config(cli, version)?,
         Check::Signature(path, signer) => {
             let url = CFURL::from_path(path, false).context("Invalid code path")?;
             let requirement = signer
@@ -472,8 +485,10 @@ pub fn verify(check: Check<'_>) -> Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn verify(check: Check<'_>) -> Result<()> {
-    let Check::Version(path, expected) = check else {
-        anyhow::bail!("Apple signature checks require macOS");
+    let (path, expected) = match check {
+        Check::Version(path, expected) => (path, expected),
+        Check::Config(path, version) => return verify_config(path, version),
+        Check::Signature(_, _) => anyhow::bail!("Apple signature checks require macOS"),
     };
     ensure!(
         executable_version(path)? == expected,
@@ -574,7 +589,9 @@ pub(crate) fn unpack(
     }
     let expected = manifest.version();
     verify_package(payload, expected)?;
-    verify_file(Check::Version(&payload.join("bin/codex"), expected))
+    let cli = payload.join("bin/codex");
+    verify_file(Check::Version(&cli, expected))?;
+    verify_file(Check::Config(&cli, expected))
 }
 
 // [ag] Apply the same checks before installation, restart, and rollback.

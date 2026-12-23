@@ -1617,8 +1617,7 @@ async fn sample_uses_the_parent_catalog_after_a_default_provider_switch() -> Res
             "env_key = 'TEST_CATALOG_KEY'\nmodel_catalog_url = '{alpha_url}/v1/models'"
         ))
         .with_extra_config(&format!(
-            r#"[[model_providers]]
-id = 'beta'
+            r#"[model_providers.beta]
 name = "OpenAI"
 base_url = "{beta_url}/v1"
 model_catalog_url = "{beta_url}/v1/models"

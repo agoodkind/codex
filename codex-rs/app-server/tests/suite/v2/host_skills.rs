@@ -69,8 +69,7 @@ include_instructions = true
 [skills.bundled]
 enabled = false
 
-[[model_providers]]
-id = 'mock_provider'
+[model_providers.mock_provider]
 name = "Mock provider for test"
 base_url = "{}/v1"
 wire_api = "responses"

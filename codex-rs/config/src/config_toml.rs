@@ -340,13 +340,9 @@ pub struct ConfigToml {
     /// server's configured `startup_timeout_sec` instead.
     pub mcp_optional_startup_grace_ms: Option<u64>,
 
-    /// Provider accounts identified by their stable IDs.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_model_providers",
-        serialize_with = "serialize_model_providers"
-    )]
-    #[schemars(with = "Vec<ProviderEntry>")]
+    /// User-defined provider entries that extend the built-in list, keyed by stable ID.
+    /// Built-in IDs cannot be overridden.
+    #[serde(default, deserialize_with = "deserialize_model_providers")]
     pub model_providers: HashMap<String, ModelProviderInfo>,
 
     /// Maximum total bytes of project instruction content across all selected environments.
@@ -1067,40 +1063,30 @@ pub fn validate_model_providers(
     Ok(())
 }
 
-// [ag] Files use ordered entries. In memory every provider lookup uses its stable ID.
-#[derive(Serialize, Deserialize, JsonSchema)]
+// [ag] Version 0.179.0+ag.38 stored providers in a list with an explicit ID.
+#[derive(Deserialize)]
 struct ProviderEntry {
     id: String,
     #[serde(flatten)]
     provider: ModelProviderInfo,
 }
 
-fn serialize_model_providers<S: serde::Serializer>(
-    providers: &HashMap<String, ModelProviderInfo>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let mut rows = providers
-        .iter()
-        .map(|(id, provider)| ProviderEntry {
-            id: id.clone(),
-            provider: provider.clone(),
-        })
-        .collect::<Vec<_>>();
-    rows.sort_by(|a, b| a.id.cmp(&b.id));
-    rows.serialize(serializer)
-}
-
-/// Index provider entries before merging layers. File input never accepts keyed tables.
+/// [ag] Key provider entries by ID before merging layers. OpenAI's clients share this file
+/// and read `[model_providers.<id>]`. Keep accepting the `[[model_providers]]` list that
+/// version 0.179.0+ag.38 requires.
 pub(crate) fn index_provider_entries(config: &mut toml::Value) -> std::io::Result<()> {
     use std::io::Error;
     use std::io::ErrorKind;
     let Some(providers) = config.get_mut("model_providers") else {
         return Ok(());
     };
+    if let Some(table) = providers.as_table() {
+        return table.values().try_for_each(validate_provider_models);
+    }
     let rows = providers.as_array_mut().ok_or_else(|| {
         Error::new(
             ErrorKind::InvalidData,
-            "Replace [model_providers.<id>] with [[model_providers]] and set id on each entry.",
+            "Define each provider under [model_providers.<id>].",
         )
     })?;
     let mut indexed = toml::Table::new();
@@ -1116,28 +1102,7 @@ pub(crate) fn index_provider_entries(config: &mut toml::Value) -> std::io::Resul
                     "Set a non-empty id on each [[model_providers]] entry.",
                 )
             })?;
-        if row.get("model_settings").is_some() {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "Replace model_settings with [[model_providers.models]] and [model_providers.models.reasoning].",
-            ));
-        }
-        if let Some(models) = row.get("models") {
-            let mut ids = std::collections::HashSet::new();
-            if !models.as_array().is_some_and(|list| {
-                list.iter().all(|entry| {
-                    entry
-                        .get("id")
-                        .and_then(toml::Value::as_str)
-                        .is_some_and(|id| ids.insert(id))
-                })
-            }) {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "Use [[model_providers.models]] with a unique id on each model.",
-                ));
-            }
-        }
+        validate_provider_models(&row)?;
         if indexed.insert(id.clone(), row).is_some() {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -1146,6 +1111,36 @@ pub(crate) fn index_provider_entries(config: &mut toml::Value) -> std::io::Resul
         }
     }
     *providers = toml::Value::Table(indexed);
+    Ok(())
+}
+
+fn validate_provider_models(provider: &toml::Value) -> std::io::Result<()> {
+    let invalid = |message| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            message,
+        ))
+    };
+    if provider.get("model_settings").is_some() {
+        return invalid(
+            "Replace model_settings with [[model_providers.<id>.models]] and [model_providers.<id>.models.reasoning].",
+        );
+    }
+    let Some(models) = provider.get("models") else {
+        return Ok(());
+    };
+    let mut ids = std::collections::HashSet::new();
+    let unique = models.as_array().is_some_and(|list| {
+        list.iter().all(|entry| {
+            entry
+                .get("id")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|id| ids.insert(id))
+        })
+    });
+    if !unique {
+        return invalid("Use [[model_providers.<id>.models]] with a unique id on each model.");
+    }
     Ok(())
 }
 
@@ -1159,10 +1154,9 @@ where
     impl<'de> serde::de::Visitor<'de> for Definitions {
         type Value = HashMap<String, ModelProviderInfo>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a list of [[model_providers]] entries")
+            f.write_str("a [model_providers.<id>] table for each provider")
         }
 
-        // Internal layers, including managed overrides, use IDs as table keys.
         // Deserialize fields directly so strict mode can identify unknown keys.
         fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
             HashMap::deserialize(serde::de::value::MapAccessDeserializer::new(map))

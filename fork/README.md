@@ -71,34 +71,34 @@ The next turn sends the conversation history to the selected provider. A running
 
 Saved and temporary side chats start with the parent chat’s model. Use `/model` in a side chat to change only that chat. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
 
-Open **Fork → Provider models** to configure one entry per account. The required `id` identifies the account in saved chats. Set an optional `name` to display a friendlier label. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
+Open **Fork → Provider models** to configure one entry per account. The ID in the table heading, such as `work`, identifies the account in saved chats. Set an optional `name` to display a friendlier label. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
 
 ```toml
-[[model_providers]]
-id = "personal"
+[model_providers.personal]
 name = "Personal"
 base_url = "https://api.openai.com/v1"
 env_key = "OPENAI_PERSONAL_KEY"
 
-[[model_providers]]
-id = "work"
+[model_providers.work]
 name = "Work"
 base_url = "https://gateway.example.com/v1"
 usage_url = "https://gateway.example.com/v1/usage/me"
 env_key = "WORK_API_KEY"
 discover_models = false
 
-[[model_providers.models]]
+[[model_providers.work.models]]
 id = "work-fast"
 
-[[model_providers.models]]
+[[model_providers.work.models]]
 id = "work-coder"
 
-[model_providers.models.reasoning]
+[model_providers.work.models.reasoning]
 levels = ["none", "low", "medium", "high"]
 default = "medium"
 supports_summary = true
 ```
+
+OpenAI’s CLI and the ChatGPT app read the same `~/.codex/config.toml` file and require this table format. Codex also accepts the `[[model_providers]]` list from version 0.179.0+ag.38 and keeps that format when it saves changes.
 
 Codex uses the explicit list for Work and requests the Personal catalog from the provider’s models endpoint. A provider can also specify `model_catalog_url` for a Codex catalog. A standard model list supplies IDs only. Codex filters known incompatible model families and treats unfamiliar models as text models. By default, Codex combines discovered models and configured models by ID. Explicit settings override matching catalog entries. Set `discover_models = false` to use only configured entries.
 
@@ -131,8 +131,7 @@ Open `/status` to check the active provider on **Overview**. With additional pro
 Set `group` and `account` together to list several accounts under one heading in **Providers**. For example, these entries show **Personal** and **Work** under **Lab**. The model picker also groups these accounts. **Overview** shows the full provider name.
 
 ```toml
-[[model_providers]]
-id = "lab_personal"
+[model_providers.lab_personal]
 name = "Lab (Personal)"
 group = "Lab"
 account = "Personal"
@@ -140,8 +139,7 @@ base_url = "http://localhost:11438/v1"
 usage_url = "http://localhost:11438/v1/usage/me"
 env_key = "LAB_API_KEY"
 
-[[model_providers]]
-id = "lab_work"
+[model_providers.lab_work]
 name = "Lab (Work)"
 group = "Lab"
 account = "Work"
@@ -346,7 +344,9 @@ A CLI restart ends the voice call. The new CLI restores completed captions and t
 
 After the replacement confirms startup, the terminal launcher loads the same executable as the new client. Each update replaces both executables without adding another launcher.
 
-If the replacement fails to reopen the chat, Codex tries the previous CLI and skips the failed package during automatic checks. Run `codex update` to retry the release.
+Before the CLI or the daemon selects a release, the new executable loads the current configuration. If it rejects a setting, Codex keeps the installed release and shows **Update waiting** with the reason. Automatic checks try the release again after `config.toml` changes, or after an hour. Each open terminal repeats the check in its own folder before it restarts, because a project can override settings.
+
+If the replacement fails to reopen the chat, Codex tries the previous CLI. If the previous CLI also fails, Codex tries the replacement once more. When the previous CLI reopens the chat, automatic checks skip the failed package unless it only rejected the configuration. Run `codex update` to retry the release. If neither version starts, the terminal prints the reason for each version and the `codex resume` command for the chat.
 
 Switching the managed background server from OpenAI releases to the fork requires a manual update.
 
@@ -472,7 +472,7 @@ Fork Rust tests:
 | --- | --- |
 | Fork settings | `ag_fork_settings_save_and_reopen`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
 | Pending questions | `ag_unanswered_questions_survive_turn_end_and_accept_a_late_answer`, `ag_skip_reports_the_question_without_starting_a_turn` |
-| Provider configuration and navigation | `ag_provider_entries_merge_models_by_id`, `ag_provider_entries_reject_duplicates_and_old_tables`, `ag_provider_picker_browses_accounts_without_switching_chats`, `ag_provider_picker_skips_single_group_and_selects_exact_account` |
+| Provider configuration and navigation | `ag_provider_entries_merge_models_by_id`, `ag_provider_tables_and_lists_load_the_same_accounts`, `ag_provider_entries_reject_duplicates_and_old_models`, `ag_provider_edits_keep_the_format_of_the_file`, `ag_provider_picker_browses_accounts_without_switching_chats`, `ag_provider_picker_skips_single_group_and_selects_exact_account` |
 | Compaction settings and commands | `ag_compact_keep_percent_accepts_zero_through_ninety_nine`, `ag_compact_keep_percent_dispatches_one_override`, `ag_compact_rejects_invalid_percent_before_starting`, `ag_queued_compact_keep_percent_dispatches_after_active_turn` |
 | Recent conversation history | `ag_compact_keeps_parallel_tool_exchanges_together`, `ag_compact_excludes_instructions_and_keeps_whole_messages`, `ag_compact_retries_without_publishing_oversized_summaries`, `ag_compact_background_preserves_recent_history` |
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
@@ -528,7 +528,9 @@ Fork Rust tests:
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | `ag_osc_7577_reports_saved_threads_per_full_access_pane`, `ag_full_access_excludes_project_and_workspace_installations` |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
-| [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification` |
+| [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification`, `ag_open_terminal_waits_for_the_config_and_then_restarts` |
+| [Configuration check before an update](../codex-rs/app-server-daemon/src/fork_release/config_check_tests.rs) | `ag_config_check_reports_the_reason_without_quoting_the_file`, `ag_config_check_separates_a_crash_from_a_rejected_config`, `ag_config_rejection_expires_when_the_file_or_release_changes` |
+| [Installation with a rejected configuration](../codex-rs/tui/src/fork_update/tests.rs) | `ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads` |
 | [Code Mode stores](../codex-rs/code-mode-host/tests/grpc.rs) | `ag_code_mode_transfers_committed_values_and_next_cell_id` |
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
 | [Daemon deadline](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_restarting_the_updater_never_renews_the_cutover_deadline` |
@@ -538,7 +540,7 @@ Fork Rust tests:
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |
 | [Find during restart](../codex-rs/tui/src/transcript_view/search_tests.rs) | `ag_background_restart_restores_find_after_history_changes` |
-| [Replacement startup](../codex-rs/tui/src/cli_restart/launcher.rs) | `ag_background_restart_retries_failed_start_only_on_socket_change` |
+| [Replacement startup](../codex-rs/tui/src/cli_restart/launcher.rs) | `ag_background_restart_retries_failed_start_only_on_socket_change`, `ag_restart_retries_the_replacement_after_both_versions_reject_the_config` |
 | [Drafts and queues](../codex-rs/tui/src/chatwidget/cli_restart.rs) | `ag_cli_restart_preserves_draft_and_recreates_pasted_images`, `ag_cli_restart_keeps_command_order_and_unconfirmed_receipts`, `ag_cli_restart_restores_a_parked_threads_draft_and_queue`, `ag_cli_restart_keeps_in_flight_input_and_defers_oversized_pastes`, `ag_cli_restart_preserves_a_parked_answer_without_submitting_it` |
 | [Pending approvals](../codex-rs/tui/src/bottom_pane/mod.rs) | `ag_cli_restart_allows_replayed_approval_choices` |
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |

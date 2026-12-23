@@ -111,7 +111,7 @@ async fn exec_custom_provider_daybreak_uses_capability() -> anyhow::Result<()> {
         std::fs::write(
             &config_path,
             format!(
-                "{config}model_provider = 'proxy'\n[[model_providers]]\nid = 'proxy'\nname = 'Proxy'\nbase_url = '{}'\nwire_api = 'responses'\nrequires_openai_auth = true\n{capability_config}",
+                "{config}model_provider = 'proxy'\n[model_providers.proxy]\nname = 'Proxy'\nbase_url = '{}'\nwire_api = 'responses'\nrequires_openai_auth = true\n{capability_config}",
                 server.uri()
             ),
         )?;
@@ -173,7 +173,7 @@ async fn exec_command_auth_selects_daybreak_without_openai_sign_in() -> anyhow::
     std::fs::write(
         config_path,
         format!(
-            "{config}model_provider = 'proxy'\n[[model_providers]]\nid = 'proxy'\nname = 'Proxy'\nbase_url = '{}'\nwire_api = 'responses'\ncapabilities.cyber_access_programs = true\n{auth}\n",
+            "{config}model_provider = 'proxy'\n[model_providers.proxy]\nname = 'Proxy'\nbase_url = '{}'\nwire_api = 'responses'\ncapabilities.cyber_access_programs = true\n{auth}\n",
             server.uri()
         ),
     )?;

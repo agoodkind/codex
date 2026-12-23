@@ -22,6 +22,7 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
+use std::time::SystemTime;
 
 const TARGET: &str = crate::FORK_TARGET;
 
@@ -177,8 +178,14 @@ fn stage(root: &Path, version: &str, manifest: &Manifest) -> Result<(tempfile::T
     .context(Operation::Archive)?;
     let stage = tempfile::tempdir_in(root)?;
     let payload = stage.path().join("payload");
-    fork_release::unpack(&payload, manifest, archive, fork_release::verify)
-        .context(Operation::Verify)?;
+    let unpacked = fork_release::unpack(&payload, manifest, archive, fork_release::verify);
+    if let Err(error) = &unpacked
+        && let Some(rejected) = error.downcast_ref::<fork_release::ConfigRejected>()
+    {
+        let home = codex_utils_home_dir::find_codex_home()?;
+        fork_release::record_rejection(root, home.as_path(), rejected, SystemTime::now())?;
+    }
+    unpacked.context(Operation::Verify)?;
     symlink("bin/codex", payload.join("codex"))?;
     Ok((stage, format!("{version}-{TARGET}")))
 }
@@ -195,6 +202,15 @@ pub(super) async fn download(
     else {
         return Ok(None);
     };
+    // [ag] Keep the running daemon until the configuration changes. Manual updates retry now.
+    if !manual {
+        let home = codex_utils_home_dir::find_codex_home()?;
+        if let Some(rejected) =
+            fork_release::recorded_rejection(root, home.as_path(), &version, SystemTime::now())?
+        {
+            return Err(anyhow::Error::new(rejected).context(Operation::Verify));
+        }
+    }
     let directory = root.to_owned();
     tokio::task::spawn_blocking(move || stage(&directory, &version, &manifest))
         .await?

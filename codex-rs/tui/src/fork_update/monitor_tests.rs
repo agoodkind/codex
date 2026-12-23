@@ -2,6 +2,7 @@
 use super::*;
 use std::cell::Cell;
 use std::os::unix::fs::symlink;
+use std::time::Instant;
 
 #[test]
 fn ag_clients_share_one_minute_even_after_a_failure() -> Result<()> {
@@ -97,7 +98,9 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
     let mut selection = Selection::default();
     select(&root, &source)?;
     assert_eq!(
-        selection.changed(&root, &source, |_| panic!("checked current CLI"))?,
+        selection.changed(&root, &source, Instant::now(), |_| panic!(
+            "checked current CLI"
+        ))?,
         None
     );
     select(&root, &candidate)?;
@@ -112,6 +115,7 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
             verify_package(cli, expected, |check| {
                 match check {
                     install::Check::Signature(_, _) => signatures.set(signatures.get() + 1),
+                    install::Check::Config(_, _) => panic!("checked the config with the package"),
                     install::Check::Version(binary, version) => {
                         assert_eq!(binary, candidate);
                         assert_eq!(version, "0.177.3+ag.10");
@@ -123,10 +127,13 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
         })
     };
     assert_eq!(
-        selection.changed(&root, &source, validate)?,
+        selection.changed(&root, &source, Instant::now(), validate)?,
         Some(candidate.clone())
     );
-    assert_eq!(selection.changed(&root, &source, validate)?, None);
+    assert_eq!(
+        selection.changed(&root, &source, Instant::now(), validate)?,
+        None
+    );
     assert_eq!(
         (signatures.get(), versions.get()),
         (if cfg!(target_os = "macos") { 6 } else { 0 }, 1)
@@ -194,5 +201,36 @@ fn ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification() ->
         ))
         .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn ag_open_terminal_waits_for_the_config_and_then_restarts() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path().canonicalize()?;
+    let source = package(&root, "0.177.3+ag.9")?;
+    let candidate = package(&root, "0.177.3+ag.10")?;
+    select(&root, &candidate)?;
+    let rejected: install::ConfigRejected = serde_json::from_value(serde_json::json!({
+        "version":"0.177.3+ag.10", "reason":"Replace old with new."
+    }))?;
+    let mut selection = Selection::default();
+    let start = Instant::now();
+    let result = selection.changed(&root, &source, start, |_| Err(rejected.into()));
+    assert!(result.is_err());
+    assert_eq!(
+        selection.changed(&root, &source, start, |_| panic!("checked too soon"))?,
+        None
+    );
+    let later = start + install::INTERVAL;
+    assert_eq!(
+        selection.changed(&root, &source, later, |_| Ok(()))?,
+        Some(candidate)
+    );
+    assert_eq!(
+        selected(&root)?,
+        root.join("current").canonicalize()?.join("bin/codex")
+    );
+    assert!(!failed_release(&root, "v0.177.3+ag.10")?);
     Ok(())
 }

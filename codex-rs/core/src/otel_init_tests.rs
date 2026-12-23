@@ -95,8 +95,7 @@ client_id = "codex"
         r#"
 [config_server]
 base_url = "https://gateway.example/team"
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = "Gateway"
 base_url = "https://gateway.example/team/v1"
 "#,

@@ -297,12 +297,7 @@ pub async fn load_config_layers_state(
         None
     } else {
         let mut cli_overrides_layer = build_cli_overrides_layer(cli_overrides);
-        if cli_overrides_layer
-            .get("model_providers")
-            .is_some_and(TomlValue::is_array)
-        {
-            crate::config_toml::index_provider_entries(&mut cli_overrides_layer)?;
-        }
+        crate::config_toml::index_provider_entries(&mut cli_overrides_layer)?;
         let base_dir = cwd
             .as_ref()
             .map(AbsolutePathBuf::as_path)
@@ -1767,7 +1762,6 @@ pub fn resolve_relative_paths_in_config_toml(
         return Ok(value_from_config_toml);
     }
     // [ag] Normalize arrays from packaged and managed sources before resolving paths.
-    // Serialization sorts providers by ID, which may differ from the source order.
     if value_from_config_toml
         .get("model_providers")
         .is_some_and(TomlValue::is_array)
@@ -1792,13 +1786,6 @@ pub fn resolve_relative_paths_in_config_toml(
         )
     })?;
 
-    let mut resolved_value = resolved_value;
-    if value_from_config_toml
-        .get("model_providers")
-        .is_some_and(TomlValue::is_table)
-    {
-        crate::config_toml::index_provider_entries(&mut resolved_value)?;
-    }
     apply_resolved_values(&mut value_from_config_toml, resolved_value);
     Ok(value_from_config_toml)
 }
