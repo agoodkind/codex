@@ -1,0 +1,240 @@
+//! [ag] Fork behavior in the main event loop: CLI restarts, server updates, and suggestions.
+
+use super::*;
+use crate::app::backend_sessions::BackendSessions;
+use crate::app::cli_update::Updates;
+use crate::app_server_session::ResumeModelSettings;
+use crate::backend_id::BackendId;
+use crate::resume_permissions::ResumePermissions;
+use std::io;
+
+/// Request views show the update status of the server that owns each request.
+pub(super) fn share_request_status(
+    events: &AppEventSender,
+    server: &mut AppServerSession,
+    others: &mut [AppServerSession],
+) {
+    for server in std::iter::once(server).chain(others) {
+        server.request_status = events.request_status.clone();
+    }
+}
+
+/// After a CLI restart, rejoin the current turn with its existing model and permissions.
+pub(super) fn rejoin(
+    permissions: ResumePermissions,
+    model: ResumeModelSettings,
+) -> (ResumePermissions, ResumeModelSettings) {
+    if crate::cli_restart::resuming() {
+        (ResumePermissions::default(), ResumeModelSettings::Reconnect)
+    } else {
+        (permissions, model)
+    }
+}
+
+/// Fork builds check for fork releases instead of OpenAI releases.
+#[cfg(not(debug_assertions))]
+pub(super) fn upgrade_version(config: &Config) -> Option<String> {
+    if crate::uses_fork_updates() {
+        return None;
+    }
+    crate::updates::get_upgrade_version(config)
+}
+
+/// Restore drafts only after replaying the daemon's current conversation.
+pub(super) async fn restore(
+    app: &mut App,
+    tui: &mut tui::Tui,
+    server: &mut AppServerSession,
+) -> Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    crate::app::cli_update::restore(app, tui, server).await?;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = (app, tui, server);
+    Ok(())
+}
+
+/// Checks for a new CLI and records the restart that ends the event loop.
+pub(super) struct RestartLoop {
+    updates: Updates,
+    restart: Option<crate::cli_restart::Restart>,
+}
+
+impl RestartLoop {
+    /// Confirm startup before any queued follow-up runs.
+    pub(super) fn start(app: &mut App) -> Result<Self> {
+        let updates = Updates::new(app);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if crate::cli_restart::resuming() {
+            crate::cli_restart::acknowledge()
+                .map_err(|error| color_eyre::eyre::eyre!("{error}"))?;
+            app.chat_widget.maybe_send_next_queued_input();
+        }
+        Ok(Self {
+            updates,
+            restart: None,
+        })
+    }
+
+    pub(super) async fn tick(&mut self) {
+        self.updates.tick().await;
+    }
+
+    /// F6 postpones only a pending update. Other keys retain their actions.
+    pub(super) fn input(&mut self, event: &TuiEvent) -> bool {
+        self.updates.input(event)
+    }
+
+    /// An active daemon turn alone never delays a terminal update.
+    pub(super) fn ready(
+        &mut self,
+        app: &mut App,
+        tui: &tui::Tui,
+        safe: bool,
+        input_is_idle: impl FnOnce() -> bool,
+    ) -> bool {
+        let focused = tui.is_terminal_focused();
+        let restart = self.updates.update(
+            app,
+            !tui.is_owned_screen(),
+            safe,
+            focused,
+            tui.terminal_resume.as_deref(),
+        );
+        let Some(restart) = restart else {
+            return false;
+        };
+        if !input_is_idle() || focused != tui.is_terminal_focused() {
+            return false;
+        }
+        self.restart = Some(restart);
+        true
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.restart.is_some()
+    }
+
+    pub(super) fn take(&mut self) -> Option<crate::cli_restart::Restart> {
+        self.restart.take()
+    }
+
+    /// The replacement restores the transcript and starts with audio off.
+    pub(super) async fn stop_voice(&self, app: &mut App, backends: &mut BackendSessions) {
+        if self.pending() && app.voice_owner_thread_id().is_some() {
+            let slot = backends.registered_slot(app.selected_backend_id());
+            app.stop_realtime_conversation(backends.session_at_mut(slot))
+                .await;
+        }
+    }
+
+    pub(super) fn archive_deadline(&self, wait: Duration) -> tokio::time::Instant {
+        if self.pending() {
+            tokio::time::Instant::now()
+        } else {
+            tokio::time::Instant::now() + wait
+        }
+    }
+
+    pub(super) async fn shutdown(&self, backends: BackendSessions) -> io::Result<()> {
+        if !self.pending() {
+            return backends.shutdown().await;
+        }
+        tokio::time::timeout(Duration::from_secs(1), backends.shutdown())
+            .await
+            .unwrap_or_else(|_| {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "The app server did not disconnect before CLI restart",
+                ))
+            })
+    }
+
+    /// The replacement CLI does not wait for a background server restart.
+    pub(super) fn daemon_task(
+        &self,
+        app: &mut App,
+    ) -> Option<JoinHandle<anyhow::Result<codex_app_server_daemon::LifecycleOutput>>> {
+        if self.pending() {
+            return None;
+        }
+        app.daemon_restart.take()
+    }
+}
+
+impl App {
+    /// Prepare restored state before replay removes duplicate saved replies.
+    pub(super) fn prepare_startup_replay(&mut self, thread_id: ThreadId) {
+        // Resume and fork can finish replay while the composer still accepts mode keys.
+        self.chat_widget.defer_prompt_for_startup_mode();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
+            && let Some(voice) =
+                crate::cli_restart::take_voice(thread_id, self.config.codex_home.as_path())
+        {
+            self.threads.pending_realtime_transcript_replay = voice.captions;
+            self.threads.pending_realtime_speech_replay = voice.speech;
+            self.threads.realtime_replay_order = voice.order;
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let _ = thread_id;
+    }
+
+    /// Accept image drops only while two chats are visible.
+    #[cfg(unix)]
+    pub(super) fn sync_image_drops(
+        &mut self,
+        set_enabled: impl FnOnce(bool) -> io::Result<()>,
+    ) -> Result<()> {
+        if !crate::terminal_probe::image_drops_supported() {
+            return Ok(());
+        }
+        let enabled = self.conversation_frame.side_pane().is_some() && self.overlay.is_none();
+        if !enabled {
+            self.cancel_image_drop()?;
+        }
+        set_enabled(enabled)?;
+        Ok(())
+    }
+
+    /// Return the server that started a title or suggestion request.
+    pub(super) fn fork_event_backend(&self, event: &AppEvent) -> Option<BackendId> {
+        match event {
+            AppEvent::TitleTurnCompleted { thread_id, .. } => {
+                Some(self.thread_view_key(*thread_id).backend_id)
+            }
+            AppEvent::PromptSuggestionStarted { backend_id, .. }
+            | AppEvent::PromptSuggestionFinished { backend_id, .. } => Some(*backend_id),
+            _ => None,
+        }
+    }
+
+    /// Use the original server and cache when its chat finishes in the background.
+    pub(super) async fn run_parked_suggestion(
+        &mut self,
+        tui: &tui::Tui,
+        backends: &BackendSessions,
+        displayed: BackendId,
+        event: &AppEvent,
+    ) -> bool {
+        let AppEvent::GeneratePromptSuggestion(request) = event else {
+            return false;
+        };
+        let owner = self.thread_view_key(request.thread_id).backend_id;
+        if owner == displayed {
+            return false;
+        }
+        let (Some(slot), Some(settings)) = (backends.slot(owner), backends.settings.get(&owner))
+        else {
+            request.cancellation.cancel();
+            return true;
+        };
+        self.generate_prompt_suggestion(
+            backends.session_at(slot),
+            request.clone(),
+            tui.frame_requester(),
+            Some(settings),
+        )
+        .await;
+        true
+    }
+}

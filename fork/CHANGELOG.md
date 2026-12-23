@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #146](https://github.com/agoodkind/codex/pull/146)
+
+- Fork code for CLI restarts, voice, suggestions, and image drops in the main event loop is in `app/startup/fork.rs`. The upstream `app/startup.rs` contains fewer fork edits. Codex behavior stays the same.
+
 ## [PR #145](https://github.com/agoodkind/codex/pull/145)
 
 - Fork functions and types for CLI updates, provider usage, startup modes, and transcript restore are in fork modules in `tui`. Nineteen upstream files contain fewer fork edits. Codex behavior stays the same.

@@ -20,6 +20,9 @@ use crate::unarchive_prompt::run_unarchive_prompt;
 use codex_protocol::config_types::SandboxMode;
 use color_eyre::eyre::ContextCompat;
 
+// [ag] CLI restarts, server updates, and suggestions in the event loop.
+mod fork;
+
 fn spawn_startup_thread_start(
     app_server: &AppServerSession,
     local_settings: crate::local_settings::LocalSettings,
@@ -507,9 +510,9 @@ impl App {
         let (app_event_tx, mut app_event_rx) = unbounded_channel();
         let saved_openings = super::sidebar_loading::Openings::default();
         let app_event_tx = AppEventSender::for_app(app_event_tx);
-        for server in std::iter::once(&mut app_server).chain(&mut other_backends) {
-            server.request_status = app_event_tx.request_status.clone();
-        }
+        fork::share_request_status(&app_event_tx, &mut app_server, &mut other_backends);
+        #[allow(non_snake_case)] // [ag] Report the fork revision at each upstream use.
+        let CODEX_CLI_VERSION = codex_build_info::runtime_version();
         #[cfg(target_os = "linux")]
         {
             tui.suspend_context.sleep = app_event_tx.system_sleep.linux.clone();
@@ -736,10 +739,8 @@ impl App {
                 && config.check_for_update_on_startup
                 && config.features.enabled(Feature::DaemonUpdates)
                 && app_server.server_version().is_some_and(|server| {
-                    crate::update_versions::server_version_notice_kind(
-                        codex_build_info::runtime_version(),
-                        server,
-                    ) == Some(crate::update_versions::ServerVersionNoticeKind::Older)
+                    crate::update_versions::server_version_notice_kind(CODEX_CLI_VERSION, server)
+                        == Some(crate::update_versions::ServerVersionNoticeKind::Older)
                 });
         let initial_server_version_notice =
             if !matches!(app_server_target, AppServerTarget::Embedded) {
@@ -748,7 +749,7 @@ impl App {
                     &app_server_target,
                     config.features.enabled(Feature::DaemonUpdates),
                     app_server.server_codex_home(),
-                    codex_build_info::runtime_version(),
+                    CODEX_CLI_VERSION,
                     app_server.server_version(),
                     /*last_shown*/ None,
                 )
@@ -967,9 +968,7 @@ impl App {
                 (chat_widget, None)
             }
             SessionSelection::Resume(target_session) => {
-                let permissions = if crate::cli_restart::resuming() {
-                    crate::resume_permissions::ResumePermissions::default()
-                } else if has_preset {
+                let permissions = if has_preset {
                     crate::resume_permissions::ResumePermissions::PRESET
                 } else {
                     crate::resume_permissions::ResumePermissions::from_overrides(
@@ -993,16 +992,12 @@ impl App {
                 if let Some(history_mode) = target_session.history_mode {
                     app_server.remember_thread_history_mode(target_session.thread_id, history_mode);
                 }
-                // [ag] Rejoin the current turn with its existing model and permissions.
-                let model_settings = if crate::cli_restart::resuming() {
-                    crate::app_server_session::ResumeModelSettings::Reconnect
-                } else {
-                    config_persistence::resume_model_settings_for_overrides(
-                        &config,
-                        &harness_overrides,
-                        Some(&launch_choices),
-                    )
-                };
+                let model_settings = config_persistence::resume_model_settings_for_overrides(
+                    &config,
+                    &harness_overrides,
+                    Some(&launch_choices),
+                );
+                let (permissions, model_settings) = fork::rejoin(permissions, model_settings);
                 let additions = &harness_overrides.additional_writable_roots;
                 // Resume can dispatch queued work or unarchive the thread before we see its reply.
                 if !additions.is_empty() {
@@ -1338,13 +1333,8 @@ See the Codex keymap documentation for supported actions and examples."
             )
         });
         let runtime_keymap = startup_try!(runtime_keymap);
-        // [ag] Check for fork releases for fork releases.
         #[cfg(not(debug_assertions))]
-        let upgrade_version = if crate::uses_fork_updates() {
-            None
-        } else {
-            crate::updates::get_upgrade_version(&config)
-        };
+        let upgrade_version = fork::upgrade_version(&config);
 
         let agents_overview =
             agents_overview::AgentsOverviewState::new(local_settings.tui.agents_overview_grouping);
@@ -1486,13 +1476,11 @@ See the Codex keymap documentation for supported actions and examples."
         if !tui.is_terminal_focused() {
             app.recap.note_focus_lost(Instant::now());
         }
-        let _ = app.initialize_server_version_notice(
-            codex_build_info::runtime_version(),
-            app_server.server_version(),
-        );
+        let _ =
+            app.initialize_server_version_notice(CODEX_CLI_VERSION, app_server.server_version());
         if initial_server_version_notice.is_none() {
             app.update_server_version_overview_notice(
-                codex_build_info::runtime_version(),
+                CODEX_CLI_VERSION,
                 /*server_version*/ None,
             );
         }
@@ -1516,19 +1504,8 @@ See the Codex keymap documentation for supported actions and examples."
         let initial_session_started_at = Instant::now();
         let mut resumed_welcome = None;
         if let Some(started) = initial_started_thread {
-            // [ag] Resume and fork can finish replay while the composer still accepts mode keys.
-            app.chat_widget.defer_prompt_for_startup_mode();
             let thread_id = started.session.thread_id;
-            // [ag] Restore completed voice captions before replay deduplicates saved replies.
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
-            if matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
-                && let Some(voice) =
-                    crate::cli_restart::take_voice(thread_id, app.config.codex_home.as_path())
-            {
-                app.threads.pending_realtime_transcript_replay = voice.captions;
-                app.threads.pending_realtime_speech_replay = voice.speech;
-                app.threads.realtime_replay_order = voice.order;
-            }
+            app.prepare_startup_replay(thread_id);
             app.chat_widget
                 .set_task_mentions_enabled(started.task_tools_available);
             if started.blocks_direct_input {
@@ -1620,11 +1597,7 @@ See the Codex keymap documentation for supported actions and examples."
             );
         }
 
-        // [ag] Restore drafts only after replaying the daemon's current conversation.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if let Err(error) =
-            Box::pin(super::cli_update::restore(&mut app, tui, &mut app_server)).await
-        {
+        if let Err(error) = Box::pin(fork::restore(&mut app, tui, &mut app_server)).await {
             return shutdown_on_startup_error(app_server, &mut other_backends, error).await;
         }
         let mut terminal_color_probe_pending = true;
@@ -1638,15 +1611,7 @@ See the Codex keymap documentation for supported actions and examples."
         if let Err(err) = app.render_startup_frame(tui, &app_event_rx) {
             return shutdown_on_startup_error(app_server, &mut other_backends, err).await;
         }
-        // [ag] Confirm startup before allowing any queued follow-up to run.
-        let mut updates = super::cli_update::Updates::new(&app);
-        let mut cli_restart = None;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if crate::cli_restart::resuming() {
-            crate::cli_restart::acknowledge()
-                .map_err(|error| color_eyre::eyre::eyre!("{error}"))?;
-            app.chat_widget.maybe_send_next_queued_input();
-        }
+        let mut restart = fork::RestartLoop::start(&mut app)?;
         let mut tui_events = tui.input_stream();
         tracing::info!(
             duration_ms = %(startup_elapsed_before_app + startup_started_at.elapsed()).as_millis(),
@@ -1911,18 +1876,14 @@ See the Codex keymap documentation for supported actions and examples."
                     continue;
                 }
                 if app.reconnect.offline && !app.reconnect.failed && reconnect.is_none() {
-                    let wait_for_drain = match app.reconnect.presentation {
-                        reconnect::ReconnectPresentation::Startup(deadline)
-                            if app.pending_startup_thread_start
-                                && backends.is_listening(displayed_owner) =>
-                        {
-                            Some(deadline)
-                        }
-                        _ => None,
-                    };
+                    let presentation = app.reconnect.presentation.clone();
+                    let wait_for_drain =
+                        app.pending_startup_thread_start && backends.is_listening(displayed_owner);
                     let attempt = app.prepare_reconnect(backends.session_at(displayed_session));
                     let future = Box::pin(async move {
-                        if let Some(deadline) = wait_for_drain {
+                        if let reconnect::ReconnectPresentation::Startup(deadline) = presentation
+                            && wait_for_drain
+                        {
                             tokio::time::sleep_until(deadline).await;
                             color_eyre::eyre::bail!(
                                 "Automatic reconnect timed out waiting for the server to finish shutting down."
@@ -1997,15 +1958,8 @@ See the Codex keymap documentation for supported actions and examples."
                 }
                 tui_events.coalesce_divider_drags = app.divider_drag.is_some();
                 #[cfg(unix)]
-                if crate::terminal_probe::image_drops_supported() {
-                    let enabled =
-                        app.conversation_frame.side_pane().is_some() && app.overlay.is_none();
-                    if !enabled && let Err(error) = app.cancel_image_drop() {
-                        break Err(error.into());
-                    }
-                    if let Err(error) = tui_events.set_image_drops(enabled) {
-                        break Err(error.into());
-                    }
+                if let Err(error) = app.sync_image_drops(|on| tui_events.set_image_drops(on)) {
+                    break Err(error);
                 }
                 if let Some(reporter) = &mut tui.terminal_resume {
                     reporter.update_from_app(&app, &mut std::io::stdout()).await;
@@ -2026,18 +1980,11 @@ See the Codex keymap documentation for supported actions and examples."
                     app.can_read_terminal_after_thread_switch(tui, &app_event_rx);
                 let thread_view = app.thread_views.current_mut();
                 let control = select! {
-                    // [ag] An active daemon turn alone never delays a terminal update.
-                    () = updates.tick() => {
+                    () = restart.tick() => {
                         let safe = can_read_terminal && !has_pending_app_events
                             && !waiting_for_initial_session_configured && pending_startup_draft.is_none()
                             && !app.pending_startup_thread_start && app.pending_input_drain.is_none();
-                        let focused = tui.is_terminal_focused();
-                        if let Some(restart) = updates.update(&mut app, !tui.is_owned_screen(), safe, focused, tui.terminal_resume.as_deref())
-                            && app_event_rx.is_empty()
-                            && !tui_events.restart_input_pending()
-                            && focused == tui.is_terminal_focused()
-                        {
-                            cli_restart = Some(restart);
+                        if restart.ready(&mut app, tui, safe, || app_event_rx.is_empty() && !tui_events.restart_input_pending()) {
                             break Ok(ExitReason::UserRequested);
                         }
                         AppRunControl::Continue
@@ -2195,27 +2142,13 @@ See the Codex keymap documentation for supported actions and examples."
                             AppEvent::InsertHistoryCell(cell)
                                 if cell.as_any().is::<history_cell::SessionInfoCell>()
                         );
+                        if Box::pin(app.run_parked_suggestion(tui, &backends, displayed_owner, &event)).await {
+                            continue;
+                        }
                         let event_session = match &event {
-                            AppEvent::TitleTurnCompleted { thread_id, .. } => {
-                                let Some(slot) = backends.slot(app.thread_view_key(*thread_id).backend_id) else { continue };
+                            event if let Some(owner) = app.fork_event_backend(event) => {
+                                let Some(slot) = backends.slot(owner) else { continue };
                                 slot
-                            }
-                            // [ag] Use the original server and cache when its chat finishes in the background.
-                            AppEvent::GeneratePromptSuggestion(request)
-                                if app.thread_view_key(request.thread_id).backend_id != displayed_owner =>
-                            {
-                                let owner = app.thread_view_key(request.thread_id).backend_id;
-                                let (Some(slot), Some(settings)) = (backends.slot(owner), backends.settings.get(&owner)) else {
-                                    request.cancellation.cancel();
-                                    continue;
-                                };
-                                Box::pin(app.generate_prompt_suggestion(
-                                    backends.session_at(slot),
-                                    request.clone(),
-                                    tui.frame_requester(),
-                                    Some(settings),
-                                )).await;
-                                continue;
                             }
                             AppEvent::SideCreated { backend_id, .. } if *backend_id != displayed_owner => {
                                 parked_side_completions.entry(*backend_id).or_default().push(event);
@@ -2225,9 +2158,6 @@ See the Codex keymap documentation for supported actions and examples."
                             | AppEvent::TaskToolsAvailable { backend_id, .. }
                             | AppEvent::OlderThreadHistoryLoaded { key: crate::backend_id::ThreadKey { backend_id, .. }, .. }
                             | AppEvent::UserVerificationFinished { backend_id, .. }
-                            // [ag] Use the backend that started the suggestion request.
-                            | AppEvent::PromptSuggestionStarted { backend_id, .. }
-                            | AppEvent::PromptSuggestionFinished { backend_id, .. }
                             | AppEvent::ThreadTitleStarted { backend_id, .. }
                             | AppEvent::GeneratedThreadTitle { backend_id, .. }
                             | AppEvent::RecapStarted { backend_id, .. }
@@ -2308,8 +2238,7 @@ See the Codex keymap documentation for supported actions and examples."
                             if matches!(&event, TuiEvent::FocusGained) {
                                 notice_poll_at = tokio::time::Instant::now();
                             }
-                            // [ag] F6 postpones only a pending update. Other keys retain their actions.
-                            if updates.input(&event) {
+                            if restart.input(&event) {
                                 continue;
                             }
                             let is_input = matches!(
@@ -2434,7 +2363,7 @@ See the Codex keymap documentation for supported actions and examples."
                             }
                             Err(_) if reconnect_owner != displayed_owner => {}
                             Ok(connected) => {
-                                if let Err(err) = Box::pin(app.finish_reconnect(tui, backends.session_at_mut(displayed_session), &mut app_event_rx, connected, codex_build_info::runtime_version())).await {
+                                if let Err(err) = Box::pin(app.finish_reconnect(tui, backends.session_at_mut(displayed_session), &mut app_event_rx, connected, CODEX_CLI_VERSION)).await {
                                     break Err(err);
                                 }
                                 backends.resume_events(displayed_owner);
@@ -2604,19 +2533,14 @@ See the Codex keymap documentation for supported actions and examples."
         tui.pause_events();
         update_shutdown.cancel();
         drop(cloud_discovery);
-        if cli_restart.is_some() && app.voice_owner_thread_id().is_some() {
-            // [ag] The replacement restores the transcript and starts with audio off.
-            let slot = backends.registered_slot(app.selected_backend_id());
-            app.stop_realtime_conversation(backends.session_at_mut(slot))
-                .await;
-        }
+        restart.stop_voice(&mut app, &mut backends).await;
         app.chat_widget.cancel_image_paste();
         app.reconnect.cloud_resume = None;
         app.agents_overview.cloud_rows.reset();
         // Skip pending inference on exit. Give the fallback writes a bounded chance
         // to finish before closing the connections they use.
         if app.cloud_title_shutdown.send(()).is_ok()
-            && cli_restart.is_none()
+            && !restart.pending()
             && tokio::time::timeout(Duration::from_secs(3), app.cloud_title_shutdown.closed())
                 .await
                 .is_err()
@@ -2628,34 +2552,16 @@ See the Codex keymap documentation for supported actions and examples."
         }
         app.chat_widget.picker_usage_mut().flush().await;
         // Closing a remote or embedded connection can abandon an outstanding archive.
-        let archive_wait = if cli_restart.is_some() {
-            Duration::ZERO
-        } else {
-            Duration::from_secs(5)
-        };
         let archive_warnings = app
-            .finish_pending_archives(tokio::time::Instant::now() + archive_wait)
+            .finish_pending_archives(restart.archive_deadline(Duration::from_secs(/*secs*/ 5)))
             .await;
-        let shutdown = if cli_restart.is_some() {
-            tokio::time::timeout(Duration::from_secs(1), backends.shutdown())
-                .await
-                .unwrap_or_else(|_| {
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "The app server did not disconnect before CLI restart",
-                    ))
-                })
-        } else {
-            backends.shutdown().await
-        };
-        if let Err(err) = shutdown {
+        if let Err(err) = restart.shutdown(backends).await {
             tracing::warn!(error = %err, "failed to shut down embedded app server");
         }
         let clear_pet_result = tui.clear_ambient_pet_image();
         let clear_images = tui.terminal.clear_frame_images(&mut tui.retained_images);
         let clear_result = clear_images.and(tui.terminal.clear());
-        if cli_restart.is_none()
-            && let Some(task) = app.daemon_restart.take()
+        if let Some(task) = restart.daemon_task(&mut app)
             && let Err(err) = task.await.unwrap_or_else(|err| Err(err.into()))
         {
             tracing::warn!(error = %err, "failed to finish background server restart during exit");
@@ -2683,7 +2589,7 @@ See the Codex keymap documentation for supported actions and examples."
             }
         };
         let mut info = app.exit_info(exit_reason).await;
-        info.cli_restart = cli_restart;
+        info.cli_restart = restart.take();
         info.archive_warnings = archive_warnings;
         // Once raw mode is disabled, a second Ctrl+C becomes a console event.
         // Subscribe before that handoff and keep the listener through the final write.
