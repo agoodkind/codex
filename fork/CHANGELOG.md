@@ -2,7 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
-## [PR #134](https://github.com/agoodkind/codex/pull/134)
+## [PR #140](https://github.com/agoodkind/codex/pull/140)
+
+- Codex preserves plugin references when it restores an oversized `/plan` prompt or a second prompt during a pending mode switch.
+- Fork checks cover oversized prompts with plugin links. Startup layout tests exclude the live update banner.
+
+## [PR #134](https://github.com/agoodkind/codex/pull/134) · [0.179.0+ag.44](https://github.com/agoodkind/codex/releases/tag/v0.179.0%2Bag.44) · 2026-12-23
 
 - Shift+Tab during startup toggles the saved mode before Codex sends the first prompt. If the mode is unavailable, Codex keeps the draft.
 - Shift+Tab and `/plan` can change the mode during a turn. The new `turn/mode/switch` operation applies the selection to the next model request and later turns. Running tools finish, and Codex skips pending tool calls from the previous mode.
