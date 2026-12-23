@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #141](https://github.com/agoodkind/codex/pull/141)
+
+- The code that suspends turns, delays recovered turns, and copies completed command results for a background server update is in fork modules. Four upstream files in `core` contain fewer fork edits. Codex behavior stays the same.
+- An update copies command results again when the set of open terminals changes or when Codex polls a terminal.
+- `AGENTS.md` explains where to put fork code.
+
 ## [PR #135](https://github.com/agoodkind/codex/pull/135)
 
 - When an upstream import conflicts, the pull request description lists the files that conflict with the last imported release. Codex status shows the number of files. The description includes a `git cherry-pick` command that reproduces only those conflicts.

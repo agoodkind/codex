@@ -49,6 +49,7 @@ mod async_watcher;
 mod command_sessions;
 mod completed;
 pub use completed::CompletedCommand;
+use completed::TerminalProcess;
 mod errors;
 mod oneshot;
 pub(crate) mod output;
@@ -116,23 +117,6 @@ pub(crate) struct ExecCommandRequest {
     pub network: Option<NetworkProxy>,
 }
 
-// [ag] A restored result can satisfy a final poll without launching a command.
-#[derive(Clone, Debug)]
-enum TerminalProcess {
-    Live(Arc<UnifiedExecProcess>),
-    Completed(Arc<CompletedCommand>),
-}
-
-#[cfg(test)]
-impl TerminalProcess {
-    fn live(&self) -> &Arc<UnifiedExecProcess> {
-        let Self::Live(process) = self else {
-            panic!("expected a live terminal")
-        };
-        process
-    }
-}
-
 /// The process and environment behind a terminal session ID at the time of lookup.
 #[derive(Clone, Debug)]
 pub(crate) struct TerminalSession {
@@ -164,27 +148,18 @@ impl std::fmt::Debug for WriteStdinInteractionEvent<'_> {
 }
 
 #[derive(Default)]
-pub(crate) struct ProcessStore {
+struct ProcessStore {
     processes: HashMap<i32, ProcessEntry>,
-    completed: HashMap<i32, Arc<CompletedCommand>>,
-    captured: bool,
-    transferred: bool,
+    fork: completed::Transfer, // [ag]
     launch_ids: Arc<StdMutex<HashSet<i32>>>,
     last_deterministic_id: i32,
 }
 
 impl ProcessStore {
-    // [ag] Removing a terminal invalidates results copied for a server update.
-    fn remove(&mut self, process_id: i32) -> Option<ProcessEntry> {
-        self.captured = false;
-        self.completed.remove(&process_id);
-        self.processes.remove(&process_id)
-    }
-
     // A terminal can stay pollable after its last event, or finish publishing
     // after removal. Both the entry and the last publisher must be gone.
     fn try_reserve(&self, id: i32) -> Option<Arc<ProcessIdReservation>> {
-        if self.processes.contains_key(&id) || self.completed.contains_key(&id) {
+        if self.processes.contains_key(&id) || self.fork.contains(id) {
             return None;
         }
         let mut launch_ids = self
