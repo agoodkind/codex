@@ -202,17 +202,18 @@ impl ChatWidget {
             .map(|profile| profile.id)
     }
 
-    pub(super) fn submit_inline_plan(&mut self, user_message: UserMessage) {
+    pub(super) fn submit_inline_plan(&mut self, user_message: UserMessage) -> bool {
         self.reasoning_buffer.clear();
         self.reasoning_header = None;
         self.reasoning_summary_parts.clear();
         self.set_status_header(String::from("Working"));
-        self.submit_user_message_with_history_and_shell_escape_policy(
+        let (accepted, _) = self.submit_user_message_with_history_and_shell_escape_policy(
             user_message,
             UserMessageHistoryRecord::UserMessageText,
             ShellEscapePolicy::Disallow,
             UserMessageSource::InlinePlan,
         );
+        accepted
     }
 
     fn apply_plan_slash_command(&mut self) -> bool {
@@ -1115,11 +1116,14 @@ impl ChatWidget {
                     if self.input_queue.pending_plan_message.is_some() {
                         user_message.prepend_prefix("/plan ");
                         self.restore_user_message_to_composer(user_message);
-                    } else {
-                        self.input_queue.pending_plan_message = Some(user_message);
+                        return;
                     }
+                    self.input_queue.pending_plan_message = Some(user_message);
                 } else if self.is_session_configured() {
-                    self.submit_inline_plan(user_message);
+                    if !self.submit_inline_plan(user_message) {
+                        // [ag] The restored draft owns its plugin references and images.
+                        return;
+                    }
                 } else {
                     self.queue_user_message_with_options(
                         user_message,
