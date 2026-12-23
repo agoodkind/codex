@@ -35,7 +35,6 @@ pub(super) struct ReconnectableSession {
 }
 
 struct ReconnectInner {
-    stored_keys: store::StoredKeys, // [ag]
     provider: GrpcCodeModeSessionProvider,
     options: CodeModeSessionOptions,
     binding: Mutex<Option<SessionBinding>>,
@@ -49,6 +48,7 @@ struct ReconnectInner {
 
 #[derive(Clone)]
 struct SessionBinding {
+    stored_keys: Arc<store::StoredKeys>, // [ag]
     session: Arc<GrpcCodeModeSession>,
     generation: u64,
 }
@@ -60,7 +60,6 @@ impl ReconnectableSession {
     ) -> Self {
         Self {
             inner: Arc::new(ReconnectInner {
-                stored_keys: Default::default(),
                 provider,
                 options,
                 binding: Mutex::new(None),
@@ -83,7 +82,7 @@ impl CodeModeSession for ReconnectableSession {
     }
 
     fn import_store(&self, checkpoint: Vec<u8>) -> CodeModeSessionResultFuture<'_, ()> {
-        Box::pin(async move { self.inner.import_store(&checkpoint).await })
+        Box::pin(self.inner.import_store(checkpoint))
     }
 
     fn output_truncation(&self) -> CodeModeOutputTruncation {
@@ -104,7 +103,7 @@ impl CodeModeSession for ReconnectableSession {
         let generation = self.inner.binding().map(|binding| binding.generation);
         Box::pin(async move {
             let binding = self.inner.binding_for_request(generation).await?;
-            let request = self.inner.stored_keys.track(binding.generation, request);
+            let (request, delegate) = binding.stored_keys.track(request, delegate);
             let delegate = Arc::new(GenerationDelegate {
                 delegate,
                 generation: binding.generation,
@@ -219,6 +218,7 @@ impl ReconnectInner {
             session = self.provider.open_binding(&self.options, self.output_truncation.get().copied()) => session?,
         };
         let binding = SessionBinding {
+            stored_keys: Default::default(),
             session,
             generation,
         };

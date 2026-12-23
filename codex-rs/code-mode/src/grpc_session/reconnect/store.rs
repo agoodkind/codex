@@ -1,9 +1,13 @@
 //! [ag] Transfers values from `store()` to the replacement server during an update.
 //!
 //! Releases include OpenAI's Code Mode host, which cannot list or export stored values.
-//! Each cell that mentions `store` also saves the names of its keys under a private key.
+//! Each cell that mentions `store` also saves the names of its keys in private entries.
 //! The host commits both together. Export and import run short cells that exchange the
 //! values through a private tool, which avoids the limits on visible output.
+//!
+//! Concurrent cells cannot see each other's writes, so each one needs its own private
+//! entries. A numbered slot identifies them. The next cell reuses a slot after its cell
+//! closes, which limits the slots to the largest number of concurrent cells.
 
 use super::ReconnectInner;
 use super::SessionBinding;
@@ -22,6 +26,7 @@ use codex_code_mode_protocol::ToolInvocationFuture;
 use codex_protocol::ToolName;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -36,46 +41,85 @@ const TRANSFER_TOOL: &str = "codex_store_transfer";
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(5);
 const CHECKPOINT_VERSION: u64 = 2;
 
-type Entries = Vec<(String, String)>;
+/// Pairs of a key and its JSON value, grouped to stay below the host's message limit.
+type Batch = Vec<(String, String)>;
 
-/// Identifies the cells that can have stored values in the current host session.
+/// Records which private entries can name stored values in one host session.
 #[derive(Default)]
-pub(super) struct StoredKeys {
-    state: Mutex<TrackedCells>,
-}
+pub(super) struct StoredKeys(Mutex<Slots>);
 
 #[derive(Default)]
-struct TrackedCells {
-    // A replaced host loses its stored values, so its cells no longer apply.
-    generation: u64,
+struct Slots {
     used: bool,
-    tokens: Vec<String>,
+    running: Vec<bool>,
 }
 
 impl StoredKeys {
     /// Keep the added code on the first line to preserve line numbers in errors.
-    pub(super) fn track(&self, generation: u64, mut request: ExecuteRequest) -> ExecuteRequest {
-        self.with(generation, |cells| {
-            cells.used = true;
-            if request.source.contains("store") {
-                let token = uuid::Uuid::new_v4().simple().to_string();
-                let tracking = TRACK_KEYS.trim_end().replace("TOKEN", &token);
-                request.source.insert_str(0, &tracking);
-                cells.tokens.push(token);
+    pub(super) fn track(
+        self: &Arc<Self>,
+        mut request: ExecuteRequest,
+        delegate: Arc<dyn CodeModeSessionDelegate>,
+    ) -> (ExecuteRequest, Arc<dyn CodeModeSessionDelegate>) {
+        let mut slots = self.lock();
+        slots.used = true;
+        if !request.source.contains("store") {
+            return (request, delegate);
+        }
+        let slot = match slots.running.iter().position(|running| !running) {
+            Some(slot) => slot,
+            None => {
+                slots.running.push(false);
+                slots.running.len() - 1
             }
+        };
+        slots.running[slot] = true;
+        let tracking = TRACK_KEYS.trim_end().replace("SLOT", &slot.to_string());
+        request.source.insert_str(0, &tracking);
+        let delegate = Arc::new(TrackedCell {
+            delegate,
+            keys: Arc::clone(self),
+            slot,
         });
-        request
+        (request, delegate)
     }
 
-    fn with<T>(&self, generation: u64, read: impl FnOnce(&mut TrackedCells) -> T) -> T {
-        let mut cells = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if cells.generation != generation {
-            *cells = TrackedCells {
-                generation,
-                ..Default::default()
-            };
-        }
-        read(&mut cells)
+    fn lock(&self) -> std::sync::MutexGuard<'_, Slots> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Releases the slot when the cell closes, after the host has committed its values.
+/// A lost close event leaves the slot reserved, because the cell may still run.
+struct TrackedCell {
+    delegate: Arc<dyn CodeModeSessionDelegate>,
+    keys: Arc<StoredKeys>,
+    slot: usize,
+}
+
+impl CodeModeSessionDelegate for TrackedCell {
+    fn invoke_tool<'a>(
+        &'a self,
+        invocation: CodeModeNestedToolCall,
+        cancellation_token: CancellationToken,
+    ) -> ToolInvocationFuture<'a> {
+        self.delegate.invoke_tool(invocation, cancellation_token)
+    }
+
+    fn notify<'a>(
+        &'a self,
+        call_id: String,
+        cell_id: CellId,
+        text: String,
+        cancellation_token: CancellationToken,
+    ) -> NotificationFuture<'a> {
+        self.delegate
+            .notify(call_id, cell_id, text, cancellation_token)
+    }
+
+    fn cell_closed(&self, cell_id: &CellId) {
+        self.keys.lock().running[self.slot] = false;
+        self.delegate.cell_closed(cell_id);
     }
 }
 
@@ -83,45 +127,35 @@ impl ReconnectInner {
     /// Never open an empty host session to answer an export request.
     pub(super) async fn export_store(&self) -> Result<Vec<u8>, String> {
         let binding = self.live_binding().ok_or(SHUTDOWN_ERROR)?;
-        let tokens = self
-            .stored_keys
-            .with(binding.generation, |cells| cells.tokens.clone());
-        let mut entries = Entries::new();
-        if !tokens.is_empty() {
-            let tokens = serde_json::to_string(&tokens).map_err(|error| error.to_string())?;
-            let transfer = Arc::new(Transfer::default());
-            let source = EXPORT_STORE.replace("TOKENS", &tokens);
-            run_cell(&binding, transfer_request(source), Arc::clone(&transfer)).await?;
-            entries = std::mem::take(&mut *transfer.lock());
+        let slots = binding.stored_keys.lock().running.len();
+        let transfer = Arc::new(Transfer::default());
+        if slots > 0 {
+            let source = EXPORT_STORE.replace("SLOTS", &slots.to_string());
+            run_cell(&binding, transfer_request(source), transfer.clone()).await?;
         }
-        serde_json::to_vec(&json!({
-            "version": CHECKPOINT_VERSION,
-            "generation": binding.generation,
-            "entries": entries,
-        }))
-        .map_err(|error| error.to_string())
+        let batches = std::mem::take(&mut *transfer.lock());
+        serde_json::to_vec(&(CHECKPOINT_VERSION, binding.generation, batches))
+            .map_err(|error| error.to_string())
     }
 
-    pub(super) async fn import_store(&self, checkpoint: &[u8]) -> Result<(), String> {
-        let invalid = || "Invalid Code Mode checkpoint".to_string();
-        let mut checkpoint: Value = serde_json::from_slice(checkpoint).map_err(|_| invalid())?;
-        if checkpoint["version"] != CHECKPOINT_VERSION {
+    pub(super) async fn import_store(&self, checkpoint: Vec<u8>) -> Result<(), String> {
+        let (version, generation, batches): (u64, u64, VecDeque<Batch>) =
+            serde_json::from_slice(&checkpoint).map_err(|_| "Invalid Code Mode checkpoint")?;
+        if version != CHECKPOINT_VERSION {
             return Err("Unsupported Code Mode checkpoint".into());
         }
-        let next = checkpoint["generation"]
-            .as_u64()
-            .and_then(|generation| generation.checked_add(1))
-            .ok_or_else(invalid)?;
-        let entries: Entries =
-            serde_json::from_value(checkpoint["entries"].take()).map_err(|_| invalid())?;
+        let next = generation
+            .checked_add(1)
+            .ok_or("Invalid Code Mode checkpoint")?;
         let binding = self.start_generation(next)?;
-        if entries.is_empty() {
+        if batches.is_empty() {
             return Ok(());
         }
-        let request = self
-            .stored_keys
-            .track(binding.generation, transfer_request(IMPORT_STORE.into()));
-        run_cell(&binding, request, Arc::new(Transfer(Mutex::new(entries)))).await
+        let (request, delegate) = binding.stored_keys.track(
+            transfer_request(IMPORT_STORE.into()),
+            Arc::new(Transfer(Mutex::new(batches))),
+        );
+        run_cell(&binding, request, delegate).await
     }
 
     /// Reject cell IDs from the previous server instead of matching them to new cells.
@@ -131,17 +165,12 @@ impl ReconnectInner {
             .as_mut()
             .filter(|binding| !binding.session.inner.stopped.is_cancelled())
             .ok_or(SHUTDOWN_ERROR)?;
-        if self
-            .stored_keys
-            .with(binding.generation, |cells| cells.used)
-        {
+        if std::mem::replace(&mut binding.stored_keys.lock().used, true) {
             return Err("Restore Code Mode values into an unused session".into());
         }
         let generations = &self.provider.next_generation;
         generations.fetch_max(next, Ordering::Relaxed);
         binding.generation = generations.fetch_add(1, Ordering::Relaxed);
-        self.stored_keys
-            .with(binding.generation, |cells| cells.used = true);
         Ok(binding.clone())
     }
 }
@@ -168,12 +197,12 @@ fn transfer_request(source: String) -> ExecuteRequest {
 async fn run_cell(
     binding: &SessionBinding,
     request: ExecuteRequest,
-    transfer: Arc<Transfer>,
+    delegate: Arc<dyn CodeModeSessionDelegate>,
 ) -> Result<(), String> {
     let run = async {
         let cell = binding
             .session
-            .execute(request, transfer, /*preempt*/ None)
+            .execute(request, delegate, /*preempt*/ None)
             .await?;
         cell.initial_response().await
     };
@@ -192,12 +221,12 @@ async fn run_cell(
     }
 }
 
-/// Collects exported values, or supplies the values to import.
+/// Collects exported batches, or supplies one batch for each import request.
 #[derive(Default)]
-struct Transfer(Mutex<Entries>);
+struct Transfer(Mutex<VecDeque<Batch>>);
 
 impl Transfer {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Entries> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Batch>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -209,14 +238,14 @@ impl CodeModeSessionDelegate for Transfer {
         _cancellation_token: CancellationToken,
     ) -> ToolInvocationFuture<'a> {
         Box::pin(async move {
-            let input = invocation.input.unwrap_or_default();
-            let mut entries = self.lock();
-            if let (Some(key), Some(value)) = (input["key"].as_str(), input["value"].as_str()) {
-                entries.push((key.into(), value.into()));
-                return Ok(CodeModeToolResult::Json(Value::Null));
-            }
-            let values = std::mem::take(&mut *entries);
-            Ok(CodeModeToolResult::Json(json!(values)))
+            let mut input = invocation.input.unwrap_or_default();
+            let Some(entries) = input.get_mut("entries") else {
+                return Ok(CodeModeToolResult::Json(json!(self.lock().pop_front())));
+            };
+            let batch =
+                serde_json::from_value(entries.take()).map_err(|error| error.to_string())?;
+            self.lock().push_back(batch);
+            Ok(CodeModeToolResult::Json(Value::Null))
         })
     }
 

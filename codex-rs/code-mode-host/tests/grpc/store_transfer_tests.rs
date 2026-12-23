@@ -99,3 +99,42 @@ async fn ag_code_mode_transfers_an_empty_store() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn ag_code_mode_transfers_values_from_concurrent_and_repeated_cells() -> Result<()> {
+    let (_first_host, first) = start_session().await?;
+    let delegate = Arc::new(RecordingDelegate::default());
+    // Both cells run at the same time and store more keys than one private entry can list.
+    let cells = ["a", "b"].map(|name| {
+        let source = format!(
+            r#"
+                for (let i = 0; i < 100; i++) store("{name}" + i, i);
+                await new Promise((resolve) => setTimeout(resolve, 200));
+            "#
+        );
+        let (session, delegate) = (Arc::clone(&first), delegate.clone());
+        async move { output(execute(&session, request(&source), delegate).await?) }
+    });
+    for result in futures::future::join_all(cells).await {
+        result?;
+    }
+    for i in 0..5 {
+        let source = format!(r#"store("later" + {i}, {i}); store("a0", "changed");"#);
+        output(execute(&first, request(&source), delegate.clone()).await?)?;
+    }
+    let values = first.export_store().await.map_err(anyhow::Error::msg)?;
+    let (_second_host, second) = replacement(values).await?;
+    let source = r#"
+        let found = 0;
+        for (let i = 0; i < 100; i++) found += (load("b" + i) === i) + (i === 0 || load("a" + i) === i);
+        for (let i = 0; i < 5; i++) found += load("later" + i) === i;
+        text([found, load("a0")]);
+    "#;
+    assert_eq!(
+        output(execute(&second, request(source), delegate).await?)?,
+        vec![FunctionCallOutputContentItem::InputText {
+            text: r#"[205,"changed"]"#.into()
+        }]
+    );
+    Ok(())
+}
