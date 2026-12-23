@@ -46,6 +46,10 @@ use std::time::Duration;
 use std::time::Instant;
 use tokio::sync::watch;
 
+// [ag] See fork.rs.
+mod fork;
+use fork::PaintedStatus;
+
 // Title, spacer, tabs.
 const HEADING_ROWS: u16 = 3;
 const REPORT_GAPS: u16 = 2;
@@ -58,27 +62,6 @@ fn content_height(tabs: &[StatusTab]) -> u16 {
         .unwrap_or_default();
     let footer_rows = 1;
     u16::try_from(report_rows.max(1) + usize::from(HEADING_ROWS) + footer_rows).unwrap_or(u16::MAX)
-}
-
-// [ag] Use the painted field values and links even if an update arrives before a click.
-#[derive(Default)]
-struct PaintedStatus {
-    area: Rect,
-    tabs: Vec<(usize, Rect)>,
-    body: Rect,
-    offset: usize,
-    tab: StatusTab,
-    footer: HyperlinkLine,
-}
-
-impl super::ChatWidget {
-    pub(crate) fn selectable_view_area(&self) -> Option<Rect> {
-        self.bottom_pane.selectable_view_area()
-    }
-
-    pub(crate) fn handle_rendered_mouse(&mut self, mouse: MouseEvent) {
-        self.bottom_pane.handle_rendered_mouse(mouse);
-    }
 }
 
 pub(super) struct StatusView {
@@ -260,25 +243,6 @@ impl StatusView {
             );
         }
         Vec::new()
-    }
-
-    // [ag] Mouse and keyboard navigation both refresh Updates on entry.
-    fn switch_tab(&mut self, index: usize) {
-        let titles = self.report.tab_titles();
-        if index >= titles.len() || self.tab == index {
-            return;
-        }
-        self.tab = index;
-        self.viewport.get_mut().reset();
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if titles[self.tab] == "Updates" {
-            let tx = self.tx.clone();
-            if let Err(error) =
-                crate::fork_update::inspect(move || tx.send(AppEvent::ForkStatusChanged))
-            {
-                tracing::warn!("Cannot start release check. {error:#}");
-            }
-        }
     }
 }
 

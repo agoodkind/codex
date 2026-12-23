@@ -1,0 +1,61 @@
+//! [ag] Fork additions to `app_server_session`.
+
+use super::*;
+
+// [ag] Only an explicit refusal of thread/resume can defer the initial attachment.
+pub(crate) fn resume_blocked_by_update(error: &TypedRequestError) -> bool {
+    matches!(
+        error,
+        TypedRequestError::Server { method, source }
+            if method == "thread/resume" && source.code == JSONRPC_INVALID_REQUEST
+                && (is_server_shutting_down_error(source)
+                    || source.data.as_ref().is_some_and(|data| data["reason"] == "serverUpdating"))
+    )
+}
+
+impl AppServerSession {
+    pub(crate) fn with_local_config(mut self, config: &Config) -> Self {
+        if !self.uses_remote_workspace() {
+            let user = config.config_layer_stack.effective_user_config();
+            let keys = user
+                .as_ref()
+                .and_then(|user| user.get("tui"))
+                .and_then(|tui| tui.get("prompt_hooks"))
+                .and_then(|hooks| hooks.get("share_env"))
+                .and_then(|keys| keys.as_array());
+            self.refresh_hook_context(keys.into_iter().flatten().filter_map(|key| key.as_str()));
+        }
+        self.with_local_codex_home(&config.codex_home)
+    }
+
+    pub(crate) fn refresh_hook_context<'a>(&mut self, names: impl Iterator<Item = &'a str>) {
+        if self.uses_remote_workspace() {
+            return;
+        }
+        let values: HashMap<_, _> = names
+            .filter_map(|key| std::env::var(key).ok().map(|value| (key.to_owned(), value)))
+            .collect();
+        self.hook_context = (!values.is_empty()).then_some(values);
+    }
+
+    pub(crate) async fn switch_turn_mode(
+        &mut self,
+        thread_id: ThreadId,
+        turn_id: String,
+        mode: codex_protocol::config_types::ModeKind,
+    ) -> Result<()> {
+        let request_id = self.next_request_id();
+        let _: codex_app_server_protocol::TurnModeSwitchResponse = self
+            .request_handle
+            .request_typed(ClientRequest::TurnModeSwitch {
+                request_id,
+                params: codex_app_server_protocol::TurnModeSwitchParams {
+                    thread_id: thread_id.to_string(),
+                    turn_id,
+                    mode,
+                },
+            })
+            .await?;
+        Ok(())
+    }
+}

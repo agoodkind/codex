@@ -39,7 +39,6 @@ use super::helpers::format_directory_display;
 use super::helpers::format_tokens_compact;
 use super::providers::ProviderSection;
 use super::providers::provider_rows;
-use super::providers::providers_tab;
 use super::rate_limits::RateLimitSnapshotDisplay;
 use super::rate_limits::StatusRateLimitData;
 use super::rate_limits::StatusRateLimitRow;
@@ -53,6 +52,9 @@ use super::thread_usage::StatusThreadUsage;
 use crate::wrapping::RtOptions;
 use crate::wrapping::word_wrap_lines;
 use std::sync::RwLock;
+
+// [ag] See fork.rs.
+mod fork;
 
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
@@ -96,20 +98,6 @@ enum StatusLayout {
 }
 
 impl StatusReport {
-    // [ag] Update the open report as each provider finishes its usage request.
-    pub(crate) fn set_provider_sections(
-        &self,
-        sections: Vec<ProviderSection>,
-        active_is_third_party: bool,
-    ) {
-        let mut state = self
-            .rate_limit_state
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.provider_sections = sections;
-        state.active_is_third_party = active_is_third_party;
-    }
-
     pub(crate) fn usage_url(&self) -> Option<&'static str> {
         self.show_chatgpt_usage_link.then_some(CHATGPT_USAGE_URL)
     }
@@ -761,108 +749,12 @@ fn decorate_workspace_sandbox_label(sandbox: &str, workspace_root_suffix: Option
 }
 
 impl StatusReport {
-    // [ag] Show Updates after Session for fork releases and in Linux tests.
-    fn show_updates() -> bool {
-        crate::uses_fork_updates() || cfg!(all(test, target_os = "linux"))
-    }
-
-    pub(crate) fn tab_titles(&self) -> Vec<&'static str> {
-        let mut titles = vec!["Overview", "Configuration", "Session"];
-        if Self::show_updates() {
-            titles.push("Updates");
-        }
-        if !self
-            .rate_limit_state
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .provider_sections
-            .is_empty()
-        {
-            titles.push("Providers");
-        }
-        titles
-    }
-
-    fn providers(&self, width: u16) -> Option<StatusTab> {
-        let state = self
-            .rate_limit_state
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (!state.provider_sections.is_empty())
-            .then(|| providers_tab(&state.provider_sections, width))
-    }
-
     // [ag] Read the latest fork status each time the panel renders.
     pub(crate) fn tabs(&self, width: u16) -> Vec<StatusTab> {
         let mut tabs = Vec::from(self.render_sections(width, StatusLayout::Tabs));
         tabs.extend(self.updates(width));
         tabs.extend(self.providers(width));
         tabs
-    }
-
-    // [ag] Follow a handoff while the status panel stays open.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) fn watch_versions(
-        self: &std::sync::Arc<Self>,
-        home: PathBuf,
-        sender: crate::app_event_sender::AppEventSender,
-        key: Option<crate::backend_id::ThreadKey>,
-    ) {
-        let report = std::sync::Arc::downgrade(self);
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                let Some(report) = report.upgrade() else {
-                    break;
-                };
-                let mut connection = report.remote_connection.clone();
-                if let (Some(conn), Some(server)) = (
-                    &mut connection,
-                    key.and_then(|key| sender.thread_server(key)),
-                ) {
-                    conn.version = Some(format!("v{}", server.version));
-                }
-                let path = home.clone();
-                let Ok(next) = tokio::task::spawn_blocking(move || {
-                    super::updates::Versions::read(&path, connection)
-                })
-                .await
-                else {
-                    break;
-                };
-                let mut versions = report
-                    .versions
-                    .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if *versions != next {
-                    *versions = next;
-                    sender.send(crate::app_event::AppEvent::ForkStatusChanged);
-                }
-            }
-        });
-    }
-
-    fn updates(&self, width: u16) -> Option<StatusTab> {
-        if width == 0 {
-            return Self::show_updates().then(StatusTab::default);
-        }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if Self::show_updates() {
-            let status = crate::fork_update::banner();
-            let status = status
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            return Some(super::updates::tab(
-                width,
-                &status,
-                &self
-                    .versions
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-                codex_build_info::runtime_version(),
-            ));
-        }
-        None
     }
 
     pub(crate) fn display_lines(&self, width: u16) -> Vec<Line<'static>> {

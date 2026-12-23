@@ -6,6 +6,9 @@ use crate::bottom_pane::SelectionSecondaryAction;
 use crate::keymap::ListAction;
 use crate::model_catalog::LUNA_RESERVE_MODEL;
 
+// [ag] See fork.rs.
+mod fork;
+
 pub(super) enum PickerScope {
     Default,
     Session,
@@ -60,35 +63,6 @@ impl AstraModelPickerAction {
 }
 
 impl ChatWidget {
-    // [ag] Apply the side chat policy to each provider's choices without editing the catalog.
-    pub(super) fn model_for_selection(&self, mut preset: ModelPreset) -> Option<ModelPreset> {
-        if !self.side_conversation_active() {
-            return Some(preset);
-        }
-        if preset
-            .available_access_programs
-            .as_ref()
-            .is_some_and(|programs| programs.requires_daybreak())
-        {
-            return None;
-        }
-        let efforts = &mut preset.supported_reasoning_efforts;
-        let had_efforts = !efforts.is_empty();
-        efforts.retain(|option| option.effort != ReasoningEffortConfig::Persistent);
-        if had_efforts && efforts.is_empty() {
-            return None;
-        }
-        if preset.default_reasoning_effort == ReasoningEffortConfig::Persistent {
-            // Match the effort chosen when a side chat starts.
-            preset.default_reasoning_effort = efforts
-                .iter()
-                .min_by_key(|option| option.effort != ReasoningEffortConfig::Medium)?
-                .effort
-                .clone();
-        }
-        Some(preset)
-    }
-
     pub(super) fn requires_session_model_selection(&self) -> bool {
         // [ag] A side chat can change its model without changing the default for new chats.
         self.side_conversation_active()

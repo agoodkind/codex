@@ -8,14 +8,11 @@ use crate::app_server_session::is_server_shutting_down_error;
 use crate::chatwidget::ReadOnlyThread;
 use crate::dynamic_tools_mcp::ThreadToolTransport;
 
-// [ag] The daemon refused the first resume before it could apply launch overrides.
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct DeferredResume {
-    pub(super) key: crate::backend_id::ThreadKey,
-    pub(super) model: ResumeModelSettings,
-    pub(super) permissions: crate::resume_permissions::ResumePermissions,
-    pub(super) provider: Option<String>,
-}
+// [ag] See fork.rs.
+mod fork;
+pub(super) use fork::DeferredResume;
+use fork::UpdateTimeout;
+use fork::wait_for_owner;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) enum ReconnectPresentation {
@@ -55,33 +52,6 @@ pub(super) struct Reconnected {
     thread: Option<AppServerStartedThread>,
     provider_view: Option<thread_open::ThreadOpenState>,
     read_only: Option<(ThreadId, ReadOnlyThread)>,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("Codex could not reconnect to the conversation during the update.")]
-struct UpdateTimeout(crate::backend_id::ThreadKey);
-
-// [ag] A rejected resume can still receive the notification that ends the update.
-async fn wait_for_owner(refused: Option<(Box<AppServerSession>, ThreadId)>) {
-    let Some((mut session, id)) = refused else {
-        return std::future::pending().await;
-    };
-    let id = id.to_string();
-    while let Some(event) = session.next_event().await {
-        if let codex_app_server_client::AppServerEvent::ServerNotification(notice) = event.event {
-            match notice.as_ref() {
-                ServerNotification::DaemonUpdateStatusChanged(status) if !status.updating => return,
-                ServerNotification::ThreadServerChanged(status)
-                    if status.thread_id == id && !status.updating && !status.retiring =>
-                {
-                    return;
-                }
-                _ => {}
-            }
-        }
-    }
-    // Respect backoff when a server closes the socket without announcing an owner.
-    std::future::pending::<()>().await;
 }
 
 #[expect(
@@ -376,32 +346,6 @@ impl App {
             return true;
         }
         self.begin_reconnect_inner(/*preserve_startup_input*/ true)
-    }
-
-    // [ag] Keep launch overrides and input intact across retry windows.
-    pub(super) fn continue_daemon_recovery(&mut self, error: &color_eyre::Report) -> bool {
-        let Some(&UpdateTimeout(key)) = error.downcast_ref::<UpdateTimeout>() else {
-            return false;
-        };
-        if self.selected_backend_id() != key.backend_id
-            || self.reconnect_thread_id() != Some(key.thread_id)
-        {
-            return false;
-        }
-        if self.reconnect.recovering != Some(key) {
-            self.reconnect.recovering = Some(key);
-            if !matches!(
-                self.reconnect.presentation,
-                ReconnectPresentation::Resume(_)
-            ) {
-                self.reconnect.presentation = ReconnectPresentation::Handoff(key);
-            }
-            self.chat_widget.show_daemon_recovery(key.thread_id);
-            if let Ok(mut state) = self.agents_overview.view_state.lock() {
-                state.connection_notice = Some(self.offline_overview_notice());
-            }
-        }
-        true
     }
 
     pub(super) fn reconnect_failed(&mut self) {
