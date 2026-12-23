@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import {
-  git, importRelease, newerRelease, prepareCandidate, recordsSnapshot,
+  conflictFiles, git, importRelease, newerRelease, prepareCandidate, recordsSnapshot,
   squashArguments, versionOf
 } from "./import.mjs";
 
@@ -46,6 +46,21 @@ function requiredCheckFailed(url) {
   }
 }
 
+function reportImportConflicts(url, snapshot) {
+  const files = conflictFiles(snapshot + "^", "origin/main", snapshot);
+  const list = files.map(file => "- `" + file + "`").join("\n");
+  const body = `Merge the verified upstream release snapshot and retain the fork workflows.
+
+GitHub compares this branch with an older release and overstates the conflicts. Compared with the last imported release, ${files.length} files conflict.
+
+To see only these conflicts, create a branch from \`main\` and run \`git cherry-pick ${snapshot}\`.
+
+${list}
+`;
+  gh(GH_TOKEN, "pr", "edit", url, "--body", body);
+  return `${files.length} files conflict with the fork`;
+}
+
 function monitor(version) {
   const pull = Number(process.env.PULL_NUMBER);
   const url = `https://github.com/${process.env.GITHUB_REPOSITORY}/pull/${pull}`;
@@ -66,10 +81,11 @@ function monitor(version) {
     output("update", JSON.stringify(update));
   }
 
-  if (
-    pr.mergeable === "CONFLICTING" ||
-    !recordsSnapshot(pr.headRefOid, process.env.SNAPSHOT)
-  ) {
+  if (!recordsSnapshot(pr.headRefOid, process.env.SNAPSHOT)) {
+    return report("blocked", reportImportConflicts(url, process.env.SNAPSHOT));
+  }
+
+  if (pr.mergeable === "CONFLICTING") {
     return report("blocked", "Git found a merge conflict");
   }
 

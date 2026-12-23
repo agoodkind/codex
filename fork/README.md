@@ -428,7 +428,7 @@ The importer records an unmodified source snapshot on `upstream`. [Monitor integ
 
 GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
 
-When Git reports a conflict, the importer leaves the candidate open for manual resolution. The resolved branch must preserve the fork workflows and record the new snapshot ID. Sync requests automatic squash merging for a mergeable integration commit. GitHub enforces merge requirements. Codex uses `gh pr checks --required` to display failed or canceled checks.
+When Git reports a conflict, the importer leaves the candidate open for manual resolution. The pull request description lists the files that conflict with the last imported release and gives the `git cherry-pick` command that reproduces only those conflicts. GitHub compares the branch with an older release and reports more conflicts than the import has. The resolved branch must preserve the fork workflows and record the new snapshot ID. Sync requests automatic squash merging for a mergeable integration commit. GitHub enforces merge requirements. Codex uses `gh pr checks --required` to display failed or canceled checks.
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
@@ -439,6 +439,8 @@ Fork workflows use major version tags for GitHub Actions when available. Tests a
 Both Linux targets compile on ARM64 runners. For x86-64, the setup installs a pinned musl cross-compiler and verifies its checksum. QEMU emulation lets the ARM64 runner start the x86-64 executable for the startup check. Compiler cache keys include the target because both jobs use the same runner architecture.
 
 The setup caches the finished OpenSSL and libcap libraries for each target. A change to the setup scripts or the pinned cross-compiler compiles both libraries again.
+
+On pull requests, **Fork edit count** prints the number of upstream Rust files that the fork edits, the number of edit locations, and the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
 
 Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 

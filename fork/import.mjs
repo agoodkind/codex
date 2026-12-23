@@ -39,6 +39,28 @@ export function squashArguments(url, pr) {
   return ["pr", "merge", url, "--squash", "--auto", "--match-head-commit", pr.headRefOid];
 }
 
+// GitHub compares an unresolved import with an older release because squash merges
+// omit snapshots from the history of main. Compare the trees from the recorded base.
+export function conflictFiles(base, main, incoming) {
+  try {
+    git(
+      "merge-tree",
+      "--write-tree",
+      "--name-only",
+      "--no-messages",
+      "--merge-base=" + base,
+      main,
+      incoming,
+    );
+    return [];
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    const [, ...files] = error.stdout.trimEnd().split("\n");
+    // The importer always keeps the fork workflows.
+    return files.filter(file => !file.startsWith(".github/workflows/"));
+  }
+}
+
 // Use the previous upstream tree as the base even after GitHub squashes an import.
 export function prepareCandidate(snapshot, main, version) {
   git("read-tree", snapshot);
