@@ -394,7 +394,7 @@ When a server has open chats, Codex starts its replacement alongside it. The new
 
 After the updater verifies both servers, it allows up to five seconds for the original server to exit. It reserves part of that time to stop commands and check the original process. Restarting the updater does not restart the countdown.
 
-The original server sends recovery information over the private local socket. The replacement skips chats it already runs. It restores available Code Mode values from completed cells and reopens available temporary history in memory. When a client reconnects with different settings, Codex preserves those values while it reopens the idle chat. It cannot resume a cell during execution. An older source such as `0.178.0+ag.11` cannot send this recovery information. For that upgrade, run `codex app-server daemon update --from-cli --yes` from the new CLI.
+The original server sends recovery information over the private local socket. The replacement skips chats it already runs. It restores Code Mode values that completed cells saved with `store()` and reopens available temporary history in memory. When a client reconnects with different settings, Codex preserves those values while it reopens the idle chat. It cannot resume a cell during execution. An older source such as `0.178.0+ag.11` cannot send this recovery information. For that upgrade, run `codex app-server daemon update --from-cli --yes` from the new CLI.
 
 A completed subagent can remain visible after its parent unloads. Codex releases that child when the replacement accepts its committed values and the child finishes its other work. The replacement restores the values when the same child reopens.
 
@@ -578,7 +578,7 @@ Fork Rust tests:
 | [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification`, `ag_open_terminal_waits_for_the_config_and_then_restarts` |
 | [Configuration check before an update](../codex-rs/app-server-daemon/src/fork_release/config_check_tests.rs) | `ag_config_check_reports_the_reason_without_quoting_the_file`, `ag_config_check_separates_a_crash_from_a_rejected_config`, `ag_config_rejection_expires_when_the_file_or_release_changes` |
 | [Installation with a rejected configuration](../codex-rs/tui/src/fork_update/tests.rs) | `ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads` |
-| [Code Mode stores](../codex-rs/code-mode-host/tests/grpc.rs) | `ag_code_mode_transfers_committed_values_and_next_cell_id` |
+| [Code Mode stores](../codex-rs/code-mode-host/tests/grpc/store_transfer_tests.rs) | `ag_code_mode_transfers_committed_values_across_two_updates`, `ag_code_mode_transfers_an_empty_store`, `ag_code_mode_transfers_values_from_concurrent_and_repeated_cells` |
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
 | [Daemon deadline](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_restarting_the_updater_never_renews_the_cutover_deadline` |
 | [Private checkpoint](../codex-rs/app-server/src/handoff/cutover.rs) | `ag_cutover_excludes_running_threads_and_rejects_empty_snapshots` |

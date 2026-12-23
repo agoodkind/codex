@@ -394,41 +394,6 @@ impl Drop for OpeningSession {
 }
 
 impl CodeModeSession for GrpcCodeModeSession {
-    fn export_store(&self) -> CodeModeSessionResultFuture<'_, Vec<u8>> {
-        Box::pin(async move {
-            let mut client = self.inner.client()?;
-            let request = self.inner.request(grpc::ExportStoreRequest {
-                session_id: self.inner.id.clone(),
-            });
-            let response = deadline::session_request(
-                &self.inner,
-                "store export",
-                Duration::ZERO,
-                client.export_store(request),
-            )
-            .await?;
-            Ok(response.into_inner().checkpoint)
-        })
-    }
-
-    fn import_store(&self, checkpoint: Vec<u8>) -> CodeModeSessionResultFuture<'_, ()> {
-        Box::pin(async move {
-            let mut client = self.inner.client()?;
-            let request = self.inner.request(grpc::ImportStoreRequest {
-                session_id: self.inner.id.clone(),
-                checkpoint,
-            });
-            deadline::session_request(
-                &self.inner,
-                "store import",
-                Duration::ZERO,
-                client.import_store(request),
-            )
-            .await?;
-            Ok(())
-        })
-    }
-
     fn output_truncation(&self) -> CodeModeOutputTruncation {
         self.inner.output_truncation
     }

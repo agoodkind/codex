@@ -2,6 +2,13 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #152](https://github.com/agoodkind/codex/pull/152)
+
+- Values that a chat saves with `store()` in Code Mode survive background server updates. Codex transfers them with OpenAI’s unmodified `codex-code-mode-host`. The first update from an older release still loses the values.
+- `code-mode-host`, `code-mode-runtime`, and the Code Mode gRPC protocol match the upstream source files again.
+- The managed update tests reject packages that contain links or unexpected executables.
+- New `ag_` tests cover two consecutive updates, an empty store, and concurrent cells.
+
 ## [PR #150](https://github.com/agoodkind/codex/pull/150)
 
 - The live update tests recognize the current side chat label and the current prompt for chat titles.

@@ -27,6 +27,9 @@ use super::generation;
 use super::generation::GenerationDelegate;
 use super::wait_for_watch;
 
+// [ag] Transfer stored values during server updates.
+mod store;
+
 pub(super) struct ReconnectableSession {
     inner: Arc<ReconnectInner>,
 }
@@ -45,6 +48,7 @@ struct ReconnectInner {
 
 #[derive(Clone)]
 struct SessionBinding {
+    stored_keys: Arc<store::StoredKeys>, // [ag]
     session: Arc<GrpcCodeModeSession>,
     generation: u64,
 }
@@ -73,21 +77,12 @@ impl ReconnectableSession {
 }
 
 impl CodeModeSession for ReconnectableSession {
-    // [ag] Never open a fresh empty runtime to answer a checkpoint request.
     fn export_store(&self) -> CodeModeSessionResultFuture<'_, Vec<u8>> {
-        let current = self.inner.binding();
-        Box::pin(async move {
-            let binding = current.ok_or(SHUTDOWN_ERROR)?;
-            binding.session.export_store().await
-        })
+        Box::pin(self.inner.export_store())
     }
 
     fn import_store(&self, checkpoint: Vec<u8>) -> CodeModeSessionResultFuture<'_, ()> {
-        let current = self.inner.binding();
-        Box::pin(async move {
-            let binding = current.ok_or(SHUTDOWN_ERROR)?;
-            binding.session.import_store(checkpoint).await
-        })
+        Box::pin(self.inner.import_store(checkpoint))
     }
 
     fn output_truncation(&self) -> CodeModeOutputTruncation {
@@ -108,6 +103,7 @@ impl CodeModeSession for ReconnectableSession {
         let generation = self.inner.binding().map(|binding| binding.generation);
         Box::pin(async move {
             let binding = self.inner.binding_for_request(generation).await?;
+            let (request, delegate) = binding.stored_keys.track(request, delegate);
             let delegate = Arc::new(GenerationDelegate {
                 delegate,
                 generation: binding.generation,
@@ -222,6 +218,7 @@ impl ReconnectInner {
             session = self.provider.open_binding(&self.options, self.output_truncation.get().copied()) => session?,
         };
         let binding = SessionBinding {
+            stored_keys: Default::default(),
             session,
             generation,
         };

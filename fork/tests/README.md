@@ -1,6 +1,6 @@
 # Test managed Codex updates
 
-Use an Apple silicon Mac with Xcode Command Line Tools, Node.js 24.22.1 or later, and npm. Each package directory must contain the package manifest and executables.
+Use an Apple silicon Mac with Xcode Command Line Tools, Node.js 24.22.1 or later, and npm. Unpack each package from a fork release archive. The tests reject the copies in `~/.codex/packages/app-server-daemon` because they contain an extra `codex` link, and the CLI does not restart into a package with links.
 
 1. Run `npm ci --prefix fork/tests` from the repository root.
 2. Set `CODEX_BUILD_A`, `CODEX_BUILD_B`, and `CODEX_BUILD_C` to three complete package directories in ascending version order.
