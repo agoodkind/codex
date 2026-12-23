@@ -17,10 +17,11 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (6; hash=a85918cc78ff0124):
-        - namespace/functions; hash=e8a9058f7666fba7
+00:additional_tools/developer (6; hash=aba3965fa22fee95):
+        - namespace/functions; hash=7bffde6d9a6cd970
           - function/exec_command
           - function/write_stdin
+          - function/enter_plan_mode
           - function/view_image
           - function/list_agent_models
           - function/parent_tool
@@ -81,10 +82,11 @@ Settings:
 ## Window 2 (after request 2: input repeated)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (6; hash=a85918cc78ff0124):
-        - namespace/functions; hash=e8a9058f7666fba7
+00:additional_tools/developer (6; hash=aba3965fa22fee95):
+        - namespace/functions; hash=7bffde6d9a6cd970
           - function/exec_command
           - function/write_stdin
+          - function/enter_plan_mode
           - function/view_image
           - function/list_agent_models
           - function/parent_tool
@@ -144,10 +146,11 @@ Settings: same as window 1
 ## Window 3 (after request 3: input repeated)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (6; hash=a85918cc78ff0124):
-        - namespace/functions; hash=e8a9058f7666fba7
+00:additional_tools/developer (6; hash=aba3965fa22fee95):
+        - namespace/functions; hash=7bffde6d9a6cd970
           - function/exec_command
           - function/write_stdin
+          - function/enter_plan_mode
           - function/view_image
           - function/list_agent_models
           - function/parent_tool
