@@ -14,6 +14,18 @@ fn startup_replay_input(input: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn ag_only_a_terminal_reply_enables_image_drops() {
+    let reply = b"\x1b]72;t=q:m=0;T=1\x1b\\";
+    let parse = |input: &[u8]| parse_startup_input(input, false, false);
+    let parsed = parse(&[reply.as_slice(), b"x"].concat());
+    assert!(parsed.image_drops);
+    assert_eq!(parsed.replay, b"x");
+    let paste = [b"\x1b[200~".as_slice(), reply, b"\x1b[201~"].concat();
+    assert!(!parse(&paste).image_drops);
+    assert_eq!(parse(&paste).replay, paste);
+}
+
+#[test]
 fn startup_replay_bounds_oversized_osc_without_exposing_its_payload() {
     let mut input = b"typed\x1b]10;".to_vec();
     input.extend(std::iter::repeat_n(b'x', MAX_REPLAYED_OSC_BYTES));

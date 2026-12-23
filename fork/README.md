@@ -231,6 +231,12 @@ Forks and side chats recall their own prompts and any inherited prompts that Cod
 
 Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from other chats.
 
+## Drop an image into a chat
+
+When the main chat and a side chat appear side by side, drop an image over either conversation or its composer. Codex attaches the image to that draft and gives it keyboard focus. Type a caption without clicking first. Dropping on the divider leaves both drafts alone.
+
+This requires a local macOS or Linux terminal that reports the release position with the [kitty drag and drop protocol](https://sw.kovidgoyal.net/kitty/dnd-protocol/). Codex accepts local image files and PNG or JPEG data. If the terminal pastes only a file path, click the intended chat first. Keyboard pastes always use the focused chat.
+
 ## Stash a draft
 
 Press **Ctrl+S** to set aside one unsent message in the current chat. Codex clears the composer without sending the draft, queuing it, or adding it to message history. The empty composer shows **1 message stashed** in gray.
@@ -490,6 +496,7 @@ Fork Rust tests:
 | Compaction settings and commands | `ag_compact_keep_percent_accepts_zero_through_ninety_nine`, `ag_compact_keep_percent_dispatches_one_override`, `ag_compact_rejects_invalid_percent_before_starting`, `ag_queued_compact_keep_percent_dispatches_after_active_turn` |
 | Recent conversation history | `ag_compact_keeps_parallel_tool_exchanges_together`, `ag_compact_excludes_instructions_and_keeps_whole_messages`, `ag_compact_retries_without_publishing_oversized_summaries`, `ag_compact_background_preserves_recent_history` |
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
+| Image drops in split chats | `ag_image_drop_focuses_the_chat_under_the_pointer`, `ag_only_a_terminal_reply_enables_image_drops`, `ag_fragmented_drop_reports_preserve_keyboard_input_and_paste`, `ag_drop_copies_local_files_before_acknowledging_the_release`, `ag_drop_cancels_invalid_releases_and_ignores_late_data`, `ag_drop_rejects_remote_urls_and_corrupt_images` |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |

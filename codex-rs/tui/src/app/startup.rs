@@ -1397,6 +1397,8 @@ See the Codex keymap documentation for supported actions and examples."
             feedback_audience,
             environment_manager,
             app_server_target,
+            #[cfg(unix)]
+            image_drop: Default::default(),
             pending_right_click_paste: None,
             right_click_paste_environment: super::right_click_paste::PasteEnvironment::detect(),
             reconnect: ReconnectState {
@@ -1994,6 +1996,17 @@ See the Codex keymap documentation for supported actions and examples."
                     cloud_inventory_poll.reset();
                 }
                 tui_events.coalesce_divider_drags = app.divider_drag.is_some();
+                #[cfg(unix)]
+                if crate::terminal_probe::image_drops_supported() {
+                    let enabled =
+                        app.conversation_frame.side_pane().is_some() && app.overlay.is_none();
+                    if !enabled && let Err(error) = app.cancel_image_drop() {
+                        break Err(error.into());
+                    }
+                    if let Err(error) = tui_events.set_image_drops(enabled) {
+                        break Err(error.into());
+                    }
+                }
                 if let Some(reporter) = &mut tui.terminal_resume {
                     reporter.update_from_app(&app, &mut std::io::stdout()).await;
                 }
@@ -2279,6 +2292,13 @@ See the Codex keymap documentation for supported actions and examples."
                     }
                     event = tui_events.next_event(draw_only), if can_read_terminal
                         && (app.reconnect.offline || !block_terminal_input_for_pending_startup_events) => {
+                        #[cfg(unix)]
+                        if let Some(crate::tui::TerminalInput::ImageDrop(frame)) = event {
+                            if let Err(error) = Box::pin(app.handle_image_drop(tui, backends.session_at_mut(displayed_session), &frame)).await {
+                                break Err(error);
+                            }
+                            continue;
+                        }
                         if let Some(crate::tui::TerminalInput::SelectMention) = event {
                             if app.overlay.is_none() {
                                 app.chat_widget.complete_deferred_mention();

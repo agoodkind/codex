@@ -68,6 +68,8 @@ struct BrokerInput<S: EventSource> {
     source: EventBrokerState<S>,
     #[cfg(unix)]
     palette: Option<PaletteSource>,
+    #[cfg(unix)]
+    drops: Option<super::drop_reader::DropReader>,
     // The first non-drag report (or end of input) belongs to the next poll, even
     // if a different stream takes over the shared terminal.
     lookahead: Lookahead,
@@ -81,9 +83,11 @@ struct BrokerInput<S: EventSource> {
 pub(crate) enum TerminalInput<E = TuiEvent> {
     Event(E),
     SelectMention,
+    #[cfg(unix)]
+    ImageDrop(Vec<u8>),
 }
 
-type Lookahead = Poll<Option<EventResult>>;
+type Lookahead = Poll<Option<std::io::Result<TerminalInput<Event>>>>;
 
 impl<S: EventSource> BrokerInput<S> {
     fn discard_lookahead(&mut self) {
@@ -93,8 +97,9 @@ impl<S: EventSource> BrokerInput<S> {
                 TerminalInput::Event(Event::FocusGained | Event::FocusLost)
             )
         });
-        if let Poll::Ready(Some(Ok(event @ (Event::FocusGained | Event::FocusLost)))) =
-            std::mem::replace(&mut self.lookahead, Poll::Pending)
+        if let Poll::Ready(Some(Ok(TerminalInput::Event(
+            event @ (Event::FocusGained | Event::FocusLost),
+        )))) = std::mem::replace(&mut self.lookahead, Poll::Pending)
         {
             self.pending_input.push_back(TerminalInput::Event(event));
         }
@@ -102,14 +107,34 @@ impl<S: EventSource> BrokerInput<S> {
 }
 
 impl<S: EventSource + Default + Unpin> BrokerInput<S> {
-    fn active(&mut self) -> Option<(&mut (dyn EventSource + Unpin), &mut Lookahead)> {
+    fn poll_source(&mut self, cx: &mut Context<'_>) -> Lookahead {
         #[cfg(unix)]
-        if !matches!(self.source, EventBrokerState::Paused)
-            && let Some(palette) = &mut self.palette
-        {
-            return Some((palette, &mut self.lookahead));
+        if let Some(drops) = &mut self.drops {
+            return drops.poll_next(cx, self.palette.as_mut());
         }
-        Some((self.source.active_event_source_mut()?, &mut self.lookahead))
+        let source: &mut (dyn EventSource + Unpin) = match self {
+            #[cfg(unix)]
+            Self {
+                palette: Some(palette),
+                ..
+            } => palette,
+            _ => {
+                let Some(source) = self.source.active_event_source_mut() else {
+                    return Poll::Pending;
+                };
+                source
+            }
+        };
+        Pin::new(source)
+            .poll_next(cx)
+            .map(|event| event.map(|result| result.map(TerminalInput::Event)))
+    }
+
+    fn peek(&mut self, cx: &mut Context<'_>) -> &mut Lookahead {
+        if self.lookahead.is_pending() {
+            self.lookahead = self.poll_source(cx);
+        }
+        &mut self.lookahead
     }
 }
 
@@ -145,6 +170,8 @@ impl<S: EventSource + Default> EventBroker<S> {
                 source: EventBrokerState::Start,
                 #[cfg(unix)]
                 palette: None,
+                #[cfg(unix)]
+                drops: None,
                 pending_input: VecDeque::new(),
                 lookahead: Poll::Pending,
                 drain_failed: false,
@@ -179,6 +206,8 @@ impl<S: EventSource + Default> EventBroker<S> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.source = EventBrokerState::Paused;
+        #[cfg(unix)]
+        state.drops.take();
         #[cfg(unix)]
         if let Some(palette) = &mut state.palette {
             palette.pause();
@@ -398,6 +427,36 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
         }
     }
 
+    // [ag] Register only while both chat panes are visible. An OSC 72 reader must
+    // own the terminal exclusively, including when color reports are active.
+    #[cfg(unix)]
+    pub(crate) fn set_image_drops(&self, enabled: bool) -> std::io::Result<()> {
+        let mut state = self
+            .broker
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(state.source, EventBrokerState::Paused) || enabled == state.drops.is_some() {
+            return Ok(());
+        }
+        if enabled {
+            state.source = EventBrokerState::Start;
+            if let Some(palette) = &mut state.palette {
+                palette.pause();
+            }
+            state.drops = Some(super::drop_reader::DropReader::open()?);
+        } else if let Some(mut drops) = state.drops.take() {
+            drops.disable()?;
+            match std::mem::replace(&mut state.lookahead, Poll::Pending) {
+                Poll::Ready(Some(Ok(TerminalInput::ImageDrop(_)))) => {}
+                Poll::Ready(Some(Ok(input))) => state.pending_input.push_back(input),
+                boundary => state.lookahead = boundary,
+            }
+            state.pending_input.extend(drops.drain());
+        }
+        Ok(())
+    }
+
     /// Consume only a key that successfully withdraws the submission. Keep
     /// other events for the normal input loop, even if this future is dropped.
     pub(crate) async fn wait_for_cancel(
@@ -416,16 +475,18 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                 if state.drain_failed {
                     return Poll::Pending;
                 }
-                let Some((events, next)) = state.active() else {
+                if matches!(state.source, EventBrokerState::Paused) {
                     return Poll::Pending;
-                };
-                if next.is_pending() {
-                    *next = Pin::new(events).poll_next(cx);
                 }
+                let next = state.peek(cx);
                 if !matches!(next, Poll::Ready(Some(Ok(_)))) {
                     return Poll::Pending;
                 }
-                if let Poll::Ready(Some(Ok(event))) = std::mem::replace(next, Poll::Pending) {
+                if let Poll::Ready(Some(Ok(input))) = std::mem::replace(next, Poll::Pending) {
+                    let TerminalInput::Event(event) = input else {
+                        state.pending_input.push_back(input);
+                        continue;
+                    };
                     if matches!(event, Event::Key(key) if cancel(key)) {
                         // A previous Enter must not submit the restored draft.
                         state.pending_input.retain_mut(|e| {
@@ -490,52 +551,43 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                     if state.drain_failed {
                         return Poll::Ready(None);
                     }
-                    if let Some(event) = state.pending_input.pop_front() {
+                    if let Some(input) = state.pending_input.pop_front() {
                         drop(state);
-                        let TerminalInput::Event(event) = event else {
-                            return Poll::Ready(Some(TerminalInput::SelectMention));
-                        };
-                        if let Some(event) = self.map_crossterm_event(event) {
-                            return Poll::Ready(Some(TerminalInput::Event(event)));
+                        if let Some(input) = self.map_input(input) {
+                            return Poll::Ready(Some(input));
                         }
                         continue;
                     }
-                }
-                let (events, lookahead) = match state.active() {
-                    Some(events) => events,
-                    None => {
-                        drop(state);
-                        // Poll resume_stream so resume_events wakes a stream paused here
-                        match Pin::new(&mut self.resume_stream).poll_next(cx) {
-                            Poll::Ready(Some(())) => continue,
-                            Poll::Ready(None) => return Poll::Ready(None),
-                            Poll::Pending => return Poll::Pending,
-                        }
+                } else {
+                    drop(state);
+                    match Pin::new(&mut self.resume_stream).poll_next(cx) {
+                        Poll::Ready(Some(())) => continue,
+                        Poll::Ready(None) => return Poll::Ready(None),
+                        Poll::Pending => return Poll::Pending,
                     }
-                };
-                let next = match std::mem::replace(lookahead, Poll::Pending) {
-                    Poll::Ready(next) => Poll::Ready(next),
-                    Poll::Pending => Pin::new(&mut *events).poll_next(cx),
-                };
-                match next {
-                    Poll::Ready(Some(Ok(mut event))) => {
+                }
+                match std::mem::replace(state.peek(cx), Poll::Pending) {
+                    Poll::Ready(Some(Ok(TerminalInput::Event(mut event)))) => {
                         if self.coalesce_divider_drags && is_left_drag(&event) {
                             // Only a captured divider uses absolute positions. Selection and
                             // scrolling need their full path. Bound work per poll for fairness.
                             for _ in 1..MAX_DRAG_REPORTS_PER_POLL {
-                                match Pin::new(&mut *events).poll_next(cx) {
-                                    Poll::Ready(Some(Ok(next))) if is_left_drag(&next) => {
+                                match state.poll_source(cx) {
+                                    Poll::Ready(Some(Ok(TerminalInput::Event(next))))
+                                        if is_left_drag(&next) =>
+                                    {
                                         event = next
                                     }
                                     boundary => {
-                                        *lookahead = boundary;
+                                        state.lookahead = boundary;
                                         break;
                                     }
                                 }
                             }
                         }
-                        Some(event)
+                        TerminalInput::Event(event)
                     }
+                    Poll::Ready(Some(Ok(input))) => input,
                     Poll::Ready(Some(Err(_))) | Poll::Ready(None) => {
                         state.source = EventBrokerState::Start;
                         return Poll::Ready(None);
@@ -552,8 +604,8 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                 }
             };
 
-            if let Some(mapped) = poll_result.and_then(|event| self.map_crossterm_event(event)) {
-                return Poll::Ready(Some(TerminalInput::Event(mapped)));
+            if let Some(mapped) = self.map_input(poll_result) {
+                return Poll::Ready(Some(mapped));
             }
         }
     }
@@ -568,13 +620,10 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
         if state.drain_failed || !state.pending_input.is_empty() {
             return true;
         }
-        let Some((events, next)) = state.active() else {
-            return true;
-        };
-        if next.is_pending() {
-            *next = Pin::new(events).poll_next(&mut Context::from_waker(std::task::Waker::noop()));
-        }
-        next.is_ready()
+        matches!(state.source, EventBrokerState::Paused)
+            || state
+                .peek(&mut Context::from_waker(std::task::Waker::noop()))
+                .is_ready()
     }
 
     /// Await a frame without consuming input during a pending terminal handoff.
@@ -603,6 +652,17 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
             }
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn map_input(&mut self, input: TerminalInput<Event>) -> Option<TerminalInput> {
+        match input {
+            TerminalInput::Event(event) => {
+                self.map_crossterm_event(event).map(TerminalInput::Event)
+            }
+            TerminalInput::SelectMention => Some(TerminalInput::SelectMention),
+            #[cfg(unix)]
+            TerminalInput::ImageDrop(frame) => Some(TerminalInput::ImageDrop(frame)),
         }
     }
 
@@ -706,6 +766,8 @@ impl<S: EventSource + Default + Unpin> Stream for TuiEventStream<S> {
                 TerminalInput::Event(event) => event,
                 // Nested views cannot complete a composer mention.
                 TerminalInput::SelectMention => TuiEvent::Draw,
+                #[cfg(unix)]
+                TerminalInput::ImageDrop(_) => TuiEvent::Draw,
             })
         })
     }

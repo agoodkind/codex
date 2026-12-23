@@ -61,6 +61,7 @@ fn complete_color_frame_end(input: &[u8]) -> Option<usize> {
 pub(super) struct StartupInput {
     pub(super) replay: Vec<u8>,
     pub(super) kitty_graphics: bool,
+    pub(super) image_drops: bool,
     pub(super) implicit_bidi: Option<bool>,
     pub(super) pending_color_replies: crossterm::event::PendingColorReplies,
 }
@@ -80,6 +81,7 @@ pub(super) fn parse_startup_input(
     let mut pending_color_replies = pending_color_replies(input);
     let mut replay = Vec::with_capacity(input.len());
     let mut kitty_graphics = false;
+    let mut image_drops = false;
     let mut implicit_bidi = None;
     let mut cursor = 0;
     let mut inside_paste = false;
@@ -153,6 +155,11 @@ pub(super) fn parse_startup_input(
 
         if input[cursor..].starts_with(b"\x1b]") {
             if let Some((end, terminator_len)) = super::osc_payload_end(&input[cursor + 2..]) {
+                // [ag] A reply can include optional OSC 72 capabilities after the selector.
+                let reply = &input[cursor + 2..cursor + 2 + end];
+                image_drops |= reply.strip_prefix(b"72;t=q").is_some_and(|tail| {
+                    tail.is_empty() || matches!(tail.first(), Some(b':' | b';'))
+                });
                 cursor += 2 + end + terminator_len;
                 continue;
             }
@@ -167,6 +174,7 @@ pub(super) fn parse_startup_input(
     StartupInput {
         replay,
         kitty_graphics,
+        image_drops,
         implicit_bidi,
         pending_color_replies,
     }

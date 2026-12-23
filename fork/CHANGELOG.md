@@ -7,6 +7,11 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Codex preserves plugin references when it restores an oversized `/plan` prompt or a second prompt during a pending mode switch.
 - Fork checks cover oversized prompts with plugin links. Startup layout tests exclude the live update banner.
 
+## [PR #129](https://github.com/agoodkind/codex/pull/129)
+
+- Drop an image over the main chat or a side chat to attach it there and focus that chat. This works in local macOS and Linux terminals that report the drop position with OSC 72.
+- Tests cover both directions in saved and temporary side chats, draft preservation, divider rejection, interrupted transfers, and ordinary paste.
+
 ## [PR #142](https://github.com/agoodkind/codex/pull/142)
 
 - Fork code for suggestions, stashed drafts, MCP mentions, CLI restart forms, and server update notices is in fork modules. Four upstream files in `tui` contain fewer fork edits. Codex behavior stays the same.
