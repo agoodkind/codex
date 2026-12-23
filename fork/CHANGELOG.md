@@ -2,6 +2,13 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #137](https://github.com/agoodkind/codex/pull/137)
+
+- The CLI and the daemon load the current configuration with a new release before they select it. If the release rejects a setting, Codex keeps the installed version and shows **Update waiting** with the reason. Automatic checks try again after `config.toml` changes, or after an hour.
+- Each open terminal repeats the check in its own folder before it restarts. If the replacement and the previous CLI both fail, Codex tries the replacement once more. If that attempt fails, the terminal prints each reason and the `codex resume` command.
+- Codex reads and writes `[model_providers.<id>]` tables, which OpenAI's CLI and the ChatGPT app require. It still accepts the `[[model_providers]]` list from PR #127 and keeps that format in an existing file. The `-c` option accepts both formats.
+- Tests cover rejected configurations, crashes, retries after a file change, repeated downloads, the order of restart attempts, and both provider formats.
+
 ## [PR #136](https://github.com/agoodkind/codex/pull/136)
 
 - Linux releases cache the finished OpenSSL and libcap libraries for each target. A change to the setup scripts or the pinned cross-compiler compiles both libraries again.
