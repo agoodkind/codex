@@ -38,7 +38,7 @@ fn ag_api_key_picker_uses_provider_ids_with_text_capabilities() {
         {"id": "openai/whisper-1"}, {"id": "gpt-image-1"}, {"id": "gateway-image-only"},
         {"id": "gpt-4o-mini-transcribe"}
     ]});
-    let models = decode_provider_models(&serde_json::to_vec(&body).unwrap(), true).unwrap();
+    let models = fork::decode_provider_models(&serde_json::to_vec(&body).unwrap(), true).unwrap();
     assert_eq!(models.len(), 2);
     assert_eq!(models[0].slug, known.slug);
     assert_eq!(
@@ -71,9 +71,12 @@ fn ag_api_key_picker_keeps_native_catalog_metadata() {
         models: vec![model],
     };
     let body = serde_json::to_vec(&catalog).unwrap();
-    assert_eq!(decode_provider_models(&body, true).unwrap(), catalog.models);
-    assert!(decode_provider_models(br#"{"data":[{"name":"missing id"}]}"#, true).is_err());
-    assert!(decode_provider_models(br#"{"data":[{"id":"coder"}]}"#, false).is_err());
+    assert_eq!(
+        fork::decode_provider_models(&body, true).unwrap(),
+        catalog.models
+    );
+    assert!(fork::decode_provider_models(br#"{"data":[{"name":"missing id"}]}"#, true).is_err());
+    assert!(fork::decode_provider_models(br#"{"data":[{"id":"coder"}]}"#, false).is_err());
 }
 
 #[test]
@@ -100,7 +103,7 @@ fn ag_custom_catalog_keeps_capabilities_without_codex_metadata() {
     assert!(serde_json::from_slice::<ModelsResponse>(&body).is_err());
 
     for allow_public_list in [true, false] {
-        let models = decode_provider_models(&body, allow_public_list).unwrap();
+        let models = fork::decode_provider_models(&body, allow_public_list).unwrap();
         let [custom, minimal] = &models[..] else {
             panic!("expected both catalog entries");
         };
@@ -137,7 +140,7 @@ fn ag_custom_catalog_keeps_capabilities_without_codex_metadata() {
     }
 
     catalog["models"][1]["support_verbosity"] = "invalid".into();
-    assert!(decode_provider_models(&serde_json::to_vec(&catalog).unwrap(), true).is_err());
+    assert!(fork::decode_provider_models(&serde_json::to_vec(&catalog).unwrap(), true).is_err());
 }
 
 #[test]

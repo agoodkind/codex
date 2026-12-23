@@ -3,8 +3,6 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::Weak;
 
 use crate::GatewayAuthManager;
 use codex_api::ApiError;
@@ -15,7 +13,6 @@ use codex_features::RuntimeAuthMode;
 use codex_login::AuthManager;
 use codex_login::AuthManagerConfig;
 use codex_login::AuthManagerInitializationError;
-use codex_login::AuthRuntimeConfig;
 use codex_login::CodexAuth;
 use codex_login::WorkspaceRoutingRequest;
 use codex_login::default_client::ClientRedirectPolicy;
@@ -26,13 +23,10 @@ use codex_models_manager::manager::ModelCatalogSettings;
 use codex_models_manager::manager::OpenAiModelsManager;
 use codex_models_manager::manager::SharedModelsManager;
 use codex_models_manager::manager::StaticModelsManager;
-use codex_models_manager::manager::models_from_ids;
 use codex_protocol::account::ProviderAccount;
 use codex_protocol::auth::RefreshTokenFailedError;
 use codex_protocol::error::CodexErr;
-use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelsResponse;
-use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 
 use crate::ProviderCapabilities;
@@ -40,7 +34,6 @@ use crate::ResolvedResponsesProvider;
 use crate::amazon_bedrock::AmazonBedrockModelProvider;
 use crate::auth::ProviderAuthScope;
 use crate::auth::ResolvedProviderAuth;
-use crate::auth::auth_manager_for_provider;
 use crate::auth::resolve_provider_auth;
 use crate::auth::resolve_provider_auth_for_scope;
 use crate::auth::uses_fedramp_api_key;
@@ -49,6 +42,11 @@ use crate::gcp::GcpModelProvider;
 use crate::models_endpoint::OpenAiModelsEndpoint;
 use crate::request_setup::resolve_request_auth;
 use crate::workspace_routing::WorkspaceRoutingContext;
+
+// [ag] Named API keys and configured models.
+mod fork;
+pub(crate) use fork::ProviderAuthSource;
+pub(crate) use fork::apply_model_settings;
 
 /// Current app-visible account state for a model provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -488,41 +486,6 @@ pub(crate) fn create_model_provider_with_runtime(
     ))
 }
 
-// [ag] Keep the same owner while a request or connection still uses this key.
-// Retain only runtime settings from the login manager for a named key.
-#[derive(Clone, Debug)]
-pub(crate) enum ProviderAuthSource {
-    Fixed(Option<Arc<AuthManager>>),
-    NamedKey {
-        runtime: AuthRuntimeConfig,
-        owners: Arc<Mutex<Vec<Weak<AuthManager>>>>,
-    },
-}
-
-impl ProviderAuthSource {
-    pub(crate) fn manager(&self, info: &ModelProviderInfo) -> Option<Arc<AuthManager>> {
-        let (runtime, owners) = match self {
-            Self::Fixed(manager) => return manager.clone(),
-            Self::NamedKey { runtime, owners } => (runtime, owners),
-        };
-        let key = info.api_key().ok()??;
-        let mut owners = owners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        owners.retain(|owner| owner.strong_count() != 0);
-        if let Some(manager) = owners.iter().filter_map(Weak::upgrade).find(|manager| {
-            manager
-                .auth_cached()
-                .is_some_and(|auth| auth.api_key() == Some(key.as_str()))
-        }) {
-            return Some(manager);
-        }
-        let manager = AuthManager::from_api_key(&key, runtime.clone());
-        owners.push(Arc::downgrade(&manager));
-        Some(manager)
-    }
-}
-
 /// Runtime model provider that orchestrates primary and gateway credentials.
 #[derive(Clone, Debug)]
 struct ConfiguredModelProvider {
@@ -532,60 +495,6 @@ struct ConfiguredModelProvider {
     gateway_auth_manager: Option<Result<Arc<GatewayAuthManager>, String>>,
     runtime_auth: Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
     catalog_runtime_auth: Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
-}
-
-// [ag] Exact provider settings override both remote and bundled capability metadata.
-pub(crate) fn apply_model_settings(provider: &ModelProviderInfo, models: &mut Vec<ModelInfo>) {
-    let Some(configured) = &provider.models else {
-        return;
-    };
-    let mut existing: std::collections::HashSet<_> =
-        models.iter().map(|model| model.slug.as_str()).collect();
-    let missing = configured
-        .iter()
-        .filter(|model| existing.insert(&model.id))
-        .map(|model| model.id.clone());
-    let mut additions = models_from_ids(missing).models;
-    let offset = models
-        .iter()
-        .map(|model| model.priority)
-        .max()
-        .unwrap_or(-1)
-        .saturating_add(1);
-    for model in &mut additions {
-        model.priority = model.priority.saturating_add(offset);
-    }
-    models.extend(additions);
-    for model in models {
-        let Some(settings) = configured
-            .iter()
-            .find(|entry| entry.id == model.slug)
-            .and_then(|entry| entry.reasoning.as_ref())
-        else {
-            continue;
-        };
-        model.supported_reasoning_levels = settings
-            .reasoning_efforts
-            .iter()
-            .map(|effort| {
-                model
-                    .supported_reasoning_levels
-                    .iter()
-                    .find(|preset| &preset.effort == effort)
-                    .cloned()
-                    .unwrap_or_else(|| ReasoningEffortPreset {
-                        effort: effort.clone(),
-                        description: String::new(),
-                    })
-            })
-            .collect();
-        model
-            .default_reasoning_level
-            .clone_from(&settings.default_reasoning_effort);
-        if let Some(summaries) = settings.supports_reasoning_summary {
-            model.supports_reasoning_summary_parameter = summaries;
-        }
-    }
 }
 
 impl ConfiguredModelProvider {
@@ -601,13 +510,7 @@ impl ConfiguredModelProvider {
                 .ok_or_else(|| "gateway_oauth requires auth runtime configuration".to_string())?;
             GatewayAuthManager::new(&info, config, manager).map(Arc::new)
         });
-        let auth_source = match (info.env_key.as_ref(), auth_manager) {
-            (Some(_), Some(manager)) => ProviderAuthSource::NamedKey {
-                runtime: manager.runtime_config(),
-                owners: Arc::default(),
-            },
-            (_, manager) => ProviderAuthSource::Fixed(auth_manager_for_provider(manager, &info)),
-        };
+        let auth_source = ProviderAuthSource::new(auth_manager, &info);
         let runtime_for_destination = |destination: Option<&str>| {
             runtime_auth.clone().filter(|_| {
                 destination.is_none_or(|destination| {

@@ -19,7 +19,6 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::EnvVarError;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::launch_environment;
-use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_redacted_string::RedactedString;
 use http::HeaderMap;
 use http::header::HeaderName;
@@ -37,6 +36,10 @@ use std::sync::PoisonError;
 use std::sync::RwLock;
 use std::time::Duration;
 
+// [ag] Configured models, reasoning settings, and account labels.
+mod fork;
+pub use fork::ConfiguredModel;
+pub use fork::ModelReasoningSettings;
 mod capabilities;
 mod gateway_oauth;
 mod oauth_session;
@@ -147,57 +150,6 @@ impl<'de> Deserialize<'de> for WireApi {
             "chat" => Err(serde::de::Error::custom(CHAT_WIRE_API_REMOVED_ERROR)),
             _ => Err(serde::de::Error::unknown_variant(&value, &["responses"])),
         }
-    }
-}
-
-/// [ag] One model available on this provider.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ConfiguredModel {
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning: Option<ModelReasoningSettings>,
-}
-
-/// [ag] Override reasoning capabilities for one exact model ID on this provider.
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ModelReasoningSettings {
-    /// List supported reasoning levels. Include "none" only if the model can disable reasoning.
-    #[serde(rename = "levels")]
-    pub reasoning_efforts: Vec<ReasoningEffort>,
-    /// Select the initial level. Omit to let the provider choose.
-    #[serde(rename = "default")]
-    pub default_reasoning_effort: Option<ReasoningEffort>,
-    /// Allow requesting reasoning summaries when the provider supports them.
-    #[serde(rename = "supports_summary")]
-    pub supports_reasoning_summary: Option<bool>,
-}
-
-impl ModelReasoningSettings {
-    fn validate(&self, id: &str) -> Result<(), String> {
-        let mut levels = std::collections::HashSet::new();
-        if self.reasoning_efforts.iter().any(|level| {
-            !levels.insert(level)
-                || matches!(
-                    level,
-                    ReasoningEffort::Ultra
-                        | ReasoningEffort::Persistent
-                        | ReasoningEffort::Custom(_)
-                )
-        }) {
-            return Err(format!(
-                "models.{id}.reasoning.levels must contain unique OpenAI effort values."
-            ));
-        }
-        if let Some(level) = &self.default_reasoning_effort
-            && !levels.contains(level)
-        {
-            return Err(format!(
-                "Include {level} in models.{id}.reasoning.levels or remove reasoning.default."
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -428,48 +380,8 @@ other non-default provider fields are not supported"
         Ok(())
     }
 
-    /// [ag] Display labels for a single account in the Providers tab.
-    pub fn account_group(&self) -> Option<(&str, &str)> {
-        Some((
-            self.group.as_deref()?.trim(),
-            self.account.as_deref()?.trim(),
-        ))
-    }
-
     pub fn validate(&self) -> std::result::Result<(), String> {
-        match (&self.group, &self.account) {
-            (None, None) => {}
-            (Some(group), Some(account)) => {
-                for (field, label) in [("group", group), ("account", account)] {
-                    if label.trim().is_empty() || label.chars().any(char::is_control) {
-                        return Err(format!("{field} must be a non-empty, single-line label"));
-                    }
-                }
-            }
-            _ => return Err("set both group and account on the same model provider".into()),
-        }
-        if self.discover_models == Some(false) && self.models.is_none() {
-            return Err("Add at least one model ID or enable discover_models.".into());
-        }
-        if let Some(models) = &self.models {
-            let mut ids = std::collections::HashSet::new();
-            if models.is_empty()
-                || models.iter().any(|model| {
-                    let id = &model.id;
-                    id.is_empty()
-                        || id.trim() != id
-                        || id.chars().any(char::is_control)
-                        || !ids.insert(id)
-                })
-            {
-                return Err("provider models must list unique, non-empty model IDs without surrounding whitespace or control characters".into());
-            }
-            for model in models {
-                if let Some(reasoning) = &model.reasoning {
-                    reasoning.validate(&model.id)?;
-                }
-            }
-        }
+        self.validate_fork_fields()?; // [ag]
         if self.is_gcp() {
             self.validate_gcp_credential_file()?;
         }
@@ -695,10 +607,6 @@ other non-default provider fields are not supported"
             name: OPENAI_PROVIDER_NAME.into(),
             base_url,
             model_catalog_url: None,
-            models: None,
-            group: None,
-            account: None,
-            discover_models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -743,6 +651,7 @@ other non-default provider fields are not supported"
             location: None,
             credential_file: None,
             include_internal_metadata: true,
+            ..Default::default()
         }
     }
 
@@ -756,10 +665,6 @@ other non-default provider fields are not supported"
             // endpoint override.
             base_url: None,
             model_catalog_url: None,
-            models: None,
-            group: None,
-            account: None,
-            discover_models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -791,6 +696,7 @@ other non-default provider fields are not supported"
             location: None,
             credential_file: None,
             include_internal_metadata: false,
+            ..Default::default()
         }
     }
 
@@ -807,10 +713,6 @@ other non-default provider fields are not supported"
             name: GCP_PROVIDER_NAME.into(),
             base_url: None,
             model_catalog_url: None,
-            models: None,
-            group: None,
-            account: None,
-            discover_models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -835,6 +737,7 @@ other non-default provider fields are not supported"
             location: None,
             credential_file: None,
             include_internal_metadata: false,
+            ..Default::default()
         }
     }
 
@@ -1070,10 +973,6 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         name: "gpt-oss".into(),
         base_url: Some(base_url.into()),
         model_catalog_url: None,
-        models: None,
-        group: None,
-        account: None,
-        discover_models: None,
         usage_url: None,
         env_key: None,
         env_key_instructions: None,
@@ -1097,6 +996,7 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         location: None,
         credential_file: None,
         include_internal_metadata: false,
+        ..Default::default()
     }
 }
 
