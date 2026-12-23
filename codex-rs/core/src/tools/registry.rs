@@ -1018,7 +1018,9 @@ impl ToolRegistry {
         }
 
         // Environment resolution, pre-tool hooks and Guardian may all have waited.
-        let mut start_denial = invocation.session.tool_start_denial();
+        let mut start_denial = invocation
+            .session
+            .tool_start_denial(&invocation.step_context);
         let mut invocation_guard = None;
         if matches!(start_denial, Ok(None)) {
             invocation_guard = reservation.activate(&invocation);
@@ -1028,7 +1030,9 @@ impl ToolRegistry {
                     .await?;
             }
             // The rollout can stop while the start observer waits.
-            start_denial = invocation.session.tool_start_denial();
+            start_denial = invocation
+                .session
+                .tool_start_denial(&invocation.step_context);
         }
         let reason = match start_denial {
             Ok(reason) => reason,

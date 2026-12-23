@@ -339,6 +339,23 @@ impl TurnRequestProcessor {
         Ok(Some(ThreadEnvironmentAttachResponse {}.into()))
     }
 
+    pub(crate) async fn turn_mode_switch(
+        &self,
+        request_id: &ConnectionRequestId,
+        params: codex_app_server_protocol::TurnModeSwitchParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
+        self.ensure_direct_input_allowed(request_id, thread.as_ref())
+            .await?;
+        thread
+            .switch_collaboration_mode(&params.turn_id, params.mode)
+            .await
+            .map_err(|err| invalid_request(err.to_string()))?;
+        Ok(Some(
+            codex_app_server_protocol::TurnModeSwitchResponse {}.into(),
+        ))
+    }
+
     pub(crate) async fn turn_settings_update(
         &self,
         request_id: &ConnectionRequestId,

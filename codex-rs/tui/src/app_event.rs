@@ -2135,6 +2135,12 @@ pub(crate) enum AppEvent {
     /// Open the custom prompt option from the review popup.
     OpenReviewCustomPrompt,
 
+    SwitchTurnMode {
+        thread_id: ThreadId,
+        turn_id: String,
+        mode: codex_protocol::config_types::ModeKind,
+    },
+
     /// Submit a user message with an explicit collaboration mask.
     SubmitUserMessageWithMode {
         text: String,

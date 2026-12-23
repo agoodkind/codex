@@ -71,9 +71,9 @@ enum ToolDispatchError {
     Aborted(ToolAbort),
 }
 
-#[derive(Clone, Copy)]
 enum ToolAbort {
     BeforeDispatch,
+    Denied(String),
     User(f32),
 }
 
@@ -363,15 +363,19 @@ impl ToolCallRuntime {
                 }
                 .or_cancel_tool(&invocation_cancellation_token)
                 .await?;
-                // A peer may have exhausted the account while this call waited for its slot.
-                if session
-                    .tool_start_denial()
+                // The budget or collaboration mode can change while a call waits for its slot.
+                if let Some(reason) = session
+                    .tool_start_denial(&step_context)
                     .map_err(|error| FunctionCallError::Fatal(error.to_string()))?
-                    .is_some()
                 {
                     tracing::Span::current().record("aborted", true);
                     record_result_ready(&turn.sub_id, &dispatch_tool_name, &dispatch_call_id);
-                    return Err(ToolDispatchError::Aborted(ToolAbort::BeforeDispatch));
+                    let stop = if step_context.collaboration_mode_changed() {
+                        ToolAbort::Denied(reason)
+                    } else {
+                        ToolAbort::BeforeDispatch
+                    };
+                    return Err(ToolDispatchError::Aborted(stop));
                 }
                 // Publish the completed path before releasing the admission lock,
                 // including when cancellation drops the handler future.
@@ -549,6 +553,9 @@ impl ToolCallRuntime {
         let output = match stop {
             ToolAbort::BeforeDispatch => AbortedToolOutput {
                 message: "aborted before dispatch".to_string(),
+            },
+            ToolAbort::Denied(reason) => AbortedToolOutput {
+                message: format!("aborted before dispatch: {reason}"),
             },
             ToolAbort::User(secs) => AbortedToolOutput::by_user(&call.tool_name, secs),
         };
@@ -1041,6 +1048,60 @@ mod tests {
     }
 
     impl CoreToolRuntime for ImmediateHandler {}
+
+    #[tokio::test]
+    async fn ag_queued_call_stays_cancelled_after_switching_back() -> anyhow::Result<()> {
+        use crate::session::tests::HeldStepTask;
+        use crate::state::TaskKind;
+        use codex_protocol::config_types::ModeKind;
+
+        let (session, turn, _events) =
+            crate::session::tests::make_session_and_context_with_rx().await;
+        let finish = Arc::new(Notify::new());
+        session
+            .spawn_task(
+                Arc::clone(&turn),
+                Vec::new(),
+                HeldStepTask {
+                    kind: TaskKind::Regular,
+                    finish: Arc::clone(&finish),
+                },
+            )
+            .await;
+        let step = session
+            .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
+            .await?;
+        let runtime = ToolCallRuntime::new(
+            Arc::clone(&session),
+            step,
+            Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
+        );
+        let lock = Arc::clone(&runtime.parallel_execution);
+        let held = lock.write().await;
+        let call = ToolCall {
+            tool_name: ToolName::plain("update_plan"),
+            call_id: "waiting".into(),
+            payload: ToolPayload::Function {
+                arguments: r#"{"plan":[]}"#.into(),
+            },
+            encrypted_function_args: None,
+            native_call: None,
+        };
+        let waiting = runtime.handle_tool_call(call, CancellationToken::new());
+        for mode in [ModeKind::Plan, ModeKind::Default] {
+            session
+                .switch_collaboration_mode(&turn.sub_id, mode, None)
+                .await?;
+        }
+        drop(held);
+        let result = waiting.await?;
+        assert_eq!(result.item, ResponseInputItem::FunctionCallOutput {
+            call_id: "waiting".into(),
+            output: FunctionCallOutputPayload::from_text("aborted before dispatch: the collaboration mode changed before the tool started".into()),
+        }.into());
+        finish.notify_one();
+        Ok(())
+    }
 
     #[derive(Default)]
     struct PausedToolLifecycle {

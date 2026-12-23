@@ -227,6 +227,9 @@ impl PreparedTurnInputSettings {
         let Some((turn_context, settings_snapshot)) = turn_context else {
             return Ok(None);
         };
+        if kind == TurnStartKind::User {
+            session.apply_plan_reentry_preference(&turn_context);
+        }
         if kind == TurnStartKind::Recovery {
             // Recovered prompts are already in model history, but their live provenance
             // cannot be renewed. A later steer must not reinterpret the recovered input.

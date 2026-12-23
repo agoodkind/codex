@@ -2460,6 +2460,27 @@ impl AppServerSession {
             .map_err(|err| self.request_failure(Some(thread_id), request_id, err))
     }
 
+    pub(crate) async fn switch_turn_mode(
+        &mut self,
+        thread_id: ThreadId,
+        turn_id: String,
+        mode: codex_protocol::config_types::ModeKind,
+    ) -> Result<()> {
+        let request_id = self.next_request_id();
+        let _: codex_app_server_protocol::TurnModeSwitchResponse = self
+            .request_handle
+            .request_typed(ClientRequest::TurnModeSwitch {
+                request_id,
+                params: codex_app_server_protocol::TurnModeSwitchParams {
+                    thread_id: thread_id.to_string(),
+                    turn_id,
+                    mode,
+                },
+            })
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn thread_prepare_approved_plan(
         &mut self,
         params: ThreadPrepareApprovedPlanParams,

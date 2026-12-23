@@ -12098,9 +12098,87 @@ impl SessionTask for ExtensionInterruptedTask {
     }
 }
 
-pub(super) struct HeldStepTask {
-    pub(super) kind: TaskKind,
-    pub(super) finish: Arc<Notify>,
+#[tokio::test]
+async fn ag_switch_modes_changes_the_next_request_and_saved_chat() -> anyhow::Result<()> {
+    use codex_protocol::openai_models::ReasoningEffort;
+    use tokio_util::sync::CancellationToken;
+
+    let (session, turn, _events) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::from_api_key("Test API Key"),
+        Vec::new(),
+        |config| {
+            config.model_reasoning_effort = Some(ReasoningEffort::Low);
+            config.plan_mode_reasoning_effort = Some(ReasoningEffort::High);
+        },
+    )
+    .await;
+    let finish = Arc::new(Notify::new());
+    session
+        .spawn_task(
+            Arc::clone(&turn),
+            Vec::new(),
+            HeldStepTask {
+                kind: TaskKind::Regular,
+                finish: Arc::clone(&finish),
+            },
+        )
+        .await;
+    let token = CancellationToken::new();
+    let first = session
+        .capture_step_context(Arc::clone(&turn), &token)
+        .await?;
+    let original = first.settings.effective_collaboration_mode();
+    assert!(
+        session
+            .switch_collaboration_mode("another-turn", ModeKind::Plan, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(session.collaboration_mode().await.mode, ModeKind::Default);
+    for (mode, effort) in [
+        (ModeKind::Plan, ReasoningEffort::High),
+        (ModeKind::Default, ReasoningEffort::Low),
+    ] {
+        session
+            .switch_collaboration_mode(&turn.sub_id, mode, None)
+            .await?;
+        let step = session
+            .capture_step_context(Arc::clone(&turn), &token)
+            .await?;
+        assert_eq!(step.mode(), mode);
+        assert_eq!(step.settings.reasoning_effort(), Some(&effort));
+        assert_eq!(
+            step.settings.model_info.slug,
+            first.settings.model_info.slug
+        );
+        let saved = session.thread_settings_snapshot().await;
+        assert_eq!(saved.collaboration_mode.mode, mode);
+        assert_eq!(saved.collaboration_mode.reasoning_effort(), Some(effort));
+        session.record_step_world_state_if_changed(&step).await?;
+        let items = raw_history_items(&session.clone_history().await);
+        let developer_texts = developer_input_texts(&items);
+        let instructions = developer_texts
+            .iter()
+            .rev()
+            .find(|text| text.contains("<collaboration_mode>"))
+            .expect("mode instructions");
+        assert!(instructions.contains(mode.display_name()));
+    }
+    assert_eq!(first.settings.effective_collaboration_mode(), original);
+    assert!(
+        session
+            .switch_collaboration_mode(&turn.sub_id, ModeKind::Plan, Some(&first))
+            .await
+            .is_err()
+    );
+    assert_eq!(session.collaboration_mode().await.mode, ModeKind::Default);
+    finish.notify_one();
+    Ok(())
+}
+
+pub(crate) struct HeldStepTask {
+    pub(crate) kind: TaskKind,
+    pub(crate) finish: Arc<Notify>,
 }
 
 impl SessionTask for HeldStepTask {

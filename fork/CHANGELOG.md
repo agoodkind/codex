@@ -2,6 +2,13 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #134](https://github.com/agoodkind/codex/pull/134)
+
+- Shift+Tab during startup toggles the saved mode before Codex sends the first prompt. If the mode is unavailable, Codex keeps the draft.
+- Shift+Tab and `/plan` can change the mode during a turn. The new `turn/mode/switch` operation applies the selection to the next model request and later turns. Running tools finish, and Codex skips pending tool calls from the previous mode.
+- An agent can call `enter_plan_mode` directly. After the operator selects Default or approves implementation, Codex asks before the agent can return to Plan in that turn.
+- Tests cover startup input, resumed conversations, live switches, queued tools, follow-up requests, and both answers to the confirmation prompt.
+
 ## [PR #131](https://github.com/agoodkind/codex/pull/131)
 
 - Codex continues working without announcing daemon or CLI restarts in chat. It reports update problems that block the task. The terminal keeps the F6 option to postpone an update.

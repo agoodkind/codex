@@ -72,7 +72,7 @@ impl RequestUserInputHandler {
             ));
         }
 
-        let mode = turn.collaboration_mode().mode;
+        let mode = step_context.mode();
         if let Some(message) = request_user_input_unavailable_message(mode, &self.available_modes) {
             return Err(FunctionCallError::RespondToModel(message));
         }

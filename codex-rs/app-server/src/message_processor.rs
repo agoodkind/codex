@@ -1167,6 +1167,7 @@ impl MessageProcessor {
             | ClientRequest::ThreadRevert { .. }
             | ClientRequest::ThreadSettingsUpdate { .. }
             | ClientRequest::ThreadEnvironmentAttach { .. }
+            | ClientRequest::TurnModeSwitch { .. }
             | ClientRequest::TurnSettingsUpdate { .. }
             | ClientRequest::ThreadDelete { .. }
             | ClientRequest::ThreadArchive { .. } => (Some(self.turn_admission.admit()?), false),
@@ -2020,6 +2021,11 @@ impl MessageProcessor {
             ClientRequest::TurnSteer { params, .. } => {
                 self.turn_processor
                     .turn_steer(&request_id, params, &self.thread_processor.background_tasks)
+                    .await
+            }
+            ClientRequest::TurnModeSwitch { params, .. } => {
+                self.turn_processor
+                    .turn_mode_switch(&request_id, params)
                     .await
             }
             ClientRequest::TurnSettingsUpdate { params, .. } => {

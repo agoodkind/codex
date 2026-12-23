@@ -1023,6 +1023,34 @@ async fn request_user_input_tool_respects_experimental_config_gate() {
 }
 
 #[tokio::test]
+async fn ag_enter_plan_mode_requires_an_interactive_root() {
+    let root = probe(|turn| {
+        turn.session_source = SessionSource::Cli;
+        set_features(turn, &[Feature::CodeMode, Feature::CodeModeOnly]);
+    })
+    .await;
+    root.assert_visible_contains(&["enter_plan_mode"]);
+    assert_eq!(
+        root.exposure("enter_plan_mode"),
+        ToolExposure::DirectModelOnly
+    );
+
+    let child = probe(|turn| {
+        turn.session_source = SessionSource::Cli;
+        turn.root_capabilities_restricted = true;
+    })
+    .await;
+    child.assert_registered_lacks(&["enter_plan_mode"]);
+
+    let exec = probe(|turn| {
+        turn.session_source = SessionSource::VSCode;
+        turn.app_server_client_name = Some("codex_exec".into());
+    })
+    .await;
+    exec.assert_registered_lacks(&["enter_plan_mode"]);
+}
+
+#[tokio::test]
 async fn update_plan_tool_respects_config_gate() {
     let disabled = probe(|_| {}).await;
     disabled.assert_visible_lacks(&["update_plan"]);

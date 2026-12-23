@@ -1201,6 +1201,12 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::TurnStartResponse,
     },
+    #[experimental("turn/mode/switch")]
+    TurnModeSwitch => "turn/mode/switch" {
+        params: v2::TurnModeSwitchParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::TurnModeSwitchResponse,
+    },
     #[experimental("turn/settings/update")]
     TurnSettingsUpdate => "turn/settings/update" {
         params: v2::TurnSettingsUpdateParams,

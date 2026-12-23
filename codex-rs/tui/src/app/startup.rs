@@ -1521,6 +1521,8 @@ See the Codex keymap documentation for supported actions and examples."
         let initial_session_started_at = Instant::now();
         let mut resumed_welcome = None;
         if let Some(started) = initial_started_thread {
+            // [ag] Resume and fork can finish replay while the composer still accepts mode keys.
+            app.chat_widget.defer_prompt_for_startup_mode();
             let thread_id = started.session.thread_id;
             // [ag] Restore completed voice captions before replay deduplicates saved replies.
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1601,6 +1603,9 @@ See the Codex keymap documentation for supported actions and examples."
             && let Err(err) = startup_draft.flush_pending_paste_newline(tui).await
         {
             return shutdown_on_startup_error(app_server, &mut other_backends, err).await;
+        }
+        if !startup_session_cancelled && !start_in_agents_overview {
+            startup_draft.handoff_mode(&mut app.chat_widget);
         }
         // Keep cancelled resume/fork text editable, but never carry confirmation to another session.
         let mut pending_startup_submission =

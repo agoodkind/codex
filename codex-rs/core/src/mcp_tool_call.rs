@@ -557,7 +557,7 @@ async fn handle_approved_mcp_tool_call(
         // The actor or review requirements may have changed during argument preparation.
         approval_application.validate_grant(sess, turn_context)?;
         let reason = sess
-            .tool_start_denial()
+            .tool_start_denial(step_context)
             .map_err(|error| McpAdmissionError(FunctionCallError::Fatal(error.to_string())))?;
         if let Some(reason) = reason {
             return Err(McpAdmissionError(FunctionCallError::RespondToModel(format!(

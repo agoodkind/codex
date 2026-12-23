@@ -14,6 +14,7 @@ use crate::tools::handlers::ConfigTool;
 use crate::tools::handlers::CurrentTimeHandler;
 use crate::tools::handlers::DynamicToolHandler;
 use crate::tools::handlers::ENVIRONMENT_ID_DESCRIPTION;
+use crate::tools::handlers::EnterPlanModeHandler;
 use crate::tools::handlers::EnvironmentInfoHandler;
 use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::handlers::ExecCommandHandlerOptions;
@@ -1615,6 +1616,11 @@ fn add_core_utility_tools(
 
     if turn_context.config.update_plan_enabled {
         registry.add(PlanHandler);
+    }
+
+    // [ag] Exclude mode changes from nested Code Mode calls.
+    if EnterPlanModeHandler::available(turn_context) {
+        registry.add_with_exposure(EnterPlanModeHandler, ToolExposure::DirectModelOnly);
     }
 
     if features.enabled(Feature::DeferredExecutor) {

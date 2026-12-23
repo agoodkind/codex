@@ -456,17 +456,18 @@ impl ChatWidget {
 
         match key_event {
             KeyEvent {
-                code: KeyCode::BackTab,
                 kind: KeyEventKind::Press,
                 ..
-            } if self.collaboration_modes_enabled()
-                && !self.bottom_pane.is_task_running()
+            } if key_hint::plain(KeyCode::BackTab).is_press(key_event)
+                && self.collaboration_modes_enabled()
                 && self.bottom_pane.no_modal_or_popup_active() =>
             {
                 if self.blocks_direct_input {
                     self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
-                } else {
+                } else if self.is_session_configured() {
                     self.cycle_collaboration_mode();
+                } else {
+                    self.toggle_startup_mode();
                 }
             }
             _ => {

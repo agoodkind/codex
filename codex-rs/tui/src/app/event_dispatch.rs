@@ -4466,6 +4466,12 @@ impl App {
             AppEvent::OpenReviewCustomPrompt => {
                 self.chat_widget.show_review_custom_prompt();
             }
+            AppEvent::SwitchTurnMode { thread_id, turn_id, mode } => {
+                if self.chat_widget.thread_id() == Some(thread_id) {
+                    let result = app_server.switch_turn_mode(thread_id, turn_id, mode).await;
+                    self.chat_widget.finish_mode_switch(mode, result);
+                }
+            }
             AppEvent::SubmitUserMessageWithMode {
                 text,
                 collaboration_mode,

@@ -397,6 +397,7 @@ impl ChatWidget {
         self.transcript.committed_turn_response = None;
         self.refresh_skills_for_current_cwd(/*force_reload*/ true);
         self.refresh_connector_mentions(/*force_refresh*/ false);
+        self.apply_startup_mode();
         let initial_user_message_pending = self.initial_user_message.is_some();
         self.submit_initial_user_message_if_pending();
         if self.mcp_startup_status.is_none()

@@ -10,6 +10,17 @@ use crate::backend_id::ThreadKey;
 use crate::bottom_pane::CommandPrefixHandling;
 use crate::bottom_pane::ComposerDraftSnapshot;
 
+// [ag] A protected view can delay the draft beyond the session configuration event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum StartupMode {
+    #[default]
+    Unchanged,
+    ReadingKeys,
+    Toggle,
+    Switching,
+    Rejected,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum SubmissionTarget {
     Startup,
@@ -25,6 +36,102 @@ pub(super) struct StartupSubmission {
 }
 
 impl ChatWidget {
+    pub(crate) fn defer_prompt_for_startup_mode(&mut self) {
+        if self.initial_user_message.is_some() {
+            self.input_queue.startup_mode = StartupMode::ReadingKeys;
+        }
+    }
+
+    pub(crate) fn finish_startup_mode_input(&mut self, toggle: bool) {
+        let deferred = self.input_queue.startup_mode == StartupMode::ReadingKeys;
+        if deferred {
+            self.input_queue.startup_mode = StartupMode::Unchanged;
+        }
+        if toggle {
+            self.toggle_startup_mode();
+        }
+        if deferred {
+            self.submit_initial_user_message_if_pending();
+        }
+    }
+
+    pub(crate) fn toggle_startup_mode(&mut self) {
+        if self.input_queue.startup_mode == StartupMode::Toggle {
+            self.input_queue.startup_mode = StartupMode::Unchanged;
+            self.refresh_startup_hint();
+            return;
+        }
+        self.input_queue.startup_mode = StartupMode::Toggle;
+        if self.is_session_configured() {
+            self.apply_startup_mode();
+        } else {
+            self.refresh_startup_hint();
+        }
+    }
+
+    pub(super) fn apply_startup_mode(&mut self) {
+        if self.input_queue.startup_mode != StartupMode::Toggle {
+            return;
+        }
+        self.input_queue.startup_mode = StartupMode::Unchanged;
+        self.refresh_startup_hint();
+        let target = match self.active_mode_kind() {
+            ModeKind::Plan => ModeKind::Default,
+            ModeKind::Default => ModeKind::Plan,
+        };
+        if !self.blocks_direct_input
+            && !self.read_only_history
+            && !self.is_read_only_view()
+            && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, target)
+        {
+            self.set_collaboration_mask_from_user_action(mask);
+            if self.turn_lifecycle.pending_mode.is_some() {
+                self.input_queue.startup_mode = StartupMode::Switching;
+            } else if self.active_mode_kind() != target {
+                self.reject_startup_mode();
+            }
+            return;
+        }
+
+        self.reject_startup_mode();
+        self.add_error_message(format!(
+            "Cannot switch to {} mode in this chat. Check the mode before submitting.",
+            target.display_name()
+        ));
+    }
+
+    pub(super) fn finish_startup_mode_switch(&mut self, accepted: bool) {
+        if self.input_queue.startup_mode != StartupMode::Switching {
+            return;
+        }
+        if !accepted {
+            self.reject_startup_mode();
+        } else if self.turn_lifecycle.pending_mode.is_none() {
+            self.input_queue.startup_mode = StartupMode::Unchanged;
+            self.submit_initial_user_message_if_pending();
+        }
+    }
+
+    fn reject_startup_mode(&mut self) {
+        self.input_queue.startup_mode = StartupMode::Rejected;
+        self.cancel_startup_submission();
+        self.input_queue.recovered_queue |= self.input_queue.has_queued_follow_up_messages();
+        if let Some(message) = self.initial_user_message.take() {
+            self.restore_user_message_to_composer(message);
+        }
+    }
+
+    fn refresh_startup_hint(&mut self) {
+        if self.input_queue.startup_submission.is_some() {
+            self.show_startup_submission_hint();
+        } else if self.input_queue.startup_mode == StartupMode::Toggle {
+            self.bottom_pane
+                .set_footer_hint_override(Some(vec![("Plan pending".into(), String::new())]));
+        } else {
+            self.bottom_pane.set_footer_hint_override(None);
+        }
+    }
+
     /// Keep recovery current while startup still owns an unsent, handed-off draft.
     pub(super) fn refresh_startup_recovery(&self) {
         crate::startup_recovery::refresh_after_handoff(|| {
@@ -42,6 +149,10 @@ impl ChatWidget {
         let destination_has_content = !self.bottom_pane.composer_is_empty()
             || !self.bottom_pane.composer_pending_pastes().is_empty();
         self.restore_startup_draft_when_ready(pending_draft);
+        if self.input_queue.startup_mode == StartupMode::Rejected {
+            self.input_queue.startup_mode = StartupMode::Unchanged;
+            *pending_submission = false;
+        }
         if self.blocks_direct_input {
             *pending_submission = false;
             self.cancel_startup_submission();
@@ -81,6 +192,7 @@ impl ChatWidget {
         }
         if pending_draft.is_some()
             || !self.is_session_configured()
+            || self.turn_lifecycle.pending_mode.is_some()
             || self
                 .effective_collaboration_mode()
                 .model()
@@ -132,7 +244,7 @@ impl ChatWidget {
     /// Cancel only the intent; the editor keeps the complete draft for editing or recovery.
     pub(crate) fn cancel_startup_submission(&mut self) {
         if self.input_queue.startup_submission.take().is_some() {
-            self.bottom_pane.set_footer_hint_override(/*items*/ None);
+            self.refresh_startup_hint();
             self.refresh_startup_recovery();
         }
     }
@@ -153,6 +265,9 @@ impl ChatWidget {
             return true;
         }
         if self.startup_submission_has_protected_input() {
+            return false;
+        }
+        if !self.cloud_submission_pending() && key_hint::plain(KeyCode::BackTab).is_press(key) {
             return false;
         }
         if self.bottom_pane.is_startup_submit_key(key) {
@@ -215,6 +330,8 @@ impl ChatWidget {
     pub(super) fn show_startup_submission_hint(&mut self) {
         let (label, cancel) = if self.cloud_submission_pending() {
             ("Queued for Cloud", "edit/cancel")
+        } else if self.input_queue.startup_mode == StartupMode::Toggle {
+            ("Plan pending · Waiting for startup", "cancel")
         } else {
             ("Waiting for startup", "cancel")
         };

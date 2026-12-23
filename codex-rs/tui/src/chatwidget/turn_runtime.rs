@@ -110,9 +110,17 @@ impl ChatWidget {
             self.turn_lifecycle.persistent_turn =
                 self.accepted_reasoning_effort() == Some(ReasoningEffortConfig::Persistent);
         }
+        let awaiting_start = self.input_queue.user_turn_pending_start
+            && !self.turn_lifecycle.is_running_or_admitted();
         self.input_queue.user_turn_pending_start = false;
         self.reset_safety_buffering_for_turn_start();
         self.turn_lifecycle.start(Instant::now());
+        if awaiting_start
+            && let Some(mode) = self.turn_lifecycle.pending_mode
+            && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, mode)
+        {
+            self.set_collaboration_mask_from_user_action(mask);
+        }
         self.transcript.reset_turn_flags();
         self.adaptive_chunking.reset();
         if self.plan_stream_controller.take().is_some() {
@@ -460,6 +468,12 @@ impl ChatWidget {
     pub(crate) fn handle_turn_start_rejection(&mut self, message: String) -> bool {
         if !self.input_queue.user_turn_pending_start {
             return false;
+        }
+        if let Some(mode) = self.turn_lifecycle.pending_mode {
+            self.finish_mode_switch(
+                mode,
+                Err(color_eyre::eyre::eyre!("The turn did not start.")),
+            );
         }
         self.on_error(message);
         true

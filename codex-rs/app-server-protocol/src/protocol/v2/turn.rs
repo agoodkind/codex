@@ -39,6 +39,21 @@ pub enum TurnStatus {
 }
 
 // Turn APIs
+/// Select the mode for the next model request and subsequent turns in this thread.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+pub struct TurnModeSwitchParams {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub mode: codex_protocol::config_types::ModeKind,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct TurnModeSwitchResponse {}
+
 /// Experimental settings changes for one running turn, not future turns.
 /// Unsupported fields are rejected rather than silently ignored.
 /// Any live task kind may accept publication. Child sessions and consumers of
