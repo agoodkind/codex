@@ -377,14 +377,14 @@ async fn first_cloud_prompt(
     Err(color_eyre::eyre::eyre!("First Cloud prompt unavailable"))
 }
 
-/// Constrain generated metadata to one nonempty title within the display limit.
+/// Require three to five hyphen-separated words within the display limit.
 pub(super) fn thread_title_output_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
             "title": {
                 "type": "string",
-                "minLength": 1,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+){2,4}$",
                 "maxLength": THREAD_TITLE_MAX_CHARS,
             },
         },
@@ -395,11 +395,10 @@ pub(super) fn thread_title_output_schema() -> Value {
 
 fn thread_title_instructions() -> String {
     format!(
-        "Generate a short kebab-case title that captures the main topic of this conversation. \
-         Use exactly three lowercase words separated by hyphens, at most {THREAD_TITLE_MAX_CHARS} \
-         characters in total. Choose specific words that help the user recognize the conversation. \
-         Examples include fix-login-bug, add-auth-feature, refactor-api-client, and debug-test-failures. \
-         Do not answer the request."
+        "Write a title for the main task. Use 3 to 5 words and separate them with single hyphens. \
+         Use only lowercase letters a-z and digits 0-9. Keep the title within \
+         {THREAD_TITLE_MAX_CHARS} characters, including hyphens. Examples include fix-login-timeout, \
+         debug-ipv6-dns-failures, and fix-duplicate-email-delivery-bug. Do not answer the request."
     )
 }
 
@@ -479,11 +478,9 @@ pub(super) fn rename_prompt(current_title: Option<&str>) -> String {
 pub(super) fn review_prompt(current_title: &str) -> String {
     format!(
         "{}\nCurrent title: {}\n\
-         Return the current title exactly if it still identifies this conversation. \
-         Keep it for deeper discussion, progress toward the same goal, or brief detours. \
-         Change it only if the task has become clearer and the title is vague, the title is \
-         inaccurate, or the conversation has established a different primary task. \
-         Name one subject. When in doubt, keep the current title. \
+         Replace the current title if it breaks the format above, is inaccurate, or the main task \
+         has changed. Replace a vague title when the task becomes clearer. Otherwise return the \
+         current title exactly, even after follow-up questions or brief detours. \
          Return only a JSON object with a single string field called title.",
         thread_title_instructions(),
         json!(current_title)
@@ -503,9 +500,9 @@ pub(super) fn parse_thread_title(response: &str) -> Option<String> {
     if title.chars().count() > THREAD_TITLE_MAX_CHARS {
         return None;
     }
-    let mut words = title.split('-');
-    for _ in 0..3 {
-        let word = words.next()?;
+    let mut word_count = 0;
+    for word in title.split('-') {
+        word_count += 1;
         if word.is_empty()
             || !word
                 .chars()
@@ -514,7 +511,7 @@ pub(super) fn parse_thread_title(response: &str) -> Option<String> {
             return None;
         }
     }
-    words.next().is_none().then_some(title)
+    (3..=5).contains(&word_count).then_some(title)
 }
 
 #[cfg(test)]

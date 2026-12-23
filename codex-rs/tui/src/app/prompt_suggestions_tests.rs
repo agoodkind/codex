@@ -330,6 +330,7 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
         assert_eq!(params.thread_id, thread.to_string());
         assert_eq!(params.expected_turn_id, "latest");
         assert_eq!(params.allow_in_progress_turn, manual);
+        assert_eq!(params.output_schema, None);
         assert_eq!(params.effort, Some(ReasoningEffortConfig::Low));
         assert_eq!(params.model, None);
         if timeout {

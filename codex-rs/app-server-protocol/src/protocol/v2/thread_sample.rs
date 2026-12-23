@@ -7,6 +7,7 @@ use crate::TS;
 use codex_protocol::openai_models::ReasoningEffort;
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Value as JsonValue;
 use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, JsonSchema, TS)]
@@ -20,6 +21,10 @@ pub struct ThreadSampleParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_in_progress_turn: bool,
     pub prompt: String,
+    /// Constrain the sample response to this JSON Schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub output_schema: Option<JsonValue>,
     /// Send provisional assistant text via `thread/sample/textDelta` before the RPC completes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stream: bool,

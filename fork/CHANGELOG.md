@@ -9,6 +9,17 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - An agent can call `enter_plan_mode` directly. After the operator selects Default or approves implementation, Codex asks before the agent can return to Plan in that turn.
 - Tests cover startup input, resumed conversations, live switches, queued tools, follow-up requests, and both answers to the confirmation prompt.
 
+## [PR #132](https://github.com/agoodkind/codex/pull/132)
+
+- Codex accepts generated chat titles with three to five words and up to 36 characters, including hyphens. The first title, bare `/rename`, and automatic reviews use the same output schema.
+- The experimental `thread/sample` method accepts an optional `outputSchema` for one response. Prompt suggestions omit it.
+- Tests check word counts and separators. A terminal test verifies the first title, a rename with one press of Enter, and the automatic review after five turns.
+
+## [PR #130](https://github.com/agoodkind/codex/pull/130)
+
+- Bare `/rename` and automatic title reviews use recent conversation text and omit tool results. Paginated chats avoid a second read of the full history. The title model setting stays the same.
+- A regression test checks message order, recent requests and replies, and both ends of long messages with Unicode text.
+
 ## [PR #127](https://github.com/agoodkind/codex/pull/127)
 
 - The Fork tab in `/config` groups questions, suggestions, background models, chat titles, compaction, prompt hooks, provider models, draft shortcuts, and Mac Keychain access.

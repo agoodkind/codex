@@ -803,10 +803,23 @@ async fn cloud_manual_rename_can_retry_after_an_in_flight_automatic_write() -> c
 }
 
 #[test]
-fn ag_generated_titles_require_three_lowercase_words() {
+fn ag_generated_titles_require_three_to_five_words() {
+    let schema = super::thread_title_output_schema();
+    let pattern = schema["properties"]["title"]["pattern"].as_str().unwrap();
+    let format = regex_lite::Regex::new(pattern).unwrap();
+    for title in [
+        "fix-login-timeout",
+        "debug-fork-auto-rename",
+        "fix-missing-chat-title-updates",
+    ] {
+        let response = serde_json::json!({ "title": title }).to_string();
+        assert!(format.is_match(title), "{title}");
+        assert_eq!(parse_thread_title(&response).as_deref(), Some(title));
+    }
+
     for title in [
         "fix-login",
-        "fix-login-timeout-error",
+        "fix-the-missing-chat-title-bug",
         "fix--timeout",
         "-login-timeout",
         "fix-login-",
@@ -820,6 +833,7 @@ fn ag_generated_titles_require_three_lowercase_words() {
         "fix-login-🚀",
     ] {
         let response = serde_json::json!({ "title": title }).to_string();
+        assert!(!format.is_match(title), "{title}");
         assert_eq!(parse_thread_title(&response), None, "response: {response}");
     }
 }
