@@ -479,6 +479,10 @@ Direct client input to V2 workers remains restricted.
 
 Enable `experimentalApi` to use `thread/sample`.
 
+When `threadSource` is `"thread_title"`, the server selects recent user requests
+and assistant replies from the active conversation. It excludes tool calls,
+tool results, and media. Other samples retain the conversation’s model context.
+
 Set `outputSchema` to constrain the model’s response for one sample. For example,
 this schema requests a JSON object with a single string field.
 

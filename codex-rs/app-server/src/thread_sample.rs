@@ -47,6 +47,7 @@ use codex_rollout::ResumedHistory;
 use codex_thread_store::ListTurnsParams;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::SortDirection;
+use codex_thread_store::StoredModelContext;
 use codex_thread_store::StoredTurnItemsView;
 use codex_thread_store::StoredTurnStatus;
 use codex_thread_store::ThreadStore;
@@ -149,6 +150,8 @@ pub(crate) async fn generate_sample(
     .map_err(|_| internal_error("sample timed out"))?
 }
 
+mod title_history;
+
 impl SampleTask {
     async fn run(
         self,
@@ -183,13 +186,28 @@ impl SampleTask {
             .flush_rollout()
             .await
             .map_err(|error| internal_error(error.to_string()))?;
-        let history = store
-            .load_latest_model_context(LoadThreadHistoryParams {
+        let source = params
+            .thread_source
+            .map(ThreadSource::from)
+            .unwrap_or_else(|| ThreadSource::Feature("thread_sample".to_string()));
+        let title = source.as_str() == "thread_title";
+        // [ag] Paginated chats validate the turn separately. Only legacy chats
+        // need the saved messages to identify the latest turn for a title.
+        let mut history = if title && snapshot.history_mode == ThreadHistoryMode::Paginated {
+            StoredModelContext {
                 thread_id: id,
-                include_archived: false,
-            })
-            .await
-            .map_err(|error| invalid_request(error.to_string()))?;
+                items: Vec::new(),
+                revision: None,
+            }
+        } else {
+            store
+                .load_latest_model_context(LoadThreadHistoryParams {
+                    thread_id: id,
+                    include_archived: false,
+                })
+                .await
+                .map_err(|error| invalid_request(error.to_string()))?
+        };
         let latest_turn_in_progress = match snapshot.history_mode {
             ThreadHistoryMode::Legacy => build_legacy_api_turns_from_rollout_items(&history.items)
                 .last()
@@ -292,10 +310,6 @@ impl SampleTask {
         options.thread_extension_init.insert(SampleThread);
         let changed = options.config.model_provider_id != snapshot.model_provider_id
             || model_id != snapshot.model;
-        let source = params
-            .thread_source
-            .map(ThreadSource::from)
-            .unwrap_or_else(|| ThreadSource::Feature("thread_sample".to_string()));
         let provider = &options.config.model_provider;
         let supported = |effort: &codex_protocol::openai_models::ReasoningEffort| {
             model
@@ -323,6 +337,10 @@ impl SampleTask {
                 })
                 .map(Some)
         };
+        if title {
+            history.items = title_history::recent_messages(parent_history.items());
+            history.revision = None;
+        }
         options.session_source = Some(SessionSource::Custom("thread_sample".to_string()));
         options.thread_source = Some(source);
         options.parent_trace = trace.clone();

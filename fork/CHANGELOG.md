@@ -8,6 +8,11 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - The experimental `thread/sample` method accepts an optional `outputSchema` for one response. Prompt suggestions omit it.
 - Tests check word counts and separators. A terminal test verifies the first title, a rename with one press of Enter, and the automatic review after five turns.
 
+## [PR #130](https://github.com/agoodkind/codex/pull/130)
+
+- Bare `/rename` and automatic title reviews use recent conversation text and omit tool results. Paginated chats avoid a second read of the full history. The title model setting stays the same.
+- A regression test checks message order, recent requests and replies, and both ends of long messages with Unicode text.
+
 ## [PR #127](https://github.com/agoodkind/codex/pull/127)
 
 - The Fork tab in `/config` groups questions, suggestions, background models, chat titles, compaction, prompt hooks, provider models, draft shortcuts, and Mac Keychain access.
