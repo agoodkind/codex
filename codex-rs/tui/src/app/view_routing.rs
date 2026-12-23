@@ -349,11 +349,6 @@ impl ThreadView {
             {
                 return;
             }
-            AppEvent::CloudAccountSkillsLoaded { request_id, .. }
-                if self.chat_widget.pending_cloud_skills_refresh != Some(request_id) =>
-            {
-                return;
-            }
             AppEvent::PluginMentionsLoaded {
                 generation,
                 request_id,
@@ -454,7 +449,6 @@ impl ThreadView {
             | AppEvent::FetchModels { .. }
             | AppEvent::ModelsLoaded { .. }
             | AppEvent::ApiKeyCompatModelsLoaded { .. }
-            | AppEvent::CloudAccountSkillsLoaded { .. }
             | AppEvent::RefreshCloudSkillPicker
             | AppEvent::RefreshCloudPluginPicker
             | AppEvent::RefreshPluginMentions

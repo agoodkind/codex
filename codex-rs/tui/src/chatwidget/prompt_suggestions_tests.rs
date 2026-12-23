@@ -53,6 +53,7 @@ async fn ag_prompt_suggestion_follows_completed_and_failed_live_turns_once() {
                 thread_id.to_string(),
                 turn.id.clone(),
                 ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     id: "answer".into(),
                     text: "Done".into(),
                     phase: None,

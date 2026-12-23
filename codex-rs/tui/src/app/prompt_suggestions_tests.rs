@@ -160,6 +160,7 @@ async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Resul
                 turn_id,
                 status,
                 vec![ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     id: format!("answer-{turn_id}"),
                     text: "Done".into(),
                     phase: None,

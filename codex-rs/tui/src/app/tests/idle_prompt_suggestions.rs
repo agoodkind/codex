@@ -258,6 +258,7 @@ async fn check_background_replies(storage: SideChatStorage) -> Result<()> {
     ] {
         assert_ne!(app.active_thread_id(), Some(id));
         let answer = ThreadItemPayload::AgentMessage {
+            file_environment: None,
             id: "reply".into(),
             text: "Fixed the timeout.".into(),
             phase: None,

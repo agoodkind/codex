@@ -46,7 +46,7 @@ impl ChatWidget {
         // [ag] Retain one cancellable draft while the server and image decoder work.
         let id = uuid::Uuid::new_v4();
         let images = message.local_images.clone();
-        let remote_bytes = message.remote_image_urls.iter().map(String::len).sum();
+        let remote_bytes = message.remote_image_urls.iter().map(|url| url.len()).sum();
         let snapshot = self.snapshot_local_images;
         let handle = self.mcp_commands.handle.clone();
 

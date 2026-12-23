@@ -2,6 +2,13 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #133](https://github.com/agoodkind/codex/pull/133)
+
+- Codex 0.180.0 replaces 0.179.0 as the upstream base. Schemas for the app server protocol include the new upstream fields and the fork fields.
+- When a question title contains `$` or `@`, a recovered answer draft quotes the title with `> Re:`. The title can no longer attach a skill or plugin when the user sends the draft.
+- Command output that a server update has copied stays valid only until a terminal closes. The update then copies the remaining results again.
+- After a provider change, prewarmed requests and the first request use the instructions for the selected model.
+
 ## [PR #134](https://github.com/agoodkind/codex/pull/134)
 
 - Shift+Tab during startup toggles the saved mode before Codex sends the first prompt. If the mode is unavailable, Codex keeps the draft.

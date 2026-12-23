@@ -19,6 +19,8 @@ use codex_protocol::mcp::ClientMcpExtensions;
 use codex_rmcp_client::InProcessTransportFactory;
 use codex_rmcp_client::RmcpClient;
 use codex_rmcp_client::SendElicitation;
+use codex_rmcp_client::ToolCallOptions;
+use codex_rmcp_client::ToolCallTimeout;
 use futures::future::BoxFuture;
 use rmcp::model::CallToolResult;
 use rmcp::model::ServerCapabilities;
@@ -155,12 +157,12 @@ impl McpConnectionSet {
         name: String,
         arguments: Option<Value>,
         metadata: impl Fn(&ServerCapabilities) -> Result<Option<Value>> + Send + Sync,
-        timeout: Option<Duration>,
+        options: ToolCallOptions<'_>,
         admit: impl Fn() -> Result<()> + Send + Sync,
     ) -> Result<CallToolResult> {
         let Some(host) = self.browser_host.as_ref().filter(|h| &h.key == key) else {
             return client
-                .call_tool(name, arguments, metadata, timeout, admit)
+                .call_tool(name, arguments, metadata, options, admit)
                 .await;
         };
         let config = self
@@ -173,7 +175,11 @@ impl McpConnectionSet {
         }
         let start = tokio::time::Instant::now();
         let connect = host.session.get_or_try_init(|| host.connect(config));
-        let session = match timeout {
+        let limit = match options.timeout {
+            ToolCallTimeout::Overall(limit) => limit,
+            ToolCallTimeout::PerRequest { initial, .. } => Some(initial),
+        };
+        let session = match limit {
             Some(limit) => tokio::time::timeout(limit, connect)
                 .await
                 .context("Chrome tool host startup timed out")??,
@@ -184,7 +190,20 @@ impl McpConnectionSet {
                 name,
                 arguments,
                 metadata,
-                timeout.map(|duration| duration.saturating_sub(start.elapsed())),
+                ToolCallOptions {
+                    timeout: match options.timeout {
+                        ToolCallTimeout::Overall(limit) => ToolCallTimeout::Overall(
+                            limit.map(|duration| duration.saturating_sub(start.elapsed())),
+                        ),
+                        ToolCallTimeout::PerRequest { initial, follow_up } => {
+                            ToolCallTimeout::PerRequest {
+                                initial: initial.saturating_sub(start.elapsed()),
+                                follow_up,
+                            }
+                        }
+                    },
+                    on_progress: options.on_progress,
+                },
                 None,
                 admit,
             )

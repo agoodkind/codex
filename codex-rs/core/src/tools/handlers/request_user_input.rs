@@ -101,7 +101,10 @@ impl RequestUserInputHandler {
                 })
                 .collect();
             return super::request_user_input_async::publish_questions(
-                &session, &turn, call_id, questions,
+                &session,
+                &step_context,
+                call_id,
+                questions,
             )
             .await;
         }

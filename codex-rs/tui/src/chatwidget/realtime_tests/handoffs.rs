@@ -181,6 +181,7 @@ async fn delegated_async_question_stays_local_after_its_turn_ends() {
         user_item("<realtime_delegation><input>choose</input></realtime_delegation>"),
     );
     let answer = ThreadItemPayload::AgentMessage {
+        file_environment: None,
         moderation: None,
         id: "question-answer".into(),
         text: "Which option?".into(),

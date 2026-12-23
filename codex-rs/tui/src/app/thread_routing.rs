@@ -698,8 +698,6 @@ impl App {
             return Ok(());
         }
 
-        crate::session_log::log_outbound_op(&op);
-
         if self.try_resolve_app_server_request(thread_id, &op).await? {
             return Ok(());
         }
@@ -1220,7 +1218,9 @@ impl App {
             // Another client can resolve a prompt while our reply is queued.
             return Ok(matches!(
                 op,
-                AppCommand::UserInputAnswer { .. } | AppCommand::RequestPermissionsResponse { .. }
+                AppCommand::UserInputAnswer { .. }
+                    | AppCommand::RequestPermissionsResponse { .. }
+                    | AppCommand::ResolveAppSignIn { .. }
             ));
         };
         let Some(reply) = resolution.request.reply else {
@@ -1339,6 +1339,7 @@ impl App {
                 notification,
                 ServerNotification::TurnStarted(_)
                     | ServerNotification::TurnCompleted(_)
+                    | ServerNotification::ItemStarted(_)
                     | ServerNotification::ItemCompleted(_)
             )
             && (focused || retained)
@@ -2200,14 +2201,7 @@ impl App {
             .as_ref()
             .is_some_and(|session| session.collaboration_mode.is_some());
         let keep_composer = self.chat_widget.cloud_connection_pending();
-        let live = snapshot.events.iter().filter_map(|event| match event {
-            ThreadBufferedEvent::Notification(n) => match n.as_ref() {
-                ServerNotification::TurnStarted(n) => Some(&n.turn),
-                ServerNotification::TurnCompleted(n) => Some(&n.turn),
-                _ => None,
-            },
-            _ => None,
-        });
+        let live = snapshot.events.iter().filter_map(ThreadBufferedEvent::turn);
         let turns = snapshot.turns.iter().chain(live);
         if keep_composer {
             let editor = &mut self.chat_widget;
@@ -2221,6 +2215,8 @@ impl App {
             if editor.thread_stream_disconnected || editor.needs_question_answer_history() {
                 editor.recover_questions(&snapshot.turns);
             }
+        } else if let Some(input) = snapshot.input_state.as_mut() {
+            input.reconcile_reopened_queue(turns.clone());
         }
         if let Some(session) = snapshot.session {
             if session.reasoning_effort != Some(ReasoningEffortConfig::Ultra) {

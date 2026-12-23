@@ -60,7 +60,7 @@ impl Drop for Package {
 pub fn package(test: &str) -> Result<Option<PathBuf>> {
     let source = std::env::current_exe()?;
     if source.file_name().is_some_and(|name| name == APP) {
-        codex_build_info::BuildInfo::initialize(BUILD_COMMIT);
+        codex_build_info::BuildInfo::initialize(BUILD_COMMIT, None);
         return Ok(Some(
             source
                 .parent()
@@ -183,7 +183,7 @@ fn helper() -> Result<()> {
                         .map_err(anyhow::Error::msg)?,
                 }
             }
-            Message::ApplyAnswer { sdp } if stage == Stage::Answer => {
+            Message::ApplyAnswer { sdp, .. } if stage == Stage::Answer => {
                 ensure!(
                     sdp.into_sdp() == "synthetic-answer",
                     "unexpected fixture answer"
