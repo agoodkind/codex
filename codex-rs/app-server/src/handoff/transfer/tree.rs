@@ -11,6 +11,7 @@ use std::collections::HashSet;
 pub(super) struct TemporaryChat {
     id: ThreadId,
     pub(super) history: Arc<Vec<RolloutItem>>,
+    pub(super) side_chat: Option<Arc<codex_core::TemporarySideChatHistory>>,
     pub(super) developer_instructions: Option<String>,
 }
 
@@ -109,6 +110,7 @@ impl Transfer {
             Some(Arc::new(TemporaryChat {
                 id,
                 history: Arc::new(history),
+                side_chat: thread.thread_extension_data().get(),
                 developer_instructions: thread.config().await.developer_instructions.clone(),
             }))
         } else {

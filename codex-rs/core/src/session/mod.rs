@@ -306,6 +306,8 @@ pub(crate) use sampling_interrupt::SamplingInterrupt;
 pub(crate) mod command_approval;
 #[allow(clippy::module_inception)]
 pub(crate) mod session;
+// [ag] Preserve side chat history for standalone forks.
+pub(crate) mod side_chat;
 pub(crate) mod startup_prewarm;
 mod step_activation;
 pub(crate) mod step_context;
@@ -6287,6 +6289,7 @@ impl Session {
     }
 
     pub(crate) async fn persist_rollout_items(&self, items: &[RolloutItem]) -> bool {
+        self.record_temporary_side_chat(items);
         Self::append_rollout_items(
             self.live_thread(),
             &self.services.local_agent_runtime,

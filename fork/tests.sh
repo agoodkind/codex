@@ -28,6 +28,7 @@ readonly BUILD_ARGS=(
     -p codex-app-server-transport
     -p codex-protocol
     -p codex-core
+    -p codex-thread-store
     -p codex-hooks
     -p codex-mcp
     -p codex-message-history

@@ -1252,6 +1252,18 @@ impl Session {
             config.guardian_async_context_budgeting(),
         ));
         thread_extension_data.insert_arc(Arc::clone(&guardian_evidence));
+        if config.ephemeral
+            && matches!(&initial_history, InitialHistory::Forked(_))
+            && session_configuration
+                .thread_source
+                .as_ref()
+                .map(ThreadSource::as_str)
+                == Some(ThreadSource::TUI_SIDE_CHAT)
+        {
+            thread_extension_data.insert(super::side_chat::TemporarySideChatHistory::new(
+                &fork_persistence,
+            ));
+        }
         // Kick off independent async setup tasks in parallel to reduce startup latency.
         //
         // - initialize thread persistence with new or resumed session info

@@ -28,6 +28,10 @@ use crate::ThreadStoreResult;
 #[path = "model_context_tests.rs"]
 mod tests;
 
+// [ag] Copy the full transcript when forking a side chat.
+#[path = "side_chat_fork.rs"]
+mod side_chat_fork;
+
 /// Loads rollout items needed to reconstruct the latest model-visible context.
 ///
 /// Paginated JSONL rollouts use a reverse scan. It stops at the newest `CompactedItem` with both
@@ -174,11 +178,20 @@ async fn scan_model_context_from_lineage(
     lineage: RolloutLineage,
 ) -> ThreadStoreResult<Vec<RolloutItem>> {
     let reads = lineage.reads.clone();
-    let (mut items, segments) = scan_stored_context(lineage).await?;
+    let (items, segments) = scan_stored_context(lineage).await?;
+    hydrate_segments(codex_home, &reads, items, segments).await
+}
+
+async fn hydrate_segments(
+    codex_home: &Path,
+    reads: &super::rollout_lineage::AncestorReads,
+    mut items: Vec<RolloutItem>,
+    segments: ScannedSegments,
+) -> ThreadStoreResult<Vec<RolloutItem>> {
     let mut remaining = items.as_mut_slice();
     for (path, count) in segments.into_iter().rev() {
         let (batch, rest) = remaining.split_at_mut(count);
-        rollout_image_hydration::hydrate_history_images(codex_home, &path, batch, &reads).await?;
+        rollout_image_hydration::hydrate_history_images(codex_home, &path, batch, reads).await?;
         remaining = rest;
     }
     Ok(items)
@@ -201,8 +214,17 @@ async fn scan_stored_context(
 /// Each scan honors the same frozen offsets and cancellation signal.
 async fn scan_lineage<T: Send + 'static>(
     lineage: RolloutLineage,
+    state: T,
+    visit: impl FnMut(&mut T, RolloutItem) -> bool + Send + 'static,
+) -> ThreadStoreResult<(T, ScannedSegments)> {
+    scan_lineage_with_policy(lineage, state, visit, /*require_complete*/ false).await
+}
+
+async fn scan_lineage_with_policy<T: Send + 'static>(
+    lineage: RolloutLineage,
     mut state: T,
     mut visit: impl FnMut(&mut T, RolloutItem) -> bool + Send + 'static,
+    require_complete: bool,
 ) -> ThreadStoreResult<(T, ScannedSegments)> {
     let (stop, keep_running) = tokio::sync::oneshot::channel::<()>();
     let scan = tokio::task::spawn_blocking(move || {
@@ -215,8 +237,12 @@ async fn scan_lineage<T: Send + 'static>(
                 None => ReverseJsonlScanner::new(file)?,
             };
             while let Some(outcome) = scanner.scan_next_rollout_line()? {
-                let ScanOutcome::Parsed(line) = outcome else {
-                    continue;
+                let line = match outcome {
+                    ScanOutcome::Parsed(line) => line,
+                    ScanOutcome::Rejected(err) if require_complete => {
+                        return Err(io::Error::other(err));
+                    }
+                    ScanOutcome::Rejected(_) => continue,
                 };
                 if matches!(line.item, RolloutItem::SessionMeta(_)) {
                     break;

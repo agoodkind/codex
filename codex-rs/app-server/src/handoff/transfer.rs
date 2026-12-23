@@ -515,6 +515,15 @@ async fn load_root(processor: &MessageProcessor, transfer: &Transfer) -> Result<
             .await
             .map_err(|error| anyhow::anyhow!("Cannot load chat {id}: {}", error.message))?;
         let thread = threads.thread_manager.get_thread(id).await?;
+        if let Some(history) = transfer
+            .temporary
+            .as_ref()
+            .and_then(|chat| chat.side_chat.as_ref())
+        {
+            thread
+                .thread_extension_data()
+                .insert_arc(Arc::clone(history));
+        }
         validate(&thread, transfer).await
     }
     .await;

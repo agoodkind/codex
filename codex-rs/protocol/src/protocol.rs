@@ -3468,6 +3468,8 @@ pub enum ThreadSource {
 
 impl ThreadSource {
     pub const TUI_SIDE_CHAT: &str = "tui_side_chat";
+    // [ag] The server creates a user thread when the terminal requests this fork.
+    pub const TUI_SIDE_CHAT_FORK: &str = "tui_side_chat_fork";
 
     pub fn as_str(&self) -> &str {
         match self {

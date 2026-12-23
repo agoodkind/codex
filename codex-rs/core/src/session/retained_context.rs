@@ -282,6 +282,7 @@ impl Session {
         settings: Option<OwnedSemaphorePermit>,
     ) -> Option<JoinHandle<()>> {
         let live_thread = self.live_thread().cloned();
+        self.record_temporary_side_chat(&items);
         let runtime = self.services.local_agent_runtime.clone();
         let thread_id = self.thread_id;
         let mut append = Box::pin(async move {

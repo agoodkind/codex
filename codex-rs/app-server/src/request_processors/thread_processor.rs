@@ -67,6 +67,7 @@ use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::plain_output_text;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::ThreadHistoryMode;
+use codex_protocol::protocol::ThreadSource;
 use codex_thread_store::ImageHydration;
 use codex_thread_store::LocalHistoryAccount;
 use codex_thread_store::PendingDaybreakPreference;
@@ -5889,9 +5890,48 @@ impl ThreadRequestProcessor {
                 "`experimentalPredictionMode` requires a thread id without a path or turn cutoff",
             ));
         }
-        // [ag] Use live context for suggestions in temporary side chats.
-        // A temporary side chat keeps its model context only in the running session.
-        let (source_thread_id, source_thread, loaded_parent, live_history) = if ephemeral
+        // [ag] Only the subscribed client can request a saved copy of a live side chat.
+        let side_fork = matches!(&thread_source, Some(codex_app_server_protocol::ThreadSource::Feature(name)) if name == ThreadSource::TUI_SIDE_CHAT_FORK);
+        let mut side_cwd = None;
+        let (source_thread_id, source_thread, loaded_parent, live_history) = if side_fork {
+            if ephemeral
+                || attach_to_source
+                || path.is_some()
+                || last_turn_id.is_some()
+                || before_turn_id.is_some()
+                || defer_goal_continuation
+            {
+                return Err(invalid_request(
+                    "Fork a side chat by ID into a standalone saved chat.",
+                ));
+            }
+            let id = ThreadId::from_string(&thread_id)
+                .map_err(|_| invalid_request("Invalid side chat ID."))?;
+            if !self
+                .thread_state_manager
+                .subscribed_connection_ids(id)
+                .await
+                .contains(&request_id.connection_id)
+            {
+                return Err(invalid_request("Open the side chat before forking it."));
+            }
+            let parent = self
+                .thread_manager
+                .get_thread(id)
+                .await
+                .map_err(|_| invalid_request("Reopen the side chat before forking it."))?;
+            let snapshot = parent.config_snapshot().await;
+            if snapshot.thread_source.as_ref().map(ThreadSource::as_str)
+                != Some(ThreadSource::TUI_SIDE_CHAT)
+            {
+                return Err(invalid_request("Select a side chat to fork."));
+            }
+            side_cwd = Some(snapshot.cwd().to_path_buf());
+            let history = Box::pin(parent.side_chat_fork_history(self.thread_store.as_ref()))
+                .await
+                .map_err(thread_store_resume_read_error)?;
+            (id, None, Some(parent), Some(history))
+        } else if ephemeral
             && exclude_turns
             && path.is_none()
             && last_turn_id.is_none()
@@ -5988,9 +6028,13 @@ impl ThreadRequestProcessor {
             None
         };
         // [ag] Check pagination only for saved threads.
-        let paginated_source = source_thread
-            .as_ref()
-            .is_some_and(|source| source.history_mode == ThreadHistoryMode::Paginated);
+        let paginated_source = if side_fork {
+            self.thread_store.default_history_mode() == ThreadHistoryMode::Paginated
+        } else {
+            source_thread
+                .as_ref()
+                .is_some_and(|source| source.history_mode == ThreadHistoryMode::Paginated)
+        };
         if attach_to_source && !paginated_source {
             return Err(invalid_request(
                 "attachToSource requires a paginated parent",
@@ -6026,7 +6070,7 @@ impl ThreadRequestProcessor {
             .as_ref()
             .and_then(|source| source.name.as_deref())
             .and_then(codex_core::util::normalize_thread_name);
-        let mut prepared_fork = if paginated_source {
+        let mut prepared_fork = if paginated_source && !side_fork {
             let boundary = match (last_turn_id.as_deref(), before_turn_id.as_deref()) {
                 (Some(turn_id), None) => {
                     codex_thread_store::ForkBoundary::ThroughTurn(turn_id.to_string())
@@ -6092,7 +6136,8 @@ impl ThreadRequestProcessor {
                 .map(|source| (source.model_provider.clone(), source.model.clone()))
         };
         // [ag] Use the saved working directory only when available.
-        let history_cwd = source_thread.as_ref().map(|source| source.cwd.clone());
+        let history_cwd =
+            side_cwd.or_else(|| source_thread.as_ref().map(|source| source.cwd.clone()));
 
         // Persist Windows sandbox mode.
         let mut cli_overrides = cli_overrides.unwrap_or_default();
@@ -6134,6 +6179,9 @@ impl ThreadRequestProcessor {
         );
         typesafe_overrides.use_search_mcp = use_search_mcp;
         typesafe_overrides.ephemeral = ephemeral.then_some(true);
+        if side_fork {
+            typesafe_overrides.ephemeral = Some(false);
+        }
         if let Some((id, parent_model)) = &source_selection
             && !id.is_empty()
             && typesafe_overrides.model_provider.is_none()
@@ -6245,7 +6293,11 @@ impl ThreadRequestProcessor {
 
         let fallback_model_provider = options.config.model_provider_id.clone();
         let parent_trace = self.request_trace_context(&request_id).await;
-        let thread_source = thread_source.map(Into::into);
+        let thread_source = if side_fork {
+            Some(ThreadSource::User)
+        } else {
+            thread_source.map(Into::into)
+        };
 
         let mut history_items = if prepared_fork.is_some() {
             source_history_items
