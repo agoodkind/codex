@@ -30,6 +30,12 @@ runs:
         version: 0.14.0
         use-cache: false
         use-tool-cache: true
+    # The setup scripts skip compiling these libraries when their output files exist.
+    - name: Reuse OpenSSL and libcap
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/codex-musl-tools-${{ inputs.target }}/*/prefix
+        key: musl-libs-${{ inputs.target }}-${{ hashFiles('.github/scripts/install-musl-*.sh', '.github/actions/fork-linux/action.yml') }}
     - name: Install musl build tools
       shell: bash
       working-directory: codex-rs
