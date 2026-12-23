@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #143](https://github.com/agoodkind/codex/pull/143)
+
+- Fork code for custom providers, configured models, and named API keys is in fork modules in `config`, `model-provider`, and `model-provider-info`. Five upstream files contain fewer fork edits. Codex behavior stays the same.
+- The configuration schema uses OpenAI’s descriptions for `model_provider` and `model_providers`.
+
 ## [PR #144](https://github.com/agoodkind/codex/pull/144)
 
 - Fork functions and types in `core`, the app server crates, `rmcp-client`, `codex-mcp`, `aws-auth`, and `codex-api` are in fork modules.
