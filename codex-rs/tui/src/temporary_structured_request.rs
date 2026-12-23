@@ -171,6 +171,11 @@ pub(crate) async fn isolated_thread_config(
         ("features.view_image".to_string(), false.into()),
         ("cloud.skills.enabled".to_string(), false.into()),
         ("skills.include_instructions".to_string(), false.into()),
+        // [ag] Background requests cannot ask the operator to change modes.
+        (
+            "include_collaboration_mode_instructions".to_string(),
+            false.into(),
+        ),
         (
             "tools.experimental_request_user_input.enabled".to_string(),
             false.into(),
