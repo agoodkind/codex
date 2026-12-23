@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #136](https://github.com/agoodkind/codex/pull/136)
+
+- Linux releases cache the finished OpenSSL and libcap libraries for each target. A change to the setup scripts or the pinned cross-compiler compiles both libraries again.
+
 ## [PR #132](https://github.com/agoodkind/codex/pull/132)
 
 - Codex accepts generated chat titles with three to five words and up to 36 characters, including hyphens. The first title, bare `/rename`, and automatic reviews use the same output schema.
