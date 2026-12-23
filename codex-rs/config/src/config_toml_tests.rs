@@ -57,15 +57,55 @@ fn ag_provider_entries_merge_models_by_id() {
     );
     let serialized = toml::Value::try_from(&config).unwrap();
     assert_eq!(
-        serialized["model_providers"][0]["id"].as_str(),
+        serialized["model_providers"]["work"]["name"].as_str(),
         Some("work")
     );
 }
 
 #[test]
-fn ag_provider_entries_reject_duplicates_and_old_tables() {
+fn ag_provider_tables_and_lists_load_the_same_accounts() {
+    let load = |source: &str| {
+        let mut config: toml::Value = toml::from_str(source).unwrap();
+        crate::config_toml::index_provider_entries(&mut config).unwrap();
+        config.try_into::<ConfigToml>().unwrap().model_providers
+    };
+    let tables = load(
+        r#"
+        [model_providers.work]
+        base_url = "https://example.test"
+        group = "Lab"
+        account = "Work"
+        [[model_providers.work.models]]
+        id = "coding"
+        [model_providers.work.models.reasoning]
+        levels = ["low", "high"]
+        default = "low"
+    "#,
+    );
+    let list = load(
+        r#"
+        [[model_providers]]
+        id = "work"
+        base_url = "https://example.test"
+        group = "Lab"
+        account = "Work"
+        [[model_providers.models]]
+        id = "coding"
+        [model_providers.models.reasoning]
+        levels = ["low", "high"]
+        default = "low"
+    "#,
+    );
+    assert_eq!(tables, list);
+    assert_eq!(tables["work"].models.as_ref().unwrap()[0].id, "coding");
+}
+
+#[test]
+fn ag_provider_entries_reject_duplicates_and_old_models() {
     for source in [
-        "[model_providers.work]\nname = 'Old'",
+        "[model_providers.work]\nmodels = ['old']",
+        "[model_providers.work]\nmodels = [{id='a'}, {id='a'}]",
+        "[model_providers.work]\nmodel_settings = {}",
         "[[model_providers]]\nid = 'work'\n[[model_providers]]\nid = 'work'",
         "[[model_providers]]\nid = 'work'\nmodels = ['old']",
         "[[model_providers]]\nid = 'work'\nmodels = [{id='a'}, {id='a'}]",
@@ -236,12 +276,11 @@ max_threads = 7
 fn rejects_provider_auth_with_env_key() {
     let err = toml::from_str::<ConfigToml>(
         r#"
-[[model_providers]]
-id = 'corp'
+[model_providers.corp]
 name = "Corp"
 env_key = "CORP_TOKEN"
 
-[model_providers.auth]
+[model_providers.corp.auth]
 command = "print-token"
 "#,
     )
@@ -257,11 +296,10 @@ command = "print-token"
 fn rejects_provider_aws_for_custom_provider() {
     let err = toml::from_str::<ConfigToml>(
         r#"
-[[model_providers]]
-id = 'custom'
+[model_providers.custom]
 name = "Custom Provider"
 
-[model_providers.aws]
+[model_providers.custom.aws]
 profile = "codex-bedrock"
 "#,
     )
@@ -278,9 +316,7 @@ profile = "codex-bedrock"
 fn accepts_amazon_bedrock_aws_profile_override() {
     let cfg = toml::from_str::<ConfigToml>(
         r#"
-[[model_providers]]
-id = 'amazon-bedrock'
-[model_providers.aws]
+[model_providers.amazon-bedrock.aws]
 profile = "codex-bedrock"
 region = "us-west-2"
 "#,
@@ -309,8 +345,7 @@ fn config_toml_rejects_unsupported_amazon_bedrock_overrides() {
         r#"
 model_provider = "amazon-bedrock"
 
-[[model_providers]]
-id = 'amazon-bedrock'
+[model_providers.amazon-bedrock]
 name = "Custom Bedrock"
 requires_openai_auth = true
 supports_websockets = true

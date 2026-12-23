@@ -1515,8 +1515,7 @@ mcp_oauth_credentials_store = "file"
 [features]
 apps = true
 
-[[model_providers]]
-id = 'mock_provider'
+[model_providers.mock_provider]
 name = "Mock provider for test"
 base_url = "{responses_server_uri}/v1"
 wire_api = "responses"

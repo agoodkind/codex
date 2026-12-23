@@ -42,8 +42,7 @@ model_provider = "custom-openai"
 [features]
 shell_snapshot = false
 
-[[model_providers]]
-id = 'custom-openai'
+[model_providers.custom-openai]
 name = "OpenAI"
 base_url = "{model_base_url}/v1"
 wire_api = "responses"
@@ -52,11 +51,11 @@ stream_max_retries = 0
 requires_openai_auth = true
 supports_websockets = {supports_websockets}
 
-[model_providers.http_headers]
+[model_providers.custom-openai.http_headers]
 "X-OpenAI-Internal-Codex-Residency" = "eu-static"
 "x-provider-header" = "preserved"
 
-[model_providers.env_http_headers]
+[model_providers.custom-openai.env_http_headers]
 "x-openai-internal-codex-residency" = "{PROVIDER_RESIDENCY_ENV_VAR}"
 "#
     );

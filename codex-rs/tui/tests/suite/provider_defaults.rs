@@ -29,7 +29,7 @@ async fn resume_lists_all_providers_and_fork_keeps_provider_filter() -> Result<(
             std::fs::write(
                 config_path,
                 format!(
-                    "{config}\n[[model_providers]]\nid = 'server-provider'\nname = 'Server provider'\nbase_url = 'http://127.0.0.1:9/v1'\nwire_api = 'responses'\nrequires_openai_auth = false\n"
+                    "{config}\n[model_providers.server-provider]\nname = 'Server provider'\nbase_url = 'http://127.0.0.1:9/v1'\nwire_api = 'responses'\nrequires_openai_auth = false\n"
                 ),
             )?;
             for (hour, provider, preview) in [
@@ -156,8 +156,7 @@ gcp_setup_wizard = false
 api_key_model_discovery = false
 [projects.{trusted}]
 trust_level = "trusted"
-[[model_providers]]
-id = 'office'
+[model_providers.office]
 name = "Office gateway"
 base_url = "{url}/v1"
 wire_api = "responses"

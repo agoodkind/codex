@@ -117,8 +117,7 @@ async fn start_title_chat(
         .open(home.path().join("config.toml"))?;
     writeln!(
         config,
-        "[[model_providers]]
-id = 'test'
+        "[model_providers.test]
 name = 'Mock'
 base_url = '{}/v1'
 wire_api = 'responses'

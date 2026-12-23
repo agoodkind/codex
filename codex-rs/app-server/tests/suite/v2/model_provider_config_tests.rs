@@ -101,8 +101,8 @@ async fn create_and_patch_gateway_providers_without_changing_the_default() -> Re
     assert_eq!(after["defaultProviderId"], "openai");
     let persisted: Value = toml::from_str(&before)?;
     assert_eq!(
-        persisted["model_providers"][0],
-        json!({"id":"team-gateway","name":"Latest", "wire_api":"responses", "models":[{"id":"one"},{"id":"two"}]})
+        persisted["model_providers"]["team-gateway"],
+        json!({"name":"Latest", "wire_api":"responses", "models":[{"id":"one"},{"id":"two"}]})
     );
     Ok(())
 }
@@ -116,15 +116,15 @@ async fn custom_provider_edits_preserve_other_fields_and_respect_policy() -> Res
     )?;
     let config_path = home.path().join("config.toml");
     let mut expected = json!({
-        "model_providers": [
-            {"id":"basic","name":"Basic", "base_url":"https://user:password@basic.example.test/v1"},
-            {"id":"external",
+        "model_providers": {
+            "basic": {"name":"Basic", "base_url":"https://user:password@basic.example.test/v1"},
+            "external": {
                 "name": "External",
                 "base_url": "https://external.example.test",
                 "http_headers": {"Authorization": "Bearer test-only"},
                 "query_params": {"api-version": "v1"},
             }
-        ]
+        }
     });
     std::fs::write(&config_path, toml::to_string(&expected)?)?;
     let mut server = TestAppServer::builder()
@@ -140,7 +140,7 @@ async fn custom_provider_edits_preserve_other_fields_and_respect_policy() -> Res
         .await?;
     let saved: Value = server.read_response(edit).await?;
     assert_eq!(saved["provider"]["id"], "external");
-    expected["model_providers"][1]["name"] = json!("Renamed");
+    expected["model_providers"]["external"]["name"] = json!("Renamed");
     let actual: Value = toml::from_str(&std::fs::read_to_string(&config_path)?)?;
     assert_eq!(actual, expected);
 
@@ -203,8 +203,10 @@ async fn custom_provider_writes_reject_builtin_auth_names_and_preserve_existing_
     let home = TempDir::new()?;
     let config_path = home.path().join("config.toml");
     let ids = [r"team\gpu", "corp.gateway", r#"team"gpu"#];
-    let mut providers = ids
-        .map(|id| json!({"id":id,"name":"Amazon Bedrock", "base_url":"https://old.example.test"}));
+    let mut providers = json!({});
+    for id in ids {
+        providers[id] = json!({"name":"Amazon Bedrock", "base_url":"https://old.example.test"});
+    }
     std::fs::write(
         &config_path,
         toml::to_string(&json!({"model_providers":providers}))?,
@@ -244,7 +246,7 @@ async fn custom_provider_writes_reject_builtin_auth_names_and_preserve_existing_
         );
     }
 
-    for (index, id) in ids.into_iter().enumerate() {
+    for id in ids {
         let request = server
             .send_request(
                 "modelProvider/config/write",
@@ -253,10 +255,10 @@ async fn custom_provider_writes_reject_builtin_auth_names_and_preserve_existing_
             .await?;
         let saved: Value = server.read_response(request).await?;
         assert_eq!(saved["provider"]["id"], id);
-        providers[index] = json!({"id":id,"name": "Amazon Bedrock Mantle", "base_url": new_url});
+        providers[id] = json!({"name": "Amazon Bedrock Mantle", "base_url": new_url});
     }
     let saved: Value = toml::from_str(&std::fs::read_to_string(config_path)?)?;
-    assert_eq!(saved["model_providers"], json!(providers));
+    assert_eq!(saved["model_providers"], providers);
     Ok(())
 }
 
@@ -294,8 +296,9 @@ async fn builtin_provider_patches_preserve_auth_and_do_not_select_or_authenticat
     let refresh = json!({"command":"aws", "args":["sso", "login"]});
     let export = json!({"command":"unused-credential-command", "args":["test-only"]});
     let mut configured: Value = toml::from_str(&std::fs::read_to_string(&config_path)?)?;
-    configured["model_providers"][0]["aws"]["auth_refresh"] = refresh.clone();
-    configured["model_providers"][1]["aws"]["credential_export"] = export.clone();
+    configured["model_providers"]["amazon-bedrock"]["aws"]["auth_refresh"] = refresh.clone();
+    configured["model_providers"]["amazon-bedrock-runtime"]["aws"]["credential_export"] =
+        export.clone();
     std::fs::write(&config_path, toml::to_string(&configured)?)?;
     for settings in [
         json!({"type":"bedrock", "providerId":"amazon-bedrock", "region":null}),
@@ -321,11 +324,11 @@ async fn builtin_provider_patches_preserve_auth_and_do_not_select_or_authenticat
     let actual: Value = toml::from_str(&before_rejections)?;
     assert_eq!(
         actual,
-        json!({"model_providers": [
-            {"id":"amazon-bedrock","aws":{"profile":"work", "auth_refresh":refresh}},
-            {"id":"amazon-bedrock-runtime","aws":{"region":"eu-west-1", "credential_export":export}},
-            {"id":"gcp","project_id":"test-project", "location":"us-central1"}
-        ]})
+        json!({"model_providers": {
+            "amazon-bedrock": {"aws":{"profile":"work", "auth_refresh":refresh}},
+            "amazon-bedrock-runtime": {"aws":{"region":"eu-west-1", "credential_export":export}},
+            "gcp":{"project_id":"test-project", "location":"us-central1"}
+        }})
     );
     for settings in [
         json!({"type":"bedrock", "providerId":"amazon-bedrock-runtime", "profile":"conflicts-with-command", "region":"must-not-save"}),

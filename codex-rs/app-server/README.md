@@ -1003,7 +1003,7 @@ With explicit login enabled, app-server refreshes existing credentials, but only
 `account/gatewayOAuth/login` RPC starts browser authorization. Requests needing
 sign-in fail promptly so the client can offer that flow.
 
-Configure `[model_providers.gateway_oauth.credential_export]` to obtain the
+Configure `[model_providers.<id>.gateway_oauth.credential_export]` to obtain the
 gateway access token from a command on first use. Set `command`, optional `args`,
 and optional `timeout_ms` (default 30000). The command prints one access token to
 stdout. Codex caches it in memory and applies the configured gateway header or
@@ -1024,7 +1024,7 @@ managers using the same home and network configuration within the process and
 cannot be undone by a later connection that omits the capability.
 
 To recover in the TUI, start `codex` with the same provider, sign in, and retry
-the request. If sign-in doesn't start for `[model_providers.gateway_oauth]`,
+the request. If sign-in doesn't start for `[model_providers.<id>.gateway_oauth]`,
 run `codex --no-daemon`. This lets Codex open a browser available to the current
 terminal even when the shared daemon is headless.
 
@@ -1317,9 +1317,7 @@ another host.
 # Model provider configuration
 
 Use `modelProvider/list` with `{}` to list OpenAI and providers explicitly defined
-in the effective configuration, including requirements. A user configuration
-defines one `[[model_providers]]` entry per account with a stable `id` and
-optional `name`. Managed requirements continue to identify providers by table key.
+under `[model_providers.<id>]` in the effective configuration, including requirements.
 
 Admins can restrict inference by setting `allowed_model_providers` in
 `requirements.toml`. This example lets users choose between Company and OpenAI.

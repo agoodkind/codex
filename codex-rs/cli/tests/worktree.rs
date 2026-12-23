@@ -203,8 +203,7 @@ windows.sandbox = "unelevated"
 tui.disable_paste_burst = true
 [otel]
 metrics_exporter = "none"
-[[model_providers]]
-id = 'local'
+[model_providers.local]
 name = "local test"
 base_url = "{}/v1"
 wire_api = "responses"

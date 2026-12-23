@@ -266,8 +266,7 @@ fn smoke_config_overrides(responses_base_url: &str) -> Result<Vec<String>> {
         format!("model={}", quoted(MOCK_MODEL_SLUG)?),
         format!("model_provider={}", quoted(MOCK_PROVIDER_ID)?),
         format!(
-            "model_providers=[{{id={},name={},base_url={provider_base_url},wire_api='responses',requires_openai_auth=false,request_max_retries=0,stream_max_retries=0}}]",
-            quoted(MOCK_PROVIDER_ID)?,
+            "model_providers.{MOCK_PROVIDER_ID}.name={}",
             quoted("Plugin analytics smoke mock provider")?
         ),
     ])

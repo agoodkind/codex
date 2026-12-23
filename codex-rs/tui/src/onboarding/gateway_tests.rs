@@ -56,8 +56,7 @@ async fn select_a_saved_gateway_during_sign_in() -> color_eyre::Result<()> {
     std::fs::write(
         home.path().join("config.toml"),
         r#"
-[[model_providers]]
-id = 'office'
+[model_providers.office]
 name = "Office"
 base_url = "https://office.example.test/v1"
 wire_api = "responses"
@@ -178,19 +177,19 @@ async fn create_highlights_the_saved_gateway_until_explicitly_selected() -> colo
         saved,
         json!({
             "model_provider": "team-gateway",
-            "model_providers": [
-                {"id":"office",
+            "model_providers": {
+                "office": {
                     "name": "Office",
                     "base_url": "https://office.example.test/v1",
                     "wire_api": "responses",
                 },
-                {"id":"team-gateway",
+                "team-gateway": {
                     "name": "Team gateway",
                     "base_url": "https://team.example.test/v1",
                     "env_key": "TEAM_KEY",
                     "wire_api": "responses",
                 },
-            ],
+            },
         })
     );
     Ok(())

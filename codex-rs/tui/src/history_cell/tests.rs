@@ -959,7 +959,7 @@ fn error_event_gateway_device_login_snapshot() {
     insta::assert_snapshot!(rendered, @"
     ■ Gateway sign-in required. Start a new interactive session with `codex` to sign in, then retry.
 
-    If you use `[model_providers.gateway_oauth]` and sign-in doesn't start, try `codex --no-daemon`.
+    If you use `[model_providers.<id>.gateway_oauth]` and sign-in doesn't start, try `codex --no-daemon`.
     ");
 }
 

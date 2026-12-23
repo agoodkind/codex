@@ -14,7 +14,7 @@ fn start(base_url: Option<&str>, editor: Option<&Path>) -> Result<(PtyCodex, Tem
         std::fs::write(
             config_path,
             format!(
-                "{config}\n[[model_providers]]\nid = 'test'\nname = \"Mock\"\nbase_url = \"{base_url}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = false\nsupports_websockets = false\n"
+                "{config}\n[model_providers.test]\nname = \"Mock\"\nbase_url = \"{base_url}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = false\nsupports_websockets = false\n"
             ),
         )?;
     }

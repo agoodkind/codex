@@ -1198,8 +1198,7 @@ async fn ag_provider_limits_read_an_inactive_endpoint_without_switching_accounts
         home.path().join("config.toml"),
         format!(
             r#"
-[[model_providers]]
-id = 'work'
+[model_providers.work]
 name = "Work"
 base_url = "{url}/v1"
 usage_url = "{url}/usage"
@@ -1387,8 +1386,7 @@ async fn get_account_rate_limits_selects_the_loaded_threads_provider() -> Result
             r#"
 chatgpt_base_url = "{backend}"
 model_provider = "custom"
-[[model_providers]]
-id = 'custom'
+[model_providers.custom]
 name = "Global gateway"
 base_url = "{gateway}/v1"
 usage_url = "{gateway}/global-usage"
@@ -1484,8 +1482,7 @@ async fn provider_usage_takes_precedence_over_chatgpt_and_never_falls_back() -> 
             r#"
 chatgpt_base_url = "{backend}"
 model_provider = "gateway"
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = "Gateway"
 base_url = "{gateway}/v1"
 usage_url = "{gateway}/{endpoint}?key=private-query"

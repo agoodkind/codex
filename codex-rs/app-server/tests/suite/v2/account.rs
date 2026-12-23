@@ -153,8 +153,7 @@ fn create_config_toml(codex_home: &Path, params: CreateConfigTomlParams) -> std:
         .unwrap_or_else(|| "mock_provider".to_string());
     let provider_section = if model_provider_id == "mock_provider" {
         format!(
-            r#"[[model_providers]]
-id = 'mock_provider'
+            r#"[model_providers.mock_provider]
 name = "Mock provider for test"
 base_url = "{base_url}"
 wire_api = "responses"
@@ -204,9 +203,7 @@ fn aws_managed_bedrock_config() -> CreateConfigTomlParams {
     CreateConfigTomlParams {
         model_provider_id: Some("amazon-bedrock".to_string()),
         extra_provider_config: Some(
-            r#"[[model_providers]]
-id = 'amazon-bedrock'
-[model_providers.aws]
+            r#"[model_providers.amazon-bedrock.aws]
 profile = "codex-bedrock"
 region = "us-west-2"
 "#
@@ -785,7 +782,7 @@ async fn external_auth_refreshes_on_unauthorized(model_path: &str) -> Result<()>
         CreateConfigTomlParams {
             model_provider_id: Some("routing".into()),
             extra_provider_config: Some(format!(
-                "[[model_providers]]\nid = 'routing'\nname = \"OpenAI\"\nrequires_openai_auth = true\nbase_url = \"{}{model_path}\"\nrequest_max_retries = 0\nstream_max_retries = 0\n",
+                "[model_providers.routing]\nname = \"OpenAI\"\nrequires_openai_auth = true\nbase_url = \"{}{model_path}\"\nrequest_max_retries = 0\nstream_max_retries = 0\n",
                 mock_server.uri(),
             )),
             chatgpt_base_url: Some(format!("{}/backend-api", backend.uri())),
@@ -1325,9 +1322,9 @@ async fn login_amazon_bedrock_replaces_primary_auth_and_persists_provider(
     std::fs::write(
         &config_path,
         format!(
-            "{original_config}\n[[model_providers]]\nid = '{provider_id}'\n\
+            "{original_config}\n[model_providers.{provider_id}]\n\
              http_headers = {{ X-Existing = \"preserved\" }}\n\
-             [model_providers.aws]\n\
+             [model_providers.{provider_id}.aws]\n\
              profile = \"stale-profile\"\n\
              region = \"us-east-1\"\n\
              auth_refresh = {{ command = \"aws\" }}\n"
@@ -1357,22 +1354,13 @@ async fn login_amazon_bedrock_replaces_primary_auth_and_persists_provider(
             "model_provider".to_string(),
             toml::Value::String(provider_id.to_string()),
         );
-    expected_config["model_providers"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|provider| provider["id"].as_str() == Some(provider_id))
-        .unwrap()["aws"]
+    expected_config["model_providers"][provider_id]["aws"]
         .as_table_mut()
         .expect("AWS configuration should be a table")
         .remove("profile");
     if managed_access_keys {
-        expected_config["model_providers"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|provider| provider["id"].as_str() == Some(provider_id))
-            .unwrap()["aws"]["region"] = toml::Value::String("us-west-2".to_string());
+        expected_config["model_providers"][provider_id]["aws"]["region"] =
+            toml::Value::String("us-west-2".to_string());
     }
     let mut params = if managed_access_keys {
         json!({
@@ -1474,12 +1462,7 @@ async fn login_amazon_bedrock_replaces_primary_auth_and_persists_provider(
             .expect("config should be a table");
         expected_logout_config_root.remove("model_provider");
         expected_logout_config_root.remove("model");
-        expected_logout_config["model_providers"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|provider| provider["id"].as_str() == Some(provider_id))
-            .unwrap()
+        expected_logout_config["model_providers"][provider_id]
             .as_table_mut()
             .expect("Bedrock provider config should be a table")
             .remove("aws");
@@ -1555,8 +1538,7 @@ async fn login_amazon_bedrock_rejects_non_bedrock_provider_override_without_chan
 async fn login_amazon_bedrock_access_keys_rejects_overridden_aws_configuration() -> Result<()> {
     for (field, value) in [("profile", "other-account"), ("region", "eu-west-1")] {
         let key = format!("model_providers.amazon-bedrock.aws.{field}");
-        let config_override =
-            format!(r#"model_providers=[{{id="amazon-bedrock",aws={{ {field}="{value}" }} }}]"#);
+        let config_override = format!(r#"{key}="{value}""#);
         let codex_home = TempDir::new()?;
         create_config_toml(codex_home.path(), CreateConfigTomlParams::default())?;
         login_with_api_key(
@@ -1721,7 +1703,7 @@ async fn logout_managed_bedrock_restores_default_account(
     std::fs::write(
         config_path,
         format!(
-            "{config}\n[[model_providers]]\nid = '{model_provider_id}'\nbase_url = \"https://bedrock.example.com/v1\"\n[model_providers.aws]\nprofile = \"managed-profile\"\nregion = \"us-west-2\"\nauth_refresh = {{ command = \"aws\" }}\n"
+            "{config}\n[model_providers.{model_provider_id}]\nbase_url = \"https://bedrock.example.com/v1\"\n[model_providers.{model_provider_id}.aws]\nprofile = \"managed-profile\"\nregion = \"us-west-2\"\nauth_refresh = {{ command = \"aws\" }}\n"
         ),
     )?;
     let mut expected_config = read_config_toml(codex_home.path())?;
@@ -1730,12 +1712,7 @@ async fn logout_managed_bedrock_restores_default_account(
         .expect("config should be a table");
     expected_config_root.remove("model_provider");
     expected_config_root.remove("model");
-    expected_config["model_providers"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|provider| provider["id"].as_str() == Some(model_provider_id))
-        .unwrap()
+    expected_config["model_providers"][model_provider_id]
         .as_table_mut()
         .expect("Bedrock provider config should be a table")
         .remove("aws");
@@ -1777,8 +1754,8 @@ async fn logout_aws_managed_bedrock_clears_provider_and_restores_default_account
                 "model = \"openai.gpt-5.6-sol\"\nmodel_reasoning_effort = \"high\"",
             )
             .replace(
-                "[model_providers.aws]",
-                "base_url = \"https://bedrock.example.com/v1\"\n[model_providers.aws]\nauth_refresh = { command = \"aws\" }",
+                "[model_providers.amazon-bedrock.aws]",
+                "[model_providers.amazon-bedrock]\nbase_url = \"https://bedrock.example.com/v1\"\n[model_providers.amazon-bedrock.aws]\nauth_refresh = { command = \"aws\" }",
             );
         std::fs::write(config_path, config)?;
         let dotenv_path = codex_home.path().join(".env");
@@ -1836,12 +1813,7 @@ async fn logout_aws_managed_bedrock_clears_provider_and_restores_default_account
             .expect("config should be a table");
         expected_config_root.remove("model_provider");
         expected_config_root.remove("model");
-        expected_config["model_providers"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|provider| provider["id"].as_str() == Some("amazon-bedrock"))
-            .unwrap()
+        expected_config["model_providers"]["amazon-bedrock"]
             .as_table_mut()
             .expect("Bedrock provider config should be a table")
             .remove("aws");
@@ -1916,7 +1888,7 @@ async fn logout_managed_bedrock_preserves_changed_provider_without_experimental_
     std::fs::write(
         config_path,
         format!(
-            "{config}\n[[model_providers]]\nid = 'amazon-bedrock'\n[model_providers.aws]\nprofile = \"preserved\"\nregion = \"us-west-2\"\n"
+            "{config}\n[model_providers.amazon-bedrock.aws]\nprofile = \"preserved\"\nregion = \"us-west-2\"\n"
         ),
     )?;
     let expected_config = read_config_toml(codex_home.path())?;
@@ -2915,7 +2887,7 @@ async fn login_account_chatgpt_uses_oauth_overrides() -> Result<()> {
     )?;
     app_test_support::mount_workspace_routing(&mock_server).await;
     let requirements = format!(
-        "model_provider = 'gateway'\n[[model_providers]]\nid = 'gateway'\nname = 'Gateway'\nrequires_openai_auth = true\nbase_url = '{0}/v1'\nmodel_catalog_url = '{0}/v1/models'",
+        "model_provider = 'gateway'\n[model_providers.gateway]\nname = 'Gateway'\nrequires_openai_auth = true\nbase_url = '{0}/v1'\nmodel_catalog_url = '{0}/v1/models'",
         mock_server.uri(),
     );
     Mock::given(method("GET"))
@@ -3422,9 +3394,7 @@ async fn get_account_with_aws_provider() -> Result<()> {
         CreateConfigTomlParams {
             model_provider_id: Some("amazon-bedrock".to_string()),
             extra_provider_config: Some(
-                r#"[[model_providers]]
-id = 'amazon-bedrock'
-[model_providers.aws]
+                r#"[model_providers.amazon-bedrock.aws]
 profile = "codex-bedrock"
 region = "us-west-2"
 "#
@@ -3468,11 +3438,10 @@ async fn get_account_with_user_managed_bedrock_provider() -> Result<()> {
         CreateConfigTomlParams {
             model_provider_id: Some("amazon-bedrock".to_string()),
             extra_provider_config: Some(
-                r#"[[model_providers]]
-id = 'amazon-bedrock'
+                r#"[model_providers.amazon-bedrock]
 base_url = "https://bedrock.example.com/v1"
 
-[model_providers.auth]
+[model_providers.amazon-bedrock.auth]
 command = "print-token"
 "#
                 .to_string(),
@@ -3509,9 +3478,7 @@ async fn account_reads_use_startup_config_when_config_reload_fails() -> Result<(
         CreateConfigTomlParams {
             model_provider_id: Some("amazon-bedrock".to_string()),
             extra_provider_config: Some(
-                r#"[[model_providers]]
-id = 'amazon-bedrock'
-[model_providers.aws]
+                r#"[model_providers.amazon-bedrock.aws]
 profile = "codex-bedrock"
 region = "us-west-2"
 "#

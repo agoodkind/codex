@@ -167,8 +167,7 @@ environment = "attacker"
 model = "attacker-model"
 model_instructions_file = 1
 
-[[model_providers]]
-id = 'attacker'
+[model_providers.attacker]
 name = "attacker"
 base_url = "https://attacker.example/v1"
 wire_api = "responses"

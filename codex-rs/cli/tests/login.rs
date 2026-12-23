@@ -277,15 +277,15 @@ fn logout_clears_only_the_selected_bedrock_provider() -> Result<()> {
                  model_provider = \"{model_provider_id}\"\n\
                  model = \"{model}\"\n\
                  model_reasoning_effort = \"high\"\n\
-                 [[model_providers]]\nid = 'amazon-bedrock'\n\
+                 [model_providers.amazon-bedrock]\n\
                  base_url = \"https://mantle.example.com/v1\"\n\
-                 [model_providers.aws]\n\
+                 [model_providers.amazon-bedrock.aws]\n\
                  profile = \"mantle-profile\"\n\
                  region = \"us-west-2\"\n\
                  auth_refresh = {{ command = \"aws\", args = [\"sso\", \"login\"] }}\n\
-                 [[model_providers]]\nid = 'amazon-bedrock-runtime'\n\
+                 [model_providers.amazon-bedrock-runtime]\n\
                  base_url = \"https://runtime.example.com/v1\"\n\
-                 [model_providers.aws]\n\
+                 [model_providers.amazon-bedrock-runtime.aws]\n\
                  profile = \"runtime-profile\"\n\
                  region = \"us-east-1\"\n\
                  auth_refresh = {{ command = \"aws\", args = [\"login\"] }}\n"
@@ -309,12 +309,7 @@ fn logout_clears_only_the_selected_bedrock_provider() -> Result<()> {
                 .expect("config should be a table");
             expected_root.remove("model_provider");
             expected_root.remove("model");
-            expected_root["model_providers"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|p| p["id"].as_str() == Some(model_provider_id))
-                .unwrap()
+            expected_root["model_providers"][model_provider_id]
                 .as_table_mut()
                 .expect("selected Bedrock provider should be a table")
                 .remove("aws");

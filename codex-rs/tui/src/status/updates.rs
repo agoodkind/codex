@@ -190,6 +190,7 @@ pub(super) fn tab(
                     status.notice,
                     crate::history_cell::ForkNotice::Checking
                         | crate::history_cell::ForkNotice::CheckFailed(_)
+                        | crate::history_cell::ForkNotice::ConfigRejected(_)
                 ) {
                 crate::history_cell::ForkNotice::Outdated.message()
             } else {

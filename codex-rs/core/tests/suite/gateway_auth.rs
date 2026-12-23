@@ -447,11 +447,10 @@ async fn configured_gateway_http_initialization_fails_closed() -> Result<()> {
 model_provider = "gateway"
 [features]
 respect_system_proxy = true
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = "Gateway"
 base_url = "http://127.0.0.1:9/v1"
-[model_providers.gateway_oauth]
+[model_providers.gateway.gateway_oauth]
 authorization_url = "http://127.0.0.1:9/authorize"
 token_url = "http://127.0.0.1:9/token"
 client_id = "client"

@@ -61,35 +61,27 @@ async fn list_builtin_and_custom_providers_with_editable_settings() -> Result<()
     std::fs::write(
         home.path().join("config.toml"),
         r#"
-[[model_providers]]
-id = 'amazon-bedrock'
+[model_providers.amazon-bedrock]
 base_url = "https://bedrock.example.test/v1"
-[model_providers.aws]
+[model_providers.amazon-bedrock.aws]
 profile = "work"
 region = "us-east-1"
-[[model_providers]]
-id = 'amazon-bedrock-runtime'
-[model_providers.aws]
+[model_providers.amazon-bedrock-runtime.aws]
 region = "us-east-1"
-[[model_providers]]
-id = 'gcp'
-[[model_providers]]
-id = 'basic'
+[model_providers.gcp]
+[model_providers.basic]
 name = "Basic auth gateway"
 base_url = "https://user:password@basic.example.test/v1"
-[[model_providers]]
-id = 'external'
+[model_providers.external]
 name = "External gateway"
 base_url = "https://external.example.test/v1?token=test-only"
 env_key = "EXTERNAL_KEY"
 http_headers = { Authorization = "Bearer test-only" }
-[[model_providers]]
-id = 'query'
+[model_providers.query]
 name = "Query gateway"
 base_url = "https://query.example.test/v1"
 query_params = { api_key = "test-only-query-key" }
-[[model_providers]]
-id = 'team'
+[model_providers.team]
 name = "Team Gateway"
 base_url = "https://gateway.example.test/v1"
 env_key = "TEAM_KEY"

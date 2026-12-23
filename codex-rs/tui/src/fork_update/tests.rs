@@ -132,6 +132,7 @@ fn ag_installs_a_numeric_revision_once_and_preserves_previous_packages() -> Resu
                     }
                     verified.set(verified.get() + 1);
                 }
+                install::Check::Config(_, _) => {}
                 install::Check::Version(_, expected) => {
                     assert_eq!(
                         verified.get(),
@@ -211,6 +212,7 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
                         "invalid signature"
                     ),
                     install::Check::Version(_, _) => ensure!(failure != "version", "wrong version"),
+                    install::Check::Config(_, _) => {}
                 }
                 Ok(())
             },
@@ -683,5 +685,66 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     assert!(ready[2].hyperlinks.is_empty());
     let older = health.banner(now(), "v0.178.0+ag.2", Mode::Inspect);
     assert_eq!(older.notice, ForkNotice::Outdated);
+    Ok(())
+}
+
+#[test]
+fn ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let current = root.join("package-old/v0.177.3+ag.9");
+    fs::create_dir_all(current.join("bin"))?;
+    fs::write(current.join("bin/codex"), "old")?;
+    symlink("package-old/v0.177.3+ag.9", root.join("current"))?;
+    let rejected: install::ConfigRejected = serde_json::from_value(json!({
+        "version":"0.177.3+ag.10", "reason":"Replace old with new."
+    }))?;
+    let payload = package(None);
+    let downloads = Cell::new(0);
+    let accepts = Cell::new(false);
+    let install_update = |mode| {
+        // A Startup check requires the test process to be the selected CLI.
+        check_locked(
+            root,
+            mode,
+            ("0.177.3", 9),
+            now(),
+            |url| metadata_for(url, "published", &payload),
+            |url| {
+                downloads.set(downloads.get() + 1);
+                download_bytes(url, &payload)
+            },
+            |check| {
+                if matches!(check, install::Check::Config(_, _)) && !accepts.get() {
+                    return Err(rejected.clone().into());
+                }
+                Ok(())
+            },
+        )
+    };
+    let error = install_update(Mode::Install)
+        .err()
+        .context("installed a release that rejects the config")?;
+    assert_eq!(
+        failure_banner(&error, &ForkStatus::default())
+            .notice
+            .message()
+            .content,
+        "⚠ Update waiting. Codex 0.177.3+ag.10 cannot load your configuration. Replace old with new."
+    );
+    assert_eq!(
+        fs::read_link(root.join("current"))?,
+        Path::new("package-old/v0.177.3+ag.9")
+    );
+    assert!(!root.join("failed-restart-version").exists());
+    assert_eq!(downloads.get(), 1);
+    let home = codex_utils_home_dir::find_codex_home()?;
+    assert_eq!(
+        install::recorded_rejection(root, &home, "0.177.3+ag.10", std::time::SystemTime::now())?,
+        Some(rejected.clone())
+    );
+    accepts.set(true);
+    install_update(Mode::Install)?;
+    assert!(fs::read_link(root.join("current"))?.ends_with("v0.177.3+ag.10"));
     Ok(())
 }

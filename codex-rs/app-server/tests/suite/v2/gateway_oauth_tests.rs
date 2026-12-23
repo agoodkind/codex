@@ -38,12 +38,11 @@ fn gateway_config(oauth: &MockServer) -> String {
 model_provider = "gateway"
 [features]
 secret_auth_storage = true
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = "Test gateway"
 base_url = "{url}/v1"
 wire_api = "responses"
-[model_providers.gateway_oauth]
+[model_providers.gateway.gateway_oauth]
 authorization_url = "{url}/authorize"
 token_url = "{url}/token"
 client_id = "app-server-explicit-test"
@@ -157,11 +156,10 @@ async fn working_gateway_exporter_allows_model_list_without_an_oauth_session() -
         format!(
             r#"
 model_provider = "gateway"
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = "Test gateway"
 base_url = "{url}/v1"
-[model_providers.gateway_oauth]
+[model_providers.gateway.gateway_oauth]
 credential_export = {{ {command} }}
 "#,
             url = oauth.uri()
@@ -283,12 +281,11 @@ async fn gateway_oauth_without_api_key_discovers_explicit_catalog_by_default() -
         format!(
             r#"
 model_provider = "gateway"
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = "Test gateway"
 base_url = "{url}/v1"
 model_catalog_url = "{url}/catalog"
-[model_providers.gateway_oauth]
+[model_providers.gateway.gateway_oauth]
 authorization_url = "{url}/authorize"
 token_url = "{url}/token"
 client_id = "catalog-test"
@@ -849,8 +846,8 @@ async fn selected_gateway_read_notifies_matching_providers() -> Result<()> {
         "model_provider = \"gateway\"",
         "model_provider = \"openai\"",
     );
-    let alias = config[config.find("[[model_providers]]").unwrap()..]
-        .replace("id = 'gateway'", "id = 'alias'");
+    let alias = config[config.find("[model_providers.gateway]").unwrap()..]
+        .replace("model_providers.gateway", "model_providers.alias");
     std::fs::write(
         home.path().join("config.toml"),
         format!("{config}\n{alias}"),
@@ -919,13 +916,12 @@ async fn provider_usage_uses_existing_oauth_session_without_interactive_login(
             r#"
 model_provider = "gateway"
 chatgpt_base_url = "{url}/backend-api"
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = "Test gateway"
 base_url = "{url}/v1"
 requires_openai_auth = {requires_openai_auth}
 usage_url = "{url}/v1/usage/me"
-[model_providers.gateway_oauth]
+[model_providers.gateway.gateway_oauth]
 authorization_url = "{url}/authorize"
 token_url = "{url}/token"
 client_id = "usage-test"

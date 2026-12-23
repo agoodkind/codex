@@ -56,6 +56,9 @@ fn failure_banner(error: &anyhow::Error, previous: &ForkStatus) -> ForkStatus {
         checked: previous.checked.clone(),
         ..Default::default()
     };
+    if let Some(rejected) = error.downcast_ref::<install::ConfigRejected>() {
+        status.notice = ForkNotice::ConfigRejected(rejected.to_string());
+    }
     if let Some(InstallFailed(tag)) = error.downcast_ref::<InstallFailed>() {
         status.notice = ForkNotice::InstallFailed(tag.clone());
         if status.latest.as_ref() != Some(tag) {
@@ -410,13 +413,28 @@ fn check_locked(
                 if mode == Mode::Startup && monitor::failed_release(root, tag)? {
                     return Err(InstallFailed(tag.clone()).into());
                 }
+                let home = codex_utils_home_dir::find_codex_home()?;
+                let clock = std::time::SystemTime::now();
+                if mode == Mode::Startup
+                    && let Some(rejected) =
+                        install::recorded_rejection(root, &home, manifest.version(), clock)?
+                {
+                    return Err(rejected.into());
+                }
                 let url = format!(
                     "{RELEASES}/download/{tag}/codex-{}.tar.gz",
                     codex_app_server_daemon::FORK_TARGET
                 );
-                archive(&url)
-                    .and_then(|file| install::install(root, &manifest, file, verify))
-                    .with_context(|| InstallFailed(tag.clone()))?;
+                let installed =
+                    archive(&url).and_then(|file| install::install(root, &manifest, file, verify));
+                if let Err(error) = &installed
+                    && let Some(rejected) = error.downcast_ref::<install::ConfigRejected>()
+                {
+                    // The package is valid. Keep the current CLI until the configuration changes.
+                    install::record_rejection(root, &home, rejected, clock)?;
+                    return Err(rejected.clone().into());
+                }
+                installed.with_context(|| InstallFailed(tag.clone()))?;
             }
         }
     }

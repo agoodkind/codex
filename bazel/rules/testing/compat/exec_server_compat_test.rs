@@ -120,8 +120,7 @@ model_provider = "mock_provider"
 executor_capability_discovery = false
 executor_capability_discovery_v2 = false
 
-[[model_providers]]
-id = "mock_provider"
+[model_providers.mock_provider]
 name = "Mock provider"
 base_url = "{model_url}/v1"
 wire_api = "responses"

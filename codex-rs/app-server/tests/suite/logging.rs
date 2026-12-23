@@ -249,8 +249,7 @@ async fn credentials_stay_out_of_persisted_and_feedback_logs() -> Result<()> {
         .with_provider_config("requires_openai_auth = true\nsupports_websockets = false")
         .with_extra_config(&format!(
             r#"
-[[model_providers]]
-id = 'bearer_provider'
+[model_providers.bearer_provider]
 name = "Bearer provider"
 base_url = "{server_uri}/v1"
 experimental_bearer_token = "{bearer}"

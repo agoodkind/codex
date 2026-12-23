@@ -13,8 +13,8 @@ echo $OPENAI_API_KEY | ./target/debug/codex-responses-api-proxy \
 
 # Add this to ~/.codex/config.toml:
 
-[[model_providers]]
-id = 'codex-responses-api-proxy'
+[model_providers.codex-responses-api-proxy]
+name = 'codex-responses-api-proxy'
 base_url = 'http://127.0.0.1:60001/v1'
 wire_api='responses'
 

@@ -1302,13 +1302,13 @@ async fn provider_setup_checks_versions_and_provider_write_uses_last_write_wins(
     // The patch wins for the requested field and preserves the newer sibling value.
     std::fs::write(
         tmp.path().join(CONFIG_TOML_FILE),
-        "model = 'before'\n[[model_providers]]\nid = 'gateway'\nname = 'Before'\nenv_key = 'BEFORE_KEY'",
+        "model = 'before'\n[model_providers.gateway]\nname = 'Before'\nenv_key = 'BEFORE_KEY'",
     )?;
     let calls = std::sync::atomic::AtomicUsize::new(/*v*/ 0);
     let config_path = tmp.path().join(CONFIG_TOML_FILE);
     let loader = CloudConfigBundleLoader::from_getter(move || {
         if calls.fetch_add(/*val*/ 1, std::sync::atomic::Ordering::SeqCst) == 1 {
-            std::fs::write(&config_path, "model = 'newer'\n[[model_providers]]\nid = 'gateway'\nname = 'Another writer'\nenv_key = 'OTHER_KEY'").expect("intervening config write");
+            std::fs::write(&config_path, "model = 'newer'\n[model_providers.gateway]\nname = 'Another writer'\nenv_key = 'OTHER_KEY'").expect("intervening config write");
         }
         std::future::ready(Ok(None))
     });
@@ -1335,9 +1335,9 @@ async fn provider_setup_checks_versions_and_provider_write_uses_last_write_wins(
         toml::from_str(&std::fs::read_to_string(tmp.path().join(CONFIG_TOML_FILE))?)?;
     assert_eq!(
         saved,
-        serde_json::json!({"model":"newer", "model_providers":[
-            {"id":"gateway", "name":"Gateway", "base_url":"https://gateway.example.test", "env_key":"OTHER_KEY"}
-        ]})
+        serde_json::json!({"model":"newer", "model_providers":{
+            "gateway":{"name":"Gateway", "base_url":"https://gateway.example.test", "env_key":"OTHER_KEY"}
+        }})
     );
     Ok(())
 }
@@ -1404,7 +1404,7 @@ async fn model_provider_settings_use_the_active_profile_layer() -> Result<()> {
     let system = home.path().join("system.toml");
     std::fs::write(
         &system,
-        "model_provider = 'gcp'\n[[model_providers]]\nid = 'gateway'\nname = 'System'\nenv_key = 'SYSTEM_KEY'",
+        "model_provider = 'gcp'\n[model_providers.gateway]\nname = 'System'\nenv_key = 'SYSTEM_KEY'",
     )?;
     let overrides = LoaderOverrides {
         system_config_path: Some(system.clone()),
@@ -1450,7 +1450,7 @@ async fn model_provider_settings_use_the_active_profile_layer() -> Result<()> {
     manager.model_provider_config_write(write).await?;
     let saved: TomlValue = toml::from_str(&std::fs::read_to_string(&profile)?)?;
     assert_eq!(
-        saved["model_providers"][0]["name"].as_str(),
+        saved["model_providers"][&created.provider.id]["name"].as_str(),
         Some("Renamed")
     );
     assert!(!home.path().join(CONFIG_TOML_FILE).exists());
@@ -1484,8 +1484,8 @@ async fn model_provider_settings_use_the_active_profile_layer() -> Result<()> {
     );
     let saved: serde_json::Value = toml::from_str(&std::fs::read_to_string(&profile)?)?;
     assert_eq!(
-        saved["model_providers"][1],
-        serde_json::json!({"id":"gateway","name":"Work"})
+        saved["model_providers"]["gateway"],
+        serde_json::json!({"name":"Work"})
     );
     let pinned_manager = service(vec![(
         "model_providers.gateway.env_key".to_owned(),
@@ -3675,7 +3675,7 @@ async fn model_provider_list_allows_user_overrides_of_system_defaults() -> Resul
     let system_path = tmp.path().join("system.toml");
     std::fs::write(
         &system_path,
-        "model_provider = 'team'\n[[model_providers]]\nid = 'team'\nname = 'System gateway'\nbase_url = 'https://system.example.test/v1'\nenv_key = 'SYSTEM_KEY'\n",
+        "model_provider = 'team'\n[model_providers.team]\nname = 'System gateway'\nbase_url = 'https://system.example.test/v1'\nenv_key = 'SYSTEM_KEY'\n",
     )?;
     std::fs::write(tmp.path().join(CONFIG_TOML_FILE), "")?;
     let mut overrides = LoaderOverrides::without_managed_config_for_tests();
@@ -3802,7 +3802,7 @@ async fn model_provider_list_checks_builtin_configuration_fields() -> Result<()>
     let home = tempdir()?;
     std::fs::write(
         home.path().join(CONFIG_TOML_FILE),
-        "[[model_providers]]\nid = 'amazon-bedrock'\naws.region = 'us-east-1'\n[[model_providers]]\nid = 'amazon-bedrock-runtime'\n[model_providers.aws]\nregion = 'us-east-1'\n[[model_providers]]\nid = 'gcp'\nproject_id = 'test-project'\n",
+        "[model_providers.amazon-bedrock.aws]\nregion = 'us-east-1'\n[model_providers.amazon-bedrock-runtime.aws]\nregion = 'us-east-1'\n[model_providers.gcp]\nproject_id = 'test-project'\n",
     )?;
     let credential_file = home.path().join("credentials.json").display().to_string();
     for (id, name, settings) in [
@@ -3888,9 +3888,7 @@ async fn model_provider_list_checks_builtin_configuration_fields() -> Result<()>
         ] {
             std::fs::write(
                 home.path().join(CONFIG_TOML_FILE),
-                format!(
-                    "[[model_providers]]\nid = '{id}'\n[model_providers.{section}]\ncommand = 'helper'\n"
-                ),
+                format!("[model_providers.{id}.{section}]\ncommand = 'helper'\n"),
             )?;
             let service = ConfigManager::new_for_tests(
                 home.path().to_path_buf(),
