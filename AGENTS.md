@@ -2,6 +2,17 @@
 
 When adding, modifying, or removing fork behavior, audit all fork-specific code, `[ag]` comment markers, `ag_` Rust tests, and upstream integration test contracts, then update [README.md](fork/README.md) and [CHANGELOG.md](fork/CHANGELOG.md) to document new features, settings, test coverage, and contract changes.
 
+## Separate fork code from upstream files
+
+OpenAI changes its files in every release. A fork edit conflicts when OpenAI changes the same lines.
+
+- Put independent fork code in its own module.
+- Put code that needs private fields in a child file of the module that defines them, such as `core/src/session/turn_suspension/fork.rs`.
+- In an upstream file, add a short call to the fork module. Mark the module declaration with `[ag]`.
+- Group fork fields into one struct field instead of adding several fields.
+- Do not move, rename, reindent, or rewrite upstream code.
+- Put `ag_` tests in separate files.
+
 ## Keep configuration files compatible
 
 Open terminals, the daemon, OpenAI’s CLI, and the ChatGPT app read the same `~/.codex/config.toml` file. They can run different versions during an update.

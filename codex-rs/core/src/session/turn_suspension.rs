@@ -1,9 +1,6 @@
 use super::handlers;
 use super::input_queue::PendingInputInFlight;
 use super::session::Session;
-use super::turn_context::TurnContext;
-use crate::agent::control::AgentTreeShutdownState;
-use crate::codex_thread::CodexThread;
 use crate::state::RunningTask;
 use crate::state::TaskKind;
 use crate::thread_manager::AgentTreeShutdownFailure;
@@ -14,416 +11,12 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::turn_input::SuspendTurnOutcome;
 use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::PoisonError;
 use std::time::Duration;
-use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-pub(crate) mod command;
-mod ephemeral;
-pub(super) mod question;
-use question::PendingQuestion;
-mod tree;
-
-// [ag] Each attempt owns one registration until its caller drops or commits the pause.
-struct UpdateRequest {
-    questions: bool,
-    owner: std::sync::Weak<()>,
-    ready: Mutex<Option<oneshot::Sender<UpdatePause>>>,
-}
-
-// [ag] The task keeps its pause until tree shutdown detaches and cancels it,
-// even if the caller drops its wait for the writers.
-struct CommittedUpdate {
-    _pause: UpdatePause,
-}
-
-impl UpdatePause {
-    fn matches(&self, active: &crate::state::ActiveTurn) -> bool {
-        let Some(task) = active.task.as_ref() else {
-            return false;
-        };
-        task.kind == TaskKind::Regular
-            && task.turn_context.sub_id == self.turn_id
-            && !task.cancellation_token.is_cancelled()
-            && task
-                .turn_context
-                .extension_data
-                .get::<CommittedUpdate>()
-                .is_none()
-            && !self.release.is_closed()
-            && task
-                .turn_context
-                .extension_data
-                .get::<MissingToolResult>()
-                .is_none()
-            && active.finishing.is_none()
-            && !active
-                .sampling_interrupt
-                .as_ref()
-                .is_some_and(super::SamplingInterrupt::is_requested)
-            && match &self.question {
-                Some(question)
-                    if matches!(question.action, question::PendingAction::Permissions { .. }) =>
-                {
-                    active.prompts.permissions.contains_only(question.id)
-                        && active.prompts.questions.is_empty()
-                }
-                Some(question)
-                    if matches!(question.action, question::PendingAction::Command { .. }) =>
-                {
-                    active.prompts.questions.is_empty() && active.prompts.permissions.is_empty()
-                }
-                Some(question) => {
-                    active.prompts.questions.contains_only(question.id)
-                        && active.prompts.permissions.is_empty()
-                }
-                None => {
-                    active.prompts.questions.is_empty() && active.prompts.permissions.is_empty()
-                }
-            }
-    }
-}
-
-pub(crate) struct UpdatePause {
-    question: Option<PendingQuestion>,
-    turn_id: String,
-    release: oneshot::Sender<()>,
-    _owner: Arc<()>,
-}
-
-pub(super) struct MissingToolResult;
-
-/// [ag] A deferred update leaves the original session available for input.
-#[derive(Debug, PartialEq, Eq)]
-pub enum IdleUpdateOutcome {
-    Released { wake_root_after: Option<String> },
-    Deferred(IdleUpdateBlocker),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IdleUpdateBlocker {
-    ActiveTurn,
-    BackgroundWork,
-    LiveCommand,
-    PendingMail,
-    ActiveChild,
-    OutstandingWrites,
-    IncompleteHistory,
-    ShuttingDown,
-}
-
-pub(crate) enum IdleUpdateTarget {
-    Child,
-    Cleanup,
-    Transfer,
-}
-
-pub(crate) enum IdleUpdateDecision {
-    Deferred(IdleUpdateBlocker),
-    Shutdown,
-    Suspend(Arc<AgentTreeShutdownState>),
-}
-
-impl CodexThread {
-    // [ag] The residency guard excludes new deliveries while a worker unloads.
-    pub(crate) async fn can_evict_for_update(&self) -> bool {
-        !has_background_work(&self.session).await
-            && self
-                .session
-                .services
-                .unified_exec_manager
-                .list_processes()
-                .await
-                .is_empty()
-            && self.session.input_queue.can_evict_for_update().await
-    }
-
-    /// [ag] Cleanup cannot promise a successor to consume pending results.
-    pub async fn shutdown_if_idle_for_update(&self) -> CodexResult<bool> {
-        let target = if self.session_source.is_non_root_agent() || self.session.is_hosted_worker() {
-            IdleUpdateTarget::Child
-        } else {
-            IdleUpdateTarget::Cleanup
-        };
-        Ok(matches!(
-            self.request_idle_update(target).await?,
-            IdleUpdateOutcome::Released { .. }
-        ))
-    }
-
-    /// [ag] Save unread reports and wait for the old writer before transferring a root.
-    pub async fn release_idle_for_update(&self) -> CodexResult<IdleUpdateOutcome> {
-        if self.session_source.is_non_root_agent()
-            || self.session.is_hosted_worker()
-            || self.session.live_thread().is_none()
-        {
-            return Err(CodexErr::InvalidRequest(
-                "An idle update requires a persistent local root".into(),
-            ));
-        }
-        self.request_idle_update(IdleUpdateTarget::Transfer).await
-    }
-
-    async fn request_idle_update(
-        &self,
-        target: IdleUpdateTarget,
-    ) -> CodexResult<IdleUpdateOutcome> {
-        let (reply, result) = oneshot::channel();
-        self.io
-            .submit_with_id(Box::new(super::Submission {
-                id: super::new_submission_id(),
-                op: super::SubmissionOp::ShutdownIdleForUpdate { target, reply },
-                turn_extension_init: None,
-                trace: None,
-                parent_turn_id: None,
-                root_turn_id: None,
-                residency_guard: None,
-                message_delivery: None,
-            }))
-            .await?;
-        let decision = tokio::select! {
-            biased;
-            result = result => result.map_err(|_| CodexErr::InternalAgentDied)??,
-            () = self.io.session_loop_termination.clone() => return Err(CodexErr::InternalAgentDied),
-        };
-        // The session loop must finish its own shutdown before the tree can drain.
-        let wake_root_after = match decision {
-            IdleUpdateDecision::Deferred(reason) => return Ok(IdleUpdateOutcome::Deferred(reason)),
-            IdleUpdateDecision::Shutdown => {
-                self.io.session_loop_termination.clone().await;
-                None
-            }
-            IdleUpdateDecision::Suspend(shutdown) => {
-                self.io.session_loop_termination.clone().await;
-                shutdown.suspended_tree().await?.wake_root_after
-            }
-        };
-        Ok(IdleUpdateOutcome::Released { wake_root_after })
-    }
-
-    async fn request_update_pause(
-        &self,
-        expected_turn_id: &str,
-        cancel: &CancellationToken,
-        questions: bool,
-    ) -> Result<UpdatePause, SuspendTurnOutcome> {
-        let (ready, paused) = oneshot::channel();
-        let owner = Arc::new(());
-        let (done, cancelled) = {
-            let active = self.session.active_turn.lock().await;
-            let Some(task) = active.as_ref().and_then(|turn| turn.task.as_ref()) else {
-                return Err(SuspendTurnOutcome::NotActive);
-            };
-            let context = &task.turn_context;
-            if context.sub_id != expected_turn_id || task.cancellation_token.is_cancelled() {
-                return Err(SuspendTurnOutcome::NotActive);
-            }
-            if task.kind != TaskKind::Regular || context.realtime_active {
-                return Err(SuspendTurnOutcome::UnsupportedTask);
-            }
-            if !context.extension_data.insert_if(
-                UpdateRequest {
-                    questions,
-                    owner: Arc::downgrade(&owner),
-                    ready: Mutex::new(Some(ready)),
-                },
-                |old| old.is_none_or(|offer| offer.owner.upgrade().is_none()),
-            ) {
-                return Err(SuspendTurnOutcome::UnsupportedTask);
-            }
-            if questions {
-                question::wake(context);
-            }
-            (
-                Arc::clone(&task.done).notified_owned(),
-                task.cancellation_token.clone(),
-            )
-        };
-        tokio::select! {
-            result = paused => result.map_err(|_| SuspendTurnOutcome::NotActive),
-            () = cancel.cancelled() => Err(SuspendTurnOutcome::UnsupportedTask),
-            () = done => Err(SuspendTurnOutcome::NotActive),
-            () = cancelled.cancelled() => Err(SuspendTurnOutcome::NotActive),
-        }
-    }
-
-    /// [ag] Wait for the named root turn to finish a model request and its tools.
-    /// A successful suspension closes the writer without completing the turn.
-    pub async fn suspend_for_update(
-        &self,
-        expected_turn_id: &str,
-    ) -> CodexResult<SuspendTurnOutcome> {
-        self.suspend_for_update_if(expected_turn_id, &CancellationToken::new(), async || true)
-            .await
-    }
-
-    /// [ag] Check host requests after the tool batch finishes. A pending answer
-    /// during the batch must still be able to resolve on the original session.
-    pub async fn suspend_for_update_if(
-        &self,
-        expected_turn_id: &str,
-        cancel: &CancellationToken,
-        can_release: impl AsyncFnOnce() -> bool + Send,
-    ) -> CodexResult<SuspendTurnOutcome> {
-        if self.session_source.is_non_root_agent()
-            || self.session.live_thread().is_none()
-            || self.session.is_hosted_worker()
-        {
-            return Ok(SuspendTurnOutcome::UnsupportedTask);
-        }
-        let pause = match self
-            .request_update_pause(expected_turn_id, cancel, false)
-            .await
-        {
-            Ok(pause) => pause,
-            Err(reason) => return Ok(reason),
-        };
-        if !can_release().await || cancel.is_cancelled() {
-            return Ok(SuspendTurnOutcome::UnsupportedTask);
-        }
-        let (reply, result) = oneshot::channel();
-        self.io
-            .submit_with_id(Box::new(super::Submission {
-                id: super::new_submission_id(),
-                op: super::SubmissionOp::SuspendForUpdate { pause, reply },
-                turn_extension_init: None,
-                trace: None,
-                parent_turn_id: None,
-                root_turn_id: None,
-                residency_guard: None,
-                message_delivery: None,
-            }))
-            .await?;
-        let outcome = tokio::select! {
-            biased;
-            result = result => result.map_err(|_| CodexErr::InternalAgentDied)??,
-            () = self.io.session_loop_termination.clone() => return Err(CodexErr::InternalAgentDied),
-        };
-        if matches!(&outcome, SuspendTurnOutcome::Suspended { .. }) {
-            self.io.session_loop_termination.clone().await;
-        }
-        Ok(outcome)
-    }
-}
-
-async fn has_background_work(session: &Session) -> bool {
-    has_other_work(session, false).await || *session.subscribe_elicitation_pause_state().borrow()
-}
-
-async fn has_other_work(session: &Session, reviewing_command: bool) -> bool {
-    session.conversation.running_state().await.is_some()
-        || super::async_compaction::running(session).await
-        || session.services.code_mode_service.has_active_cells()
-        || session
-            .services
-            .unified_exec_manager
-            .startup_publications
-            .len()
-            != usize::from(reviewing_command)
-        || session.approval_publications.len() != usize::from(reviewing_command)
-}
-
-// [ag] A turn submitted before this operation wins the race with shutdown.
-#[expect(
-    clippy::await_holding_invalid_type,
-    reason = "[ag] Keep the root idle while checking its mailbox and closing child admission."
-)]
-pub(super) async fn close_idle_for_update(
-    session: &Session,
-    target: IdleUpdateTarget,
-) -> CodexResult<IdleUpdateDecision> {
-    use IdleUpdateDecision::Deferred;
-
-    if has_background_work(session).await {
-        return Ok(Deferred(IdleUpdateBlocker::BackgroundWork));
-    }
-    if !session
-        .services
-        .unified_exec_manager
-        .list_processes()
-        .await
-        .is_empty()
-    {
-        return Ok(Deferred(IdleUpdateBlocker::LiveCommand));
-    }
-    let active = session.active_turn.lock().await;
-    if active.is_some() {
-        return Ok(Deferred(IdleUpdateBlocker::ActiveTurn));
-    }
-    if matches!(target, IdleUpdateTarget::Child) {
-        if session.input_queue.has_pending_mailbox_items().await {
-            return Ok(Deferred(IdleUpdateBlocker::PendingMail));
-        }
-        return Ok(IdleUpdateDecision::Shutdown);
-    }
-    let runtime = &session.services.local_agent_runtime;
-    let transfer = matches!(target, IdleUpdateTarget::Transfer);
-    if let Err(reason) = session
-        .input_queue
-        .close_root_for_update(runtime, transfer)
-        .await
-    {
-        return Ok(Deferred(reason));
-    }
-    if transfer {
-        let shutdown = runtime.request_suspension(session.thread_id)?;
-        return Ok(IdleUpdateDecision::Suspend(shutdown));
-    }
-    runtime.request_shutdown();
-    Ok(IdleUpdateDecision::Shutdown)
-}
-
-// [ag] The session loop can still process steering, answers and interrupts
-// while the model loop waits for a suspension decision.
-pub(super) async fn pause_for_update(
-    context: &TurnContext,
-    cancellation: &CancellationToken,
-) -> bool {
-    pause_step(context, cancellation, None).await
-}
-
-async fn pause_step(
-    context: &TurnContext,
-    cancellation: &CancellationToken,
-    question: Option<PendingQuestion>,
-) -> bool {
-    let Some(request) = context.extension_data.get::<UpdateRequest>() else {
-        return false;
-    };
-    if question.is_some() && !request.questions {
-        return false;
-    }
-    let Some(owner) = request.owner.upgrade() else {
-        return false;
-    };
-    let Some(ready) = request
-        .ready
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-    else {
-        return false;
-    };
-    let (release, resume) = oneshot::channel();
-    if ready
-        .send(UpdatePause {
-            question,
-            turn_id: context.sub_id.clone(),
-            release,
-            _owner: owner,
-        })
-        .is_err()
-    {
-        return false;
-    }
-    tokio::select! {
-        () = cancellation.cancelled() => true,
-        _ = resume => cancellation.is_cancelled(),
-    }
-}
+// [ag] Suspend turns for server updates.
+mod fork;
+pub use fork::*;
 
 #[expect(
     clippy::await_holding_invalid_type,
@@ -463,28 +56,14 @@ pub(super) async fn suspend_turn_and_shutdown(
         hosted_root(task).then(|| Arc::clone(&task.turn_context))
     };
 
-    // [ag] Recovery needs the original input and a restorable local environment.
-    if let Some(pause) = &update
-        && (session
-            .interrupted_turn()
-            .await
-            .is_none_or(|(id, _, _)| id != pause.turn_id)
-            || has_background_work(session).await
-            || session
-                .services
-                .unified_exec_manager
-                .has_uncollected_commands()
-                .await)
-    {
+    if !fork::can_recover(session, update.as_ref()).await {
         return Ok(SuspendTurnOutcome::UnsupportedTask);
     }
-
-    let live_thread = session.live_thread();
-    if let Some(writer) = live_thread {
-        writer.flush().await.map_err(|error| {
-            CodexErr::Fatal(format!("flush before root turn suspension failed: {error}"))
-        })?;
-    }
+    let live_thread = fork::SuspensionWriter::new(session);
+    // Flush before canceling execution so a persistence failure leaves the original turn running.
+    live_thread.flush().await.map_err(|error| {
+        CodexErr::Fatal(format!("flush before root turn suspension failed: {error}"))
+    })?;
 
     // A replacement task has not passed the preflight flush, even if it reused the ID.
     let mut turn = {
@@ -502,30 +81,7 @@ pub(super) async fn suspend_turn_and_shutdown(
         {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
         }
-        // [ag] Only an approved in-memory checkpoint can replace a durable writer.
-        if live_thread.is_none()
-            && (!task.turn_context.config.ephemeral
-                || task
-                    .turn_context
-                    .extension_data
-                    .get::<CommittedUpdate>()
-                    .is_none())
-        {
-            return Err(CodexErr::Fatal(
-                "Cannot suspend a turn without a writer or temporary checkpoint".into(),
-            ));
-        }
-        // [ag] Close admission last. Every earlier refusal leaves the task runnable.
-        if let Some(pause) = &update
-            && (!pause.matches(active_turn)
-                || task.turn_context.launch_environment.vars()
-                    != codex_protocol::launch_environment::EnvironmentSnapshot::current().vars()
-                || !session.approval_publications.is_empty()
-                || !active_turn.turn_state.lock().await.can_suspend_for_update()
-                || session.input_queue.has_pending_mailbox_items().await
-                || *session.subscribe_elicitation_pause_state().borrow()
-                || !session.services.local_agent_runtime.close_for_root_update())
-        {
+        if !fork::admit_suspension(session, active_turn, &live_thread, update.as_ref()).await? {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
         }
         let turn = active.take().ok_or_else(|| {
@@ -550,36 +106,25 @@ pub(super) async fn suspend_turn_and_shutdown(
         .turn_metadata_state
         .cancel_git_enrichment_task();
     let mut task_handle = task.handle.detach();
-    // [ag] The paused task only needs to flush and exit. Never abort its final writes.
-    if update.is_some()
-        || task
-            .turn_context
-            .extension_data
-            .get::<CommittedUpdate>()
-            .is_some()
+    match fork::join_task(
+        &task.turn_context,
+        update.as_ref(),
+        Duration::from_millis(crate::tasks::GRACEFULL_INTERRUPTION_TIMEOUT_MS),
+        &mut task_handle,
+    )
+    .await?
     {
-        task_handle.await.map_err(|error| {
-            CodexErr::Fatal(format!("paused turn task failed to exit: {error}"))
-        })?;
-    } else {
-        match tokio::time::timeout(
-            Duration::from_millis(crate::tasks::GRACEFULL_INTERRUPTION_TIMEOUT_MS),
-            &mut task_handle,
-        )
-        .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                warn!(thread_id = %session.thread_id, %error, "suspended turn task exited abnormally");
-            }
-            Err(_) => {
-                warn!(
-                    thread_id = %session.thread_id,
-                    "suspended turn task did not stop gracefully; aborting it"
-                );
-                task_handle.abort();
-                let _ = task_handle.await;
-            }
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            warn!(thread_id = %session.thread_id, %error, "suspended turn task exited abnormally");
+        }
+        Err(_) => {
+            warn!(
+                thread_id = %session.thread_id,
+                "suspended turn task did not stop gracefully; aborting it"
+            );
+            task_handle.abort();
+            let _ = task_handle.await;
         }
     }
     // Save any initial input the task had not claimed so a new worker can recover the turn.
@@ -604,14 +149,12 @@ pub(super) async fn suspend_turn_and_shutdown(
     // If either persistence step fails, do not report success: the current worker
     // retains ownership until worker-failure recovery can take responsibility.
     handlers::shutdown_session_runtime(session).await;
-    if let Some(writer) = live_thread {
-        writer.flush().await.map_err(|error| {
-            CodexErr::Fatal(format!("flush after root turn suspension failed: {error}"))
-        })?;
-        writer.shutdown().await.map_err(|error| {
-            CodexErr::Fatal(format!("close suspended root turn writer failed: {error}"))
-        })?;
-    }
+    live_thread.flush().await.map_err(|error| {
+        CodexErr::Fatal(format!("flush after root turn suspension failed: {error}"))
+    })?;
+    live_thread.shutdown().await.map_err(|error| {
+        CodexErr::Fatal(format!("close suspended root turn writer failed: {error}"))
+    })?;
     recorded?;
     crate::agent::turn_metrics::record_suspension(&task.turn_context);
     // Announce completion only after extension cleanup and writer closure so a
@@ -628,18 +171,7 @@ pub(super) async fn suspend_turn_and_shutdown(
 pub(super) async fn stop_tree_member(session: &Arc<Session>) -> bool {
     let runtime = &session.services.local_agent_runtime;
     let submission_id = super::new_submission_id();
-    let committed = session
-        .active_turn
-        .lock()
-        .await
-        .as_ref()
-        .and_then(|turn| turn.task.as_ref())
-        .is_some_and(|task| {
-            task.turn_context
-                .extension_data
-                .get::<CommittedUpdate>()
-                .is_some()
-        });
+    let committed = fork::has_committed_update(session).await;
     if let Some(root) = runtime.suspension_root()
         && (session.live_thread().is_some() || committed)
         && (root == session.thread_id

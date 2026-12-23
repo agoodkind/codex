@@ -1,6 +1,7 @@
 mod admission;
 mod compact;
 mod lifecycle;
+mod recovery; // [ag]
 mod regular;
 mod review;
 mod user_shell;
@@ -433,34 +434,11 @@ impl Session {
         );
         let storage_originator = AuthStorageOriginator::from_client_name(&turn_context.originator);
         let span_link = codex_otel::SpanLink::capture(&task_span);
-        let recovery = ctx
-            .extension_data
-            .remove::<crate::session::turn_context::RecoveryEnvironment>();
+        let recovery = recovery::take(&ctx);
         let task_future = async move {
-            // [ag] No model or tool may start before the host accepts the whole tree.
-            if let Some(recovery) = recovery {
-                let mut decision = recovery.decision.clone();
-                let committed = tokio::select! {
-                    result = decision.wait_for(|committed| *committed) => result.is_ok(),
-                    () = task_cancellation_token.cancelled() => false,
-                };
-                if !committed {
-                    let mut active = session.active_turn.lock().await;
-                    if active
-                        .as_ref()
-                        .and_then(|turn| turn.task.as_ref())
-                        .is_some_and(|task| Arc::ptr_eq(&task.turn_context, &ctx))
-                        && let Some(task) = active.take().and_then(|turn| turn.task)
-                    {
-                        task.cancellation_token.cancel();
-                        task.turn_context
-                            .turn_metadata_state
-                            .cancel_git_enrichment_task();
-                        drop(task.handle.detach());
-                    }
-                    done_clone.notify_waiters();
-                    return;
-                }
+            if !recovery::admit(&session, &ctx, recovery, &task_cancellation_token).await {
+                done_clone.notify_waiters();
+                return;
             }
             session
                 .run_task(ctx, task, task_input, task_cancellation_token)

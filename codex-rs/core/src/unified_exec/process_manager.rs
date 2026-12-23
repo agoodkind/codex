@@ -475,10 +475,7 @@ impl UnifiedExecProcessManager {
             if !Arc::ptr_eq(&entry.get().process, expected_process) {
                 return;
             }
-            let removed = entry.remove();
-            // [ag] The server update must copy the remaining results again.
-            store.captured = false;
-            removed
+            entry.remove()
         };
         unregister_network_approval_for_entry(&removed);
     }
@@ -1035,10 +1032,7 @@ impl UnifiedExecProcessManager {
         let strict_auto_review = context.step_context.turn.strict_auto_review_enabled();
         let approval = {
             let mut store = self.process_store.lock().await;
-            if store.transferred {
-                return Err(UnifiedExecError::Cancelled);
-            }
-            store.captured = false;
+            store.fork.begin_poll()?;
             let entry = store
                 .processes
                 .get(&process_id)
@@ -1299,7 +1293,7 @@ impl UnifiedExecProcessManager {
                     process_id,
                 };
             }
-            let Some(entry) = store.remove(process_id) else {
+            let Some(entry) = store.processes.remove(&process_id) else {
                 return ProcessStatus::Unknown;
             };
             ProcessStatus::Exited {
@@ -1392,7 +1386,6 @@ impl UnifiedExecProcessManager {
         let stopped = store.is_none();
         let pruned_entry = store.and_then(|mut store| {
             let pruned_entry = Self::prune_processes_if_needed(&mut store);
-            store.captured = false;
             store.processes.insert(process_id, entry);
             process.mark_managed();
             pruned_entry
@@ -1855,11 +1848,11 @@ impl UnifiedExecProcessManager {
     }
 
     fn prune_processes_if_needed(store: &mut ProcessStore) -> Option<ProcessEntry> {
-        if store.processes.len() + store.completed.len() < MAX_UNIFIED_EXEC_PROCESSES {
+        if store.fork.prune(store.processes.len()) {
             return None;
         }
-        if let Some(id) = store.completed.keys().next().copied() {
-            return store.remove(id);
+        if store.processes.len() < MAX_UNIFIED_EXEC_PROCESSES {
+            return None;
         }
 
         let mut meta: Vec<(i32, Instant, bool)> = store
@@ -1891,7 +1884,7 @@ impl UnifiedExecProcessManager {
                 .map(|process| process.interaction_lock())
                 && let Ok(_interaction_guard) = interaction_lock.try_lock_owned()
             {
-                return store.remove(process_id);
+                return store.processes.remove(&process_id);
             }
             found_locked_exited_process |= candidate_has_exited
                 || candidate_process.is_some_and(|process| process.has_exited());
@@ -1939,8 +1932,7 @@ impl UnifiedExecProcessManager {
     pub(crate) async fn terminate_all_processes(&self, graceful: bool) {
         let entries: Vec<ProcessEntry> = {
             let mut store = self.process_store.lock().await;
-            store.completed.clear();
-            store.captured = false;
+            store.fork.clear();
             store.last_deterministic_id = 0;
             store.processes.drain().map(|(_, entry)| entry).collect()
         };
@@ -1961,13 +1953,8 @@ impl UnifiedExecProcessManager {
         process_id: i32,
     ) -> Result<TerminalSession, UnifiedExecError> {
         let store = self.process_store.lock().await;
-        if let Some(result) = store.completed.get(&process_id) {
-            return Ok(TerminalSession {
-                process_id,
-                process: TerminalProcess::Completed(Arc::clone(result)),
-                call_id: result.call_id.clone(),
-                environment_id: result.environment_id.clone(),
-            });
+        if let Some(session) = store.fork.session(process_id) {
+            return Ok(session);
         }
         let entry = store
             .processes
@@ -1979,12 +1966,6 @@ impl UnifiedExecProcessManager {
             call_id: entry.call_id.clone(),
             environment_id: entry.environment_id.clone(),
         })
-    }
-
-    // [ag] A running turn may still need output from a command that already exited.
-    pub(crate) async fn has_uncollected_commands(&self) -> bool {
-        let store = self.process_store.lock().await;
-        !store.processes.is_empty() || !store.completed.is_empty()
     }
 
     pub(crate) async fn list_processes(&self) -> Vec<BackgroundTerminalInfo> {
@@ -2033,7 +2014,7 @@ impl UnifiedExecProcessManager {
             if entry.initial_exec_command_active.load(Ordering::Acquire) {
                 return true;
             }
-            let Some(entry) = store.remove(process_id) else {
+            let Some(entry) = store.processes.remove(&process_id) else {
                 return false;
             };
             entry
