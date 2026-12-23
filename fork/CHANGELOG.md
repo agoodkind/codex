@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #151](https://github.com/agoodkind/codex/pull/151)
+
+- On Apple silicon Macs, the CLI and managed daemon launch the same executable. Updates replace the package at a fixed path and save the previous version for recovery.
+- Open terminals detect a replacement at the same path. Disabling automatic daemon updates also blocks automatic updates to the shared installation from a terminal.
+- Tests check migration, rollback, and the executable path that macOS reports across two updates.
+
 ## [PR #149](https://github.com/agoodkind/codex/pull/149)
 
 - Fork edits in `core`, `app-server`, `codex-mcp`, and `tui` are farther from lines that OpenAI changes. Three upstream functions match OpenAI’s versions again.
