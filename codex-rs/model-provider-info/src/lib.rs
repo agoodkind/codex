@@ -214,7 +214,7 @@ pub struct ModelProviderInfo {
     /// uses the Codex backend unless `base_url` overrides the inference endpoint.
     /// The endpoint must serve the Codex catalog format, not the public `/v1/models` API.
     ///
-    /// For built-in OpenAI, set this in the entry with `id = "openai"`. Other non-default
+    /// For built-in OpenAI, set this under `[model_providers.openai]`; other non-default
     /// provider overrides are rejected. The URL must use HTTPS and an allowed ChatGPT
     /// host. Other hosts require a custom provider. Inference still uses `openai_base_url`.
     ///

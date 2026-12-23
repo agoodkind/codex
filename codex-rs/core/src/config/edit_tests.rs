@@ -1297,3 +1297,44 @@ fn test_set_default_oss_provider_rejects_legacy_ollama_chat_provider() -> std::i
 
     Ok(())
 }
+
+#[test]
+fn ag_provider_edits_keep_the_format_of_the_file() {
+    let edited = |source: &str| {
+        let home = tempdir().expect("temporary home");
+        let file = home.path().join(CONFIG_TOML_FILE);
+        std::fs::write(&file, source).expect("write config");
+        let path = |segments: &[&str]| segments.iter().map(ToString::to_string).collect();
+        apply_blocking(
+            home.path(),
+            &[
+                ConfigEdit::SetPath {
+                    segments: path(&["model_providers", "work", "env_key"]),
+                    value: value("NEW_KEY"),
+                },
+                ConfigEdit::SetPath {
+                    segments: path(&["model_providers", "personal", "env_key"]),
+                    value: value("PERSONAL_KEY"),
+                },
+                ConfigEdit::ClearPath {
+                    segments: path(&["model_providers", "unused"]),
+                },
+            ],
+        )
+        .expect("save providers");
+        std::fs::read_to_string(file).expect("read config")
+    };
+    assert_eq!(
+        edited(
+            "[model_providers.work]\nenv_key = \"OLD_KEY\"\n\n[model_providers.unused]\nenv_key = \"X\"\n"
+        ),
+        "[model_providers.work]\nenv_key = \"NEW_KEY\"\n\n[model_providers.personal]\nenv_key = \"PERSONAL_KEY\"\n"
+    );
+    assert_eq!(
+        edited(
+            "[[model_providers]]\nid = \"work\"\nenv_key = \"OLD_KEY\"\n\n[[model_providers]]\nid = \"unused\"\n"
+        ),
+        "[[model_providers]]\nid = \"work\"\nenv_key = \"NEW_KEY\"\n\n[[model_providers]]\nid = \"personal\"\nenv_key = \"PERSONAL_KEY\"\n"
+    );
+    assert!(edited("").contains("[model_providers.personal]"));
+}

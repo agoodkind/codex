@@ -188,10 +188,10 @@ async fn gcp_menu_gating_and_setup_flow() {
         config,
         toml::Value::try_from(json!({
             "model_provider": "gcp",
-            "model_providers": [{"id":"gcp",
+            "model_providers": {"gcp": {
                 "project_id": "test-project", "location": "global",
                 "auth": {"command": command, "args": args, "cwd": home.path()},
-            }],
+            }},
         }))
         .unwrap()
     );

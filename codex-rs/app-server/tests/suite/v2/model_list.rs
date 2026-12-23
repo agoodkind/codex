@@ -87,8 +87,7 @@ async fn api_key_model_discovery_startup_enablement_respects_user_config(
             r#"
 model_provider = "catalog-test"
 {feature_config}
-[[model_providers]]
-id = 'catalog-test'
+[model_providers.catalog-test]
 name = "OpenAI"
 base_url = "{server_uri}/v1"
 requires_openai_auth = true
@@ -313,8 +312,7 @@ async fn https_gateway_picker_ids(response: ResponseTemplate) -> Result<Vec<Stri
         home.path().join("config.toml"),
         format!(
             r#"model_provider = "gateway"
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = "Test Gateway"
 base_url = "{origin}/v1"
 env_key = "GATEWAY_TEST_KEY"
@@ -501,8 +499,7 @@ sandbox_mode = "read-only"
 model_provider = "catalog-test"
 [features]
 api_key_model_discovery = true
-[[model_providers]]
-id = 'catalog-test'
+[model_providers.catalog-test]
 name = "OpenAI"
 base_url = "{server_uri}/v1"
 requires_openai_auth = true

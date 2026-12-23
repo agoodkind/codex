@@ -41,14 +41,6 @@ impl CliConfigOverrides {
         // Leave syntax errors to each command's usual channel, including startup JSON.
         for entry in self.entries(/*validating*/ true) {
             let (path, value) = entry?;
-            if path.starts_with("model_providers.")
-                || (path == "model_providers" && !value.is_array())
-            {
-                return Err(
-                    "Use -c 'model_providers=[{id=\"work\", ...}]' with an explicit provider ID."
-                        .into(),
-                );
-            }
             let mut field = String::new();
             for segment in path.split('.') {
                 field = legacy_field(&field, segment)?;

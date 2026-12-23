@@ -305,7 +305,7 @@ async fn background_refresh_blocks_invalid_requirements_then_recovers() -> anyho
         for requirements in [
             "model_provider = 'other'",
             "model_provider = []",
-            "[[model_providers]]\nid = 'gateway'\nexperimental_bearer_token = 'private-provider-token-marker' trailing",
+            "[model_providers.gateway]\nexperimental_bearer_token = 'private-provider-token-marker' trailing",
         ] {
             next_check
                 .send(Some(

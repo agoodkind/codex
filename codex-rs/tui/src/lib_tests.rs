@@ -78,8 +78,7 @@ async fn server_account_requirement_controls_login_screen() -> color_eyre::Resul
             format!(
                 r#"
 model_provider = "test-provider"
-[[model_providers]]
-id = 'test-provider'
+[model_providers.test-provider]
 name = "Test provider"
 base_url = "http://example.test/v1"
 wire_api = "responses"
@@ -178,8 +177,7 @@ async fn provider_setup_wizards_require_eligible_onboarding() -> color_eyre::Res
             "custom provider requiring OpenAI auth",
             r#"
 model_provider = "test-provider"
-[[model_providers]]
-id = 'test-provider'
+[model_providers.test-provider]
 name = "Test provider"
 base_url = "http://example.test/v1"
 wire_api = "responses"

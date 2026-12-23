@@ -3904,8 +3904,7 @@ approval_policy = "never"
 default_permissions = "dev"
 model_provider = "mock_provider"
 
-[[model_providers]]
-id = 'mock_provider'
+[model_providers.mock_provider]
 name = "Mock provider for test"
 base_url = "{server_uri}/v1"
 wire_api = "responses"

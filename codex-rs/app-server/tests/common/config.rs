@@ -141,8 +141,7 @@ sandbox_mode = "{sandbox_mode}"
 {root_config}
 model_provider = "{provider_id}"
 
-{feature_config}[[model_providers]]
-id = '{provider_id}'
+{feature_config}[model_providers.{provider_id}]
 name = "{provider_name}"
 base_url = "{provider_base_url}"
 wire_api = "responses"

@@ -2179,7 +2179,7 @@ async fn realtime_respects_managed_residency(
         ))
         .with_extra_config("[realtime]\nversion = \"v1\"\ntype = \"conversational\"")
         .with_extra_config(
-            "[model_providers.http_headers]\n\
+            "[model_providers.mock_provider.http_headers]\n\
              \"X-OpenAI-Internal-Codex-Residency\" = \"eu-static\"\n\
              \"x-provider-header\" = \"preserved\"",
         );
@@ -2187,7 +2187,7 @@ async fn realtime_respects_managed_residency(
         ProviderHeaders::Static => "eu-static",
         ProviderHeaders::StaticAndEnvironment => {
             config = config.with_extra_config(&format!(
-                "[model_providers.env_http_headers]\n\
+                "[model_providers.mock_provider.env_http_headers]\n\
                  \"x-openai-internal-codex-residency\" = \"{PROVIDER_RESIDENCY_ENV_VAR}\""
             ));
             "eu-environment"

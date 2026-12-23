@@ -116,9 +116,7 @@ async fn discover_bedrock_profiles_and_environment_credentials() -> Result<()> {
         config,
         toml::toml! {
             model_provider = "amazon-bedrock-runtime"
-            [[model_providers]]
-            id = "amazon-bedrock-runtime"
-            [model_providers.aws]
+            [model_providers.amazon-bedrock-runtime.aws]
             region = "us-east-2"
         }
         .into()
@@ -148,8 +146,8 @@ async fn setup_bedrock_profile_and_environment() -> Result<()> {
     let codex_home = TempDir::new()?;
     let config_path = codex_home.path().join("config.toml");
     let dotenv_path = codex_home.path().join(".env");
-    let existing_config = "[[model_providers]]\nid = 'amazon-bedrock'\nhttp_headers = { X-Existing = \"preserved\" }\n\
-         [model_providers.aws]\nprofile = \"old\"\nregion = \"us-east-1\"\n\
+    let existing_config = "[model_providers.amazon-bedrock]\nhttp_headers = { X-Existing = \"preserved\" }\n\
+         [model_providers.amazon-bedrock.aws]\nprofile = \"old\"\nregion = \"us-east-1\"\n\
          auth_refresh = { command = \"aws\", args = [\"login\"] }\n";
     std::fs::write(&config_path, existing_config)?;
     let existing_dotenv = "# existing configuration\nUNRELATED=value\nAWS_ACCESS_KEY_ID=old-id\n\
@@ -175,7 +173,7 @@ async fn setup_bedrock_profile_and_environment() -> Result<()> {
     assert_eq!(response, BedrockSetupResponse {});
     let config: toml::Value = toml::from_str(&std::fs::read_to_string(&config_path)?)?;
     assert_eq!(
-        serde_json::to_value(&config["model_providers"][0]["aws"])?,
+        serde_json::to_value(&config["model_providers"]["amazon-bedrock"]["aws"])?,
         json!({
             "profile": "engineering",
             "region": "us-west-2",
@@ -198,7 +196,7 @@ async fn setup_bedrock_profile_and_environment() -> Result<()> {
     assert_eq!(std::fs::read_to_string(&dotenv_path)?, existing_dotenv);
     let config: toml::Value = toml::from_str(&std::fs::read_to_string(&config_path)?)?;
     assert_eq!(
-        serde_json::to_value(&config["model_providers"][0]["aws"])?,
+        serde_json::to_value(&config["model_providers"]["amazon-bedrock"]["aws"])?,
         json!({
             "region": "us-east-1",
             "auth_refresh": {"command": "aws", "args": ["login"]}
@@ -211,11 +209,10 @@ async fn setup_bedrock_profile_and_environment() -> Result<()> {
         toml::toml! {
             model_provider = "amazon-bedrock"
 
-            [[model_providers]]
-            id = "amazon-bedrock"
+            [model_providers.amazon-bedrock]
             http_headers = { X-Existing = "preserved" }
 
-            [model_providers.aws]
+            [model_providers.amazon-bedrock.aws]
             region = "us-east-1"
             auth_refresh = { command = "aws", args = ["login"] }
         }
@@ -235,9 +232,9 @@ async fn setup_bedrock_profile_and_environment() -> Result<()> {
     let saved: toml::Value = toml::from_str(&std::fs::read_to_string(&config_path)?)?;
     let mut expected = config;
     expected["model_provider"] = "amazon-bedrock-runtime".into();
-    expected["model_providers"].as_array_mut().unwrap().push(
+    expected["model_providers"].as_table_mut().unwrap().insert(
+        "amazon-bedrock-runtime".to_string(),
         toml::toml! {
-            id = "amazon-bedrock-runtime"
             [aws]
             profile = "engineering"
             region = "us-west-2"
@@ -276,9 +273,7 @@ async fn setup_bedrock_profile_and_environment() -> Result<()> {
         .as_table_mut()
         .expect("config should be a table")
         .extend(toml::toml! {
-            [[model_providers]]
-            id = "amazon-bedrock"
-            [model_providers.aws]
+            [model_providers.amazon-bedrock.aws]
             profile = "engineering"
             region = "us-west-2"
         });
@@ -391,9 +386,9 @@ async fn setup_bedrock_rejects_invalid_or_conflicting_credentials() -> Result<()
         let config_path = layered_home_path.join("config.toml");
         let source_path = layered_home_path.join(source_file);
         let active_path = layered_home_path.join("selected.config.toml");
-        let exporter_config = "[[model_providers]]\nid = 'amazon-bedrock'\n[model_providers.aws.credential_export]\n\
+        let exporter_config = "[model_providers.amazon-bedrock.aws.credential_export]\n\
              command = \"secret-command\"\nargs = [\"secret-argument\"]\n\
-             [[model_providers]]\nid = 'amazon-bedrock-runtime'\n[model_providers.aws.credential_export]\n\
+             [model_providers.amazon-bedrock-runtime.aws.credential_export]\n\
              command = \"runtime-command\"\n";
         std::fs::write(&config_path, "")?;
         std::fs::write(&active_path, "")?;

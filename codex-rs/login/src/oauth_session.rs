@@ -71,7 +71,7 @@ pub enum OAuthSessionError {
     #[error(
         "Gateway sign-in required. Start a new interactive session with `codex` to sign in, then retry.
 
-If you use `[model_providers.gateway_oauth]` and sign-in doesn't start, try `codex --no-daemon`."
+If you use `[model_providers.<id>.gateway_oauth]` and sign-in doesn't start, try `codex --no-daemon`."
     )]
     DeviceLoginRequired,
     #[error("Another sign-in for this credential is in progress. Finish or cancel it, then retry.")]

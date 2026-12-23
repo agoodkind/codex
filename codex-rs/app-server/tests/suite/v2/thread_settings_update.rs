@@ -941,15 +941,13 @@ model_catalog_json = {1}
 chatgpt_base_url = "{0}"
 model_provider = "personal"
 model = "mock-model"
-[[model_providers]]
-id = 'personal'
+[model_providers.personal]
 name = "Personal"
 env_key = "PERSONAL_TEST_KEY"
 base_url = "{0}/v1"
 discover_models = false
 models = [{{id="mock-model"}}]
-[[model_providers]]
-id = 'work'
+[model_providers.work]
 name = "Work"
 env_key = "WORK_TEST_KEY"
 base_url = "{0}/v1"
@@ -1123,15 +1121,13 @@ async fn ag_missing_provider_replacement_survives_restart_before_the_next_turn()
             r#"
 model_provider = "personal"
 model = "shared-model"
-[[model_providers]]
-id = 'personal'
+[model_providers.personal]
 name = "Personal"
 env_key = "PERSONAL_TEST_KEY"
 base_url = "{0}/v1"
 discover_models = false
 models = [{{id="shared-model"}}]
-[[model_providers]]
-id = 'work'
+[model_providers.work]
 name = "Work"
 env_key = "WORK_TEST_KEY"
 base_url = "{0}/v1"

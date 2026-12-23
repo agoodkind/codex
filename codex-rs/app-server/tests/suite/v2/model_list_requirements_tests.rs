@@ -256,14 +256,12 @@ async fn model_list_follows_active_provider_auth_edit() -> Result<()> {
         r#"model_provider = 'gateway'
 [features]
 api_key_model_discovery = true
-[[model_providers]]
-id = 'gateway'
+[model_providers.gateway]
 name = 'Gateway'
 base_url = '{0}'
 model_catalog_url = '{0}/models'
 env_key = 'GATEWAY_KEY'
-[[model_providers]]
-id = 'other'
+[model_providers.other]
 name = 'Other'
 "#,
         gateway.uri(),

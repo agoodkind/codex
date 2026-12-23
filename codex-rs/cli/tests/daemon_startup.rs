@@ -286,7 +286,9 @@ async fn daemon_startup(command: &str) -> Result<()> {
             },
             if custom_oss {
                 "tui.status_line=['provider']\n\
-                 model_providers = [{id='local',name='Local',base_url='http://127.0.0.1:9/v1',requires_openai_auth=false}]"
+                 model_providers.local.name = 'Local'\n\
+                 model_providers.local.base_url = 'http://127.0.0.1:9/v1'\n\
+                 model_providers.local.requires_openai_auth = false"
                     .to_string()
             } else if let Some(model) = &model {
                 format!(
@@ -296,7 +298,7 @@ otel.metrics_exporter = "none"
 check_for_update_on_startup = false
 web_search = "disabled"
 model_provider = "local"
-model_providers = [{{ id = "local", base_url = "{}/v1", wire_api = "responses" }}]"#,
+model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "responses" }}"#,
                     model.uri(),
                 )
             } else if full_access_restore {

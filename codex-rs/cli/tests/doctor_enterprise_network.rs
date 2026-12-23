@@ -36,7 +36,7 @@ async fn local_provider() -> Result<(MockServer, TempDir)> {
     std::fs::write(
         home.path().join("config.toml"),
         format!(
-            "cli_auth_credentials_store = \"ephemeral\"\ncheck_for_update_on_startup = false\nmodel_provider = \"local\"\n[[model_providers]]\nid = 'local'\nname = \"local\"\nbase_url = \"{}/v1\"\nwire_api = \"responses\"\n",
+            "cli_auth_credentials_store = \"ephemeral\"\ncheck_for_update_on_startup = false\nmodel_provider = \"local\"\n[model_providers.local]\nname = \"local\"\nbase_url = \"{}/v1\"\nwire_api = \"responses\"\n",
             server.uri()
         ),
     )?;
@@ -268,8 +268,7 @@ async fn doctor_reports_cloud_filesystem_policy_and_rejects_invalid_requirements
 cli_auth_credentials_store = "ephemeral"
 chatgpt_base_url = "{}/backend-api"
 model_provider = "local"
-[[model_providers]]
-id = 'local'
+[model_providers.local]
 name = "local"
 base_url = "{}/v1"
 wire_api = "responses"
@@ -384,7 +383,7 @@ async fn invalid_custom_ca_falls_back_to_system_roots() -> Result<()> {
     std::fs::write(
         codex_home.path().join("config.toml"),
         format!(
-            "model_provider = \"local\"\n[[model_providers]]\nid = 'local'\nname = \"local\"\nbase_url = \"{}/v1\"\nwire_api = \"responses\"\n",
+            "model_provider = \"local\"\n[model_providers.local]\nname = \"local\"\nbase_url = \"{}/v1\"\nwire_api = \"responses\"\n",
             server.uri()
         ),
     )?;
