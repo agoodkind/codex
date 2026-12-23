@@ -250,6 +250,8 @@ mod file_change_approvals;
 mod fork_settings;
 mod history_pagination;
 mod history_ui;
+#[cfg(unix)]
+mod image_drop;
 mod input;
 mod link_hover;
 mod loaded_threads;
@@ -658,6 +660,8 @@ pub(crate) struct App {
     environment_manager: Arc<EnvironmentManager>,
     app_server_target: AppServerTarget,
     reconnect: reconnect::ReconnectState,
+    #[cfg(unix)]
+    image_drop: image_drop::ChatImageDrop,
     pending_right_click_paste: Option<right_click_paste::PendingPaste>,
     right_click_paste_environment: right_click_paste::PasteEnvironment,
     /// Set when the user confirms an update; propagated on exit.
@@ -1002,6 +1006,10 @@ impl App {
             self.invalidate_right_click_paste(&event);
         }
         self.finish_clipboard(tui, &event);
+        #[cfg(unix)]
+        if self.image_drop.cancelled() {
+            self.cancel_image_drop()?;
+        }
         // Clipboard reads started by the composer already have a validated target.
         let composer_paste = matches!(event, TuiEvent::Draw);
         let event = self.finish_right_click_paste(tui, event);
