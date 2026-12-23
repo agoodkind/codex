@@ -106,20 +106,13 @@ use uuid::Uuid;
 
 use codex_rollout::state_db::StateDbHandle;
 
+// [ag] See fork.rs.
+mod fork;
+pub use fork::ProviderChanged;
+pub(crate) use fork::ProviderUpdate;
+pub use fork::UpdateBarrier;
+
 static LIVE_THREADS: Gauge = Gauge::new("core.threads.live");
-
-/// [ag] This fork inherits history from a different provider.
-pub struct ProviderChanged;
-
-#[derive(Debug)]
-pub(crate) struct ProviderUpdate {
-    pub(crate) id: String,
-    pub(crate) provider: codex_model_provider::SharedModelProvider,
-    pub(crate) catalog: crate::SharedModelsManager,
-    pub(crate) configured_catalog: Option<codex_protocol::openai_models::ModelsResponse>,
-    pub(crate) client: crate::client::ModelClient,
-    pub(crate) inherit_extensions: bool,
-}
 
 /// The live settings needed to display a thread list or search result.
 #[derive(Debug, PartialEq)]
@@ -284,36 +277,12 @@ pub enum TurnAdmissionState {
     Admitted { turn_id: String },
 }
 
-/// [ag] Recovered tasks must wait for every admission in their tree.
-/// Dropping the owner before commit releases the reservations without execution.
-#[must_use]
-pub struct UpdateBarrier {
-    decision: tokio::sync::watch::Sender<bool>,
-    pending: tokio_util::task::TaskTracker,
-}
-
-impl Default for UpdateBarrier {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl UpdateBarrier {
     pub fn new() -> Self {
         Self {
             decision: tokio::sync::watch::channel(false).0,
             pending: tokio_util::task::TaskTracker::new(),
         }
-    }
-
-    pub fn commit(self) {
-        self.decision.send_replace(true);
-    }
-
-    pub async fn abort(self) {
-        drop(self.decision);
-        self.pending.close();
-        self.pending.wait().await;
     }
 }
 
@@ -845,36 +814,6 @@ impl CodexThread {
         .await
     }
 
-    /// [ag] Capture the original shell variables for a single in-flight turn.
-    pub async fn active_turn_launch_environment(
-        &self,
-        expected: &str,
-    ) -> Option<codex_protocol::launch_environment::EnvironmentSnapshot> {
-        let active = self.session.active_turn.lock().await;
-        let context = &active.as_ref()?.task.as_ref()?.turn_context;
-        (context.sub_id == expected).then(|| context.launch_environment.clone())
-    }
-
-    /// [ag] Recover this turn with its own exports without changing later launches.
-    pub async fn recover_turn_for_update(
-        &self,
-        request: RecoverTurnRequest,
-        environment: codex_protocol::launch_environment::EnvironmentSnapshot,
-        barrier: &UpdateBarrier,
-    ) -> CodexResult<StartIfIdleSubmission> {
-        let mut data = codex_extension_api::ExtensionDataInit::new();
-        data.insert(crate::session::turn_context::RecoveryEnvironment {
-            environment,
-            decision: barrier.decision.subscribe(),
-            _pending: barrier.pending.token(),
-        });
-        self.recover_turn_if_idle(WithTurnExtensionData {
-            request,
-            turn_extension_init: Some(data),
-        })
-        .await
-    }
-
     /// Resumes an interrupted regular turn only when the thread is idle.
     ///
     /// Recovery starts no new user input and preserves the turn ID that was
@@ -1163,37 +1102,6 @@ impl CodexThread {
         self.session.preview_settings(&updates).await
     }
 
-    /// [ag] Prepare the new client before admitting a single settings update.
-    pub async fn update_thread_settings_with_provider(
-        &self,
-        thread_settings: impl Into<WithTurnExtensionData<ThreadSettingsOverrides>>,
-        manager: &crate::ThreadManager,
-        config: &crate::config::Config,
-        catalog: crate::SharedModelsManager,
-    ) -> CodexResult<()> {
-        let mut settings = thread_settings.into();
-        let provider = manager
-            .catalog_auth_context(config)
-            .model_provider(config.model_provider.clone());
-        let update = ProviderUpdate {
-            id: config.model_provider_id.clone(),
-            client: self
-                .session
-                .services
-                .model_client
-                .for_provider(Arc::clone(&provider), config),
-            provider,
-            catalog,
-            configured_catalog: config.model_catalog.clone(),
-            inherit_extensions: settings.turn_extension_init.is_none(),
-        };
-        settings
-            .turn_extension_init
-            .get_or_insert_default()
-            .insert(update);
-        self.update_thread_settings(settings).await
-    }
-
     /// Queues settings for future turns and waits for Core to accept or reject them.
     /// Rejections are returned to the caller instead of emitted as thread errors. A host-root
     /// service-tier update also waits for local host acceptance outside Core's submission loop.
@@ -1331,39 +1239,6 @@ impl CodexThread {
     /// Returns whether the runtime has published its shutdown status.
     pub fn has_shutdown_status(&self) -> bool {
         matches!(*self.io.agent_status.borrow(), AgentStatus::Shutdown)
-    }
-
-    // [ag] Stop new launches before closing terminals during a bounded update.
-    pub async fn retire_terminals_for_update(&self) {
-        let manager = &self.session.services.unified_exec_manager;
-        manager.startup_publications.close();
-        manager.terminate_all_processes(false).await;
-    }
-
-    /// [ag] Export committed Code Mode values without starting an unused host.
-    pub async fn code_mode_snapshot_for_update(&self) -> Result<Option<Vec<u8>>, String> {
-        let service = &self.session.services.code_mode_service;
-        if !service.has_executed() {
-            return Ok(None);
-        }
-        service.session().await?.export_store().await.map(Some)
-    }
-
-    /// [ag] A reconnect can rebuild an idle session to apply client overrides.
-    pub async fn restored_code_mode_snapshot(&self) -> Result<Option<Vec<u8>>, String> {
-        if !self.session.services.code_mode_service.has_restored_store() {
-            return Ok(None);
-        }
-        self.code_mode_snapshot_for_update().await
-    }
-
-    /// [ag] Restore committed values before the replacement starts a continuation.
-    pub async fn restore_code_mode_for_update(&self, bytes: Vec<u8>) -> Result<(), String> {
-        self.session
-            .services
-            .code_mode_service
-            .restore_store(bytes)
-            .await
     }
 
     /// Returns whether realtime history requires a reload before this thread can accept new input.
@@ -1514,17 +1389,6 @@ impl CodexThread {
             .checkpoint_client_injection(agent_mail.then_some(recorded_through))
             .await?;
         Ok(())
-    }
-
-    /// [ag] Apply an operator's selection only to the expected running turn and its thread.
-    pub async fn switch_collaboration_mode(
-        &self,
-        turn_id: &str,
-        mode: codex_protocol::config_types::ModeKind,
-    ) -> CodexResult<()> {
-        self.session
-            .switch_collaboration_mode(turn_id, mode, /*agent_step*/ None)
-            .await
     }
 
     /// Returns the first prompt for an approved plan, recording untrusted context if needed.
@@ -1852,12 +1716,6 @@ impl CodexThread {
                 .enabled(Feature::MultiAgentV2)
                 .then_some(MultiAgentVersion::V2)
         })
-    }
-
-    // [ag] Read live history for prompt suggestions in temporary side chats.
-    /// Capture the current model context for a fork without reading a saved rollout.
-    pub async fn live_fork_history(&self) -> Vec<RolloutItem> {
-        self.session.guardian_fork_history().await
     }
 
     /// Shares an immutable view of the live parent model context and retained host facts.

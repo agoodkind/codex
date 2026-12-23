@@ -19,6 +19,9 @@ use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 
+// [ag] Ask without blocking the turn.
+mod fork;
+
 pub struct RequestUserInputHandler {
     pub wait_for_answer: bool,
     pub available_modes: Vec<ModeKind>,
@@ -30,12 +33,10 @@ impl ToolExecutor<ToolInvocation> for RequestUserInputHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let description = if self.wait_for_answer {
-            request_user_input_tool_description(&self.available_modes)
-        } else {
-            "Ask up to three questions and continue independent work. The tool acknowledges delivery. An answer or skip arrives separately. Never assume a choice.".to_owned()
-        };
-        create_request_user_input_tool(description)
+        if !self.wait_for_answer {
+            return create_request_user_input_tool(fork::BACKGROUND_DESCRIPTION.to_owned());
+        }
+        create_request_user_input_tool(request_user_input_tool_description(&self.available_modes))
     }
 
     fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
@@ -48,6 +49,8 @@ impl RequestUserInputHandler {
         &self,
         invocation: ToolInvocation,
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
+        // [ag] The background handler needs the complete call.
+        let background = (!self.wait_for_answer).then(|| invocation.clone());
         let ToolInvocation {
             session,
             step_context,
@@ -80,33 +83,10 @@ impl RequestUserInputHandler {
         let args: RequestUserInputToolArgs = parse_arguments(&arguments)?;
         let args = normalize_request_user_input_tool_args(args)
             .map_err(FunctionCallError::RespondToModel)?;
-        if !self.wait_for_answer && !args.questions.iter().any(|question| question.is_secret) {
-            let questions = args
-                .questions
-                .into_iter()
-                .map(|question| codex_protocol::items::AsyncUserInputQuestion {
-                    title: question.question,
-                    options: question.options.map(|items| {
-                        items
-                            .into_iter()
-                            .map(|item| {
-                                if item.description.is_empty() || item.description == item.label {
-                                    item.label
-                                } else {
-                                    format!("{}: {}", item.label, item.description)
-                                }
-                            })
-                            .collect()
-                    }),
-                })
-                .collect();
-            return super::request_user_input_async::publish_questions(
-                &session,
-                &step_context,
-                call_id,
-                questions,
-            )
-            .await;
+        if let Some(invocation) = background
+            && !args.questions.iter().any(|question| question.is_secret)
+        {
+            return fork::ask_in_background(invocation, args.questions).await;
         }
         let args = RequestUserInputArgs {
             questions: args.questions,

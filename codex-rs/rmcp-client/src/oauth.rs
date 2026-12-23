@@ -102,49 +102,18 @@ use self::resolved_store::try_resolve_oauth_tokens_from_store_policy;
 pub(crate) use self::runtime::OAuthRuntime;
 pub(crate) use self::transport::OAuthStreamableHttpClient;
 
-pub(crate) const KEYRING_SERVICE: &str = "Codex MCP Credentials";
+// [ag] See fork.rs.
+mod fork;
 #[cfg(target_os = "macos")]
-pub(crate) const FORK_KEYRING_SERVICE: &str = "agoodkind-codex MCP Credentials";
+pub(crate) use fork::FORK_KEYRING_SERVICE;
+use fork::KeyringOwner;
+#[cfg(target_os = "macos")]
+use fork::interaction_required;
 
-// [ag] A refresh must update the same installation that supplied the login.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyringOwner {
-    Local,
-    #[cfg(target_os = "macos")]
-    OpenAi,
-}
-
-impl KeyringOwner {
-    fn service(self) -> &'static str {
-        #[cfg(target_os = "macos")]
-        if self == Self::Local {
-            return FORK_KEYRING_SERVICE;
-        }
-        KEYRING_SERVICE
-    }
-
-    fn namespace(self) -> LocalSecretsNamespace {
-        #[cfg(target_os = "macos")]
-        if self == Self::Local {
-            return LocalSecretsNamespace::ForkMcpOAuth;
-        }
-        LocalSecretsNamespace::McpOAuth
-    }
-}
+pub(crate) const KEYRING_SERVICE: &str = "Codex MCP Credentials";
 
 const MCP_OAUTH_SECRET_PREFIX: &str = "MCP_OAUTH";
 const REFRESH_SKEW_MILLIS: u64 = 30_000;
-
-#[cfg(target_os = "macos")]
-fn interaction_required(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::get_ref)
-            .and_then(|source| source.downcast_ref::<codex_keyring_store::CredentialStoreError>())
-            .is_some_and(codex_keyring_store::is_interaction_required)
-    })
-}
 
 /// Reject local MCP login before discovery, callback setup, or credential access.
 pub fn ensure_oauth_storage_enabled(mode: OAuthCredentialsStoreMode) -> Result<()> {

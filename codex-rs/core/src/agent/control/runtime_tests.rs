@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::IdleUpdateBlocker;
 use crate::thread_manager::default_thread_id_generator;
 use codex_protocol::error::CodexErrorDetails;
 use codex_thread_store::ThreadStoreError;

@@ -1,0 +1,54 @@
+//! [ag] Fork additions to `session`.
+
+use super::*;
+
+impl Session {
+    /// Render the request copy without changing instructions persisted or inherited by forks.
+    // [ag] Use the admitted turn's model without changing the original rollout.
+    pub(crate) async fn instructions_for_turn(
+        &self,
+        turn: &TurnContext,
+        model: &codex_protocol::openai_models::ModelInfo,
+    ) -> BaseInstructions {
+        let mut base = self.get_prompt_base_instructions().await;
+        if turn.model_client.crossed_provider_boundary()
+            && let Some(BaseInstructionsProvenance::Model { model: original }) =
+                &mut base.provenance
+        {
+            original.clone_from(&model.slug);
+            base.text = render_model_instructions(model);
+            if turn.config.model_catalog.is_none() {
+                if !turn.config.update_plan_enabled {
+                    base.text = codex_prompts::without_update_plan_instructions(&base.text);
+                }
+                if turn.config.request_user_input_blocking_only {
+                    base.text = crate::context::blocking_questions::instructions(&base.text);
+                }
+            }
+        }
+        base
+    }
+
+    // [ag] Keep already running tasks on their original environment.
+    pub(crate) fn adopt_launch_environment(
+        &self,
+        environment: &codex_protocol::launch_environment::EnvironmentSnapshot,
+    ) {
+        if !environment.is_managed() {
+            return;
+        }
+        if let Some(proxy) = self.services.network_proxy.load_full() {
+            proxy.proxy().set_launch_environment(environment);
+        }
+        if self
+            .services
+            .mcp_runtime
+            .set_launch_environment(environment)
+        {
+            self.mark_mcp_runtime_dirty(McpRefreshReason::EnvironmentBindingsChanged);
+        }
+        self.services
+            .hooks
+            .rcu(|hooks| hooks.with_launch_environment(environment));
+    }
+}

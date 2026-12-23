@@ -30,6 +30,11 @@ use tracing::error;
 use tracing::info;
 use tracing::warn;
 
+// [ag] See fork.rs.
+mod fork;
+#[cfg(unix)]
+pub use fork::prepare_client_restart;
+
 #[cfg(unix)]
 const CONTROL_SOCKET_MODE: u32 = 0o600;
 // Advertise the effective incoming cap for single-frame messages so clients can
@@ -269,40 +274,6 @@ async fn run_control_socket_acceptor(
         });
     }
     info!("control socket acceptor shutting down");
-}
-
-// [ag] Only the local daemon can save a session before its first prompt.
-#[cfg(unix)]
-pub async fn prepare_client_restart(
-    home: &Path,
-    id: codex_protocol::ThreadId,
-    temporary: Option<uuid::Uuid>,
-) -> IoResult<bool> {
-    tokio::time::timeout(Duration::from_secs(2), async {
-        let alias = super::app_server_control_socket_path(home)?;
-        let socket = verified_local_daemon_socket(alias.as_path())?
-            .ok_or_else(|| std::io::Error::other("Cannot verify the local daemon"))?;
-        let stream = UnixStream::connect(socket.as_path()).await?;
-        stream.ensure_same_user()?;
-        let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/daemon/shutdown", stream)
-            .await
-            .map_err(std::io::Error::other)?;
-        let request = match temporary {
-            None => format!("save-chat:{id}"),
-            Some(ticket) => format!("save-chat:{id}:{ticket}"),
-        };
-        ws.send(Message::Text(request.into()))
-            .await
-            .map_err(std::io::Error::other)?;
-        Ok(matches!(ws.next().await,Some(Ok(Message::Text(value))) if value=="saved"))
-    })
-    .await
-    .map_err(|_| {
-        std::io::Error::new(
-            ErrorKind::TimedOut,
-            "The daemon did not confirm that it saved this chat",
-        )
-    })?
 }
 
 // [ag] Require the updater to confirm the server PID before a scheduled restart.
