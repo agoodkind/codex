@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #147](https://github.com/agoodkind/codex/pull/147)
+
+- `python3 fork/resolve.py start` applies an upstream release in a local worktree and lists the files that need a decision. `finish` writes `Cargo.lock` and the schemas again.
+- Import pull requests list generated files separately from other conflicts.
+- The hook input schema for model requests is current, and `generated_hook_schemas_match_fixtures` passes.
+
 ## [PR #146](https://github.com/agoodkind/codex/pull/146)
 
 - Fork code for CLI restarts, voice, suggestions, and image drops in the main event loop is in `app/startup/fork.rs`. The upstream `app/startup.rs` contains fewer fork edits. Codex behavior stays the same.
