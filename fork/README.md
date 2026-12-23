@@ -446,7 +446,16 @@ The importer records an unmodified source snapshot on `upstream`. [Monitor integ
 
 GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
 
-When Git reports a conflict, the importer leaves the candidate open for manual resolution. The pull request description lists the files that conflict with the last imported release and gives the `git cherry-pick` command that reproduces only those conflicts. GitHub compares the branch with an older release and reports more conflicts than the import has. The resolved branch must preserve the fork workflows and record the new snapshot ID. Sync requests automatic squash merging for a mergeable integration commit. GitHub enforces merge requirements. Codex uses `gh pr checks --required` to display failed or canceled checks.
+When Git reports a conflict, the importer leaves the candidate open for manual resolution. The pull request description lists the files that need a decision and the steps to resolve them. GitHub compares the branch with an older release and reports more conflicts than the import has. The resolved branch must preserve the fork workflows and record the new snapshot ID. Sync requests automatic squash merging for a mergeable integration commit. GitHub enforces merge requirements. Codex uses `gh pr checks --required` to display failed or canceled checks.
+
+To resolve an import, create a worktree with a new branch from `main`:
+
+1. Run `python3 fork/resolve.py start`. The command applies the release snapshot, keeps the fork workflows, and records the new snapshot ID. It accepts the upstream version of each generated file and lists the other conflicts.
+2. Resolve and stage the listed files.
+3. Run `python3 fork/resolve.py finish`. The command updates `Cargo.lock` and writes the protocol, configuration, hook, and Python SDK schemas again.
+4. Review and commit the staged changes.
+
+The hourly sync does not write generated files because that step compiles upstream code. The sync job has a token that can push to this repository.
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
