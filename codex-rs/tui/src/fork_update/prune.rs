@@ -141,13 +141,7 @@ pub(super) fn obsolete(
     let selected = root.join("current").canonicalize()?;
     let current = (stable(running.0)?, running.1);
     ensure!(
-        selected
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| name.starts_with('v'))
-            .and_then(codex_build_info::fork_version)
-            .as_ref()
-            == Some(&current),
+        super::selected_version(&root)?.as_ref() == Some(&current),
         "Selected version changed"
     );
     let mut candidates = Vec::new();

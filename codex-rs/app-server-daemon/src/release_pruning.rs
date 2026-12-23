@@ -236,6 +236,13 @@ pub(crate) async fn prune(daemon: &Daemon, root: &Path, settings: &DaemonSetting
             {
                 continue;
             }
+            // [ag] Remove the daemon link without following it into the shared package.
+            #[cfg(target_os = "macos")]
+            if child == path.join("bin/codex")
+                && crate::fork_release::stable::points_to_current(&path)
+            {
+                continue;
+            }
             if !owned_mount(&child).is_ok_and(|id| id == mount) {
                 continue 'releases;
             }

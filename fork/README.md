@@ -360,6 +360,10 @@ The release manifest determines which version Codex can install. The header and 
 
 Codex can install a published revision while GitHub builds the next one. It verifies each package before selecting it and removes older packages after processes stop using them. Set `check_for_update_on_startup = false` to disable automatic CLI checks.
 
+On Apple silicon Macs, the terminal and the managed fork daemon start from the same executable at `~/.codex/packages/agoodkind/current/bin/codex`. The first update converts the old symbolic link into a directory. Later updates replace that directory in one operation. Codex keeps the previous package for recovery. The daemon's versioned directory contains a symbolic link to that executable.
+
+A terminal can start a shared update when it finds a newer release. Disabling automatic daemon updates also prevents a terminal from automatically replacing a managed fork daemon. A manual update still checks the managed update policy.
+
 When the managed local daemon has an update, focused terminals show **Update in 5s · F6 to postpone**. Typing or pasting resets the countdown. Terminals that do not report focus use the same countdown. With `--no-daemon`, the new CLI starts on the next launch.
 
 When a terminal loses focus, the CLI skips the countdown for this update and later updates until focus returns. If focus returns before the restart, the countdown starts again. **F6** postpones the restart for 15 minutes even if the terminal loses focus. **Esc** still interrupts a running turn.
@@ -372,7 +376,7 @@ After the replacement confirms startup, the terminal launcher loads the same exe
 
 Before the CLI or the daemon selects a release, the new executable loads the current configuration. If it rejects a setting, Codex keeps the installed release and shows **Update waiting** with the reason. Automatic checks try the release again after `config.toml` changes, or after an hour. Each open terminal repeats the check in its own folder before it restarts, because a project can override settings.
 
-If the replacement fails to reopen the chat, Codex tries the previous CLI. If the previous CLI also fails, Codex tries the replacement once more. When the previous CLI reopens the chat, automatic checks skip the failed package unless it only rejected the configuration. Run `codex update` to retry the release. If neither version starts, the terminal prints the reason for each version and the `codex resume` command for the chat.
+If the replacement fails to reopen the chat, Codex tries the previous CLI. On macOS, a terminal can reopen the backup without replacing a working daemon or changing another project's installation. If the previous CLI also fails, Codex tries the replacement once more. When Codex restores the previous installation, automatic CLI checks skip the failed package. Run `codex update` to retry the release. If neither version starts, the terminal prints the reason for each version and the `codex resume` command for the chat.
 
 Switching the managed background server from OpenAI releases to the fork requires a manual update.
 
@@ -575,11 +579,12 @@ Fork Rust tests:
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | `ag_osc_7577_reports_saved_threads_per_full_access_pane`, `ag_full_access_excludes_project_and_workspace_installations` |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
-| [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification`, `ag_open_terminal_waits_for_the_config_and_then_restarts` |
+| [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification`, `ag_open_terminal_waits_for_the_config_and_then_restarts`, `ag_open_terminal_detects_consecutive_replacements_at_the_same_path`, `ag_restart_rejects_a_file_replaced_during_verification` |
 | [Configuration check before an update](../codex-rs/app-server-daemon/src/fork_release/config_check_tests.rs) | `ag_config_check_reports_the_reason_without_quoting_the_file`, `ag_config_check_separates_a_crash_from_a_rejected_config`, `ag_config_rejection_expires_when_the_file_or_release_changes` |
 | [Installation with a rejected configuration](../codex-rs/tui/src/fork_update/tests.rs) | `ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads` |
 | [Code Mode stores](../codex-rs/code-mode-host/tests/grpc.rs) | `ag_code_mode_transfers_committed_values_and_next_cell_id` |
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
+| [Shared macOS installation](../codex-rs/app-server-daemon/src/fork_release/stable/tests.rs) | `ag_shared_install_migrates_and_replaces_twice_at_the_same_path`, `ag_invalid_candidate_leaves_the_current_package_runnable`, `ag_signed_packages_keep_the_running_daemon_path` |
 | [Daemon deadline](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_restarting_the_updater_never_renews_the_cutover_deadline` |
 | [Private checkpoint](../codex-rs/app-server/src/handoff/cutover.rs) | `ag_cutover_excludes_running_threads_and_rejects_empty_snapshots` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |

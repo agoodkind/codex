@@ -44,6 +44,7 @@ const names = ["1", "2"].map((size) => "codex-" + key + "-" + size);
 const runtime = managedTest(
   smoke,
   legacy || (messaging && !process.env.CODEX_BUILD_C),
+  legacy,
 );
 const {
   cwd,
@@ -53,14 +54,14 @@ const {
   codex,
   daemon,
   socket,
-  managed,
+  cliPath,
+  inspectDaemon,
+  verifyInstallation,
   root,
   read,
-  pid,
   trace,
   observe,
   builds,
-  select,
   signal,
   fail,
   until,
@@ -132,11 +133,12 @@ async function launch(mode) {
   }
 
   const client = pty.spawn(
-    activeBuild.bin,
+    cliPath(activeBuild),
     [
       "--remote",
       "unix://" + socket,
       "--no-alt-screen",
+      ...(daemonOnly ? ["-c", "check_for_update_on_startup=false"] : []),
       ...(mode === "messaging" ? ["--ask-for-approval", "on-request"] : []),
     ],
     { cwd, env, cols: screen.cols, rows: screen.rows, name: "xterm-256color" },
@@ -190,7 +192,7 @@ async function launch(mode) {
   client.write("/rename " + name + "\r");
   await until("saved conversation", () => panel().includes("· " + name));
   const launcher = inspect(client.pid);
-  assert.equal(launcher.bin, activeBuild.bin);
+  assert.equal(launcher.bin, cliPath(activeBuild));
   trace("CLI started", { mode, launcher });
   if (mode === "background") {
     client.write("probe-question\r");
@@ -212,8 +214,8 @@ async function verifyRestart(terminal, next) {
   if (terminal.waitExit) await terminal.waitExit();
   const child = cliChild(client.pid);
   const launcher = inspect(client.pid);
-  assert.equal(child.bin, next.bin);
-  assert.equal(launcher.bin, next.bin);
+  assert.equal(child.bin, cliPath(next));
+  assert.equal(launcher.bin, cliPath(next));
   assert.equal(terminal.countdown, mode !== "background", mode + " countdown");
   if (mode === "background") {
     // The picker replaces the status line that displays the thread ID.
@@ -242,6 +244,7 @@ async function verifyRestart(terminal, next) {
   trace("CLI upgraded", {
     launcher,
     child,
+    version: next.ver,
     mode,
     thread: terminal.thread,
     questionTurn: terminal.questionTurn,
@@ -528,8 +531,7 @@ async function checkRecovery(index, exits) {
 
 async function upgrade(index, exits) {
   const next = builds[index];
-  const previous = inspect(pid());
-  assert.equal(previous.bin, fs.realpathSync(managed));
+  const previous = inspectDaemon();
   const exited = await watchProcess(previous, "exit");
   const workerExits = [];
   for (const line of messaging
@@ -577,6 +579,13 @@ async function upgrade(index, exits) {
       });
       await side("during" + index);
       await ptySide("during" + index);
+      if (foreground && !daemonOnly) {
+        foreground.draft = "preserved-draft-" + index;
+        foreground.client.write(foreground.draft);
+        await until("draft", () =>
+          foreground.panel().includes(foreground.draft),
+        );
+      }
     }
     await until("updater completion", () => completed);
     assert.equal((await pendingUpdate).installedVersion, next.ver);
@@ -616,7 +625,6 @@ async function upgrade(index, exits) {
     }
     await checkMessaging("daemon" + index);
     if (!daemonOnly) {
-      select(next);
       await verifyRestart(messenger, next);
       await checkMessaging("cli" + index);
     }
@@ -643,12 +651,6 @@ async function upgrade(index, exits) {
     await side("after" + index);
     return;
   }
-  if (foreground) {
-    foreground.draft = "preserved-draft-" + index;
-    foreground.client.write(foreground.draft);
-    await until("draft", () => foreground.panel().includes(foreground.draft));
-  }
-  select(next);
   await Promise.all([
     ...terminals.map((terminal) => verifyRestart(terminal, next)),
     side("cli" + index),
@@ -689,7 +691,7 @@ async function main() {
   const status = await daemonRun(activeBuild, "start");
   started = true;
   assert.equal(status.managedCodexVersion, activeBuild.ver);
-  assert.equal(inspect(pid()).bin, fs.realpathSync(managed));
+  await verifyInstallation(activeBuild);
   observer = await connect();
 
   if (messaging) {

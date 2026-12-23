@@ -20,8 +20,8 @@ const {
   home,
   codex,
   root,
-  managed,
-  pid,
+  inspectDaemon,
+  verifyInstallation,
   trace,
   fail,
   signal,
@@ -228,8 +228,7 @@ async function check(index) {
 }
 
 async function update(next) {
-  const previous = inspect(pid());
-  assert.equal(previous.bin, fs.realpathSync(managed));
+  const previous = inspectDaemon();
   const exited = await watchProcess(previous, "exit");
   const updated = await daemonRun(next, "update", "--from-cli", "--yes");
   assert.equal(updated.installedVersion, next.ver);
@@ -252,6 +251,7 @@ async function main() {
   const status = await daemonRun(builds[0], "start");
   started = true;
   assert.equal(status.managedCodexVersion, builds[0].ver);
+  await verifyInstallation(builds[0]);
   observer = await connect();
   threadId = (await observer.rpc("thread/start", { cwd, environments })).thread
     .id;

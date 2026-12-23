@@ -12,7 +12,7 @@ const runFile = promisify(execFile);
 
 assert.equal(process.platform, "darwin");
 assert.equal(process.arch, "arm64");
-export function managedTest(smoke, singleUpdate = false) {
+export function managedTest(smoke, singleUpdate = false, legacy = false) {
   const packages = singleUpdate ? ["A", "B"] : ["A", "B", "C"];
   const sources = (smoke ? ["A"] : packages).map((suffix) => {
     const name = "CODEX_BUILD_" + suffix;
@@ -31,7 +31,8 @@ export function managedTest(smoke, singleUpdate = false) {
   const pkg = path.join(codex, "packages/agoodkind");
   const daemon = path.join(codex, "app-server-daemon");
   const socket = path.join(codex, "app-server-control/app-server-control.sock");
-  const selectLink = path.join(pkg, "current");
+  const current = path.join(pkg, "current");
+  const cli = path.join(current, "bin/codex");
   const managed = path.join(
     codex,
     "packages/app-server-daemon/current/bin/codex",
@@ -101,7 +102,8 @@ export function managedTest(smoke, singleUpdate = false) {
       );
       builds.push({ dir, ver, bin });
     }
-    select(builds[0]);
+    // Seed the old layout once. The installer owns every subsequent selection.
+    fs.symlinkSync(path.relative(pkg, builds[0].dir), current);
     // Use the local package selection and skip scheduled release checks.
     write(path.join(pkg, "last-update-check.json"), {
       at: elapsed(),
@@ -122,9 +124,45 @@ export function managedTest(smoke, singleUpdate = false) {
       dismissed_version: null,
     });
   }
-  function select(build) {
-    fs.symlinkSync(path.relative(pkg, build.dir), selectLink + ".next");
-    fs.renameSync(selectLink + ".next", selectLink);
+  function legacySelection() {
+    return legacy && fs.lstatSync(current).isSymbolicLink();
+  }
+  function cliPath(build) {
+    return legacySelection() ? build.bin : cli;
+  }
+  function inspectDaemon() {
+    const server = inspect(pid());
+    assert.equal(server.bin, legacySelection() ? fs.realpathSync(managed) : cli);
+    return server;
+  }
+  async function verifyInstallation(build) {
+    const server = inspectDaemon();
+    if (!legacySelection()) {
+      assert(
+        fs.lstatSync(current).isDirectory(),
+        "Expected a real CLI directory",
+      );
+      assert.equal(fs.realpathSync(cli), cli);
+      const installed = fs.statSync(cli, { bigint: true });
+      const selected = fs.statSync(managed, { bigint: true });
+      assert.equal(installed.dev, selected.dev);
+      assert.equal(
+        installed.ino,
+        selected.ino,
+        "CLI and daemon must share one file",
+      );
+    }
+    execFileSync("/usr/bin/cmp", ["-s", build.bin, server.bin], opts);
+    const status = await daemonRun({ bin: server.bin }, "version");
+    assert.equal(status.status, "running");
+    assert.equal(status.managedCodexVersion, build.ver);
+    if (!legacySelection()) {
+      assert.equal(status.cliVersion, build.ver);
+      assert.equal(status.appServerVersion, build.ver);
+    }
+    assert(!status.handoff);
+    trace("verified installation", { server, version: build.ver });
+    return server;
   }
   const events = new EventEmitter();
   const signal = () => events.emit("change");
@@ -196,16 +234,11 @@ export function managedTest(smoke, singleUpdate = false) {
   async function verifyCut(previous, exited, next) {
     const exitMs = await exited();
     const result = read(path.join(daemon, "daemon.handoff.last.json"));
-    const replacement = inspect(pid());
+    const replacement = await verifyInstallation(next);
     assert.equal(result.sourcePid, previous.pid);
     assert.equal(result.successorPid, replacement.pid);
     assert.equal(result.outcome, "completed");
     assert.notEqual(previous.pid, replacement.pid);
-    assert.equal(replacement.bin, fs.realpathSync(managed));
-    const status = await daemonRun(next, "version");
-    assert.equal(status.status, "running");
-    assert.equal(status.managedCodexVersion, next.ver);
-    assert(!status.handoff);
     assert(
       Number.isSafeInteger(result.cutoverStartedMs),
       "Missing verified cutover time",
@@ -301,15 +334,15 @@ export function managedTest(smoke, singleUpdate = false) {
     codex,
     daemon,
     socket,
-    managed,
+    cliPath,
+    inspectDaemon,
+    verifyInstallation,
     root,
     read,
-    pid,
     trace,
     observe,
     builds,
     prepare,
-    select,
     signal,
     fail,
     until,

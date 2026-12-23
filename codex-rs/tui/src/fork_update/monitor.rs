@@ -109,7 +109,11 @@ fn version(value: &str) -> Result<(semver::Version, u64)> {
     install::fork_version(value).context("Invalid fork version")
 }
 
-fn package_version<'a>(root: &Path, executable: &'a Path) -> Result<&'a str> {
+fn package_version(root: &Path, executable: &Path) -> Result<String> {
+    #[cfg(target_os = "macos")]
+    if fixed::is_current(root, executable) {
+        return install::executable_version(executable);
+    }
     let package = executable
         .parent()
         .and_then(Path::parent)
@@ -134,6 +138,7 @@ fn package_version<'a>(root: &Path, executable: &'a Path) -> Result<&'a str> {
         .file_name()
         .and_then(|value| value.to_str())
         .and_then(|tag| tag.strip_prefix('v'))
+        .map(str::to_owned)
         .context("Missing fork package version")
 }
 
@@ -141,7 +146,17 @@ fn selected(root: &Path) -> Result<PathBuf> {
     Ok(root.join("current").canonicalize()?.join("bin/codex"))
 }
 
-fn verify_package(
+fn managed_executable(root: &Path, executable: &Path, running: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    if fixed::is_current(root, executable)
+        || (fixed::active(root) && executable == root.join("previous/bin/codex"))
+    {
+        return true;
+    }
+    package_version(root, executable).as_deref().ok() == Some(running)
+}
+
+pub(super) fn verify_package(
     cli: &Path,
     expected: &str,
     verify: impl Fn(install::Check<'_>) -> Result<()>,
@@ -189,12 +204,16 @@ fn verify_selected(
         metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
         "The selected CLI is not executable"
     );
+    #[cfg(target_os = "macos")]
+    let stamp = fixed::Stamp::from_metadata(&metadata);
     let expected = package_version(root, candidate)?;
     ensure!(
-        version(expected)? > version(running_version)?,
+        version(&expected)? > version(running_version)?,
         "The selected CLI is not newer"
     );
-    verify(candidate, expected)?;
+    verify(candidate, &expected)?;
+    #[cfg(target_os = "macos")]
+    stamp.check(candidate)?;
     ensure!(
         selected(root)? == candidate && candidate.canonicalize()? == candidate,
         "The selected CLI changed during verification"
@@ -232,10 +251,10 @@ fn restore_selection(
     let source = package_version(root, previous)?;
     let failed = package_version(root, candidate)?;
     ensure!(
-        previous.canonicalize()? == previous && version(source)? < version(failed)?,
+        previous.canonicalize()? == previous && version(&source)? < version(&failed)?,
         "Invalid previous CLI release"
     );
-    verify(previous, source)?;
+    verify(previous, &source)?;
     let package = previous
         .parent()
         .and_then(Path::parent)
@@ -269,9 +288,16 @@ fn ready_for_restart(candidate: &Path) -> Result<()> {
     install::check_config(candidate, &version, &home, &std::env::current_dir()?)
 }
 
+struct Inspected {
+    path: PathBuf,
+    version: String,
+    #[cfg(target_os = "macos")]
+    stamp: fixed::Stamp,
+}
+
 #[derive(Default)]
 struct Selection {
-    inspected: Option<PathBuf>,
+    inspected: Option<Inspected>,
     retry_at: Option<std::time::Instant>,
 }
 
@@ -283,14 +309,52 @@ impl Selection {
         now: std::time::Instant,
         verify: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Option<PathBuf>> {
+        self.inspect(
+            root,
+            executable,
+            now,
+            |path| package_version(root, path),
+            verify,
+        )
+    }
+
+    fn inspect(
+        &mut self,
+        root: &Path,
+        executable: &Path,
+        now: std::time::Instant,
+        read_version: impl FnOnce(&Path) -> Result<String>,
+        verify: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<Option<PathBuf>> {
         let path = selected(root)?;
         let retry = self.retry_at.is_some_and(|at| now >= at);
-        if self.inspected.as_ref() == Some(&path) && !retry {
+        #[cfg(target_os = "macos")]
+        let stamp = fixed::Stamp::read(&path)?;
+        if let Some(prior) = &self.inspected
+            && prior.path == path
+            && !retry
+        {
+            #[cfg(target_os = "macos")]
+            if stamp == prior.stamp {
+                return Ok(None);
+            }
+            #[cfg(not(target_os = "macos"))]
             return Ok(None);
         }
-        self.inspected = Some(path.clone());
+        let selected_version = read_version(&path)?;
+        let current = path == executable;
+        #[cfg(target_os = "macos")]
+        let current = current
+            && (!fixed::is_current(root, &path)
+                || selected_version == codex_build_info::runtime_version());
+        self.inspected = Some(Inspected {
+            path: path.clone(),
+            version: selected_version,
+            #[cfg(target_os = "macos")]
+            stamp,
+        });
         self.retry_at = None;
-        if path == executable {
+        if current {
             return Ok(None);
         }
         let result = verify(&path);
@@ -360,7 +424,7 @@ fn poll_health(
     notify: &impl Fn(),
 ) -> Result<Option<Health>> {
     // A postponed client must leave the installation check to the selected CLI.
-    let result = if selected(root)? == executable {
+    let result = if startup_mode(root, executable)? == Mode::Startup {
         automatic(root, Utc::now(), notify)
     } else {
         Ok(None)
@@ -411,7 +475,7 @@ pub(super) fn banner_mode(root: &Path, latest: Option<&str>) -> Mode {
     if let Some(tag) = latest
         && let Ok(path) = selected(root)
         && let Ok(version) = package_version(root, &path)
-        && tag.strip_prefix('v') == Some(version)
+        && tag.strip_prefix('v') == Some(version.as_str())
     {
         Mode::Startup
     } else {
@@ -436,7 +500,7 @@ pub(crate) fn monitor(
     let running_version = codex_build_info::runtime_version();
     if !root.is_dir()
         || version(running_version).is_err()
-        || package_version(&root.canonicalize()?, &executable).ok() != Some(running_version)
+        || !managed_executable(&root.canonicalize()?, &executable, running_version)
     {
         startup(notify)?;
         return Ok(guard);
@@ -469,8 +533,8 @@ pub(crate) fn monitor(
                 let observed = server_release();
                 let chosen = selection
                     .inspected
-                    .as_deref()
-                    .and_then(|path| package_version(&root, path).ok());
+                    .as_ref()
+                    .map(|package| package.version.as_str());
                 let result = poll_health(&root, &executable, &mut cache_time, &notify);
                 if stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
                     break;

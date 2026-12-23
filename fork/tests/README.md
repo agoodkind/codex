@@ -8,6 +8,10 @@ Use an Apple silicon Mac with Xcode Command Line Tools, Node.js 24.22.1 or later
 
 Each test runs a local model fixture. It starts the managed daemon from package A and runs `app-server daemon update --from-cli --yes` from each replacement package. The test measures the time from replacement readiness to the original process exit. It fails if the original server takes more than five seconds to exit.
 
+## Check the executable path
+
+From the Rust workspace, run `cargo test -p codex-app-server-daemon --lib -- --ignored ag_signed_packages_keep_the_running_daemon_path --nocapture`. The test uses the three packages in a temporary home. It checks the version that each daemon reports, the executable path that macOS reports, and whether the CLI and daemon use the same file. This test does not grant or check Full Disk Access.
+
 ## Test open requests and terminals
 
 1. Run `docker pull alpine:latest` on a local Docker context.

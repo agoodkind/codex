@@ -143,7 +143,11 @@ pub(crate) async fn handoff_cli(
         return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
     }
 
-    // The updater cannot replace itself after an installation that the CLI owns.
+    refresh_updater(daemon, root, name).await
+}
+
+// The updater cannot replace itself after an installation that the CLI owns.
+async fn refresh_updater(daemon: &Daemon, root: &Path, name: &str) -> Result<()> {
     let _operation = daemon.acquire_operation_lock().await?;
     let _install = crate::install_lock::acquire_install_lock(root).await?;
     check_selection(
@@ -242,7 +246,14 @@ pub(super) async fn install(
 fn publish(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> {
     let release = root.join("releases").join(name);
     fs::rename(stage.join("payload"), &release)?;
+    #[cfg(target_os = "macos")]
+    if let Err(error) = crate::fork_release::stable::publish(root, &release) {
+        fs::rename(&release, stage.join("payload"))?;
+        return Err(error);
+    }
     if let Err(error) = select(root, previous, stage, name) {
+        #[cfg(target_os = "macos")]
+        crate::fork_release::stable::restore(root, &release, previous)?;
         fs::rename(&release, stage.join("payload"))?;
         return Err(error);
     }
@@ -267,6 +278,81 @@ fn select(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> 
     }
     if let Err(error) = crate::release_pruning::record_selection(root, Some(previous)) {
         tracing::warn!(%error, "Cannot record the previous daemon release for cleanup");
+    }
+    Ok(())
+}
+
+// [ag] A terminal may discover the release before the background updater.
+#[cfg(target_os = "macos")]
+pub(crate) async fn install_shared(
+    root: &Path,
+    stage: &Path,
+    version: &str,
+    manual: bool,
+) -> Result<()> {
+    let daemon = Daemon::from_environment()?;
+    let (selected, previous, installed) = selected_release(&daemon)?;
+    ensure!(
+        root.canonicalize()? == selected.canonicalize()?,
+        "The terminal and daemon use different Codex homes"
+    );
+    ensure!(
+        !pending(&daemon)?,
+        "The daemon is recovering a previous handoff"
+    );
+    check_selection(&daemon, root, &previous)?;
+    let name = format!("{version}-{TARGET}");
+    if installed == name {
+        ensure!(
+            executable_identity(&previous.join("bin/codex"))
+                .await?
+                .same_contents(&executable_identity(&stage.join("payload/bin/codex")).await?),
+            "This version differs from the installed daemon"
+        );
+        // A running legacy daemon recorded its versioned path at startup.
+        // Keep that identity until the next handoff launches a new process.
+        if crate::fork_release::stable::points_to_current(&previous) {
+            return Ok(());
+        }
+        return crate::fork_release::stable::activate(
+            &root.with_file_name("agoodkind"),
+            &stage.join("payload"),
+        );
+    }
+    let current = installed
+        .strip_suffix(&format!("-{TARGET}"))
+        .context("Invalid daemon target")?;
+    ensure!(
+        release_version(current) < release_version(version),
+        "The daemon already has a newer release"
+    );
+    symlink("bin/codex", stage.join("payload/codex"))?;
+    let source = if manual {
+        Source::Manual
+    } else {
+        Source::Scheduled
+    };
+    let mut cancel = std::pin::pin!(std::future::pending::<Option<()>>());
+    let (_, outcome) = Box::pin(apply_download(
+        &daemon,
+        root,
+        &previous,
+        stage,
+        &name,
+        cancel.as_mut(),
+        source,
+    ))
+    .await?;
+    ensure!(
+        outcome.is_some(),
+        "Automatic daemon updates are disabled or the update stopped"
+    );
+    let settings = daemon.load_settings().await?;
+    if crate::backend::pid_update_loop_backend(daemon.backend_paths(&settings))
+        .is_starting_or_running()
+        .await?
+    {
+        refresh_updater(&daemon, root, &name).await?;
     }
     Ok(())
 }
@@ -454,6 +540,8 @@ where
     let rollback = async {
         if let Some(snapshot) = snapshot {
             stop_failed.await?;
+            #[cfg(target_os = "macos")]
+            crate::fork_release::stable::restore(root, &release, previous)?;
             fs::rename(stage.join("previous"), root.join("current"))?;
             fs::rename(
                 stage.join("previous-version"),

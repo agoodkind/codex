@@ -578,6 +578,11 @@ async fn prepare_from_package(
             return Err(error);
         }
     }
+    // [ag] Use the shared CLI path for initial installs and stopped daemons.
+    #[cfg(target_os = "macos")]
+    if follows_latest && codex_build_info::fork_version(&version).is_some() {
+        crate::fork_release::stable::publish(&root, &release)?;
+    }
     let marker = root.join("auto-update-version");
     if follows_latest {
         let temporary = tempfile::NamedTempFile::new_in(&root)?;
@@ -647,8 +652,15 @@ fn package_tree(
         {
             continue;
         }
+        // [ag] A daemon release can refer to the installed CLI when verifying an existing selection.
+        #[cfg(target_os = "macos")]
+        let shared = destination.is_none()
+            && relative == Path::new("bin/codex")
+            && crate::fork_release::stable::points_to_current(&canonical_root);
+        #[cfg(not(target_os = "macos"))]
+        let shared = false;
         anyhow::ensure!(
-            path.canonicalize()?.starts_with(&canonical_root),
+            shared || path.canonicalize()?.starts_with(&canonical_root),
             "package link escapes its root"
         );
         let metadata = path.metadata()?;

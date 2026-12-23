@@ -4,6 +4,9 @@
 mod config_check;
 mod request_failure;
 mod shared;
+// [ag] Keep one installed executable path across macOS updates.
+#[cfg(target_os = "macos")]
+pub mod stable;
 pub use config_check::ConfigRejected;
 pub use config_check::check_config;
 pub use config_check::record_rejection;
@@ -508,9 +511,25 @@ pub fn install(
     archive: File,
     verify_file: impl Fn(Check<'_>) -> Result<()>,
 ) -> Result<()> {
+    install_for_update(root, manifest, archive, verify_file, true)
+}
+
+pub fn install_for_update(
+    root: &Path,
+    manifest: &Manifest,
+    archive: File,
+    verify_file: impl Fn(Check<'_>) -> Result<()>,
+    manual: bool,
+) -> Result<()> {
     let stage = tempfile::tempdir_in(root)?;
     let payload = stage.path().join("payload");
     unpack(&payload, manifest, archive, verify_file)?;
+    #[cfg(target_os = "macos")]
+    if root.ends_with("packages/agoodkind") {
+        return stable::install(root, stage.path(), manifest.version(), manual);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = manual;
     let container = tempfile::Builder::new()
         .prefix("package-")
         .tempdir_in(root)?;

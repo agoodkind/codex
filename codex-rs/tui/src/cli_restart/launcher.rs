@@ -4,6 +4,8 @@
 use super::MAX_TRANSFER;
 use super::Restart;
 use super::Session;
+#[cfg(target_os = "macos")]
+use crate::fork_update::fixed;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
@@ -35,6 +37,8 @@ static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static TICKETS: Mutex<Option<std::collections::HashMap<codex_protocol::ThreadId, uuid::Uuid>>> =
     Mutex::new(None);
 static FAILED: OnceLock<PathBuf> = OnceLock::new();
+#[cfg(target_os = "macos")]
+static FAILED_STAMP: OnceLock<fixed::Stamp> = OnceLock::new();
 static NEXT: Mutex<Option<Restart>> = Mutex::new(None);
 
 // [ag] Only a replacement CLI on the private launcher socket can reuse this identity.
@@ -58,7 +62,14 @@ pub(crate) fn resuming() -> bool {
     PARENT.get().is_some()
 }
 pub(crate) fn failed_candidate() -> Option<&'static Path> {
-    FAILED.get().map(|path| path.as_path())
+    let path = FAILED.get()?;
+    #[cfg(target_os = "macos")]
+    if let Some(stamp) = FAILED_STAMP.get()
+        && stamp.check(path).is_err()
+    {
+        return None;
+    }
+    Some(path.as_path())
 }
 
 fn write_frame(mut socket: &UnixStream, data: &[u8]) -> Result<()> {
@@ -121,6 +132,10 @@ pub fn initialize() -> Result<()> {
     socket.set_read_timeout(Some(START_TIMEOUT))?;
     let failed: Option<PathBuf> = serde_json::from_slice(&read_frame(&socket)?)?;
     if let Some(path) = failed {
+        #[cfg(target_os = "macos")]
+        if let Ok(stamp) = fixed::Stamp::read(&path) {
+            let _ = FAILED_STAMP.set(stamp);
+        }
         let _ = FAILED.set(path);
     }
     let session: Session = serde_json::from_slice(&read_frame(&socket)?)?;
@@ -465,14 +480,37 @@ fn supervise(first: Restart) -> Result<()> {
     let mut version = codex_build_info::runtime_version().to_owned();
     let mut next = first;
     loop {
+        #[cfg(target_os = "macos")]
+        let attempt = std::cell::OnceCell::new();
+        let restored = std::cell::Cell::new(false);
         let started = reopen(
             || {
+                #[cfg(target_os = "macos")]
+                let stamp = fixed::Stamp::read(&next.candidate)?;
                 crate::fork_update::revalidate_for(&next.candidate, &version)?;
                 let version =
                     codex_app_server_daemon::fork_release::executable_version(&next.candidate)?;
+                #[cfg(target_os = "macos")]
+                {
+                    stamp.check(&next.candidate)?;
+                    let _ = attempt.set((version.clone(), stamp));
+                }
                 Ok((version, launch(&next.candidate, &next, None)?))
             },
             || {
+                #[cfg(target_os = "macos")]
+                if let Some((release, path)) = fixed::reopen_path(
+                    &next.candidate,
+                    &version,
+                    attempt
+                        .get()
+                        .map(|(release, stamp)| (release.as_str(), *stamp)),
+                    || rejected_config(&next.candidate, &next).is_some(),
+                )? {
+                    restored.set(true);
+                    let failed = (path != next.candidate).then_some(next.candidate.as_path());
+                    return Ok((release, launch(&path, &next, failed)?));
+                }
                 Ok((
                     version.clone(),
                     launch(&previous, &next, Some(&next.candidate))?,
@@ -488,10 +526,12 @@ fn supervise(first: Restart) -> Result<()> {
                 version = new_version;
                 started
             }
-            Ok(Reopened::Previous((_, started), error)) => {
+            Ok(Reopened::Previous((release, started), error)) => {
+                version = release;
                 tracing::warn!(%error, "The replacement CLI failed to start. Reopened the previous CLI.");
                 // A project configuration can reject a valid release. Leave it selected elsewhere.
-                if rejected_config(&next.candidate, &next).is_none()
+                if !restored.get()
+                    && rejected_config(&next.candidate, &next).is_none()
                     && let Err(rollback) = crate::fork_update::rollback(&previous, &next.candidate)
                 {
                     tracing::error!(%rollback, "Could not select the previous CLI for future launches");

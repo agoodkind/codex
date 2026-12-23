@@ -88,6 +88,57 @@ fn select(root: &Path, cli: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn ag_open_terminal_detects_consecutive_replacements_at_the_same_path() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path().canonicalize()?.join("packages/agoodkind");
+    let cli = root.join("current/bin/codex");
+    fs::create_dir_all(cli.parent().unwrap())?;
+    fs::write(&cli, codex_build_info::runtime_version())?;
+    let mut selection = Selection::default();
+    let mut inspect = || {
+        selection.inspect(
+            &root,
+            &cli,
+            Instant::now(),
+            |path| Ok(fs::read_to_string(path)?),
+            |_| Ok(()),
+        )
+    };
+    assert_eq!(inspect()?, None);
+    for release in ["0.180.0+ag.50", "0.180.0+ag.51"] {
+        let staged = root.join("next");
+        fs::write(&staged, release)?;
+        fs::rename(staged, &cli)?;
+        assert_eq!(inspect()?, Some(cli.clone()));
+        assert_eq!(inspect()?, None);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ag_restart_rejects_a_file_replaced_during_verification() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path().canonicalize()?;
+    let candidate = package(&root, "0.177.3+ag.10")?;
+    select(&root, &candidate)?;
+    let result = verify_selected(&root, &candidate, "0.177.3+ag.9", |path, _| {
+        let staged = root.join("next");
+        fs::write(&staged, "replacement")?;
+        fs::rename(staged, path)?;
+        Ok(())
+    });
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("changed during verification")
+    );
+    Ok(())
+}
+
 #[test]
 fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
     let home = tempfile::tempdir()?;
