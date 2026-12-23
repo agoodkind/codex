@@ -2822,6 +2822,9 @@ impl ChatComposer {
     }
 
     fn mentions_enabled(&self) -> bool {
+        if self.fork.mcp_commands.is_some() {
+            return true;
+        }
         let skills_ready = self
             .skills
             .as_ref()
@@ -2839,7 +2842,6 @@ impl ChatComposer {
             || plugins_ready
             || connectors_ready
             || !self.cloud_account_skills.entries.is_empty()
-            || self.fork.mcp_commands.is_some()
     }
 
     fn current_prefixed_token(

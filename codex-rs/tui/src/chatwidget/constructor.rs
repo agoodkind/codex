@@ -333,6 +333,7 @@ impl ChatWidget {
             cloud_task_login: Default::default(),
             thread_name: None,
             thread_rename_block_message: None,
+            active_side_conversation: false,
             side_storage: None,
             opening_dot: None,
             dot_room: None,

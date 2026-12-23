@@ -149,9 +149,9 @@ impl PreparedTurnInputSettings {
             Some(updates)
         };
         Ok(Self {
+            recovery_environment,
             thread_settings_update,
             start_options,
-            recovery_environment,
             idle_admission: None,
         })
     }
@@ -237,13 +237,13 @@ impl PreparedTurnInputSettings {
         {
             saved.validate()?;
         }
-        if kind == TurnStartKind::User {
-            session.apply_plan_reentry_preference(&turn_context);
-        }
         if kind == TurnStartKind::Recovery {
             // Recovered prompts are already in model history, but their live provenance
             // cannot be renewed. A later steer must not reinterpret the recovered input.
             super::InputOrigin::UNKNOWN.record(&turn_context);
+        }
+        if kind == TurnStartKind::User {
+            session.apply_plan_reentry_preference(&turn_context);
         }
         turn_context
             .turn_metadata_state

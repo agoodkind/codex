@@ -540,23 +540,29 @@ impl ChatWidget {
         turn_id: Option<&str>,
         steer_notice: Option<&str>,
     ) {
-        if self.interrupted_turn_notice_mode == InterruptedTurnNoticeMode::Suppress {
+        if reason == TurnAbortReason::DaemonUpdate {
             return;
         }
-        let steer_notice = steer_notice.filter(|_| !self.thread_stream_disconnected);
-        match reason {
-            TurnAbortReason::DaemonUpdate => {}
-            _ if let Some(message) = steer_notice => {
+        if self.interrupted_turn_notice_mode != InterruptedTurnNoticeMode::Suppress {
+            if let Some(message) = steer_notice
+                && !self.thread_stream_disconnected
+            {
                 self.add_to_history(history_cell::new_info_event(
                     message.to_owned(),
                     /*hint*/ None,
                 ));
-            }
-            TurnAbortReason::BudgetLimited => self.add_to_history(history_cell::new_error_event(
-                "Goal budget reached - the turn was stopped.".to_string(),
-            )),
-            TurnAbortReason::Interrupted => {
-                self.add_to_history(history_cell::InterruptionNotice(turn_id.map(str::to_owned)))
+            } else {
+                match reason {
+                    TurnAbortReason::BudgetLimited => {
+                        self.add_to_history(history_cell::new_error_event(
+                            "Goal budget reached - the turn was stopped.".to_string(),
+                        ))
+                    }
+                    TurnAbortReason::Interrupted => self.add_to_history(
+                        history_cell::InterruptionNotice(turn_id.map(str::to_owned)),
+                    ),
+                    TurnAbortReason::DaemonUpdate => {}
+                }
             }
         }
     }

@@ -352,7 +352,7 @@ impl App {
             == Some(ReasoningEffort::Ultra)
             && self.config.plan_mode_reasoning_effort != Some(ReasoningEffort::Ultra);
         if let Some(provider) = provider {
-            self.chat_widget.set_model_provider(&provider);
+            self.chat_widget.change_model_provider(&provider);
             self.model_catalog = self.chat_widget.model_catalog();
             self.chat_widget.set_service_tier(None);
         }

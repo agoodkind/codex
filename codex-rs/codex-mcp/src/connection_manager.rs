@@ -1737,6 +1737,7 @@ impl McpConnectionSet {
             metadata.remove(sandbox_metadata::MCP_SANDBOX_STATE_META_CAPABILITY);
             metadata.remove(sandbox_metadata::MCP_SANDBOX_LAUNCHER_META_KEY);
         }
+        let client = self.route(server_key, &client); // [ag]
         let environment_id = &view.metadata.environment_id;
         let permission_profile = self
             .config
@@ -1764,10 +1765,8 @@ impl McpConnectionSet {
                     .await,
             )?;
         }
-        let result = self
-            .dispatch_tool(
-                server_key,
-                &client,
+        let result: rmcp::model::CallToolResult = client
+            .call_tool(
                 tool.to_string(),
                 arguments,
                 self.network_policy_meta_for_call(
@@ -1776,7 +1775,7 @@ impl McpConnectionSet {
                     environment_id,
                     meta,
                 ),
-                ToolCallTimeout::from(effective_timeout).into(),
+                ToolCallTimeout::from(effective_timeout),
                 || Ok(()),
             )
             .await

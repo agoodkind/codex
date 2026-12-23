@@ -134,7 +134,7 @@ async fn ag_status_groups_accounts_without_combining_usage() {
     assert_eq!(copy.matches("\nBeta\n").count(), 1, "{copy}");
     assert_eq!(copy.matches("\n  Team\n").count(), 2, "{copy}");
 
-    chat.set_model_provider("a");
+    chat.change_model_provider("a");
     chat.config.model_providers.remove("b");
     chat.show_status(None);
     chat.on_provider_usage_read(&weekly("a", 10).rate_limits);
@@ -161,7 +161,7 @@ async fn ag_status_groups_accounts_without_combining_usage() {
     );
     assert!(sibling.contains("ChatGPT"), "{narrow}");
 
-    chat.set_model_provider("openai");
+    chat.change_model_provider("openai");
     chat.show_status(None);
     chat.config.model_providers.remove("a");
     chat.config.model_providers.remove("c");
@@ -192,7 +192,7 @@ async fn ag_status_omits_empty_inactive_builtin_account() {
             ..Default::default()
         },
     );
-    chat.set_model_provider("work");
+    chat.change_model_provider("work");
     chat.has_chatgpt_account = false;
     chat.show_status(None);
     while let Ok(event) = events.try_recv() {
@@ -335,7 +335,7 @@ async fn ag_status_shows_quota_windows_for_configured_providers() {
         "{failed}"
     );
 
-    chat.set_model_provider("work");
+    chat.change_model_provider("work");
     let request_id = uuid::Uuid::new_v4();
     chat.show_status(Some(request_id));
     chat.on_provider_usage_read(&usage("work", 16, 42).rate_limits);

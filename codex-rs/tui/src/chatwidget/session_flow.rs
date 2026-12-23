@@ -216,7 +216,7 @@ impl ChatWidget {
         // A server-only provider may already match the catalog even though bootstrap used
         // the client's default (for example, when the server returned an unscoped list).
         let provider_changed = self.config.model_provider_id != session.model_provider_id;
-        self.set_model_provider(&session.model_provider_id);
+        self.change_model_provider(&session.model_provider_id);
         if previous_thread_id != self.thread_id {
             if previous_thread_id.is_some() {
                 self.dismiss_getting_started();

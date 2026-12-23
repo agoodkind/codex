@@ -2238,14 +2238,14 @@ See the Codex keymap documentation for supported actions and examples."
                             if matches!(&event, TuiEvent::FocusGained) {
                                 notice_poll_at = tokio::time::Instant::now();
                             }
-                            if restart.input(&event) {
-                                continue;
-                            }
                             let is_input = matches!(
                                 &event,
                                 TuiEvent::Key(key)
                                     if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
                             ) || matches!(&event, TuiEvent::Paste(_));
+                            if restart.input(&event) {
+                                continue;
+                            }
                             if is_input {
                                 offer_recap = false;
                                 app.chat_widget.cancel_year_recap_check();

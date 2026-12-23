@@ -139,6 +139,8 @@ pub(super) enum ThreadEventAttachment {
 
 #[derive(Debug)]
 pub(super) struct ThreadEventStore {
+    // [ag] Replay may omit the latest turn's items or evict its completion event.
+    pub(super) latest_turn_status: Option<TurnStatus>,
     pub(super) session: Option<ThreadSessionState>,
     pub(super) turns: Vec<Turn>,
     pub(super) buffer: VecDeque<ThreadBufferedEvent>,
@@ -162,8 +164,6 @@ pub(super) struct ThreadEventStore {
     pub(super) active_reasoning_item: Option<codex_app_server_protocol::ItemStartedNotification>,
     // Lifecycle identity must survive bounded replay-buffer eviction.
     pub(super) latest_turn_id: Option<String>,
-    // [ag] Replay may omit the latest turn's items or evict its completion event.
-    pub(super) latest_turn_status: Option<TurnStatus>,
     feedback_turn_stale: bool,
     pub(super) pending_interrupt_turn_id: Option<String>,
     pub(super) input_state: Option<ThreadInputState>,
@@ -207,6 +207,7 @@ impl ThreadEventStore {
 
     pub(super) fn new(capacity: usize) -> Self {
         Self {
+            latest_turn_status: None,
             session: None,
             turns: Vec::new(),
             buffer: VecDeque::new(),
@@ -222,7 +223,6 @@ impl ThreadEventStore {
             buffer_truncated: false,
             active_reasoning_item: None,
             latest_turn_id: None,
-            latest_turn_status: None,
             feedback_turn_stale: false,
             pending_interrupt_turn_id: None,
             input_state: None,

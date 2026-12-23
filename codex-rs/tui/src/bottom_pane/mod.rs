@@ -325,13 +325,13 @@ struct DelayedApprovalRequest {
 /// (`BottomPaneView`). It performs local input routing and renders time-based hints, while leaving
 /// process-level decisions (quit, interrupt, shutdown) to `ChatWidget`.
 pub(crate) struct BottomPane {
+    restart_forms: Vec<RestartForm>, // [ag]
     /// Composer is retained even when a BottomPaneView is displayed so the
     /// input state is retained when the view is closed.
     composer: ChatComposer,
 
     /// Stack of views displayed instead of the composer (e.g. popups/modals).
     view_stack: Vec<Box<dyn BottomPaneView>>,
-    restart_forms: Vec<RestartForm>,
     drawn_sign_in: Option<AppLinkElicitationTarget>,
     prompt_needs_redraw: bool,
     pub(crate) key_chord_reset_requested: bool,
@@ -439,9 +439,9 @@ impl BottomPane {
         let keymap = composer.keymap.clone();
         composer.set_skill_mentions(skills);
         Self {
+            restart_forms: Vec::new(),
             composer,
             view_stack: Vec::new(),
-            restart_forms: Vec::new(),
             drawn_sign_in: None,
             prompt_needs_redraw: false,
             key_chord_reset_requested: false,

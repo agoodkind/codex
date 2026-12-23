@@ -2,8 +2,13 @@
 //! Message IDs survive removal so replay cannot reopen an answered or skipped question.
 
 use super::*;
+use crate::history_cell::sanitize_user_text;
 use codex_context_fragments::AnsweredQuestion;
 use codex_context_fragments::ContextualUserFragment;
+use codex_utils_string::take_bytes_at_char_boundary;
+
+// Match the model-authored title budget used by AnsweredQuestion.
+const MAX_RECOVERED_QUESTION_TITLE_BYTES: usize = 512;
 
 // [ag] See fork.rs.
 mod fork;
@@ -234,5 +239,24 @@ impl AsyncQuestions {
         self.expanded = self.state.expanded && !self.state.pending.is_empty();
         self.restore_current_draft();
         self.resolve_answers(&answered_ids.into_iter().collect::<Vec<_>>());
+    }
+}
+
+impl PendingQuestion {
+    fn recovered_draft(&self) -> Option<String> {
+        let answer = self.draft.text_with_pending();
+        let answer = answer.trim();
+        if answer.is_empty() {
+            return None;
+        }
+
+        let title = &self.question.title;
+        let prefix = take_bytes_at_char_boundary(title, MAX_RECOVERED_QUESTION_TITLE_BYTES);
+        let sanitized = sanitize_user_text(prefix.into());
+        let mut quoted = codex_context_fragments::AnsweredQuestion::quoted_question(&sanitized);
+        if prefix.len() < title.len() {
+            quoted.push('…');
+        }
+        Some(format!("{quoted}\n\n{answer}"))
     }
 }

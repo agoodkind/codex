@@ -665,7 +665,7 @@ impl ChatWidget {
             &self.current_workspace_roots,
         );
         self.current_cwd = cwd;
-        self.set_model_provider(&settings.model_provider);
+        self.change_model_provider(&settings.model_provider);
         // [ag] Use the thread's reasoning summary setting for suggestions.
         self.turn_lifecycle.suggestion_summary = settings.summary;
         self.set_daybreak_enabled(self.daybreak_enabled);

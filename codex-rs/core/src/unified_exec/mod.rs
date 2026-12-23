@@ -149,8 +149,8 @@ impl std::fmt::Debug for WriteStdinInteractionEvent<'_> {
 
 #[derive(Default)]
 struct ProcessStore {
-    processes: HashMap<i32, ProcessEntry>,
     fork: completed::Transfer, // [ag]
+    processes: HashMap<i32, ProcessEntry>,
     launch_ids: Arc<StdMutex<HashSet<i32>>>,
     last_deterministic_id: i32,
 }
