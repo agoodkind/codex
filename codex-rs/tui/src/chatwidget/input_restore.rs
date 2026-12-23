@@ -511,25 +511,22 @@ impl ChatWidget {
     }
 
     fn show_interrupt(&mut self, reason: TurnAbortReason, turn_id: Option<&str>, steer: bool) {
-        if self.interrupted_turn_notice_mode != InterruptedTurnNoticeMode::Suppress {
-            if steer && !self.thread_stream_disconnected {
+        if self.interrupted_turn_notice_mode == InterruptedTurnNoticeMode::Suppress {
+            return;
+        }
+        match reason {
+            TurnAbortReason::DaemonUpdate => {}
+            _ if steer && !self.thread_stream_disconnected => {
                 self.add_to_history(history_cell::new_info_event(
                     "Model interrupted to submit steer instructions.".to_owned(),
                     /*hint*/ None,
                 ));
-            } else {
-                match reason {
-                    TurnAbortReason::BudgetLimited => {
-                        self.add_to_history(history_cell::new_error_event(
-                            "Goal budget reached - the turn was stopped.".to_string(),
-                        ))
-                    }
-                    TurnAbortReason::Interrupted | TurnAbortReason::DaemonUpdate => self
-                        .add_to_history(history_cell::InterruptionNotice(
-                            turn_id.map(str::to_owned),
-                            reason == TurnAbortReason::DaemonUpdate,
-                        )),
-                }
+            }
+            TurnAbortReason::BudgetLimited => self.add_to_history(history_cell::new_error_event(
+                "Goal budget reached - the turn was stopped.".to_string(),
+            )),
+            TurnAbortReason::Interrupted => {
+                self.add_to_history(history_cell::InterruptionNotice(turn_id.map(str::to_owned)))
             }
         }
     }

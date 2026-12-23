@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #131](https://github.com/agoodkind/codex/pull/131)
+
+- Codex continues working without announcing daemon or CLI restarts in chat. It reports update problems that block the task. The terminal keeps the F6 option to postpone an update.
+- Tests check the instructions that Codex sends to the model after an update. They also check that chat history shows cancellations and omits update notices when reopening a chat or loading older messages.
+
 ## [PR #137](https://github.com/agoodkind/codex/pull/137)
 
 - The CLI and the daemon load the current configuration with a new release before they select it. If the release rejects a setting, Codex keeps the installed version and shows **Update waiting** with the reason. Automatic checks try again after `config.toml` changes, or after an hour.
