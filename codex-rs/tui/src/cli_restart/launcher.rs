@@ -273,7 +273,9 @@ fn launch_once(
         write_frame(&socket, &serde_json::to_vec(&failed)?)?;
         write_frame(&socket, restart.input.as_bytes())?;
         let mut reply = [0];
-        socket.read_exact(&mut reply)?;
+        socket
+            .read_exact(&mut reply)
+            .context("The CLI closed before it reopened the chat")?;
         ensure!(
             reply == [READY],
             "The replacement CLI did not confirm startup"
@@ -382,6 +384,79 @@ fn replace_launcher(executable: &Path, child: &Child, socket: &UnixStream) -> st
     error
 }
 
+fn rejected_config(
+    cli: &Path,
+    restart: &Restart,
+) -> Option<codex_app_server_daemon::fork_release::ConfigRejected> {
+    use codex_app_server_daemon::fork_release;
+    let version = fork_release::executable_version(cli).ok()?;
+    fork_release::check_config(cli, &version, &restart.home, &restart.cwd)
+        .err()?
+        .downcast()
+        .ok()
+}
+
+enum Reopened<T> {
+    Candidate(T),
+    Previous(T, anyhow::Error),
+}
+
+#[derive(Debug)]
+struct ReopenFailures {
+    candidate: anyhow::Error,
+    previous: anyhow::Error,
+}
+
+// [ag] The configuration can change while the terminal switches versions. Try the
+// replacement again before closing a chat that the previous CLI cannot reopen.
+fn reopen<T>(
+    mut candidate: impl FnMut() -> Result<T>,
+    previous: impl FnOnce() -> Result<T>,
+) -> std::result::Result<Reopened<T>, ReopenFailures> {
+    let first = match candidate() {
+        Ok(started) => return Ok(Reopened::Candidate(started)),
+        Err(error) => error,
+    };
+    let previous = match previous() {
+        Ok(started) => return Ok(Reopened::Previous(started, first)),
+        Err(error) => error,
+    };
+    match candidate() {
+        Ok(started) => Ok(Reopened::Candidate(started)),
+        Err(candidate) => Err(ReopenFailures {
+            candidate,
+            previous,
+        }),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ag_restart_retries_the_replacement_after_both_versions_reject_the_config() {
+    // The configuration changes format after the replacement first reads it.
+    let mut attempts = 0;
+    let reopened = reopen(
+        || {
+            attempts += 1;
+            anyhow::ensure!(attempts > 1, "old format");
+            Ok("replacement")
+        },
+        || anyhow::bail!("new format"),
+    );
+    assert!(matches!(reopened, Ok(Reopened::Candidate("replacement"))));
+    let kept = reopen(|| anyhow::bail!("old format"), || Ok("previous"));
+    assert!(matches!(kept, Ok(Reopened::Previous("previous", _))));
+    let failed = reopen::<()>(
+        || anyhow::bail!("replacement failed"),
+        || anyhow::bail!("previous failed"),
+    );
+    let Err(failures) = failed else {
+        panic!("both versions failed")
+    };
+    assert_eq!(failures.candidate.to_string(), "replacement failed");
+    assert_eq!(failures.previous.to_string(), "previous failed");
+}
+
 fn supervise(first: Restart) -> Result<()> {
     let mut previous = EXECUTABLE
         .get()
@@ -390,15 +465,22 @@ fn supervise(first: Restart) -> Result<()> {
     let mut version = codex_build_info::runtime_version().to_owned();
     let mut next = first;
     loop {
-        let attempt =
-            crate::fork_update::revalidate_for(&next.candidate, &version).and_then(|()| {
-                let new_version =
+        let started = reopen(
+            || {
+                crate::fork_update::revalidate_for(&next.candidate, &version)?;
+                let version =
                     codex_app_server_daemon::fork_release::executable_version(&next.candidate)?;
-                let started = launch(&next.candidate, &next, None)?;
-                Ok((new_version, started))
-            });
-        let (mut child, socket) = match attempt {
-            Ok((new_version, started)) => {
+                Ok((version, launch(&next.candidate, &next, None)?))
+            },
+            || {
+                Ok((
+                    version.clone(),
+                    launch(&previous, &next, Some(&next.candidate))?,
+                ))
+            },
+        );
+        let (mut child, socket) = match started {
+            Ok(Reopened::Candidate((new_version, started))) => {
                 let error = replace_launcher(&next.candidate, &started.0, &started.1);
                 // Do not kill the working terminal if exec fails.
                 tracing::error!(%error, "The launcher could not replace its executable");
@@ -406,13 +488,31 @@ fn supervise(first: Restart) -> Result<()> {
                 version = new_version;
                 started
             }
-            Err(error) => {
-                tracing::warn!(%error,"The replacement CLI failed to start. Reopening the previous CLI.");
-                if let Err(rollback) = crate::fork_update::rollback(&previous, &next.candidate) {
-                    tracing::error!(%rollback,"Could not select the previous CLI for future launches");
+            Ok(Reopened::Previous((_, started), error)) => {
+                tracing::warn!(%error, "The replacement CLI failed to start. Reopened the previous CLI.");
+                // A project configuration can reject a valid release. Leave it selected elsewhere.
+                if rejected_config(&next.candidate, &next).is_none()
+                    && let Err(rollback) = crate::fork_update::rollback(&previous, &next.candidate)
+                {
+                    tracing::error!(%rollback, "Could not select the previous CLI for future launches");
                 }
-                launch(&previous, &next, Some(&next.candidate))
-                    .context("Cannot restore the previous CLI")?
+                started
+            }
+            Err(failures) => {
+                let explain = |cli: &Path, error: anyhow::Error| {
+                    let version = codex_app_server_daemon::fork_release::executable_version(cli)
+                        .unwrap_or_else(|_| cli.display().to_string());
+                    match rejected_config(cli, &next) {
+                        Some(rejected) => rejected.to_string(),
+                        None => format!("Codex {version} did not start. {error:#}"),
+                    }
+                };
+                anyhow::bail!(
+                    "Codex could not reopen this chat after an update.\n\n{}\n{}\n\nFix the problem, then run `codex resume {}`.",
+                    explain(&next.candidate, failures.candidate),
+                    explain(&previous, failures.previous),
+                    next.thread
+                );
             }
         };
         drop(next);

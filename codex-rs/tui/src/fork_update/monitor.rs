@@ -24,6 +24,8 @@ struct LastCheck {
     at: DateTime<Utc>,
     failure: Option<String>,
     install_failed: Option<String>,
+    #[serde(default)]
+    config_rejected: Option<install::ConfigRejected>,
 }
 
 pub(super) fn fresh(checked: DateTime<Utc>, now: DateTime<Utc>) -> bool {
@@ -44,6 +46,9 @@ pub(super) fn record_check(
             install_failed: error
                 .and_then(|err| err.downcast_ref::<InstallFailed>())
                 .map(|v| v.0.clone()),
+            config_rejected: error
+                .and_then(|err| err.downcast_ref::<install::ConfigRejected>())
+                .cloned(),
         },
     )?;
     stamp.persist(root.join(CHECK_TIME))?;
@@ -62,6 +67,9 @@ impl LastCheck {
     fn result(&self) -> Result<()> {
         if let Some(tag) = &self.install_failed {
             return Err(InstallFailed(tag.clone()).into());
+        }
+        if let Some(rejected) = &self.config_rejected {
+            return Err(rejected.clone().into());
         }
         if let Some(reason) = &self.failure {
             anyhow::bail!("{reason}");
@@ -253,9 +261,18 @@ pub fn revalidate_for(candidate: &Path, running_version: &str) -> Result<()> {
     })
 }
 
+// [ag] A project can override settings that the installer did not read.
+fn ready_for_restart(candidate: &Path) -> Result<()> {
+    revalidate(candidate)?;
+    let home = codex_utils_home_dir::find_codex_home()?;
+    let version = install::executable_version(candidate)?;
+    install::check_config(candidate, &version, &home, &std::env::current_dir()?)
+}
+
 #[derive(Default)]
 struct Selection {
     inspected: Option<PathBuf>,
+    retry_at: Option<std::time::Instant>,
 }
 
 impl Selection {
@@ -263,18 +280,27 @@ impl Selection {
         &mut self,
         root: &Path,
         executable: &Path,
+        now: std::time::Instant,
         verify: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Option<PathBuf>> {
         let path = selected(root)?;
-        if self.inspected.as_ref() == Some(&path) {
+        let retry = self.retry_at.is_some_and(|at| now >= at);
+        if self.inspected.as_ref() == Some(&path) && !retry {
             return Ok(None);
         }
         self.inspected = Some(path.clone());
+        self.retry_at = None;
         if path == executable {
             return Ok(None);
         }
-        verify(&path)?;
-        Ok(Some(path))
+        let result = verify(&path);
+        // [ag] Keep this terminal open and check again after someone edits the configuration.
+        if let Err(error) = &result
+            && error.downcast_ref::<install::ConfigRejected>().is_some()
+        {
+            self.retry_at = Some(now + install::INTERVAL);
+        }
+        result.map(|()| Some(path))
     }
 }
 
@@ -423,13 +449,22 @@ pub(crate) fn monitor(
             let mut cache_time = None;
             let running = format!("v{running_version}");
             while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
-                match selection.changed(&root, &executable, revalidate) {
+                let now = std::time::Instant::now();
+                match selection.changed(&root, &executable, now, ready_for_restart) {
                     Ok(Some(path)) if stopped.try_recv() == Err(mpsc::TryRecvError::Empty) => {
                         ready(path)
                     }
                     Ok(Some(_)) => break,
                     Ok(None) => {}
-                    Err(error) => tracing::warn!("Cannot restart with the selected CLI. {error:#}"),
+                    Err(error) => {
+                        tracing::warn!("Cannot restart with the selected CLI. {error:#}");
+                        if let Some(rejected) = error.downcast_ref::<install::ConfigRejected>() {
+                            change_notice(
+                                ForkNotice::ConfigRejected(rejected.to_string()),
+                                &notify,
+                            );
+                        }
+                    }
                 }
                 let observed = server_release();
                 let chosen = selection
@@ -470,6 +505,7 @@ pub(crate) fn monitor(
                     ForkNotice::InstallFailed(_)
                         | ForkNotice::Checking
                         | ForkNotice::CheckFailed(_)
+                        | ForkNotice::ConfigRejected(_)
                         | ForkNotice::Unknown
                 );
                 drop(cached);
