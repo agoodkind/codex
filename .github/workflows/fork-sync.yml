@@ -50,7 +50,7 @@ jobs:
           GIT_AUTHOR_EMAIL: &email actions@users.noreply.github.com
           GIT_COMMITTER_NAME: *name
           GIT_COMMITTER_EMAIL: *email
-        run: node fork/sync.mjs
+        run: python3 fork/sync.py
       - id: integration
         if: steps.sync.outputs.branch
         uses: ./.github/actions/fork-integration
