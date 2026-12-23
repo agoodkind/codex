@@ -35,6 +35,12 @@ impl ChatWidget {
                 );
                 self.bottom_pane.show_selection_view(picker);
             }
+            ConfigEditor::Fork(page) => {
+                self.app_event_tx
+                    .send(crate::app_event::AppEvent::ForkSetting(
+                        crate::config_panel::fork::Event::Open(page),
+                    ));
+            }
             ConfigEditor::ModelProviders => {
                 let (view, event) = crate::app::provider::loading();
                 self.bottom_pane.show_selection_view(view);
@@ -232,6 +238,8 @@ impl ChatWidget {
 
     fn config_panel_status(&self) -> ConfigPanelStatus {
         ConfigPanelStatus {
+            question_mode: self.local_settings.question_mode,
+            keep_recent_percent: self.local_settings.keep_recent_percent,
             transcript_mode: self.local_settings.transcript_mode,
             workspace_enabled: self.local_settings.workspace_enabled(self.config_ref()),
             copy_on_select: self.local_settings.copy_on_select(),

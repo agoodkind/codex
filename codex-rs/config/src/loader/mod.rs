@@ -296,7 +296,13 @@ pub async fn load_config_layers_state(
     let cli_overrides_layer = if cli_overrides.is_empty() {
         None
     } else {
-        let cli_overrides_layer = build_cli_overrides_layer(cli_overrides);
+        let mut cli_overrides_layer = build_cli_overrides_layer(cli_overrides);
+        if cli_overrides_layer
+            .get("model_providers")
+            .is_some_and(TomlValue::is_array)
+        {
+            crate::config_toml::index_provider_entries(&mut cli_overrides_layer)?;
+        }
         let base_dir = cwd
             .as_ref()
             .map(AbsolutePathBuf::as_path)
@@ -680,6 +686,9 @@ async fn load_config_toml_for_required_layer_raw(
                     config_error_from_toml(toml_file.as_path(), &contents, err.clone());
                 io_error_from_config_error(io::ErrorKind::InvalidData, config_error, Some(err))
             })?;
+            let mut config = config;
+            crate::config_toml::index_provider_entries(&mut config)?;
+            reject_removed_fork_settings(&config, toml_file.as_path())?;
             if strict_config {
                 validate_config_toml_strictly(
                     toml_file.as_path(),
@@ -709,6 +718,34 @@ async fn load_config_toml_for_required_layer_raw(
         toml: toml_value,
         base_dir,
     })
+}
+
+fn reject_removed_fork_settings(config: &TomlValue, path: &Path) -> io::Result<()> {
+    let mut issues = Vec::new();
+    let mut check = |table: &TomlValue, prefix: &str| {
+        for &(old, new) in codex_protocol::config_types::REMOVED_FORK_SETTINGS {
+            if old
+                .split('.')
+                .try_fold(table, |value, key| value.get(key))
+                .is_some()
+            {
+                issues.push(format!("Replace {prefix}{old} with {prefix}{new}."));
+            }
+        }
+    };
+    check(config, "");
+    if let Some(profiles) = config.get("profiles").and_then(TomlValue::as_table) {
+        for (id, profile) in profiles {
+            check(profile, &format!("profiles.{id}."));
+        }
+    }
+    if issues.is_empty() {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{}: {}", path.display(), issues.join(" ")),
+    ))
 }
 
 fn validate_config_toml_strictly(
@@ -1729,6 +1766,14 @@ pub fn resolve_relative_paths_in_config_toml(
     {
         return Ok(value_from_config_toml);
     }
+    // [ag] Normalize arrays from packaged and managed sources before resolving paths.
+    // Serialization sorts providers by ID, which may differ from the source order.
+    if value_from_config_toml
+        .get("model_providers")
+        .is_some_and(TomlValue::is_array)
+    {
+        crate::config_toml::index_provider_entries(&mut value_from_config_toml)?;
+    }
     // The typed round trip resolves AbsolutePathBuf fields against this layer's directory.
     let _guard = AbsolutePathBufGuard::new(base_dir);
     // Provider identities contain no paths. An ignored malformed identity must not
@@ -1747,6 +1792,13 @@ pub fn resolve_relative_paths_in_config_toml(
         )
     })?;
 
+    let mut resolved_value = resolved_value;
+    if value_from_config_toml
+        .get("model_providers")
+        .is_some_and(TomlValue::is_table)
+    {
+        crate::config_toml::index_provider_entries(&mut resolved_value)?;
+    }
     apply_resolved_values(&mut value_from_config_toml, resolved_value);
     Ok(value_from_config_toml)
 }
@@ -2010,6 +2062,10 @@ async fn discover_project_layers(
                     }
                 };
                 let mut config = config;
+                if disabled_reason.is_none() {
+                    crate::config_toml::index_provider_entries(&mut config)?;
+                    reject_removed_fork_settings(&config, config_file.as_path())?;
+                }
                 if disabled_reason.is_none() && strict_config {
                     validate_config_toml_strictly(
                         config_file.as_path(),

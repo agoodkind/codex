@@ -595,7 +595,8 @@ model_provider = "resize_mock"
 suppress_unstable_features_warning = true
 
 # The resize fixture serves HTTP SSE only, not WebSocket upgrades.
-[model_providers.resize_mock]
+[[model_providers]]
+id = 'resize_mock'
 name = "Resize mock"
 base_url = "{server_url}/v1"
 wire_api = "responses"

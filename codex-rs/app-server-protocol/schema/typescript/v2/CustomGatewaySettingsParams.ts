@@ -4,10 +4,14 @@
 
 export type CustomGatewaySettingsParams = {
 /**
- * Omit or pass null to allocate a new custom provider ID.
+ * Set an ID when creating a provider. Existing providers use providerId.
+ */
+newId?: string | null, discoverModels?: boolean | null, group?: string | null, account?: string | null,
+/**
+ * ID of the existing provider to edit.
  */
 providerId?: string | null, name?: string, baseUrl?: string | null, envKey?: string | null,
 /**
- * Omit to preserve the list. An empty list restores discovery.
+ * Omit to preserve the list. Use discoverModels to control catalog requests.
  */
 models?: Array<string> | null, };

@@ -29,7 +29,7 @@ fn mock_responses_config_composes_model_provider_features_and_extra_tables() {
         "model_provider = \"openai-custom\"",
         "shell_snapshot = false",
         "fast_mode = true",
-        "[model_providers.openai-custom]\nname = \"OpenAI\"",
+        "[[model_providers]]\nid = 'openai-custom'\nname = \"OpenAI\"",
         "base_url = \"http://127.0.0.1:1234/api/codex\"",
         "requires_openai_auth = true",
         "[extra]\nenabled = true",
@@ -60,7 +60,7 @@ fn legacy_mock_responses_writer_preserves_provider_auth_and_feature_overrides() 
         "openai_base_url = \"http://127.0.0.1:1234/v1\"",
         "shell_snapshot = false",
         "fast_mode = true",
-        "[model_providers.openai]\nname = \"OpenAI\"",
+        "[[model_providers]]\nid = 'openai'\nname = \"OpenAI\"",
         "supports_websockets = false",
         "requires_openai_auth = true",
     ] {

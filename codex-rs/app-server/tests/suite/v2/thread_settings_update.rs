@@ -941,16 +941,20 @@ model_catalog_json = {1}
 chatgpt_base_url = "{0}"
 model_provider = "personal"
 model = "mock-model"
-[model_providers.personal]
+[[model_providers]]
+id = 'personal'
 name = "Personal"
 env_key = "PERSONAL_TEST_KEY"
 base_url = "{0}/v1"
-models = ["mock-model"]
-[model_providers.work]
+discover_models = false
+models = [{{id="mock-model"}}]
+[[model_providers]]
+id = 'work'
 name = "Work"
 env_key = "WORK_TEST_KEY"
 base_url = "{0}/v1"
-models = ["mock-model"]
+discover_models = false
+models = [{{id="mock-model"}}]
 "#,
             server.uri(),
             serde_json::to_string(&catalog)?
@@ -1119,16 +1123,20 @@ async fn ag_missing_provider_replacement_survives_restart_before_the_next_turn()
             r#"
 model_provider = "personal"
 model = "shared-model"
-[model_providers.personal]
+[[model_providers]]
+id = 'personal'
 name = "Personal"
 env_key = "PERSONAL_TEST_KEY"
 base_url = "{0}/v1"
-models = ["shared-model"]
-[model_providers.work]
+discover_models = false
+models = [{{id="shared-model"}}]
+[[model_providers]]
+id = 'work'
 name = "Work"
 env_key = "WORK_TEST_KEY"
 base_url = "{0}/v1"
-models = ["shared-model"]
+discover_models = false
+models = [{{id="shared-model"}}]
 "#,
             server.uri()
         ),

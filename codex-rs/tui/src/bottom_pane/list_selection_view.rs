@@ -186,6 +186,8 @@ pub(crate) struct SelectionItem {
     pub category_tag: Option<String>,
     pub description: Option<String>,
     pub selected_description: Option<String>,
+    /// Additional information shown below the list only for the highlighted row.
+    pub selected_note: Option<String>,
     pub is_current: bool,
     pub is_disabled: bool,
     pub actions: Vec<SelectionAction>,
@@ -1161,6 +1163,13 @@ impl ListSelectionView {
                 .max()
                 .unwrap_or(lines.len());
             lines.resize(height.max(lines.len()), Line::default());
+        }
+        if let Some(note) = self
+            .selected_actual_idx()
+            .and_then(|index| self.active_items().get(index))
+            .and_then(|item| item.selected_note.as_ref())
+        {
+            lines.extend(wrap(Line::from(note.clone()).dim()));
         }
         lines
     }

@@ -82,7 +82,7 @@ async fn check_side_chat_model(storage: SideChatStorage) -> Result<()> {
         .rebuild_config_for_cwd(app.config.cwd.to_path_buf())
         .await?;
     app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
-    app.local_settings.tui.prompt_suggestions = Some(false);
+    app.local_settings.tui.suggestions.automatic = Some(false);
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut server =
         boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;

@@ -1630,6 +1630,7 @@ fn add_core_utility_tools(
         && !(blocking_only && turn_context.root_capabilities_restricted)
     {
         let handler = RequestUserInputHandler {
+            wait_for_answer: blocking_only,
             available_modes: request_user_input_available_modes(features),
         };
         let exposure = if blocking_only {

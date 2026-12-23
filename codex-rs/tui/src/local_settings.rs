@@ -22,6 +22,8 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 pub(crate) struct LocalSettings {
     pub(crate) audio: Result<codex_config::config_toml::RealtimeAudioToml, String>,
     pub(crate) tui: Tui,
+    pub(crate) question_mode: codex_config::config_toml::QuestionMode,
+    pub(crate) keep_recent_percent: u8,
     pub(crate) transcript_mode: TranscriptMode,
     pub(crate) history: History,
     pub(crate) notices: Notice,
@@ -31,6 +33,15 @@ pub(crate) struct LocalSettings {
 }
 
 impl LocalSettings {
+    pub(crate) fn adopt_fork(&mut self, source: &Self) {
+        self.tui.suggestions.clone_from(&source.tui.suggestions);
+        self.tui.background.clone_from(&source.tui.background);
+        self.tui.chat_titles.clone_from(&source.tui.chat_titles);
+        self.tui.prompt_hooks.clone_from(&source.tui.prompt_hooks);
+        self.question_mode = source.question_mode;
+        self.keep_recent_percent = source.keep_recent_percent;
+    }
+
     pub(crate) fn conversation_width(&self, available_width: u16) -> u16 {
         self.tui
             .max_conversation_width
@@ -69,6 +80,16 @@ impl LocalSettings {
                 tui.alternate_screen != codex_config::types::AltScreenMode::Never,
             ),
             tui,
+            question_mode: config
+                .tools
+                .as_ref()
+                .and_then(|tools| tools.experimental_request_user_input.as_ref())
+                .map(|settings| settings.mode)
+                .unwrap_or_default(),
+            keep_recent_percent: config
+                .compaction
+                .as_ref()
+                .map_or(0, |c| c.keep_recent_percent),
             history: config.history.clone().unwrap_or_default(),
             notices: config.notice.clone().unwrap_or_default(),
             custom_notification_filters: custom_notification_filters(&bootstrap.config_layer_stack),
@@ -109,6 +130,18 @@ impl LocalSettings {
         system_motion: crate::motion::MotionMode,
         screen_reader_default: crate::motion::MotionMode,
     ) {
+        // Only the user's own file may authorize sending local environment variables.
+        self.tui.prompt_hooks.share_env = layers
+            .effective_user_config()
+            .and_then(|config| {
+                config
+                    .get("tui")
+                    .and_then(|tui| tui.get("prompt_hooks"))
+                    .and_then(|hooks| hooks.get("share_env"))
+                    .cloned()
+            })
+            .and_then(|keys| keys.try_into().ok())
+            .unwrap_or_default();
         self.tui.default_hosts = layers
             .effective_user_config()
             .and_then(|config| {

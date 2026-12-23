@@ -21,9 +21,21 @@
         {
           "additionalProperties": false,
           "properties": {
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "baseUrl": {
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "discoverModels": {
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -33,8 +45,14 @@
                 "null"
               ]
             },
+            "group": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "models": {
-              "description": "Omit to preserve the list. An empty list restores discovery.",
+              "description": "Omit to preserve the list. Use discoverModels to control catalog requests.",
               "items": {
                 "type": "string"
               },
@@ -46,8 +64,15 @@
             "name": {
               "type": "string"
             },
+            "newId": {
+              "description": "Set an ID when creating a provider. Existing providers use providerId.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "providerId": {
-              "description": "Omit or pass null to allocate a new custom provider ID.",
+              "description": "ID of the existing provider to edit.",
               "type": [
                 "string",
                 "null"

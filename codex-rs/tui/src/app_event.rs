@@ -344,6 +344,20 @@ pub(crate) struct CloudTaskFocus {
     pub(crate) close_dock_id: Option<Uuid>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PickerProvider {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) account: Option<(String, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum ProviderPage {
+    Providers,
+    Accounts(String),
+    Models(String),
+}
+
 pub(crate) struct OriginRequestHandle(pub(crate) codex_app_server_client::AppServerRequestHandle);
 
 impl std::fmt::Debug for OriginRequestHandle {
@@ -480,6 +494,12 @@ pub(crate) enum AppEvent {
             crate::app::agents_overview_pins::PinTarget,
             crate::app::agents_overview_pins::PinError,
         >,
+    },
+    /// Record a skipped async question without starting a turn.
+    SkipQuestion {
+        thread_id: ThreadId,
+        turn_id: String,
+        reply: String,
     },
     /// Generate and save a new title from the current conversation.
     SuggestThreadName {
@@ -1877,7 +1897,12 @@ pub(crate) enum AppEvent {
     // [ag] Keep independent catalog replies scoped to the originating picker.
     ProviderModels {
         request_id: uuid::Uuid,
-        providers: Vec<(String, String)>,
+        providers: Vec<PickerProvider>,
+    },
+    OpenProviderPage {
+        request_id: uuid::Uuid,
+        parent: &'static str,
+        page: ProviderPage,
     },
     ProviderModelsLoaded {
         request_id: uuid::Uuid,
@@ -2233,6 +2258,7 @@ pub(crate) enum AppEvent {
 
     /// Requests saving a local `/config` preference and refreshing its effective value.
     SaveConfigPreference(crate::config_panel::ConfigPreference),
+    ForkSetting(crate::config_panel::fork::Event),
 
     /// Save the connected server's reasoning-summary default for new chats.
     SaveReasoningSummary {

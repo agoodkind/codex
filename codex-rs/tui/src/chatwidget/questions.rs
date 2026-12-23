@@ -27,16 +27,6 @@ impl ChatWidget {
         }
     }
 
-    pub(super) fn take_question_drafts(&mut self) -> Option<Vec<String>> {
-        if matches!(
-            self.pending_notification,
-            Some(Notification::AsyncQuestion { .. })
-        ) {
-            self.pending_notification = None;
-        }
-        self.bottom_pane.take_question_drafts()
-    }
-
     pub(crate) fn needs_question_answer_history(&self) -> bool {
         self.bottom_pane
             .questions
@@ -57,13 +47,10 @@ impl ChatWidget {
     }
 
     pub(crate) fn prepare_automatic_question_recovery(&mut self, turns: &[Turn]) {
-        let ended = turns.iter().any(|turn| {
-            Some(turn.id.as_str()) == self.last_turn_id() && turn.status != TurnStatus::InProgress
-        });
-        self.recover_questions(turns, ended);
+        self.recover_questions(turns);
     }
 
-    pub(crate) fn recover_questions(&mut self, turns: &[Turn], ended: bool) {
+    pub(crate) fn recover_questions(&mut self, turns: &[Turn]) {
         let confirmed: Vec<_> = turns
             .iter()
             .flat_map(Turn::item_payloads)
@@ -76,12 +63,10 @@ impl ChatWidget {
             .flatten()
             .map(|answer| answer.question_item_id)
             .collect();
-        if ended && let Some(drafts) = self.take_question_drafts() {
-            self.restore_question_drafts(&drafts);
-        }
-        self.bottom_pane
-            .question_editor()
-            .resolve_answers(&confirmed);
+        let editor = self.bottom_pane.question_editor();
+        let drafts = editor.answered_drafts(&confirmed);
+        editor.resolve_answers(&confirmed);
+        self.restore_question_drafts(&drafts);
         self.prune_recovered_answers();
     }
 
@@ -161,14 +146,43 @@ impl ChatWidget {
         self.refresh_pending_input_preview();
     }
 
+    // Replaying pending items must not send new desktop notifications.
+    pub(super) fn restore_async_questions(
+        &mut self,
+        turn_id: &str,
+        message_id: &str,
+        questions: &[AsyncUserInputQuestion],
+    ) -> usize {
+        let previous = self.bottom_pane.question_editor().unanswered_count();
+        self.bottom_pane
+            .push_async_questions(turn_id, message_id, questions);
+        let added = self.bottom_pane.question_editor().unanswered_count() - previous;
+        if added > 0
+            && previous == 0
+            && self.local_settings.question_mode == codex_config::config_toml::QuestionMode::Open
+        {
+            self.bottom_pane.question_editor().set_expanded(true);
+        }
+        self.refresh_pending_input_preview();
+        added
+    }
+
+    #[cfg(test)]
     pub(super) fn add_async_questions(
         &mut self,
         message_id: &str,
         questions: &[AsyncUserInputQuestion],
     ) {
-        let previous_count = self.bottom_pane.question_editor().unanswered_count();
-        self.bottom_pane.push_async_questions(message_id, questions);
-        let added_count = self.bottom_pane.question_editor().unanswered_count() - previous_count;
+        self.add_turn_questions("turn", message_id, questions);
+    }
+
+    pub(super) fn add_turn_questions(
+        &mut self,
+        turn_id: &str,
+        message_id: &str,
+        questions: &[AsyncUserInputQuestion],
+    ) {
+        let added_count = self.restore_async_questions(turn_id, message_id, questions);
         if added_count > 0 {
             let title = match questions {
                 [question] if !question.title.trim().is_empty() => {
@@ -179,7 +193,6 @@ impl ChatWidget {
             };
             self.notify(Notification::AsyncQuestion { title });
         }
-        self.refresh_pending_input_preview();
     }
 
     pub(super) fn handle_question_key(&mut self, key: KeyEvent) -> bool {
@@ -267,6 +280,18 @@ impl ChatWidget {
                 .and_then(|q| q.submission.take());
             if let Some(submission) = submission {
                 let (text, queued) = match submission {
+                    QuestionSubmission::Skip { turn_id, reply } => {
+                        if let Some(thread_id) = self.thread_id() {
+                            self.app_event_tx.send(AppEvent::SkipQuestion {
+                                thread_id,
+                                turn_id,
+                                reply,
+                            });
+                        }
+                        self.refresh_pending_input_preview();
+                        self.request_redraw();
+                        return true;
+                    }
                     QuestionSubmission::Submit(text) => (text, false),
                     QuestionSubmission::Queue(text) => (text, true),
                 };

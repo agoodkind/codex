@@ -248,6 +248,7 @@ mod exit_summary;
 mod experimental_features;
 mod feedback_upload;
 mod file_change_approvals;
+mod fork_settings;
 mod history_pagination;
 mod history_ui;
 mod input;

@@ -182,7 +182,7 @@ pub struct ConfigToml {
     /// Review model override used by the `/review` feature.
     pub review_model: Option<String>,
 
-    /// Provider to use from the model_providers map.
+    /// ID of the provider to use.
     pub model_provider: Option<String>,
 
     /// Size of the context window for the model, in tokens.
@@ -201,11 +201,7 @@ pub struct ConfigToml {
     #[schemars(range(min = 0, max = 100))]
     pub model_post_turn_compact_threshold_percent: Option<u8>,
 
-    /// [ag] Codex keeps up to this percentage of the newest conversation tokens
-    /// verbatim during manual and automatic compaction. Omit this setting or use
-    /// zero for ordinary compaction.
-    #[schemars(range(min = 0, max = 99))]
-    pub compact_keep_percent: Option<u8>,
+    pub compaction: Option<Compaction>,
 
     /// Default approval policy for executing commands.
     #[schemars(with = "Option<crate::schema::ConfigAskForApproval>")]
@@ -344,9 +340,13 @@ pub struct ConfigToml {
     /// server's configured `startup_timeout_sec` instead.
     pub mcp_optional_startup_grace_ms: Option<u64>,
 
-    /// User-defined provider entries that extend the built-in list. Built-in
-    /// IDs cannot be overridden.
-    #[serde(default, deserialize_with = "deserialize_model_providers")]
+    /// Provider accounts identified by their stable IDs.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_model_providers",
+        serialize_with = "serialize_model_providers"
+    )]
+    #[schemars(with = "Vec<ProviderEntry>")]
     pub model_providers: HashMap<String, ModelProviderInfo>,
 
     /// Maximum total bytes of project instruction content across all selected environments.
@@ -769,9 +769,27 @@ pub enum ResponseProcessMode {
 pub struct ExperimentalRequestUserInput {
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// [ag] Wait for a reply and disable asynchronous user messaging tools.
     #[serde(default)]
-    pub blocking_only: bool,
+    pub mode: QuestionMode,
+}
+
+// [ag] All three modes keep a question available until answered or dismissed.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum QuestionMode {
+    #[default]
+    Wait,
+    Open,
+    Shortcut,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Compaction {
+    /// Keep up to this percentage of recent tokens verbatim. Zero requests ordinary compaction.
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 99))]
+    pub keep_recent_percent: u8,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
@@ -1049,13 +1067,132 @@ pub fn validate_model_providers(
     Ok(())
 }
 
+// [ag] Files use ordered entries. In memory every provider lookup uses its stable ID.
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct ProviderEntry {
+    id: String,
+    #[serde(flatten)]
+    provider: ModelProviderInfo,
+}
+
+fn serialize_model_providers<S: serde::Serializer>(
+    providers: &HashMap<String, ModelProviderInfo>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut rows = providers
+        .iter()
+        .map(|(id, provider)| ProviderEntry {
+            id: id.clone(),
+            provider: provider.clone(),
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    rows.serialize(serializer)
+}
+
+/// Index provider entries before merging layers. File input never accepts keyed tables.
+pub(crate) fn index_provider_entries(config: &mut toml::Value) -> std::io::Result<()> {
+    use std::io::Error;
+    use std::io::ErrorKind;
+    let Some(providers) = config.get_mut("model_providers") else {
+        return Ok(());
+    };
+    let rows = providers.as_array_mut().ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidData,
+            "Replace [model_providers.<id>] with [[model_providers]] and set id on each entry.",
+        )
+    })?;
+    let mut indexed = toml::Table::new();
+    for mut row in std::mem::take(rows) {
+        let id = row
+            .as_table_mut()
+            .and_then(|table| table.remove("id"))
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|id| !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control))
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    "Set a non-empty id on each [[model_providers]] entry.",
+                )
+            })?;
+        if row.get("model_settings").is_some() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "Replace model_settings with [[model_providers.models]] and [model_providers.models.reasoning].",
+            ));
+        }
+        if let Some(models) = row.get("models") {
+            let mut ids = std::collections::HashSet::new();
+            if !models.as_array().is_some_and(|list| {
+                list.iter().all(|entry| {
+                    entry
+                        .get("id")
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|id| ids.insert(id))
+                })
+            }) {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "Use [[model_providers.models]] with a unique id on each model.",
+                ));
+            }
+        }
+        if indexed.insert(id.clone(), row).is_some() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("Duplicate provider id {id:?}."),
+            ));
+        }
+    }
+    *providers = toml::Value::Table(indexed);
+    Ok(())
+}
+
 fn deserialize_model_providers<'de, D>(
     deserializer: D,
 ) -> Result<HashMap<String, ModelProviderInfo>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let model_providers = HashMap::<String, ModelProviderInfo>::deserialize(deserializer)?;
+    struct Definitions;
+    impl<'de> serde::de::Visitor<'de> for Definitions {
+        type Value = HashMap<String, ModelProviderInfo>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a list of [[model_providers]] entries")
+        }
+
+        // Internal layers, including managed overrides, use IDs as table keys.
+        // Deserialize fields directly so strict mode can identify unknown keys.
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            HashMap::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut rows: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut providers = HashMap::new();
+            while let Some(row) = rows.next_element::<ProviderEntry>()? {
+                if row.id.trim().is_empty()
+                    || row.id.trim() != row.id
+                    || row.id.chars().any(char::is_control)
+                    || providers.insert(row.id, row.provider).is_some()
+                {
+                    return Err(serde::de::Error::custom(
+                        "Each provider must have a unique, nonempty id.",
+                    ));
+                }
+            }
+            Ok(providers)
+        }
+    }
+    let mut model_providers = deserializer.deserialize_any(Definitions)?;
+    for (id, provider) in &mut model_providers {
+        if provider.name.is_empty() && !is_reserved_model_provider_id(id) {
+            provider.name.clone_from(id);
+        }
+    }
     validate_model_providers(&model_providers).map_err(serde::de::Error::custom)?;
     Ok(model_providers)
 }
@@ -1185,7 +1322,9 @@ mod tests {
     fn amazon_bedrock_auth_command_must_not_be_empty() {
         let err = toml::from_str::<ConfigToml>(
             r#"
-[model_providers.amazon-bedrock.auth]
+[[model_providers]]
+id = "amazon-bedrock"
+[model_providers.auth]
 command = "   "
 "#,
         )
@@ -1202,10 +1341,11 @@ command = "   "
     fn gcp_provider_accepts_partial_endpoint_and_auth_overrides() {
         let config = toml::from_str::<ConfigToml>(
             r#"
-[model_providers.gcp]
+[[model_providers]]
+id = "gcp"
 base_url = "https://vertex.example.com/v1"
 
-[model_providers.gcp.auth]
+[model_providers.auth]
 command = "print-token"
 "#,
         )
@@ -1229,7 +1369,8 @@ command = "print-token"
         for credential_file in ["", "adc.json", "../adc.json"] {
             let error = toml::from_str::<ConfigToml>(&format!(
                 r#"
-[model_providers.gcp]
+[[model_providers]]
+id = "gcp"
 credential_file = "{credential_file}"
 "#,
             ))

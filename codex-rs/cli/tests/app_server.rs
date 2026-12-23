@@ -39,7 +39,8 @@ async fn ag_provider_limits_read_account_windows() -> Result<()> {
     for (id, short, weekly) in accounts {
         config.push_str(&format!(
             r#"
-[model_providers.{id}]
+[[model_providers]]
+id = '{id}'
 name = "{id}"
 base_url = "{url}/{id}/v1"
 usage_url = "{url}/{id}/v1/usage/me"
@@ -386,7 +387,8 @@ fn tui_without_daemon_explains_log_dir_paths_without_a_restart() -> Result<()> {
             format!(
                 r#"
 oss_provider = "{provider}"
-[model_providers.custom]
+[[model_providers]]
+id = 'custom'
 name = "Custom"
 base_url = "http://127.0.0.1:1/v1"
 "#

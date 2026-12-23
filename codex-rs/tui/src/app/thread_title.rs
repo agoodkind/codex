@@ -83,7 +83,8 @@ impl App {
             .chat_widget
             .local_settings
             .tui
-            .background_provider
+            .background
+            .provider
             .clone();
         if background_provider.is_some()
             && matches!(&request_handle, AppServerRequestHandle::Cloud(_))
@@ -99,8 +100,8 @@ impl App {
             return;
         };
         let cancellation = entry.insert(CancellationToken::new()).clone();
-        let model = if let Some(model) = &self.chat_widget.local_settings.tui.thread_title_model {
-            model.clone()
+        let model = if let Some(model) = self.chat_widget.local_settings.tui.title_model() {
+            model.to_owned()
         } else if background_provider.is_some() {
             self.chat_widget.current_model().to_owned()
         } else if (matches!(&request_handle, AppServerRequestHandle::Cloud(_))

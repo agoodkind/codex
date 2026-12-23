@@ -3141,7 +3141,14 @@ impl Session {
                 id: turn_context.sub_id.clone(),
                 msg: legacy,
             };
-            self.send_event_raw(legacy_event).await;
+            // [ag] The canonical question preserves the ID that every reply references.
+            // Deliver the ID-less copy to legacy listeners without saving it a second time.
+            if matches!(&legacy_event.msg, EventMsg::AgentMessage(message) if message.questions.is_some())
+            {
+                self.deliver_event_raw(legacy_event).await;
+            } else {
+                self.send_event_raw(legacy_event).await;
+            }
         }
     }
 

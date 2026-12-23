@@ -1340,6 +1340,7 @@ async fn active_model_switch_updates_multi_agent_policy_from_captured_effort(
     .await;
     let test = step_settings_test()
         .with_config(move |config| {
+            config.request_user_input_blocking_only = false;
             config
                 .features
                 .enable(Feature::MultiAgentV2)

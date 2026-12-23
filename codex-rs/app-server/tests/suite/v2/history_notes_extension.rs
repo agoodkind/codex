@@ -352,6 +352,7 @@ async fn history_notes_and_async_message_emit_control_tool_analytics() -> Result
         serde_json::to_vec(&json!({"models": [model]}))?,
     )?;
     MockResponsesConfig::new(&server.uri())
+        .with_root_config("tools.experimental_request_user_input.mode = \"shortcut\"")
         .with_model_provider("openai-custom")
         .with_provider_name("OpenAI")
         .with_provider_base_url(&format!("{}/backend-api/codex", server.uri()))

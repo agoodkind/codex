@@ -3,6 +3,7 @@
 //! This module defines the stable grouping, copy, search terms, and displayed values. Rendering
 //! and interaction live in later modules so they can consume one ordered catalog.
 
+pub(crate) mod fork;
 mod input;
 #[cfg(target_os = "macos")]
 pub(crate) mod keychain;
@@ -58,6 +59,7 @@ struct PickerState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConfigEditor {
+    Fork(fork::Page),
     Theme,
     Effects,
     StatusLine,
@@ -98,6 +100,8 @@ pub(crate) struct ConfigPanelStatus {
     pub(crate) workspace_enabled: bool,
     pub(crate) copy_on_select: bool,
     pub(crate) right_click_paste: Result<bool, &'static str>,
+    pub(crate) question_mode: codex_config::config_toml::QuestionMode,
+    pub(crate) keep_recent_percent: u8,
     pub(crate) custom_notification_filters: bool,
     #[cfg(target_os = "macos")]
     pub(crate) keychain_access: bool,
@@ -163,6 +167,7 @@ impl ConfigEditorHandoff {
 impl ConfigEditor {
     fn value(self, tui: &Tui, status: ConfigPanelStatus) -> ConfigSettingValue {
         let label = match self {
+            Self::Fork(page) => page.value(tui, status),
             Self::ModelProviders => "Choose".to_string(),
             #[cfg(target_os = "macos")]
             Self::KeychainAccess => "Configure".into(),
@@ -228,15 +233,17 @@ enum ConfigSection {
     Input,
     Sessions,
     TextSelection,
+    Fork,
 }
 
 impl ConfigSection {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Appearance,
         Self::Notifications,
         Self::Input,
         Self::Sessions,
         Self::TextSelection,
+        Self::Fork,
     ];
 
     fn title(self) -> &'static str {
@@ -246,6 +253,7 @@ impl ConfigSection {
             Self::Input => "Input",
             Self::Sessions => "Sessions",
             Self::TextSelection => "Text selection",
+            Self::Fork => "Fork",
         }
     }
 }
@@ -515,11 +523,12 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
             },
         });
     }
+    settings.extend(fork::rows(tui, status));
     // [ag] Only local sessions can request access to this Mac's saved MCP logins.
     #[cfg(target_os = "macos")]
     if status.keychain_access {
         settings.push(ConfigSetting {
-            section: ConfigSection::Sessions,
+            section: ConfigSection::Fork,
             label: "Keychain access",
             description: "Request access to saved MCP logins or change the startup reminder",
             keywords: "macos codex permission credentials oauth",

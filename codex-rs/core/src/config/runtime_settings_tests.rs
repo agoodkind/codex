@@ -233,7 +233,7 @@ async fn load_config_resolves_experimental_request_user_input_enabled() -> std::
                 web_search: None,
                 experimental_request_user_input: Some(ExperimentalRequestUserInput {
                     enabled: false,
-                    blocking_only: false,
+                    mode: codex_config::config_toml::QuestionMode::Wait,
                 }),
                 update_plan: None,
             }),
@@ -1820,11 +1820,11 @@ async fn ag_compact_keep_percent_accepts_zero_through_ninety_nine() -> anyhow::R
     let codex_home = tempdir()?;
     for (settings, expected) in [
         ("", Ok(0)),
-        ("compact_keep_percent = 0", Ok(0)),
-        ("compact_keep_percent = 30", Ok(30)),
-        ("compact_keep_percent = 99", Ok(99)),
+        ("compaction.keep_recent_percent = 0", Ok(0)),
+        ("compaction.keep_recent_percent = 30", Ok(30)),
+        ("compaction.keep_recent_percent = 99", Ok(99)),
         (
-            "compact_keep_percent = 100",
+            "compaction.keep_recent_percent = 100",
             Err(std::io::ErrorKind::InvalidInput),
         ),
     ] {

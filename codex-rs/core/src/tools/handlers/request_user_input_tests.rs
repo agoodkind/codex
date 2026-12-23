@@ -28,6 +28,7 @@ async fn request_user_input_rejects_restricted_threads() {
     let turn = Arc::new(turn);
 
     let result = RequestUserInputHandler {
+        wait_for_answer: true,
         available_modes: Vec::new(),
     }
     .handle(ToolInvocation {
@@ -90,7 +91,7 @@ async fn request_user_input_rejects_restricted_threads() {
     complete: false,
 }; "oversized multiline answer")]
 #[tokio::test]
-async fn request_user_input_sets_non_blocking_outside_plan_mode(
+async fn request_user_input_waits_in_default_mode(
     answer: Option<(&str, String)>,
     expected: RenderedVerifiedAnswers,
 ) {
@@ -107,6 +108,7 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
         let turn = Arc::clone(&turn);
         async move {
             RequestUserInputHandler {
+                wait_for_answer: true,
                 available_modes: vec![ModeKind::Default],
             }
             .handle(ToolInvocation {
@@ -149,7 +151,7 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
         panic!("expected request_user_input event");
     };
     assert_eq!(request_event.call_id, "call-1");
-    assert!(!request_event.is_blocking);
+    assert!(request_event.is_blocking);
 
     session
         .answer_question(
@@ -230,6 +232,7 @@ async fn request_user_input_sets_blocking_from_turn_mode() {
         let turn = Arc::clone(&turn);
         async move {
             RequestUserInputHandler {
+                wait_for_answer: true,
                 available_modes: vec![ModeKind::Plan],
             }
             .handle(ToolInvocation {

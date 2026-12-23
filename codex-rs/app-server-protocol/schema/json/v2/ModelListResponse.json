@@ -153,6 +153,11 @@
           "description": "@deprecated Always false; models no longer support personality selection.",
           "type": "boolean"
         },
+        "supportsReasoningSummary": {
+          "default": false,
+          "description": "[ag] Whether the model advertises support for reasoning summaries.",
+          "type": "boolean"
+        },
         "upgrade": {
           "type": [
             "string",

@@ -214,7 +214,7 @@ async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
              approval_policy = \"never\"\n\
              {config}\n\
              [sandbox_workspace_write]\nwritable_roots = [{visualizations}]\n\
-             [model_providers.test]\nname = \"Mock\"\n\
+             [[model_providers]]\nid = 'test'\nname = \"Mock\"\n\
              base_url = \"{base_url}/v1\"\nwire_api = \"responses\"\n\
              requires_openai_auth = false\nsupports_websockets = false\n"
         ),

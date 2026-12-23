@@ -389,12 +389,12 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
         format!(
             "model = \"gpt-5.2\"\n\
              model_provider = \"{provider_id}\"\n\n\
-             [model_providers.background]\n\
+             [[model_providers]]\nid = 'background'\n\
              name = \"Background\"\n\
              base_url = \"{0}/v1\"\n\
              env_key = \"CARGO_PKG_NAME\"\n\
-             models = [\"gpt-5.1\", \"gpt-5.4\"]\n\
-             [model_providers.{provider_id}]\n\
+             discover_models = false\nmodels = [{{id='gpt-5.1'}}, {{id='gpt-5.4'}}]\n\
+             [[model_providers]]\nid = '{provider_id}'\n\
              name = \"Thread title test\"\n\
              base_url = \"{}/v1\"\n\
              wire_api = \"responses\"\n\
@@ -433,9 +433,9 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
     )
     .await?;
     if matches!(scenario, TitleScenario::Automatic) {
-        app.chat_widget.local_settings.tui.background_provider = Some("background".into());
-        app.chat_widget.local_settings.tui.thread_title_model = Some("gpt-5.4".into());
-        app.chat_widget.local_settings.tui.prompt_suggestion_model = Some("gpt-5.1".into());
+        app.chat_widget.local_settings.tui.background.provider = Some("background".into());
+        app.chat_widget.local_settings.tui.chat_titles.model = Some("gpt-5.4".into());
+        app.chat_widget.local_settings.tui.suggestions.model = Some("gpt-5.1".into());
     }
     app.ensure_thread_channel(thread_id)
         .store

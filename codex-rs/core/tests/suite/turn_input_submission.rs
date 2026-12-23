@@ -173,6 +173,7 @@ async fn host_observes_first_matching_text_milestone_at_publication(
     let (server, _) = start_streaming_sse_server(streams).await;
     let test = test_codex()
         .with_config(move |config| {
+            config.request_user_input_blocking_only = false;
             assert!(config.features.enable(Feature::CriticalPathTiming).is_ok());
             if delta {
                 assert!(

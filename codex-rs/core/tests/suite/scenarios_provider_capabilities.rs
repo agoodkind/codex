@@ -20,10 +20,11 @@ standalone_web_search = false
 enabled = true
 tool_namespace = "collaboration"
 expose_spawn_agent_model_overrides = false
-[model_providers.custom]
+[[model_providers]]
+id = 'custom'
 name = "Custom"
 requires_openai_auth = true
-[model_providers.custom.capabilities]
+[model_providers.capabilities]
 external_web_access = false
 remote_compaction = "v2"
 "#,

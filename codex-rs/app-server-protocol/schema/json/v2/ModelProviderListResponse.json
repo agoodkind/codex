@@ -64,6 +64,12 @@
     },
     "ModelProviderSummary": {
       "properties": {
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "baseUrl": {
           "description": "Null when the endpoint is absent or cannot be safely displayed.",
           "type": [
@@ -74,6 +80,16 @@
         "canEdit": {
           "description": "Whether a supported configuration field can be edited in the active user layer.",
           "type": "boolean"
+        },
+        "discoverModels": {
+          "default": true,
+          "type": "boolean"
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "id": {
           "type": "string"

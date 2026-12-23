@@ -36,46 +36,71 @@ When Codex retries a failed HTTP connection to another MCP server, the conversat
 
 The fork closes the tool host when the conversation releases its connection. If the host disconnects during a call, Codex reports the failure without repeating the action.
 
-## Blocking questions
+## Fork settings
 
-With these settings, Codex opens the question picker immediately in Plan and Default modes. Select an option or enter a custom answer to resume the turn. Esc interrupts the turn. The picker does not submit an answer after a timeout.
+Open `/config` and choose **Fork**. Search with **/** to find a setting across tabs. The tab includes questions, suggestions, background models, chat titles, compaction, prompt hooks, provider accounts, and the stash shortcut. Local macOS sessions can also manage Keychain access here when Codex uses Keychain for MCP credentials.
+
+### Questions
+
+Choose how Codex asks for a decision. These settings enable questions in both Plan and Default modes.
 
 ```toml
 [tools.experimental_request_user_input]
 enabled = true
-blocking_only = true
+mode = "wait"
 
 [features]
 default_mode_request_user_input = true
 ```
 
-The `blocking_only` setting defaults to `false`. Enabling it removes both asynchronous questions and freeform asynchronous messages from the available tools. Agents can still post progress updates in commentary. Shift+Left still edits queued messages.
+| Mode | What the terminal shows | When work continues |
+| --- | --- | --- |
+| `wait` (default) | The picker opens immediately. | Codex waits for an answer. Esc interrupts the turn. |
+| `open` | The picker opens immediately. | Codex continues independent work. |
+| `shortcut` | A question count and the current shortcut appear near the composer. | Codex continues independent work. |
+
+Use **Shift+Left** or **Alt+Up** by default to open pending questions. An unanswered question and its draft remain available across turns and restarts. Press **Enter** to send the answer. After a turn ends, answering starts a new turn in the same chat. Press **Ctrl+]** to skip a question. Codex records the skip for the model without starting another turn.
+
+The waiting mode disables separate asynchronous messages. Progress updates remain available. Codex always waits for secret answers.
 
 ## Choose a provider and model
 
-Open `/model` to search by provider or model. Codex lists each provider and model pair separately and shows the active selection in the status line.
+Open `/model` to choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back. Browsing keeps the current selection until the final choice.
 
 The next turn sends the conversation history to the selected provider. A running turn finishes on its original provider. Codex remembers the selection for this chat. Switching providers leaves ChatGPT signed in and preserves the default for new chats. Forks inherit the selection and can change it independently.
 
 Saved and temporary side chats start with the parent chat’s model. Use `/model` in a side chat to change only that chat. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
 
-Configure one provider per API key. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
+Open **Fork → Provider models** to configure one entry per account. The required `id` identifies the account in saved chats. Set an optional `name` to display a friendlier label. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
 
 ```toml
-[model_providers.personal]
+[[model_providers]]
+id = "personal"
 name = "Personal"
 base_url = "https://api.openai.com/v1"
 env_key = "OPENAI_PERSONAL_KEY"
 
-[model_providers.work]
+[[model_providers]]
+id = "work"
 name = "Work"
 base_url = "https://gateway.example.com/v1"
 usage_url = "https://gateway.example.com/v1/usage/me"
 env_key = "WORK_API_KEY"
-models = ["work-coder", "work-fast"]
+discover_models = false
+
+[[model_providers.models]]
+id = "work-fast"
+
+[[model_providers.models]]
+id = "work-coder"
+
+[model_providers.models.reasoning]
+levels = ["none", "low", "medium", "high"]
+default = "medium"
+supports_summary = true
 ```
 
-Codex uses the explicit list for Work and requests the Personal catalog from the provider’s models endpoint. A provider can also specify `model_catalog_url` for a Codex catalog. A standard model list supplies IDs only. Codex filters known incompatible model families and treats unfamiliar models as text models. An explicit list takes precedence over discovery.
+Codex uses the explicit list for Work and requests the Personal catalog from the provider’s models endpoint. A provider can also specify `model_catalog_url` for a Codex catalog. A standard model list supplies IDs only. Codex filters known incompatible model families and treats unfamiliar models as text models. By default, Codex combines discovered models and configured models by ID. Explicit settings override matching catalog entries. Set `discover_models = false` to use only configured entries.
 
 Custom providers can omit `priority` to use each model’s position in the catalog. Codex disables verbosity controls when the provider omits `support_verbosity`. It enables only the experimental tools that the provider lists in `experimental_supported_tools`. A model can omit both `model_messages` and `base_instructions`. Codex still uses the reasoning levels and context window that the provider advertises.
 
@@ -89,18 +114,11 @@ Codex saves the replacement for this chat immediately, even if the chat closes b
 
 Codex uses the public OpenAI model list without requiring additional capability fields. For an unfamiliar model, Codex omits reasoning effort and model-specific instructions unless the provider supplies a template or the configuration specifies an override. Explicit user instructions and workspace rules still apply.
 
-Use a model ID under the provider to configure its supported reasoning levels.
-
-```toml
-[model_providers.work.model_settings."work-coder"]
-reasoning_efforts = ["none", "low", "medium", "high"]
-default_reasoning_effort = "medium"
-supports_reasoning_summary = true
-```
+Highlight a model in `/model` to inspect its supported reasoning levels, preset, and summary support. Configure these under the model’s `reasoning` table. The preset must appear in `levels`. Omit the preset to let the provider choose.
 
 **Default** lets the provider choose. **None** sends the explicit value `none` when available. Codex remembers effort choices separately for each provider and model in the current chat.
 
-If a provider accepts summary requests but its catalog omits that capability, set `supports_reasoning_summary = true` for that model. Include its supported effort levels and default in the same table. Set `model_reasoning_summary` at the top level to choose the level of detail.
+If a provider accepts summary requests but its catalog omits that capability, set `supports_summary = true` for that model. Include its supported effort levels and default in the same table. Set `model_reasoning_summary` at the top level to choose the level of detail.
 
 Codex uses readable summaries for live status updates and the expanded transcript. Some providers send the whole summary at once. Codex displays each part once and keeps encrypted reasoning private.
 
@@ -110,10 +128,11 @@ In Plan mode, a reply can include an explanation followed by a proposed plan. Co
 
 Open `/status` to check the active provider on **Overview**. With additional providers configured, select **Providers** to compare them. Codex lists the active provider first and groups ChatGPT subscription limits under ChatGPT.
 
-Set `group` and `account` together to list several accounts under one heading in **Providers**. For example, these entries show **Personal** and **Work** under **Lab**. The model picker and **Overview** still use each account's full `name`.
+Set `group` and `account` together to list several accounts under one heading in **Providers**. For example, these entries show **Personal** and **Work** under **Lab**. The model picker also groups these accounts. **Overview** shows the full provider name.
 
 ```toml
-[model_providers.lab_personal]
+[[model_providers]]
+id = "lab_personal"
 name = "Lab (Personal)"
 group = "Lab"
 account = "Personal"
@@ -121,7 +140,8 @@ base_url = "http://localhost:11438/v1"
 usage_url = "http://localhost:11438/v1/usage/me"
 env_key = "LAB_API_KEY"
 
-[model_providers.lab_work]
+[[model_providers]]
+id = "lab_work"
 name = "Lab (Work)"
 group = "Lab"
 account = "Work"
@@ -142,16 +162,22 @@ The cache hit percentage divides total cached input by total input. Reasoning to
 
 ### Choose a shared background provider
 
-Set `tui.background_provider` to send next-message suggestions and generated titles to a single provider. This includes `/rename` without arguments. That provider receives the conversation context for each request. Omit this setting to use the conversation’s provider.
+Open **Fork → Background models** to select one provider and model for suggestions and titles. That provider receives the chat context. Omit the provider to use the conversation’s provider. Codex does not retry a failed request with another key.
 
 ```toml
-[tui]
-background_provider = "work"
-prompt_suggestion_model = "work-fast"
-thread_title_model = "work-fast"
+[tui.background]
+provider = "work"
+model = "work-fast"
+
+[tui.suggestions]
+automatic = true
+accept_key = "auto"
+
+[tui.chat_titles]
+model = "work-coder"
 ```
 
-When a background provider is set, each task uses the conversation’s model ID unless its own setting specifies a model. If that provider rejects a request, Codex does not retry with another key.
+Suggestions use **work-fast** here. Titles use **work-coder**. Select **Use shared model** to remove an individual override. Each model picker also accepts an unlisted model ID. When only a provider is set, Codex uses the chat’s model ID on that provider.
 
 ## Edit a running goal
 
@@ -173,13 +199,13 @@ Codex reviews the title in the background after each proposed plan and every fif
 
 Enter `/rename Fix daemon updates` to save **Fix daemon updates** exactly and stop automatic updates. Codex records the last automatic title and turn count under `CODEX_HOME`. It leaves existing titles alone when it cannot verify their origin. Run `/rename` without arguments to generate a fresh title and resume automatic updates.
 
-Set `tui.thread_title_model` to choose one model for all titles. By default, reviews and bare `/rename` use the conversation’s model. For the first title, Codex prefers `gpt-5.6-luna` when the OpenAI or cloud model list includes it and a ChatGPT account is active. Otherwise, Codex uses the conversation’s model. Turning off `tui.prompt_suggestions` does not disable title generation.
+Set `tui.chat_titles.model` to choose one model for all titles. By default, reviews and bare `/rename` use the conversation’s model. For the first title, Codex prefers `gpt-5.6-luna` when the OpenAI or cloud model list includes it and a ChatGPT account is active. Otherwise, Codex uses the conversation’s model. Turning off `tui.suggestions.automatic` does not disable title generation.
 
 ## Keep recent messages during compaction
 
 Enter `/compact --keep 30%` to summarize older work and keep the newest complete messages and tool exchanges that fit within 30% of the conversation’s estimated token count. Codex puts the summary before those messages. It keeps each tool call with its result, even when tools run in parallel.
 
-Set `compact_keep_percent = 30` to apply the same limit to automatic compaction and to `/compact` without arguments. Use a whole number from 0 through 99. Omitting the setting or setting it to zero preserves ordinary compaction.
+Choose **Fork → Compaction** or set `compaction.keep_recent_percent = 30` to apply the same limit to automatic compaction and to `/compact` without arguments. Use a whole number from 0 through 99. Omitting the setting or setting it to zero preserves ordinary compaction.
 
 The command overrides the setting once. For example, `/compact --keep 0%` requests ordinary compaction for the current command. App server clients can specify the same override with the optional `keepPercent` field on `thread/compact/start`.
 
@@ -230,7 +256,7 @@ These controls apply to automatic suggestions.
 | Input | Result |
 | --- | --- |
 | Tab or tap | Copies the prompt suggestion into the composer for editing. |
-| Space | Copies the prompt suggestion into the composer when `tui.prompt_suggestion_key` is `space`, or when it is `auto` and a connected Rex mobile client owns the pane. |
+| Space | Copies the prompt suggestion into the composer when `tui.suggestions.accept_key` is `space`, or when it is `auto` and a connected Rex mobile client owns the pane. |
 | Typing or pasting | Hides progress and suggestion text until the draft is empty, including after editing an accepted suggestion. |
 | Escape | Cancels a pending request or dismisses a completed suggestion for the rest of the turn. |
 | Enter | Submits the edited draft. |
@@ -241,9 +267,9 @@ Prompt suggestion settings:
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `tui.prompt_suggestions` | `true` | Enables or disables automatic prompt suggestions. |
-| `tui.prompt_suggestion_model` | Conversation model | Selects the model for next-message suggestions. |
-| `tui.prompt_suggestion_key` | `auto` | Sets the acceptance key to `auto`, `tab`, `space`, or `right`. |
+| `tui.suggestions.automatic` | `true` | Enables or disables automatic prompt suggestions. |
+| `tui.suggestions.model` | Shared model or conversation model | Selects the model for next-message suggestions. |
+| `tui.suggestions.accept_key` | `auto` | Sets the acceptance key to `auto`, `tab`, `space`, or `right`. |
 
 ## OSC 7577 resume records
 
@@ -255,11 +281,11 @@ Under `danger-full-access`, Codex requires the client and server to agree on ful
 
 ## Terminal context for prompt hooks
 
-When several terminals share a daemon, the most recent launch can change the daemon’s environment. A local terminal can identify itself on the first prompt by selecting nonsecret variables in the user configuration.
+Use **Fork → Prompt hooks** to add or remove variable names. The editor never displays their values. When several terminals share a daemon, the most recent launch can change the daemon’s environment. A local terminal can identify itself on the first prompt by selecting nonsecret variables in the user configuration.
 
 ```toml
-[tui]
-hook_context_env = ["REX_BLOCK"]
+[tui.prompt_hooks]
+share_env = ["REX_BLOCK"]
 ```
 
 For example, if the terminal exports `REX_BLOCK=block:123`, its `turn/start` request includes `clientContext`. Each `UserPromptSubmit` hook receives `"client_context": {"REX_BLOCK": "block:123"}` on standard input. Hooks must treat these values as untrusted client input.
@@ -438,6 +464,9 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| Fork settings | `ag_fork_settings_save_and_reopen`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
+| Pending questions | `ag_unanswered_questions_survive_turn_end_and_accept_a_late_answer`, `ag_skip_reports_the_question_without_starting_a_turn` |
+| Provider configuration and navigation | `ag_provider_entries_merge_models_by_id`, `ag_provider_entries_reject_duplicates_and_old_tables`, `ag_provider_picker_browses_accounts_without_switching_chats`, `ag_provider_picker_skips_single_group_and_selects_exact_account` |
 | Compaction settings and commands | `ag_compact_keep_percent_accepts_zero_through_ninety_nine`, `ag_compact_keep_percent_dispatches_one_override`, `ag_compact_rejects_invalid_percent_before_starting`, `ag_queued_compact_keep_percent_dispatches_after_active_turn` |
 | Recent conversation history | `ag_compact_keeps_parallel_tool_exchanges_together`, `ag_compact_excludes_instructions_and_keeps_whole_messages`, `ag_compact_retries_without_publishing_oversized_summaries`, `ag_compact_background_preserves_recent_history` |
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
@@ -570,7 +599,7 @@ The [compaction integration tests](../codex-rs/core/tests/suite/compact_resume_f
 
 The [model instruction test](../codex-rs/core/tests/suite/base_instructions.rs) `ag_blocking_questions_replace_only_model_guidance` checks that Codex replaces asynchronous question instructions and preserves unrelated guidance.
 
-The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_user_input.rs) `ag_blocking_questions_wait_in_both_modes` checks that both modes request a blocking answer and resolve the request before completing the turn.
+The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_user_input.rs) checks that waiting questions pause the turn and both background modes allow work to finish before an answer arrives.
 
 [Run the package tests](tests/README.md) on an Apple silicon Mac to measure daemon exit time across two upgrades. The tests check shell and remote commands, side conversations, saved Code Mode values, approval replies and partial answers. The messaging test checks that a new main chat receives one approved message from the original side chat after each restart.
 

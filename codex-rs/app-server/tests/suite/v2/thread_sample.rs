@@ -1617,7 +1617,8 @@ async fn sample_uses_the_parent_catalog_after_a_default_provider_switch() -> Res
             "env_key = 'TEST_CATALOG_KEY'\nmodel_catalog_url = '{alpha_url}/v1/models'"
         ))
         .with_extra_config(&format!(
-            r#"[model_providers.beta]
+            r#"[[model_providers]]
+id = 'beta'
 name = "OpenAI"
 base_url = "{beta_url}/v1"
 model_catalog_url = "{beta_url}/v1/models"
@@ -1686,8 +1687,8 @@ async fn ag_third_party_suggestion_uses_low_only_for_the_sample() -> Result<()> 
     MockResponsesConfig::new(&server.uri())
         .with_root_config("model_reasoning_effort = 'high'")
         .with_provider_config(
-            "env_key = 'TEST_CATALOG_KEY'\nmodels = ['mock-model']\n\
-             model_settings.mock-model.reasoning_efforts = ['low', 'high']",
+            "env_key = 'TEST_CATALOG_KEY'\ndiscover_models = false\n\
+             models = [{id='mock-model', reasoning={levels=['low', 'high']}}]",
         )
         .write(home.path())?;
     let mut client = TestAppServer::builder()

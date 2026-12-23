@@ -131,7 +131,8 @@ model_provider = "mock_provider"
 [skills]
 include_instructions = true
 
-[model_providers.mock_provider]
+[[model_providers]]
+id = 'mock_provider'
 name = "Mock provider for test"
 base_url = "{}/v1"
 wire_api = "responses"

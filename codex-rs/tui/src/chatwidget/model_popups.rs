@@ -187,6 +187,7 @@ impl ChatWidget {
                 };
                 SelectionItem {
                     name: preset.display_name.clone(),
+                    selected_note: Some(Self::model_details(&preset)),
                     description,
                     is_current: model.as_str() == current_model,
                     secondary_action: if requires_advanced_selection {
@@ -312,6 +313,7 @@ impl ChatWidget {
             })];
             items.push(SelectionItem {
                 name: preset.display_name.clone(),
+                selected_note: Some(Self::model_details(&preset)),
                 description,
                 is_current,
                 secondary_action: direct_effort.and_then(|effort| {

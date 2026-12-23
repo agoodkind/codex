@@ -654,7 +654,7 @@ async fn thread_inject_items_adds_raw_response_items_after_a_turn() -> Result<()
             ..Default::default()
         })
         .await?;
-    let _: TurnStartResponse =
+    let TurnStartResponse { turn } =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(first_turn_req)).await??;
     timeout(
         DEFAULT_READ_TIMEOUT,
@@ -675,10 +675,13 @@ async fn thread_inject_items_adds_raw_response_items_after_a_turn() -> Result<()
     };
     let injected_value = serde_json::to_value(&injected_item)?;
 
+    // [ag] Skipping a question adds context to the next request without starting a turn.
+    let skip_text = "The user skipped the region question.";
+    let skip = codex_app_server_protocol::skipped_question_item(&turn.id, skip_text.into());
     let inject_req = mcp
         .send_thread_inject_items_request(ThreadInjectItemsParams {
             thread_id: thread.id.clone(),
-            items: vec![injected_value.clone()],
+            items: vec![injected_value.clone(), serde_json::to_value(&skip)?],
         })
         .await?;
     let _response: ThreadInjectItemsResponse =
@@ -732,6 +735,11 @@ async fn thread_inject_items_adds_raw_response_items_after_a_turn() -> Result<()
 
     let requests = response_mock.requests();
     assert_eq!(requests.len(), 2);
+    let next_input = requests[1].input();
+    let position = response_item_text_position(&next_input, skip_text)
+        .context("the next request must include the skipped question")?;
+    assert_eq!(next_input[position]["role"], "user");
+    assert!(position < response_item_text_position(&next_input, "Second turn").unwrap());
     assert!(
         !requests[0]
             .input()

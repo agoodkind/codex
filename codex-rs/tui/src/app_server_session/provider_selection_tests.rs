@@ -185,12 +185,14 @@ fn write_provider_config(home: &std::path::Path) -> std::io::Result<()> {
         r#"
 model_provider = "server-provider"
 model = "gpt-5.4"
-[model_providers.server-provider]
+[[model_providers]]
+id = 'server-provider'
 name = "Server provider"
 base_url = "http://127.0.0.1:9/v1"
 wire_api = "responses"
 requires_openai_auth = false
-[model_providers.client-provider]
+[[model_providers]]
+id = 'client-provider'
 name = "Client provider"
 base_url = "http://127.0.0.1:9/v1"
 wire_api = "responses"

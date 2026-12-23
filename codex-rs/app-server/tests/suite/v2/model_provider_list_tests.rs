@@ -46,7 +46,7 @@ async fn list_without_provider_definitions_only_returns_openai() -> Result<()> {
         assert_eq!(
             list,
             json!({
-                "data": [{"id":"openai", "name":"OpenAI", "canEdit":false,
+                "data": [{"id":"openai", "name":"OpenAI", "discoverModels":true, "canEdit":false,
                     "baseUrl":base_url, "settings":{"type":"openai"}}],
                 "defaultProviderId":default_id, "canChangeDefault":true, "supportsProviderSwitch":true,
             })
@@ -61,27 +61,35 @@ async fn list_builtin_and_custom_providers_with_editable_settings() -> Result<()
     std::fs::write(
         home.path().join("config.toml"),
         r#"
-[model_providers.amazon-bedrock]
+[[model_providers]]
+id = 'amazon-bedrock'
 base_url = "https://bedrock.example.test/v1"
-[model_providers.amazon-bedrock.aws]
+[model_providers.aws]
 profile = "work"
 region = "us-east-1"
-[model_providers.amazon-bedrock-runtime.aws]
+[[model_providers]]
+id = 'amazon-bedrock-runtime'
+[model_providers.aws]
 region = "us-east-1"
-[model_providers.gcp]
-[model_providers.basic]
+[[model_providers]]
+id = 'gcp'
+[[model_providers]]
+id = 'basic'
 name = "Basic auth gateway"
 base_url = "https://user:password@basic.example.test/v1"
-[model_providers.external]
+[[model_providers]]
+id = 'external'
 name = "External gateway"
 base_url = "https://external.example.test/v1?token=test-only"
 env_key = "EXTERNAL_KEY"
 http_headers = { Authorization = "Bearer test-only" }
-[model_providers.query]
+[[model_providers]]
+id = 'query'
 name = "Query gateway"
 base_url = "https://query.example.test/v1"
 query_params = { api_key = "test-only-query-key" }
-[model_providers.team]
+[[model_providers]]
+id = 'team'
 name = "Team Gateway"
 base_url = "https://gateway.example.test/v1"
 env_key = "TEAM_KEY"
@@ -111,39 +119,39 @@ base_url = "https://managed.example.test"
             "defaultProviderId":"corp.gateway", "canChangeDefault":false, "supportsProviderSwitch":true,
             "data": [
                 {
-                    "id":"amazon-bedrock", "name":"Amazon Bedrock Mantle", "canEdit":true,
+                    "id":"amazon-bedrock", "name":"Amazon Bedrock Mantle", "discoverModels":true, "canEdit":true,
                     "baseUrl":"https://bedrock.example.test/v1", "settings":{"type":"bedrock", "profile":"work", "region":"us-east-1"},
                 },
                 {
-                    "id":"amazon-bedrock-runtime", "name":"Amazon Bedrock Runtime", "canEdit":true,
+                    "id":"amazon-bedrock-runtime", "name":"Amazon Bedrock Runtime", "discoverModels":true, "canEdit":true,
                     "baseUrl":null, "settings":{"type":"bedrock", "profile":null, "region":"us-east-1"},
                 },
                 {
-                    "id":"basic", "name":"Basic auth gateway", "canEdit":true, "baseUrl":null,
+                    "id":"basic", "name":"Basic auth gateway", "discoverModels":true, "canEdit":true, "baseUrl":null,
                     "settings":{"type":"customGateway", "auth":{"mode":"externallyConfigured", "envKey":null}},
                 },
                 {
-                    "id":"corp.gateway", "name":"Managed gateway", "canEdit":false,
+                    "id":"corp.gateway", "name":"Managed gateway", "discoverModels":true, "canEdit":false,
                     "baseUrl":"https://managed.example.test", "settings":{"type":"customGateway", "auth":{"mode":"none"}},
                 },
                 {
-                    "id":"external", "name":"External gateway", "canEdit":true,
+                    "id":"external", "name":"External gateway", "discoverModels":true, "canEdit":true,
                     "baseUrl":null, "settings":{"type":"customGateway", "auth":{"mode":"externallyConfigured", "envKey":"EXTERNAL_KEY"}},
                 },
                 {
-                    "id":"gcp", "name":"Google Cloud Vertex AI", "canEdit":true,
+                    "id":"gcp", "name":"Google Cloud Vertex AI", "discoverModels":true, "canEdit":true,
                     "baseUrl":null, "settings":{"type":"gcp", "projectId":null, "location":null, "credentialFile":null},
                 },
                 {
-                    "id":"openai", "name":"OpenAI", "canEdit":false,
+                    "id":"openai", "name":"OpenAI", "discoverModels":true, "canEdit":false,
                     "baseUrl":null, "settings":{"type":"openai"},
                 },
                 {
-                    "id":"query", "name":"Query gateway", "canEdit":true,
+                    "id":"query", "name":"Query gateway", "discoverModels":true, "canEdit":true,
                     "baseUrl":"https://query.example.test/v1", "settings":{"type":"customGateway", "auth":{"mode":"externallyConfigured", "envKey":null}},
                 },
                 {
-                    "id":"team", "name":"Team Gateway", "canEdit":true,
+                    "id":"team", "name":"Team Gateway", "discoverModels":true, "canEdit":true,
                     "baseUrl":"https://gateway.example.test/v1", "settings":{"type":"customGateway", "auth":{"mode":"environmentVariable", "envKey":"TEAM_KEY"}},
                 },
             ],

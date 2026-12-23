@@ -135,16 +135,19 @@ chatgpt_base_url = '{url}'
 model_catalog_json = {catalog_path:?}
 features.apps = true
 
-[model_providers.alt]
+[[model_providers]]
+id = 'alt'
 name = 'Alt'
 wire_api = 'responses'
 requires_openai_auth = true
 
-[model_providers.custom]
+[[model_providers]]
+id = 'custom'
 name = 'Custom'
 requires_openai_auth = false
 
-[model_providers.gateway]
+[[model_providers]]
+id = 'gateway'
 name = 'Gateway'
 base_url = '{url}/v1'
 usage_url = '{url}/v1/usage/me'

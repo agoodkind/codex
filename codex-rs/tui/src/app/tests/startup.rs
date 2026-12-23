@@ -2220,12 +2220,12 @@ async fn provider_resume_retries_via_picker_preserve_fresh_errors_and_drafts() -
 async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Result<()> {
     let (mut app, mut events, _ops) = Box::pin(make_test_app_with_channels()).await;
     let home = app.config.codex_home.clone();
-    let definition = "[model_providers.missing_provider]\nname = 'Saved provider'\nbase_url = 'http://127.0.0.1:12345/v1'\nwire_api = 'responses'\n";
+    let definition = "[[model_providers]]\nid = 'missing_provider'\nname = 'Saved provider'\nbase_url = 'http://127.0.0.1:12345/v1'\nwire_api = 'responses'\n";
     let config = "[tui]\nresume_cwd = 'current'\n";
     let initial = if matches!(reopen_via, ProviderResumeRoute::ReplaceMissing) {
         // Cargo provides a nonsecret test value. A static list avoids catalog requests.
         format!(
-            "{config}\n[model_providers.work]\nname = 'Work'\nbase_url = 'http://127.0.0.1:12345/v1'\nenv_key = 'CARGO_PKG_NAME'\nmodels = ['gpt-5.5']\n"
+            "{config}\n[[model_providers]]\nid = 'work'\nname = 'Work'\nbase_url = 'http://127.0.0.1:12345/v1'\nenv_key = 'CARGO_PKG_NAME'\ndiscover_models = false\nmodels = [{{id='gpt-5.5'}}]\n"
         )
     } else {
         config.to_owned()
@@ -2291,8 +2291,14 @@ async fn check_provider_resume_retries(reopen_via: ProviderResumeRoute) -> Resul
             .clone();
         preset.supported_reasoning_efforts.clear();
         preset.default_reasoning_effort = ReasoningEffortConfig::None;
-        app.chat_widget
-            .on_picker_providers(request, vec![("work".into(), "Work".into())]);
+        app.chat_widget.on_picker_providers(
+            request,
+            vec![crate::app_event::PickerProvider {
+                id: "work".into(),
+                name: "Work".into(),
+                account: None,
+            }],
+        );
         app.chat_widget
             .on_picker_models(request, "work".into(), Ok(vec![preset]));
         let popup = render_bottom_popup(&app.chat_widget, 120);

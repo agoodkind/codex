@@ -1431,6 +1431,7 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         .with_model("gpt-6-astra")
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
+            config.request_user_input_blocking_only = false;
             configure_scenario_catalog(config);
             let model = config
                 .model_catalog

@@ -51,6 +51,30 @@ async fn layered_config(
         .unwrap()
 }
 
+#[tokio::test]
+async fn ag_question_and_compaction_preferences_refresh_without_reopening() {
+    let (_home, base) = base_config().await;
+    assert!(base.request_user_input_blocking_only);
+    let changed = layered_config(
+        &base,
+        "tools.experimental_request_user_input.mode = 'shortcut'\ncompaction.keep_recent_percent = 30",
+        "",
+        "",
+        "",
+    )
+    .await;
+    let refreshed = base
+        .resolve_runtime_refresh(&changed, RuntimeConfigRefresh::UserFiles)
+        .unwrap();
+    assert!(!refreshed.request_user_input_blocking_only);
+    assert_eq!(refreshed.compact_keep_percent, 30);
+    let reset = refreshed
+        .resolve_runtime_refresh(&base, RuntimeConfigRefresh::User)
+        .unwrap();
+    assert!(reset.request_user_input_blocking_only);
+    assert_eq!(reset.compact_keep_percent, 0);
+}
+
 fn enterprise_config(issuer: &str, resource: &str) -> String {
     format!(
         "[features]\nuse_xaa = true\napps = false\nsecret_auth_storage = false\n\

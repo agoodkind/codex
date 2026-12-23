@@ -86,7 +86,7 @@ impl ChatWidget {
                 Default::default()
             } else {
                 crate::prompt_suggestions::SuggestionKeys::resolve(
-                    self.local_settings.tui.prompt_suggestion_key,
+                    self.local_settings.tui.suggestions.accept_key,
                     cancellation.clone(),
                 )
             },

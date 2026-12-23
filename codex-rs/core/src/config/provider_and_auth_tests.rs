@@ -128,7 +128,8 @@ async fn managed_residency_warns_about_provider_header_overrides_without_mutatin
             r#"
 model_provider = "custom-openai"
 
-[model_providers.custom-openai]
+[[model_providers]]
+id = 'custom-openai'
 name = "OpenAI"
 http_headers = { "X-OpenAI-Internal-Codex-Residency" = "request-override", "x-provider-header" = "preserved" }
 env_http_headers = { "x-openai-internal-codex-residency" = "CODEX_TEST_UNSET_RESIDENCY_HEADER", "x-provider-env-header" = "CODEX_TEST_UNSET_PROVIDER_HEADER" }
@@ -207,7 +208,9 @@ async fn load_config_applies_amazon_bedrock_aws_profile_override() {
         r#"
 model_provider = "amazon-bedrock"
 
-[model_providers.amazon-bedrock.aws]
+[[model_providers]]
+id = 'amazon-bedrock'
+[model_providers.aws]
 profile = "codex-bedrock"
 region = "us-west-2"
 "#,
@@ -241,11 +244,12 @@ async fn load_config_applies_amazon_bedrock_transport_overrides() {
         r#"
 model_provider = "amazon-bedrock"
 
-[model_providers.amazon-bedrock]
+[[model_providers]]
+id = 'amazon-bedrock'
 base_url = "https://bedrock.example.com/v1"
 http_headers = { "X-Custom-Header" = "value" }
 
-[model_providers.amazon-bedrock.auth]
+[model_providers.auth]
 command = "print-token"
 "#,
     )
@@ -330,11 +334,12 @@ async fn load_config_applies_gcp_transport_overrides() {
         r#"
 model_provider = "gcp"
 
-[model_providers.gcp]
+[[model_providers]]
+id = 'gcp'
 base_url = "https://vertex.example.com/v1"
 http_headers = { "X-Custom-Header" = "value" }
 
-[model_providers.gcp.auth]
+[model_providers.auth]
 command = "print-token"
 "#,
     )

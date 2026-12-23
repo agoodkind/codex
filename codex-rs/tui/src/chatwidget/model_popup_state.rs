@@ -80,6 +80,8 @@ impl ChatWidget {
         }
         let had_popup = !self.no_modal_or_popup_active();
         for id in [
+            super::provider_models::ACCOUNT_VIEW_ID,
+            super::provider_models::PROVIDER_MODELS_VIEW_ID,
             PERSISTENT_MODEL_VIEW_ID,
             MODEL_LOADING_VIEW_ID,
             MODEL_OPTIONS_VIEW_ID,
@@ -165,7 +167,7 @@ impl ChatWidget {
         .into_iter()
         .find(|view_id| {
             self.bottom_pane
-                .selected_index_for_present_view(view_id)
+                .selection_state_for_present_view(view_id)
                 .is_some()
         })
     }

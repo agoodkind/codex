@@ -124,11 +124,18 @@ requires_openai_auth = true
         other.uri(),
         other.uri(),
     );
+    let local = providers
+        .replace(
+            "[model_providers.gateway]",
+            "[[model_providers]]\nid = 'gateway'",
+        )
+        .replace(
+            "[model_providers.other]",
+            "[[model_providers]]\nid = 'other'",
+        );
     std::fs::write(
         home.path().join("config.toml"),
-        format!(
-            "model_provider = 'gateway'\n[features]\napi_key_model_discovery = true\n{providers}"
-        ),
+        format!("model_provider = 'gateway'\n[features]\napi_key_model_discovery = true\n{local}"),
     )?;
     codex_login::login_with_api_key(
         home.path(),
@@ -249,12 +256,14 @@ async fn model_list_follows_active_provider_auth_edit() -> Result<()> {
         r#"model_provider = 'gateway'
 [features]
 api_key_model_discovery = true
-[model_providers.gateway]
+[[model_providers]]
+id = 'gateway'
 name = 'Gateway'
 base_url = '{0}'
 model_catalog_url = '{0}/models'
 env_key = 'GATEWAY_KEY'
-[model_providers.other]
+[[model_providers]]
+id = 'other'
 name = 'Other'
 "#,
         gateway.uri(),

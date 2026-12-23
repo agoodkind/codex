@@ -173,6 +173,9 @@ pub struct Model {
     pub hidden: bool,
     pub supported_reasoning_efforts: Vec<ReasoningEffortOption>,
     pub default_reasoning_effort: ReasoningEffort,
+    /// [ag] Whether the model advertises support for reasoning summaries.
+    #[serde(default)]
+    pub supports_reasoning_summary: bool,
     #[serde(default = "default_input_modalities")]
     pub input_modalities: Vec<InputModality>,
     /// @deprecated Always false; models no longer support personality selection.

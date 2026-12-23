@@ -266,13 +266,15 @@ async fn provider_usage_refreshes_status_and_rejects_stale_thread_reads() -> Res
         format!(
             r#"
 model_provider = "codex"
-[model_providers.codex]
+[[model_providers]]
+id = 'codex'
 name = "Gateway"
 base_url = "{url}/v1"
 usage_url = "{url}/unavailable"
 experimental_bearer_token = "fake-provider-token"
 
-[model_providers.configured]
+[[model_providers]]
+id = 'configured'
 name = "Configured gateway"
 base_url = "{url}/v1"
 experimental_bearer_token = "fake-provider-token"

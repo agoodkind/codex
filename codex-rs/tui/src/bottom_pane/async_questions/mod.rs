@@ -1,6 +1,5 @@
 //! Inline editing for asynchronous questions. Legacy request_user_input keeps its own overlay.
-//! Local submissions and committed desktop replies remove questions; arrival never steals focus.
-//! Live turn completion recovers unsent typed drafts before removing pending questions.
+//! Keep questions, answer choices, and drafts across turns until answered or skipped.
 
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
@@ -25,7 +24,6 @@ use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use std::collections::HashSet;
 use std::time::Duration;
-use std::time::Instant;
 use unicode_width::UnicodeWidthStr;
 
 mod input;
@@ -33,46 +31,20 @@ mod layout;
 mod options;
 mod render;
 mod state;
+mod storage;
 
 const OTHER_OPTION_LABEL: &str = "Other";
 pub(super) const TIP_SEPARATOR: &str = "   ";
 pub(super) const DESIRED_SPACERS_BETWEEN_SECTIONS: u16 = 2;
 
-// [ag] A monotonic timestamp cannot survive exec. Preserve the remaining duration.
-mod remaining {
-    use super::Duration;
-    use super::Instant;
-    use serde::Deserialize;
-    use serde::Deserializer;
-    use serde::Serialize;
-    use serde::Serializer;
-
-    pub(super) fn serialize<S: Serializer>(
-        deadline: &Option<Instant>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        deadline
-            .map(|at| at.saturating_duration_since(Instant::now()))
-            .serialize(serializer)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Instant>, D::Error> {
-        let duration = Option::<Duration>::deserialize(deserializer)?;
-        Ok(duration.and_then(|remaining| Instant::now().checked_add(remaining)))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct PendingQuestion {
+    turn_id: String,
     message_id: String,
     question_id: String,
     question: AsyncUserInputQuestion,
     options_state: ScrollState,
     draft: ComposerDraft,
-    #[serde(with = "remaining")]
-    expires_at: Option<Instant>,
 }
 
 /// Locally retained async questions; replayed message IDs cannot resurrect handled answers.
@@ -86,6 +58,7 @@ pub(crate) struct QuestionState {
 }
 
 pub(crate) enum QuestionSubmission {
+    Skip { turn_id: String, reply: String },
     Submit(String),
     Queue(String),
 }
@@ -93,6 +66,7 @@ pub(crate) enum QuestionSubmission {
 pub(crate) struct AsyncQuestions {
     app_event_tx: AppEventSender,
     state: QuestionState,
+    storage: Option<std::path::PathBuf>,
     pub(crate) expanded: bool,
     pub(crate) has_queued_messages: bool,
     pub(crate) delivery_enabled: bool,
@@ -128,6 +102,7 @@ impl AsyncQuestions {
         Self {
             app_event_tx,
             state: QuestionState::default(),
+            storage: None,
             expanded: false,
             has_queued_messages: false,
             delivery_enabled: true,

@@ -808,17 +808,22 @@ impl AppServerSession {
             let keys = user
                 .as_ref()
                 .and_then(|user| user.get("tui"))
-                .and_then(|tui| tui.get("hook_context_env"))
+                .and_then(|tui| tui.get("prompt_hooks"))
+                .and_then(|hooks| hooks.get("share_env"))
                 .and_then(|keys| keys.as_array());
-            let values: HashMap<_, _> = keys
-                .into_iter()
-                .flatten()
-                .filter_map(|key| key.as_str())
-                .filter_map(|key| std::env::var(key).ok().map(|value| (key.to_owned(), value)))
-                .collect();
-            self.hook_context = (!values.is_empty()).then_some(values);
+            self.refresh_hook_context(keys.into_iter().flatten().filter_map(|key| key.as_str()));
         }
         self.with_local_codex_home(&config.codex_home)
+    }
+
+    pub(crate) fn refresh_hook_context<'a>(&mut self, names: impl Iterator<Item = &'a str>) {
+        if self.uses_remote_workspace() {
+            return;
+        }
+        let values: HashMap<_, _> = names
+            .filter_map(|key| std::env::var(key).ok().map(|value| (key.to_owned(), value)))
+            .collect();
+        self.hook_context = (!values.is_empty()).then_some(values);
     }
 
     pub(crate) fn take_attachment_metadata(&mut self, id: ThreadId) -> AttachmentMetadata {
@@ -3101,6 +3106,7 @@ pub(crate) fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
         description: model.description,
         model_specialty: model.model_specialty,
         default_reasoning_effort: model.default_reasoning_effort,
+        supports_reasoning_summary: model.supports_reasoning_summary,
         supported_reasoning_efforts: model
             .supported_reasoning_efforts
             .into_iter()
@@ -4021,7 +4027,7 @@ mod tests {
         let home = tempfile::tempdir()?;
         std::fs::write(
             home.path().join("config.toml"),
-            "[tui]\nhook_context_env = ['CARGO_PKG_NAME']\n",
+            "[tui.prompt_hooks]\nshare_env = ['CARGO_PKG_NAME']\n",
         )?;
         let config = build_config(&home).await;
         for mode in [
@@ -4374,6 +4380,7 @@ mod tests {
             hidden: false,
             supported_reasoning_efforts: Vec::new(),
             default_reasoning_effort: ReasoningEffort::Medium,
+            supports_reasoning_summary: true,
             input_modalities: Vec::new(),
             supports_personality: false,
             multi_agent_version: None,

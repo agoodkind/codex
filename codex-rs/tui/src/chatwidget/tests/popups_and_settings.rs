@@ -4011,6 +4011,7 @@ async fn model_picker_hides_show_in_picker_false_models_from_cache() {
         description: format!("{slug} description"),
         model_specialty: None,
         default_reasoning_effort: ReasoningEffortConfig::Medium,
+        supports_reasoning_summary: false,
         supported_reasoning_efforts: vec![ReasoningEffortPreset {
             effort: ReasoningEffortConfig::Medium,
             description: "medium".to_string(),
@@ -4568,6 +4569,7 @@ async fn single_reasoning_option_skips_selection() {
         description: "".to_string(),
         model_specialty: None,
         default_reasoning_effort: ReasoningEffortConfig::High,
+        supports_reasoning_summary: false,
         supported_reasoning_efforts: single_effort,
         supports_personality: false,
         additional_speed_tiers: Vec::new(),

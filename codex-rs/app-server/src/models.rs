@@ -37,6 +37,7 @@ fn model_from_preset(preset: ModelPreset) -> Model {
             preset.supported_reasoning_efforts,
         ),
         default_reasoning_effort: preset.default_reasoning_effort,
+        supports_reasoning_summary: preset.supports_reasoning_summary,
         input_modalities: preset.input_modalities,
         supports_personality: false,
         multi_agent_version: preset.multi_agent_version.map(Into::into),

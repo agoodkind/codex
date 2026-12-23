@@ -51,7 +51,7 @@ async fn retries_on_early_close() {
         models: None,
         group: None,
         account: None,
-        model_settings: Default::default(),
+        discover_models: None,
         model_catalog_url: None,
         usage_url: None,
         // Environment variable that should exist in the test environment.

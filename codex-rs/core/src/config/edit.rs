@@ -675,7 +675,35 @@ impl ConfigDocument {
         mutated
     }
 
-    fn insert(&mut self, segments: &[String], value: TomlItem) -> bool {
+    fn insert(&mut self, segments: &[String], mut value: TomlItem) -> bool {
+        if let [providers] = segments
+            && providers == "model_providers"
+            && let Some(table) = value.as_table()
+        {
+            // A full replacement from config/write uses the same keyed shape as config/read.
+            let mut entries = toml_edit::ArrayOfTables::new();
+            for (id, provider) in table {
+                let Ok(mut row) = provider.clone().into_table() else {
+                    return false;
+                };
+                row.insert("id", toml_edit::value(id));
+                entries.push(row);
+            }
+            value = TomlItem::ArrayOfTables(entries);
+        }
+        if let [providers, id] = segments
+            && providers == "model_providers"
+        {
+            let Ok(mut replacement) = value.into_table() else {
+                return false;
+            };
+            let Some(row) = self.descend(segments, TraversalMode::Create) else {
+                return false;
+            };
+            replacement.insert("id", toml_edit::value(id.clone()));
+            *row = replacement;
+            return true;
+        }
         let Some((last, parents)) = segments.split_last() else {
             return false;
         };
@@ -684,7 +712,14 @@ impl ConfigDocument {
             return false;
         };
 
-        let mut value = value;
+        if matches!(segments, [providers, _, models] if providers == "model_providers" && models == "models")
+            && value.as_array().is_some_and(|rows| !rows.is_empty())
+        {
+            let Ok(rows) = value.into_array_of_tables() else {
+                return false;
+            };
+            value = TomlItem::ArrayOfTables(rows);
+        }
         if let Some(existing) = parent.get(last) {
             Self::preserve_decor(existing, &mut value);
         }
@@ -693,6 +728,19 @@ impl ConfigDocument {
     }
 
     fn remove(&mut self, segments: &[String]) -> bool {
+        if let [providers, id] = segments
+            && providers == "model_providers"
+        {
+            let Some(rows) = self.provider_rows(TraversalMode::Existing) else {
+                return false;
+            };
+            let position = rows
+                .iter()
+                .position(|row| row.get("id").and_then(TomlItem::as_str) == Some(id.as_str()));
+            let Some(i) = position else { return false };
+            rows.remove(i);
+            return true;
+        }
         let Some((last, parents)) = segments.split_last() else {
             return false;
         };
@@ -704,10 +752,48 @@ impl ConfigDocument {
         parent.remove(last).is_some()
     }
 
-    fn descend(&mut self, segments: &[String], mode: TraversalMode) -> Option<&mut TomlTable> {
-        let mut current = self.doc.as_table_mut();
+    fn provider_rows(&mut self, mode: TraversalMode) -> Option<&mut toml_edit::ArrayOfTables> {
+        let root = self.doc.as_table_mut();
+        if !root.contains_key("model_providers") && matches!(mode, TraversalMode::Create) {
+            root.insert(
+                "model_providers",
+                TomlItem::ArrayOfTables(toml_edit::ArrayOfTables::new()),
+            );
+        }
+        let entries = root.get_mut("model_providers")?;
+        if entries.as_array().is_some_and(toml_edit::Array::is_empty) {
+            *entries = TomlItem::ArrayOfTables(toml_edit::ArrayOfTables::new());
+        } else if entries.is_array() {
+            *entries = TomlItem::ArrayOfTables(entries.clone().into_array_of_tables().ok()?);
+        }
+        entries.as_array_of_tables_mut()
+    }
 
-        for (index, segment) in segments.iter().enumerate() {
+    fn descend(&mut self, segments: &[String], mode: TraversalMode) -> Option<&mut TomlTable> {
+        // [ag] Server edit paths identify providers by ID regardless of their file order.
+        let (mut current, start) = if let [providers, id, ..] = segments
+            && providers == "model_providers"
+        {
+            let rows = self.provider_rows(mode)?;
+            let position = rows
+                .iter()
+                .position(|row| row.get("id").and_then(TomlItem::as_str) == Some(id.as_str()));
+            let i = match position {
+                Some(i) => i,
+                None if matches!(mode, TraversalMode::Create) => {
+                    let mut row = TomlTable::new();
+                    row.insert("id", value(id.clone()));
+                    rows.push(row);
+                    rows.len() - 1
+                }
+                None => return None,
+            };
+            (rows.get_mut(i)?, 2)
+        } else {
+            (self.doc.as_table_mut(), 0)
+        };
+
+        for (index, segment) in segments.iter().enumerate().skip(start) {
             match mode {
                 TraversalMode::Create => {
                     if !current.contains_key(segment.as_str()) {

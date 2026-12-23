@@ -9,7 +9,7 @@ pub(super) fn fields(path: &str) -> &'static str {
             "agents allow_login_shell allow_symlinked_codex_home analytics approval_policy approvals_reviewer
             apps apps_mcp_product_sku audio auto_review background_terminal_max_timeout browser_use
             chatgpt_base_url check_for_update_on_startup cli_auth_credentials_store cloud code_mode
-            compact_prompt computer_use daybreak default_permissions desktop developer_instructions
+            compact_prompt compaction computer_use daybreak default_permissions desktop developer_instructions
             disable_paste_burst experimental_compact_prompt_file experimental_realtime_start_instructions
             experimental_realtime_webrtc_call_base_url experimental_realtime_ws_backend_prompt
             experimental_realtime_ws_base_url experimental_realtime_ws_model
@@ -38,7 +38,7 @@ pub(super) fn fields(path: &str) -> &'static str {
         | "plugins._default" | "profiles.*.analytics"
         | "profiles.*.tools.update_plan" | "skills.bundled" | "tools.update_plan" => "enabled",
         // [ag] Allow individual launches to use the blocking question picker.
-        "profiles.*.tools.experimental_request_user_input" | "tools.experimental_request_user_input" => "enabled blocking_only",
+        "profiles.*.tools.experimental_request_user_input" | "tools.experimental_request_user_input" => "enabled mode",
         "approval_policy" | "profiles.*.approval_policy" => "granular",
         "approval_policy.granular" | "profiles.*.approval_policy.granular" => "mcp_elicitations request_permissions rules sandbox_approval skill_approval",
         "apps" | "plugins" => "* _default",
@@ -240,7 +240,9 @@ pub(super) fn fields(path: &str) -> &'static str {
             dual_write extract_model generate_memories max_raw_memories_for_consolidation max_rollout_age_days
             max_rollouts_per_startup max_unused_days min_rate_limit_remaining_percent min_rollout_idle_hours
             no_memories_if_mcp_or_web_search use_memories version",
-        "model_providers.*" => "auth aws base_url capabilities credential_file env_http_headers env_key env_key_instructions
+        "model_providers.*.models" => "id reasoning",
+        "model_providers.*.models.reasoning" => "levels default supports_summary",
+        "model_providers.*" => "id group account discover_models models usage_url auth aws base_url capabilities credential_file env_http_headers env_key env_key_instructions
             experimental_bearer_token gateway_oauth http_headers location model_catalog_url name project_id
             query_params request_max_retries requires_openai_auth stream_idle_timeout_ms stream_max_retries
             supports_standalone_web_search supports_websockets websocket_connect_timeout_ms wire_api",
@@ -308,10 +310,15 @@ pub(super) fn fields(path: &str) -> &'static str {
         "skills.config" => "enabled name path",
         "tool_suggest" => "disabled_tools discoverables",
         // [ag] Allow both prompt suggestion settings in CLI overrides.
+        "compaction" => "keep_recent_percent",
+        "tui.suggestions" => "automatic accept_key model",
+        "tui.chat_titles" => "model",
+        "tui.background" => "provider model",
+        "tui.prompt_hooks" => "share_env",
         "tui" => "agents_overview_grouping alternate_screen animations auto_recap collapse_turn_details copy_on_select
             copy_on_select_clear_selection default_hosts disable_paste_burst effects fullscreen_transcript
             keymap model_availability_nux mouse_scroll_speed notification_condition notification_method
-            notifications pet pet_anchor presets prompt_suggestion_key prompt_suggestions question_esc_back raw_output_mode rendering resume_cwd
+            notifications pet pet_anchor presets suggestions background chat_titles prompt_hooks question_esc_back raw_output_mode rendering resume_cwd
             right_click_paste screen_reader_detection_done session_picker_view show_server_version_notice
             show_tooltips sidebar_width_percent status_line status_line_provider status_line_use_colors
             terminal_resize_reflow_max_rows terminal_title theme vim_mode_default whimsy",
@@ -324,7 +331,7 @@ pub(super) fn fields(path: &str) -> &'static str {
         "tui.keymap.chat" => "decrease_reasoning_effort edit_queued_message increase_reasoning_effort interrupt_turn
             next_permission_mode open_presets previous_permission_mode prompt_stack_back skip_question
             toggle_voice toggle_voice_mute",
-        "tui.keymap.composer" => "history_search_next history_search_previous queue redo submit toggle_shortcuts undo",
+        "tui.keymap.composer" => "history_search_next history_search_previous queue redo stash submit toggle_shortcuts undo",
         "tui.keymap.editor" => "delete_backward delete_backward_word delete_forward delete_forward_word insert_newline kill_line_end
             kill_line_start kill_whole_line move_down move_left move_line_end move_line_start move_right move_up
             move_word_left move_word_right yank",

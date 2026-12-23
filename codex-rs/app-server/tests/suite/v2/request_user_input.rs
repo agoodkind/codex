@@ -46,41 +46,22 @@ fn create_request_user_input_sse_response(call_id: &str) -> anyhow::Result<Strin
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn request_user_input_round_trip() -> Result<()> {
-    request_user_input_round_trip_for_mode(
-        ModeKind::Plan,
-        /*blocking_only*/ false,
-        /*expected_is_blocking*/ true,
-    )
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn request_user_input_default_mode_forwards_non_blocking() -> Result<()> {
-    request_user_input_round_trip_for_mode(
-        ModeKind::Default,
-        /*blocking_only*/ false,
-        /*expected_is_blocking*/ false,
-    )
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ag_blocking_questions_wait_in_both_modes() -> Result<()> {
     for mode in [ModeKind::Default, ModeKind::Plan] {
-        request_user_input_round_trip_for_mode(
-            mode, /*blocking_only*/ true, /*expected_is_blocking*/ true,
-        )
-        .await?;
+        request_user_input_round_trip_for_mode(mode, "wait").await?;
     }
     Ok(())
 }
 
-async fn request_user_input_round_trip_for_mode(
-    mode: ModeKind,
-    blocking_only: bool,
-    expected_is_blocking: bool,
-) -> Result<()> {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ag_background_questions_allow_completion_without_an_answer() -> Result<()> {
+    for mode in ["shortcut", "open"] {
+        request_user_input_round_trip_for_mode(ModeKind::Default, mode).await?;
+    }
+    Ok(())
+}
+
+async fn request_user_input_round_trip_for_mode(mode: ModeKind, question_mode: &str) -> Result<()> {
     let codex_home = tempfile::TempDir::new()?;
     let responses = vec![
         create_request_user_input_sse_response("call1")?,
@@ -105,8 +86,8 @@ async fn request_user_input_round_trip_for_mode(
                     json!(mode == ModeKind::Default),
                 ),
                 (
-                    "tools.experimental_request_user_input.blocking_only".to_string(),
-                    json!(blocking_only),
+                    "tools.experimental_request_user_input.mode".to_string(),
+                    json!(question_mode),
                 ),
             ])),
             ..Default::default()
@@ -138,6 +119,34 @@ async fn request_user_input_round_trip_for_mode(
         })
         .await?;
 
+    if question_mode != "wait" {
+        let mut received = false;
+        loop {
+            let message = timeout(DEFAULT_READ_TIMEOUT, mcp.read_next_message()).await??;
+            if let JSONRPCMessage::Notification(notification) = message {
+                let params = notification.params.unwrap_or_default();
+                if notification.method == "item/completed"
+                    && params["item"]["type"] == "agentMessage"
+                    && params["item"]["id"] == "call1"
+                {
+                    assert_eq!(
+                        params["item"]["questions"][0]["title"],
+                        "Proceed with the plan?"
+                    );
+                    received = true;
+                }
+                if notification.method == "turn/completed" {
+                    assert!(
+                        received,
+                        "Codex must deliver the question before completing"
+                    );
+                    assert_eq!(params["turn"]["status"], "completed");
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     let server_req = timeout(
         DEFAULT_READ_TIMEOUT,
         mcp.read_stream_until_request_message(),
@@ -151,7 +160,7 @@ async fn request_user_input_round_trip_for_mode(
     assert_eq!(params.turn_id, turn.id);
     assert_eq!(params.item_id, "call1");
     assert_eq!(params.questions.len(), 1);
-    assert_eq!(params.is_blocking, expected_is_blocking);
+    assert!(params.is_blocking);
     assert_eq!(params.auto_resolution_ms, None);
     let resolved_request_id = request_id.clone();
 

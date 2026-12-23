@@ -27,7 +27,7 @@ async fn cloud_provider_auth_merges_before_parsing_and_resolves_cwd_from_codex_h
     let home = tempdir()?;
     std::fs::write(
         home.path().join("config.toml"),
-        "[model_providers.gateway]\nname = 'Local'\nexperimental_bearer_token = 'local-token'",
+        "[[model_providers]]\nid = 'gateway'\nname = 'Local'\nexperimental_bearer_token = 'local-token'",
     )?;
     // Cloud requirements arrive highest-priority first.
     let managed = CloudConfigBundleFixture::enterprise_requirement(
@@ -86,14 +86,16 @@ async fn required_provider_routes_models_and_inference_with_chatgpt_auth(
     let local_config = format!(
         r#"
 model_provider = "{local_selection}"
-[model_providers.gateway]
+[[model_providers]]
+id = "gateway"
 name = "Local gateway"
 base_url = "{local_url}"
 env_key = "CODEX_TEST_LOCAL_GATEWAY_KEY_MUST_NOT_BE_USED"
 experimental_bearer_token = "local-token"
-[model_providers.gateway.http_headers]
+[model_providers.http_headers]
 X-Local = "local"
-[model_providers.other]
+[[model_providers]]
+id = "other"
 name = "Other provider"
 base_url = "{local_url}"
 "#
@@ -110,7 +112,15 @@ X-Managed = "required"
 "#
     );
     let local_config = match local_selection {
-        "matching" => requirements.clone(),
+        "matching" => requirements
+            .replace(
+                "[model_providers.gateway]",
+                "[[model_providers]]\nid = 'gateway'",
+            )
+            .replace(
+                "[model_providers.gateway.http_headers]",
+                "[model_providers.http_headers]",
+            ),
         "unset" => String::new(),
         _ => local_config,
     };
@@ -243,7 +253,9 @@ async fn rejects_unapproved_provider(
     let home = tempdir()?;
     std::fs::write(
         home.path().join("config.toml"),
-        format!("model_provider = '{selection}'\n[model_providers.local]\nname = 'Local'"),
+        format!(
+            "model_provider = '{selection}'\n[[model_providers]]\nid = 'local'\nname = 'Local'"
+        ),
     )?;
     let result = ConfigBuilder::default()
         .codex_home(home.path().to_path_buf())

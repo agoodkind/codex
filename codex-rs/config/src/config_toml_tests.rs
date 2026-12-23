@@ -11,6 +11,75 @@ use crate::types::SkillsConfig;
 use pretty_assertions::assert_eq;
 
 #[test]
+fn ag_provider_entries_merge_models_by_id() {
+    use crate::config_toml::index_provider_entries;
+    let mut base: toml::Value = toml::from_str(
+        r#"
+        [[model_providers]]
+        id = "work"
+        base_url = "https://example.test"
+        [[model_providers.models]]
+        id = "first"
+        [model_providers.models.reasoning]
+        levels = ["low", "high"]
+        default = "low"
+        [[model_providers.models]]
+        id = "second"
+    "#,
+    )
+    .unwrap();
+    let mut overlay: toml::Value = toml::from_str(
+        r#"
+        [[model_providers]]
+        id = "work"
+        [[model_providers.models]]
+        id = "first"
+        [model_providers.models.reasoning]
+        default = "high"
+    "#,
+    )
+    .unwrap();
+    index_provider_entries(&mut base).unwrap();
+    index_provider_entries(&mut overlay).unwrap();
+    crate::merge_toml_values(&mut base, &overlay);
+    let config: ConfigToml = base.try_into().unwrap();
+    let provider = &config.model_providers["work"];
+    assert_eq!(provider.name, "work");
+    let models = provider.models.as_ref().unwrap();
+    assert_eq!(models[1].id, "second");
+    assert_eq!(
+        models[0]
+            .reasoning
+            .as_ref()
+            .unwrap()
+            .default_reasoning_effort,
+        Some(codex_protocol::openai_models::ReasoningEffort::High)
+    );
+    let serialized = toml::Value::try_from(&config).unwrap();
+    assert_eq!(
+        serialized["model_providers"][0]["id"].as_str(),
+        Some("work")
+    );
+}
+
+#[test]
+fn ag_provider_entries_reject_duplicates_and_old_tables() {
+    for source in [
+        "[model_providers.work]\nname = 'Old'",
+        "[[model_providers]]\nid = 'work'\n[[model_providers]]\nid = 'work'",
+        "[[model_providers]]\nid = 'work'\nmodels = ['old']",
+        "[[model_providers]]\nid = 'work'\nmodels = [{id='a'}, {id='a'}]",
+        "[[model_providers]]\nid = 'work'\nmodel_settings = {}",
+    ] {
+        let mut config: toml::Value = toml::from_str(source).unwrap();
+        assert!(
+            crate::config_toml::index_provider_entries(&mut config).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn parses_bundled_skills_config() {
     let cfg: ConfigToml = toml::from_str(
         r#"
@@ -93,7 +162,7 @@ fn tools_experimental_request_user_input_defaults_to_enabled() {
             web_search: None,
             experimental_request_user_input: Some(ExperimentalRequestUserInput {
                 enabled: true,
-                blocking_only: false
+                mode: crate::config_toml::QuestionMode::Wait
             }),
             update_plan: None,
         })
@@ -116,7 +185,7 @@ enabled = false
             web_search: None,
             experimental_request_user_input: Some(ExperimentalRequestUserInput {
                 enabled: false,
-                blocking_only: false
+                mode: crate::config_toml::QuestionMode::Wait
             }),
             update_plan: None,
         })
@@ -167,11 +236,12 @@ max_threads = 7
 fn rejects_provider_auth_with_env_key() {
     let err = toml::from_str::<ConfigToml>(
         r#"
-[model_providers.corp]
+[[model_providers]]
+id = 'corp'
 name = "Corp"
 env_key = "CORP_TOKEN"
 
-[model_providers.corp.auth]
+[model_providers.auth]
 command = "print-token"
 "#,
     )
@@ -187,10 +257,11 @@ command = "print-token"
 fn rejects_provider_aws_for_custom_provider() {
     let err = toml::from_str::<ConfigToml>(
         r#"
-[model_providers.custom]
+[[model_providers]]
+id = 'custom'
 name = "Custom Provider"
 
-[model_providers.custom.aws]
+[model_providers.aws]
 profile = "codex-bedrock"
 "#,
     )
@@ -207,7 +278,9 @@ profile = "codex-bedrock"
 fn accepts_amazon_bedrock_aws_profile_override() {
     let cfg = toml::from_str::<ConfigToml>(
         r#"
-[model_providers.amazon-bedrock.aws]
+[[model_providers]]
+id = 'amazon-bedrock'
+[model_providers.aws]
 profile = "codex-bedrock"
 region = "us-west-2"
 "#,
@@ -236,7 +309,8 @@ fn config_toml_rejects_unsupported_amazon_bedrock_overrides() {
         r#"
 model_provider = "amazon-bedrock"
 
-[model_providers.amazon-bedrock]
+[[model_providers]]
+id = 'amazon-bedrock'
 name = "Custom Bedrock"
 requires_openai_auth = true
 supports_websockets = true

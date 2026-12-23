@@ -255,7 +255,8 @@ sandbox_mode = "read-only"
 
 model_provider = "mock_provider"
 
-[model_providers.mock_provider]
+[[model_providers]]
+id = 'mock_provider'
 name = "Mock provider for Python SDK tests"
 base_url = "{self.responses.url}/v1"
 wire_api = "responses"

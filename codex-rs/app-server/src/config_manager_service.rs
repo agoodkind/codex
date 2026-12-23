@@ -166,8 +166,12 @@ impl ConfigManager {
             .apply_exact_to_config(&mut effective_config_toml);
         effective_config_toml.allow_login_shell.get_or_insert(true);
 
-        let json_value = serde_json::to_value(&effective_config_toml)
+        // [ag] Config RPC clients address providers by ID, just like the layer and edit paths.
+        let providers = std::mem::take(&mut effective_config_toml.model_providers);
+        let mut json_value = serde_json::to_value(&effective_config_toml)
             .map_err(|err| ConfigManagerError::json("failed to serialize configuration", err))?;
+        json_value["model_providers"] = serde_json::to_value(providers)
+            .map_err(|err| ConfigManagerError::json("failed to serialize model providers", err))?;
         let config: ApiConfig = serde_json::from_value(json_value)
             .map_err(|err| ConfigManagerError::json("failed to deserialize configuration", err))?;
 

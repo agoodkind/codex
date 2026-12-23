@@ -69,7 +69,7 @@ async fn continue_after_stream_error() {
         models: None,
         group: None,
         account: None,
-        model_settings: Default::default(),
+        discover_models: None,
         model_catalog_url: None,
         usage_url: None,
         env_key: Some("PATH".into()),

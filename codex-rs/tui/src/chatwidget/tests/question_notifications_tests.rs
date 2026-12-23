@@ -137,7 +137,7 @@ async fn async_question_notification_expires_when_turn_ends() {
                     .map(Notification::display),
                 chat.bottom_pane.question_editor().unanswered_count(),
             ),
-            (expected.map(str::to_string), 0),
+            (expected.map(str::to_string), 1),
         );
         outcomes.push((
             status,

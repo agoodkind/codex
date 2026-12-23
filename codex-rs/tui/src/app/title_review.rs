@@ -201,7 +201,7 @@ impl App {
             return;
         }
         let handle = server.request_handle();
-        let provider = widget.local_settings.tui.background_provider.clone();
+        let provider = widget.local_settings.tui.background.provider.clone();
         if provider.is_some() && matches!(handle, AppServerRequestHandle::Cloud(_)) {
             tracing::warn!("Configured background providers require a local or remote app server.");
             return;

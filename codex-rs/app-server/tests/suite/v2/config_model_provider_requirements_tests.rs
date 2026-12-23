@@ -33,11 +33,12 @@ requires_openai_auth = true
         home.path().join("config.toml"),
         r#"
 model_provider = "openai"
-[model_providers.gateway]
+[[model_providers]]
+id = "gateway"
 name = "Local override"
 base_url = "https://local.example.test"
 env_key = "LOCAL_KEY"
-[model_providers.gateway.http_headers]
+[model_providers.http_headers]
 X-Local = "no"
 "#,
     )?;
@@ -161,7 +162,7 @@ async fn dotted_managed_provider_id_hides_exact_origins() -> Result<()> {
     )?;
     std::fs::write(
         home.path().join("config.toml"),
-        "[model_providers.\"corp.gateway\"]\nname = 'Local gateway'\nbase_url = 'https://local.example.test'\n[model_providers.corp]\nname = 'Other provider'\n",
+        "[[model_providers]]\nid = 'corp.gateway'\nname = 'Local gateway'\nbase_url = 'https://local.example.test'\n[[model_providers]]\nid = 'corp'\nname = 'Other provider'\n",
     )?;
     let mut server = TestAppServer::builder()
         .with_codex_home(home.path())
@@ -205,10 +206,12 @@ base_url = "https://managed.example.test/v1"
         r#"
 openai_base_url = "https://local.example.test"
 chatgpt_base_url = "https://local.example.test"
-[model_providers.company]
+[[model_providers]]
+id = "company"
 name = "Local override"
 base_url = "https://local.example.test"
-[model_providers.local]
+[[model_providers]]
+id = "local"
 name = "Local"
 "#,
     )?;

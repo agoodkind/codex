@@ -17429,6 +17429,11 @@
             "description": "@deprecated Always false; models no longer support personality selection.",
             "type": "boolean"
           },
+          "supportsReasoningSummary": {
+            "default": false,
+            "description": "[ag] Whether the model advertises support for reasoning summaries.",
+            "type": "boolean"
+          },
           "upgrade": {
             "type": [
               "string",
@@ -17728,6 +17733,12 @@
       },
       "ModelProviderSummary": {
         "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "baseUrl": {
             "description": "Null when the endpoint is absent or cannot be safely displayed.",
             "type": [
@@ -17738,6 +17749,16 @@
           "canEdit": {
             "description": "Whether a supported configuration field can be edited in the active user layer.",
             "type": "boolean"
+          },
+          "discoverModels": {
+            "default": true,
+            "type": "boolean"
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "type": "string"
@@ -20532,9 +20553,21 @@
           {
             "additionalProperties": false,
             "properties": {
+              "account": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "baseUrl": {
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "discoverModels": {
+                "type": [
+                  "boolean",
                   "null"
                 ]
               },
@@ -20544,8 +20577,14 @@
                   "null"
                 ]
               },
+              "group": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "models": {
-                "description": "Omit to preserve the list. An empty list restores discovery.",
+                "description": "Omit to preserve the list. Use discoverModels to control catalog requests.",
                 "items": {
                   "type": "string"
                 },
@@ -20557,8 +20596,15 @@
               "name": {
                 "type": "string"
               },
+              "newId": {
+                "description": "Set an ID when creating a provider. Existing providers use providerId.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "providerId": {
-                "description": "Omit or pass null to allocate a new custom provider ID.",
+                "description": "ID of the existing provider to edit.",
                 "type": [
                   "string",
                   "null"

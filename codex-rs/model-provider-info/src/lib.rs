@@ -27,7 +27,6 @@ use http::header::HeaderValue;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroU64;
@@ -151,24 +150,33 @@ impl<'de> Deserialize<'de> for WireApi {
     }
 }
 
+/// [ag] One model available on this provider.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConfiguredModel {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ModelReasoningSettings>,
+}
+
 /// [ag] Override reasoning capabilities for one exact model ID on this provider.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelReasoningSettings {
     /// List supported reasoning levels. Include "none" only if the model can disable reasoning.
+    #[serde(rename = "levels")]
     pub reasoning_efforts: Vec<ReasoningEffort>,
     /// Select the initial level. Omit to let the provider choose.
+    #[serde(rename = "default")]
     pub default_reasoning_effort: Option<ReasoningEffort>,
     /// Allow requesting reasoning summaries when the provider supports them.
+    #[serde(rename = "supports_summary")]
     pub supports_reasoning_summary: Option<bool>,
 }
 
 impl ModelReasoningSettings {
     fn validate(&self, id: &str) -> Result<(), String> {
         let mut levels = std::collections::HashSet::new();
-        if id.trim().is_empty() || id.trim() != id || id.chars().any(char::is_control) {
-            return Err("Enter a non-empty model ID for model_settings.".into());
-        }
         if self.reasoning_efforts.iter().any(|level| {
             !levels.insert(level)
                 || matches!(
@@ -179,14 +187,14 @@ impl ModelReasoningSettings {
                 )
         }) {
             return Err(format!(
-                "model_settings.{id}.reasoning_efforts must contain unique OpenAI effort values."
+                "models.{id}.reasoning.levels must contain unique OpenAI effort values."
             ));
         }
         if let Some(level) = &self.default_reasoning_effort
             && !levels.contains(level)
         {
             return Err(format!(
-                "Include {level} in model_settings.{id}.reasoning_efforts or remove default_reasoning_effort."
+                "Include {level} in models.{id}.reasoning.levels or remove reasoning.default."
             ));
         }
         Ok(())
@@ -206,7 +214,7 @@ pub struct ModelProviderInfo {
     /// uses the Codex backend unless `base_url` overrides the inference endpoint.
     /// The endpoint must serve the Codex catalog format, not the public `/v1/models` API.
     ///
-    /// For built-in OpenAI, set this under `[model_providers.openai]`; other non-default
+    /// For built-in OpenAI, set this in the entry with `id = "openai"`. Other non-default
     /// provider overrides are rejected. The URL must use HTTPS and an allowed ChatGPT
     /// host. Other hosts require a custom provider. Inference still uses `openai_base_url`.
     ///
@@ -216,18 +224,18 @@ pub struct ModelProviderInfo {
     /// accepts a regional API key. Existing discovery gates and entitlement checks apply.
     pub model_catalog_url: Option<RedactedString>,
     // [ag] Allow explicit selection when a provider lacks a catalog endpoint.
-    /// List these model IDs in the picker instead of requesting a catalog.
+    /// Include these models and apply their reasoning settings to matching catalog entries.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub models: Option<Vec<String>>,
+    pub models: Option<Vec<ConfiguredModel>>,
     /// [ag] Group heading in the Providers tab. Set this together with account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// [ag] Account label under the group heading. The model picker still uses name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    /// Configure reasoning by model ID without replacing provider discovery.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub model_settings: BTreeMap<String, ModelReasoningSettings>,
+    /// Also list models from the provider's catalog. Defaults to true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discover_models: Option<bool>,
     /// Full URL for the provider's current-user spending or quota windows (typically /v1/usage/me).
     /// Only configure a trusted endpoint. Reads use the provider's credentials.
     /// When omitted, account/rateLimits/read keeps its existing account backend.
@@ -440,13 +448,14 @@ other non-default provider fields are not supported"
             }
             _ => return Err("set both group and account on the same model provider".into()),
         }
-        for (id, settings) in &self.model_settings {
-            settings.validate(id)?;
+        if self.discover_models == Some(false) && self.models.is_none() {
+            return Err("Add at least one model ID or enable discover_models.".into());
         }
         if let Some(models) = &self.models {
             let mut ids = std::collections::HashSet::new();
             if models.is_empty()
-                || models.iter().any(|id| {
+                || models.iter().any(|model| {
+                    let id = &model.id;
                     id.is_empty()
                         || id.trim() != id
                         || id.chars().any(char::is_control)
@@ -454,6 +463,11 @@ other non-default provider fields are not supported"
                 })
             {
                 return Err("provider models must list unique, non-empty model IDs without surrounding whitespace or control characters".into());
+            }
+            for model in models {
+                if let Some(reasoning) = &model.reasoning {
+                    reasoning.validate(&model.id)?;
+                }
             }
         }
         if self.is_gcp() {
@@ -684,7 +698,7 @@ other non-default provider fields are not supported"
             models: None,
             group: None,
             account: None,
-            model_settings: Default::default(),
+            discover_models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -745,7 +759,7 @@ other non-default provider fields are not supported"
             models: None,
             group: None,
             account: None,
-            model_settings: Default::default(),
+            discover_models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -796,7 +810,7 @@ other non-default provider fields are not supported"
             models: None,
             group: None,
             account: None,
-            model_settings: Default::default(),
+            discover_models: None,
             usage_url: None,
             env_key: None,
             env_key_instructions: None,
@@ -1059,7 +1073,7 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         models: None,
         group: None,
         account: None,
-        model_settings: Default::default(),
+        discover_models: None,
         usage_url: None,
         env_key: None,
         env_key_instructions: None,

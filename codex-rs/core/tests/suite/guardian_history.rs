@@ -99,6 +99,7 @@ async fn guardian_history_survives_restart_and_user_fork(
         })
         .with_config(trust_discovered_hooks)
         .with_config(move |config| {
+            config.request_user_input_blocking_only = false;
             config.experimental_thread_store = store_config;
             config
                 .features

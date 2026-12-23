@@ -104,7 +104,6 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
         .await?;
 
     let call_id = "user-input-call";
-    let expected_is_blocking = mode == ModeKind::Plan;
     let request_args = json!({
         "questions": [{
             "id": "confirm_path",
@@ -121,17 +120,6 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
     });
     let request_args = request_args.to_string();
 
-    let search = responses::mount_sse_once(
-        &server,
-        sse(vec![
-            responses::ev_tool_search_call(
-                "find",
-                &json!({"query": "request_user_input", "limit": 1}),
-            ),
-            ev_completed("search"),
-        ]),
-    )
-    .await;
     let first_response = sse(vec![
         ev_response_created("resp-1"),
         responses::ev_function_call_with_namespace(
@@ -185,7 +173,7 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
     .await;
     assert_eq!(request.call_id, call_id);
     assert_eq!(request.questions.len(), 1);
-    assert_eq!(request.is_blocking, expected_is_blocking);
+    assert!(request.is_blocking);
     assert_eq!(request.auto_resolution_ms, None);
     assert_eq!(request.questions[0].is_other, true);
     assert!(
@@ -218,11 +206,9 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
     wait_for_event(&codex, |event| matches!(event, EventMsg::TokenCount(_))).await;
     wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 
-    let initial = search.single_request().body_json();
-    assert!(!initial["tools"].to_string().contains("request_user_input"));
-    let result = loaded.single_request().tool_search_output("find");
+    let initial = loaded.single_request().body_json();
     assert!(
-        responses::namespace_child_tool(&result, "message_user", "request_user_input").is_some()
+        responses::namespace_child_tool(&initial, "message_user", "request_user_input").is_some()
     );
     let req = second_mock.single_request();
     let output_text = call_output(&req, call_id);
@@ -454,7 +440,8 @@ async fn request_user_input_round_trip_in_default_mode_with_feature() -> anyhow:
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn request_user_input_is_discoverable_and_callable_from_exec() -> anyhow::Result<()> {
+async fn request_user_input_is_discoverable_and_callable_from_exec_in_background_mode()
+-> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let mock = responses::mount_sse_sequence(
@@ -491,6 +478,7 @@ text(await tools[tool.name]({questions: [{
             model.use_responses_lite = false;
         })
         .with_config(|config| {
+            config.request_user_input_blocking_only = false;
             config
                 .features
                 .enable(Feature::DefaultModeRequestUserInput)
@@ -504,15 +492,7 @@ text(await tools[tool.name]({questions: [{
             text_elements: vec![],
         }]))
         .await?;
-    let request = wait_for_event_match(&test.codex, |event| match event {
-        EventMsg::RequestUserInput(request) => Some(request.clone()),
-        _ => None,
-    })
-    .await;
-    let answer = json!({"answers": {"path": {"answers": ["Left"]}}});
-    test.codex
-        .answer_question(&request, serde_json::from_value(answer.clone())?)
-        .await?;
+    let answer = json!({"accepted":true});
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })

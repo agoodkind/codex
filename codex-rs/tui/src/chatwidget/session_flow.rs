@@ -178,6 +178,19 @@ impl ChatWidget {
         let cwd_changed = self.current_cwd != session.cwd;
         let connector_scope_changed = previous_thread_id != Some(session.thread_id) || cwd_changed;
         self.thread_id = Some(session.thread_id);
+        if previous_thread_id != self.thread_id {
+            let storage = (!self.config.ephemeral).then(|| {
+                self.local_settings
+                    .codex_home
+                    .as_path()
+                    .join("pending-questions")
+                    .join(format!("{:?}", self.thread_params_mode))
+                    .join(format!("{}.json", session.thread_id))
+            });
+            if let Err(error) = self.bottom_pane.question_editor().bind_storage(storage) {
+                self.add_error_message(format!("Could not reopen pending questions: {error}"));
+            }
+        }
         self.read_only_history = session.read_only_history;
         self.thread_settings_confirmed = session.thread_settings_confirmed;
         self.confirmed_permissions = session.confirmed_permissions.clone();

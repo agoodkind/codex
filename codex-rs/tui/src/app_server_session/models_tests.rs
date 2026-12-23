@@ -29,7 +29,7 @@ async fn ag_replacement_picker_requests_models_when_only_openai_remains() {
         }))))
         .unwrap();
     assert_matches!(events.recv().await, Some(AppEvent::ProviderModels { providers, .. })
-        if providers == [("openai".to_string(), "OpenAI".to_string())]);
+        if providers == [PickerProvider { id: "openai".into(), name: "OpenAI".into(), account: None }]);
     let command = commands.recv().await.unwrap();
     let CloudOperation::Request(request) = command.operation else {
         panic!("expected a model list request")
@@ -52,13 +52,14 @@ async fn ag_provider_picker_lists_keys_concurrently_and_isolates_failures() {
     let page = json!({
         "data": [
             {"id":"openai", "name":"OpenAI", "canEdit":false, "settings":{"type":"openai"}},
-            {"id":"work", "name":"Work", "canEdit":true, "settings":{"type":"customGateway", "auth":{"mode":"environmentVariable","envKey":"WORK_KEY"}}},
+            {"id":"work", "name":"Work", "group":"Lab", "account":"Work", "canEdit":true, "settings":{"type":"customGateway", "auth":{"mode":"environmentVariable","envKey":"WORK_KEY"}}},
             {"id":"personal", "name":"Personal", "canEdit":true, "settings":{"type":"customGateway", "auth":{"mode":"environmentVariable","envKey":"PERSONAL_KEY"}}}
         ],
         "defaultProviderId":"openai", "canChangeDefault":true, "supportsProviderSwitch":true
     });
     list.response.send(Ok(Ok(page))).unwrap();
-    assert_matches!(events.recv().await, Some(AppEvent::ProviderModels { providers, .. }) if providers.len() == 3);
+    assert_matches!(events.recv().await, Some(AppEvent::ProviderModels { providers, .. })
+        if providers.len() == 3 && providers.iter().any(|entry| entry.id == "work" && entry.account == Some(("Lab".into(), "Work".into()))));
     let first = commands.recv().await.unwrap();
     let second = commands.recv().await.unwrap();
     for command in [first, second] {

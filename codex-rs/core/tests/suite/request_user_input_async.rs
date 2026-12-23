@@ -67,6 +67,7 @@ async fn async_question_registration_respects_user_input_setting(
     )
     .await;
     let test = test_codex()
+        .with_config(|config| config.request_user_input_blocking_only = false)
         .with_model_info_override("gpt-5.2", move |model| {
             model.supports_search_tool = false;
             model.deferred_message_user_tools = true;
@@ -136,6 +137,7 @@ async fn persistent_async_message_guidance_follows_tool_availability(
     )
     .await;
     let test = test_codex()
+        .with_config(|config| config.request_user_input_blocking_only = false)
         .with_model_info_override("gpt-5.2", move |model| {
             model.supports_search_tool = false;
             model.deferred_message_user_tools = true;
@@ -256,6 +258,7 @@ async fn freeform_async_message_respects_independent_agent_opt_ins(
     )
     .await;
     let test = test_codex()
+        .with_config(|config| config.request_user_input_blocking_only = false)
         .with_model_info_override("gpt-5.2", move |model| {
             model.supports_search_tool = false;
             model.deferred_message_user_tools = true;
@@ -328,6 +331,7 @@ async fn freeform_async_message_follows_tool_mode(
     let deferred = catalog_opt_in && !deferral_disabled && !direct_namespace;
     let server = start_mock_server().await;
     let test = test_codex()
+        .with_config(|config| config.request_user_input_blocking_only = false)
         .with_model_info_override("gpt-5.2", move |model| {
             model.supports_search_tool = true;
             model.deferred_message_user_tools = catalog_opt_in;
@@ -585,6 +589,7 @@ async fn freeform_async_message_emits_an_item_without_ending_the_turn(
     )
     .await;
     let test = test_codex()
+        .with_config(|config| config.request_user_input_blocking_only = false)
         .with_model_info_override("gpt-5.2", move |model| {
             model.supports_search_tool = false;
             model.deferred_message_user_tools = true;
@@ -800,6 +805,7 @@ async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
         )
         .to_string();
     let test = test_codex()
+        .with_config(|config| config.request_user_input_blocking_only = false)
         .with_model_info_override("gpt-5.2", move |model| {
             model.supports_search_tool = false;
             model.deferred_message_user_tools = true;
@@ -956,6 +962,7 @@ async fn invalid_async_questions_do_not_emit_an_item(
     )
     .await;
     let test = test_codex()
+        .with_config(|config| config.request_user_input_blocking_only = false)
         .with_model_info_override("gpt-5.2", |model| {
             model.deferred_message_user_tools = true;
             model.tool_mode = Some(ToolMode::CodeModeOnly);
