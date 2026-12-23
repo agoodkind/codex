@@ -428,6 +428,8 @@ Fork workflows use major version tags for GitHub Actions when available. Tests a
 
 Both Linux targets compile on ARM64 runners. For x86-64, the setup installs a pinned musl cross-compiler and verifies its checksum. QEMU emulation lets the ARM64 runner start the x86-64 executable for the startup check. Compiler cache keys include the target because both jobs use the same runner architecture.
 
+The setup caches the finished OpenSSL and libcap libraries for each target. A change to the setup scripts or the pinned cross-compiler compiles both libraries again.
+
 Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. Mac and Linux packages and update metadata all use that version.
