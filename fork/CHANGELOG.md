@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #145](https://github.com/agoodkind/codex/pull/145)
+
+- Fork functions and types for CLI updates, provider usage, startup modes, and transcript restore are in fork modules in `tui`. Nineteen upstream files contain fewer fork edits. Codex behavior stays the same.
+
 ## [PR #143](https://github.com/agoodkind/codex/pull/143)
 
 - Fork code for custom providers, configured models, and named API keys is in fork modules in `config`, `model-provider`, and `model-provider-info`. Five upstream files contain fewer fork edits. Codex behavior stays the same.
