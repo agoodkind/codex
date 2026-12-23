@@ -27,11 +27,15 @@ use super::generation;
 use super::generation::GenerationDelegate;
 use super::wait_for_watch;
 
+// [ag] Transfer stored values during server updates.
+mod store;
+
 pub(super) struct ReconnectableSession {
     inner: Arc<ReconnectInner>,
 }
 
 struct ReconnectInner {
+    stored_keys: store::StoredKeys, // [ag]
     provider: GrpcCodeModeSessionProvider,
     options: CodeModeSessionOptions,
     binding: Mutex<Option<SessionBinding>>,
@@ -56,6 +60,7 @@ impl ReconnectableSession {
     ) -> Self {
         Self {
             inner: Arc::new(ReconnectInner {
+                stored_keys: Default::default(),
                 provider,
                 options,
                 binding: Mutex::new(None),
@@ -73,21 +78,12 @@ impl ReconnectableSession {
 }
 
 impl CodeModeSession for ReconnectableSession {
-    // [ag] Never open a fresh empty runtime to answer a checkpoint request.
     fn export_store(&self) -> CodeModeSessionResultFuture<'_, Vec<u8>> {
-        let current = self.inner.binding();
-        Box::pin(async move {
-            let binding = current.ok_or(SHUTDOWN_ERROR)?;
-            binding.session.export_store().await
-        })
+        Box::pin(self.inner.export_store())
     }
 
     fn import_store(&self, checkpoint: Vec<u8>) -> CodeModeSessionResultFuture<'_, ()> {
-        let current = self.inner.binding();
-        Box::pin(async move {
-            let binding = current.ok_or(SHUTDOWN_ERROR)?;
-            binding.session.import_store(checkpoint).await
-        })
+        Box::pin(async move { self.inner.import_store(&checkpoint).await })
     }
 
     fn output_truncation(&self) -> CodeModeOutputTruncation {
@@ -108,6 +104,7 @@ impl CodeModeSession for ReconnectableSession {
         let generation = self.inner.binding().map(|binding| binding.generation);
         Box::pin(async move {
             let binding = self.inner.binding_for_request(generation).await?;
+            let request = self.inner.stored_keys.track(binding.generation, request);
             let delegate = Arc::new(GenerationDelegate {
                 delegate,
                 generation: binding.generation,

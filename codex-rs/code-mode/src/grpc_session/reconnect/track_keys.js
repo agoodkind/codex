@@ -1,0 +1,1 @@
+{ const save = globalThis.store, name = "codex-stored-keys:TOKEN", keys = []; globalThis.store = (key, value) => { save(key, value); key = String(key); if (!keys.includes(key)) { keys.push(key); save(name, keys); } }; }
