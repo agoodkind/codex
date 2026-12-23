@@ -146,7 +146,7 @@ impl BottomPane {
         }
         sparkle.terminal_focused = focused;
         // [ag] Refresh the Rex pane owner when the terminal gains focus.
-        if focused && let Some(suggestion) = &mut self.composer.prompt_suggestion {
+        if focused && let Some(suggestion) = &mut self.composer.fork.prompt_suggestion {
             suggestion
                 .request
                 .keys

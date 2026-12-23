@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #142](https://github.com/agoodkind/codex/pull/142)
+
+- Fork code for suggestions, stashed drafts, MCP mentions, CLI restart forms, and server update notices is in fork modules. Four upstream files in `tui` contain fewer fork edits. Codex behavior stays the same.
+
 ## [PR #141](https://github.com/agoodkind/codex/pull/141)
 
 - The code that suspends turns, delays recovered turns, and copies completed command results for a background server update is in fork modules. Four upstream files in `core` contain fewer fork edits. Codex behavior stays the same.

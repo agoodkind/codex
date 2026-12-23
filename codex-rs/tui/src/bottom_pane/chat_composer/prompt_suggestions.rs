@@ -15,6 +15,7 @@ impl ChatComposer {
     pub(crate) fn set_prompt_suggestion(&mut self, request: SuggestionRequest) {
         if request.manual {
             if self
+                .fork
                 .prompt_suggestion
                 .as_ref()
                 .is_some_and(|previous| previous.text.is_none())
@@ -23,23 +24,24 @@ impl ChatComposer {
             } else {
                 self.cancel_manual_suggestion();
             }
-            self.manual_suggestion = Some(Box::new(PromptSuggestion {
+            self.fork.manual_suggestion = Some(Box::new(PromptSuggestion {
                 request,
                 text: None,
             }));
             return;
         }
-        self.prompt_suggestion = Some(PromptSuggestion {
+        self.fork.prompt_suggestion = Some(PromptSuggestion {
             request,
             text: None,
         });
     }
 
     fn active_suggestion(&self) -> Option<&PromptSuggestion> {
-        self.manual_suggestion
+        self.fork
+            .manual_suggestion
             .as_deref()
             .into_iter()
-            .chain(self.prompt_suggestion.as_ref())
+            .chain(self.fork.prompt_suggestion.as_ref())
             .find(|suggestion| !suggestion.request.cancellation.is_cancelled())
     }
 
@@ -53,21 +55,21 @@ impl ChatComposer {
     }
 
     pub(super) fn cancel_manual_suggestion(&mut self) {
-        if let Some(suggestion) = self.manual_suggestion.take() {
+        if let Some(suggestion) = self.fork.manual_suggestion.take() {
             suggestion.request.cancellation.cancel();
         }
     }
 
     pub(crate) fn clear_prompt_suggestion(&mut self) {
         self.cancel_manual_suggestion();
-        if let Some(suggestion) = self.prompt_suggestion.take() {
+        if let Some(suggestion) = self.fork.prompt_suggestion.take() {
             suggestion.request.cancellation.cancel();
         }
     }
 
     pub(crate) fn detach_prompt_suggestion(&mut self) {
         self.cancel_manual_suggestion();
-        self.prompt_suggestion = None;
+        self.fork.prompt_suggestion = None;
     }
 
     pub(crate) fn apply_prompt_suggestion(
@@ -77,11 +79,12 @@ impl ChatComposer {
     ) {
         if request.manual {
             if self
+                .fork
                 .manual_suggestion
                 .as_deref()
                 .is_some_and(|pending| pending.request.id == request.id)
             {
-                self.manual_suggestion = None;
+                self.fork.manual_suggestion = None;
                 if let Some(text) = text
                     && !request.cancellation.is_cancelled()
                     && self.is_empty()
@@ -92,7 +95,7 @@ impl ChatComposer {
             }
             return;
         }
-        if let Some(suggestion) = &mut self.prompt_suggestion
+        if let Some(suggestion) = &mut self.fork.prompt_suggestion
             && suggestion.request.id == request.id
             && !request.cancellation.is_cancelled()
         {
@@ -115,13 +118,13 @@ impl ChatComposer {
         {
             return None;
         }
-        if self.generating_title {
+        if self.fork.generating_title {
             return Some(ComposerHint::GeneratingTitle);
         }
         let suggestion = self.active_suggestion()?;
         if !suggestion.request.manual
-            && (self.stashed_draft.is_some()
-                || (self.is_task_running && !self.mcp_startup_only)
+            && (self.fork.stashed_draft.is_some()
+                || (self.is_task_running && !self.fork.mcp_startup_only)
                 || self.queue_submissions)
         {
             return None;
@@ -170,9 +173,9 @@ impl ChatComposer {
             return false;
         }
         if key.code == KeyCode::Esc
-            && !self.generating_title
+            && !self.fork.generating_title
             && self.has_prompt_suggestion()
-            && let Some(suggestion) = &self.prompt_suggestion
+            && let Some(suggestion) = &self.fork.prompt_suggestion
         {
             self.app_event_tx.send(AppEvent::DismissPromptSuggestion(
                 suggestion.request.clone(),
@@ -182,10 +185,12 @@ impl ChatComposer {
         }
         if key.kind == KeyEventKind::Press
             && self
+                .fork
                 .prompt_suggestion
                 .as_ref()
                 .is_some_and(|suggestion| suggestion.request.keys.accepts(key.code))
             && !self
+                .fork
                 .suggestion_reserved
                 .get(&key.code)
                 .is_some_and(|reserved| {
@@ -201,7 +206,7 @@ impl ChatComposer {
                 })
             && self.accept_visible_prompt_suggestion()
         {
-            self.suggestion_accepted = Some(key.code);
+            self.fork.suggestion_accepted = Some(key.code);
             return true;
         }
         false
@@ -216,7 +221,7 @@ impl ChatComposer {
     }
 
     pub(super) fn update_suggestion_bindings(&mut self, keymap: &RuntimeKeymap) {
-        self.suggestion_reserved.clear();
+        self.fork.suggestion_reserved.clear();
         for action in crate::keymap::keymap_action_ids() {
             if !matches!(
                 action.context,
@@ -247,7 +252,7 @@ impl ChatComposer {
                 ) {
                     continue;
                 }
-                let reserved = self.suggestion_reserved.entry(code).or_default();
+                let reserved = self.fork.suggestion_reserved.entry(code).or_default();
                 *reserved = reserved.with(action.context);
             }
         }

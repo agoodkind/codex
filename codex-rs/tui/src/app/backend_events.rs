@@ -12,75 +12,13 @@ use crate::backend_id::ThreadKey;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadItemPayload;
-use codex_protocol::ThreadId;
+
+// [ag] Server updates and suggestions.
+mod fork;
 
 impl App {
-    // [ag] Apply the notice to every view on this server, including views opened during the update.
-    pub(super) fn set_daemon_updating(&mut self, owner: BackendId, updating: bool) {
-        if !self.app_event_tx.set_daemon_updating(owner, updating) {
-            return;
-        }
-        if self.selected_backend_id() == owner {
-            self.app_event_tx
-                .send(crate::app_event::AppEvent::ForkStatusChanged);
-        }
-        if !updating && !self.reconnect.offline && self.selected_backend_id() == owner {
-            self.chat_widget.maybe_send_next_queued_input();
-        }
-        self.chat_widget.request_redraw();
-    }
-
-    // [ag] Ignore a close that the old process queued before it released this chat.
-    pub(super) fn handle_thread_server_event(
-        &mut self,
-        owner: BackendId,
-        notification: &ServerNotification,
-    ) -> bool {
-        match notification {
-            ServerNotification::ThreadServerChanged(status) => {
-                self.update_thread_server(owner, status);
-                true
-            }
-            ServerNotification::ThreadClosed(closed) => ThreadId::from_string(&closed.thread_id)
-                .ok()
-                .and_then(|id| self.app_event_tx.thread_server(owner.thread(id)))
-                .is_some_and(|status| status.retiring || status.updating),
-            _ => false,
-        }
-    }
-
-    // [ag] Do not block other conversations when a server releases one thread.
-    pub(super) fn update_thread_server(
-        &mut self,
-        owner: BackendId,
-        server: &codex_app_server_protocol::ThreadServerChangedNotification,
-    ) {
-        let Ok(id) = ThreadId::from_string(&server.thread_id) else {
-            tracing::warn!("Ignoring an invalid thread ID in a daemon update notice");
-            return;
-        };
-        let previous = self.app_event_tx.thread_server(owner.thread(id));
-        let changed = previous.is_some_and(|old| old.updating || old.retiring)
-            != (server.updating || server.retiring);
-        self.app_event_tx
-            .set_thread_server(owner.thread(id), server.clone());
-        if self.selected_backend_id() == owner && self.chat_widget.thread_id() == Some(id) {
-            if changed {
-                self.app_event_tx
-                    .send(crate::app_event::AppEvent::ForkStatusChanged);
-            }
-            if !server.updating && !self.reconnect.offline {
-                self.chat_widget.maybe_send_next_queued_input();
-            }
-            self.chat_widget.request_redraw();
-        }
-    }
-
     pub(super) fn disconnect_backend(&mut self, owner: BackendId) {
-        if self.selected_backend_id() != owner {
-            self.app_event_tx.clear_thread_servers(owner);
-            self.app_event_tx.set_daemon_updating(owner, false);
-        }
+        self.forget_server_updates(owner);
         self.cloud_account_access_lost(owner);
         self.backend_registry.disconnect(owner);
         self.agents_overview
@@ -154,26 +92,11 @@ impl App {
         app_server: &AppServerSession,
         event: AppServerSessionEvent,
     ) {
-        let displayed_owner = self.selected_backend_id();
         if event.backend_id == app_server.backend_id()
             && let AppServerEvent::ServerNotification(notification) = &event.event
         {
             let notification = notification.as_ref();
-            if displayed_owner != event.backend_id
-                && let ServerNotification::DaemonUpdateStatusChanged(status) = notification
-            {
-                self.set_daemon_updating(event.backend_id, status.updating);
-                return;
-            }
-            if displayed_owner != event.backend_id
-                && self.handle_thread_server_event(event.backend_id, notification)
-            {
-                return;
-            }
-            // [ag] Handle suggestion events from other backends.
-            if displayed_owner != event.backend_id
-                && self.route_prompt_notification(event.backend_id, notification)
-            {
+            if self.handle_parked_fork_event(event.backend_id, notification) {
                 return;
             }
             if let ServerNotification::ExternalAgentConfigImportCompleted(_) = notification {

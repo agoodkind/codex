@@ -2,21 +2,21 @@
 
 use super::ActivePopup;
 use super::ChatComposer;
-use super::McpCommand;
 use super::MentionItem;
 use crate::mcp_commands::binding;
 use crate::mcp_commands::label;
+use codex_app_server_protocol::McpCommand;
 
 impl ChatComposer {
     pub(in crate::bottom_pane) fn mcp_commands(&self) -> &[McpCommand] {
-        self.mcp_commands.as_deref().unwrap_or_default()
+        self.fork.mcp_commands.as_deref().unwrap_or_default()
     }
 
     pub(in crate::bottom_pane) fn set_mcp_commands(&mut self, commands: Vec<McpCommand>) {
-        if self.mcp_commands.as_ref() == Some(&commands) {
+        if self.fork.mcp_commands.as_ref() == Some(&commands) {
             return;
         }
-        self.mcp_commands = Some(commands);
+        self.fork.mcp_commands = Some(commands);
         // A refresh can reorder rows while the user chooses a mention.
         let mention = match &self.popups.active {
             ActivePopup::Skill(popup) => {

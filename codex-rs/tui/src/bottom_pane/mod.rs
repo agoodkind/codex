@@ -62,7 +62,6 @@ pub(crate) const STATUS_VIEW_ID: &str = "status";
 pub(crate) use bottom_pane_view::BottomPaneView;
 pub(crate) use bottom_pane_view::ViewCompletion;
 pub(crate) use bottom_pane_view::ViewPresentation;
-use codex_app_server_protocol::McpCommand;
 use codex_app_server_protocol::SkillMetadata;
 use codex_features::Features;
 use codex_file_search::FileMatch;
@@ -131,19 +130,9 @@ pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
 pub(crate) use request_user_input::RequestUserInputOverlay;
 pub(crate) use request_user_input::UserInputRequest;
-
-// [ag] Only the local terminal knows what the user has typed into an open form.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum RestartForm {
-    Questions(request_user_input::SavedForm),
-    Mcp(mcp_server_elicitation::SavedForm),
-}
-
-impl std::fmt::Debug for RestartForm {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestartForm").finish_non_exhaustive()
-    }
-}
+// [ag] Fork state for suggestions, stashed drafts, and CLI restarts.
+mod fork;
+pub(crate) use fork::RestartForm;
 pub(crate) use status_line_style::StatusLineAccent;
 pub(crate) use status_line_style::status_line_from_segments;
 pub(crate) use voice_strip::VoiceStripPhase;
@@ -485,16 +474,6 @@ impl BottomPane {
             context_window_used_tokens: None,
             keymap,
         }
-    }
-
-    // [ag] The dollar picker lists commands from the active thread's MCP servers.
-    pub(crate) fn set_mcp_commands(&mut self, commands: Vec<McpCommand>) {
-        self.composer.set_mcp_commands(commands);
-        self.request_redraw();
-    }
-
-    pub(crate) fn mcp_commands(&self) -> &[McpCommand] {
-        self.composer.mcp_commands()
     }
 
     pub(crate) fn set_cloud_account_skills(&mut self, skills: CloudSkillList) {
@@ -1466,18 +1445,6 @@ impl BottomPane {
         self.composer.input_enabled()
     }
 
-    pub(crate) fn has_stashed_draft(&self) -> bool {
-        self.composer.stashed_draft.is_some()
-    }
-
-    pub(crate) fn stashed_draft(&self) -> Option<ComposerDraft> {
-        self.composer.stashed_draft.clone()
-    }
-
-    pub(crate) fn set_stashed_draft(&mut self, draft: Option<ComposerDraft>) {
-        self.composer.stashed_draft = draft;
-    }
-
     pub(crate) fn composer_pending_pastes(&self) -> Vec<(String, String)> {
         self.composer.draft_snapshot().pending_pastes
     }
@@ -1612,56 +1579,6 @@ impl BottomPane {
     }
 
     // esc_backtrack_hint_visible removed; hints are controlled internally.
-
-    pub(crate) fn set_generating_title(&mut self, active: bool) {
-        if self.composer.generating_title != active {
-            self.composer.generating_title = active;
-            self.request_redraw();
-        }
-    }
-
-    pub(crate) fn is_generating_title(&self) -> bool {
-        self.composer.generating_title
-    }
-
-    // [ag] Let the chat widget manage composer suggestions.
-    pub(crate) fn set_prompt_suggestion(
-        &mut self,
-        request: crate::prompt_suggestions::SuggestionRequest,
-    ) {
-        self.composer.set_prompt_suggestion(request);
-        self.request_redraw();
-    }
-
-    pub(crate) fn has_prompt_suggestion(&self) -> bool {
-        self.composer.has_prompt_suggestion()
-    }
-
-    pub(crate) fn has_manual_suggestion(&self) -> bool {
-        self.composer.has_manual_suggestion()
-    }
-
-    // [ag] Tool startup can overlap suggestion generation before a user turn.
-    pub(crate) fn set_mcp_startup_only(&mut self) {
-        self.composer.mcp_startup_only = true;
-    }
-
-    pub(crate) fn clear_prompt_suggestion(&mut self) {
-        self.composer.clear_prompt_suggestion();
-    }
-
-    pub(crate) fn detach_prompt_suggestion(&mut self) {
-        self.composer.detach_prompt_suggestion();
-    }
-
-    pub(crate) fn apply_prompt_suggestion(
-        &mut self,
-        request: &crate::prompt_suggestions::SuggestionRequest,
-        text: Option<String>,
-    ) {
-        self.composer.apply_prompt_suggestion(request, text);
-        self.request_redraw();
-    }
 
     pub(crate) fn set_persistent_turn(&mut self, persistent: bool) {
         self.composer.persistent_turn = persistent;
@@ -1972,21 +1889,6 @@ impl BottomPane {
             .and_then(|view| view.selected_index())
     }
 
-    /// Preserve the correct highlighted row when a search uses its own flat list.
-    pub(crate) fn selection_state_for_present_view(
-        &self,
-        view_id: &'static str,
-    ) -> Option<(Option<usize>, bool)> {
-        let view = self
-            .view_stack
-            .iter()
-            .rfind(|view| view.view_id() == Some(view_id))?;
-        Some((
-            view.selected_index(),
-            view.search_query().is_some_and(|q| !q.is_empty()),
-        ))
-    }
-
     pub(crate) fn active_tab_id_for_active_view(&self, view_id: &'static str) -> Option<&str> {
         self.view_stack
             .last()
@@ -2124,9 +2026,7 @@ impl BottomPane {
             && !(self.shortcut_overlay_visible()
                 && key_hint::plain(KeyCode::Esc).is_press(key_event))
             && self.is_task_running
-            && !(key_event.code == KeyCode::Esc
-                && (self.has_manual_suggestion()
-                    || (self.composer.mcp_startup_only && self.has_prompt_suggestion())))
+            && !self.suggestion_owns_escape(key_event)
             && !(key_event.code == KeyCode::Esc && self.composer.is_agent_command())
             && self.no_modal_or_popup_active()
             && !self.composer_should_handle_vim_insert_escape(key_event)
@@ -2183,49 +2083,6 @@ impl BottomPane {
         !self.view_stack.is_empty()
     }
 
-    pub(crate) fn restart_forms(&self) -> Vec<RestartForm> {
-        self.restart_forms
-            .iter()
-            .cloned()
-            .chain(
-                self.delayed_user_input
-                    .as_ref()
-                    .and_then(|view| view.restart_form()),
-            )
-            .chain(
-                self.view_stack
-                    .iter()
-                    .filter_map(|view| view.restart_form()),
-            )
-            .collect()
-    }
-
-    pub(crate) fn restore_restart_forms(&mut self, mut forms: Vec<RestartForm>) {
-        for view in &mut self.view_stack {
-            forms.retain(|form| !view.restore_restart_form(form));
-        }
-        self.restart_forms = forms;
-    }
-
-    // [ag] Local edits stay in memory until a matching request reopens.
-    pub(crate) fn can_restart_with_draft(&self) -> bool {
-        self.warnings_view.is_none()
-            && self
-                .delayed_user_input
-                .as_ref()
-                .is_none_or(|view| view.can_replay_after_restart())
-            && self.questions.as_ref().is_none_or(|questions| {
-                questions.submission.is_none() && !questions.composer.is_in_paste_burst()
-            })
-            && !self.key_chord_pending
-            && !self.composer.is_in_paste_burst()
-            && !self.composer.query_active()
-            && self
-                .view_stack
-                .iter()
-                .all(|view| !view.is_in_paste_burst() && view.can_replay_after_restart())
-    }
-
     pub(crate) fn begin_prompt_draw(&mut self) {
         self.prompt_needs_redraw = false;
         self.drawn_sign_in = self
@@ -2255,20 +2112,6 @@ impl BottomPane {
 
     pub(crate) fn active_view_id(&self) -> Option<&'static str> {
         self.view_stack.last().and_then(|view| view.view_id())
-    }
-
-    // [ag] Only the top view can register a selectable panel.
-    pub(crate) fn selectable_view_area(&self) -> Option<Rect> {
-        if self.warnings_active() {
-            return None;
-        }
-        self.active_view()?.selectable_area()
-    }
-
-    pub(crate) fn handle_rendered_mouse(&mut self, mouse: crossterm::event::MouseEvent) {
-        if let Some(view) = self.view_stack.last_mut() {
-            view.handle_rendered_mouse(mouse);
-        }
     }
 
     /// Return true when the pane is in the regular composer state without any
@@ -3182,6 +3025,8 @@ impl Renderable for BottomPane {
 mod tests {
     #[path = "actionable_banner_tests.rs"]
     mod actionable_banner_tests;
+    #[path = "fork_tests.rs"]
+    mod fork_tests;
     #[path = "picker_hint_tests.rs"]
     mod picker_hint_tests;
 
@@ -3276,31 +3121,6 @@ mod tests {
             network_approval_context: None,
             additional_permissions: None,
         })
-    }
-
-    #[test]
-    fn ag_cli_restart_allows_replayed_approval_choices() {
-        let (tx, _rx) = unbounded_channel();
-        let mut pane = test_pane(AppEventSender::new(tx));
-        pane.push_approval_request(exec_request(), &Features::default());
-        assert!(pane.has_active_modal());
-        assert!(pane.can_restart_with_draft());
-        pane.push_user_input_request(UserInputRequest {
-            request_id: codex_app_server_protocol::RequestId::String("question".into()),
-            thread_id: codex_protocol::ThreadId::new(),
-            is_blocking: true,
-            questions: vec![codex_app_server_protocol::ToolRequestUserInputQuestion {
-                id: "answer".into(),
-                header: "Destination".into(),
-                question: "Where should I save the report?".into(),
-                is_other: false,
-                is_secret: false,
-                options: None,
-            }],
-        });
-        pane.handle_paste("partial answer".into());
-        assert!(pane.can_restart_with_draft());
-        assert_eq!(pane.restart_forms().len(), 1);
     }
 
     #[test]
