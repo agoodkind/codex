@@ -43,7 +43,7 @@ async fn automatic_title_after_continue_anyway() -> Result<()> {
     }
     terminal.wait_for_screen("answer: Continue anyway")?;
     terminal.wait_for_screen("Foreground turn completed")?;
-    terminal.wait_for_screen("check-service-health")?;
+    terminal.wait_for_screen("check-service-health-status")?;
     assert!(
         !terminal.screen_contains("temporary structured threads cannot request"),
         "{}",
@@ -61,11 +61,11 @@ async fn ag_bare_rename_updates_the_status_line_with_one_enter() -> Result<()> {
     write_test_config(home.path(), &cwd)?;
     let (_server, mut terminal) = start_title_chat(&cwd, home, "Check the service").await?;
     terminal.wait_for_screen("Foreground turn completed")?;
-    terminal.wait_for_screen("check-service-health")?;
+    terminal.wait_for_screen("check-service-health-status")?;
     terminal.write_input(b"/rename")?;
     terminal.wait_for_screen("/rename")?;
     terminal.write_input(b"\r")?;
-    terminal.wait_for_screen("debug-service-health")?;
+    terminal.wait_for_screen("debug-service-health-check-failure")?;
     for step in 2..=5 {
         let prompt = format!("Check login step {step}");
         terminal.write_input(format!("\x1b[200~{prompt}\x1b[201~").as_bytes())?;
@@ -87,12 +87,19 @@ async fn start_title_chat(
         let user = request.message_input_texts("user");
         let text = user.last().map(String::as_str).unwrap_or_default();
         let reply;
-        let (id, message) = if request.body_json()["text"]["format"]["type"] == "json_schema" {
-            ("title", r#"{"title":"check-service-health"}"#)
-        } else if text.contains("Current title: \"debug-service-health\"") {
-            ("review", r#"{"title":"fix-login-timeout"}"#)
-        } else if text.contains("current task") {
-            ("rename", r#"{"title":"debug-service-health"}"#)
+        let body = request.body_json();
+        let title = &body["text"]["format"]["schema"]["properties"]["title"];
+        let (id, message) = if title["pattern"].is_string() {
+            if text.contains("Current title: \"debug-service-health-check-failure\"") {
+                ("review", r#"{"title":"fix-login-timeout"}"#)
+            } else if text.contains("current task") {
+                (
+                    "rename",
+                    r#"{"title":"debug-service-health-check-failure"}"#,
+                )
+            } else {
+                ("title", r#"{"title":"check-service-health-status"}"#)
+            }
         } else if let Some(step) = text.strip_prefix("Check login step ") {
             reply = format!("Finished login step {step}");
             (step, reply.as_str())

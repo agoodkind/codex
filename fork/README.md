@@ -193,11 +193,13 @@ Use `/persistent` to toggle Persistent mode. If the current model lacks support,
 
 Enter `/rename` and press **Enter** once. The empty composer shows **Generating title…** in place of the next-message suggestion. Typing a draft hides the message without canceling the rename.
 
-Codex asks the model for different wording based on the latest task. It saves the result and reports when the model repeats the current title. Generated titles use three lowercase words separated by hyphens, such as `fix-login-timeout`, and contain at most 36 characters. If the command fails, Codex reports the error and keeps the existing title.
+Codex asks the model for different wording based on the latest task. It saves the result and reports when the model repeats the current title. If the command fails, Codex reports the error and keeps the existing title.
+
+Codex requests three to five words with a single hyphen between words, such as `debug-fork-auto-rename`. Each word can contain lowercase letters from a to z and digits. The 36-character limit includes the hyphens. The first title, automatic reviews, and bare `/rename` use the same output schema.
 
 For saved chats, `/rename` and automatic title reviews use up to eight recent requests and two recent assistant replies. Codex keeps the beginning and end of long messages. It omits tool results, images, and progress updates from this history. Replies and prompt suggestions still use the full model context.
 
-Codex reviews the title in the background after each proposed plan and every fifth completed turn. It checks once when both occur together. The model keeps a recognizable title during follow-ups and brief detours. It can replace a vague or inaccurate title when the task becomes clearer or the main topic changes. A failed check leaves the title alone.
+If the first title request fails, Codex uses an excerpt from the opening message as the title. Codex reviews the title after each proposed plan and every fifth completed turn. It checks once when both occur together. During a review, the model can replace a title that does not match the format or the current task. It can also replace a vague title as the task becomes clearer. It keeps a recognizable title during follow-ups and brief detours. A failed review leaves the title alone.
 
 Enter `/rename Fix daemon updates` to save **Fix daemon updates** exactly and stop automatic updates. Codex records the last automatic title and turn count under `CODEX_HOME`. It leaves existing titles alone when it cannot verify their origin. Run `/rename` without arguments to generate a fresh title and resume automatic updates.
 
@@ -505,7 +507,7 @@ Fork Rust tests:
 | [MCP invocation](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
 | [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_resume_requests_the_latest_suggestion_before_drawing`, `ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggestions_off`, `ag_interrupt_suppresses_automatic_suggestions_across_redraw_and_reconnect`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn` |
-| [Automatic titles](../codex-rs/tui/src/app/thread_title_tests.rs) | `automatic_thread_title_replaces_the_provisional_name`, `automatic_thread_title_saves_the_first_message_if_generation_fails`, `ag_generated_titles_require_three_lowercase_words`, `ag_generated_title_limit_counts_characters_without_truncating` |
+| [Automatic titles](../codex-rs/tui/src/app/thread_title_tests.rs) | `automatic_thread_title_replaces_the_provisional_name`, `automatic_thread_title_saves_the_first_message_if_generation_fails`, `ag_generated_titles_require_three_to_five_words`, `ag_generated_title_limit_counts_characters_without_truncating` |
 | [Periodic title reviews](../codex-rs/tui/src/app/title_review_tests.rs) | `ag_title_review_counts_once_and_restores_ownership`, `ag_title_review_only_saves_a_changed_valid_title` |
 | [Recent messages for chat titles](../codex-rs/app-server/src/thread_sample/title_history_tests.rs) | `ag_rename_keeps_recent_requests_and_answers_in_order` |
 | [Terminal title updates](../codex-rs/tui/tests/suite/thread_title.rs) | `ag_bare_rename_updates_the_status_line_with_one_enter`, `automatic_title_after_continue_anyway` |

@@ -392,6 +392,7 @@ impl SampleTask {
             })
             .on_start(TurnStartOptions {
                 turn_trigger: params.turn_trigger,
+                final_output_json_schema: params.output_schema,
                 ..Default::default()
             })
             .with_responses_metadata(params.responsesapi_client_metadata)

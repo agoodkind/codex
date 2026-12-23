@@ -106,6 +106,7 @@ pub(super) async fn sample_suggestion(
             thread_id: request.thread_id.to_string(),
             expected_turn_id: turn_id.to_owned(),
             allow_in_progress_turn: matches!(kind, Sample::Rename(_)) || request.manual,
+            output_schema: rename.then(super::thread_title::thread_title_output_schema),
             model_provider,
             model,
             prompt: match kind {
