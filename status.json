@@ -1,1 +1,1 @@
-{"upstream":"0.180.0","state":"blocked","detail":"Git found a merge conflict","url":"https://github.com/agoodkind/codex/pull/133","integration_pr":133,"run":"51227839564","updated_at":"2026-12-23T02:26:06.189Z"}
+{"upstream":"0.180.0","state":"integrating","detail":"Checking the update","url":"https://github.com/agoodkind/codex/pull/133","integration_pr":133,"run":"51266704694","updated_at":"2026-12-23T06:32:58.764Z"}
