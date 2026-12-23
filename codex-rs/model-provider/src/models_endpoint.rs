@@ -33,13 +33,10 @@ use codex_models_manager::ModelCatalogOriginator;
 use codex_models_manager::manager::ModelsEndpointClient;
 use codex_models_manager::manager::ModelsEndpointFuture;
 use codex_models_manager::manager::ModelsEndpointResponse;
-use codex_models_manager::manager::models_from_ids;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CoreResult;
-use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::openai_models::ModelsResponse;
 use codex_response_debug_context::extract_response_debug_context;
 use codex_response_debug_context::telemetry_transport_error_message;
 use codex_runtime_agent_instance::RuntimeAuthManager;
@@ -52,6 +49,9 @@ use crate::combined_auth::compose_auth;
 use crate::provider::ProviderAuthSource;
 use crate::provider::resolve_api_provider;
 use crate::request_setup::resolve_request_auth;
+
+// [ag] Catalogs and credentials for custom providers.
+mod fork;
 
 const MODELS_REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 const MODELS_ENDPOINT: &str = "/models";
@@ -111,87 +111,6 @@ fn supports_gateway_catalog(info: &ModelProviderInfo) -> bool {
 
 fn is_provider_catalog(info: &ModelProviderInfo) -> bool {
     info.model_catalog_url.is_some() || supports_gateway_catalog(info) || info.env_key.is_some()
-}
-
-// [ag] Custom providers may omit Codex-specific metadata. Normalize only their
-// catalog responses, before the shared protocol decoder checks the remaining fields.
-fn decode_provider_models(
-    body: &[u8],
-    allow_public_list: bool,
-) -> Result<Vec<ModelInfo>, codex_api::ApiError> {
-    #[derive(serde::Deserialize)]
-    struct Entry {
-        id: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct PublicList {
-        data: Vec<Entry>,
-    }
-
-    let invalid_catalog = || codex_api::ApiError::InvalidRequest {
-        message:
-            "Invalid model catalog. Check the provider’s model list or configure models explicitly."
-                .into(),
-    };
-    let mut catalog: serde_json::Value =
-        serde_json::from_slice(body).map_err(|_| invalid_catalog())?;
-    if allow_public_list && catalog.get("models").is_none() {
-        let PublicList { data } = serde_json::from_value(catalog).map_err(|_| invalid_catalog())?;
-        let ids = data
-            .into_iter()
-            .map(|entry| entry.id)
-            .filter(|id| supports_text_responses(id));
-        return Ok(models_from_ids(ids).models);
-    }
-
-    let models = catalog
-        .get_mut("models")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(invalid_catalog)?;
-    for (index, model) in models.iter_mut().enumerate() {
-        let fields = model.as_object_mut().ok_or_else(invalid_catalog)?;
-        fields.entry("priority").or_insert_with(|| index.into());
-        fields.entry("support_verbosity").or_insert(false.into());
-        fields
-            .entry("experimental_supported_tools")
-            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-        // The decoder prefers an explicit model_messages template over legacy instructions.
-        fields
-            .entry("base_instructions")
-            .or_insert_with(|| "".into());
-    }
-    let ModelsResponse { models } =
-        serde_json::from_value(catalog).map_err(|_| invalid_catalog())?;
-    Ok(models)
-}
-
-fn supports_text_responses(id: &str) -> bool {
-    let name = id.rsplit('/').next().unwrap_or(id).to_ascii_lowercase();
-    ![
-        "text-embedding-",
-        "dall-e-",
-        "gpt-image-",
-        "chatgpt-image-",
-        "whisper-",
-        "tts-",
-        "sora-",
-        "omni-moderation",
-        "text-moderation",
-        "gpt-audio",
-        "gpt-realtime",
-    ]
-    .iter()
-    .any(|prefix| name.starts_with(prefix))
-        && ![
-            "-transcribe",
-            "-tts",
-            "-realtime",
-            "-audio",
-            "-image-only",
-            "-embedding-",
-        ]
-        .iter()
-        .any(|part| name.contains(part))
 }
 
 /// Provider-owned OpenAI-compatible `/models` endpoint.
@@ -278,35 +197,6 @@ impl OpenAiModelsEndpoint {
                 None
             }
         }
-    }
-
-    fn exports_gateway_token(&self) -> bool {
-        self.provider_info
-            .gateway_oauth
-            .as_ref()
-            .is_some_and(GatewayOAuthConfig::uses_credential_export)
-            && codex_protocol::launch_environment::snapshot().is_some()
-    }
-
-    fn catalog_identity(&self, auth: Option<&CodexAuth>) -> CoreResult<String> {
-        let identity = crate::models_identity::identity(&self.provider_info, auth)?;
-        if !self.exports_gateway_token() {
-            return Ok(identity);
-        }
-        let token = self
-            .gateway_auth_manager
-            .as_ref()
-            .and_then(|manager| manager.as_ref().ok())
-            .and_then(|manager| manager.cached_export())
-            .ok_or_else(|| {
-                CodexErr::InvalidRequest("Gateway credentials are unavailable.".into())
-            })?;
-        use sha2::Digest;
-        let digest = sha2::Sha256::new()
-            .chain_update(identity)
-            .chain_update(token.as_bytes())
-            .finalize();
-        Ok(format!("{digest:x}"))
     }
 
     fn is_default_openai_route(&self) -> bool {
@@ -439,21 +329,19 @@ impl OpenAiModelsEndpoint {
                 .await?;
             let client = ModelsClient::new(transport, api_provider, api_auth)
                 .with_telemetry(Some(request_telemetry));
-            let implicit = self.provider_info.model_catalog_url.is_none();
-            let limit = (provider_catalog && implicit).then_some(1024 * 1024);
-            let result = if provider_catalog {
-                client
-                    .list_models_raw(request_url, HeaderMap::new(), limit)
-                    .await
-                    .and_then(|(body, etag)| {
-                        decode_provider_models(&body, public_catalog).map(|models| (models, etag))
-                    })
-            } else {
-                client
-                    .list_models(request_url, HeaderMap::new(), limit)
-                    .await
-            };
-            result.map_err(|mut error| {
+            fork::CatalogClient {
+                client,
+                provider_catalog,
+                public_catalog,
+            }
+            .list_models(
+                request_url,
+                HeaderMap::new(),
+                (provider_catalog && self.provider_info.model_catalog_url.is_none())
+                    .then_some(1024 * 1024),
+            )
+            .await
+            .map_err(|mut error| {
                 if provider_catalog
                     && let codex_api::ApiError::Transport(TransportError::Http {
                         url,
@@ -472,11 +360,10 @@ impl OpenAiModelsEndpoint {
         }?;
         if provider_catalog {
             let mut slugs = HashSet::new();
-            if models.iter().any(|model| {
-                model.slug.trim().is_empty()
-                    || model.slug.chars().any(char::is_control)
-                    || !slugs.insert(&model.slug)
-            }) {
+            if models
+                .iter()
+                .any(|model| fork::invalid_slug(&model.slug) || !slugs.insert(&model.slug))
+            {
                 return Err(CodexErr::InvalidRequest(
                     "model catalog must contain unique, non-empty model slugs".to_string(),
                 ));
@@ -591,24 +478,7 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
     }
 
     fn prepare_command_auth(&self) -> ModelsEndpointFuture<'_, CoreResult<()>> {
-        Box::pin(async {
-            if codex_protocol::launch_environment::snapshot().is_some()
-                && self.has_command_auth()
-                && self.supports_gateway_catalog()
-            {
-                self.auth().await.ok_or_else(|| {
-                    CodexErr::InvalidRequest(
-                        "The provider authentication command did not return a credential.".into(),
-                    )
-                })?;
-            }
-            if self.exports_gateway_token()
-                && let Some(Ok(manager)) = &self.gateway_auth_manager
-            {
-                manager.resolve_access_token().await?;
-            }
-            Ok(())
-        })
+        Box::pin(self.prepare_launch_credentials())
     }
 
     fn has_command_auth(&self) -> bool {

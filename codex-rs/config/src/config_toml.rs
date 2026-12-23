@@ -64,6 +64,12 @@ use serde::Serialize;
 use serde::de::Error as SerdeError;
 use serde_json::Value as JsonValue;
 
+// [ag] Provider lists, question modes, and removed settings.
+mod fork;
+pub use fork::Compaction;
+pub use fork::QuestionMode;
+pub(crate) use fork::*;
+
 const RESERVED_MODEL_PROVIDER_IDS: [&str; 6] = [
     AMAZON_BEDROCK_PROVIDER_ID,
     AMAZON_BEDROCK_RUNTIME_PROVIDER_ID,
@@ -182,7 +188,7 @@ pub struct ConfigToml {
     /// Review model override used by the `/review` feature.
     pub review_model: Option<String>,
 
-    /// ID of the provider to use.
+    /// Provider to use from the model_providers map.
     pub model_provider: Option<String>,
 
     /// Size of the context window for the model, in tokens.
@@ -340,8 +346,8 @@ pub struct ConfigToml {
     /// server's configured `startup_timeout_sec` instead.
     pub mcp_optional_startup_grace_ms: Option<u64>,
 
-    /// User-defined provider entries that extend the built-in list, keyed by stable ID.
-    /// Built-in IDs cannot be overridden.
+    /// User-defined provider entries that extend the built-in list. Built-in
+    /// IDs cannot be overridden.
     #[serde(default, deserialize_with = "deserialize_model_providers")]
     pub model_providers: HashMap<String, ModelProviderInfo>,
 
@@ -770,25 +776,6 @@ pub struct ExperimentalRequestUserInput {
     pub mode: QuestionMode,
 }
 
-// [ag] All three modes keep a question available until answered or dismissed.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum QuestionMode {
-    #[default]
-    Wait,
-    Open,
-    Shortcut,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Compaction {
-    /// Keep up to this percentage of recent tokens verbatim. Zero requests ordinary compaction.
-    #[serde(default)]
-    #[schemars(range(min = 0, max = 99))]
-    pub keep_recent_percent: u8,
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct UpdatePlanToolConfig {
@@ -1083,130 +1070,13 @@ pub fn validate_model_providers(
     Ok(())
 }
 
-// [ag] Version 0.179.0+ag.38 stored providers in a list with an explicit ID.
-#[derive(Deserialize)]
-struct ProviderEntry {
-    id: String,
-    #[serde(flatten)]
-    provider: ModelProviderInfo,
-}
-
-/// [ag] Key provider entries by ID before merging layers. OpenAI's clients share this file
-/// and read `[model_providers.<id>]`. Keep accepting the `[[model_providers]]` list that
-/// version 0.179.0+ag.38 requires.
-pub(crate) fn index_provider_entries(config: &mut toml::Value) -> std::io::Result<()> {
-    use std::io::Error;
-    use std::io::ErrorKind;
-    let Some(providers) = config.get_mut("model_providers") else {
-        return Ok(());
-    };
-    if let Some(table) = providers.as_table() {
-        return table.values().try_for_each(validate_provider_models);
-    }
-    let rows = providers.as_array_mut().ok_or_else(|| {
-        Error::new(
-            ErrorKind::InvalidData,
-            "Define each provider under [model_providers.<id>].",
-        )
-    })?;
-    let mut indexed = toml::Table::new();
-    for mut row in std::mem::take(rows) {
-        let id = row
-            .as_table_mut()
-            .and_then(|table| table.remove("id"))
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .filter(|id| !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control))
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorKind::InvalidData,
-                    "Set a non-empty id on each [[model_providers]] entry.",
-                )
-            })?;
-        validate_provider_models(&row)?;
-        if indexed.insert(id.clone(), row).is_some() {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                format!("Duplicate provider id {id:?}."),
-            ));
-        }
-    }
-    *providers = toml::Value::Table(indexed);
-    Ok(())
-}
-
-fn validate_provider_models(provider: &toml::Value) -> std::io::Result<()> {
-    let invalid = |message| {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            message,
-        ))
-    };
-    if provider.get("model_settings").is_some() {
-        return invalid(
-            "Replace model_settings with [[model_providers.<id>.models]] and [model_providers.<id>.models.reasoning].",
-        );
-    }
-    let Some(models) = provider.get("models") else {
-        return Ok(());
-    };
-    let mut ids = std::collections::HashSet::new();
-    let unique = models.as_array().is_some_and(|list| {
-        list.iter().all(|entry| {
-            entry
-                .get("id")
-                .and_then(toml::Value::as_str)
-                .is_some_and(|id| ids.insert(id))
-        })
-    });
-    if !unique {
-        return invalid("Use [[model_providers.<id>.models]] with a unique id on each model.");
-    }
-    Ok(())
-}
-
 fn deserialize_model_providers<'de, D>(
     deserializer: D,
 ) -> Result<HashMap<String, ModelProviderInfo>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    struct Definitions;
-    impl<'de> serde::de::Visitor<'de> for Definitions {
-        type Value = HashMap<String, ModelProviderInfo>;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a [model_providers.<id>] table for each provider")
-        }
-
-        // Deserialize fields directly so strict mode can identify unknown keys.
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            HashMap::deserialize(serde::de::value::MapAccessDeserializer::new(map))
-        }
-
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut rows: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut providers = HashMap::new();
-            while let Some(row) = rows.next_element::<ProviderEntry>()? {
-                if row.id.trim().is_empty()
-                    || row.id.trim() != row.id
-                    || row.id.chars().any(char::is_control)
-                    || providers.insert(row.id, row.provider).is_some()
-                {
-                    return Err(serde::de::Error::custom(
-                        "Each provider must have a unique, nonempty id.",
-                    ));
-                }
-            }
-            Ok(providers)
-        }
-    }
-    let mut model_providers = deserializer.deserialize_any(Definitions)?;
-    for (id, provider) in &mut model_providers {
-        if provider.name.is_empty() && !is_reserved_model_provider_id(id) {
-            provider.name.clone_from(id);
-        }
-    }
+    let model_providers = fork::deserialize_providers(deserializer)?;
     validate_model_providers(&model_providers).map_err(serde::de::Error::custom)?;
     Ok(model_providers)
 }
@@ -1336,9 +1206,7 @@ mod tests {
     fn amazon_bedrock_auth_command_must_not_be_empty() {
         let err = toml::from_str::<ConfigToml>(
             r#"
-[[model_providers]]
-id = "amazon-bedrock"
-[model_providers.auth]
+[model_providers.amazon-bedrock.auth]
 command = "   "
 "#,
         )
@@ -1355,11 +1223,10 @@ command = "   "
     fn gcp_provider_accepts_partial_endpoint_and_auth_overrides() {
         let config = toml::from_str::<ConfigToml>(
             r#"
-[[model_providers]]
-id = "gcp"
+[model_providers.gcp]
 base_url = "https://vertex.example.com/v1"
 
-[model_providers.auth]
+[model_providers.gcp.auth]
 command = "print-token"
 "#,
         )
@@ -1383,8 +1250,7 @@ command = "print-token"
         for credential_file in ["", "adc.json", "../adc.json"] {
             let error = toml::from_str::<ConfigToml>(&format!(
                 r#"
-[[model_providers]]
-id = "gcp"
+[model_providers.gcp]
 credential_file = "{credential_file}"
 "#,
             ))
