@@ -6,6 +6,7 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 - When an upstream import conflicts, the pull request description lists the files that conflict with the last imported release. Codex status shows the number of files. The description includes a `git cherry-pick` command that reproduces only those conflicts.
 - Pull request checks print the number of upstream Rust files and locations that the fork edits. They also list the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
+- Python scripts replace the JavaScript scripts that import releases, monitor integration pull requests, and record Codex status. They use only the Python standard library.
 
 ## [PR #133](https://github.com/agoodkind/codex/pull/133)
 

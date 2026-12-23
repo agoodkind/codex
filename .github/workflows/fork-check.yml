@@ -42,4 +42,4 @@ jobs:
       - name: Fetch upstream snapshots
         run: git fetch --depth=20 origin upstream
       - name: Count fork edits and conflicts
-        run: node fork/footprint.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 fork/footprint.py | tee -a "$GITHUB_STEP_SUMMARY"

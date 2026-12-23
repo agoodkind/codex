@@ -22,7 +22,7 @@ runs:
 
     - id: prepare
       shell: bash
-      run: node fork/status.mjs
+      run: python3 fork/status.py
       env:
         CURRENT_STATUS: ${{ fromJSON(steps.current.outputs.data).content }}
         LOOKUP_RESULT: ${{ steps.lookup.outputs.data }}

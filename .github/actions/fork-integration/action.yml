@@ -30,7 +30,7 @@ runs:
 
     - id: monitor
       shell: sh
-      run: node fork/sync.mjs monitor
+      run: python3 fork/sync.py monitor
       env:
         GH_TOKEN: ${{ env.GITHUB_TOKEN }}
         CHECKS_TOKEN: ${{ github.token }}
