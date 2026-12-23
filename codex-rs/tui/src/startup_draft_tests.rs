@@ -23,6 +23,15 @@ use crate::resume_picker::SessionSelection;
 use crate::tui::FrameRequester;
 use crate::tui::TuiEvent;
 
+// [ag] The update banner depends on the host and changes the number of header rows.
+fn omit_update_banner(header: &mut dyn crate::history_cell::HistoryCell) {
+    header
+        .as_any_mut()
+        .downcast_mut::<crate::history_cell::SessionHeaderHistoryCell>()
+        .expect("startup session header")
+        .fork_status = None;
+}
+
 pub(crate) fn startup_test_pump<I>(events: I) -> StartupDraftPump
 where
     I: Iterator<Item = TuiEvent> + Send + 'static,
@@ -30,7 +39,8 @@ where
     let (tx, rx) = unbounded_channel();
     let mut blossom = crate::empty_state_animation::EmptyStateAnimation::default();
     blossom.start_fresh();
-    let header = startup_session_header(/*cwd*/ None);
+    let mut header = startup_session_header(/*cwd*/ None);
+    omit_update_banner(header.as_mut());
     StartupDraftPump {
         command_center: None,
         header,
@@ -222,6 +232,7 @@ fn startup_draft_renders_full_empty_and_multiline_composer_frames() {
         pump.session_action = session_action;
         if label == "configured" {
             pump.header = startup_session_header(Some(std::path::Path::new("workspace")));
+            omit_update_banner(pump.header.as_mut());
         }
         pump.bottom_pane
             .set_composer_text(text.to_string(), Vec::new(), Vec::new());
@@ -499,6 +510,7 @@ async fn startup_draft_hydrates_its_header_without_moving_the_composer() {
         &crate::test_support::client_settings(&config),
         config.cwd.as_path(),
     );
+    omit_update_banner(pump.header.as_mut());
     let expected_directory = crate::history_cell::SessionHeaderHistoryCell::format_directory_inner(
         config.cwd.as_path(),
         /*max_width*/ None,

@@ -1300,7 +1300,7 @@ async fn local_plugin_selection_survives_unparseable_links() {
 }
 
 #[tokio::test]
-async fn oversized_plugin_link_preserves_draft_and_pauses_follow_ups() {
+async fn ag_oversized_plugin_link_preserves_draft_and_pauses_follow_ups() {
     let plugin = UserMessage {
         text: "$sample".to_string(),
         local_images: Vec::new(),

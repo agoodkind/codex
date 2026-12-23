@@ -69,6 +69,8 @@ Press **Shift+Tab** in the composer to switch modes. During startup, Codex remem
 
 During a turn, **Shift+Tab** switches either way. Enter `/plan` to select Plan directly. Tools already running finish. Codex skips calls from the previous reply that have not started and tells the model why. The next model request uses the selected mode. If the reply finishes the turn, Codex waits for another message.
 
+If a prompt after `/plan` exceeds the input limit, Codex restores the draft with its plugin references. Shorten the prompt and press **Enter** to retry.
+
 An agent can call `enter_plan_mode` to start planning. Only the operator can switch back to Default. After the operator selects Default or approves implementation, Codex asks before the agent can return to Plan during that turn. Select **Enter Plan mode** or **Stay in Default**. Codex waits for this decision even when other questions run in the background.
 
 ## Choose a provider and model
