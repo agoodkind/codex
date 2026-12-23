@@ -13,7 +13,6 @@ use crate::app_event::OverviewRemoval;
 use crate::app_event::RateLimitReadError;
 use crate::app_event::RecapTrigger;
 use crate::app_event::ThreadTitleDestination;
-use crate::app_server_session::ForkGoalContinuation;
 use crate::app_server_session::ThreadSettingsOwner;
 use crate::app_server_session::UnsupportedLegacyPermissionProfile;
 use crate::app_server_session::turn_permissions_overrides;
@@ -70,6 +69,25 @@ impl App {
             }
             tui.frame_requester().schedule_frame();
             return Box::pin(async { Ok(AppRunControl::Continue) });
+        }
+        // [ag] A temporary side chat builds its editor synchronously. Poll it outside the
+        // large dispatcher frame to fit the CLI stack in debug builds.
+        if let AppEvent::StartSide {
+            parent_thread_id,
+            user_message,
+            mode,
+        } = event
+        {
+            if self.reconnect.offline || self.chat_widget.has_misalignment_policy_violation() {
+                return Box::pin(async { Ok(AppRunControl::Continue) });
+            }
+            return crate::boxed_future!(self.handle_start_side(
+                tui,
+                app_server,
+                parent_thread_id,
+                user_message,
+                mode,
+            ));
         }
         // Opening a Dot constructs a chat widget. Poll it without the larger dispatcher frame.
         if let AppEvent::Dot(event) = event {
@@ -284,7 +302,6 @@ impl App {
                 AppEvent::OpenAgentPicker
                     | AppEvent::SelectAgentThread(_)
                     | AppEvent::OpenSidebarAgent { .. }
-                    | AppEvent::StartSide { .. }
                     | AppEvent::ForkCurrentSession { .. }
                     | AppEvent::StartManagedWorktree {
                         mode: crate::app_event::ManagedWorktreeMode::Fork,
@@ -984,11 +1001,24 @@ impl App {
                 self.chat_widget
                     .add_plain_history_lines(vec!["/fork".magenta().into()]);
                 if let Some(thread_id) = self.chat_widget.thread_id() {
+                    let side = self.threads.side_threads.get(&thread_id);
+                    let from_side = side.is_some();
+                    if from_side != self.chat_widget.side_conversation_active()
+                        || side.is_some_and(|side| side.close_request.is_some()
+                            || self.current_displayed_thread_id() != Some(thread_id))
+                    {
+                        self.chat_widget.add_error_message("Select an open side chat before forking.".into());
+                        return Ok(AppRunControl::Continue);
+                    }
                     if self.threads.pending_server_profiles.contains_key(&thread_id) {
                         self.chat_widget.add_error_message(
                             "Wait for permissions to update before forking.".into(),
                         );
                         return Ok(AppRunControl::Continue);
+                    }
+                    if from_side {
+                        // [ag] Retain the parent before the fork blocks navigation.
+                        self.capture_root_for_navigation().await;
                     }
                     self.chat_widget.fork_in_progress = true;
                     // This handler awaits the fork outside the draw loop. Paint before waiting.
@@ -1006,19 +1036,17 @@ impl App {
                     fork_config.model_reasoning_effort =
                         self.chat_widget.current_reasoning_effort();
                     let selected_profile = self.selected_server_profile(thread_id);
-                    let fork = app_server.fork_thread_at(
+                    let fork = app_server.fork_current_session(
                         &self.local_settings,
                         fork_config,
                         self.chat_widget.fork_parent_permissions().as_ref().filter(|_| !from_locked_thread),
                         thread_id,
-                        /*last_turn_id*/ None,
-                        /*before_turn_id*/ None,
-                        ForkGoalContinuation::StartIfIdle,
+                        from_side,
                         selected_profile.as_ref(),
                     ).await;
                     match self.accept_primary_session(app_server, fork).await {
                         Ok(mut forked) => {
-                            let retained_input = from_locked_thread
+                            let retained_input = (from_locked_thread && !from_side)
                                 .then(|| self.chat_widget.capture_thread_input_state())
                                 .flatten();
                             let name_error = if let Some(name) = name {
@@ -1037,6 +1065,9 @@ impl App {
                             } else {
                                 None
                             };
+                            if from_side {
+                                self.capture_session_inputs().await;
+                            }
                             self.retain_thread_subscriptions();
                             match self
                                 .replace_chat_widget_with_app_server_thread(
@@ -1048,6 +1079,14 @@ impl App {
                                 .await
                             {
                                 Ok(()) => {
+                                    // [ag] Close only the original side tab after the new chat opens.
+                                    if from_side
+                                        && let Err(err) = crate::boxed_future!(sidebar_close::execute(
+                                            self, tui, app_server, thread_id, sidebar_close::Action::CloseTab,
+                                        )).await
+                                    {
+                                        self.chat_widget.add_error_message(format!("Failed to close the side chat: {err}"));
+                                    }
                                     if selected_profile.is_some() {
                                         self.adopt_inherited_server_selection();
                                     }
@@ -4159,13 +4198,7 @@ impl App {
                 self.select_agent_thread(tui, app_server, thread_id)
                     .await?;
             }
-            AppEvent::StartSide {
-                parent_thread_id,
-                user_message,
-                mode,
-            } => {
-                return crate::boxed_future!(self.handle_start_side(tui, app_server, parent_thread_id, user_message, mode)).await;
-            }
+            AppEvent::StartSide { .. } => unreachable!("handle_event opens side chats"),
             AppEvent::SideCreated {
                 backend_id: _,
                 parent,
@@ -4188,6 +4221,7 @@ impl App {
                             sidebar_close::forget_archived(self, tui, app_server, target).await?;
                         }
                         (sidebar_close::Action::CloseTab, Ok(())) => {
+                            self.threads.input_states.remove(&backend_id.thread(target));
                             self.threads.abandoned_side_threads.insert(target);
                             self.discard_thread_local_state(target).await;
                         }

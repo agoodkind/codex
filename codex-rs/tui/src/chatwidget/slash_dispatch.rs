@@ -292,6 +292,10 @@ impl ChatWidget {
         }
 
         if source == SlashCommandDispatchSource::Live && cmd.requires_dispatch_validation() {
+            // [ag] Close the running side chat only after the new main chat opens.
+            if cmd == SlashCommand::Fork && self.side_conversation_active() {
+                return false;
+            }
             return self.is_user_turn_pending_or_running()
                 || (cmd == SlashCommand::Review
                     && self.input_queue.has_queued_follow_up_messages());

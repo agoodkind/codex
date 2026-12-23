@@ -197,6 +197,16 @@ Use `/goal pause` to pause the goal and `/goal resume` to continue. Use `/goal c
 
 Use `/persistent` to toggle Persistent mode. If the current model lacks support, Codex offers eligible models.
 
+## Fork a side chat
+
+After the fork opens, Codex closes the original side tab without asking. It stops any reply in progress in that tab and discards unsent input, including queued messages. A saved side chat remains available under **Side chats**. A temporary side chat closes permanently.
+
+1. In a side chat, enter `/fork` or give the new chat a title with `/fork Release notes`.
+2. Continue in the new main chat in the same terminal. Codex saves the conversation even when the side chat was temporary. The transcript includes the parent conversation up to the moment the side chat started, followed by the side chat messages. The fork uses the side chat’s model, reasoning effort, working directory, and permissions.
+3. To return to the original main chat, press **←** at an empty prompt or enter `/agents`. Select the original chat and press **Enter**. Any work in that chat continues during the fork.
+
+If Codex cannot open the fork, it leaves the side chat open. Clicking **×** manually still asks before stopping a reply, discarding input, or closing a temporary chat.
+
 ## Rename a conversation
 
 Enter `/rename` and press **Enter** once. The empty composer shows **Generating title…** in place of the next-message suggestion. Typing a draft hides the message without canceling the rename.
@@ -498,6 +508,7 @@ Fork Rust tests:
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
 | Image drops in split chats | `ag_image_drop_focuses_the_chat_under_the_pointer`, `ag_only_a_terminal_reply_enables_image_drops`, `ag_fragmented_drop_reports_preserve_keyboard_input_and_paste`, `ag_drop_copies_local_files_before_acknowledging_the_release`, `ag_drop_cancels_invalid_releases_and_ignores_late_data`, `ag_drop_rejects_remote_urls_and_corrupt_images` |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
+| Side chat forks | `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |
