@@ -503,6 +503,8 @@ LLD runs ThinLTO for macOS and Linux releases. It caches each optimized module, 
 
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
+An ARM64 call instruction can jump at most 128 MB, and the macOS executable contains more code than that. LLD adds small jumps called thunks for the longer calls. The release workflow sets `--slop_scale` to reserve more room for thunks. With LLD's default, the link can fail with `thunk range overrun`.
+
 For ARM64, the release workflow also passes `--no-dynamic-linker`. Without that option, LLD records the musl loader in the static executable, and the executable cannot start.
 
 GitHub Actions reports elapsed time, CPU use, and peak memory for each complete CLI build. A Linux control group measures each build and its `sccache` server together. Peak memory includes file cache. Each fully occupied CPU counts as 100% usage.

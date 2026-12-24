@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #153](https://github.com/agoodkind/codex/pull/153)
+
+- The macOS release link sets `--slop_scale=65536`. LLD reserves more room for the small jumps that it adds to calls longer than 128 MB. With the default, the link for PR #151 failed with `thunk range overrun`.
+
 ## [PR #151](https://github.com/agoodkind/codex/pull/151)
 
 - On Apple silicon Macs, the CLI and managed daemon launch the same executable. Updates replace the package at a fixed path and save the previous version for recovery.

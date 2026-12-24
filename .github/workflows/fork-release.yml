@@ -74,11 +74,13 @@ jobs:
       TIMINGS_ARTIFACT: cargo-timings-cli
       # LLD runs ThinLTO and caches each optimized module. Its LLVM version must match Rust.
       # Two jobs fit in the runner's 16 GB of memory.
+      # The slop scale reserves room for 65,536 thunks, the jumps LLD adds for calls beyond 128 MB.
       FINAL_RUSTC_ARGS: >-
         -Clto=off
         -Clink-arg=-fuse-ld=lld
         -Clink-arg=--ld-path=/home/runner/.rustup/toolchains/1.99.1-aarch64-unknown-linux-gnu/lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld/ld64.lld
         -Clink-arg=-Wl,--lto-O3
+        -Clink-arg=-Wl,--slop_scale=65536
         -Clink-arg=-Wl,--thinlto-jobs=2
         -Clink-arg=-Wl,-cache_path_lto,${{ github.workspace }}/thinlto
         -Clink-arg=-Wl,--thinlto-cache-policy=prune_interval=0s:cache_size_bytes=1500m
