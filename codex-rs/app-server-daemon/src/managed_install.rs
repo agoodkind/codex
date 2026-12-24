@@ -98,7 +98,17 @@ pub(crate) fn is_stable_standalone_release(codex_home: &Path, codex_bin: &Path) 
     (revision == 0 || crate::FORK_UPDATES && release_name.ends_with(crate::FORK_TARGET))
         && std::fs::read_to_string(standalone.join("auto-update-version"))
             .is_ok_and(|selected| selected == release_name)
-        && std::fs::canonicalize(codex_bin).is_ok_and(|bin| bin.starts_with(&release))
+        && std::fs::canonicalize(codex_bin).is_ok_and(|bin| {
+            // [ag] Allow only the fork's exact shared macOS installation.
+            #[cfg(target_os = "macos")]
+            if revision > 0 && crate::fork_release::stable::points_to_current(&release) {
+                return bin
+                    == standalone
+                        .with_file_name("agoodkind")
+                        .join("current/bin/codex");
+            }
+            bin.starts_with(&release)
+        })
 }
 
 /// Older managed binaries can serve app-server requests without owning an updater.

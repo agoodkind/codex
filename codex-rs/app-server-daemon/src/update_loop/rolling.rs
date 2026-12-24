@@ -213,6 +213,14 @@ impl Handoff<'_> {
             if !existing {
                 fs::rename(&payload, &release)?;
             }
+            #[cfg(target_os = "macos")]
+            if let Err(error) = crate::fork_release::stable::publish(self.root, &release) {
+                if !existing {
+                    fs::rename(&release, &payload)?;
+                }
+                journal.finish(self.daemon, "launch_failed")?;
+                return Err(error);
+            }
             match worker.start_successor(&successor.socket_path).await {
                 Ok(pid) => {
                     journal.successor_pid = pid;
@@ -220,6 +228,8 @@ impl Handoff<'_> {
                 }
                 Err(error) => {
                     journal.failure(self.daemon, "start_successor", &error)?;
+                    #[cfg(target_os = "macos")]
+                    crate::fork_release::stable::restore(self.root, &release, self.previous)?;
                     if !existing {
                         fs::rename(&release, &payload)?;
                     }
@@ -313,7 +323,10 @@ impl Handoff<'_> {
                     // [ag] Hash both executables before asking the server to start its confirmation timer.
                     let previous_path = self.previous.join("bin/codex");
                     let previous = VerifiedExecutable::read(&previous_path, &self.identity).await?;
-                    ensure!(previous.identity == self.identity
+                    let same_path = previous.identity == self.identity;
+                    #[cfg(target_os = "macos")]
+                    let same_path = same_path || crate::fork_release::stable::retired(self.previous, &self.identity)?;
+                    ensure!(same_path
                         && server.active_pid().await? == journal.source_pid
                         && server.running_executable_identity().await?.as_ref() == Some(&self.identity),
                         "The previous daemon changed during the handoff");
@@ -549,6 +562,12 @@ impl Handoff<'_> {
         let _operation = self.daemon.acquire_operation_lock().await?;
         let _install = crate::install_lock::acquire_install_lock(self.root).await?;
         check_selection(self.daemon, self.root, self.previous)?;
+        #[cfg(target_os = "macos")]
+        crate::fork_release::stable::restore(
+            self.root,
+            &self.root.join("releases").join(self.name),
+            self.previous,
+        )?;
         if !server.is_starting_or_running().await? {
             self.daemon
                 .launch_replacement(&self.settings, &self.previous.join("bin/codex"))

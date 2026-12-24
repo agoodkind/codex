@@ -25,6 +25,8 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::RwLock;
 
+#[cfg(target_os = "macos")]
+pub(crate) mod fixed;
 mod monitor;
 pub(crate) use monitor::Monitor;
 pub(crate) use monitor::monitor;
@@ -391,21 +393,7 @@ fn check_locked(
     if target >= current {
         let tag = &manifest.tag;
         if mode != Mode::Inspect {
-            let selected = match fs::read_link(root.join("current")) {
-                Ok(path) => {
-                    let selected_tag = path
-                        .file_name()
-                        .and_then(|part| part.to_str())
-                        .context("Invalid current package")?;
-                    ensure!(selected_tag.starts_with('v'), "Invalid current package tag");
-                    Some(
-                        install::fork_version(selected_tag)
-                            .context("Invalid current package version")?,
-                    )
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error.into()),
-            };
+            let selected = selected_version(root)?;
             if selected.as_ref() > Some(&target) {
                 anyhow::bail!("The selected CLI is newer than the published release");
             }
@@ -425,8 +413,15 @@ fn check_locked(
                     "{RELEASES}/download/{tag}/codex-{}.tar.gz",
                     codex_app_server_daemon::FORK_TARGET
                 );
-                let installed =
-                    archive(&url).and_then(|file| install::install(root, &manifest, file, verify));
+                let installed = archive(&url).and_then(|file| {
+                    install::install_for_update(
+                        root,
+                        &manifest,
+                        file,
+                        verify,
+                        mode == Mode::Install,
+                    )
+                });
                 if let Err(error) = &installed
                     && let Some(rejected) = error.downcast_ref::<install::ConfigRejected>()
                 {
@@ -509,9 +504,36 @@ pub fn update() -> Result<String> {
     ))
 }
 
+fn selected_version(root: &Path) -> Result<Option<(semver::Version, u64)>> {
+    let current = root.join("current");
+    #[cfg(target_os = "macos")]
+    if fixed::active(root) {
+        return fixed::version(&current.join("bin/codex")).map(Some);
+    }
+    let path = match fs::read_link(current) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let tag = path
+        .file_name()
+        .and_then(|part| part.to_str())
+        .context("Invalid current package")?;
+    ensure!(tag.starts_with('v'), "Invalid current package tag");
+    Ok(Some(
+        install::fork_version(tag).context("Invalid current package version")?,
+    ))
+}
+
 fn startup_mode(root: &Path, executable: &Path) -> Result<Mode> {
     let selected = root.join("current/bin/codex");
     if selected.is_file() && selected.canonicalize()? == executable.canonicalize()? {
+        #[cfg(target_os = "macos")]
+        if fixed::active(root)
+            && install::executable_version(&selected)? != codex_build_info::runtime_version()
+        {
+            return Ok(Mode::Inspect);
+        }
         return Ok(Mode::Startup);
     }
     Ok(Mode::Inspect)
