@@ -359,7 +359,7 @@ async function ptySide(phase) {
   assert.equal(panel().split("reply-" + prompt).length, 2);
   await until(
     "idle side chat",
-    () => !panel().includes("esc to interrupt") && panel().includes("to close"),
+    () => !panel().includes("esc to interrupt") && panel().includes("to stop & leave"),
   );
   client.write("\x03");
   await until("back to parent", () => panel().includes(thread));

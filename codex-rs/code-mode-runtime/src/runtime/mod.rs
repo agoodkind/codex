@@ -6,7 +6,6 @@ mod mcp_result;
 mod module_loader;
 mod timers;
 mod value;
-pub(crate) use value::parse_stored_json;
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;

@@ -303,11 +303,6 @@ pub(super) fn v8_value_to_json(
     let Some(json) = stringify_json_value(scope, value)? else {
         return Ok(None);
     };
-    parse_stored_json(&json).map(Some)
-}
-
-// [ag] A restored value must pass the same checks as a new store() call.
-pub(crate) fn parse_stored_json(json: &str) -> Result<JsonValue, String> {
     // V8 emits compact JSON with these ASCII key names unescaped. The object/comma
     // prefix and colon distinguish keys from string contents. Reject these before
     // Serde can reinterpret them as values and bypass its normal recursion limit.
@@ -326,7 +321,9 @@ pub(crate) fn parse_stored_json(json: &str) -> Result<JsonValue, String> {
     {
         return Err("failed to serialize JavaScript value: reserved JSON object key".to_string());
     }
-    serde_json::from_str(json).map_err(|err| format!("failed to serialize JavaScript value: {err}"))
+    serde_json::from_str(&json)
+        .map(Some)
+        .map_err(|err| format!("failed to serialize JavaScript value: {err}"))
 }
 
 pub(super) fn json_to_v8<'s>(

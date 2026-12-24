@@ -124,7 +124,7 @@ export function createModel({
       );
       const lastUser = payload.input.filter((x) => x.role === "user").at(-1);
       const title =
-        /^Generate a (?:concise, single-line task|short kebab-case) title/.test(
+        /^(?:Generate a (?:concise, single-line task|short kebab-case) title|Write a title)/.test(
           lastUser?.content?.[0]?.text,
         );
       const delivery = payload.input.findLast(

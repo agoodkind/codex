@@ -12,6 +12,33 @@ const runFile = promisify(execFile);
 
 assert.equal(process.platform, "darwin");
 assert.equal(process.arch, "arm64");
+// The CLI does not restart into a package that contains links or unknown executables.
+// Match the executables that Signer::for_path accepts in fork_release.rs.
+function checkPackage(root) {
+  const executables = [
+    "bin/codex",
+    "bin/codex-exec-server",
+    "bin/codex-code-mode-host",
+    "codex-path/rg",
+    "codex-resources/voice/bin/codex-voice-host",
+  ];
+  const advice = " Use an unpacked release archive for " + root;
+  for (const entry of fs.readdirSync(root, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (entry.isDirectory()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const name = path.relative(root, file);
+    assert(entry.isFile(), "Unexpected link " + name + "." + advice);
+    assert(
+      !(fs.statSync(file).mode & 0o111) ||
+        /^codex-resources\/voice\/(lib|plugins)\/[\w.-]+\.dylib$/.test(name) ||
+        executables.includes(name),
+      "Unexpected executable " + name + "." + advice,
+    );
+  }
+}
 export function managedTest(smoke, singleUpdate = false, legacy = false) {
   const packages = singleUpdate ? ["A", "B"] : ["A", "B", "C"];
   const sources = (smoke ? ["A"] : packages).map((suffix) => {
@@ -76,6 +103,7 @@ export function managedTest(smoke, singleUpdate = false, legacy = false) {
       opts,
     );
     for (const source of sources) {
+      checkPackage(source);
       const {
         version: ver,
         target,

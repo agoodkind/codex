@@ -8,6 +8,17 @@ Each entry links to the pull request that introduced the change. Entries follow 
 - Open terminals detect a replacement at the same path. Disabling automatic daemon updates also blocks automatic updates to the shared installation from a terminal.
 - Tests check migration, rollback, and the executable path that macOS reports across two updates.
 
+## [PR #152](https://github.com/agoodkind/codex/pull/152)
+
+- Values that a chat saves with `store()` in Code Mode survive background server updates. Codex transfers them with OpenAI’s unmodified `codex-code-mode-host`. The first update from an older release still loses the values.
+- `code-mode-host`, `code-mode-runtime`, and the Code Mode gRPC protocol match the upstream source files again.
+- The managed update tests reject packages that contain links or unexpected executables.
+- New `ag_` tests cover two consecutive updates, an empty store, and concurrent cells.
+
+## [PR #150](https://github.com/agoodkind/codex/pull/150)
+
+- The live update tests recognize the current side chat label and the current prompt for chat titles.
+
 ## [PR #149](https://github.com/agoodkind/codex/pull/149)
 
 - Fork edits in `core`, `app-server`, `codex-mcp`, and `tui` are farther from lines that OpenAI changes. Three upstream functions match OpenAI’s versions again.

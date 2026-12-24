@@ -61,6 +61,8 @@ mod process_metrics_tests;
 mod recording_delegate;
 #[path = "grpc/session_recovery_tests.rs"]
 mod session_recovery_tests;
+#[path = "grpc/store_transfer_tests.rs"]
+mod store_transfer_tests; // [ag]
 
 use host::HostHarness;
 use large_tool_delegate::LargeToolResultDelegate;
@@ -312,63 +314,6 @@ text(reads);
         Some(&raw)
     );
     session.shutdown().await.map_err(anyhow::Error::msg)?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn ag_code_mode_transfers_committed_values_and_next_cell_id() -> Result<()> {
-    let host = HostHarness::start("grpc://127.0.0.1:0").await?;
-    let provider = GrpcCodeModeSessionProvider::new(host.endpoint);
-    let original = provider
-        .create_session()
-        .await
-        .map_err(anyhow::Error::msg)?;
-    let delegate = Arc::new(RecordingDelegate::default());
-    let response = execute(
-        &original,
-        request(
-            r#"
-        store("key", {numbers: [1, null, NaN], word: "été"});
-        store("$serde_json::private::Number", null);
-        try { store("key", undefined); } catch {}
-        throw new Error("after store");
-    "#,
-        ),
-        delegate.clone(),
-    )
-    .await?;
-    assert!(matches!(
-        response,
-        RuntimeResponse::Result {
-            error_text: Some(_),
-            ..
-        }
-    ));
-    let values = original.export_store().await.map_err(anyhow::Error::msg)?;
-    original.shutdown().await.map_err(anyhow::Error::msg)?;
-    let replacement = HostHarness::start("grpc://127.0.0.1:0").await?;
-    let next = GrpcCodeModeSessionProvider::new(replacement.endpoint)
-        .create_session()
-        .await
-        .map_err(anyhow::Error::msg)?;
-    assert!(next.import_store(b"invalid".to_vec()).await.is_err());
-    next.import_store(values.clone())
-        .await
-        .map_err(anyhow::Error::msg)?;
-    assert!(next.import_store(values).await.is_err());
-    let response = execute(&next, request(r#"
-        const saved = load("key");
-        text([saved.numbers, saved.word, load("$serde_json::private::Number") === null, load("missing") === undefined]);
-    "#), delegate).await?;
-    assert_eq!(
-        response,
-        text_response(
-            "2",
-            r#"[[1,null,null],"été",true,true]"#,
-            response.code_mode_host_duration()
-        )
-    );
-    next.shutdown().await.map_err(anyhow::Error::msg)?;
     Ok(())
 }
 

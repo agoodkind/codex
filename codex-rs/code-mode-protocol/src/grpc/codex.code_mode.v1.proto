@@ -19,10 +19,6 @@ service CodeModeHost {
   rpc OpenSession(OpenSessionRequest) returns (stream SessionEvent);
   rpc CloseSession(CloseSessionRequest) returns (CloseSessionResponse);
 
-  // [ag] Only the session owner can transfer committed store values.
-  rpc ExportStore(ExportStoreRequest) returns (ExportStoreResponse);
-  rpc ImportStore(ImportStoreRequest) returns (ImportStoreResponse);
-
   // Each subscription owns an independent stream of matching invocations. An
   // empty tool_names filter matches every tool. Each invocation is routed to
   // exactly one matching subscription, even when filters overlap.
@@ -110,21 +106,6 @@ message CloseSessionRequest {
 }
 
 message CloseSessionResponse {}
-
-message ExportStoreRequest {
-  string session_id = 1;
-}
-
-message ExportStoreResponse {
-  bytes checkpoint = 1;
-}
-
-message ImportStoreRequest {
-  string session_id = 1;
-  bytes checkpoint = 2;
-}
-
-message ImportStoreResponse {}
 
 message SubscribeToToolCallsRequest {
   string session_id = 1;
