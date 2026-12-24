@@ -409,6 +409,22 @@ fn check_locked(
                 {
                     return Err(rejected.into());
                 }
+                // The managed updater installs the package that it shares with this terminal.
+                #[cfg(target_os = "macos")]
+                let delegated = install::stable::request_update(
+                    root,
+                    manifest.version(),
+                    mode == Mode::Install,
+                )?;
+                #[cfg(not(target_os = "macos"))]
+                let delegated = false;
+                if delegated {
+                    ensure!(
+                        mode != Mode::Install || selected_version(root)?.as_ref() >= Some(&target),
+                        "The background updater did not install {tag}. Run `codex update` again."
+                    );
+                    return finish_check(root, health, &redirect, &fetch);
+                }
                 let url = format!(
                     "{RELEASES}/download/{tag}/codex-{}.tar.gz",
                     codex_app_server_daemon::FORK_TARGET
@@ -433,6 +449,16 @@ fn check_locked(
             }
         }
     }
+    finish_check(root, health, &redirect, &fetch)
+}
+
+/// Save the published versions for every terminal.
+fn finish_check(
+    root: &Path,
+    mut health: Health,
+    redirect: &str,
+    fetch: &impl Fn(&str) -> Result<Vec<u8>>,
+) -> Result<Health> {
     if let Ok(cached) = Health::read(root) {
         if cached.upstream() == health.upstream() {
             health.published_at = cached.published_at;
@@ -444,13 +470,13 @@ fn check_locked(
     if health.fork_published_at.is_none()
         && let Some(tag) = health.latest.as_deref()
     {
-        match publication::fork_published_at(tag, &fetch) {
+        match publication::fork_published_at(tag, fetch) {
             Ok(timestamp) => health.fork_published_at = Some(timestamp),
             Err(error) => tracing::warn!("Cannot read the fork publication time. {error:#}"),
         }
     }
     if health.published_at.is_none() {
-        match fetch(&redirect).and_then(|html| publication::published_at(&html)) {
+        match fetch(redirect).and_then(|html| publication::published_at(&html)) {
             Ok(timestamp) => health.published_at = Some(timestamp),
             Err(error) => tracing::warn!("Cannot read the OpenAI publication time. {error:#}"),
         }

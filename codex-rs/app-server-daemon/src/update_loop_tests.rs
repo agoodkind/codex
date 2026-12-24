@@ -1742,3 +1742,8 @@ printf '%s' '{release}' > '{marker}'
         );
     }
 }
+
+// [ag] Check which process installs each release.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[path = "update_loop/owner_tests.rs"]
+mod owner_tests;

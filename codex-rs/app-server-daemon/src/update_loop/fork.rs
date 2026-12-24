@@ -30,6 +30,17 @@ const TARGET: &str = crate::FORK_TARGET;
 #[path = "rolling.rs"]
 mod rolling;
 
+// [ag] Terminals ask the updater to install the package that they share.
+#[cfg(target_os = "macos")]
+#[path = "owner.rs"]
+mod owner;
+
+#[cfg(target_os = "macos")]
+pub(crate) use owner::RELEASE_REQUEST;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use owner::delegate;
+#[cfg(target_os = "macos")]
+pub(crate) use owner::request_release;
 pub(crate) use rolling::diagnostics;
 pub(crate) use rolling::pending;
 pub(crate) use rolling::recover;

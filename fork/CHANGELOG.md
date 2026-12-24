@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #155](https://github.com/agoodkind/codex/pull/155)
+
+- On macOS, the background updater installs the package that terminals and the daemon share. A terminal that finds a release asks the updater to install it and restarts after the update finishes. Terminals no longer show a false installation failure.
+- `codex update` asks the background updater to install the release and waits for the result. A terminal installs the release itself if neither the daemon nor its updater is running, or if only the CLI is behind.
+- Tests check which process installs a release and the updater's delay after a failed check.
+
 ## [PR #154](https://github.com/agoodkind/codex/pull/154)
 
 - Linux releases install the musl cross-compiler from the immutable `musl-cross-2652` release in this repository. The release for PR #153 failed because the upstream project replaced the compiler file and its checksum changed.

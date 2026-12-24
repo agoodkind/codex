@@ -199,6 +199,11 @@ pub(super) async fn handle_request(
     if &request == super::CHECK_REQUEST {
         return Ok(RequestDisposition::Check);
     }
+    // [ag] A terminal found a release before the next scheduled check.
+    #[cfg(target_os = "macos")]
+    if &request == super::fork::RELEASE_REQUEST {
+        return Ok(RequestDisposition::Release);
+    }
     if &request != b"update\n" {
         return Ok(RequestDisposition::Unchanged);
     }
@@ -244,6 +249,8 @@ pub(super) async fn handle_request(
 
 pub(super) enum RequestDisposition {
     Check,
+    #[cfg(target_os = "macos")]
+    Release,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     Checked(super::check::Attempt, Result<UpdateOutput>),
     Continue,

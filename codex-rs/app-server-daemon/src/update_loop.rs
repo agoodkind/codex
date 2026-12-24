@@ -409,6 +409,13 @@ async fn run_with_http(
                         }
                         continue;
                     }
+                    #[cfg(target_os = "macos")]
+                    Ok(manual_update::RequestDisposition::Release) => {
+                        if !checks.retrying() {
+                            next_check = Instant::now();
+                        }
+                        continue;
+                    }
                     Ok(manual_update::RequestDisposition::Stop) => return Ok(()),
                     Ok(disposition) => disposition,
                     Err(_) => manual_update::RequestDisposition::Continue,
