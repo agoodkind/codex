@@ -1,1 +1,1 @@
-{"upstream":"0.180.0","state":"integrating","updated_at":"2026-12-24T19:45:24.528Z","run":"51655378896","detail":"Building 0.180.0+ag.18","url":"https://github.com/agoodkind/codex/actions/runs/51655378896"}
+{"upstream":"0.180.0","state":"blocked","updated_at":"2026-12-24T20:01:05.163Z","run":"51655378896","detail":"Release failed during Build Linux (x86-64) / Run ./.github/actions/fork-linux, Build Linux (ARM64) / Run ./.github/actions/fork-linux","url":"https://github.com/agoodkind/codex/actions/runs/51655378896"}
