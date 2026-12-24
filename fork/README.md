@@ -467,7 +467,7 @@ Fork workflows use major version tags for GitHub Actions when available. Tests a
 
 [Linux toolchain setup](../.github/actions/fork-linux/action.yml) enables `use-tool-cache` to install Zig at a consistent path. With a stable compiler path, `sccache` can reuse C, C++, and assembly results across runs.
 
-Both Linux targets compile on ARM64 runners. For x86-64, the setup installs a pinned musl cross-compiler and verifies its checksum. QEMU emulation lets the ARM64 runner start the x86-64 executable for the startup check. Compiler cache keys include the target because both jobs use the same runner architecture.
+Both Linux targets compile on ARM64 runners. The setup installs a pinned musl cross-compiler for x86-64 and verifies its checksum. The fork publishes a copy of that compiler in an immutable release because the upstream project can replace files in its releases. Do not mark a compiler release as the latest release. Fork updates and version numbers read the latest release. QEMU emulation lets the ARM64 runner start the x86-64 executable for the startup check. Compiler cache keys include the target because both jobs use the same runner architecture.
 
 The setup caches the finished OpenSSL and libcap libraries for each target. A change to the setup scripts or the pinned cross-compiler compiles both libraries again.
 
