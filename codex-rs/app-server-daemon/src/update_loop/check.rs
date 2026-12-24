@@ -232,6 +232,14 @@ impl Schedule {
         }
     }
 
+    /// Every terminal can report the same release. Keep the delay after a failed attempt.
+    #[cfg(target_os = "macos")]
+    pub(super) fn retrying(&self) -> bool {
+        self.last
+            .as_ref()
+            .is_some_and(|report| report.failure.is_some())
+    }
+
     pub(super) fn initial_delay(&self) -> Option<Duration> {
         self.remaining(timestamp())
     }

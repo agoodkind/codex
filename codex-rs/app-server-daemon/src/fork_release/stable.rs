@@ -153,6 +153,29 @@ pub fn rollback(root: &Path, failed_version: &str) -> Result<()> {
     swap(&current, &root.join("previous"))
 }
 
+// The caller may already run inside another async runtime.
+fn on_worker<T: Send, F: Future<Output = Result<T>>>(task: impl FnOnce() -> F + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?
+                    .block_on(task())
+            })
+            .join()
+            .map_err(|_| anyhow::anyhow!("The Codex update worker exited unexpectedly"))?
+    })
+}
+
+/// Ask the managed updater to install a release. Return false if the caller must install it.
+pub fn request_update(root: &Path, version: &str, manual: bool) -> Result<bool> {
+    if !root.ends_with("packages/agoodkind") {
+        return Ok(false);
+    }
+    on_worker(|| crate::update_loop::fork::request_release(root, version, manual))
+}
+
 pub(super) fn install(root: &Path, stage: &Path, version: &str, manual: bool) -> Result<()> {
     let daemon = root.with_file_name("app-server-daemon");
     fs::create_dir_all(&daemon)?;
@@ -168,18 +191,8 @@ pub(super) fn install(root: &Path, stage: &Path, version: &str, manual: bool) ->
     }
     let managed = daemon.join("current").join(BIN);
     if managed.is_file() && executable_version(&managed).is_ok_and(|v| fork_version(&v).is_some()) {
-        return std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()?
-                        .block_on(crate::update_loop::fork::install_shared(
-                            &daemon, stage, version, manual,
-                        ))
-                })
-                .join()
-                .map_err(|_| anyhow::anyhow!("The Codex update worker exited unexpectedly"))?
+        return on_worker(|| {
+            crate::update_loop::fork::install_shared(&daemon, stage, version, manual)
         });
     }
     activate(root, &stage.join("payload"))

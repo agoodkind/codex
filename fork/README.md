@@ -362,7 +362,7 @@ Codex can install a published revision while GitHub builds the next one. It veri
 
 On Apple silicon Macs, the terminal and the managed fork daemon start from the same executable at `~/.codex/packages/agoodkind/current/bin/codex`. The first update converts the old symbolic link into a directory. Later updates replace that directory in one operation. Codex keeps the previous package for recovery. The daemon's versioned directory contains a symbolic link to that executable.
 
-A terminal can start a shared update when it finds a newer release. Disabling automatic daemon updates also prevents a terminal from automatically replacing a managed fork daemon. A manual update still checks the managed update policy.
+When a terminal finds a newer release, it asks the background updater to install it. The terminal installs the release itself if neither the daemon nor its updater is running, or if only the CLI is behind. Disabling automatic daemon updates also prevents a terminal from automatically replacing a managed fork daemon. A manual update still checks the managed update policy.
 
 When the managed local daemon has an update, focused terminals show **Update in 5s · F6 to postpone**. Typing or pasting resets the countdown. Terminals that do not report focus use the same countdown. With `--no-daemon`, the new CLI starts on the next launch.
 
@@ -587,6 +587,7 @@ Fork Rust tests:
 | [Code Mode stores](../codex-rs/code-mode-host/tests/grpc/store_transfer_tests.rs) | `ag_code_mode_transfers_committed_values_across_two_updates`, `ag_code_mode_transfers_an_empty_store`, `ag_code_mode_transfers_values_from_concurrent_and_repeated_cells` |
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
 | [Shared macOS installation](../codex-rs/app-server-daemon/src/fork_release/stable/tests.rs) | `ag_shared_install_migrates_and_replaces_twice_at_the_same_path`, `ag_invalid_candidate_leaves_the_current_package_runnable`, `ag_signed_packages_keep_the_running_daemon_path` |
+| [Update ownership](../codex-rs/app-server-daemon/src/update_loop/owner_tests.rs) | `ag_running_updater_installs_releases_that_terminals_find`, `ag_new_release_request_advances_the_check_but_keeps_retry_delays` |
 | [Daemon deadline](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_restarting_the_updater_never_renews_the_cutover_deadline` |
 | [Private checkpoint](../codex-rs/app-server/src/handoff/cutover.rs) | `ag_cutover_excludes_running_threads_and_rejects_empty_snapshots` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
