@@ -362,7 +362,7 @@ Codex can install a published revision while GitHub builds the next one. It veri
 
 On Apple silicon Macs, the terminal and the managed fork daemon start from the same executable at `~/.codex/packages/agoodkind/current/bin/codex`. The first update converts the old symbolic link into a directory. Later updates replace that directory in one operation. Codex keeps the previous package for recovery. The daemon's versioned directory contains a symbolic link to that executable.
 
-A terminal can start a shared update when it finds a newer release. Disabling automatic daemon updates also prevents a terminal from automatically replacing a managed fork daemon. A manual update still checks the managed update policy.
+A terminal can start a shared update when it finds a newer release. If another process is already installing it, the terminal waits for that update. Disabling automatic daemon updates also prevents a terminal from automatically replacing a managed fork daemon. A manual update still checks the managed update policy.
 
 When the managed local daemon has an update, focused terminals show **Update in 5s · F6 to postpone**. Typing or pasting resets the countdown. Terminals that do not report focus use the same countdown. With `--no-daemon`, the new CLI starts on the next launch.
 
@@ -584,6 +584,7 @@ Fork Rust tests:
 | [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification`, `ag_open_terminal_waits_for_the_config_and_then_restarts`, `ag_open_terminal_detects_consecutive_replacements_at_the_same_path`, `ag_restart_rejects_a_file_replaced_during_verification` |
 | [Configuration check before an update](../codex-rs/app-server-daemon/src/fork_release/config_check_tests.rs) | `ag_config_check_reports_the_reason_without_quoting_the_file`, `ag_config_check_separates_a_crash_from_a_rejected_config`, `ag_config_rejection_expires_when_the_file_or_release_changes` |
 | [Installation with a rejected configuration](../codex-rs/tui/src/fork_update/tests.rs) | `ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads` |
+| [Concurrent installation](../codex-rs/tui/src/fork_update/tests.rs) | `ag_update_by_another_installer_is_not_an_install_failure` |
 | [Code Mode stores](../codex-rs/code-mode-host/tests/grpc/store_transfer_tests.rs) | `ag_code_mode_transfers_committed_values_across_two_updates`, `ag_code_mode_transfers_an_empty_store`, `ag_code_mode_transfers_values_from_concurrent_and_repeated_cells` |
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
 | [Shared macOS installation](../codex-rs/app-server-daemon/src/fork_release/stable/tests.rs) | `ag_shared_install_migrates_and_replaces_twice_at_the_same_path`, `ag_invalid_candidate_leaves_the_current_package_runnable`, `ag_signed_packages_keep_the_running_daemon_path` |

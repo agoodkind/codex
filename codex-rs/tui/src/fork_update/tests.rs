@@ -748,3 +748,41 @@ fn ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads() -> Resu
     assert!(fs::read_link(root.join("current"))?.ends_with("v0.177.3+ag.10"));
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ag_update_by_another_installer_is_not_an_install_failure() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path().join("packages/agoodkind");
+    let daemon = root.with_file_name("app-server-daemon");
+    fs::create_dir_all(&daemon)?;
+    select_running_cli(&root, "v0.177.3+ag.9")?;
+    let lock = File::create(daemon.join("fork-update.lock"))?;
+    lock.lock()?;
+    let payload = package(None);
+    let install_update = |mode| {
+        check(
+            &root,
+            mode,
+            ("0.177.3", 9),
+            now(),
+            |url| metadata_for(url, "published", &payload),
+            |url| download_bytes(url, &payload),
+            |_| Ok(()),
+        )
+    };
+    let health = install_update(Mode::Startup)?;
+    assert_eq!(health.latest.as_deref(), Some("v0.177.3+ag.10"));
+    let error = install_update(Mode::Install)
+        .err()
+        .context("reported success for an update that another process owns")?;
+    assert_eq!(
+        error.to_string(),
+        "Another Codex update is running. Retry after it finishes."
+    );
+    assert_eq!(
+        fs::read_link(root.join("current"))?,
+        Path::new("v0.177.3+ag.9")
+    );
+    Ok(())
+}

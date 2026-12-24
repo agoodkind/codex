@@ -429,7 +429,15 @@ fn check_locked(
                     install::record_rejection(root, &home, rejected, clock)?;
                     return Err(rejected.clone().into());
                 }
-                installed.with_context(|| InstallFailed(tag.clone()))?;
+                match installed {
+                    // The monitor restarts this terminal after the other installer finishes.
+                    Err(error) if error.is::<install::UpdateInProgress>() => {
+                        if mode == Mode::Install {
+                            return Err(error);
+                        }
+                    }
+                    installed => installed.with_context(|| InstallFailed(tag.clone()))?,
+                }
             }
         }
     }

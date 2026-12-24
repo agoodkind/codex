@@ -17,6 +17,18 @@ use std::time::SystemTime;
 
 pub const INTERVAL: Duration = Duration::from_secs(60);
 
+/// Another process owns the update lock. The release itself is valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdateInProgress;
+
+impl std::fmt::Display for UpdateInProgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Another Codex update is running. Retry after it finishes.")
+    }
+}
+
+impl std::error::Error for UpdateInProgress {}
+
 pub fn package_root() -> Result<PathBuf> {
     Ok(std::env::home_dir()
         .context("Cannot locate the home directory")?

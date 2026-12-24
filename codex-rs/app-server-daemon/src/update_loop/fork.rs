@@ -45,9 +45,13 @@ pub(crate) fn claim_update(root: &Path) -> Result<fs::File> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(root.join("fork-update.lock"))?;
-    file.try_lock()
-        .context("Cannot reserve the daemon update. Retry after the current update finishes.")?;
-    Ok(file)
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => Err(fork_release::UpdateInProgress.into()),
+        Err(fs::TryLockError::Error(error)) => {
+            Err(error).context("Cannot reserve the daemon update")
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
