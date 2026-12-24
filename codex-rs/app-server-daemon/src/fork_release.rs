@@ -12,7 +12,6 @@ pub use config_check::check_config;
 pub use config_check::record_rejection;
 pub use config_check::recorded_rejection;
 pub use shared::INTERVAL;
-pub use shared::UpdateInProgress;
 pub use shared::metadata;
 pub use shared::package_root;
 
