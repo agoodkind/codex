@@ -16,11 +16,12 @@ runs:
     - name: Install the x86-64 musl cross-compiler
       uses: jaxxstorm/action-install-gh-release@v4.0.0
       with:
-        repo: userdocs/qbt-musl-cross-make
-        tag: "2652"
+        # Copy of userdocs/qbt-musl-cross-make release 2652. Upstream can replace its files.
+        repo: agoodkind/codex
+        tag: musl-cross-2652
         asset-name: aarch64-x86_64-linux-musl.tar.xz
         binaries-location: x86_64-linux-musl/bin
-        digest: b9c373f07468b1ed7188b4f1119c2cacada6fefba3bd3a560bb45637f52ab1e0
+        digest: 6bbbf8647e563184562d060e645e64072abcf0b49a6688d89f289fd9c7b816b0
     - name: Let the ARM64 runner start x86-64 executables
       uses: docker/setup-qemu-action@v4
       with:
