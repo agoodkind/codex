@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #156](https://github.com/agoodkind/codex/pull/156)
+
+- The `codex-release-stamp` crate compiles the release version and commit into `codex`. A Linux release that changes only those values can reuse the optimized `codex-cli` modules.
+
 ## [PR #155](https://github.com/agoodkind/codex/pull/155)
 
 - On macOS, the background updater installs the package that terminals and the daemon share. A terminal that finds a release asks the updater to install it and restarts after the update finishes. Terminals no longer show a false installation failure.
