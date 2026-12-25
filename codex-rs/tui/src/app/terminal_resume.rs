@@ -23,12 +23,14 @@ use sha2::Sha256;
 // Stay within the minimum full sequence size supported by OSC 7577 terminals.
 const MAX_REPORT_BYTES: usize = 2048;
 const FRAMING_BYTES: usize = "\x1b]7577;:mac=\x1b\\".len() + 64;
+const MANAGED_CLI_FROM_HOME: &str = ".codex/packages/agoodkind/current/bin/codex";
 
 #[derive(Clone, derive_more::Debug)]
 #[debug("Launch([redacted])")]
 pub(crate) struct Launch {
     token: String,
     executable: AbsolutePathBuf,
+    user_home: Option<PathBuf>,
     no_daemon: bool,
 }
 
@@ -46,6 +48,7 @@ impl Launch {
         Some(Self {
             token,
             executable: executable.clone(),
+            user_home: dirs::home_dir(),
             no_daemon,
         })
     }
@@ -91,18 +94,35 @@ impl WriteAccess {
     }
 
     // Check the current installation. The terminal resolves the command on restart.
-    fn allows_installation(&self, exe: &Path) -> Option<()> {
+    fn allows_installation(&self, exe: &Path, user_home: Option<&Path>) -> Option<()> {
         let cwd = std::fs::canonicalize(self.server.cwd.to_abs_path().ok()?).ok()?;
         let project = codex_git_utils::get_git_repo_root(&cwd);
-        if exe.starts_with(project.as_deref().unwrap_or(&cwd)) {
+        if project.as_ref().is_some_and(|root| exe.starts_with(root)) {
+            return None;
+        }
+        // At home, only the managed CLI can share the chat's working directory.
+        let managed_home_session = exe == cwd.join(MANAGED_CLI_FROM_HOME)
+            && user_home
+                .and_then(|home| std::fs::canonicalize(home).ok())
+                .is_some_and(|home| home == cwd);
+        if !managed_home_session && exe.starts_with(&cwd) {
             return None;
         }
         for root in &self.server.roots {
             // Optional workspace directories may not exist yet.
             let root = root.to_abs_path().ok()?;
-            if exe.starts_with(&root)
-                || (root.as_path().try_exists().ok()? && exe.starts_with(root.canonicalize().ok()?))
+            let canonical_root = root
+                .as_path()
+                .try_exists()
+                .ok()?
+                .then(|| root.canonicalize());
+            let canonical_root = canonical_root.transpose().ok()?;
+            if managed_home_session
+                && (root.as_path() == cwd || canonical_root.as_deref() == Some(cwd.as_path()))
             {
+                continue;
+            }
+            if exe.starts_with(&root) || canonical_root.is_some_and(|root| exe.starts_with(root)) {
                 return None;
             }
         }
@@ -208,6 +228,7 @@ impl Reporter {
             // Drop the previous result and clear its record while checking the new context.
             self.probe = self.path.clone().map(|path| {
                 let executable = self.launch.executable.clone();
+                let user_home = self.launch.user_home.clone();
                 let grants = self.grants.clone();
                 Box::pin(async move {
                     // A blank composer needs just one check. Once the first
@@ -219,9 +240,14 @@ impl Reporter {
                             .is_ok_and(crate::app::is_saved_rollout)
                         {
                             return tokio::task::spawn_blocking(move || {
-                                grants
-                                    .iter()
-                                    .all(|g| g.allows_installation(executable.as_path()).is_some())
+                                grants.iter().all(|grant| {
+                                    grant
+                                        .allows_installation(
+                                            executable.as_path(),
+                                            user_home.as_deref(),
+                                        )
+                                        .is_some()
+                                })
                             })
                             .await
                             .unwrap_or(false);
@@ -266,7 +292,7 @@ impl Reporter {
             // Let resume choose its backend again unless the launch disabled the daemon.
             let id = thread_id.to_string();
             body.push_str("argv=");
-            // [ag] Rex matches its built-in resume rule against the literal program name.
+            // [ag] The terminal can match the program name against its resume rules.
             STANDARD.encode_string("codex", &mut body);
             let flag = self.launch.no_daemon.then_some("--no-daemon");
             for arg in ["resume", &id].into_iter().chain(flag) {
