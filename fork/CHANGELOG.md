@@ -2,6 +2,13 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #157](https://github.com/agoodkind/codex/pull/157)
+
+- Up moves waiting messages into the composer without stopping the turn. The new `turn/steer/withdraw` request returns a message sent with Enter if the model has not read it. Cloud and older servers do not support the request.
+- Ctrl+Enter or Ctrl+X Ctrl+S stops the current response and sends the waiting messages and the draft as one new turn. `tui.keymap.chat.send_queued_now` changes the shortcut. Cloud chats do not support it.
+- Outside Cloud chats, Esc sends waiting Tab messages in order and keeps the draft. Before, Esc moved them into the composer without sending them.
+- New `ag_` tests cover each shortcut and the server request. Existing tests that press Up with a message queued expect the message to return.
+
 ## [PR #156](https://github.com/agoodkind/codex/pull/156)
 
 - The `codex-release-stamp` crate compiles the release version and commit into `codex`. A Linux release that changes only those values can reuse the optimized `codex-cli` modules.
