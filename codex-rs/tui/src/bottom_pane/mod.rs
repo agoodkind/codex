@@ -657,6 +657,10 @@ impl BottomPane {
         // Show the first shortcut from the same keymap ChatWidget uses to handle queued edits.
         self.pending_input_preview
             .set_edit_binding(keymap.primary_hint(KeymapContext::Chat, "edit_queued_message"));
+        // [ag] Up leaves the first line of the draft to take back messages.
+        let hints = &mut self.pending_input_preview.queue_hints;
+        hints.take_back = keymap.primary_hint(KeymapContext::Editor, "move_up");
+        hints.send_now = keymap.primary_hint(KeymapContext::Chat, "send_queued_now");
         let interrupt_binding = keymap.primary_hint(KeymapContext::Chat, "interrupt_turn");
         self.pending_input_preview
             .set_interrupt_binding(interrupt_binding);
@@ -1271,6 +1275,7 @@ impl BottomPane {
     }
 
     pub(crate) fn set_composer_restricted_input_mode(&mut self, mode: Option<RestrictedInputMode>) {
+        self.pending_input_preview.queue_hints.restricted = mode.is_some();
         self.composer.set_restricted_input_mode(mode);
     }
 

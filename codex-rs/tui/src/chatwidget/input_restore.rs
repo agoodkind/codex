@@ -519,10 +519,14 @@ impl ChatWidget {
             self.request_redraw();
             return;
         }
+        // [ag] Esc and send now leave waiting messages queued to send next.
+        let send_follow_ups = self.prepare_follow_ups_after_interrupt(retry_requested, reason);
         // A receipt can arrive between Esc and the interruption.
         let retry = retry_requested && !self.input_queue.pending_steers.is_empty();
         let steer_notice = if retry {
             Some("Model interrupted to submit steer instructions.")
+        } else if send_follow_ups {
+            Some("Model interrupted to send queued messages.")
         } else if !retry_requested || reason == TurnAbortReason::BudgetLimited {
             None
         } else if has_outstanding_input || self.turn_lifecycle.admitted_turn_id.is_some() {
@@ -531,6 +535,12 @@ impl ChatWidget {
             Some("Interrupted. Send a follow-up to continue.")
         };
         self.show_interrupt(reason, turn_id, steer_notice);
+        if send_follow_ups {
+            self.maybe_send_next_queued_input();
+            self.refresh_pending_input_preview();
+            self.request_redraw();
+            return;
+        }
         self.recover_interrupted_input(retry);
     }
 
@@ -815,7 +825,7 @@ impl ChatWidget {
     /// placeholders in a stable order and rebase text element byte ranges so the restored composer
     /// state stays aligned with the merged attachment list. Returns `None` when there is nothing to
     /// restore.
-    fn drain_pending_messages_for_restore(&mut self) -> Option<ThreadComposerState> {
+    pub(super) fn drain_pending_messages_for_restore(&mut self) -> Option<ThreadComposerState> {
         if self.input_queue.pending_steers.is_empty() && !self.has_queued_follow_up_messages() {
             return None;
         }

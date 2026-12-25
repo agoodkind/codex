@@ -2951,16 +2951,12 @@ async fn cloud_startup_loss_holds_input_and_preserves_event_order() -> Result<()
                 vec!["follow-up"]
             };
             assert_eq!(app.chat_widget.queued_user_message_texts(), expected);
-            if stale {
-                app.chat_widget.handle_key_event(KeyCode::Up.into());
-                assert_eq!(app.chat_widget.composer_text_with_pending(), "later");
-            }
-            // Local recall belongs to the original composer. The navigation case
-            // checks its restored queue and the prompt entered after returning.
-            if !matches!(case, ReturnAfterNewerTurn) {
-                app.chat_widget.handle_key_event(KeyCode::Up.into());
-                assert_eq!(app.chat_widget.composer_text_with_pending(), "initial");
-            }
+            // [ag] Up takes back the follow-ups before it opens message history.
+            app.chat_widget.handle_key_event(KeyCode::Up.into());
+            assert_eq!(
+                app.chat_widget.composer_text_with_pending(),
+                expected.join("\n")
+            );
         } else {
             app.drain_outgoing_thread_events(/*reattached*/ None).await;
             assert!(!app.chat_widget.is_task_running_for_test());

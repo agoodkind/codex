@@ -49,6 +49,28 @@ impl AppServerSession {
         self.fork.hook_context = (!values.is_empty()).then_some(values);
     }
 
+    /// Take back steers that the model has not read. Returns the removed client IDs.
+    pub(crate) async fn withdraw_steers(
+        &mut self,
+        thread_id: ThreadId,
+        turn_id: String,
+        client_ids: &[String],
+    ) -> Result<Vec<String>> {
+        let request_id = self.next_request_id();
+        let response: codex_app_server_protocol::TurnSteerWithdrawResponse = self
+            .request_handle
+            .request_typed(ClientRequest::TurnSteerWithdraw {
+                request_id,
+                params: codex_app_server_protocol::TurnSteerWithdrawParams {
+                    thread_id: thread_id.to_string(),
+                    turn_id,
+                    client_user_message_ids: client_ids.to_vec(),
+                },
+            })
+            .await?;
+        Ok(response.withdrawn)
+    }
+
     pub(crate) async fn switch_turn_mode(
         &mut self,
         thread_id: ThreadId,

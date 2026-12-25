@@ -58,6 +58,8 @@ use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod editing;
+// [ag] See fork.rs.
+mod fork;
 mod hyperlinks;
 mod mouse;
 mod paste_anchor;

@@ -139,6 +139,10 @@ async fn lost_mutation_reply_preserves_work_without_resubmitting() -> Result<()>
         (history.session_id, history.text),
         (id.to_string(), "only once".into())
     );
+    // [ag] Each frame sets this mode, which hides the shortcuts that need the server.
+    app.chat_widget.set_composer_restricted_input_mode(Some(
+        crate::bottom_pane::RestrictedInputMode::Disconnected,
+    ));
     assert_snapshot!(
         "offline_draft",
         format!(

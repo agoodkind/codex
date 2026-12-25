@@ -241,6 +241,8 @@ pub struct TuiChatKeymap {
     pub next_permission_mode: Option<KeybindingsSpec>,
     /// Move up through pending async questions, then edit the most recently queued message.
     pub edit_queued_message: Option<KeybindingsSpec>,
+    /// [ag] Stop the current response and send queued messages with the draft.
+    pub send_queued_now: Option<KeybindingsSpec>,
     /// Move back through pending async questions toward the composer.
     pub prompt_stack_back: Option<KeybindingsSpec>,
     /// Skip the focused question.

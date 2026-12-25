@@ -42,6 +42,14 @@ impl UpdateBarrier {
 }
 
 impl CodexThread {
+    /// [ag] Take back steers that the model has not read. Returns the removed client IDs.
+    pub async fn withdraw_steers(&self, turn_id: &str, client_ids: &[String]) -> Vec<String> {
+        self.session
+            .input_queue
+            .withdraw_user_input(&self.session.active_turn, turn_id, client_ids)
+            .await
+    }
+
     /// [ag] Capture the original shell variables for a single in-flight turn.
     pub async fn active_turn_launch_environment(
         &self,

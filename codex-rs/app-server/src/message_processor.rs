@@ -2024,6 +2024,12 @@ impl MessageProcessor {
                     .turn_steer(&request_id, params, &self.thread_processor.background_tasks)
                     .await
             }
+            // [ag] Take back steers that the model has not read.
+            ClientRequest::TurnSteerWithdraw { params, .. } => {
+                self.turn_processor
+                    .turn_steer_withdraw(&request_id, params)
+                    .await
+            }
             ClientRequest::TurnModeSwitch { params, .. } => {
                 self.turn_processor
                     .turn_mode_switch(&request_id, params)

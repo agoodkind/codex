@@ -382,6 +382,7 @@ define_runtime_action_bindings! {
         previous_permission_mode,
         next_permission_mode,
         edit_queued_message,
+        send_queued_now,
         prompt_stack_back,
         skip_question,
     ],

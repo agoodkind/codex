@@ -214,6 +214,8 @@ pub(crate) struct ChatKeymap {
     pub(crate) next_permission_mode: Vec<KeyBinding>,
     /// Move forward through async questions, then edit the most recently queued message.
     pub(crate) edit_queued_message: Vec<KeyBinding>,
+    /// [ag] Stop the current response and send queued messages with the draft.
+    pub(crate) send_queued_now: Vec<KeyBinding>,
     /// Move back through async questions toward the composer.
     pub(crate) prompt_stack_back: Vec<KeyBinding>,
     /// Skip the focused question.
@@ -895,6 +897,21 @@ impl RuntimeKeymap {
             })
             .collect();
 
+        // [ag] This default yields to existing custom keys and chord prefixes.
+        let send_queued_now_defaults: Vec<_> = defaults
+            .chat
+            .send_queued_now
+            .iter()
+            .copied()
+            .filter(|binding| {
+                !configured_context_binding_is_used(keymap, *binding)
+                    && !configured_main_surface_alias_is_used(keymap, "ctrl-enter")
+                    && !chords.bindings.iter().any(|chord| {
+                        chord.chord.prefix.normalized_parts() == binding.normalized_parts()
+                    })
+            })
+            .collect();
+
         let app = AppKeymap {
             change_host: resolve_bindings(
                 keymap.global.change_host.as_ref(),
@@ -1112,6 +1129,11 @@ impl RuntimeKeymap {
                 keymap.chat.edit_queued_message.as_ref(),
                 &defaults.chat.edit_queued_message,
                 "tui.keymap.chat.edit_queued_message",
+            )?,
+            send_queued_now: resolve_bindings(
+                keymap.chat.send_queued_now.as_ref(),
+                &send_queued_now_defaults,
+                "tui.keymap.chat.send_queued_now",
             )?,
             prompt_stack_back: resolve_local!(keymap, defaults, chat, prompt_stack_back),
             skip_question: resolve_local!(keymap, defaults, chat, skip_question),
@@ -2131,6 +2153,7 @@ impl RuntimeKeymapData {
                 previous_permission_mode: default_bindings![],
                 next_permission_mode: default_bindings![],
                 edit_queued_message: default_bindings![shift(KeyCode::Left), alt(KeyCode::Up)],
+                send_queued_now: default_bindings![ctrl(KeyCode::Enter)],
                 prompt_stack_back: default_bindings![shift(KeyCode::Right), alt(KeyCode::Down)],
                 skip_question: default_bindings![ctrl(KeyCode::Char(']'))],
             },
@@ -2687,6 +2710,7 @@ on another keyboard layout. Choose an ASCII key for consent actions."
                 "chat.edit_queued_message",
                 self.chat.edit_queued_message.as_slice(),
             ),
+            ("chat.send_queued_now", self.chat.send_queued_now.as_slice()),
             (
                 "chat.prompt_stack_back",
                 self.chat.prompt_stack_back.as_slice(),

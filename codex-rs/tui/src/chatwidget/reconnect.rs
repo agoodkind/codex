@@ -31,6 +31,7 @@ impl ChatWidget {
                 editor.delivery_enabled = writable;
             }
             self.thread_stream_disconnected = false;
+            self.refresh_queue_hints();
             self.pending_cloud_thread = None;
             self.set_composer_restricted_input_mode(/*mode*/ None);
             if !self.has_cloud_task_submission() {

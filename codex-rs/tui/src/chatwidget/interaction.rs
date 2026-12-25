@@ -418,6 +418,11 @@ impl ChatWidget {
             return KeyEventAction::None;
         }
 
+        // [ag] Take back or send the messages that wait behind this turn.
+        if self.handle_queue_key(key_event) {
+            return KeyEventAction::None;
+        }
+
         const REVIEW_STEER_UNAVAILABLE_MESSAGE: &str = "Steer messages aren't supported during /review. Press Ctrl+C now to cancel the review.";
 
         let interrupt = self.chat_keymap.interrupt_turn.is_pressed(key_event);
@@ -433,6 +438,14 @@ impl ChatWidget {
             return KeyEventAction::None;
         }
 
+        // [ag] Esc also sends Tab follow-ups. A steer that just arrived absorbs one Esc.
+        let send_follow_ups = interrupt && self.esc_sends_follow_ups(key_event);
+        if send_follow_ups
+            && self.input_queue.pending_steers.is_empty()
+            && self.ignore_late_interrupt(key_event, activation_key)
+        {
+            return KeyEventAction::None;
+        }
         let pending = &self.input_queue.pending_steers;
         let retry_queued = interrupt
             && self
@@ -442,14 +455,15 @@ impl ChatWidget {
                 .filter_map(QueuedUserMessage::steer_turn_id)
                 .any(|turn| Some(turn) == self.last_turn_id());
         if interrupt
-            && (!pending.is_empty() || retry_queued)
+            && (!pending.is_empty() || retry_queued || send_follow_ups)
             && self.bottom_pane.is_task_running()
             && self.bottom_pane.no_modal_or_popup_active()
             && !self.should_handle_vim_insert_escape(key_event)
         {
             // Esc still stops the turn when the only steer is waiting for a receipt.
-            self.input_queue.submit_pending_steers_after_interrupt =
-                retry_queued || pending.iter().any(|steer| !steer.needs_confirmation);
+            self.input_queue.submit_pending_steers_after_interrupt = send_follow_ups
+                || retry_queued
+                || pending.iter().any(|steer| !steer.needs_confirmation);
             if self.submit_op(AppCommand::interrupt()) {
                 self.pause_active_goal_for_interrupt();
             } else {

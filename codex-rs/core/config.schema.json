@@ -6144,6 +6144,7 @@
               "prompt_stack_back": null,
               "scroll_down": null,
               "scroll_up": null,
+              "send_queued_now": null,
               "skip_question": null,
               "toggle_voice": null,
               "toggle_voice_mute": null
@@ -6817,6 +6818,14 @@
           ],
           "description": "Scroll the fullscreen chat up by one row."
         },
+        "send_queued_now": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeybindingsSpec"
+            }
+          ],
+          "description": "[ag] Stop the current response and send queued messages with the draft."
+        },
         "skip_question": {
           "allOf": [
             {
@@ -7443,6 +7452,7 @@
             "prompt_stack_back": null,
             "scroll_down": null,
             "scroll_up": null,
+            "send_queued_now": null,
             "skip_question": null,
             "toggle_voice": null,
             "toggle_voice_mute": null

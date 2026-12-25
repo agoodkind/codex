@@ -2155,6 +2155,13 @@ pub(crate) enum AppEvent {
     /// Open the custom prompt option from the review popup.
     OpenReviewCustomPrompt,
 
+    // [ag] Take back steers that the model has not read.
+    WithdrawSteers {
+        thread_id: ThreadId,
+        turn_id: String,
+        client_ids: Vec<String>,
+    },
+
     SwitchTurnMode {
         thread_id: ThreadId,
         turn_id: String,

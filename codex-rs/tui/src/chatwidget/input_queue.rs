@@ -5,6 +5,9 @@
 
 use std::collections::VecDeque;
 
+// [ag] See fork.rs.
+mod fork;
+
 use super::MessageDelivery;
 use super::PendingSteer;
 use super::QueuedUserMessage;
@@ -23,6 +26,7 @@ pub(super) struct PendingInputPreview {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct InputQueueState {
+    pub(super) fork: fork::QueueForkState,
     /// Client IDs still in the widget's app mailbox, in submission order.
     pub(super) awaiting_dispatch: Vec<(String, super::user_messages::DispatchReceipt)>,
     pub(super) startup_mode: super::startup_submission::StartupMode,
@@ -157,6 +161,7 @@ impl InputQueueState {
         self.rejected_steer_history_records.clear();
         self.pending_steers.clear();
         self.submit_pending_steers_after_interrupt = false;
+        self.fork = Default::default();
         self.rate_limit_recovery_pending = false;
     }
 

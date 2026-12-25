@@ -60,6 +60,7 @@ pub(in crate::keymap) fn register(
         (Global, "choose_cloud_environment", Char('e'), "e"),
         (Global, "open_agents", Char('a'), "a"),
         (Global, "hide_all_sidebars", Char('o'), "o"),
+        (Chat, "send_queued_now", Char('s'), "ctrl-s"),
     ] {
         if remaining == 0 {
             break;
@@ -82,7 +83,12 @@ pub(in crate::keymap) fn register(
                 action,
                 chord: KeyChord {
                     prefix,
-                    completion: crate::key_hint::KeyBinding::from_event(completion.into()),
+                    // [ag] Send now is the only default that ends with a Ctrl key.
+                    completion: if name == "send_queued_now" {
+                        crate::key_hint::ctrl(completion)
+                    } else {
+                        crate::key_hint::KeyBinding::from_event(completion.into())
+                    },
                 },
                 spec: format!("leader {spec}"),
             };

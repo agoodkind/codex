@@ -76,7 +76,10 @@ fn queue_goal_with_large_paste(chat: &mut ChatWidget, paste: String) {
 fn recall_latest_after_clearing(chat: &mut ChatWidget) -> String {
     chat.bottom_pane
         .set_composer_text(String::new(), Vec::new(), Vec::new());
+    // [ag] Up takes back queued messages first. Set them aside to read history.
+    let queue = std::mem::take(&mut chat.input_queue);
     chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    chat.input_queue = queue;
     chat.bottom_pane.composer_text()
 }
 
