@@ -1,0 +1,7 @@
+load("//:defs.bzl", "codex_rust_crate")
+
+codex_rust_crate(
+    name = "release-stamp",
+    crate_name = "codex_release_stamp",
+    rustc_env_files = ["//bazel/build-info:build-commit-env"],
+)

@@ -104,6 +104,7 @@ members = [
     "ollama",
     "process-hardening",
     "realtime-webrtc",
+    "release-stamp",
     "voice-host",
     "protocol",
     "protocol/tests/support",
@@ -305,6 +306,7 @@ codex-protocol = { path = "protocol" }
 codex-protocol-test-support = { path = "protocol/tests/support" }
 codex-prompts = { path = "prompts" }
 codex-queue-extension = { path = "ext/queue" }
+codex-release-stamp = { path = "release-stamp" }
 codex-responses-api-proxy = { path = "responses-api-proxy" }
 codex-response-debug-context = { path = "response-debug-context" }
 codex-rmcp-client = { path = "rmcp-client" }

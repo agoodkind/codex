@@ -2745,6 +2745,7 @@ dependencies = [
  "codex-network-proxy",
  "codex-plugin",
  "codex-protocol",
+ "codex-release-stamp",
  "codex-responses-api-proxy",
  "codex-rmcp-client",
  "codex-rollout",
@@ -5056,6 +5057,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "codex-release-stamp"
+version = "0.180.0"
+dependencies = [
+ "codex-build-info",
 ]
 
 [[package]]

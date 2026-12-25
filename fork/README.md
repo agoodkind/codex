@@ -499,7 +499,7 @@ Before packaging, each Linux job runs `codex --version` on the executable that i
 
 Both Linux targets link with LLD.
 
-LLD runs ThinLTO for macOS and Linux releases. It caches each optimized module, and the next release reuses the modules that did not change. The `codex-allocator` crate selects the memory allocator because LLD copies allocator functions into most modules. In the executable crate, the commit ID would change those modules in every Linux release.
+LLD runs ThinLTO for macOS and Linux releases. It caches each optimized module, and the next release reuses the modules that did not change. The `codex-release-stamp` crate compiles the version and commit ID into `codex`. In the executable crate, those values would make LLD optimize its four large modules again in every Linux release. The `codex-allocator` crate selects the memory allocator because LLD copies allocator functions into most modules.
 
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
