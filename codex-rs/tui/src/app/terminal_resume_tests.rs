@@ -130,6 +130,98 @@ async fn ag_osc_7577_reports_saved_threads_per_full_access_pane() -> color_eyre:
 
 #[cfg(unix)]
 #[tokio::test]
+async fn ag_resume_reports_a_saved_home_chat_from_the_managed_cli() -> color_eyre::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let home = directory.path().canonicalize()?;
+    let app = full_access_chat(&home).await?;
+    let id = {
+        let (mut chat, _) = app.terminal_resume_candidate().await.unwrap();
+        let home_root = chat.cwd.clone();
+        chat.runtime_workspace_roots.push(home_root);
+        let roots = chat.runtime_workspace_roots.clone();
+        Arc::make_mut(chat.confirmed_permissions.as_mut().unwrap()).roots = roots;
+        chat.thread_id.to_string()
+    };
+    let mut client = launch(TOKEN.into(), &home.join(MANAGED_CLI_FROM_HOME)).unwrap();
+    client.user_home = Some(home.clone());
+    client.no_daemon = false;
+    let mut reporter = Reporter::new(client);
+    let mut output = Vec::new();
+    reporter.update_from_app(&app, &mut output).await;
+    reporter.check_save().await.unwrap();
+    reporter.update_from_app(&app, &mut output).await;
+    let argv = ["codex", "resume", &id]
+        .map(|arg| STANDARD.encode(arg))
+        .join(",");
+    let cwd = STANDARD.encode(home.to_str().unwrap());
+    assert!(std::str::from_utf8(&output)?.contains(&format!(":argv={argv}:cwd={cwd}:mac=")));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn ag_home_resume_keeps_executable_location_checks() -> color_eyre::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let home = directory.path().canonicalize()?;
+    let managed_cli = home.join(MANAGED_CLI_FROM_HOME);
+    let home_root = PathUri::from_host_native_path(&home)?;
+    let mut session = confirmed_session(&home);
+    session.permission_profile = PermissionProfile::Disabled;
+    let permissions = Arc::make_mut(session.confirmed_permissions.as_mut().unwrap());
+    permissions.profile = PermissionProfile::Disabled;
+    permissions.roots.push(home_root.clone());
+    session.runtime_workspace_roots.push(home_root);
+    let grant = WriteAccess::for_session(&session).unwrap();
+
+    let project_cli = home.join("project/codex");
+    std::fs::create_dir_all(project_cli.parent().unwrap())?;
+    std::fs::write(&project_cli, "")?;
+    std::fs::create_dir_all(managed_cli.parent().unwrap())?;
+    std::os::unix::fs::symlink(&project_cli, &managed_cli)?;
+    assert!(
+        grant
+            .allows_installation(&managed_cli.canonicalize()?, Some(&home))
+            .is_none()
+    );
+    std::fs::remove_file(&managed_cli)?;
+    std::fs::write(&managed_cli, "")?;
+    assert!(
+        grant
+            .allows_installation(&managed_cli, Some(&home))
+            .is_some()
+    );
+    assert!(grant.allows_installation(&managed_cli, None).is_none());
+
+    let package_root = managed_cli.parent().unwrap().parent().unwrap();
+    let extra_root = PathUri::from_host_native_path(package_root)?;
+    session.runtime_workspace_roots.push(extra_root.clone());
+    Arc::make_mut(session.confirmed_permissions.as_mut().unwrap())
+        .roots
+        .push(extra_root);
+    let grant = WriteAccess::for_session(&session).unwrap();
+    assert!(
+        grant
+            .allows_installation(&managed_cli, Some(&home))
+            .is_none()
+    );
+    session.runtime_workspace_roots.pop();
+    Arc::make_mut(session.confirmed_permissions.as_mut().unwrap())
+        .roots
+        .pop();
+
+    std::fs::create_dir(home.join(".git"))?;
+    std::fs::write(home.join(".git/HEAD"), "ref: refs/heads/main\n")?;
+    let grant = WriteAccess::for_session(&session).unwrap();
+    assert!(
+        grant
+            .allows_installation(&managed_cli, Some(&home))
+            .is_none()
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn ag_full_access_excludes_project_and_workspace_installations() -> color_eyre::Result<()> {
     let project = tempfile::tempdir()?;
     let workspace = tempfile::tempdir()?;
