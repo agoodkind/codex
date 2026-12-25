@@ -160,6 +160,7 @@ impl ChatWidget {
     pub(crate) fn hold_cloud_input(&mut self) {
         self.pending_cloud_status = None;
         self.thread_stream_disconnected = true;
+        self.refresh_queue_hints();
         self.requeue_image_submission();
     }
 

@@ -557,6 +557,7 @@ impl ChatWidget {
         if let Some(questions) = &mut self.bottom_pane.questions {
             questions.has_queued_messages = has_queued;
         }
+        self.refresh_queue_hints();
         let mut preview = self.input_queue.preview();
         if let Some(pending) = &self.pending_image_submission {
             preview.queued_messages.insert(

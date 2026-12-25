@@ -28,6 +28,7 @@ expression: "rendered_receipts.join(\"\\n\\n\")"
 • Queued follow-up inputs
   ↳ follow up
     ⇧← edit last queued message
+    ⌃enter send now
 
 › Ask Codex to do anything
 
@@ -49,6 +50,7 @@ expression: "rendered_receipts.join(\"\\n\\n\")"
 • Queued follow-up inputs
   ↳ follow up
     ⇧← edit last queued message
+    ⌃enter send now
 
 › Ask Codex to do anything
 

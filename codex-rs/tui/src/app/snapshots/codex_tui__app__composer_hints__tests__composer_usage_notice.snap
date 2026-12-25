@@ -53,7 +53,6 @@ Conversation
   tab to queue
 
 80 columns, 18 rows, running=true, queued=true
-Conversation row 18
 Conversation row 19
 
 ⚠ Heads up, you have less than 5% of your 5h limit left. Run /status for a
@@ -64,6 +63,7 @@ Conversation row 19
 • Queued follow-up inputs
   ↳ queued follow-up
     ⇧← edit last queued message
+    ↑ take back · ⌃enter send now
                                              ⚠ 5h limit: only 2% left · /status
 
 › draft stays

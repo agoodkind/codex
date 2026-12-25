@@ -11,6 +11,9 @@ use crate::render::renderable::Renderable;
 use crate::wrapping::RtOptions;
 use crate::wrapping::adaptive_wrap_lines;
 
+// [ag] See fork.rs.
+pub(super) mod fork;
+
 /// Widget that displays pending steers plus follow-up inputs held while a turn is in progress.
 ///
 /// The widget renders pending steers first, then rejected steers that will be
@@ -29,6 +32,7 @@ pub(crate) struct PendingInputPreview {
     pub(super) edit_binding: Option<key_hint::ShortcutHint>,
     /// Key combination rendered for immediately interrupting and sending steers.
     interrupt_binding: Option<key_hint::ShortcutHint>,
+    pub(super) queue_hints: fork::QueueHints,
 }
 
 enum QuestionPresence {
@@ -47,6 +51,7 @@ impl PendingInputPreview {
             queued_messages: Vec::new(),
             edit_binding: Some(key_hint::shift(KeyCode::Left).into()),
             interrupt_binding: Some(key_hint::plain(KeyCode::Esc).into()),
+            queue_hints: Default::default(),
         }
     }
 
@@ -179,6 +184,11 @@ impl PendingInputPreview {
             hint.spans.extend(edit_binding.spans());
             hint.spans.push(" edit last queued message".dim());
             lines.push(HyperlinkLine::new(hint));
+        }
+
+        // [ag] Answers to questions have their own shortcuts.
+        if !has_questions {
+            lines.extend(self.queue_hints.line());
         }
 
         (HyperlinkRows::from(lines), hint_height)

@@ -2,11 +2,11 @@
 source: tui/src/keymap_setup.rs
 expression: snapshot
 ---
-tab: All (164 selectable)
+tab: All (165 selectable)
 tab: Common (20 selectable)
 tab: Customized (0) (0 selectable)
 tab: Unbound (7) (7 selectable)
-tab: App (24 selectable)
+tab: App (25 selectable)
 tab: Composer (8 selectable)
 tab: Editor (17 selectable)
 tab: Vim (72 selectable)

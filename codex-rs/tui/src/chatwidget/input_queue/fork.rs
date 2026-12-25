@@ -1,0 +1,348 @@
+//! [ag] Take back or send the messages that wait behind a running turn.
+//!
+//! Up moves every waiting message into the composer without stopping the turn. The server
+//! already has the steers. It returns only those that the model has not read.
+//! Esc stops the turn and sends waiting messages in order. Send now also includes the draft
+//! and combines messages up to the first queued command into one turn.
+
+use super::super::user_messages::merge_user_messages_with_history_record;
+use super::super::user_messages::remap_colliding_paste_placeholders;
+use super::super::user_messages::user_message_for_restore;
+use super::super::*;
+use super::MessageDelivery;
+use super::PendingSteer;
+use super::QueuedInputAction;
+use super::QueuedUserMessage;
+use super::UserMessageHistoryRecord;
+use super::UserMessageSource;
+use std::collections::HashSet;
+use std::collections::VecDeque;
+
+const FLASH_DURATION: Duration = Duration::from_secs(3);
+
+/// Fork state in the input queue.
+#[derive(Clone, Debug, Default)]
+pub(in crate::chatwidget) struct QueueForkState {
+    /// Combine waiting messages when the interrupt that sends them completes.
+    combine_after_interrupt: bool,
+}
+
+/// A steer can leave the server only before the model reads it.
+fn can_withdraw(steer: &PendingSteer) -> bool {
+    !steer.needs_confirmation
+        && !steer.optimistically_rendered
+        && steer.source != UserMessageSource::QuestionAnswer
+}
+
+fn is_shell_command(message: &QueuedUserMessage) -> bool {
+    match message.action {
+        QueuedInputAction::RunShell => true,
+        QueuedInputAction::Plain => message.user_message.text.starts_with('!'),
+        _ => false,
+    }
+}
+
+/// The server may already have these messages. Only a receipt can settle them.
+fn awaits_receipt(message: &QueuedUserMessage) -> bool {
+    message.is_unconfirmed() || matches!(message.delivery, MessageDelivery::AwaitingAttachment(_))
+}
+
+/// Commands and answers must stay separate from ordinary messages.
+fn can_combine(message: &QueuedUserMessage) -> bool {
+    matches!(
+        message.source,
+        UserMessageSource::Prompt | UserMessageSource::DirectEnter
+    ) && message.delivery == MessageDelivery::Unsent
+        && message.prepared_images.is_none()
+        && match message.action {
+            QueuedInputAction::Literal => true,
+            QueuedInputAction::Plain => !is_shell_command(message),
+            _ => false,
+        }
+}
+
+impl ChatWidget {
+    /// Handle the keys that take back or send waiting messages.
+    pub(in crate::chatwidget) fn handle_queue_key(&mut self, key: KeyEvent) -> bool {
+        if key.kind != KeyEventKind::Press
+            || self.blocks_direct_input
+            || self.dot_room.is_some()
+            || !self.bottom_pane.no_modal_or_popup_active()
+        {
+            return false;
+        }
+        if self.chat_keymap.send_queued_now.is_pressed(key) {
+            self.send_queued_now();
+            return true;
+        }
+        if self.has_messages_to_take_back() && self.bottom_pane.moves_above_first_line(key) {
+            self.take_back_queued_messages();
+            return true;
+        }
+        false
+    }
+
+    fn has_messages_to_take_back(&self) -> bool {
+        let takes_back_shell = self.takes_back_shell_command();
+        self.pending_image_submission.is_some()
+            || !self.input_queue.rejected_steers_queue.is_empty()
+            || self.withdrawable_steers().next().is_some()
+            || self.input_queue.queued_user_messages.iter().any(|message| {
+                !awaits_receipt(message) && (takes_back_shell || !is_shell_command(message))
+            })
+    }
+
+    /// A shell command cannot share the composer with other text.
+    fn takes_back_shell_command(&self) -> bool {
+        self.composer_is_empty()
+            && self.pending_image_submission.is_none()
+            && self.input_queue.pending_steers.is_empty()
+            && self.input_queue.rejected_steers_queue.is_empty()
+            && self.input_queue.queued_user_messages.len() == 1
+    }
+
+    fn take_back_queued_messages(&mut self) {
+        if self.block_recovered_recall() {
+            return;
+        }
+        let takes_back_shell = self.takes_back_shell_command();
+        self.requeue_image_submission();
+        self.request_steer_withdrawal();
+
+        // The server answers for the steers. Leave them in the list until then.
+        let steers = std::mem::take(&mut self.input_queue.pending_steers);
+        let kept = self.split_off_queued_messages(|message| {
+            awaits_receipt(message) || (is_shell_command(message) && !takes_back_shell)
+        });
+        let restored = self.drain_pending_messages_for_restore();
+        self.input_queue.pending_steers = steers;
+        self.append_queued_messages(kept);
+
+        if let Some(composer) = restored {
+            self.restore_composer_state(composer);
+            self.refresh_startup_recovery();
+        }
+        self.refresh_pending_input_preview();
+        self.request_redraw();
+    }
+
+    fn withdrawable_steers(&self) -> impl Iterator<Item = &PendingSteer> {
+        let cloud = self.thread_params_mode == crate::ThreadParamsMode::Cloud;
+        self.input_queue
+            .pending_steers
+            .iter()
+            .filter(move |steer| !cloud && can_withdraw(steer))
+    }
+
+    /// Show each shortcut only while it works.
+    pub(in crate::chatwidget) fn refresh_queue_hints(&mut self) {
+        let connected = !self.thread_stream_disconnected;
+        let cloud = self.thread_params_mode == crate::ThreadParamsMode::Cloud;
+        let take_back = connected && self.has_messages_to_take_back();
+        self.bottom_pane
+            .set_queue_hints(take_back, /*send_now*/ connected && !cloud);
+    }
+
+    fn request_steer_withdrawal(&self) {
+        let client_ids: Vec<_> = self
+            .withdrawable_steers()
+            .map(|steer| steer.client_id.clone())
+            .collect();
+        if !client_ids.is_empty()
+            && let Some(thread_id) = self.thread_id()
+            && let Some(turn_id) = self.last_turn_id()
+        {
+            self.app_event_tx.send(AppEvent::WithdrawSteers {
+                thread_id,
+                turn_id: turn_id.to_owned(),
+                client_ids,
+            });
+        }
+    }
+
+    /// Restore the steers that the server removed, ahead of the current draft.
+    pub(crate) fn finish_steer_withdrawal(
+        &mut self,
+        requested: &[String],
+        result: color_eyre::Result<Vec<String>>,
+    ) {
+        let withdrawn = match result {
+            Ok(withdrawn) => withdrawn,
+            Err(error) => {
+                tracing::warn!(%error, "failed to take back steers");
+                self.show_queue_notice("This server cannot return messages sent with Enter.");
+                return;
+            }
+        };
+        let messages: Vec<_> = requested
+            .iter()
+            .filter(|id| withdrawn.contains(id))
+            .filter_map(|id| self.input_queue.take_pending_steer(id))
+            .map(|steer| user_message_for_restore(steer.user_message, &steer.history_record))
+            .collect();
+        if messages.len() < requested.len() {
+            self.show_queue_notice("Codex already read some of these messages.");
+        }
+        if !messages.is_empty() {
+            self.restore_user_message_to_composer(merge_user_messages(messages));
+            self.refresh_startup_recovery();
+        }
+        self.refresh_pending_input_preview();
+        self.request_redraw();
+    }
+
+    fn show_queue_notice(&mut self, text: &'static str) {
+        self.bottom_pane
+            .show_footer_flash(text.dim().into(), FLASH_DURATION);
+        self.request_redraw();
+    }
+
+    fn send_queued_now(&mut self) {
+        if !self.is_user_turn_pending_or_running() {
+            self.submit_draft(/*queue*/ false);
+            return;
+        }
+        if self.thread_params_mode == crate::ThreadParamsMode::Cloud {
+            self.show_queue_notice("Cloud chats cannot send queued messages early.");
+            return;
+        }
+        let steers_wait_for_review = self.review.is_review_mode
+            && (!self.input_queue.pending_steers.is_empty()
+                || !self.input_queue.rejected_steers_queue.is_empty());
+        if steers_wait_for_review {
+            self.show_queue_notice("Press Ctrl+C to cancel the review first.");
+            return;
+        }
+        self.submit_draft(/*queue*/ true);
+        self.requeue_image_submission();
+        if !self.has_queued_follow_up_messages() && self.input_queue.pending_steers.is_empty() {
+            return;
+        }
+        self.input_queue.submit_pending_steers_after_interrupt = true;
+        self.input_queue.fork.combine_after_interrupt = true;
+        if self.submit_op(AppCommand::interrupt()) {
+            self.pause_active_goal_for_interrupt();
+        } else {
+            self.input_queue.submit_pending_steers_after_interrupt = false;
+            self.input_queue.fork.combine_after_interrupt = false;
+        }
+    }
+
+    fn submit_draft(&mut self, queue: bool) {
+        if self.composer_is_empty() {
+            return;
+        }
+        let result = self.bottom_pane.submit_draft(queue);
+        self.handle_composer_input_result(result, /*had_modal_or_popup*/ false);
+    }
+
+    /// Return whether Esc should stop the turn and send only Tab follow-ups.
+    pub(in crate::chatwidget) fn esc_sends_follow_ups(&self, key: KeyEvent) -> bool {
+        self.thread_params_mode != crate::ThreadParamsMode::Cloud
+            && self.has_queued_follow_up_messages()
+            && self.bottom_pane.should_interrupt_running_task(key)
+    }
+
+    /// Return whether the completed interrupt should leave waiting messages queued to send.
+    /// Combine them first if the user asked to send everything now.
+    pub(in crate::chatwidget) fn prepare_follow_ups_after_interrupt(
+        &mut self,
+        requested: bool,
+        reason: TurnAbortReason,
+    ) -> bool {
+        let combine = std::mem::take(&mut self.input_queue.fork.combine_after_interrupt);
+        if !requested
+            || reason != TurnAbortReason::Interrupted
+            || self.thread_stream_disconnected
+            || self.thread_params_mode == crate::ThreadParamsMode::Cloud
+        {
+            return false;
+        }
+        if combine {
+            self.combine_waiting_messages();
+        }
+        self.input_queue.pending_steers.is_empty() && self.has_queued_follow_up_messages()
+    }
+
+    /// Merge waiting messages up to the first queued command. Preserve large pastes.
+    fn combine_waiting_messages(&mut self) {
+        let has_answers = self
+            .input_queue
+            .pending_steers
+            .iter()
+            .any(|steer| steer.source == UserMessageSource::QuestionAnswer);
+        if has_answers || !self.input_queue.rejected_steers_queue.is_empty() {
+            return;
+        }
+        let queue = &mut self.input_queue;
+        let count = queue
+            .queued_user_messages
+            .iter()
+            .take_while(|message| can_combine(message))
+            .count();
+        let mut messages: Vec<_> = queue
+            .pending_steers
+            .drain(..)
+            .map(|steer| (steer.user_message, steer.history_record))
+            .collect();
+        let mut pending_pastes = Vec::new();
+        let mut used_placeholders = HashSet::new();
+        for row in queue.queued_user_messages.drain(..count) {
+            let record = queue
+                .queued_user_message_history_records
+                .pop_front()
+                .unwrap_or(UserMessageHistoryRecord::UserMessageText);
+            let (message, pastes) = remap_colliding_paste_placeholders(
+                row.user_message,
+                row.pending_pastes,
+                &mut used_placeholders,
+            );
+            pending_pastes.extend(pastes);
+            messages.push((message, record));
+        }
+        if messages.is_empty() {
+            return;
+        }
+        let (message, record) = merge_user_messages_with_history_record(messages);
+        queue.queued_user_messages.push_front(QueuedUserMessage {
+            pending_pastes,
+            ..QueuedUserMessage::new(message, QueuedInputAction::Literal)
+        });
+        queue.queued_user_message_history_records.push_front(record);
+    }
+
+    fn split_off_queued_messages(
+        &mut self,
+        keep: impl Fn(&QueuedUserMessage) -> bool,
+    ) -> Vec<(QueuedUserMessage, UserMessageHistoryRecord)> {
+        let queue = &mut self.input_queue;
+        let messages = std::mem::take(&mut queue.queued_user_messages);
+        let mut records: VecDeque<_> =
+            std::mem::take(&mut queue.queued_user_message_history_records);
+        let mut kept = Vec::new();
+        for message in messages {
+            let record = records
+                .pop_front()
+                .unwrap_or(UserMessageHistoryRecord::UserMessageText);
+            if keep(&message) {
+                kept.push((message, record));
+            } else {
+                queue.queued_user_messages.push_back(message);
+                queue.queued_user_message_history_records.push_back(record);
+            }
+        }
+        kept
+    }
+
+    fn append_queued_messages(
+        &mut self,
+        messages: Vec<(QueuedUserMessage, UserMessageHistoryRecord)>,
+    ) {
+        for (message, record) in messages {
+            self.input_queue.queued_user_messages.push_back(message);
+            self.input_queue
+                .queued_user_message_history_records
+                .push_back(record);
+        }
+    }
+}

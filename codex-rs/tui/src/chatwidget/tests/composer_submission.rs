@@ -3389,15 +3389,16 @@ async fn enqueueing_history_prompt_multiple_times_is_stable() {
     chat.bottom_pane.set_task_running(/*running*/ true);
 
     for _ in 0..3 {
-        // Recall the prompt from history and ensure it is what we expect.
+        // [ag] The first Up recalls the prompt from history. Later ones take it back.
         chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert_eq!(chat.bottom_pane.composer_text(), "repeat me");
+        assert!(chat.input_queue.queued_user_messages.is_empty());
 
         // Queue the prompt while the task is running.
         chat.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     }
 
-    assert_eq!(chat.input_queue.queued_user_messages.len(), 3);
+    assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
     for message in chat.input_queue.queued_user_messages.iter() {
         assert_eq!(message.text, "repeat me");
     }
@@ -4328,6 +4329,10 @@ fn image_preparation_keeps_input_responsive_and_preserves_pending_input() {
                     chat.bottom_pane
                         .reset_status_timer(std::time::Duration::from_secs(/*secs*/ 3600));
                     chat.pause_for_disconnect();
+                    // [ag] Each frame sets this mode, which hides the shortcuts that need the server.
+                    chat.set_composer_restricted_input_mode(Some(
+                        crate::bottom_pane::RestrictedInputMode::Disconnected,
+                    ));
                     let reconnecting = render_bottom_popup(&chat, /*width*/ 80);
                     assert!(reconnecting.contains("Reconnecting to server…"));
                     assert!(!reconnecting.contains("1h"));

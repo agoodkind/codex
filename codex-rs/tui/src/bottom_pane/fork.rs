@@ -24,6 +24,23 @@ impl std::fmt::Debug for RestartForm {
 }
 
 impl BottomPane {
+    /// Return whether this Up key would leave the first line of the draft.
+    pub(crate) fn moves_above_first_line(&self, key: KeyEvent) -> bool {
+        !self.shortcut_overlay_visible() && self.composer.moves_above_first_line(key)
+    }
+
+    pub(crate) fn set_queue_hints(&mut self, take_back: bool, send_now: bool) {
+        let hints = &mut self.pending_input_preview.queue_hints;
+        hints.can_take_back = take_back;
+        hints.can_send_now = send_now;
+    }
+
+    pub(crate) fn submit_draft(&mut self, queue: bool) -> super::InputResult {
+        let result = self.composer.submit_draft(queue);
+        self.request_redraw();
+        result
+    }
+
     /// Escape cancels a visible suggestion before it interrupts a turn.
     pub(super) fn suggestion_owns_escape(&self, key: KeyEvent) -> bool {
         key.code == KeyCode::Esc

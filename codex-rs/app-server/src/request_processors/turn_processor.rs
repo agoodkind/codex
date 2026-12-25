@@ -375,6 +375,23 @@ impl TurnRequestProcessor {
         ))
     }
 
+    // [ag] Take back steers that the model has not read.
+    pub(crate) async fn turn_steer_withdraw(
+        &self,
+        request_id: &ConnectionRequestId,
+        params: codex_app_server_protocol::TurnSteerWithdrawParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
+        self.ensure_direct_input_allowed(request_id, thread.as_ref())
+            .await?;
+        let withdrawn = thread
+            .withdraw_steers(&params.turn_id, &params.client_user_message_ids)
+            .await;
+        Ok(Some(
+            codex_app_server_protocol::TurnSteerWithdrawResponse { withdrawn }.into(),
+        ))
+    }
+
     pub(crate) async fn turn_settings_update(
         &self,
         request_id: &ConnectionRequestId,

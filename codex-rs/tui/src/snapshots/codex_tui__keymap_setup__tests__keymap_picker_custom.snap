@@ -5,7 +5,7 @@ expression: "render_picker(params, 120)"
 
   Keymap
   All configurable shortcuts.
-  164 actions, 1 customized, 6 unbound.
+  165 actions, 1 customized, 6 unbound.
 
    All   Common   Customized (1)   Unbound (6)   App   Composer   Editor   Vim   Navigation   Agents   Approval      ›
 
@@ -28,12 +28,12 @@ expression: "render_picker(params, 120)"
   Chat         - Previous Permission Mode   unbound
   Chat         - Next Permission Mode       unbound
   Chat           Edit Queued Message        shift-left, alt-up
+  Chat           Send Queued Now            ctrl-enter, leader ctrl-s (ctrl-x ctrl-s)
   Chat           Prompt Stack Back          shift-right, alt-down
   Chat           Skip Question              ctrl-]
   Chat           Toggle Voice               f8
   Chat           Open Presets               leader p (ctrl-x p)
   Chat           Toggle Voice Mute          f9
   Chat         * Scroll Up                  f12
-  Chat         - Scroll Down                unbound
 ↓
   left/right group · enter edit shortcut · * custom · - unbound · esc close

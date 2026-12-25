@@ -56,6 +56,25 @@ pub struct TurnModeSwitchParams {
 #[ts(export_to = "v2/")]
 pub struct TurnModeSwitchResponse {}
 
+/// [ag] Take back steers that the model has not read, without stopping the turn.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+pub struct TurnSteerWithdrawParams {
+    pub thread_id: String,
+    pub turn_id: String,
+    /// The `clientUserMessageId` of each steer to take back.
+    pub client_user_message_ids: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct TurnSteerWithdrawResponse {
+    /// The steers that the server removed. The model receives every other steer.
+    pub withdrawn: Vec<String>,
+}
+
 /// Experimental settings changes for one running turn, not future turns.
 /// Unsupported fields are rejected rather than silently ignored.
 /// Any live task kind may accept publication. Child sessions and consumers of

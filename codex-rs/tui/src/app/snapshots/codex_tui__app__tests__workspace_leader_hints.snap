@@ -12,6 +12,6 @@ expression: panel_text(&tui)
   o       Conversation only                        r       Resize panes
                                                    ,       Minimum width
   Move                                             .       Maximum width
-  → / l   Pane right
+  → / l   Pane right                               ⌃s      send queued now
 
   Esc cancel

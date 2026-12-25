@@ -4543,6 +4543,14 @@ impl App {
             AppEvent::OpenReviewCustomPrompt => {
                 self.chat_widget.show_review_custom_prompt();
             }
+            // [ag] Take back steers that the model has not read.
+            AppEvent::WithdrawSteers { thread_id, turn_id, client_ids } => {
+                if self.chat_widget.thread_id() == Some(thread_id) {
+                    let result =
+                        app_server.withdraw_steers(thread_id, turn_id, &client_ids).await;
+                    self.chat_widget.finish_steer_withdrawal(&client_ids, result);
+                }
+            }
             AppEvent::SwitchTurnMode { thread_id, turn_id, mode } => {
                 if self.chat_widget.thread_id() == Some(thread_id) {
                     let result = app_server.switch_turn_mode(thread_id, turn_id, mode).await;

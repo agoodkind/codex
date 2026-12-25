@@ -60,6 +60,24 @@ impl ForkState {
 }
 
 impl ChatComposer {
+    /// Return whether this Up key would leave the first line of the draft.
+    pub(in crate::bottom_pane) fn moves_above_first_line(&self, key: KeyEvent) -> bool {
+        let textarea = &self.draft.textarea;
+        let up = if textarea.is_vim_normal_mode() {
+            !textarea.is_vim_operator_pending() && self.keymap.vim_normal.move_up.is_pressed(key)
+        } else {
+            self.keymap.editor.move_up.is_pressed(key)
+        };
+        up && !self.is_in_paste_burst()
+            && textarea.mouse_selection_range().is_none()
+            && textarea.cursor_on_first_line()
+    }
+
+    pub(in crate::bottom_pane) fn submit_draft(&mut self, queue: bool) -> InputResult {
+        self.flush_pending_input();
+        self.handle_submission(queue).0
+    }
+
     /// A paste burst can buffer the first character before the textarea changes.
     pub(super) fn cancel_suggestion_for_typing(&mut self) {
         if self.fork.manual_suggestion.is_some() && (!self.is_empty() || self.is_in_paste_burst()) {
