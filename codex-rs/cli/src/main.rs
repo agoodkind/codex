@@ -1098,7 +1098,8 @@ fn stage_str(stage: Stage) -> &'static str {
 }
 
 fn main() -> anyhow::Result<()> {
-    codex_build_info::initialize!(embed_version);
+    // [ag] Compile the version and commit in a crate that is cheap to optimize again.
+    codex_release_stamp::initialize();
     // [ag] A launcher needs the new executable's version before supervising the next update.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     codex_tui::cli_restart::initialize()?;

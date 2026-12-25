@@ -1,0 +1,16 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-release-stamp"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_release_stamp"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-build-info = { workspace = true }
