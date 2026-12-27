@@ -1931,6 +1931,10 @@ pub struct HookRunSummary {
     pub display_order: i64,
     pub status: HookRunStatus,
     pub status_message: Option<String>,
+    /// [ag] Original shell input when a pre-tool hook blocked execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked_command: Option<String>,
     #[ts(type = "number")]
     pub started_at: i64,
     #[ts(type = "number | null")]

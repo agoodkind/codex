@@ -1,5 +1,8 @@
 //! Viewport behavior and cache lifetime across scrolling, selection, and redraws.
 
+#[path = "transcript_view/blocked_hook_tests.rs"]
+mod blocked_hook_tests; // [ag] Exercise blocked hooks in the conversation and transcript.
+
 use super::*;
 use crate::history_cell::new_user_prompt;
 use crossterm::event::KeyCode;

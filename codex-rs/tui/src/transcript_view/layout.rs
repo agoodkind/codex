@@ -10,6 +10,8 @@ use std::sync::Weak;
 
 use super::*;
 
+mod fork; // [ag] Draw collapsed hook reports.
+
 const MIN_ENTRY_LIMIT: usize = 64;
 // Bound the work of the linear lookup even for exceptionally tall viewports.
 const MAX_ENTRY_LIMIT: usize = 512;
@@ -112,6 +114,9 @@ fn cell_content_layout(
         return layout;
     }
     if presentation.disclosure {
+        if let Some(layout) = fork::blocked_hook(cell.as_ref(), width, presentation) {
+            return layout;
+        }
         activity_layout(
             ActivityTranscriptLines {
                 activity: if presentation.expanded {

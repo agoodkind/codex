@@ -73,6 +73,13 @@
     },
     "HookRunSummary": {
       "properties": {
+        "blockedCommand": {
+          "description": "[ag] Original shell input when a pre-tool hook blocked execution.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "completedAt": {
           "format": "int64",
           "type": [

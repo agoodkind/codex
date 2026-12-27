@@ -328,6 +328,12 @@ When a chat starts in the account's home directory, Codex allows the fork's mana
 
 The terminal decides whether to run the reported command on restart. The report uses the program name `codex`. The restart environment determines which installation that name selects.
 
+## Inspect a blocked hook
+
+When a hook blocks an action, the full-screen conversation shows the first visible line of the report in red. Click the row to expand or collapse the report. **Ctrl+T** opens the full transcript.
+
+When a hook blocks a shell command before execution, the app server includes the original command in the optional `blockedCommand` field of the hook notification. Codex shows the command above the expanded report. Older servers omit the field.
+
 ## Terminal context for prompt hooks
 
 Use **Fork → Prompt hooks** to add or remove variable names. The editor never displays their values. When several terminals share a daemon, the most recent launch can change the daemon’s environment. A local terminal can identify itself on the first prompt by selecting nonsecret variables in the user configuration.
@@ -635,6 +641,7 @@ Fork Rust tests:
 | Proxy settings and certificates | `ag_clients_follow_the_turn_proxy_and_certificate_settings`, `ag_connect_uses_the_current_proxy_without_changing_an_active_turn` |
 | Internal Git commands | `ag_git_uses_the_turn_environment_before_command_overrides` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
+| [Blocked shell commands](../codex-rs/hooks/src/events/pre_tool_use/tests/fork_tests.rs) | `ag_only_blocked_shell_notifications_include_the_original_command` |
 | [Terminal selection](../codex-rs/tui/src/app_server_session.rs) | `ag_prompt_hook_context_only_sends_user_selected_local_values` |
 | [Prompt context](../codex-rs/core/src/session/turn_input_tests.rs) | `ag_prompt_hook_context_stays_with_the_live_input` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
@@ -678,6 +685,7 @@ Fork Rust tests:
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
+| [Blocked hook reports](../codex-rs/tui/src/transcript_view/blocked_hook_tests.rs) | `ag_blocked_hook_collapses_to_one_red_row_and_expands_in_place`, `ag_only_blocked_hooks_collapse_on_replay` |
 | [Executable version and app-server startup](../codex-rs/cli/tests/app_server.rs) | `ag_updater_reads_the_cli_version_from_the_executable`, `ag_cli_and_startup_oauth_report_the_executable_version` |
 | [Fork revision ordering](../codex-rs/build-info/src/build_info_tests.rs) | `ag_fork_revisions_order_numerically_within_each_release` |
 

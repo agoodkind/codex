@@ -1794,6 +1794,7 @@ pub(super) fn hook_run(
         display_order: 0,
         status,
         status_message: Some(status_message.to_string()),
+        blocked_command: None,
         started_at: 1,
         completed_at: matches!(
             status,
