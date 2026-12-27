@@ -25,6 +25,7 @@ write_plist() {
     plutil -insert Label -string "$LABEL" "$STAGED"
     plutil -insert WorkingDirectory -string "$HOME" "$STAGED"
     plutil -insert RunAtLoad -bool true "$STAGED"
+    plutil -insert ProcessType -string Interactive "$STAGED"
 
     plutil -insert ProgramArguments -array "$STAGED"
     plutil -insert ProgramArguments.0 -string "$CODEX" "$STAGED"

@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #168](https://github.com/agoodkind/codex/pull/168)
+
+- On macOS, the login agent installer sets `ProcessType` to `Interactive`. Managed daemons request User Interactive priority for the runtime thread and workers, including after updates. Tests verify worker priority and check that other commands retain their existing priority.
+
 ## [PR #166](https://github.com/agoodkind/codex/pull/166)
 
 - Add text after `/suggest` to guide one editable draft. Codex can rephrase the guidance and waits for Enter to send the draft. Running `/suggest` alone still generates a fresh draft from the conversation.

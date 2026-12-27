@@ -367,6 +367,8 @@ The [prompt hook integration test](../codex-rs/core/tests/suite/hooks.rs) checks
 
 On macOS and Linux, Codex starts each managed background server with exports from its user’s login shell. If policy disables login shells, Codex uses its startup environment. On macOS, [install-login-agent.sh](install-login-agent.sh) registers a login job that starts Codex with its saved Remote Control setting.
 
+On macOS, the login job requests the `Interactive` process type. Each managed app server requests User Interactive priority for its runtime thread and Tokio workers, including when an update starts a replacement.
+
 Each new interactive launch captures terminal exports before Codex reads its private environment file or modifies `PATH`. Codex replaces shared variables in memory only after verifying a local socket connection under one user account. Older servers trigger an update warning. Reconnecting a client does not restore earlier values.
 
 Every conversation on that server uses updated variables on its next turn, including conversations in Remote Control. For example, if a terminal removes an export before launching Codex, new turns omit that variable. Active turns finish with their original values. Each conversation retains its own working directory.
@@ -680,6 +682,7 @@ Fork Rust tests:
 | [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update` |
 | [CLI installation confirmation](../codex-rs/cli/src/daemon_install_tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_handoff_requires_release_and_confirmation_before_promotion`, `ag_reverse_handoff_requires_explicit_release` |
+| [macOS daemon scheduling](../codex-rs/arg0/src/macos_qos/tests.rs) | `ag_macos_daemon_workers_run_interactively`, `ag_macos_other_commands_keep_their_priority` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice`, `ag_rollback_accepts_input_until_the_private_daemon_is_idle` |
 | [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events`, `ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft`, `ag_update_keeps_read_only_exit_keys_available`, `ag_handoff_keeps_the_live_editor_and_ignores_the_source_close`, `ag_handoff_shows_the_update_notice_only_for_the_affected_writer` |
 | [Resume during an update](../codex-rs/tui/src/app/tests/disconnect_tests.rs) | `ag_resume_during_update_replays_history_and_restores_the_draft`, `ag_only_resume_update_refusals_extend_reconnect`, `ag_handoff_retries_the_previous_writer_and_preserves_an_unsent_image`, `ag_resume_retries_server_updating_without_a_prior_notice`, `ag_daemon_update_does_not_hide_an_independent_writer`, `ag_handoff_timeout_keeps_retrying_and_preserves_the_draft` |
