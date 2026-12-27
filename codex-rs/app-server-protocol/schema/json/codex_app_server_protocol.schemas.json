@@ -1820,6 +1820,30 @@
             },
             "method": {
               "enum": [
+                "tui/bootstrap"
+              ],
+              "title": "Tui/bootstrapRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/TuiBootstrapParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Tui/bootstrapRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
                 "model/list"
               ],
               "title": "Model/listRequestMethod",
@@ -30818,6 +30842,239 @@
           "skip"
         ],
         "type": "string"
+      },
+      "TuiBootstrapParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "cwd": {
+            "type": "string"
+          },
+          "includeAccount": {
+            "description": "Login may already have read the account for this connection.",
+            "type": "boolean"
+          },
+          "includeLayers": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cwd",
+          "includeAccount",
+          "includeLayers"
+        ],
+        "title": "TuiBootstrapParams",
+        "type": "object"
+      },
+      "TuiBootstrapResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "account": {
+            "properties": {
+              "account": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/v2/Account"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "requiresOpenaiAuth": {
+                "type": "boolean"
+              },
+              "userId": {
+                "default": null,
+                "description": "ChatGPT user ID belonging to this account response, when available.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "workspaceRouting": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/v2/WorkspaceRouting"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "requiresOpenaiAuth"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "hooks": {
+            "properties": {
+              "data": {
+                "items": {
+                  "$ref": "#/definitions/v2/HooksListEntry"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "data"
+            ],
+            "type": "object"
+          },
+          "models": {
+            "properties": {
+              "data": {
+                "items": {
+                  "$ref": "#/definitions/v2/Model"
+                },
+                "type": "array"
+              },
+              "nextCursor": {
+                "description": "Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "data"
+            ],
+            "type": "object"
+          },
+          "modes": {
+            "description": "EXPERIMENTAL - collaboration mode presets response.",
+            "properties": {
+              "data": {
+                "items": {
+                  "$ref": "#/definitions/v2/CollaborationModeMask"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "data"
+            ],
+            "type": "object"
+          },
+          "providers": {
+            "properties": {
+              "canChangeDefault": {
+                "type": "boolean"
+              },
+              "data": {
+                "items": {
+                  "$ref": "#/definitions/v2/ModelProviderSummary"
+                },
+                "type": "array"
+              },
+              "defaultProviderId": {
+                "type": "string"
+              },
+              "supportsProviderSwitch": {
+                "default": false,
+                "description": "This server can update the provider of an existing thread.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "canChangeDefault",
+              "data",
+              "defaultProviderId"
+            ],
+            "type": "object"
+          },
+          "ready": {
+            "additionalProperties": {
+              "properties": {
+                "data": {
+                  "items": {
+                    "$ref": "#/definitions/v2/Model"
+                  },
+                  "type": "array"
+                },
+                "nextCursor": {
+                  "description": "Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "data"
+              ],
+              "type": "object"
+            },
+            "description": "A missing entry means the picker still needs to request this catalog.",
+            "type": "object"
+          },
+          "requirements": {
+            "properties": {
+              "requirements": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/v2/ConfigRequirements"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Null if no requirements are configured (e.g. no requirements.toml/MDM entries)."
+              },
+              "supportsIndependentSpeedModes": {
+                "default": null,
+                "description": "Whether Fast and Ultra Fast requirements are enforced independently. Older servers omit this field and use Fast mode as a shared speed gate.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "settings": {
+            "properties": {
+              "config": {
+                "$ref": "#/definitions/v2/Config"
+              },
+              "layers": {
+                "items": {
+                  "$ref": "#/definitions/v2/ConfigLayer"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "origins": {
+                "additionalProperties": {
+                  "$ref": "#/definitions/v2/ConfigLayerMetadata"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "config",
+              "origins"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "hooks",
+          "models",
+          "modes",
+          "providers",
+          "ready",
+          "requirements",
+          "settings"
+        ],
+        "title": "TuiBootstrapResponse",
+        "type": "object"
       },
       "Turn": {
         "properties": {

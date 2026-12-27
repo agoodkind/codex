@@ -205,6 +205,8 @@ use uuid::Uuid;
 
 // [ag] See fork.rs.
 mod fork;
+// [ag] Share daemon startup results with the first picker.
+mod tui_bootstrap;
 pub(crate) use fork::resume_blocked_by_update;
 
 pub(crate) const JSONRPC_INVALID_REQUEST: i64 = -32600;
@@ -949,9 +951,11 @@ impl AppServerSession {
             )
             .await?,
         );
-        ThreadToolTransport::Mcp(Arc::clone(&server))
-            .check_namespace(&self.request_handle, &config.cwd)
-            .await?;
+        if !self.take_startup_namespace_check(config.cwd.as_path()) {
+            ThreadToolTransport::Mcp(Arc::clone(&server))
+                .check_namespace(&self.request_handle, &config.cwd)
+                .await?;
+        }
         self.dynamic_tool_mcp = Some(server);
         Ok(())
     }
@@ -1111,7 +1115,7 @@ impl AppServerSession {
 
     pub(crate) async fn bootstrap(&mut self, config: &Config) -> Result<AppServerBootstrap> {
         let started_at = Instant::now();
-        let account = self.read_startup_account(config).await?;
+        let account = self.startup_account_or_read(config).await?;
         let mut bootstrap = self.bootstrap_with_account(config, account).await?;
         bootstrap.duration = started_at.elapsed();
         Ok(bootstrap)
@@ -1122,7 +1126,7 @@ impl AppServerSession {
         config: &Config,
     ) -> Result<AppServerBootstrap> {
         let started_at = Instant::now();
-        let account = self.read_startup_account(config).await?;
+        let account = self.startup_account_or_read(config).await?;
         let mut bootstrap = self
             .bootstrap_with_account_inner(config, account, EmptyCatalogFallback::ManagedNewThread)
             .await?;
@@ -1149,6 +1153,15 @@ impl AppServerSession {
         fallback: EmptyCatalogFallback,
     ) -> Result<AppServerBootstrap> {
         let started_at = Instant::now();
+        let inputs = self.load_bootstrap_inputs(config).await?;
+        self.finish_bootstrap(config, account, fallback, started_at, inputs)
+            .await
+    }
+
+    async fn load_bootstrap_inputs(&mut self, config: &Config) -> Result<tui_bootstrap::Inputs> {
+        if let Some(inputs) = self.fork.startup.inputs.take() {
+            return Ok(inputs);
+        }
         let models = match self.prefetched_model_list.take() {
             Some(models) => Either::Left(models),
             None => Either::Right(self.request_model_list(&config.model_provider_id)),
@@ -1185,6 +1198,17 @@ impl AppServerSession {
             },
             async { Ok(crate::collaboration_modes::list(self.request_handle()).await) },
         )?;
+        Ok((startup_models, requirements, collaboration_modes))
+    }
+
+    async fn finish_bootstrap(
+        &mut self,
+        config: &Config,
+        account: GetAccountResponse,
+        fallback: EmptyCatalogFallback,
+        started_at: Instant,
+        (startup_models, requirements, collaboration_modes): tui_bootstrap::Inputs,
+    ) -> Result<AppServerBootstrap> {
         // A local daemon uses Embedded thread settings but has its own server configuration.
         let catalog_provider =
             if matches!(self.request_handle, AppServerRequestHandle::InProcess(_)) {
@@ -1323,6 +1347,7 @@ impl AppServerSession {
         if let codex_app_server_client::AppServerEvent::ServerNotification(notification) = &event {
             match notification.as_ref() {
                 codex_app_server_protocol::ServerNotification::AccountUpdated(_) => {
+                    self.fork.startup = Default::default();
                     self.chatgpt_identity = None;
                     self.default_model = None;
                     self.available_models.clear();

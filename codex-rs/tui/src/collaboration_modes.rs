@@ -82,22 +82,25 @@ pub(crate) async fn list(request_handle: AppServerRequestHandle) -> Vec<Collabor
     )
     .await;
     match response {
-        Ok(Ok(response)) => response
-            .data
-            .into_iter()
-            .map(|mask| CollaborationModeMask {
-                name: mask.name,
-                mode: mask.mode,
-                model: mask.model,
-                reasoning_effort: mask.reasoning_effort,
-                // The RPC intentionally omits prompts. Clear restored overrides so the server
-                // supplies its current instructions when this mode is selected.
-                developer_instructions: Some(None),
-            })
-            .collect(),
+        Ok(Ok(response)) => from_response(response),
         _ => {
             tracing::warn!("optional collaborationMode/list discovery unavailable");
             Vec::new()
         }
     }
+}
+
+// [ag] Both startup transports omit prompts. Use the server's current instructions.
+pub(crate) fn from_response(response: CollaborationModeListResponse) -> Vec<CollaborationModeMask> {
+    response
+        .data
+        .into_iter()
+        .map(|mask| CollaborationModeMask {
+            name: mask.name,
+            mode: mask.mode,
+            model: mask.model,
+            reasoning_effort: mask.reasoning_effort,
+            developer_instructions: Some(None),
+        })
+        .collect()
 }

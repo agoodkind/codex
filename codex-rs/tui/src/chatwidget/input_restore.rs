@@ -190,6 +190,7 @@ impl ChatWidget {
 
     pub(crate) fn submit_initial_user_message_if_pending(&mut self) {
         if self.suppress_initial_user_message_submit
+            || self.startup_picker_open()
             || matches!(
                 self.input_queue.startup_mode,
                 startup_submission::StartupMode::ReadingKeys

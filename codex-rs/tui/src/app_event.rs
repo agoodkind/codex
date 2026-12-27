@@ -1733,6 +1733,7 @@ pub(crate) enum AppEvent {
     ScopedModelPicker {
         backend: crate::backend_id::BackendId,
         thread_id: Option<ThreadId>,
+        startup_picker: Option<Uuid>,
         event: Box<AppEvent>,
     },
 

@@ -7,11 +7,15 @@
 //! configuration; removed features are inert, and unreported features are assumed disabled.
 
 use super::*;
+
+// [ag] Keep the compatible daemon connection for the initial session.
+mod fork;
 use crate::app_server_session::is_method_not_found;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::ConfigRequirementsReadResponse;
 use codex_app_server_protocol::ExperimentalFeatureStage;
 use codex_app_server_protocol::RequestId;
+pub(crate) use fork::CheckedDaemon;
 use std::collections::BTreeMap;
 
 pub(super) const FAILURE_HINT: &str = "To work without the background server, rerun the same command with --no-daemon (including resume or fork and its arguments).";
@@ -141,6 +145,7 @@ pub(super) async fn compatibility_warning(
     target: &AppServerTarget,
     config: &Config,
     cli_kv_overrides: &[(String, toml::Value)],
+    checked: &mut Option<CheckedDaemon>,
 ) -> Result<Option<String>, CompatibilityError> {
     let AppServerTarget::LocalDaemon {
         allow_embedded_fallback,
@@ -170,12 +175,12 @@ pub(super) async fn compatibility_warning(
     let mut restart_features = None;
     let check = async {
         // Connect even without overrides so startup can recover from an unreachable daemon.
-        let client = app_server_connection::connect(target)
+        let daemon = CheckedDaemon::connect(target, config)
             .await
             .map_err(|_| "could not connect to check daemon feature settings".to_string())?;
+        let client = daemon.client();
         if requested.is_empty() {
-            let _ = client.shutdown().await;
-            return Ok(());
+            return Ok(daemon);
         }
         // Both legacy managed config and current requirements override CLI flags.
         let layers = crate::config_update::read_effective_config_if_supported(
@@ -211,8 +216,7 @@ pub(super) async fn compatibility_warning(
             Err(_) => return Err("could not check daemon configuration requirements".to_string()),
         }
         if requested.is_empty() {
-            let _ = client.shutdown().await;
-            return Ok(());
+            return Ok(daemon);
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::experimental_features::fetch(
@@ -222,7 +226,6 @@ pub(super) async fn compatibility_warning(
             tx,
         );
         let result = rx.await;
-        let _ = client.shutdown().await;
         let features = result.map_err(|_| "daemon feature check was interrupted".to_string())??;
         requested.retain(|name, enabled| {
             match features.iter().find(|feature| feature.name == *name) {
@@ -239,11 +242,14 @@ pub(super) async fn compatibility_warning(
             restart_features = Some(requested);
             return Err(reason);
         }
-        Ok::<(), String>(())
+        Ok::<_, String>(daemon)
     }
     .await;
     match check {
-        Ok(()) => Ok(None),
+        Ok(daemon) => {
+            *checked = Some(daemon);
+            Ok(None)
+        }
         Err(reason) if *allow_embedded_fallback && restart_features.is_none() => Ok(Some(format!(
             "Running without the shared background server: {reason}."
         ))),

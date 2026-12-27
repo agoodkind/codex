@@ -12,6 +12,7 @@ use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
 use crate::local_settings::LocalSettings;
 use codex_app_server_protocol::ProviderSettings;
+use codex_config::config_toml::ModelPickerPreference;
 use std::time::Duration;
 
 impl App {
@@ -33,6 +34,7 @@ impl App {
                 page @ (Page::TitleModel
                 | Page::SuggestionModel
                 | Page::SharedModel
+                | Page::ModelPicker
                 | Page::Provider),
             ) => {
                 self.load_fork_catalog(server, page);
@@ -47,10 +49,63 @@ impl App {
                 choices,
             } => {
                 if matches!(dismissed.has_changed(), Ok(false)) {
-                    let view = fork::catalog(page, &self.local_settings.tui, choices);
+                    let view = if page == Page::ModelPicker {
+                        fork::picker_providers(&self.local_settings, choices)
+                    } else {
+                        fork::catalog(page, &self.local_settings.tui, choices)
+                    };
                     self.chat_widget
                         .replace_selection_view_if_present(fork::LOADING, view);
                 }
+            }
+            Event::PickModel(provider) => {
+                let (view, mut dismissed) = provider::progress(fork::LOADING, "Loading models…");
+                self.chat_widget.show_selection_view(view);
+                let tx = self.app_event_tx.clone();
+                let models = server.list_provider_models(provider.clone());
+                tokio::spawn(async move {
+                    let result = tokio::select! {
+                        _ = dismissed.changed() => return,
+                        result = tokio::time::timeout(Duration::from_secs(10), models) => {
+                            match result {
+                                Ok(result) => result.map_err(|error| error.to_string()),
+                                Err(_) => Err("Model discovery timed out.".into()),
+                            }
+                        }
+                    };
+                    tx.send(AppEvent::ForkSetting(Event::Models {
+                        provider,
+                        dismissed,
+                        models: result,
+                    }));
+                });
+            }
+            Event::Models {
+                provider,
+                dismissed,
+                models,
+            } => {
+                if matches!(dismissed.has_changed(), Ok(false)) {
+                    let view = fork::picker_models(&self.local_settings, provider, models);
+                    self.chat_widget
+                        .replace_selection_view_if_present(fork::LOADING, view);
+                }
+            }
+            Event::PickEffort {
+                provider,
+                model,
+                efforts,
+            } => {
+                let view = fork::picker_efforts(&self.local_settings, provider, model, efforts);
+                self.chat_widget.show_selection_view(view);
+            }
+            Event::SaveModel(provider, preference) => {
+                let notice = self
+                    .persist_model_preference(server, provider, preference)
+                    .await
+                    .err()
+                    .map(|error| format!("Could not save the model preference: {error:#}"));
+                self.chat_widget.refresh_config_panel(notice);
             }
             Event::Type(page) => {
                 let tx = self.app_event_tx.clone();
@@ -103,12 +158,15 @@ impl App {
         let handle = server.request_handle();
         tokio::spawn(async move {
             let fetch = async {
-                if page == Page::Provider {
+                if matches!(page, Page::Provider | Page::ModelPicker) {
                     let list = provider::rpc::list_providers(&handle).await?;
                     return Ok(list
                         .data
                         .into_iter()
                         .filter(|p| {
+                            if page == Page::ModelPicker {
+                                return p.eligible_for_picker();
+                            }
                             matches!(
                                 p.settings,
                                 ProviderSettings::OpenAi | ProviderSettings::CustomGateway { .. }
@@ -137,6 +195,36 @@ impl App {
                 choices,
             }));
         });
+    }
+
+    async fn persist_model_preference(
+        &mut self,
+        server: &mut AppServerSession,
+        provider: String,
+        preference: Option<ModelPickerPreference>,
+    ) -> color_eyre::Result<()> {
+        let segments = vec![Page::ModelPicker.path().into(), provider];
+        let edit = match preference {
+            Some(preference) => {
+                let mut table = toml_edit::Table::new();
+                table["model"] = toml_edit::value(preference.model);
+                if let Some(effort) = preference.reasoning_effort {
+                    table["reasoning_effort"] = toml_edit::value(effort.to_string());
+                }
+                ConfigEdit::SetPath {
+                    segments,
+                    value: toml_edit::Item::Table(table),
+                }
+            }
+            None => ConfigEdit::ClearPath { segments },
+        };
+        ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
+            .with_edits([edit])
+            .apply()
+            .await
+            .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;
+        self.reload_fork_preferences(server, Page::ModelPicker, None)
+            .await
     }
 
     async fn save_fork_preference(
@@ -201,6 +289,15 @@ impl App {
                 .await
                 .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;
         }
+        self.reload_fork_preferences(server, page, value).await
+    }
+
+    async fn reload_fork_preferences(
+        &mut self,
+        server: &mut AppServerSession,
+        page: Page,
+        value: Option<&str>,
+    ) -> color_eyre::Result<()> {
         let (mut resolved, _) = self.load_local_settings().await?;
         if server.uses_remote_workspace() {
             resolved.question_mode = self.local_settings.question_mode;
@@ -292,6 +389,42 @@ mod tests {
     use crate::app::test_support::make_test_app;
     use codex_config::config_toml::QuestionMode;
     use pretty_assertions::assert_eq;
+
+    #[tokio::test]
+    async fn ag_fork_settings_save_and_clear_provider_preference() -> color_eyre::Result<()> {
+        let mut app = Box::pin(make_test_app()).await;
+        let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        app.bind_test_backend(server.backend_id());
+        let provider = "gemini.work".to_string();
+        let preference = ModelPickerPreference {
+            model: "Neon".into(),
+            reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::Medium),
+        };
+        let previous_model = app.config.model.clone();
+        app.handle_fork_setting(
+            &mut server,
+            Event::SaveModel(provider.clone(), Some(preference.clone())),
+        )
+        .await;
+        let (reopened, _) = app.load_local_settings().await?;
+        assert_eq!(reopened.model_picker.get(&provider), Some(&preference));
+        assert_eq!(
+            app.chat_widget.local_settings.model_picker.get(&provider),
+            Some(&preference)
+        );
+        assert_eq!(app.config.model, previous_model);
+        app.handle_fork_setting(&mut server, Event::SaveModel(provider.clone(), None))
+            .await;
+        let (reopened, _) = app.load_local_settings().await?;
+        assert!(!reopened.model_picker.contains_key(&provider));
+        assert!(
+            !app.chat_widget
+                .local_settings
+                .model_picker
+                .contains_key(&provider)
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn ag_fork_settings_save_and_reopen() -> color_eyre::Result<()> {

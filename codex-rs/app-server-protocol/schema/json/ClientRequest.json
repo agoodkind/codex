@@ -6313,6 +6313,26 @@
       ],
       "type": "object"
     },
+    "TuiBootstrapParams": {
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "includeAccount": {
+          "description": "Login may already have read the account for this connection.",
+          "type": "boolean"
+        },
+        "includeLayers": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cwd",
+        "includeAccount",
+        "includeLayers"
+      ],
+      "type": "object"
+    },
     "TurnEnvironmentParams": {
       "properties": {
         "cwd": {
@@ -8480,6 +8500,30 @@
         "params"
       ],
       "title": "Review/startRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "tui/bootstrap"
+          ],
+          "title": "Tui/bootstrapRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/TuiBootstrapParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Tui/bootstrapRequest",
       "type": "object"
     },
     {

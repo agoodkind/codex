@@ -33,12 +33,14 @@ pub(super) async fn check(
     config: &Config,
     cli_kv_overrides: &[(String, toml::Value)],
     mut managed_daemon: bool,
+    checked: &mut Option<daemon_startup::CheckedDaemon>,
 ) -> io::Result<Option<String>> {
     let issue = match startup
         .run_until(daemon_startup::compatibility_warning(
             target,
             config,
             cli_kv_overrides,
+            checked,
         ))
         .await?
     {
@@ -127,6 +129,7 @@ pub(super) async fn check(
                     target,
                     config,
                     cli_kv_overrides,
+                    checked,
                 ))
                 .await?
                 .map_err(io::Error::other)
