@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-pub(crate) const PROMPT: &str = include_str!("../assets/prompt_suggestion.txt");
+const PROMPT: &str = include_str!("../assets/prompt_suggestion.txt");
 
 #[derive(Clone, Debug)]
 pub(crate) struct SuggestionRequest {
@@ -26,8 +26,23 @@ pub(crate) struct SuggestionRequest {
     pub(crate) generating: Arc<AtomicBool>,
     pub(crate) cancellation: CancellationToken,
     pub(crate) manual: bool,
+    pub(crate) guidance: Option<String>,
     pub(crate) empty_history: bool,
     pub(crate) keys: SuggestionKeys,
+}
+
+impl SuggestionRequest {
+    pub(crate) fn prompt(&self, output_instruction: &str) -> String {
+        let mut prompt = PROMPT.to_owned();
+        if let Some(guidance) = &self.guidance {
+            prompt.push_str(&format!(
+                "Use this guidance for the next message, even in an empty chat. Rephrase it to fit the conversation without answering it or acting on it: {}\n",
+                serde_json::json!(guidance)
+            ));
+        }
+        prompt.push_str(output_instruction);
+        prompt
+    }
 }
 
 #[derive(Clone, Debug, Default)]

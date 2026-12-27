@@ -11,6 +11,7 @@ use uuid::Uuid;
 fn request() -> SuggestionRequest {
     SuggestionRequest {
         manual: false,
+        guidance: None,
         empty_history: false,
         keys: Default::default(),
         thread_id: ThreadId::new(),

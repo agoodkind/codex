@@ -296,7 +296,9 @@ Codex requests an automatic suggestion when a writable chat finishes a reply or 
 
 Typing, pasting, switching chats, or stashing a draft hides the automatic suggestion. When the composer and stash are both empty, Codex shows the original request’s progress or its result.
 
-Run `/suggest` without arguments to generate a fresh draft. Codex inserts the text into the composer and waits for Enter to send it. Deleting the draft reveals the previous automatic suggestion, if any.
+Run `/suggest` to generate a fresh draft from the conversation. Add optional guidance after the command. For example, `/suggest add tests` could produce “Add a regression test for the retry behavior.” Codex can rephrase the guidance and uses it only for that draft.
+
+Codex inserts the draft into the composer and waits for Enter to send it. Deleting the draft reveals the previous automatic suggestion, if any.
 
 The command works in an empty chat, during a reply, after an interruption or dismissal, and when automatic suggestions are off. Running it again cancels the previous request. Typing, pasting, or pressing Escape cancels a pending draft without interrupting the conversation. If generation fails, Codex displays an error and restores any previous suggestion.
 
@@ -612,7 +614,7 @@ Fork Rust tests:
 | [Terminal title updates](../codex-rs/tui/tests/suite/thread_title.rs) | `ag_bare_rename_updates_the_status_line_with_one_enter`, `automatic_title_after_continue_anyway` |
 | [Rename commands](../codex-rs/tui/src/chatwidget/tests/slash_commands.rs) | `ag_bare_rename_generates_a_fresh_title_without_a_dialog`, `ag_queued_bare_rename_drains_next_input_after_name_update` |
 | [Title and prompt suggestion generation](../codex-rs/tui/src/app/prompt_suggestions_tests.rs) | `ag_rename_during_a_turn_only_saves_the_latest_request_on_the_original_thread`, `ag_idle_prompt_suggests_once_for_the_latest_turn`, `ag_manual_requests_supersede_each_other_without_replacing_the_cached_suggestion`, `ag_prompt_sample_cancels_only_the_pending_request`, `ag_suggest_in_a_blank_chat_inserts_a_draft_without_submitting`, `ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden`, `ag_saved_side_chat_samples_after_a_reply`, `ag_temporary_side_chat_suggests_from_its_model_context`, `ag_temporary_suggestion_uses_supported_low_effort`, `ag_prompt_suggestion_timeout_detaches_the_pending_fork`, `ag_rename_samples_and_saves_title` |
-| [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_follows_completed_and_failed_live_turns_once`, `ag_suggest_rejects_arguments_in_live_and_queued_commands`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
+| [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_follows_completed_and_failed_live_turns_once`, `ag_suggest_uses_guidance_only_for_the_requested_draft`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
 | [Prompt recall lookup](../codex-rs/message-history/src/tests.rs) | `ag_thread_lookup_excludes_other_conversations` |
 | [Prompt recall and search responses](../codex-rs/tui/src/app/tests.rs) | `ag_history_lookups_return_only_the_requesting_thread` |
 | [Prompt recall navigation](../codex-rs/tui/src/bottom_pane/chat_composer_history.rs) | `ag_navigation_recalls_only_the_current_conversation`, `ag_search_requests_a_foreign_newest_row_once`, `ag_unavailable_history_can_be_retried` |

@@ -63,9 +63,10 @@ async fn ag_resume_requests_the_latest_suggestion_before_drawing() -> Result<()>
 #[tokio::test(start_paused = true)]
 async fn ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggestions_off()
 -> color_eyre::Result<()> {
-    use crate::slash_command::SlashCommand;
-
-    for status in [TurnStatus::InProgress, TurnStatus::Interrupted] {
+    for (status, command) in [
+        (TurnStatus::InProgress, "/suggest check the result"),
+        (TurnStatus::Interrupted, "/suggest"),
+    ] {
         let (mut server, mut commands) = suggestion_server();
         let (mut app, mut events, _ops) = make_test_app_with_channels().await;
         app.bind_test_backend(server.backend_id());
@@ -76,7 +77,8 @@ async fn ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggest
         let session = test_thread_session(id, app.config.cwd.to_path_buf());
         app.enqueue_primary_thread_session(session, vec![test_turn("current", status, vec![])])
             .await?;
-        app.chat_widget.dispatch_command(SlashCommand::Suggest);
+        app.chat_widget.insert_str(command);
+        app.chat_widget.handle_key_event(KeyCode::Enter.into());
         drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
         let sample = tokio::time::timeout(Duration::from_secs(5), commands.recv())
             .await?
@@ -90,6 +92,10 @@ async fn ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggest
         assert_eq!(params.thread_id, id.to_string());
         assert_eq!(params.expected_turn_id, "current");
         assert!(params.allow_in_progress_turn);
+        assert_eq!(
+            params.prompt.contains("check the result"),
+            command.contains("check the result")
+        );
         let text = "Check the last result";
         sample
             .response

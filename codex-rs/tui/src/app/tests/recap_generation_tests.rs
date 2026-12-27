@@ -301,7 +301,7 @@ models = [{{id="{MODEL}"}}]
         /*expected_name*/ None,
     );
     assert!(app.threads.pending_thread_titles.is_empty());
-    app.chat_widget.request_manual_suggestion();
+    app.chat_widget.request_manual_suggestion(None);
     let request = std::iter::from_fn(|| events.try_recv().ok())
         .find_map(|event| match event {
             AppEvent::GeneratePromptSuggestion(request) => Some(request),
