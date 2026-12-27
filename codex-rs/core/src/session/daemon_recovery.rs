@@ -43,7 +43,14 @@ impl Session {
         if !task.is_recovery_candidate() {
             return None;
         }
-        let context = &task.turn_context;
+        self.recovery_input(&task.turn_context)
+    }
+
+    // [ag] Both live transfer and history recovery must enforce the local environment check.
+    pub(crate) fn recovery_input(
+        &self,
+        context: &crate::TurnContext,
+    ) -> Option<(String, crate::TurnStartOptions, TurnEnvironmentSelection)> {
         let settings = context.next_step_settings.load();
         let environments = self.services.turn_environments.snapshot_now();
         // Remote identities/configuration are not persisted across daemon restarts.

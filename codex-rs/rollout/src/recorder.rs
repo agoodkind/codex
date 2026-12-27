@@ -154,7 +154,7 @@ pub enum RolloutRecorderParams {
 }
 
 enum RolloutCmd {
-    AddItems(Vec<RolloutItem>),
+    AddItems(Vec<RolloutItem>, Option<crate::active_turn_record::Record>),
     ReadUnpersistedSessionMeta {
         ack: oneshot::Sender<Option<SessionMeta>>,
     },
@@ -1058,6 +1058,7 @@ impl RolloutRecorder {
                     writer: Some(JsonlWriter { file }),
                     deferred_creation: false,
                     pending_items: VecDeque::new(),
+                    recovery: Default::default(),
                     realtime_sync_pending: false,
                     #[cfg(unix)]
                     directories_to_sync: rollout_directories_to_sync(&path)?,
@@ -1140,7 +1141,10 @@ impl RolloutRecorder {
             return Ok(());
         }
         self.tx
-            .send(RolloutCmd::AddItems(items.to_vec()))
+            .send(RolloutCmd::AddItems(
+                items.to_vec(),
+                crate::active_turn_record::capture(items),
+            ))
             .await
             .map_err(|e| {
                 self.writer_task.terminal_failure().unwrap_or_else(|| {
@@ -1943,6 +1947,8 @@ struct RolloutWriterState {
     /// True until a newly created rollout is first materialized.
     deferred_creation: bool,
     pending_items: VecDeque<RolloutItem>,
+    // [ag] Retain the private turn metadata while an append waits for persistence or retry.
+    recovery: std::collections::HashMap<String, Arc<Value>>,
     /// A sealed V1 event requires a disk barrier, even if background append drained its item.
     realtime_sync_pending: bool,
     /// Directory entries that must reach disk before the first realtime seal is acknowledged.
@@ -1976,6 +1982,7 @@ impl RolloutWriterState {
             writer: None,
             deferred_creation: true,
             pending_items: VecDeque::new(),
+            recovery: Default::default(),
             realtime_sync_pending: false,
             #[cfg(unix)]
             directories_to_sync: Vec::new(),
@@ -2163,7 +2170,12 @@ impl RolloutWriterState {
             {
                 warn!("failed to store rollout images; preserving inline images: {error}");
             }
-            writer.write_rollout_item(item, ordinal).await?;
+            let start = crate::active_turn_record::start_id(item).map(str::to_owned);
+            let record = start.as_ref().and_then(|id| self.recovery.get(id));
+            writer.write_rollout_item(item, ordinal, record).await?;
+            if let Some(id) = start {
+                self.recovery.remove(&id);
+            }
             self.ordinal_state.advance();
             self.pending_items.pop_front();
         }
@@ -2186,7 +2198,10 @@ async fn rollout_writer(
                 };
                 let _ = ack.send(metadata);
             }
-            RolloutCmd::AddItems(items) => {
+            RolloutCmd::AddItems(items, record) => {
+                if let Some((id, value)) = record {
+                    state.recovery.insert(id, value);
+                }
                 state.add_items(items);
                 state.flush_if_materialized().await;
             }
@@ -2245,7 +2260,7 @@ async fn write_session_meta(
     if let Some(writer) = writer.as_mut() {
         let ordinal = ordinal_state.current()?;
         writer
-            .write_rollout_item(&mut rollout_item, ordinal)
+            .write_rollout_item(&mut rollout_item, ordinal, None)
             .await?;
         ordinal_state.advance();
     }
@@ -2267,7 +2282,7 @@ pub async fn append_rollout_item_to_path(
     let mut writer = JsonlWriter { file };
     let mut item = item.clone();
     crate::images::envelope::discard_untrusted_references(std::slice::from_mut(&mut item));
-    writer.write_rollout_item(&mut item, ordinal).await
+    writer.write_rollout_item(&mut item, ordinal, None).await
 }
 
 async fn open_rollout_for_append(
@@ -2319,6 +2334,8 @@ struct JsonlWriter {
 struct RolloutLineRef<'a> {
     timestamp: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    daemon_recovery: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     ordinal: Option<u64>,
     #[serde(flatten)]
     item: &'a RolloutItem,
@@ -2329,6 +2346,7 @@ impl JsonlWriter {
         &mut self,
         rollout_item: &mut RolloutItem,
         ordinal: Option<u64>,
+        recovery: Option<&Arc<Value>>,
     ) -> std::io::Result<()> {
         let timestamp_format: &[FormatItem] = format_description!(
             "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
@@ -2341,6 +2359,7 @@ impl JsonlWriter {
             if crate::rollout_image_references(std::slice::from_mut(rollout_item)).is_empty() {
                 serde_json::to_string(&RolloutLineRef {
                     timestamp,
+                    daemon_recovery: recovery.map(Arc::as_ref),
                     ordinal,
                     item: rollout_item,
                 })?

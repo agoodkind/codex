@@ -3030,8 +3030,8 @@ impl Session {
             model_context_window: turn_context.model_context_window(),
             collaboration_mode_kind: turn_context.mode(),
         };
-        self.send_event(turn_context, EventMsg::TurnStarted(event))
-            .await;
+        let publish = self.send_event(turn_context, EventMsg::TurnStarted(event));
+        crate::active_turn_record::publish(self, turn_context, task_kind, publish).await; // [ag]
     }
 
     /// Persist durable events to rollout and send events to clients.
