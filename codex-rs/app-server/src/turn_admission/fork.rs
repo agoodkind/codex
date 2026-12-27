@@ -42,6 +42,19 @@ impl TurnAdmission {
         self.try_pause(Pause::Rolling)
     }
 
+    // The existing handoff pause reopens admission if the updater disconnects.
+    pub(crate) fn reserve_retirement(&self) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.closed || state.active != 0 || state.pause != Some(Pause::Rolling) {
+            return false;
+        }
+        state.pause = Some(Pause::Restarting);
+        true
+    }
+
     // [ag] Reserve a chat only after its last request completes Core submission.
     pub(crate) fn allow_local(&self, ids: impl IntoIterator<Item = ThreadId>) {
         let mut state = self

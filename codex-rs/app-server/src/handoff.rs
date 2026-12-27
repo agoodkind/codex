@@ -4,6 +4,8 @@ mod bridge;
 mod coordination;
 #[cfg(unix)]
 mod cutover;
+#[cfg(unix)]
+mod fallback;
 mod pending;
 pub(crate) mod question;
 pub(super) use pending::MAX_REQUESTS;
@@ -87,6 +89,8 @@ pub(super) struct Router {
     cutover: bool,
     #[cfg(unix)]
     checkpoint: Arc<Mutex<Option<cutover::Checkpoint>>>,
+    #[cfg(unix)]
+    candidates: Arc<Mutex<Option<fallback::Candidates>>>,
     live_questions: bool,
     live_permissions: bool,
     live_command_reviews: bool,
@@ -212,6 +216,8 @@ impl Router {
             cutover: false,
             #[cfg(unix)]
             checkpoint: Arc::default(),
+            #[cfg(unix)]
+            candidates: Arc::default(),
             live_questions: false,
             live_permissions: false,
             live_command_reviews: false,
@@ -734,6 +740,12 @@ impl Router {
             .map_err(|_| anyhow::anyhow!("The updater disconnected"))?;
         #[cfg(unix)]
         if self.cutover {
+            if let Some(epoch) = self.epoch
+                && self.routes.lock().await.recovery.supports_candidates
+                && let Err(error) = self.stage_candidates(processor, epoch, false).await
+            {
+                tracing::warn!(%error, "Could not stage active turns before transfer");
+            }
             self.stage_checkpoint(processor).await;
         }
         let cancel = CancellationToken::new();

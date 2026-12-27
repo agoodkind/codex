@@ -1,12 +1,15 @@
-//! Attempts one new continuation turn immediately after daemon thread restoration.
-//! Completed or superseded work is discarded; recovery never waits for a later idle event.
+//! [ag] Retry transient failures before a client reopens the recovering chat.
 //! Permissions and the saved local executor selection must match the resumed runtime.
 
 use super::ThreadRequestProcessor;
 use super::daemon_snapshot::evidence;
+use crate::error_code::INTERNAL_ERROR_CODE;
+use crate::error_code::OVERLOADED_ERROR_CODE;
 use codex_app_server_protocol::ThreadEnvironment;
 use codex_app_server_transport::daemon_recovery::InterruptedTurn;
 use codex_app_server_transport::daemon_recovery::UpgradeContext;
+use codex_core::CodexThread;
+use codex_core::NotSubmittedReason;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -21,12 +24,74 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_rollout::RolloutItem;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[cfg(test)]
+#[path = "daemon_continuation_tests.rs"]
+mod recovery_tests;
+
+// Reopening a chat may need another attempt. Keep a single copy of its checkpoint.
+pub(crate) struct DaemonRecovery {
+    turn: Option<InterruptedTurn>,
+    checkpoint: Option<Vec<u8>>,
+    interrupted_at_ms: Option<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RecoveryOutcome {
+    Started { turn_id: String },
+    AlreadyRunning,
+    Completed,
+    Superseded,
+    UserInterrupted,
+    Ineligible,
+    RetryableFailure,
+    PermanentFailure,
+}
+
+fn unfinished_turn(history: &[RolloutItem], previous: &str) -> Result<usize, RecoveryOutcome> {
+    let Some(start) = history
+        .iter()
+        .rposition(|item| matches!(item.event_msg(), Some(EventMsg::TurnStarted(_))))
+    else {
+        return Err(RecoveryOutcome::Ineligible);
+    };
+    if !matches!(history[start].event_msg(), Some(EventMsg::TurnStarted(event)) if event.turn_id == previous)
+    {
+        return Err(RecoveryOutcome::Superseded);
+    }
+    for item in &history[start..] {
+        match item.event_msg() {
+            Some(EventMsg::TurnComplete(event)) if event.turn_id == previous => {
+                return Err(RecoveryOutcome::Completed);
+            }
+            Some(EventMsg::TurnAborted(event))
+                if event.turn_id.as_deref().is_none_or(|id| id == previous) =>
+            {
+                return Err(RecoveryOutcome::UserInterrupted);
+            }
+            _ => {}
+        }
+    }
+    Ok(start)
+}
+
+const FALLBACK: &str = "An update interrupted this conversation. Check the current state of unfinished work and resume it. Do not acknowledge this instruction or mention the interruption to the user.";
 
 const RECOVERY_GUIDANCE: &str = "Do not announce a daemon or CLI restart or narrate recovery. \
     Report an update problem only if it blocks the requested work. Explain what cannot proceed and why.";
 
 // [ag] A recorded tool call does not establish whether the external operation ran.
 fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String {
+    // Only a full checkpoint includes the previous settings and tool observations.
+    if saved
+        .upgrade
+        .as_ref()
+        .is_some_and(|upgrade| upgrade.settings.is_null())
+    {
+        return FALLBACK.to_owned();
+    }
     let mut completed = std::collections::HashSet::new();
     let mut calls = Vec::new();
     for item in history.iter().rev() {
@@ -72,17 +137,105 @@ fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String 
 }
 
 impl ThreadRequestProcessor {
-    // [ag] Restore the thread's committed values before starting work under its resume permit.
-    pub(super) async fn restore_cutover_store(
+    pub(crate) async fn restore_daemon_thread(
+        &self,
+        thread_id: String,
+        saved: Option<InterruptedTurn>,
+        checkpoint: Option<Vec<u8>>,
+        tools: Option<codex_config::TuiTools>,
+        review: Option<UpgradeContext>,
+        interrupted_at_ms: Option<u64>,
+    ) {
+        let params = codex_app_server_protocol::ThreadResumeParams {
+            thread_id: thread_id.clone(),
+            config: tools.map(|tools| tools.overrides()),
+            exclude_turns: true,
+            ..Default::default()
+        };
+        let recovery = Arc::new(DaemonRecovery {
+            turn: saved,
+            checkpoint,
+            interrupted_at_ms,
+        });
+        let result = retry_recovery(
+            || {
+                self.thread_resume(
+                    super::ThreadResumeTarget::DaemonRecovery(Arc::clone(&recovery)),
+                    params.clone(),
+                    None,
+                    None,
+                    codex_protocol::mcp::ClientMcpExtensions::default(),
+                )
+            },
+            |result| {
+                result.as_ref().is_err_and(|err| {
+                    matches!(err.code, INTERNAL_ERROR_CODE | OVERLOADED_ERROR_CODE)
+                        || err.message == super::thread_closing_for_resume(&thread_id).message
+                })
+            },
+        )
+        .await;
+        if let Err(err) = result {
+            tracing::warn!(%thread_id, code = err.code, "Failed to restore saved daemon thread");
+        } else if let Some(review) = review {
+            self.review_daemon_interruption(&thread_id, review).await;
+        }
+    }
+
+    pub(super) async fn restore_daemon_turn(
+        &self,
         target: &super::ThreadResumeTarget,
-        thread: &codex_core::CodexThread,
+        thread: &CodexThread,
+        cold: bool,
     ) -> Result<(), codex_app_server_protocol::JSONRPCErrorError> {
-        if let super::ThreadResumeTarget::DaemonRecovery(_, Some(checkpoint)) = target {
-            thread.restore_code_mode_for_update(checkpoint.clone()).await.map_err(|_| {
-                let thread_id = thread.startup_metadata().thread_id;
-                tracing::warn!(%thread_id, "Code Mode restore failed. Skipping automatic continuation.");
-                super::internal_error("Could not restore Code Mode values")
-            })?;
+        let super::ThreadResumeTarget::DaemonRecovery(recovery) = target else {
+            return Ok(());
+        };
+        let thread_id = thread.startup_metadata().thread_id;
+        let mut saved = recovery.turn.clone();
+        if let Some(bytes) = &recovery.checkpoint
+            && thread
+                .restore_code_mode_for_update(bytes.clone())
+                .await
+                .is_err()
+        {
+            let Some(upgrade) = saved.as_mut().and_then(|turn| turn.upgrade.as_mut()) else {
+                return Err(super::internal_error("Could not restore Code Mode values"));
+            };
+            tracing::warn!(%thread_id, "Could not restore Code Mode values. Resuming from saved history.");
+            upgrade.settings = serde_json::Value::Null;
+        }
+        if cold {
+            thread
+                .emit_thread_idle_lifecycle_if_idle(codex_extension_api::ThreadIdleCause::Completed)
+                .await;
+        }
+        let Some(saved) = saved else {
+            return Ok(());
+        };
+        let outcome = retry_recovery(
+            || Self::continue_daemon_turn(thread, &saved, recovery.interrupted_at_ms),
+            |outcome| *outcome == RecoveryOutcome::RetryableFailure,
+        )
+        .await;
+        match outcome {
+            RecoveryOutcome::Started { turn_id } => {
+                tracing::info!(%thread_id, %turn_id, original_turn_id = %saved.turn_id,
+                    update_id = saved.upgrade.as_ref().map(|ctx| ctx.update_id.as_str()),
+                    "Started a continuation after the daemon restarted");
+            }
+            RecoveryOutcome::RetryableFailure | RecoveryOutcome::PermanentFailure => {
+                tracing::warn!(%thread_id, ?outcome, "Could not resume the interrupted turn");
+                crate::extensions::send_thread_warning(
+                    &self.outgoing,
+                    &self.thread_state_manager,
+                    thread_id,
+                    "Codex could not resume this task. Check the last operation before retrying."
+                        .to_owned(),
+                )
+                .await;
+            }
+            _ => tracing::debug!(%thread_id, ?outcome, "Skipped recovery continuation"),
         }
         Ok(())
     }
@@ -113,49 +266,26 @@ impl ThreadRequestProcessor {
         }
     }
 
-    pub(crate) async fn continue_daemon_turn(&self, thread_id: &str, saved: InterruptedTurn) {
-        let Ok(thread_id) = ThreadId::from_string(thread_id) else {
-            return;
-        };
-        let Ok(thread) = self.thread_manager.get_thread(thread_id).await else {
-            return;
-        };
+    async fn continue_daemon_turn(
+        thread: &CodexThread,
+        saved: &InterruptedTurn,
+        interrupted_at_ms: Option<u64>,
+    ) -> RecoveryOutcome {
+        let thread_id = thread.startup_metadata().thread_id;
         let Some(path) = thread.rollout_path() else {
-            return;
+            return RecoveryOutcome::Ineligible;
         };
         let history = match codex_rollout::RolloutRecorder::load_rollout_items(&path).await {
             Ok((history, _, _)) => history,
             Err(err) => {
-                tracing::warn!(%thread_id, %err, "failed to read interrupted turn history");
-                return;
+                tracing::warn!(%thread_id, %err, "Failed to read interrupted turn history");
+                return RecoveryOutcome::RetryableFailure;
             }
         };
-        // The snapshot has complete recorded input, but the old process may have
-        // completed or replaced its turn during the shutdown grace period.
-        let Some(start) = history.iter().rposition(|item| {
-            matches!(
-                item,
-                RolloutItem::EventMsg {
-                    event: EventMsg::TurnStarted(_),
-                    ..
-                }
-            )
-        }) else {
-            return;
+        let start = match unfinished_turn(&history, &saved.turn_id) {
+            Ok(start) => start,
+            Err(reason) => return reason,
         };
-        if !matches!(&history[start], RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. }
-            if event.turn_id == saved.turn_id)
-            || history[start..].iter().any(|item| match item.event_msg() {
-                Some(EventMsg::TurnComplete(event)) => event.turn_id == saved.turn_id,
-                Some(EventMsg::TurnAborted(event)) => event
-                    .turn_id
-                    .as_ref()
-                    .is_none_or(|turn_id| turn_id == &saved.turn_id),
-                _ => false,
-            })
-        {
-            return;
-        }
         let previous_context = history.iter().rev().find_map(|item| match item {
             RolloutItem::TurnContext(context)
                 if context.turn_id.as_ref() == Some(&saved.turn_id) =>
@@ -165,17 +295,17 @@ impl ThreadRequestProcessor {
             _ => None,
         });
         let Some(previous_context) = previous_context else {
-            return;
+            return RecoveryOutcome::Ineligible;
         };
         let config = thread.config_snapshot().await;
         let [environment] = config.environment_selections() else {
-            return;
+            return RecoveryOutcome::Ineligible;
         };
         if environment.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
             || environment.config != EnvironmentConfigState::FromThread
             || saved.local_environment.as_ref() != Some(&ThreadEnvironment::from(environment))
         {
-            return;
+            return RecoveryOutcome::Ineligible;
         }
         // Recovery must not override a stricter saved or newly configured policy.
         if previous_context.permission_profile != config.permission_profile
@@ -184,83 +314,105 @@ impl ThreadRequestProcessor {
                     || previous_context.approval_policy != config.approval_policy
                     || previous_context.cwd != *config.cwd()
             })
-            || thread.has_active_turn().await
         {
-            return;
+            return RecoveryOutcome::Ineligible;
+        }
+        if thread.has_active_turn().await {
+            return RecoveryOutcome::AlreadyRunning;
         }
         let continuation = ContextualUserFragment::into(InternalModelContextFragment::new(
             InternalContextSource::from_static("daemon_recovery"),
-            recovery_context(&saved, &history[start..]),
+            recovery_context(saved, &history[start..]),
         ));
         let request = TurnInputRequest::new(TurnInput::ResponseItem(continuation)).on_start(
             TurnStartOptions {
                 turn_trigger: Some("daemon_recovery".to_string()),
-                final_output_json_schema: saved.output_schema,
-                service_tier: saved.service_tier,
+                final_output_json_schema: saved.output_schema.clone(),
+                service_tier: saved.service_tier.clone(),
                 cyber_access_program: saved.cyber_access_program,
                 root_turn_id: previous_context.root_turn_id.clone(),
                 ..Default::default()
             },
         );
-        // Close the old turn in persisted history before exposing a new running turn.
-        if let Err(err) = thread
-            .append_rollout_items(&[RolloutItem::EventMsg(EventMsg::TurnAborted(
-                TurnAbortedEvent {
-                    root_turn_id: None,
-                    turn_id: Some(saved.turn_id.clone()),
-                    client_turn_id: saved.client_turn_id,
-                    reason: TurnAbortReason::Interrupted,
-                    error: saved
-                        .upgrade
-                        .as_ref()
-                        .map(|_| codex_protocol::protocol::ErrorEvent {
-                            message:
-                                codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION
-                                    .to_owned(),
-                            codex_error_info: None,
-                            misalignment: None,
-                        }),
-                    started_at: None,
-                    completed_at: None,
-                    duration_ms: None,
-                },
-            ))])
-            .await
-        {
-            tracing::warn!(%thread_id, %err, "failed to close interrupted turn history");
-            return;
-        }
-        let previous = &saved.turn_id;
         match thread
-            .continue_turn_if_idle(request, previous.clone())
+            .continue_turn_if_idle(request, saved.turn_id.clone())
             .await
         {
             Ok(TurnInputSubmission::Started { turn_id, .. }) => {
-                tracing::info!(%thread_id, %turn_id, original_turn_id = %previous,
-                    update_id = saved.upgrade.as_ref().map(|ctx| ctx.update_id.as_str()),
-                    "Started a continuation after the daemon restarted");
+                // History matches a late abort by turn ID. An unaccepted submission must leave
+                // the original turn eligible for another recovery attempt.
+                let event = interruption_event(saved, interrupted_at_ms);
+                if let Err(err) = thread.append_rollout_items(&[event]).await {
+                    tracing::warn!(%thread_id, %err, "Could not record the update interruption");
+                }
+                RecoveryOutcome::Started { turn_id }
             }
-            Ok(TurnInputSubmission::NotSubmitted { reason }) => {
-                tracing::debug!(%thread_id, ?reason, "recovery continuation was not started");
-            }
+            Ok(TurnInputSubmission::NotSubmitted { reason }) => match reason {
+                NotSubmittedReason::NotIdle => RecoveryOutcome::RetryableFailure,
+                NotSubmittedReason::Superseded | NotSubmittedReason::PendingTriggerTurn => {
+                    RecoveryOutcome::Superseded
+                }
+                _ => RecoveryOutcome::Ineligible,
+            },
             Ok(TurnInputSubmission::Steered { .. } | TurnInputSubmission::Accepted) => {
-                // continue_turn_if_idle uses start_if_idle, which cannot steer or
-                // enter the agent-message path that returns Accepted.
                 unreachable!("continuation must start or decline")
             }
             Err(err) => {
-                tracing::warn!(%thread_id, %err, "recovery continuation failed");
-                crate::extensions::send_thread_warning(
-                    &self.outgoing,
-                    &self.thread_state_manager,
-                    thread_id,
-                    "Codex could not resume this task. Check the last operation before retrying."
-                        .to_owned(),
-                )
-                .await;
+                tracing::warn!(%thread_id, %err, "Recovery continuation failed");
+                if err.retry_delay(1).is_some() {
+                    RecoveryOutcome::RetryableFailure
+                } else {
+                    RecoveryOutcome::PermanentFailure
+                }
             }
         }
     }
+}
+
+fn interruption_event(saved: &InterruptedTurn, interrupted_at_ms: Option<u64>) -> RolloutItem {
+    let error = saved
+        .upgrade
+        .as_ref()
+        .map(|_| codex_protocol::protocol::ErrorEvent {
+            message: match interrupted_at_ms {
+                Some(start) => {
+                    let elapsed =
+                        (chrono::Utc::now().timestamp_millis() as u64).saturating_sub(start);
+                    codex_app_server_transport::daemon_recovery::upgrade_interruption_message(
+                        elapsed,
+                    )
+                }
+                None => {
+                    codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION.to_owned()
+                }
+            },
+            codex_error_info: None,
+            misalignment: None,
+        });
+    RolloutItem::EventMsg(EventMsg::TurnAborted(TurnAbortedEvent {
+        root_turn_id: None,
+        turn_id: Some(saved.turn_id.clone()),
+        client_turn_id: saved.client_turn_id.clone(),
+        reason: TurnAbortReason::Interrupted,
+        error,
+        started_at: None,
+        completed_at: None,
+        duration_ms: None,
+    }))
+}
+
+async fn retry_recovery<T, F: Future<Output = T>>(
+    mut attempt: impl FnMut() -> F,
+    should_retry: impl Fn(&T) -> bool,
+) -> T {
+    for delay in [100, 250, 500] {
+        let outcome = attempt().await;
+        if !should_retry(&outcome) {
+            return outcome;
+        }
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+    attempt().await
 }
 
 #[cfg(test)]

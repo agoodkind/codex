@@ -569,7 +569,7 @@ impl ChatWidget {
                         ))
                     }
                     TurnAbortReason::Interrupted => self.add_to_history(
-                        history_cell::InterruptionNotice(turn_id.map(str::to_owned)),
+                        history_cell::InterruptionNotice::manual(turn_id.map(str::to_owned)),
                     ),
                     TurnAbortReason::DaemonUpdate => {}
                 }

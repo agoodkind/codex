@@ -20,6 +20,8 @@ use tokio::sync::oneshot;
 
 #[derive(Default)]
 pub(super) struct Recovery {
+    #[cfg(unix)]
+    pub(super) supports_candidates: bool,
     pub(super) moved: HashSet<ThreadId>,
     pub(super) recovering: bool,
     pub(super) reverse: bool,
@@ -187,6 +189,9 @@ impl Router {
             self.cutover = !self.reverse
                 && bridge::command(&self.path, "transfer:cutover".into()).await? == "cutover/v1";
         }
+        #[cfg(unix)]
+        let supports_candidates = self.cutover
+            && bridge::command(&self.path, "transfer:fallback".into()).await? == "fallback/v1";
         self.live_command_reviews = bridge::command(&self.path, "transfer:commandReviews".into())
             .await?
             == "commandReviews/v1";
@@ -215,6 +220,10 @@ impl Router {
         state.stages.clear();
         state.reconnects = 0;
         state.epoch = Some(epoch);
+        #[cfg(unix)]
+        {
+            state.supports_candidates = supports_candidates;
+        }
         state.reverse = self.reverse;
         state.reverse_target = self.reverse.then(|| self.path.clone());
         state.recovering = false;
@@ -569,11 +578,60 @@ impl Router {
             return self.receive_checkpoint(ticket).await;
         }
         #[cfg(unix)]
+        if standby && let Some(ticket) = command.strip_prefix("transfer:candidates:") {
+            return match self.receive_candidates(ticket).await {
+                Ok(()) => "staged".into(),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not receive active turn records");
+                    "failed".into()
+                }
+            };
+        }
+        #[cfg(unix)]
+        if standby && let Some(update) = command.strip_prefix("transfer:interrupted:") {
+            return match self.mark_interruption(update).await {
+                Ok(()) => "recorded".into(),
+                Err(_) => "failed".into(),
+            };
+        }
+        #[cfg(unix)]
+        if !standby && let Some(update) = command.strip_prefix("transfer:protect:") {
+            let epoch = {
+                let routes = self.routes.lock().await;
+                let state = &routes.recovery;
+                if state.reverse
+                    || !state.supports_candidates
+                    || state.update_id().as_deref() != Some(update)
+                {
+                    return "failed".into();
+                }
+                state.epoch
+            };
+            let Some(epoch) = epoch else {
+                return "failed".into();
+            };
+            if !processor.turn_admission.reserve_retirement() {
+                return "busy".into();
+            }
+            return match self.stage_candidates(processor, epoch, true).await {
+                Ok(()) => "protected".into(),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not confirm recovery before retirement");
+                    "failed".into()
+                }
+            };
+        }
+        #[cfg(unix)]
         if let Some(update) = command.strip_prefix("transfer:retire:")
             && !standby
             && self.routes.lock().await.recovery.update_id().as_deref() == Some(update)
         {
             processor.turn_admission.begin_drain();
+            if self.routes.lock().await.recovery.supports_candidates
+                && !matches!(bridge::command(&self.path, format!("transfer:interrupted:{update}")).await, Ok(reply) if reply == "recorded")
+            {
+                tracing::warn!("Could not record the daemon interruption time");
+            }
             let manager = &processor.thread_processor.thread_manager;
             futures::future::join_all(manager.list_thread_ids().await.into_iter().map(
                 |id| async move {
@@ -586,6 +644,8 @@ impl Router {
             return "retired".into();
         }
         match command {
+            #[cfg(unix)]
+            "transfer:fallback" => "fallback/v1".into(),
             #[cfg(unix)]
             "transfer:cutover" if standby => "cutover/v1".into(),
             #[cfg(unix)]

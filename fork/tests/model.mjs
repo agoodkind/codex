@@ -14,6 +14,7 @@ export function createModel({
   trace,
   approvals,
   smoke,
+  recovery,
 }) {
   const sessions = [];
   const counts = new Map();
@@ -135,14 +136,16 @@ export function createModel({
       const latest = JSON.stringify(delivery ?? lastUser);
       const prompt = title
         ? "title"
-        : (latest?.match(
-            /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission|parent|pause|(?:message|received|target)-[a-z0-9]+)/i,
-          )?.[0] ??
-          (latest?.includes("Continue the unfinished work")
-            ? JSON.stringify(payload.input).includes("probe-pause")
-              ? "probe-pause"
-              : "probe-cut-" + generation
-            : undefined));
+        : recovery
+          ? recovery.prompt(payload.input)
+          : (latest?.match(
+              /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission|parent|pause|(?:message|received|target)-[a-z0-9]+)/i,
+            )?.[0] ??
+            (latest?.includes("Continue the unfinished work")
+              ? JSON.stringify(payload.input).includes("probe-pause")
+                ? "probe-pause"
+                : "probe-cut-" + generation
+              : undefined));
       assert(prompt, "Unexpected model request");
       const index = counts.get(prompt) ?? 0;
       counts.set(prompt, index + 1);
@@ -189,7 +192,10 @@ export function createModel({
           );
       }
       if (title) reply(JSON.stringify({ title: "test-daemon-updates" }));
-      else if (
+      else if (recovery && prompt !== "probe-store") {
+        if (await recovery.respond(prompt, index, payload.input, call, reply))
+          return holdResponse(prompt, "update", send, res);
+      } else if (
         prompt === "probe-parent" ||
         prompt.startsWith("probe-target-") ||
         delivery
