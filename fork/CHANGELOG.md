@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #163](https://github.com/agoodkind/codex/pull/163)
+
+- Choose **Fork → Model preferences** to set or clear the model and reasoning effort that `/model` highlights for each account. Tests cover saving and clearing preferences, unavailable choices, account isolation, and existing chat selections.
+- The picker shows `Gemini (loading...)` while it waits for models. Tests distinguish pending providers from providers that fail to load.
+
 ## [PR #159](https://github.com/agoodkind/codex/pull/159)
 
 - Codex collapses blocked hook reports into one red row per hook. Expand the row to see the original shell command and the full report. The app server includes the command in the optional `blockedCommand` field when a hook prevents shell execution.

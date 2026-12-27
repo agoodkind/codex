@@ -3,6 +3,22 @@
 use super::*;
 use crate::app_event::PickerProvider;
 
+impl PickerProvider {
+    pub(crate) fn eligible(provider: &codex_app_server_protocol::ModelProviderSummary) -> bool {
+        use codex_app_server_protocol::GatewayAuth;
+        use codex_app_server_protocol::ProviderSettings;
+
+        matches!(
+            provider.settings,
+            ProviderSettings::OpenAi
+                | ProviderSettings::CustomGateway {
+                    auth: GatewayAuth::EnvironmentVariable { .. }
+                        | GatewayAuth::ExternallyConfigured { env_key: Some(_) },
+                }
+        )
+    }
+}
+
 impl AppServerSession {
     // [ag] The regular model request still refreshes the active provider.
     pub(crate) fn fetch_picker_providers(
@@ -12,8 +28,6 @@ impl AppServerSession {
         replace_missing: bool,
         tx: AppEventSender,
     ) {
-        use codex_app_server_protocol::GatewayAuth;
-        use codex_app_server_protocol::ProviderSettings;
         use std::time::Duration;
         use tokio::time::timeout;
 
@@ -31,14 +45,7 @@ impl AppServerSession {
                 && page.supports_provider_switch
             {
                 for provider in page.data {
-                    if matches!(
-                        provider.settings,
-                        ProviderSettings::OpenAi
-                            | ProviderSettings::CustomGateway {
-                                auth: GatewayAuth::EnvironmentVariable { .. }
-                                    | GatewayAuth::ExternallyConfigured { env_key: Some(_) },
-                            }
-                    ) {
+                    if PickerProvider::eligible(&provider) {
                         labels.push(PickerProvider {
                             id: provider.id,
                             name: provider.name,
