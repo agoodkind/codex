@@ -812,7 +812,7 @@ async function cleanup() {
     for (const name of existing)
       if (names.includes(name)) runDocker("rm", "-f", name);
   }
-  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 });
 }
 for (const event of ["SIGINT", "SIGTERM"])
   process.on(event, () => fail(Error(event)));
