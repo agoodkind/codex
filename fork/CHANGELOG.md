@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #164](https://github.com/agoodkind/codex/pull/164)
+
+- Compatible daemons record unfinished turns separately so saved chats can resume automatically when the full update snapshot times out. The replacement checks for cancellations, completed work and newer instructions before continuing.
+- The terminal shows how long the update interrupted each chat. Reopening the chat preserves the duration.
+- The local update test suspends one Code Mode worker and verifies that two other chats each resume once after three snapshot timeouts. It checks that neither chat repeats its command or displays the private recovery instruction.
+
 ## [PR #159](https://github.com/agoodkind/codex/pull/159)
 
 - Codex collapses blocked hook reports into one red row per hook. Expand the row to see the original shell command and the full report. The app server includes the command in the optional `blockedCommand` field when a hook prevents shell execution.
