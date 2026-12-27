@@ -2,6 +2,11 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #159](https://github.com/agoodkind/codex/pull/159)
+
+- Codex collapses blocked hook reports into one red row per hook. Expand the row to see the original shell command and the full report. The app server includes the command in the optional `blockedCommand` field when a hook prevents shell execution.
+- Tests cover repeated output, row color, expansion, transcript access, and notifications with and without the original command.
+
 ## [PR #158](https://github.com/agoodkind/codex/pull/158)
 
 - The managed CLI reports saved chats started in the account's home directory to terminals that support OSC 7577. Tests cover the conversation ID, working directory, and executable checks for Git repositories, other workspace roots, and symlinks to project copies.
