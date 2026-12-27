@@ -77,6 +77,16 @@ An agent can call `enter_plan_mode` to start planning. Only the operator can swi
 
 Open `/model` to choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back. Browsing keeps the current selection until the final choice.
 
+Open **Fork → Model preferences** in `/config`. Choose an account, a model, and a reasoning effort. **Use model preset** keeps the model preference and lets the catalog set the effort. **Automatic** clears the account preference.
+
+The picker highlights the last choice for this chat first. Otherwise it highlights the preference when the account offers that model and effort. For example, these settings highlight Neon and Medium for the provider ID `gemini` without switching new chats to Gemini.
+
+```toml
+[model_picker.gemini]
+model = "Neon"
+reasoning_effort = "medium"
+```
+
 The next turn sends the conversation history to the selected provider. A running turn finishes on its original provider. Codex remembers the selection for this chat. Switching providers leaves ChatGPT signed in and preserves the default for new chats. Forks inherit the selection and can change it independently.
 
 Saved and temporary side chats start with the parent chat’s model. Use `/model` in a side chat to change only that chat. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
@@ -114,7 +124,7 @@ Codex uses the explicit list for Work and requests the Personal catalog from the
 
 Custom providers can omit `priority` to use each model’s position in the catalog. Codex disables verbosity controls when the provider omits `support_verbosity`. It enables only the experimental tools that the provider lists in `experimental_supported_tools`. A model can omit both `model_messages` and `base_instructions`. Codex still uses the reasoning levels and context window that the provider advertises.
 
-If a provider fails to list its models, the picker still shows other providers.
+While a provider loads, the picker shows its name with `(loading...)`. Other providers remain available. If discovery fails or the provider does not offer any selectable models, the picker shows `(disabled)` and the reason.
 
 When the saved provider no longer exists, Codex opens the chat history and asks for a replacement. Press **Esc** to read the conversation or **M** to reopen the picker. Codex pauses replies, recaps, prompt suggestions, and generated titles until a selection succeeds.
 
@@ -558,6 +568,7 @@ Fork Rust tests:
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat forks | `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
+| Model preferences and loading | `ag_fork_settings_save_and_clear_provider_preference`, `ag_fork_model_search_matches_name_id_and_automatic`, `ag_model_picker_highlights_preferences_without_switching_until_acceptance`, `ag_picker_preserves_chat_choices_and_ignores_other_accounts_and_missing_models`, `ag_pending_provider_shows_loading_until_discovery_fails` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |
 | Provider rate limit headers | `ag_provider_limits_preserve_independent_counts_and_reset_times`, `ag_provider_limits_discard_invalid_values_without_losing_other_limits` |

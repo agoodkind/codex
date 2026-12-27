@@ -5,6 +5,10 @@ use super::*;
 use crate::app_event::PickerProvider;
 use pretty_assertions::assert_eq;
 
+// [ag] Test per-account defaults and pending provider rows.
+#[path = "model_picker_preferences.rs"]
+mod preferences;
+
 fn picker_provider(id: &str, name: &str) -> PickerProvider {
     PickerProvider {
         id: id.into(),
