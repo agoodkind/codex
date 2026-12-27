@@ -193,13 +193,6 @@ impl ChatWidget {
             }
             InputResult::Queued {
                 text,
-                action: QueuedInputAction::ParseSlash,
-                ..
-            } if self.can_pick_startup_model() && text.trim() == "/model" => {
-                self.handle_slash_command_dispatch(SlashCommand::Model);
-            }
-            InputResult::Queued {
-                text,
                 text_elements,
                 action,
                 pending_pastes,

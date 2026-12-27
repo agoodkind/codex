@@ -177,13 +177,8 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
             };
             if cli_overrides.is_empty() {
                 drop(listener);
-                let result = daemon_startup::compatibility_warning(
-                    &target,
-                    &config,
-                    &cli_overrides,
-                    &mut None,
-                )
-                .await;
+                let result =
+                    daemon_startup::compatibility_warning(&target, &config, &cli_overrides).await;
                 assert!(matches!(
                     (allow_embedded_fallback, result),
                     (true, Ok(Some(_))) | (false, Err(_))
@@ -234,8 +229,7 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
                 }
             });
             let result =
-                daemon_startup::compatibility_warning(&target, &config, &cli_overrides, &mut None)
-                    .await;
+                daemon_startup::compatibility_warning(&target, &config, &cli_overrides).await;
             server.await?;
             if matches!(
                 scenario,

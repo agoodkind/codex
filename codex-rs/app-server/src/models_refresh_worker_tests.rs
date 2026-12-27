@@ -29,7 +29,7 @@ use tracing_subscriber::layer::SubscriberExt;
 
 use super::*;
 
-pub(crate) fn test_thread_manager(
+fn test_thread_manager(
     config: &codex_core::config::Config,
     models_manager: Option<SharedModelsManager>,
     auth_manager: Arc<codex_login::AuthManager>,

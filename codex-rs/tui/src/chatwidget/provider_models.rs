@@ -12,28 +12,6 @@ use uuid::Uuid;
 pub(super) const ACCOUNT_VIEW_ID: &str = "model-accounts";
 pub(super) const PROVIDER_MODELS_VIEW_ID: &str = "provider-models";
 
-enum Unavailable {
-    Loading,
-    Failed(String),
-}
-
-impl Unavailable {
-    fn row(&self, label: &str) -> SelectionItem {
-        match self {
-            Self::Loading => SelectionItem {
-                name: format!("{label} (loading...)"),
-                is_disabled: true,
-                ..Default::default()
-            },
-            Self::Failed(reason) => SelectionItem {
-                name: label.to_owned(),
-                disabled_reason: Some(reason.clone()),
-                ..Default::default()
-            },
-        }
-    }
-}
-
 // Keep both lists because a live discovery reply can change the index of a search result.
 struct PickerPage {
     page: ProviderPage,
@@ -56,7 +34,6 @@ pub(super) struct ProviderPicker {
     request: Option<Uuid>,
     labels: Vec<PickerProvider>,
     pages: HashMap<&'static str, PickerPage>,
-    last_models: HashMap<String, String>,
     efforts: HashMap<(String, String), Option<ReasoningEffortConfig>>,
     // Pending providers do not participate in selection until their own request completes.
     results: HashMap<String, Result<(), String>>,
@@ -95,10 +72,6 @@ impl ChatWidget {
             && !self.restrict_model_picker_to_luna_reserve()
         {
             let (model, effort) = self.selected_model_and_effort();
-            self.fork
-                .provider_picker
-                .last_models
-                .insert(self.config.model_provider_id.clone(), model.clone());
             self.fork
                 .provider_picker
                 .efforts
@@ -313,24 +286,19 @@ impl ChatWidget {
                 .fork
                 .provider_picker
                 .destination(&page, provider, &label);
-            let (row_id, unavailable) = match &target {
+            let (row_id, disabled_reason) = match &target {
                 ProviderPage::Accounts(group) => (format!("group\0{group}"), None),
-                _ => (provider.id.clone(), choices.as_ref().err()),
+                _ => (provider.id.clone(), choices.as_ref().err().cloned()),
             };
             if let Some(index) = keys.rows.iter().position(|id| id == &row_id) {
                 items[index].is_current |= active;
-            } else if let Some(issue) = unavailable {
-                keys.rows.push(row_id);
-                items.push(SelectionItem {
-                    is_current: active,
-                    ..issue.row(&row_name)
-                });
             } else {
                 keys.rows.push(row_id);
                 let scoped = self.scope_model_picker_event();
                 items.push(SelectionItem {
                     name: format!("{row_name} ›"),
                     is_current: active,
+                    disabled_reason,
                     actions: vec![Box::new(move |tx| {
                         tx.send(scoped(AppEvent::OpenProviderPage {
                             request_id,
@@ -378,27 +346,6 @@ impl ChatWidget {
                     .iter()
                     .position(|item| item.is_current)
                     .filter(|_| !searching)
-            })
-            .or_else(|| {
-                let ProviderPage::Models(provider) = &page else {
-                    return None;
-                };
-                if searching {
-                    return None;
-                }
-                let previous = self.fork.provider_picker.last_models.get(provider);
-                let preferred = self
-                    .local_settings
-                    .model_picker
-                    .get(provider)
-                    .map(|p| &p.model);
-                [previous, preferred]
-                    .into_iter()
-                    .flatten()
-                    .find_map(|model| {
-                        let key = format!("{provider}\0{model}");
-                        keys.rows.iter().position(|id| id == &key)
-                    })
             });
         self.fork.provider_picker.pages.insert(view_id, keys);
         let params = SelectionViewParams {
@@ -431,11 +378,11 @@ impl ChatWidget {
         &self,
         provider: &PickerProvider,
         active: bool,
-    ) -> Result<Vec<ModelPreset>, Unavailable> {
+    ) -> Result<Vec<ModelPreset>, String> {
         let models = self.model_catalog.models_for(&Some(provider.id.clone()));
         match self.fork.provider_picker.results.get(&provider.id) {
-            Some(Err(message)) => return Err(Unavailable::Failed(message.clone())),
-            None if !active || models.is_empty() => return Err(Unavailable::Loading),
+            Some(Err(message)) => return Err(message.clone()),
+            None if !active || models.is_empty() => return Err("Loading models…".into()),
             _ => {}
         }
         let choices = models
@@ -444,7 +391,7 @@ impl ChatWidget {
             .filter_map(|preset| self.model_for_selection(preset.clone()))
             .collect::<Vec<_>>();
         if choices.is_empty() {
-            return Err(Unavailable::Failed("No models available.".into()));
+            return Err("No models available.".into());
         }
         Ok(choices)
     }
@@ -453,7 +400,7 @@ impl ChatWidget {
         &self,
         provider: &PickerProvider,
         active: bool,
-        choices: Result<Vec<ModelPreset>, Unavailable>,
+        choices: Result<Vec<ModelPreset>, String>,
         label: Option<&str>,
         ids: &mut Vec<String>,
         items: &mut Vec<SelectionItem>,
@@ -464,11 +411,13 @@ impl ChatWidget {
         });
         let choices = match choices {
             Ok(choices) => choices,
-            Err(issue) => {
+            Err(message) => {
                 ids.push(provider_id.clone());
                 items.push(SelectionItem {
+                    name: label.unwrap_or(&provider.name).to_owned(),
                     search_value: Some(search),
-                    ..issue.row(label.unwrap_or(&provider.name))
+                    disabled_reason: Some(message),
+                    ..Default::default()
                 });
                 return;
             }

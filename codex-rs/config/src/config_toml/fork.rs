@@ -2,7 +2,6 @@
 
 use super::is_reserved_model_provider_id;
 use codex_model_provider_info::ModelProviderInfo;
-use codex_protocol::openai_models::ReasoningEffort;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Deserializer;
@@ -11,14 +10,6 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use toml::Value as TomlValue;
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ModelPickerPreference {
-    pub model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning_effort: Option<ReasoningEffort>,
-}
 
 // [ag] All three modes keep a question available until answered or dismissed.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]

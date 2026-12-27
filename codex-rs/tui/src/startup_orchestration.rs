@@ -5,9 +5,6 @@
 
 use super::*;
 
-// [ag] Resolve the launch configuration once for a running local daemon.
-mod fork;
-
 // Preserve embedded storage failures so the CLI can show diagnostic guidance.
 fn startup_io_error(err: color_eyre::Report) -> std::io::Error {
     err.downcast::<std::io::Error>()
@@ -425,11 +422,6 @@ pub(super) async fn run_main_inner(
     let mut loader_overrides = launch_loader_overrides;
     loader_overrides.ignore_login_requirements =
         matches!(presentation_target, AppServerTarget::Remote { .. });
-    // [ag] Probe only eligible local launches while the terminal reads presentation settings.
-    let daemon_probe = (implicit_connection && reuse_implicit_local_daemon).then(|| {
-        let home = codex_home.clone();
-        tokio::spawn(async move { maybe_probe_default_daemon_socket(&home).await })
-    });
     let presentation = startup_presentation::load(
         &cli,
         &codex_home,
@@ -532,11 +524,10 @@ pub(super) async fn run_main_inner(
         screen,
     )?;
 
-    let default_daemon = if let Some(probe) = daemon_probe {
+    let default_daemon = if implicit_connection && reuse_implicit_local_daemon {
         startup_draft
-            .run_until(probe)
+            .run_until(maybe_probe_default_daemon_socket(&codex_home))
             .await?
-            .map_err(std::io::Error::other)?
     } else {
         explicit_local_daemon_socket
     };
@@ -696,22 +687,15 @@ pub(super) async fn run_main_inner(
         ..Default::default()
     };
 
-    let presentation = config_cwd
-        .filter(|_| matches!(app_server_target, AppServerTarget::LocalDaemon { .. }))
-        .map(|cwd| (cwd, bootstrap_config));
     let mut config = startup_draft
-        .run_until(Box::pin(fork::load_initial_config(
-            &codex_home,
-            presentation,
+        .run_until(load_config_or_exit(
             cli_kv_overrides.clone(),
             overrides.clone(),
-            codex_config::ConfigLoadOptions {
-                loader_overrides: loader_overrides.clone(),
-                cloud_config_bundle: cloud_config_bundle.clone(),
-                strict_config,
-            },
-        )))
-        .await??;
+            loader_overrides.clone(),
+            cloud_config_bundle.clone(),
+            strict_config,
+        ))
+        .await?;
     if app_server_target == AppServerTarget::Cloud {
         cloud_backend::validate_cli_config(&config).map_err(std::io::Error::other)?;
     }
@@ -860,14 +844,12 @@ pub(super) async fn run_main_inner(
             daemon_exclusion = Some("this Windows launcher");
         }
     }
-    let mut checked_daemon = None;
     let compatibility_warning = daemon_recovery::check(
         &mut startup_draft,
         &app_server_target,
         &config,
         &cli_kv_overrides,
         managed_daemon,
-        &mut checked_daemon,
     )
     .await?;
     if compatibility_warning.is_some() {
@@ -1227,7 +1209,6 @@ pub(super) async fn run_main_inner(
         managed_worktree.clone(),
         daemon_startup_warning,
         managed_daemon,
-        checked_daemon,
         launch_telemetry,
         startup_draft,
     ))

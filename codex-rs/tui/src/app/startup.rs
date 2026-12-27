@@ -569,9 +569,6 @@ impl App {
                     // Cloud returns settings on thread/start and has no config/read RPC.
                     return Ok(None);
                 }
-                if let Some(settings) = app_server.take_startup_settings() {
-                    return Ok(Some(settings));
-                }
                 let read_config = crate::config_update::read_effective_config_with_optional_layers(
                     &request_handle,
                     cwd,
@@ -965,11 +962,6 @@ impl App {
                     session_telemetry: session_telemetry.clone(),
                 };
                 let mut chat_widget = ChatWidget::new_with_app_event(init);
-                if !start_in_agents_overview
-                    && matches!(app_server_target, AppServerTarget::LocalDaemon { .. })
-                {
-                    chat_widget.enable_startup_picker();
-                }
                 chat_widget.set_queue_submissions_until_session_configured(
                     /*queue*/ !start_in_agents_overview,
                 );

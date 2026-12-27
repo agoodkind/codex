@@ -67,7 +67,6 @@ use serde_json::Value as JsonValue;
 // [ag] Provider lists, question modes, and removed settings.
 mod fork;
 pub use fork::Compaction;
-pub use fork::ModelPickerPreference;
 pub use fork::QuestionMode;
 pub(crate) use fork::*;
 
@@ -351,10 +350,6 @@ pub struct ConfigToml {
     /// IDs cannot be overridden.
     #[serde(default, deserialize_with = "deserialize_model_providers")]
     pub model_providers: HashMap<String, ModelProviderInfo>,
-
-    /// [ag] Highlight a model and optional reasoning effort for each provider in /model.
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub model_picker: HashMap<String, ModelPickerPreference>,
 
     /// Maximum total bytes of project instruction content across all selected environments.
     #[serde(default = "default_project_doc_max_bytes")]

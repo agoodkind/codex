@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::model_catalog::ModelCatalog;
 
-pub(crate) const MODELS_REFRESH_INTERVAL: Duration = Duration::from_secs(4 * 60 + 30);
+const MODELS_REFRESH_INTERVAL: Duration = Duration::from_secs(4 * 60 + 30);
 
 #[derive(Debug)]
 pub(crate) struct ModelsRefreshWorker {
@@ -28,12 +28,8 @@ impl Drop for ModelsRefreshWorker {
     }
 }
 
-pub(crate) fn spawn(model_catalog: &Arc<ModelCatalog>, warm_picker: bool) -> ModelsRefreshWorker {
-    let worker = spawn_with_interval(model_catalog, MODELS_REFRESH_INTERVAL);
-    if warm_picker {
-        model_catalog.warm_picker(worker.shutdown.clone()); // [ag]
-    }
-    worker
+pub(crate) fn spawn(model_catalog: &Arc<ModelCatalog>) -> ModelsRefreshWorker {
+    spawn_with_interval(model_catalog, MODELS_REFRESH_INTERVAL)
 }
 
 fn spawn_with_interval(
@@ -75,6 +71,3 @@ fn spawn_with_interval(
 #[cfg(test)]
 #[path = "models_refresh_worker_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-pub(crate) use tests::test_thread_manager; // [ag]

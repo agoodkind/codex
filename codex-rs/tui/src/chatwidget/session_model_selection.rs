@@ -65,8 +65,7 @@ impl AstraModelPickerAction {
 impl ChatWidget {
     pub(super) fn requires_session_model_selection(&self) -> bool {
         // [ag] A side chat can change its model without changing the default for new chats.
-        self.startup_picker_open()
-            || self.side_conversation_active()
+        self.side_conversation_active()
             || !self.model_catalog.is_default_provider()
             || (self.model_catalog.provider().is_none()
                 && self.thread_params_mode != crate::ThreadParamsMode::Cloud)

@@ -7707,21 +7707,6 @@ class TrustedContacts(Enum):
     skip = "skip"
 
 
-class TuiBootstrapParams(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    cwd: str
-    include_account: Annotated[
-        bool,
-        Field(
-            alias="includeAccount",
-            description="Login may already have read the account for this connection.",
-        ),
-    ]
-    include_layers: Annotated[bool, Field(alias="includeLayers")]
-
-
 class TurnDiffUpdatedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -8894,15 +8879,6 @@ class TurnInterruptRequest(BaseModel):
     id: RequestId
     method: Annotated[Literal["turn/interrupt"], Field(title="Turn/interruptRequestMethod")]
     params: TurnInterruptParams
-
-
-class TuiBootstrapRequest(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: RequestId
-    method: Annotated[Literal["tui/bootstrap"], Field(title="Tui/bootstrapRequestMethod")]
-    params: TuiBootstrapParams
 
 
 class ModelListRequest(BaseModel):
@@ -12730,80 +12706,6 @@ class ToolsV2(BaseModel):
     web_search: WebSearchToolConfig | None = None
 
 
-class Account1(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    account: Account | None = None
-    requires_openai_auth: Annotated[bool, Field(alias="requiresOpenaiAuth")]
-    user_id: Annotated[
-        str | None,
-        Field(
-            alias="userId",
-            description="ChatGPT user ID belonging to this account response, when available.",
-        ),
-    ] = None
-    workspace_routing: Annotated[WorkspaceRouting | None, Field(alias="workspaceRouting")] = None
-
-
-class Hooks(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    data: list[HooksListEntry]
-
-
-class Models(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    data: list[Model]
-    next_cursor: Annotated[
-        str | None,
-        Field(
-            alias="nextCursor",
-            description="Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
-        ),
-    ] = None
-
-
-class Modes(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    data: list[CollaborationModeMask]
-
-
-class Providers(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    can_change_default: Annotated[bool, Field(alias="canChangeDefault")]
-    data: list[ModelProviderSummary]
-    default_provider_id: Annotated[str, Field(alias="defaultProviderId")]
-    supports_provider_switch: Annotated[
-        bool | None,
-        Field(
-            alias="supportsProviderSwitch",
-            description="This server can update the provider of an existing thread.",
-        ),
-    ] = False
-
-
-class Ready(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    data: list[Model]
-    next_cursor: Annotated[
-        str | None,
-        Field(
-            alias="nextCursor",
-            description="Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
-        ),
-    ] = None
-
-
 class TurnError(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -14245,15 +14147,6 @@ class ToolSurface(RootModel[BrowserUseToolSurface | ComputerUseToolSurface]):
     root: BrowserUseToolSurface | ComputerUseToolSurface
 
 
-class Settings1(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    config: Config
-    layers: list[ConfigLayer] | None = None
-    origins: dict[str, ConfigLayerMetadata]
-
-
 class Turn(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -15307,44 +15200,6 @@ class ThreadUnarchiveResponse(BaseModel):
     thread: Thread
 
 
-class Requirements(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    requirements: Annotated[
-        ConfigRequirements | None,
-        Field(
-            description="Null if no requirements are configured (e.g. no requirements.toml/MDM entries)."
-        ),
-    ] = None
-    supports_independent_speed_modes: Annotated[
-        bool | None,
-        Field(
-            alias="supportsIndependentSpeedModes",
-            description="Whether Fast and Ultra Fast requirements are enforced independently. Older servers omit this field and use Fast mode as a shared speed gate.",
-        ),
-    ] = None
-
-
-class TuiBootstrapResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    account: Account1 | None = None
-    hooks: Hooks
-    models: Models
-    modes: Annotated[
-        Modes, Field(description="EXPERIMENTAL - collaboration mode presets response.")
-    ]
-    providers: Providers
-    ready: Annotated[
-        dict[str, Ready],
-        Field(description="A missing entry means the picker still needs to request this catalog."),
-    ]
-    requirements: Requirements
-    settings: Settings1
-
-
 class TurnStartParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -15555,7 +15410,6 @@ class ClientRequest(
         | TurnSteerRequest
         | TurnInterruptRequest
         | ReviewStartRequest
-        | TuiBootstrapRequest
         | ModelListRequest
         | AccountGatewayOAuthReadRequest
         | AccountGatewayOAuthLoginRequest
@@ -15672,7 +15526,6 @@ class ClientRequest(
         | TurnSteerRequest
         | TurnInterruptRequest
         | ReviewStartRequest
-        | TuiBootstrapRequest
         | ModelListRequest
         | AccountGatewayOAuthReadRequest
         | AccountGatewayOAuthLoginRequest

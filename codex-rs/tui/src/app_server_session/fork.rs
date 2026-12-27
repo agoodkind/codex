@@ -5,7 +5,6 @@ use super::*;
 /// Fork state for one server connection.
 #[derive(Default)]
 pub(crate) struct SessionForkState {
-    pub(super) startup: super::tui_bootstrap::Startup,
     // Only the submitting terminal can identify its own environment.
     pub(crate) hook_context: Option<HashMap<String, String>>,
     // Request-only views need the same server assignment as their owner.
