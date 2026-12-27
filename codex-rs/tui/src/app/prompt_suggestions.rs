@@ -68,6 +68,7 @@ impl SuggestionRequest {
             id,
             cancellation: cancellation.child_token(),
             manual: false,
+            guidance: None,
             empty_history: false,
             summary: None,
             generating: Default::default(),
@@ -112,10 +113,7 @@ pub(super) async fn sample_suggestion(
             prompt: match kind {
                 Sample::Rename(prompt) => prompt,
                 Sample::Review(title) => super::thread_title::review_prompt(title),
-                Sample::Suggestion => format!(
-                    "{}Return only the suggested message.",
-                    crate::prompt_suggestions::PROMPT
-                ),
+                Sample::Suggestion => request.prompt("Return only the suggested message."),
             },
             effort: Some(ReasoningEffortConfig::Low),
             thread_source: Some(ThreadSource::Feature(
@@ -541,10 +539,7 @@ impl App {
                 let (prompt, schema) = if let Sample::Rename(prompt) = kind {
                     (prompt, super::thread_title::thread_title_output_schema())
                 } else {
-                    let prompt = format!(
-                        "{}Return the message in the suggestion field.",
-                        crate::prompt_suggestions::PROMPT
-                    );
+                    let prompt = request.prompt("Return the message in the suggestion field.");
                     let schema = json!({
                         "type": "object",
                         "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},

@@ -495,7 +495,7 @@ impl ChatWidget {
                     self.defer_input_until_settings_applied();
                 }
             }
-            SlashCommand::Suggest => self.request_manual_suggestion(),
+            SlashCommand::Suggest => self.request_manual_suggestion(None),
             SlashCommand::Rename => {
                 self.session_telemetry
                     .counter("codex.thread.rename", /*inc*/ 1, &[]);
@@ -804,10 +804,6 @@ impl ChatWidget {
         if !self.ensure_side_command_allowed_outside_review(cmd) {
             return;
         }
-        if cmd == SlashCommand::Suggest && !args.trim().is_empty() {
-            self.reject_suggest_arguments();
-            return;
-        }
         if !cmd.supports_inline_args() {
             self.dispatch_command(cmd);
             return;
@@ -911,10 +907,6 @@ impl ChatWidget {
         }
     }
 
-    fn reject_suggest_arguments(&mut self) {
-        self.add_error_message("Run /suggest without arguments.".into());
-    }
-
     fn dispatch_prepared_command_with_args(
         &mut self,
         cmd: SlashCommand,
@@ -936,7 +928,7 @@ impl ChatWidget {
         }
         self.picker_usage_mut().record_command(cmd.command());
         match cmd {
-            SlashCommand::Suggest => self.reject_suggest_arguments(),
+            SlashCommand::Suggest => self.request_manual_suggestion(Some(trimmed)),
             SlashCommand::Compact => match parse_compact_keep_percent(trimmed) {
                 Some(percent) => self.start_compaction(Some(percent)),
                 None => self.add_error_message(

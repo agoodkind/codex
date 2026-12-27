@@ -106,7 +106,7 @@ impl SlashCommand {
             SlashCommand::Recap => "summarize the current conversation now",
             SlashCommand::Review => "review my current changes and find issues",
             SlashCommand::Rename => "rename the current thread",
-            SlashCommand::Suggest => "draft a fresh follow-up without sending it",
+            SlashCommand::Suggest => "draft a follow-up with optional guidance",
             SlashCommand::Resume => "resume a saved chat",
             SlashCommand::Archive => "archive this session",
             SlashCommand::Delete => "permanently delete this session",

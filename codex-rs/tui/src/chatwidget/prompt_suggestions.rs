@@ -56,18 +56,24 @@ impl ChatWidget {
         if let Some(request) = pending {
             self.attach_prompt_suggestion(request);
         } else {
-            self.request_prompt_suggestion(turn_id, /*manual*/ false);
+            self.request_prompt_suggestion(turn_id, /*manual*/ false, None);
         }
     }
 
-    pub(crate) fn request_manual_suggestion(&mut self) {
+    pub(crate) fn request_manual_suggestion(&mut self, guidance: Option<&str>) {
         self.request_prompt_suggestion(
             self.last_turn_id().map(str::to_owned),
             /*manual*/ true,
+            guidance,
         );
     }
 
-    fn request_prompt_suggestion(&mut self, turn_id: Option<String>, manual: bool) {
+    fn request_prompt_suggestion(
+        &mut self,
+        turn_id: Option<String>,
+        manual: bool,
+        guidance: Option<&str>,
+    ) {
         let Some(thread_id) = self.thread_id() else {
             if manual {
                 self.add_error_message(
@@ -92,6 +98,7 @@ impl ChatWidget {
                 )
             },
             manual,
+            guidance: guidance.map(str::to_owned),
             empty_history: manual && turn_id.is_none() && !self.has_inherited_prompt_context(),
             thread_id,
             turn_id,
