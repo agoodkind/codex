@@ -259,22 +259,24 @@ This requires a local macOS or Linux terminal that reports the release position 
 
 ## Take back or send queued messages
 
-While Codex works, **Enter** sends a message for the model to read after the next tool call. **Tab** queues a follow-up for the end of the turn. The list above the composer shows both and the keys that act on them.
+While Codex works, **Enter** sends a draft for the model to read after the next tool call. **Tab** queues a follow-up for the end of the turn. If the message still appears above the empty composer, press **Enter** again to send it immediately.
 
 | Key | Result |
 | --- | --- |
+| Esc with an empty composer and a queued follow-up | Codex restores the last follow-up for editing. Earlier entries stay queued and the turn continues. |
+| Enter with an empty composer and waiting messages | Codex interrupts the current response if necessary and sends the waiting messages together. |
 | Up, with the cursor on the first line | Moves the waiting messages into the composer, ahead of the draft. The turn continues. |
 | Ctrl+Enter, or Ctrl+X Ctrl+S | Stops the current response and sends the waiting messages and the draft as one new turn. Background terminals keep running. |
-| Esc | Stops the turn, sends the waiting messages in order, and keeps the draft. |
+| Esc with a draft during a turn | Codex stops the turn, sends waiting messages in order, and keeps the draft. |
 | Ctrl+C | Stops the turn and moves the waiting messages into the composer without sending them. |
 
 To drop the messages that Up returns, clear the composer. Without waiting messages, Up opens message history. Codex uses the same shortcut for both, `tui.keymap.editor.move_up`.
 
 Codex returns a message sent with Enter only if the model has not read it. Cloud and older servers cannot return these messages. A queued `!` command returns only when it is the last waiting message and the composer is empty.
 
-Send now combines messages up to the first queued command. The command and everything after it stay queued. Without a running turn, the shortcut submits the draft. Use `tui.keymap.chat.send_queued_now` to change it. Some terminals report Ctrl+Enter as Enter. Use Ctrl+X Ctrl+S in those terminals.
+Send now combines messages up to the first queued command. Codex runs commands separately in order. When the chat is idle, **Enter** sends the waiting messages if the composer is empty. With a draft, **Ctrl+Enter** submits the draft. Use `tui.keymap.chat.send_queued_now` to change the dedicated shortcut. Some terminals report Ctrl+Enter as Enter. Use Ctrl+X Ctrl+S in those terminals.
 
-In a Cloud chat, send now is unavailable, and Esc moves Tab follow-ups into the composer without sending them.
+Cloud chats do not support sending queued messages early. With an empty composer, **Esc** restores the last queued follow-up for editing.
 
 ## Stash a draft
 
@@ -686,7 +688,8 @@ Fork Rust tests:
 | [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
 | [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
-| [Queue shortcuts](../codex-rs/tui/src/chatwidget/tests/queue_keys.rs) | `ag_up_takes_back_waiting_messages_without_stopping_the_turn`, `ag_steers_stay_listed_unless_the_server_returns_them`, `ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages`, `ag_up_takes_back_a_shell_command_only_when_nothing_else_waits`, `ag_esc_sends_follow_ups_in_order_and_keeps_the_draft`, `ag_ctrl_c_restores_follow_ups_without_sending_them`, `ag_send_now_combines_messages_up_to_the_first_command`, `ag_send_now_includes_the_draft_and_submits_it_when_idle` |
+| [Queue shortcuts](../codex-rs/tui/src/chatwidget/tests/queue_keys.rs) | `ag_up_takes_back_waiting_messages_without_stopping_the_turn`, `ag_steers_stay_listed_unless_the_server_returns_them`, `ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages`, `ag_up_takes_back_a_shell_command_only_when_nothing_else_waits`, `ag_esc_sends_follow_ups_in_order_and_keeps_the_draft`, `ag_ctrl_c_restores_follow_ups_without_sending_them`, `ag_send_now_combines_messages_up_to_the_first_command`, `ag_send_now_includes_the_draft_and_submits_it_when_idle`, `ag_esc_edits_only_the_last_follow_up_without_interrupting`, `ag_queue_keys_wait_for_delivery_confirmation`, `ag_enter_with_a_draft_keeps_queued_follow_ups_separate`, `ag_second_enter_sends_a_waiting_steer_once`, `ag_empty_enter_sends_text_and_image_in_order_after_interrupt`, `ag_explicit_send_drains_an_idle_recovered_queue` |
+| [Queue shortcuts and transcript navigation](../codex-rs/tui/src/app/tests/queue_keys.rs) | `ag_empty_enter_interrupts_the_active_turn_after_resume`, `ag_empty_composer_handles_queue_keys_before_transcript_navigation` |
 | [Taking back a steer](../codex-rs/app-server/tests/suite/v2/turn_steer_withdraw.rs) | `ag_withdrawn_steer_never_reaches_the_model` |
 | [Temporary follow-ups](../codex-rs/tui/src/chatwidget/tests/composer_submission.rs) | `ag_live_temporary_follow_up_waits_in_the_terminal` |
 | [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |

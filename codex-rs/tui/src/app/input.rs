@@ -10,6 +10,8 @@ use crate::keymap::KeyChordMatch;
 use crate::keymap::KeymapActionId;
 use crate::keymap::KeymapContextSet;
 
+// [ag] Queue shortcuts take priority over transcript navigation.
+mod fork;
 mod select_mode;
 
 impl App {
@@ -998,6 +1000,13 @@ impl App {
         if self.should_handle_unavailable_thread_key(key_event) {
             self.chat_widget
                 .handle_restricted_key(key_event, RestrictedInputMode::UnavailableThread);
+            return;
+        }
+
+        if self
+            .handle_empty_queue_key(tui, key_event, activation_key)
+            .await
+        {
             return;
         }
 

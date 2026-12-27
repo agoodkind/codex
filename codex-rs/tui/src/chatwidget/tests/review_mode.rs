@@ -963,6 +963,8 @@ async fn interrupted_steer_precedes_queued_follow_ups_after_parking() {
         ..pending_steer("retry the steer")
     });
     assert!(chat.queue_user_message("queued follow-up".into()));
+    // [ag] With a draft, Esc still interrupts instead of editing the last follow-up.
+    chat.apply_external_edit("keep this draft".into());
     chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     next_interrupt_op(&mut op_rx);
 

@@ -209,3 +209,112 @@ async fn ag_send_now_includes_the_draft_and_submits_it_when_idle() {
     assert_eq!(submitted_text(&mut ops), "idle draft");
     assert_no_interrupt(&mut ops);
 }
+
+#[tokio::test]
+async fn ag_esc_edits_only_the_last_follow_up_without_interrupting() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "first", TAB);
+    send(&mut chat, "second\nline", TAB);
+    chat.handle_key_event(ESC);
+    assert_eq!(chat.bottom_pane.composer_text(), "second\nline");
+    assert_eq!(chat.queued_user_message_texts(), ["first"]);
+    assert_no_interrupt(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_queue_keys_wait_for_delivery_confirmation() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "pending", TAB);
+    chat.input_queue
+        .queued_user_messages
+        .back_mut()
+        .unwrap()
+        .delivery = MessageDelivery::Unconfirmed(Some("waiting".into()));
+    chat.handle_key_event(ESC);
+    chat.handle_key_event(ENTER);
+    assert_eq!(chat.queued_user_message_texts(), ["pending"]);
+    assert!(chat.composer_is_empty());
+    assert_no_interrupt(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_enter_with_a_draft_keeps_queued_follow_ups_separate() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "later", TAB);
+    send(&mut chat, "steer", ENTER);
+    assert_eq!(submitted_text(&mut ops), "steer");
+    assert_eq!(chat.queued_user_message_texts(), ["later"]);
+    assert_no_interrupt(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_second_enter_sends_a_waiting_steer_once() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "correction", ENTER);
+    assert_eq!(submitted_text(&mut ops), "correction");
+    chat.handle_key_event(ENTER);
+    next_interrupt_op(&mut ops);
+    chat.handle_key_event(ENTER);
+    assert_no_interrupt(&mut ops);
+    handle_turn_interrupted(&mut chat, "turn-1");
+    assert_eq!(submitted_text(&mut ops), "correction");
+    assert_no_submit_op(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_empty_enter_sends_text_and_image_in_order_after_interrupt() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "first\nline", TAB);
+    let image = PathBuf::from("/tmp/queued.png");
+    let label = "[Image #1]";
+    chat.bottom_pane.set_composer_text(
+        label.into(),
+        vec![TextElement::new(
+            (0..label.len()).into(),
+            Some(label.into()),
+        )],
+        vec![image.clone()],
+    );
+    chat.handle_key_event(TAB);
+    send(&mut chat, "last", TAB);
+    chat.handle_key_event(ENTER);
+    next_interrupt_op(&mut ops);
+    handle_turn_interrupted(&mut chat, "turn-1");
+    let Op::UserTurn { items, .. } = next_submit_op(&mut ops) else {
+        panic!("expected a user turn");
+    };
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[0],
+        UserInput::LocalImage {
+            path: image,
+            detail: None
+        }
+    );
+    let UserInput::Text {
+        text,
+        text_elements,
+    } = &items[1]
+    else {
+        panic!("expected the queued text");
+    };
+    assert_eq!(text, "first\nline\n[Image #1]\nlast");
+    assert_eq!(text_elements.len(), 1);
+    assert!(chat.queued_user_message_texts().is_empty());
+    assert_no_submit_op(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_explicit_send_drains_an_idle_recovered_queue() {
+    for key in [ENTER, SEND_NOW] {
+        let (mut chat, _rx, mut ops) = running_chat().await;
+        send(&mut chat, "first", TAB);
+        send(&mut chat, "second", TAB);
+        chat.input_queue.recovered_queue = true;
+        chat.finish_closed_turn();
+        chat.handle_key_event(key);
+        assert_eq!(submitted_text(&mut ops), "first\nsecond");
+        assert!(chat.queued_user_message_texts().is_empty());
+        assert_no_interrupt(&mut ops);
+    }
+}

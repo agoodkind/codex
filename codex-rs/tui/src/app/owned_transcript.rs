@@ -1670,6 +1670,14 @@ impl App {
             self.request_owned_history(tui, app_server);
             return Ok(true);
         }
+        // [ag] The empty composer can edit or send queued input even while scrolled up.
+        if !self.backtrack.overlay_preview_active
+            && !self.transcript_view.has_active_interaction()
+            && let TuiEvent::Key(key) = event
+            && self.chat_widget.empty_queue_key(*key)
+        {
+            return Ok(false);
+        }
         // Capture the origin before the first Escape returns a paused viewport to latest.
         if !self.backtrack.overlay_preview_active
             && !self.transcript_view.has_active_interaction()

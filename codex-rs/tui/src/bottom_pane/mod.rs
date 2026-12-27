@@ -2837,6 +2837,8 @@ impl BottomPane {
                 .questions
                 .as_ref()
                 .is_some_and(|q| q.unanswered_count() > 0);
+            // [ag] The draft can change without a queue update.
+            self.update_empty_queue_hints();
             let has_pending_input = has_questions
                 || !self.pending_input_preview.queued_messages.is_empty()
                 || !self.pending_input_preview.pending_steers.is_empty()

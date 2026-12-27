@@ -14,7 +14,7 @@ expression: normalize_snapshot_paths(term.backend().vt100().screen().contents())
 
 • Messages to be submitted at end of turn
   ↳ Steer submitted while /review was running.
-    ↑ take back · ⌃enter send now
+    esc edit last · ↑ take back · enter send now
 
 › Ask Codex to do anything
 
