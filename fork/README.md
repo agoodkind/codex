@@ -77,6 +77,18 @@ An agent can call `enter_plan_mode` to start planning. Only the operator can swi
 
 Open `/model` to choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back. Browsing keeps the current selection until the final choice.
 
+When a new chat uses the local daemon, open `/model` while Codex starts the chat. Codex applies the confirmed choice before sending the first prompt. If the change fails, Codex keeps the prompt in the composer.
+
+The local daemon loads provider catalogs in the background. The terminal requests workspace settings and available models together through `tui/bootstrap`. While Gemini loads, the picker shows **Gemini (loading...)**. Other providers remain available. Older daemons use separate startup requests.
+
+Open **Fork → Model preferences** to choose the model and reasoning effort that the picker highlights for each account. Select **Automatic** to clear a preference. A choice already made in the chat takes priority. This example highlights Neon and Medium for the provider ID `gemini`.
+
+```toml
+[model_picker.gemini]
+model = "Neon"
+reasoning_effort = "medium"
+```
+
 The next turn sends the conversation history to the selected provider. A running turn finishes on its original provider. Codex remembers the selection for this chat. Switching providers leaves ChatGPT signed in and preserves the default for new chats. Forks inherit the selection and can change it independently.
 
 Saved and temporary side chats start with the parent chat’s model. Use `/model` in a side chat to change only that chat. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
@@ -571,6 +583,9 @@ Fork Rust tests:
 | Missing provider recovery | `ag_missing_saved_provider_defers_to_resume_before_device_login`, `ag_replacement_picker_requests_models_when_only_openai_remains`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement`, `ag_reconnect_offers_a_replacement_when_the_saved_provider_disappears`, `ag_background_requests_wait_for_provider_replacement`, `ag_missing_provider_replacement_survives_restart_before_the_next_turn` |
 | Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |
 | Provider model discovery | `ag_provider_models_require_unique_nonempty_ids`, `ag_explicit_models_override_discovery_and_the_session_catalog`, `ag_api_key_picker_uses_provider_ids_with_text_capabilities`, `ag_api_key_picker_keeps_native_catalog_metadata`, `ag_custom_catalog_keeps_capabilities_without_codex_metadata`, `ag_api_keys_keep_separate_catalogs_on_disk`, `ag_provider_list_distinguishes_access_denied_from_empty_catalog` |
+| Daemon startup and catalogs | `ag_startup_reuses_only_the_checked_daemon_socket`, `ag_daemon_launch_reuses_presentation_and_applies_model_override`, `ag_daemon_launch_retains_policy_errors_for_the_full_loader`, `ag_warm_picker_checks_launch_credentials_and_provider_edits`, `ag_daemon_discovery_serves_concurrent_pickers_without_blocking_bootstrap`, `ag_daemon_bootstrap_opens_warm_picker_without_discovery` |
+| Model selection at startup | `ag_daemon_startup_applies_provider_before_the_first_prompt`, `ag_daemon_startup_escape_keeps_the_original_model_and_submits_once`, `ag_pending_provider_shows_loading_until_discovery_fails` |
+| Model preferences | `ag_fork_settings_save_and_clear_provider_preference`, `ag_model_picker_highlights_preferences_without_switching_until_acceptance` |
 | [Keychain interaction on macOS](../codex-rs/keyring-store/src/macos_tests.rs) | `ag_silent_operations_restore_keychain_interaction`, `ag_detects_native_keychain_permission_errors` |
 | [MCP login storage](../codex-rs/rmcp-client/src/oauth/tests/keychain_tests.rs) | `ag_keychain_refresh_stays_with_the_original_login_and_logout_preserves_openai`, `ag_keychain_save_failure_never_writes_plaintext`, `ag_file_logout_skips_both_keychains`, `ag_logout_stops_existing_clients_from_renewing_file_credentials_in_auto_mode` |
 | [Enterprise login isolation](../codex-rs/rmcp-client/src/oauth/ema_identity_tests.rs) | `ag_independent_logout_preserves_openai_enterprise_grants` |

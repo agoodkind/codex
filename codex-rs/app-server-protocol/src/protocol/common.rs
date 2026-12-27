@@ -1286,6 +1286,12 @@ client_request_definitions! {
         response: v2::ReviewStartResponse,
     },
 
+    // [ag] Reuse the local daemon's startup state.
+    TuiBootstrap => "tui/bootstrap" {
+        params: v2::TuiBootstrapParams,
+        serialization: global_shared_read("config"),
+        response: v2::TuiBootstrapResponse,
+    },
     ModelList => "model/list" {
         params: v2::ModelListParams,
         serialization: None,

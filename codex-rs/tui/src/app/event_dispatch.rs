@@ -325,11 +325,16 @@ impl App {
         // Keep the picker check and model update in one event without recursively polling this
         // large dispatcher on the TUI thread's stack.
         let event = match event {
-            AppEvent::ScopedModelPicker { backend, thread_id, event } => {
+            AppEvent::ScopedModelPicker { backend, thread_id, startup_picker, event } => {
                 if backend != app_server.backend_id()
-                    || thread_id != self.chat_widget.thread_id()
-                    || self.chat_widget.model_catalog().provider_may_have_changed()
+                    || !self.chat_widget.accept_picker_scope(thread_id, startup_picker)
                 {
+                    return Ok(AppRunControl::Continue);
+                }
+                if startup_picker.is_some() && self.chat_widget.stage_startup_selection(&event) {
+                    if !self.pending_startup_thread_start {
+                        Box::pin(self.apply_startup_model(app_server)).await;
+                    }
                     return Ok(AppRunControl::Continue);
                 }
                 *event
@@ -3054,6 +3059,7 @@ impl App {
                     {
                         self.chat_widget
                             .set_queue_autosend_suppressed(/*suppressed*/ false);
+                        self.chat_widget.settle_startup_picker();
                         self.chat_widget.maybe_send_next_queued_input();
                     }
                 }
@@ -3082,7 +3088,20 @@ impl App {
                     let timeout = self.chat_widget.daybreak_refresh_pending.then_some(Duration::from_secs(/*secs*/ 5));
                     let replace_missing = self.chat_widget.can_replace_missing_provider();
                     if let Some(active) = self.chat_widget.picker_provider(request_id) {
-                        app_server.fetch_picker_providers(request_id, active, replace_missing, self.chat_widget.event_sender().clone());
+                        let tx = self.chat_widget.event_sender().clone();
+                        if !replace_missing
+                            && timeout.is_none()
+                            && !self.model_catalog.models().is_empty()
+                            && app_server.open_initial_picker(request_id, active, tx.clone())
+                        {
+                            // Startup already applied the account and service tier restrictions.
+                            tx.send(AppEvent::ApiKeyCompatModelsLoaded {
+                                request_id,
+                                result: Ok(self.model_catalog.models().to_vec()),
+                            });
+                            return Ok(AppRunControl::Continue);
+                        }
+                        app_server.fetch_picker_providers(request_id, active, replace_missing, tx);
                     }
                     if !replace_missing {
                         app_server.fetch_models(request_id, &self.model_catalog, timeout, self.chat_widget.event_sender().clone());

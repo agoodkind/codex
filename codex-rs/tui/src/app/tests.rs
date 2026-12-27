@@ -124,6 +124,8 @@ mod sidebar_file_path_tests;
 mod startup;
 #[path = "tests/startup_frame_tests.rs"]
 mod startup_frame_tests;
+// [ag] Confirm the selected model before submitting startup input.
+mod startup_picker;
 #[path = "tests/startup_warnings_tests.rs"]
 mod startup_warnings_tests;
 #[path = "tests/stream_animation_tests.rs"]

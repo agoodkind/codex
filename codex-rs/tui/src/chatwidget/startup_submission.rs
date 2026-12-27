@@ -87,8 +87,17 @@ impl ChatWidget {
                 | SubmissionTarget::CloudTask(_) => return,
             }
         }
+        let startup_picker = self
+            .input_queue
+            .startup_submission
+            .as_ref()
+            .is_some_and(|pending| {
+                pending.target == SubmissionTarget::Startup
+                    && pending.draft.text.trim_end() == "/model"
+                    && self.can_pick_startup_model()
+            });
         if pending_draft.is_some()
-            || !self.is_session_configured()
+            || !(self.is_session_configured() || startup_picker)
             || self.turn_lifecycle.fork.pending_mode.is_some()
             || self
                 .effective_collaboration_mode()

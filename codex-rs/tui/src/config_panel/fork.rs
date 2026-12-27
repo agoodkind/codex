@@ -7,10 +7,14 @@ use crate::app_event::AppEvent;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
 use crate::bottom_pane::popup_consts::standard_popup_hint_line;
+use crate::chatwidget::ChatWidget;
 use crate::local_settings::LocalSettings;
+use codex_config::config_toml::ModelPickerPreference;
 use codex_config::config_toml::QuestionMode;
 use codex_config::types::Tui;
 use codex_config::types::TuiPromptSuggestionKey;
+use codex_protocol::openai_models::ModelPreset;
+use codex_protocol::openai_models::ReasoningEffort;
 use tokio::sync::watch;
 
 pub(crate) const LOADING: &str = "fork-model-loading";
@@ -28,6 +32,7 @@ pub(crate) enum Page {
     SuggestionModel,
     Provider,
     SharedModel,
+    ModelPicker,
 }
 
 use Page::*;
@@ -42,6 +47,11 @@ const TAB: &[(Page, &str, &str)] = &[
         Suggestions,
         "Choose whether to suggest a message, the acceptance key, and the model",
         "automatic tab space right arrow",
+    ),
+    (
+        ModelPicker,
+        "Choose the model and reasoning effort to highlight in /model for each provider",
+        "default preference provider account effort",
     ),
     (
         Background,
@@ -105,6 +115,7 @@ impl Page {
             SuggestionModel => "Suggestion model",
             Provider => "Provider",
             SharedModel => "Shared model",
+            ModelPicker => "Model preferences",
         }
     }
 
@@ -119,6 +130,7 @@ impl Page {
             TitleModel => "tui.chat_titles.model",
             Compaction => "compaction.keep_recent_percent",
             Hooks => "tui.prompt_hooks.share_env",
+            ModelPicker => "model_picker",
             Stash | Background => unreachable!("navigation has no preference"),
         }
     }
@@ -160,6 +172,7 @@ impl Page {
             Compaction => percent_label(status.keep_recent_percent),
             Hooks => format!("{} selected", tui.prompt_hooks.share_env.len()),
             Stash => "Edit shortcut".into(),
+            ModelPicker => "By provider".into(),
             _ => unreachable!("child setting"),
         }
     }
@@ -187,6 +200,18 @@ pub(crate) enum Event {
     Type(Page),
     Save(Page, Option<String>),
     Remove(String),
+    PickModel(String),
+    Models {
+        provider: String,
+        dismissed: watch::Receiver<()>,
+        models: Result<Vec<ModelPreset>, String>,
+    },
+    PickEffort {
+        provider: String,
+        model: String,
+        efforts: Vec<ReasoningEffort>,
+    },
+    SaveModel(String, Option<ModelPickerPreference>),
     Catalog {
         page: Page,
         dismissed: watch::Receiver<()>,
@@ -383,5 +408,150 @@ pub(crate) fn catalog(
     let mut params = view(page, items);
     params.is_searchable = true;
     params.subtitle = notice;
+    params
+}
+
+pub(crate) fn picker_providers(
+    settings: &LocalSettings,
+    choices: Result<Vec<(String, String)>, String>,
+) -> SelectionViewParams {
+    let mut items = Vec::new();
+    let mut missing = settings
+        .model_picker
+        .keys()
+        .collect::<std::collections::BTreeSet<_>>();
+    let notice = match choices {
+        Ok(providers) => {
+            for (id, name) in providers {
+                missing.remove(&id);
+                let description = match settings.model_picker.get(&id) {
+                    Some(pref) => match &pref.reasoning_effort {
+                        Some(effort) => format!(
+                            "{} · {}",
+                            pref.model,
+                            ChatWidget::reasoning_effort_label(effort)
+                        ),
+                        None => pref.model.clone(),
+                    },
+                    None => "Automatic".into(),
+                };
+                items.push(SelectionItem {
+                    description: Some(description),
+                    dismiss_parent_on_child_accept: true,
+                    ..row(format!("{name} ({id})"), Event::PickModel(id), false, false)
+                });
+            }
+            None
+        }
+        Err(error) => Some(error),
+    };
+    for id in missing {
+        items.push(row(
+            format!("Clear preference for {id}"),
+            Event::SaveModel(id.clone(), None),
+            false,
+            true,
+        ));
+    }
+    let mut params = view(ModelPicker, items);
+    params.subtitle = notice
+        .or_else(|| Some("These preferences only change the initial highlight in /model.".into()));
+    params
+}
+
+pub(crate) fn picker_models(
+    settings: &LocalSettings,
+    provider: String,
+    models: Result<Vec<ModelPreset>, String>,
+) -> SelectionViewParams {
+    let current = settings.model_picker.get(&provider);
+    let mut items = vec![row(
+        "Automatic",
+        Event::SaveModel(provider.clone(), None),
+        current.is_none(),
+        true,
+    )];
+    let notice = match models {
+        Ok(models) => {
+            for preset in models.into_iter().filter(|model| model.show_in_picker) {
+                let selected = current.is_some_and(|pref| pref.model == preset.model);
+                let efforts = preset
+                    .supported_reasoning_efforts
+                    .into_iter()
+                    .map(|level| level.effort)
+                    .filter(|level| !ChatWidget::is_advanced_reasoning_effort(level))
+                    .collect::<Vec<_>>();
+                let direct = efforts.is_empty();
+                let description =
+                    (preset.display_name != preset.model).then(|| preset.model.clone());
+                let event = if direct {
+                    Event::SaveModel(
+                        provider.clone(),
+                        Some(ModelPickerPreference {
+                            model: preset.model,
+                            reasoning_effort: None,
+                        }),
+                    )
+                } else {
+                    Event::PickEffort {
+                        provider: provider.clone(),
+                        model: preset.model,
+                        efforts,
+                    }
+                };
+                items.push(SelectionItem {
+                    description,
+                    dismiss_parent_on_child_accept: !direct,
+                    ..row(preset.display_name, event, selected, direct)
+                });
+            }
+            None
+        }
+        Err(error) => Some(error),
+    };
+    let mut params = view(ModelPicker, items);
+    params.view_id = Some("fork-preferred-model");
+    params.title = Some(format!("Preferred model for {provider}"));
+    params.is_searchable = true;
+    params.subtitle = notice;
+    params
+}
+
+pub(crate) fn picker_efforts(
+    settings: &LocalSettings,
+    provider: String,
+    model: String,
+    efforts: Vec<ReasoningEffort>,
+) -> SelectionViewParams {
+    let current = settings
+        .model_picker
+        .get(&provider)
+        .filter(|pref| pref.model == model)
+        .and_then(|pref| pref.reasoning_effort.as_ref());
+    let items = std::iter::once(None)
+        .chain(efforts.into_iter().map(Some))
+        .map(|effort| {
+            let label = effort
+                .as_ref()
+                .map(ChatWidget::reasoning_effort_label)
+                .unwrap_or_else(|| "Use model preset".into());
+            let selected = effort.as_ref() == current;
+            row(
+                label,
+                Event::SaveModel(
+                    provider.clone(),
+                    Some(ModelPickerPreference {
+                        model: model.clone(),
+                        reasoning_effort: effort,
+                    }),
+                ),
+                selected,
+                true,
+            )
+        })
+        .collect();
+    let mut params = view(ModelPicker, items);
+    params.view_id = Some("fork-preferred-effort");
+    params.title = Some(format!("Preferred reasoning effort for {model}"));
     params
 }

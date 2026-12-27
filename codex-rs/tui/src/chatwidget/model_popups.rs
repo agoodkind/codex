@@ -17,7 +17,7 @@ impl ChatWidget {
     /// Open a popup to choose a quick auto model. Selecting "All models"
     /// opens the full picker with every available preset.
     pub(crate) fn open_model_popup(&mut self) {
-        if !self.is_session_configured() {
+        if !self.is_session_configured() && !self.can_pick_startup_model() {
             self.add_info_message(
                 "Model selection is disabled until startup completes.".to_string(),
                 /*hint*/ None,
@@ -41,6 +41,9 @@ impl ChatWidget {
             }
         };
         let request_id = uuid::Uuid::new_v4();
+        if self.can_pick_startup_model() {
+            self.fork.startup_picker.request = Some(request_id);
+        }
         self.model_popup_request_id = Some(request_id);
         self.start_provider_picker(request_id);
         if presets.is_empty() || self.can_replace_missing_provider() {
@@ -660,6 +663,14 @@ impl ChatWidget {
             })
         {
             previous.clone()
+        } else if let Some(effort) = provider
+            .as_deref()
+            .and_then(|id| self.local_settings.model_picker.get(id))
+            .filter(|preference| preference.model == model_slug)
+            .and_then(|preference| preference.reasoning_effort.as_ref())
+            .filter(|effort| choices.contains(effort))
+        {
+            Some(effort.clone())
         } else {
             default_choice
                 .clone()
@@ -870,14 +881,14 @@ impl ChatWidget {
         });
     }
 
-    pub(super) fn is_advanced_reasoning_effort(effort: &ReasoningEffortConfig) -> bool {
+    pub(crate) fn is_advanced_reasoning_effort(effort: &ReasoningEffortConfig) -> bool {
         matches!(
             effort,
             ReasoningEffortConfig::Max | ReasoningEffortConfig::Ultra
         )
     }
 
-    pub(super) fn reasoning_effort_label(effort: &ReasoningEffortConfig) -> String {
+    pub(crate) fn reasoning_effort_label(effort: &ReasoningEffortConfig) -> String {
         match effort {
             ReasoningEffortConfig::None => "None".to_string(),
             ReasoningEffortConfig::Minimal => "Minimal".to_string(),

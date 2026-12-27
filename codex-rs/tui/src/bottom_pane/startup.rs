@@ -32,7 +32,12 @@ impl BottomPane {
 
     /// Consume a confirmed startup draft only after its caller has checked submission readiness.
     pub(crate) fn prepare_startup_submission(&mut self, should_queue: bool) -> super::InputResult {
-        self.composer.prepare_startup_submission(should_queue)
+        let result = self.composer.prepare_startup_submission(should_queue);
+        // [ag] Clear the completed slash command before its picker can receive Esc.
+        if self.composer_is_empty() {
+            self.composer.sync_popups();
+        }
+        result
     }
 
     /// Return whether a key would submit, queue, or search outside the startup draft.

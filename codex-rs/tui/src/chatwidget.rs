@@ -301,6 +301,8 @@ mod interrupts;
 mod prompt_suggestions;
 mod questions;
 mod startup_submission;
+// [ag] Bind choices made during startup to the first attached thread.
+mod startup_picker;
 use self::interrupts::InterruptManager;
 mod keymap_picker;
 // [ag] Use this editor's MCP catalog for command completion.

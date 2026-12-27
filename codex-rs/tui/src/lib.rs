@@ -1292,6 +1292,7 @@ async fn run_ratatui_app(
     managed_worktree: Option<ManagedTuiWorktree>,
     daemon_startup_warning: Option<String>,
     managed_daemon: bool,
+    mut checked_daemon: Option<daemon_startup::CheckedDaemon>,
     launch_telemetry: daemon_telemetry::Launch<
         impl FnOnce(&'static str) -> terminal_size_telemetry::LaunchTags,
     >,
@@ -1361,6 +1362,13 @@ async fn run_ratatui_app(
     let launch_storage = initial_config.sqlite_config().clone();
     let mut connect =
         async |target: &mut AppServerTarget, config: &Config, bundle: &CloudConfigBundleLoader| {
+            // [ag] Consume the compatibility connection once, after publishing launch exports.
+            if let Some(client) = checked_daemon
+                .take()
+                .and_then(|daemon| daemon.into_current(target))
+            {
+                return Ok(client);
+            }
             let mut config = config.clone();
             let requirements = config.config_layer_stack.requirements_toml();
             if config.cwd != launch_cwd && requirements.sqlite_home == launch_home {
@@ -2347,8 +2355,6 @@ async fn run_ratatui_app(
             resume_picker::SessionSelection::Resume(_)
         );
     let bypass_hook_trust_for_startup_review = config.bypass_hook_trust && !is_persistent_resume;
-    let hooks_request_handle = app_server.request_handle();
-    let hooks_cwd = config.cwd.to_path_buf();
     let server_owned_fresh_bootstrap = app::startup_bootstrap::uses_server_owned_fresh_bootstrap(
         &session_selection,
         &loader_overrides,
@@ -2357,7 +2363,6 @@ async fn run_ratatui_app(
     let check_gov_cloud_guidance = config.notices.hide_gov_cloud_guidance != Some(true)
         && (config.model_provider.is_amazon_bedrock()
             || !matches!(app_server_target, AppServerTarget::Embedded));
-    let guidance_request_handle = app_server.request_handle();
     let gateway_sign_in = async {
         if !uses_remote_workspace
             && let Some(prompt) = startup_draft
@@ -2392,29 +2397,25 @@ async fn run_ratatui_app(
     app_server
         .model_provider_override
         .clone_from(&overrides.model_provider);
-    app_server.prefetch_model_list(&config.model_provider_id);
+    // [ag] Use a single startup request when the local daemon supports it.
     let startup_prefetch = startup_draft
-        .run_until(&mut tui, async {
-            tokio::join!(
-                async {
-                    if server_owned_fresh_bootstrap {
-                        return Ok::<_, color_eyre::Report>(None);
-                    }
-                    let bootstrap = match startup_account {
-                        Some(account) => app_server.bootstrap_with_account(&config, account).await,
-                        None => app_server.bootstrap(&config).await,
-                    }?;
-                    Ok(Some(bootstrap))
-                },
-                load_startup_hooks_review_entry(hooks_request_handle, hooks_cwd),
-                async {
-                    check_gov_cloud_guidance && check_gov_cloud(guidance_request_handle).await
-                },
-            )
-        })
+        .run_until(
+            &mut tui,
+            Box::pin(app_server.prefetch_startup(
+                &config,
+                matches!(app_server_target, AppServerTarget::LocalDaemon { .. }),
+                server_owned_fresh_bootstrap,
+                startup_account,
+                check_gov_cloud_guidance,
+            )),
+        )
         .await;
     let (startup_bootstrap, startup_hooks_entry, show_gov_cloud_guidance) = match startup_prefetch {
-        Ok(startup_prefetch) => startup_prefetch,
+        Ok(Ok(startup_prefetch)) => startup_prefetch,
+        Ok(Err(err)) => {
+            shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
+            return Err(err);
+        }
         Err(err) => {
             shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
             return Err(err.into());
@@ -2424,13 +2425,6 @@ async fn run_ratatui_app(
         shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
         return Err(err.into());
     }
-    let startup_bootstrap = match startup_bootstrap {
-        Ok(startup) => startup,
-        Err(err) => {
-            shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
-            return Err(err);
-        }
-    };
     let startup_elapsed_before_app = startup_prefetch_started_at.elapsed();
     if show_gov_cloud_guidance {
         if let Err(err) = run_gov_cloud_guidance(&mut tui).await {

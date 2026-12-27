@@ -1,5 +1,9 @@
 mod shared;
 
+// [ag] Local daemon startup.
+mod tui_bootstrap;
+pub use tui_bootstrap::*;
+
 mod account;
 mod application;
 mod apps;

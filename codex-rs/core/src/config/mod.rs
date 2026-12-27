@@ -209,6 +209,8 @@ mod runtime_refresh;
 pub(crate) use runtime_refresh::RuntimeConfigRefresh;
 #[cfg(test)]
 mod schema;
+// [ag] Finish local terminal configuration from the startup layers.
+mod terminal_startup;
 mod token_budget_startup;
 mod windows_sandbox_config;
 pub use crate::statsig::HostIdentity as StatsigHostIdentity;

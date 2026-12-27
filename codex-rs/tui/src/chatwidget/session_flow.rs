@@ -160,8 +160,8 @@ impl ChatWidget {
                 self.fork.background_usage = Default::default();
             }
         }
-        // Before the first thread, /model cannot open. Keep a populated catalog's
-        // matching refresh. Later switches dismiss the old picker and restart the request.
+        // [ag] Keep a startup picker open only for the original provider.
+        let keep_startup_picker = self.attach_startup_picker(&session.model_provider_id);
         let scoped_refresh_pending = self.model_popup_request_id.is_some()
             && self.has_chatgpt_account()
             && self.thread_params_mode != crate::ThreadParamsMode::Cloud
@@ -170,7 +170,9 @@ impl ChatWidget {
             && scoped_refresh_pending
             && !self.model_catalog.models().is_empty();
         if self.cloud_picker_selection.is_some()
-            || (previous_thread_id != Some(session.thread_id) && !keep_startup_catalog_refresh)
+            || (previous_thread_id != Some(session.thread_id)
+                && !keep_startup_catalog_refresh
+                && !keep_startup_picker)
         {
             self.dismiss_stale_model_picker();
         }

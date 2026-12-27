@@ -9,6 +9,9 @@ use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use futures::StreamExt;
 
+// [ag] Include ready provider catalogs in terminal startup.
+mod picker;
+
 #[derive(Clone)]
 pub(crate) struct CatalogRequestProcessor {
     pub(super) outgoing: Arc<OutgoingMessageSender>,
@@ -192,6 +195,15 @@ impl CatalogRequestProcessor {
                 } else {
                     let config =
                         config_for_provider(&self.config_manager, Some(provider_id)).await?;
+                    if let Some(presets) = self.model_catalog.picker_models(&config).await {
+                        return self
+                            .picker_page(
+                                params,
+                                &config,
+                                presets.map_err(|err| config_load_error(&err))?,
+                            )
+                            .map(|response| Some(response.into()));
+                    }
                     // [ag] API key catalogs use a separate cache for each credential.
                     let settings = if config.model_provider.env_key.is_some() {
                         codex_models_manager::manager::ModelCatalogSettings::disk(
@@ -319,12 +331,6 @@ impl CatalogRequestProcessor {
         models_manager: codex_models_manager::manager::SharedModelsManager,
         provider_supports_summaries: bool,
     ) -> Result<ModelListResponse, JSONRPCErrorError> {
-        let ModelListParams {
-            limit,
-            cursor,
-            include_hidden,
-            model_provider: _,
-        } = params;
         let presets = self
             .model_catalog
             .list_models_from_snapshot(
@@ -334,6 +340,20 @@ impl CatalogRequestProcessor {
             )
             .await
             .map_err(|err| config_load_error(&err))?;
+        Self::model_page(params, presets, provider_supports_summaries)
+    }
+
+    fn model_page(
+        params: ModelListParams,
+        presets: Vec<codex_protocol::openai_models::ModelPreset>,
+        provider_supports_summaries: bool,
+    ) -> Result<ModelListResponse, JSONRPCErrorError> {
+        let ModelListParams {
+            limit,
+            cursor,
+            include_hidden,
+            model_provider: _,
+        } = params;
         let mut models = supported_models(presets, include_hidden.unwrap_or(false));
         // [ag] A provider can disable summaries even when the model supports them.
         for model in &mut models {

@@ -158,6 +158,9 @@ fn reject_removed_permission_profile(request: &JSONRPCRequest) -> Result<(), JSO
     Ok(())
 }
 
+// [ag] Prepare terminal startup from the connected daemon.
+mod tui_bootstrap;
+
 pub(crate) struct MessageProcessor {
     pub(crate) turn_admission: TurnAdmission,
     user_verification: Arc<crate::user_verification::Service>,
@@ -477,7 +480,10 @@ impl MessageProcessor {
             Arc::clone(&config),
             Arc::clone(&thread_manager),
         ));
-        let models_refresh_worker = crate::models_refresh_worker::spawn(&model_catalog);
+        let models_refresh_worker = crate::models_refresh_worker::spawn(
+            &model_catalog,
+            matches!(rpc_transport, AppServerRpcTransport::Websocket), // [ag] Warm socket daemons.
+        );
         let turn_cost_worker = TurnCostWorker::spawn(
             Arc::clone(&config),
             Arc::clone(&auth_manager),
@@ -1966,6 +1972,9 @@ impl MessageProcessor {
             ClientRequest::PluginUninstall { params, .. } => {
                 self.plugin_processor.plugin_uninstall(params).await
             }
+            ClientRequest::TuiBootstrap { params, .. } => Box::pin(self.tui_bootstrap(params))
+                .await
+                .map(|r| Some(r.into())),
             ClientRequest::ModelList { params, .. } => {
                 self.catalog_processor.model_list(params).await
             }

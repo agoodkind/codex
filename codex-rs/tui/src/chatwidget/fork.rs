@@ -6,6 +6,7 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct WidgetForkState {
     pub(in crate::chatwidget) provider_picker: provider_models::ProviderPicker,
+    pub(in crate::chatwidget) startup_picker: startup_picker::StartupPicker,
     // Keep discovery and invocation scoped to this editor.
     pub(in crate::chatwidget) mcp_commands: mcp_commands::CommandCatalog,
     pub(crate) provider_usage: Vec<codex_protocol::protocol::ModelTokenUsage>,
