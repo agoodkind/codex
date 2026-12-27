@@ -19,6 +19,9 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) mod offline;
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Candidates {
     epoch: Epoch,

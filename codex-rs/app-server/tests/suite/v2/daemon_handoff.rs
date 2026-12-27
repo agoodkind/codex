@@ -33,6 +33,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 type Socket = WebSocketStream<UnixStream>;
 
+#[path = "offline_recovery.rs"]
+mod offline_recovery;
+
 async fn control(path: &Path, command: &str) -> Result<Socket> {
     let stream = UnixStream::connect(path).await?;
     let (mut socket, _) = client_async("ws://localhost/daemon/shutdown", stream).await?;

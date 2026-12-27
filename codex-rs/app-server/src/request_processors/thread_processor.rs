@@ -713,6 +713,18 @@ impl ThreadRequestProcessor {
             .transpose()?;
         if matches!(target, ThreadResumeTarget::Client(_)) {
             self.pending_recovery.wait(&params.thread_id).await;
+            if let Some(hint) = params
+                .config
+                .as_mut()
+                .and_then(|config| config.remove("__codex_recover_turn"))
+                && let Some(turn) = hint.as_str()
+                && params.history.is_none()
+                && params.path.is_none()
+                && ticket.is_none()
+            {
+                self.recover_from_history(&params.thread_id, Some(turn))
+                    .await;
+            }
         }
         let mut retry = ResumeRetryState {
             ticket,

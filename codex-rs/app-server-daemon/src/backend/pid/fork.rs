@@ -2,6 +2,15 @@
 
 use super::*;
 
+// [ag] A reused PID must never select a previous writer's unfinished turns.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub async fn recovery_key(pid: u32) -> Result<String> {
+    let (zombie, instance) = identity::read_process_details(pid).await?;
+    anyhow::ensure!(!zombie, "The daemon has already exited");
+    let bytes = serde_json::to_vec(&(pid, instance))?;
+    Ok(blake3::hash(&bytes).to_hex().to_string())
+}
+
 // [ag] A scheduled update must still own the same server when it confirms the restart.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) struct UpdatePermit<'a> {
