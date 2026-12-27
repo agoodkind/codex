@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #165](https://github.com/agoodkind/codex/pull/165)
+
+- With the composer empty, Esc restores the last queued follow-up for editing. Enter sends waiting messages immediately in local chats. Tests cover transcript navigation, resumed turns, repeated Enter presses, images, and messages awaiting delivery confirmation.
+
 ## [PR #163](https://github.com/agoodkind/codex/pull/163)
 
 - Choose **Fork → Model preferences** to set or clear the model and reasoning effort that `/model` highlights for each account. Tests cover saving and clearing preferences, unavailable choices, account isolation, and existing chat selections.
