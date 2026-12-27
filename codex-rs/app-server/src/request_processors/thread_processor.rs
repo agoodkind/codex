@@ -8,6 +8,7 @@ pub(super) use daemon_snapshot::TemporaryRestart;
 #[path = "realtime_history.rs"]
 mod realtime_history;
 
+mod pending_recovery; // [ag]
 mod resume_permit;
 mod workspace_switching;
 use resume_permit::ResumePermit;
@@ -570,6 +571,7 @@ fn validate_dynamic_tools(tools: &[DynamicToolSpec]) -> Result<(), String> {
 
 #[derive(Clone)]
 pub(crate) struct ThreadRequestProcessor {
+    pub(crate) pending_recovery: pending_recovery::PendingRecovery, // [ag]
     turn_cache: Arc<TurnCache>,
     pub(super) auth_manager: Arc<AuthManager>,
     pub(crate) thread_manager: Arc<ThreadManager>,
@@ -595,10 +597,7 @@ pub(crate) struct ThreadRequestProcessor {
 /// Whether resume attaches a client or restores a cold runtime during daemon startup.
 pub(crate) enum ThreadResumeTarget {
     Client(ConnectionRequestId),
-    DaemonRecovery(
-        Option<codex_app_server_transport::daemon_recovery::InterruptedTurn>,
-        Option<Vec<u8>>,
-    ),
+    DaemonRecovery(Arc<daemon_continuation::DaemonRecovery>),
     // [ag] Continue a released turn before starting queued prompts.
     Update(Option<Arc<Vec<RolloutItem>>>, Option<ReasoningEffort>),
 }
@@ -639,6 +638,7 @@ impl ThreadRequestProcessor {
         sample_responses: Arc<crate::thread_sample::SampleResponseRegistry>,
     ) -> Self {
         Self {
+            pending_recovery: Default::default(),
             turn_cache: TurnCache::start(config.sqlite_config(), &thread_store),
             auth_manager,
             thread_manager,
@@ -711,6 +711,9 @@ impl ThreadRequestProcessor {
                     .map_err(|_| invalid_request("Invalid temporary chat restart"))
             })
             .transpose()?;
+        if matches!(target, ThreadResumeTarget::Client(_)) {
+            self.pending_recovery.wait(&params.thread_id).await;
+        }
         let mut retry = ResumeRetryState {
             ticket,
             ..Default::default()
@@ -4314,7 +4317,15 @@ impl ThreadRequestProcessor {
         let redact_resume_payloads =
             should_redact_thread_resume_payloads(app_server_client_name.as_deref());
 
-        let exclusive = retry.force_exclusive || !matches!(target, ThreadResumeTarget::Client(_));
+        // [ag] A registered recovery owns this canonical ID until its history is ready.
+        let exclusive = retry.force_exclusive
+            || match target {
+                ThreadResumeTarget::Client(_) => false,
+                ThreadResumeTarget::DaemonRecovery(_) => {
+                    !self.pending_recovery.contains(&params.thread_id)
+                }
+                ThreadResumeTarget::Update(..) => true,
+            };
         let mut permit = match retry.held_permit.take() {
             Some(permit) => permit,
             None => ResumePermit::acquire(self, params, exclusive).await?,
@@ -4352,11 +4363,8 @@ impl ThreadRequestProcessor {
                     .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
                 // Recheck under the same permit as client resume, including after config loading.
                 if let Ok(thread) = self.thread_manager.get_thread(thread_id).await {
-                    Self::restore_cutover_store(target, &thread).await?;
-                    if let ThreadResumeTarget::DaemonRecovery(Some(saved), _) = target {
-                        self.continue_daemon_turn(&params.thread_id, saved.clone())
-                            .await;
-                    }
+                    self.restore_daemon_turn(target, &thread, /*cold*/ false)
+                        .await?;
                     return Ok(ControlFlow::Break(()));
                 }
                 None
@@ -4827,17 +4835,8 @@ impl ThreadRequestProcessor {
                     self.thread_watch_manager
                         .upsert_thread(&thread_id.to_string())
                         .await;
-                    Self::restore_cutover_store(target, &codex_thread).await?;
-                    // [ag] A successor must attach clients before starting work.
-                    if !matches!(target, ThreadResumeTarget::Update(..)) {
-                        codex_thread
-                            .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
-                            .await;
-                    }
-                    if let ThreadResumeTarget::DaemonRecovery(Some(saved), _) = target {
-                        self.continue_daemon_turn(&thread_id.to_string(), saved.clone())
-                            .await;
-                    }
+                    self.restore_daemon_turn(target, &codex_thread, /*cold*/ true)
+                        .await?;
                     let state = self.thread_state_manager.thread_state(thread_id).await;
                     self.ensure_listener_task_running(thread_id, Arc::clone(&codex_thread), state)
                         .await?;

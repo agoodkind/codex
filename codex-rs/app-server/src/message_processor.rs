@@ -893,47 +893,43 @@ impl MessageProcessor {
         &self,
         snapshot: codex_app_server_transport::daemon_recovery::RecoverySnapshot,
     ) {
-        self.restore_cutover_threads(snapshot, HashMap::new(), HashMap::new())
+        self.restore_cutover_threads(snapshot, HashMap::new(), HashMap::new(), None)
             .await;
     }
 
-    // [ag] The recovery file excludes Code Mode values. Only the private daemon socket accepts them.
+    // [ag] Only the private daemon socket accepts Code Mode values.
     pub(crate) async fn restore_cutover_threads(
         &self,
         mut snapshot: codex_app_server_transport::daemon_recovery::RecoverySnapshot,
         mut values: HashMap<String, Vec<u8>>,
         mut task_tools: HashMap<String, codex_config::TuiTools>,
+        interrupted_at_ms: Option<u64>,
     ) {
-        for thread_id in snapshot.loaded {
-            let Ok(_permit) = self.turn_admission.admit() else {
-                break;
-            };
-            if let Err(err) = self
-                .thread_processor
-                .thread_resume(
-                    ThreadResumeTarget::DaemonRecovery(
-                        snapshot.interrupted.remove(&thread_id),
-                        values.remove(&thread_id),
-                    ),
-                    codex_app_server_protocol::ThreadResumeParams {
-                        thread_id: thread_id.clone(),
-                        config: task_tools.remove(&thread_id).map(|tools| tools.overrides()),
-                        exclude_turns: true,
-                        ..Default::default()
-                    },
-                    /*app_server_client_name*/ None,
-                    /*app_server_client_version*/ None,
-                    ClientMcpExtensions::default(),
-                )
-                .await
-            {
-                tracing::warn!(code = err.code, "failed to restore saved daemon thread");
-            } else if let Some(review) = snapshot.reviews.remove(&thread_id) {
+        let restores = snapshot.loaded.into_iter().map(|thread_id| {
+            let saved = snapshot.interrupted.remove(&thread_id);
+            let checkpoint = values.remove(&thread_id);
+            let tools = task_tools.remove(&thread_id);
+            let review = snapshot.reviews.remove(&thread_id);
+            let completion = self.thread_processor.pending_recovery.restoring(&thread_id);
+            async move {
+                let _completion = completion;
+                let Ok(_permit) = self.turn_admission.admit() else {
+                    tracing::warn!(%thread_id, "The daemon stopped accepting recovery requests");
+                    return;
+                };
                 self.thread_processor
-                    .review_daemon_interruption(&thread_id, review)
+                    .restore_daemon_thread(
+                        thread_id,
+                        saved,
+                        checkpoint,
+                        tools,
+                        review,
+                        interrupted_at_ms,
+                    )
                     .await;
             }
-        }
+        });
+        futures::future::join_all(restores).await;
     }
 
     pub(crate) async fn finish_json_initialize(

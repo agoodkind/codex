@@ -3,6 +3,22 @@ use crate::error_code::INVALID_REQUEST_ERROR_CODE;
 use codex_extension_api::TurnStartAdmission;
 use pretty_assertions::assert_eq;
 
+#[test]
+fn ag_recovery_closes_admission_for_final_capture_until_rollback() {
+    use super::ChatRequest;
+    let admission = TurnAdmission::default();
+    let id = codex_protocol::ThreadId::new();
+    let pause = admission.pause_for_handoff().unwrap();
+    let starting = admission.admit_routed(id, ChatRequest::Start).unwrap();
+    assert!(!admission.reserve_retirement());
+    drop(starting);
+    assert!(admission.reserve_retirement());
+    assert!(admission.admit_routed(id, ChatRequest::Start).is_none());
+    assert!(admission.admit_user_turn_start(id).is_none());
+    drop(pause);
+    assert!(admission.admit_user_turn_start(id).is_some());
+}
+
 // [ag] Check that only an idle server can pause new turns for an update.
 #[tokio::test]
 async fn ag_update_reserves_idle_server_until_restart_or_cancellation() {

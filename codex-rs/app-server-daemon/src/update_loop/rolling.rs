@@ -339,6 +339,9 @@ impl Handoff<'_> {
                     self.check_policy().await?;
                     previous.check_file(&previous_path).await?;
                     self.check_worker(&worker, &journal, &expected).await?;
+                    let protect_turns = journal.recoverable
+                        && UpdateRequest::transfer_query(&successor.socket_path, "fallback").await? == "fallback/v1"
+                        && UpdateRequest::transfer_query(&self.daemon.socket_path, "fallback").await? == "fallback/v1";
                     let now = journal::timestamp();
                     let started = *journal.cutover_started_ms.get_or_insert(now);
                     let end = *deadline.get_or_insert_with(|| Instant::now() + remaining(started, now));
@@ -375,6 +378,15 @@ impl Handoff<'_> {
                         self.check_worker(&worker, &journal, &expected).await
                     }).await.context("The updater could not verify both daemons before promotion")??;
                     journal.forced = permit.is_none();
+                    // [ag] Keep the old writer available for rollback until the successor
+                    // acknowledges the final set of unfinished turns.
+                    if journal.forced && protect_turns {
+                        operation = "protect_active_turns";
+                        let request = format!("protect:{}-{}", journal.source_pid, journal.successor_pid);
+                        let reply = timeout_at(end - FORCE, UpdateRequest::transfer_query(&self.daemon.socket_path, &request))
+                            .await.context("Timed out confirming active turns before retirement")??;
+                        ensure!(reply == "protected", "The successor did not confirm active turns");
+                    }
                     journal.advance(self.daemon, Phase::Restarting)?;
                     operation = "confirm_release";
                     if let Some(permit) = permit {

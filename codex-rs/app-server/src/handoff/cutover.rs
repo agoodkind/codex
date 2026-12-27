@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Checkpoint {
     target: u32,
     saved: RecoverySnapshot,
@@ -179,10 +179,22 @@ impl Router {
         owners
     }
 
+    async fn pending_recovery(&self) -> tokio::sync::MutexGuard<'_, Option<Checkpoint>> {
+        let mut pending = self.checkpoint.lock().await;
+        if let Some(candidates) = self.candidates.lock().await.as_ref() {
+            let checkpoint = pending.get_or_insert_with(|| Checkpoint {
+                target: std::process::id(),
+                ..Default::default()
+            });
+            candidates.merge(&mut checkpoint.saved);
+        }
+        pending
+    }
+
     pub(super) async fn cutover_counts(&self, processor: &MessageProcessor) -> String {
         let owners = self.owners(processor).await;
         let transferred = self.incoming.committed().await.len();
-        let mut pending = self.checkpoint.lock().await;
+        let mut pending = self.pending_recovery().await;
         let interrupted = pending.as_mut().map(|checkpoint| {
             checkpoint.exclude(&owners);
             checkpoint.interrupted()
@@ -195,11 +207,15 @@ impl Router {
     pub(crate) async fn prepare_recovery(&self, processor: &MessageProcessor) {
         let owners = self.owners(processor).await;
         let children = {
-            let mut pending = self.checkpoint.lock().await;
+            let mut pending = self.pending_recovery().await;
             let Some(checkpoint) = pending.as_mut() else {
                 return;
             };
             checkpoint.exclude(&owners);
+            processor
+                .thread_processor
+                .pending_recovery
+                .register(&checkpoint.saved.loaded);
             std::mem::take(&mut checkpoint.children)
         };
         processor
@@ -210,6 +226,12 @@ impl Router {
     }
 
     pub(crate) async fn restore_checkpoint(&self, processor: &MessageProcessor) {
+        let interrupted_at_ms = self
+            .candidates
+            .lock()
+            .await
+            .take()
+            .and_then(|batch| batch.interrupted_at_ms);
         let Some(mut checkpoint) = self.checkpoint.lock().await.take() else {
             return;
         };
@@ -231,7 +253,12 @@ impl Router {
             }
         }
         processor
-            .restore_cutover_threads(checkpoint.saved, checkpoint.values, checkpoint.task_tools)
+            .restore_cutover_threads(
+                checkpoint.saved,
+                checkpoint.values,
+                checkpoint.task_tools,
+                interrupted_at_ms,
+            )
             .await;
     }
 }

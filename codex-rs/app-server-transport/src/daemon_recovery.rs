@@ -13,6 +13,22 @@ use serde::Serialize;
 pub const UPGRADE_INTERRUPTION: &str =
     "Codex interrupted this turn to update the background server.";
 
+// [ag] Save the elapsed time with the interruption so older history can replay it.
+const DURATION_PREFIX: &str = " Interruption duration: ";
+
+pub fn upgrade_interruption_message(elapsed_ms: u64) -> String {
+    format!("{UPGRADE_INTERRUPTION}{DURATION_PREFIX}{elapsed_ms} ms.")
+}
+
+pub fn upgrade_interruption_ms(message: &str) -> Option<u64> {
+    message
+        .strip_prefix(UPGRADE_INTERRUPTION)?
+        .strip_prefix(DURATION_PREFIX)?
+        .strip_suffix(" ms.")?
+        .parse()
+        .ok()
+}
+
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RecoverySnapshot {
     // [ag] Private daemon transfers include the loaded IDs. Older files store them separately.
