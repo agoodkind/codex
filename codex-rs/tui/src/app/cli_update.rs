@@ -415,6 +415,13 @@ fn snapshot(
     let Some(thread) = app.current_displayed_thread_id() else {
         return Ok(None);
     };
+    // Keep the current editor open until the replacement can reconnect to the daemon.
+    #[cfg(target_os = "macos")]
+    if codex_app_server_daemon::fork_release::daemon_handoff_pending(
+        app.config.codex_home.as_path(),
+    )? {
+        return Ok(None);
+    }
     let Some(recovery_turns) = app.restart_turns() else {
         return Ok(None);
     };
@@ -815,6 +822,9 @@ fn restore_temporary(
         }
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod handoff_tests;
 
 #[cfg(test)]
 mod tests {

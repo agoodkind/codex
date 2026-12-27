@@ -125,6 +125,16 @@ pub fn installed_daemon_versions(home: &Path) -> Result<(String, Option<String>)
     Ok((current, next))
 }
 
+/// The macOS installer publishes the shared CLI before the new daemon takes over the socket.
+#[cfg(target_os = "macos")]
+pub fn daemon_handoff_pending(home: &Path) -> Result<bool> {
+    home.join(crate::STATE_DIR_NAME)
+        .join(crate::DAEMON_PID_FILE_NAME)
+        .with_extension("handoff.json")
+        .try_exists()
+        .context("Cannot check whether the local daemon is transferring chats")
+}
+
 /// [ag] Read the last completed update independently of the current daemon and its socket.
 pub fn last_upgrade(home: &Path) -> Result<Option<String>> {
     #[derive(Deserialize)]
