@@ -660,6 +660,14 @@ impl ChatWidget {
             })
         {
             previous.clone()
+        } else if let Some(effort) = provider
+            .as_deref()
+            .and_then(|id| self.local_settings.model_picker.get(id))
+            .filter(|preference| preference.model == model_slug)
+            .and_then(|preference| preference.reasoning_effort.as_ref())
+            .filter(|effort| choices.contains(effort))
+        {
+            Some(effort.clone())
         } else {
             default_choice
                 .clone()
@@ -870,14 +878,14 @@ impl ChatWidget {
         });
     }
 
-    pub(super) fn is_advanced_reasoning_effort(effort: &ReasoningEffortConfig) -> bool {
+    pub(crate) fn is_advanced_reasoning_effort(effort: &ReasoningEffortConfig) -> bool {
         matches!(
             effort,
             ReasoningEffortConfig::Max | ReasoningEffortConfig::Ultra
         )
     }
 
-    pub(super) fn reasoning_effort_label(effort: &ReasoningEffortConfig) -> String {
+    pub(crate) fn reasoning_effort_label(effort: &ReasoningEffortConfig) -> String {
         match effort {
             ReasoningEffortConfig::None => "None".to_string(),
             ReasoningEffortConfig::Minimal => "Minimal".to_string(),

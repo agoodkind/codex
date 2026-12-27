@@ -1,0 +1,171 @@
+//! [ag] Exercise /model with per-account preferences and delayed discovery.
+
+use super::*;
+use codex_config::config_toml::ModelPickerPreference;
+use codex_protocol::openai_models::ReasoningEffort::High;
+use codex_protocol::openai_models::ReasoningEffort::Low;
+use codex_protocol::openai_models::ReasoningEffort::Medium;
+use codex_protocol::openai_models::ReasoningEffortPreset;
+use pretty_assertions::assert_eq;
+
+#[tokio::test]
+async fn ag_fork_model_search_matches_name_id_and_automatic() {
+    for (query, expected) in [
+        ("neon", "Neon"),
+        ("gemini-4", "Neon"),
+        ("auto", "Automatic"),
+    ] {
+        let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+        let mut model = get_available_model(&chat, "gpt-5.5");
+        model.display_name = "Neon".into();
+        model.model = "gemini-4".into();
+        let view = crate::config_panel::fork::picker_models(
+            &chat.local_settings,
+            "gemini".into(),
+            Ok(vec![model]),
+        );
+        chat.show_selection_view(view);
+        for ch in query.chars() {
+            chat.handle_key_event(KeyCode::Char(ch).into());
+        }
+        let menu = render_bottom_popup(&chat, 100);
+        assert!(menu.contains(&format!("› {expected}")), "{menu}");
+    }
+}
+
+#[tokio::test]
+async fn ag_pending_provider_shows_loading_until_discovery_fails() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let preset = get_available_model(&chat, "gpt-5.5");
+    chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset], Some("openai".into())));
+    chat.open_model_popup();
+    let request = chat.model_popup_request_id.unwrap();
+    chat.on_picker_providers(
+        request,
+        vec![
+            picker_provider("openai", "OpenAI"),
+            picker_provider("gemini", "Gemini"),
+        ],
+    );
+    let pending = render_bottom_popup(&chat, 120);
+    assert!(pending.contains("Gemini (loading...)"), "{pending}");
+    assert!(!pending.contains("(disabled)"), "{pending}");
+    chat.on_picker_models(request, "gemini".into(), Err("Missing key".into()));
+    let failed = render_bottom_popup(&chat, 120);
+    assert!(
+        failed.contains("Gemini (disabled)") && failed.contains("Missing key"),
+        "{failed}"
+    );
+}
+
+#[tokio::test]
+async fn ag_model_picker_highlights_preferences_without_switching_until_acceptance() {
+    assert_eq!(
+        confirm_highlight("gemini", "Neon", Medium, false).await,
+        ("Neon".into(), Some(Medium))
+    );
+    assert_eq!(
+        confirm_highlight("gemini", "Neon", ReasoningEffortConfig::Low, false).await,
+        ("Neon".into(), Some(High))
+    );
+}
+
+#[tokio::test]
+async fn ag_picker_preserves_chat_choices_and_ignores_other_accounts_and_missing_models() {
+    let ordinary = confirm_highlight("work", "Neon", Medium, false).await;
+    assert_eq!(ordinary.0, "gpt-5.5");
+    assert_eq!(
+        confirm_highlight("gemini", "removed", Medium, false).await,
+        ordinary
+    );
+    assert_eq!(
+        confirm_highlight("gemini", "Neon", Medium, true).await,
+        ("gpt-5.5".into(), Some(Low))
+    );
+}
+
+async fn confirm_highlight(
+    account: &str,
+    preferred: &str,
+    effort: ReasoningEffortConfig,
+    previous: bool,
+) -> (String, Option<ReasoningEffortConfig>) {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let preset = get_available_model(&chat, "gpt-5.5");
+    if previous {
+        chat.config.model_provider_id = "gemini".into();
+        chat.model_catalog = Arc::new(ModelCatalog::new(
+            vec![preset.clone()],
+            Some("gemini".into()),
+        ));
+        chat.set_reasoning_effort(Some(ReasoningEffortConfig::Low));
+        chat.open_model_popup();
+        chat.dismiss_stale_model_picker();
+        chat.config.model_provider_id = "openai".into();
+    }
+    chat.model_catalog = Arc::new(ModelCatalog::new(
+        vec![preset.clone()],
+        Some("openai".into()),
+    ));
+    chat.local_settings.model_picker.insert(
+        account.into(),
+        ModelPickerPreference {
+            model: preferred.into(),
+            reasoning_effort: Some(effort),
+        },
+    );
+    chat.open_model_popup();
+    let request = chat.model_popup_request_id.unwrap();
+    chat.on_picker_providers(
+        request,
+        vec![
+            picker_provider("openai", "OpenAI"),
+            picker_provider("gemini", "Gemini"),
+        ],
+    );
+    let mut neon = preset.clone();
+    neon.model = "Neon".into();
+    neon.display_name = "Neon".into();
+    neon.default_reasoning_effort = ReasoningEffortConfig::High;
+    neon.supported_reasoning_efforts = [ReasoningEffortConfig::High, ReasoningEffortConfig::Medium]
+        .into_iter()
+        .map(|effort| ReasoningEffortPreset {
+            effort,
+            description: String::new(),
+        })
+        .collect();
+    chat.on_picker_models(request, "gemini".into(), Ok(vec![preset, neon]));
+    chat.handle_key_event(KeyCode::Down.into());
+    chat.handle_key_event(KeyCode::Enter.into());
+    let (parent, page) = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::OpenProviderPage { parent, page, .. } => Some((parent, page)),
+            _ => None,
+        })
+        .expect("the Gemini row opens the model list");
+    chat.open_provider_page(request, parent, page);
+    chat.handle_key_event(KeyCode::Enter.into());
+    let (provider, model) = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::ProviderReasoning {
+                provider, model, ..
+            } => Some((provider, model)),
+            _ => None,
+        })
+        .expect("the highlighted model opens the effort list");
+    chat.open_provider_reasoning_popup(model, Some(provider));
+    assert_eq!(chat.model_catalog.provider(), Some("openai"));
+    chat.handle_key_event(KeyCode::Enter.into());
+    std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::SelectProviderModel {
+                provider,
+                model,
+                effort,
+            } if provider == "gemini" => Some((model, effort)),
+            _ => None,
+        })
+        .expect("Enter confirms the highlighted model and effort")
+}
