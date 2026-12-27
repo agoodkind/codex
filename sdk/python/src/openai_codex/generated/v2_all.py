@@ -10145,6 +10145,13 @@ class HookRunSummary(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    blocked_command: Annotated[
+        str | None,
+        Field(
+            alias="blockedCommand",
+            description="[ag] Original shell input when a pre-tool hook blocked execution.",
+        ),
+    ] = None
     completed_at: Annotated[int | None, Field(alias="completedAt")] = None
     display_order: Annotated[int, Field(alias="displayOrder")]
     duration_ms: Annotated[int | None, Field(alias="durationMs")] = None

@@ -81,6 +81,7 @@ pub(crate) struct TextLayout {
 #[derive(Clone, Copy, PartialEq)]
 enum DisclosureAnchor {
     Activity(usize),
+    Block,
     Turn,
 }
 
@@ -311,6 +312,10 @@ impl TextLayout {
         self.with_control(label, DisclosureAnchor::Turn)
     }
 
+    pub(super) fn with_block_disclosure(self, label: String) -> Self {
+        self.with_control(label, DisclosureAnchor::Block)
+    }
+
     pub(super) fn is_turn_disclosure(&self) -> bool {
         self.disclosure_control
             .as_ref()
@@ -331,6 +336,7 @@ impl TextLayout {
             DisclosureAnchor::Activity(offset) => {
                 self.text.floor_char_boundary(offset.min(self.text.len()))
             }
+            DisclosureAnchor::Block => 0,
             DisclosureAnchor::Turn => self.text.len(),
         };
         let mut control_row = self
@@ -339,7 +345,9 @@ impl TextLayout {
             .rposition(|row| row.source.end <= source_offset)
             .map_or(/*default*/ 0, |row| row + 1);
         let indent = match anchor {
-            DisclosureAnchor::Activity(_) => usize::from(self.width / 4).min(/*other*/ 4),
+            DisclosureAnchor::Activity(_) | DisclosureAnchor::Block => {
+                usize::from(self.width / 4).min(/*other*/ 4)
+            }
             DisclosureAnchor::Turn => {
                 self.insert_presentation_row(
                     control_row,
@@ -351,10 +359,13 @@ impl TextLayout {
                 0
             }
         };
-        let line = truncate_line_to_width(
-            Line::from(format!("{}{label}", " ".repeat(indent))).dim(),
-            usize::from(self.width),
-        );
+        let line = Line::from(format!("{}{label}", " ".repeat(indent)));
+        let line = if anchor == DisclosureAnchor::Block {
+            line.red()
+        } else {
+            line.dim()
+        };
+        let line = truncate_line_to_width(line, usize::from(self.width));
         self.insert_presentation_row(control_row, source_offset, indent, line);
         if let Some((_, command)) = &self.first_command {
             let line = truncate_line_with_ellipsis_if_overflow(

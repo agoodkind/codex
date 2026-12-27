@@ -23,6 +23,8 @@ use ratatui::style::Stylize;
 use std::time::Duration;
 use std::time::Instant;
 
+mod fork; // [ag] Collapse blocked hooks in the full-screen conversation.
+
 #[derive(Debug)]
 pub(crate) struct HookCell {
     /// Hook runs that are active, lingering, or have persistent output to render.
@@ -45,6 +47,7 @@ const HOOK_OUTPUT_BODY_INDENT: &str = "    ";
 
 #[derive(Debug)]
 struct HookRunCell {
+    blocked_command: Option<String>, // [ag] Show the original input in the report.
     /// Stable protocol id used to match begin/end updates for the same hook invocation.
     id: String,
     /// Optional hook-supplied detail shown next to the running header.
@@ -184,11 +187,13 @@ impl HookCell {
     pub(crate) fn start_run(&mut self, run: HookRunSummary) {
         let now = Instant::now();
         if let Some(existing) = self.runs.iter_mut().find(|existing| existing.id == run.id) {
+            existing.blocked_command = None;
             existing.status_message = run.status_message;
             existing.state = HookRunState::pending(now);
             return;
         }
         self.runs.push(HookRunCell {
+            blocked_command: None,
             id: run.id,
             status_message: run.status_message,
             state: HookRunState::pending(now),
@@ -219,6 +224,7 @@ impl HookCell {
             ..
         } = run;
         let existing = &mut self.runs[index];
+        existing.blocked_command = run.blocked_command;
         existing.status_message = status_message;
         existing.state = HookRunState::completed(status, entries);
         true
@@ -239,6 +245,7 @@ impl HookCell {
             ..
         } = run;
         self.runs.push(HookRunCell {
+            blocked_command: run.blocked_command,
             id,
             status_message,
             state: HookRunState::completed(status, entries),
@@ -316,6 +323,7 @@ impl HookCell {
                     ]
                     .into(),
                 );
+                fork::push_command(&mut lines, *status, run.blocked_command.as_deref());
                 if let Some(mut first_line) = system_message_lines.as_mut().and_then(Iterator::next)
                 {
                     first_line
@@ -350,6 +358,10 @@ impl HookCell {
 }
 
 impl HistoryCell for HookCell {
+    fn activity_ids(&self) -> Vec<String> {
+        self.block_ids()
+    }
+
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
         self.output_lines()
     }
@@ -794,6 +806,7 @@ mod tests {
             display_order: 0,
             status: HookRunStatus::Running,
             status_message: Some("checking output policy".to_string()),
+            blocked_command: None,
             started_at: 1,
             completed_at: None,
             duration_ms: None,

@@ -112,6 +112,10 @@ pub struct HookRunSummary {
     pub display_order: i64,
     pub status: HookRunStatus,
     pub status_message: Option<String>,
+    /// [ag] Original shell input when a pre-tool hook blocked execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked_command: Option<String>,
     pub started_at: i64,
     pub completed_at: Option<i64>,
     pub duration_ms: Option<i64>,
@@ -131,6 +135,7 @@ impl From<CoreHookRunSummary> for HookRunSummary {
             display_order: value.display_order,
             status: value.status.into(),
             status_message: value.status_message,
+            blocked_command: value.blocked_command,
             started_at: value.started_at,
             completed_at: value.completed_at,
             duration_ms: value.duration_ms,

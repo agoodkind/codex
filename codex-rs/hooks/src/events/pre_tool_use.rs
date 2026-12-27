@@ -21,6 +21,8 @@ use crate::output_spill::AdditionalContext;
 use crate::schema::PreToolUseCommandInput;
 use crate::schema::SubagentCommandInputFields;
 
+mod fork; // [ag] Include the original command in blocked shell notifications.
+
 #[derive(Debug, Clone)]
 pub struct PreToolUseRequest {
     pub session_id: ThreadId,
@@ -111,7 +113,7 @@ pub(crate) async fn run(
                 format!("failed to serialize pre tool use hook input: {error}"),
                 &request.tool_use_id,
             );
-            return serialization_failure_outcome(hook_events);
+            return fork::with_command(&request, serialization_failure_outcome(hook_events));
         }
     };
 
@@ -145,7 +147,7 @@ pub(crate) async fn run(
         latest_updated_input(&results)
     };
 
-    PreToolUseOutcome {
+    let outcome = PreToolUseOutcome {
         hook_events: results
             .into_iter()
             .map(|result| {
@@ -156,7 +158,8 @@ pub(crate) async fn run(
         block_reason,
         additional_contexts,
         updated_input,
-    }
+    };
+    fork::with_command(&request, outcome)
 }
 
 /// Chooses the rewrite from the hook that actually finished last.
@@ -351,6 +354,8 @@ fn serialization_failure_outcome(hook_events: Vec<HookCompletedEvent>) -> PreToo
 
 #[cfg(test)]
 mod tests {
+    mod fork_tests; // [ag] Verify the command in blocked hook notifications.
+
     use codex_protocol::ThreadId;
     use codex_protocol::protocol::HookEventName;
     use codex_protocol::protocol::HookOutputEntry;
