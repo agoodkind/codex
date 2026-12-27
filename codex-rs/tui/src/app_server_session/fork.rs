@@ -5,6 +5,8 @@ use super::*;
 /// Fork state for one server connection.
 #[derive(Default)]
 pub(crate) struct SessionForkState {
+    // The daemon checks whether this exact turn still needs a continuation.
+    pub(crate) recovery_turns: HashMap<ThreadId, String>,
     // Only the submitting terminal can identify its own environment.
     pub(crate) hook_context: Option<HashMap<String, String>>,
     // Request-only views need the same server assignment as their owner.
@@ -26,6 +28,13 @@ pub(crate) fn resume_blocked_by_update(error: &TypedRequestError) -> bool {
 
 impl AppServerSession {
     pub(crate) fn with_local_config(mut self, config: &Config) -> Self {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if self.thread_params_mode() == ThreadParamsMode::Embedded
+            && !self.uses_embedded_app_server()
+        {
+            self.fork.recovery_turns =
+                crate::cli_restart::restart_turns(config.codex_home.as_path());
+        }
         if !self.uses_remote_workspace() {
             let user = config.config_layer_stack.effective_user_config();
             let keys = user
@@ -37,6 +46,46 @@ impl AppServerSession {
             self.refresh_hook_context(keys.into_iter().flatten().filter_map(|key| key.as_str()));
         }
         self.with_local_codex_home(&config.codex_home)
+    }
+
+    pub(super) fn request_turn_recovery(&self, id: ThreadId, params: &mut ThreadResumeParams) {
+        if self.thread_params_mode() == ThreadParamsMode::Embedded
+            && !self.uses_embedded_app_server()
+            && let Some(previous) = self.fork.recovery_turns.get(&id)
+        {
+            params.config.get_or_insert_default().insert(
+                "__codex_recover_turn".into(),
+                serde_json::Value::String(previous.clone()),
+            );
+        }
+    }
+
+    pub(super) fn verify_turn_recovery(
+        &mut self,
+        id: ThreadId,
+        turns: &[codex_app_server_protocol::Turn],
+    ) {
+        let Some(previous) = self.fork.recovery_turns.remove(&id) else {
+            return;
+        };
+        // Keep the server's interruption notice if cancellation won the race.
+        let Some(latest) = turns.last() else {
+            tracing::warn!(%id, %previous, "The daemon did not return history for a working chat");
+            return;
+        };
+        let resumed = latest.id == previous
+            || turns.windows(2).any(|pair| {
+                pair[0].id == previous
+                    && crate::history_cell::InterruptionNotice::is_update(&pair[0])
+                    && pair[1].id == latest.id
+            });
+        let confirmed = resumed
+            && matches!(
+                latest.status,
+                codex_app_server_protocol::TurnStatus::InProgress
+                    | codex_app_server_protocol::TurnStatus::Completed
+            );
+        tracing::info!(%id, %previous, latest = %latest.id, status = ?latest.status, confirmed, "Checked the working chat after reconnect");
     }
 
     pub(crate) fn refresh_hook_context<'a>(&mut self, names: impl Iterator<Item = &'a str>) {
