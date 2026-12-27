@@ -4,23 +4,6 @@ use super::*;
 use crate::app_event::PickerProvider;
 
 impl AppServerSession {
-    pub(in crate::app_server_session) fn picker_labels(
-        page: codex_app_server_protocol::ModelProviderListResponse,
-    ) -> Vec<PickerProvider> {
-        page.data
-            .into_iter()
-            .filter(|p| p.eligible_for_picker())
-            .map(|provider| PickerProvider {
-                id: provider.id,
-                name: provider.name,
-                account: provider
-                    .group
-                    .zip(provider.account)
-                    .map(|(group, account)| (group.trim().to_owned(), account.trim().to_owned())),
-            })
-            .collect()
-    }
-
     // [ag] The regular model request still refreshes the active provider.
     pub(crate) fn fetch_picker_providers(
         &self,
@@ -29,6 +12,8 @@ impl AppServerSession {
         replace_missing: bool,
         tx: AppEventSender,
     ) {
+        use codex_app_server_protocol::GatewayAuth;
+        use codex_app_server_protocol::ProviderSettings;
         use std::time::Duration;
         use tokio::time::timeout;
 
@@ -45,7 +30,26 @@ impl AppServerSession {
             if let Ok(Ok(page)) = providers
                 && page.supports_provider_switch
             {
-                labels = Self::picker_labels(page);
+                for provider in page.data {
+                    if matches!(
+                        provider.settings,
+                        ProviderSettings::OpenAi
+                            | ProviderSettings::CustomGateway {
+                                auth: GatewayAuth::EnvironmentVariable { .. }
+                                    | GatewayAuth::ExternallyConfigured { env_key: Some(_) },
+                            }
+                    ) {
+                        labels.push(PickerProvider {
+                            id: provider.id,
+                            name: provider.name,
+                            account: provider.group.zip(provider.account).map(
+                                |(group, account)| {
+                                    (group.trim().to_owned(), account.trim().to_owned())
+                                },
+                            ),
+                        });
+                    }
+                }
                 if replace_missing {
                     labels.retain(|entry| entry.id != active);
                 } else if !labels.iter().any(|entry| entry.id == active) || labels.len() < 2 {

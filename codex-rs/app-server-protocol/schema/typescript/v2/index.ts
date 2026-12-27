@@ -723,8 +723,6 @@ export type { ToolRequestUserInputResponse } from "./ToolRequestUserInputRespons
 export type { ToolSurface } from "./ToolSurface";
 export type { ToolsV2 } from "./ToolsV2";
 export type { TrustedContacts } from "./TrustedContacts";
-export type { TuiBootstrapParams } from "./TuiBootstrapParams";
-export type { TuiBootstrapResponse } from "./TuiBootstrapResponse";
 export type { Turn } from "./Turn";
 export type { TurnCompletedNotification } from "./TurnCompletedNotification";
 export type { TurnDiffUpdatedNotification } from "./TurnDiffUpdatedNotification";

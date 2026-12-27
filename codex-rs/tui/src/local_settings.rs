@@ -12,13 +12,11 @@ use crate::legacy_core::config::TerminalResizeReflowConfig;
 use crate::legacy_core::config::TerminalResizeReflowMaxRows;
 use crate::transcript_mode::TranscriptMode;
 use codex_config::ConfigLayerStack;
-use codex_config::config_toml::ModelPickerPreference;
 use codex_config::types::CopyOnSelect;
 use codex_config::types::History;
 use codex_config::types::Notice;
 use codex_config::types::Tui;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LocalSettings {
@@ -26,7 +24,6 @@ pub(crate) struct LocalSettings {
     pub(crate) tui: Tui,
     pub(crate) question_mode: codex_config::config_toml::QuestionMode,
     pub(crate) keep_recent_percent: u8,
-    pub(crate) model_picker: HashMap<String, ModelPickerPreference>,
     pub(crate) transcript_mode: TranscriptMode,
     pub(crate) history: History,
     pub(crate) log_dir: Option<AbsolutePathBuf>,
@@ -44,7 +41,6 @@ impl LocalSettings {
         self.tui.prompt_hooks.clone_from(&source.tui.prompt_hooks);
         self.question_mode = source.question_mode;
         self.keep_recent_percent = source.keep_recent_percent;
-        self.model_picker.clone_from(&source.model_picker);
     }
 
     pub(crate) fn conversation_width(&self, available_width: u16) -> u16 {
@@ -92,7 +88,6 @@ impl LocalSettings {
                 tui.alternate_screen != codex_config::types::AltScreenMode::Never,
             ),
             tui,
-            model_picker: config.model_picker.clone(),
             question_mode: config
                 .tools
                 .as_ref()

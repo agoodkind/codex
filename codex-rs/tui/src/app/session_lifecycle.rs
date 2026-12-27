@@ -1390,7 +1390,6 @@ impl App {
                             .dispatch_initial_user_message(/*queue*/ true);
                     }
                 }
-                Box::pin(self.apply_startup_model(app_server)).await;
                 if !recovery_was_pending {
                     self.chat_widget.finish_rate_limit_recovery();
                 }

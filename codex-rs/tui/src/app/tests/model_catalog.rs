@@ -46,7 +46,6 @@ async fn queued_model_choice_expires_when_the_default_provider_changes() -> Resu
         let queued = AppEvent::ScopedModelPicker {
             backend: server.backend_id(),
             thread_id: Some(origin),
-            startup_picker: None,
             event: Box::new(AppEvent::SelectSessionModel {
                 model: "foreign-only".into(),
                 effort: None,

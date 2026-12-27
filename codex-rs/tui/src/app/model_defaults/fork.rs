@@ -48,21 +48,6 @@ impl App {
         Box::pin(self.activate_prepared_session(tui, app_server, prepared)).await
     }
 
-    pub(in crate::app) async fn apply_startup_model(&mut self, app_server: &mut AppServerSession) {
-        let Some((provider, model, effort)) = self.chat_widget.take_startup_model() else {
-            return;
-        };
-        let catalog = self.chat_widget.model_catalog();
-        if catalog.backend != Some(app_server.backend_id())
-            || catalog.provider_may_have_changed()
-            || !self
-                .select_provider_model(app_server, provider, model, effort)
-                .await
-        {
-            self.chat_widget.reject_startup_model();
-        }
-    }
-
     // [ag] The provider and its model must succeed in a single thread settings update.
     pub(in crate::app) async fn select_provider_model(
         &mut self,
@@ -70,13 +55,13 @@ impl App {
         provider: String,
         model: String,
         effort: Option<ReasoningEffort>,
-    ) -> bool {
+    ) {
         if self.active_thread_id().is_none()
             || self.active_thread_id() != self.chat_widget.thread_id()
             || app_server.thread_params_mode() == ThreadParamsMode::Cloud
             || self.chat_widget.restrict_model_picker_to_luna_reserve()
         {
-            return false;
+            return;
         }
         let catalog = self.chat_widget.model_catalog();
         if !catalog
@@ -86,7 +71,7 @@ impl App {
         {
             self.chat_widget
                 .add_error_message("The model list changed. Reopen /model.".into());
-            return false;
+            return;
         }
         let changed = catalog.provider() != Some(provider.as_str());
         if let Some(message) = self
@@ -101,8 +86,6 @@ impl App {
             .await
         {
             self.chat_widget.add_info_message(message, None);
-            return true;
         }
-        false
     }
 }
