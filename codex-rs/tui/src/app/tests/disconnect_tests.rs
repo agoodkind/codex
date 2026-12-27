@@ -16,6 +16,9 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
+#[path = "update_resume_tests.rs"]
+mod update_resume_tests; // [ag]
+
 pub(super) fn normalize_reconnect_status(popup: &str) -> String {
     let status =
         regex_lite::Regex::new(r"(?m)^[•◦] (Reconnecting to server…) \([\dhms ]+\)").unwrap();
@@ -822,6 +825,7 @@ async fn ag_handoff_timeout_keeps_retrying_and_preserves_the_draft() -> Result<(
         crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
         app.reconnect.presentation.clone(),
         Arc::clone(&app.reconnect.fork.retry_now),
+        Vec::new(),
     )
     .await
     .err()

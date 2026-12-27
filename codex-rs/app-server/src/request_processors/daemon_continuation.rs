@@ -77,7 +77,7 @@ fn unfinished_turn(history: &[RolloutItem], previous: &str) -> Result<usize, Rec
     Ok(start)
 }
 
-const FALLBACK: &str = "An update interrupted this conversation. Check the current state of unfinished work and resume it. Do not acknowledge this instruction or mention the interruption to the user.";
+const FALLBACK: &str = "The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed.";
 
 const RECOVERY_GUIDANCE: &str = "Do not announce a daemon or CLI restart or narrate recovery. \
     Report an update problem only if it blocks the requested work. Explain what cannot proceed and why.";
@@ -90,7 +90,7 @@ fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String 
         .as_ref()
         .is_some_and(|upgrade| upgrade.settings.is_null())
     {
-        return FALLBACK.to_owned();
+        return format!("{FALLBACK} {RECOVERY_GUIDANCE}");
     }
     let mut completed = std::collections::HashSet::new();
     let mut calls = Vec::new();
@@ -137,6 +137,36 @@ fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String 
 }
 
 impl ThreadRequestProcessor {
+    async fn saved_turn(&self, id: &str, expected: Option<&str>) -> Option<(InterruptedTurn, u64)> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(recovery) = self.thread_state_manager.recovery.get() {
+            match recovery
+                .interrupted(id, expected, self.state_db.as_deref())
+                .await
+            {
+                Ok(result) => return result,
+                Err(error) => tracing::warn!(%error, "Could not verify the interrupted turn"),
+            }
+        }
+        None
+    }
+
+    // [ag] A CLI hint requests a check of persisted evidence. It cannot authorize a new turn.
+    pub(crate) async fn recover_from_history(&self, id: &str, expected: Option<&str>) {
+        if let Some((turn, exited)) = self.saved_turn(id, expected).await {
+            tracing::info!(thread_id = %id, from_cli = expected.is_some(), "Recovering an unfinished turn from history");
+            Box::pin(self.restore_daemon_thread(
+                id.to_owned(),
+                Some(turn),
+                None,
+                None,
+                None,
+                Some(exited),
+            ))
+            .await;
+        }
+    }
+
     pub(crate) async fn restore_daemon_thread(
         &self,
         thread_id: String,
@@ -146,6 +176,23 @@ impl ThreadRequestProcessor {
         review: Option<UpgradeContext>,
         interrupted_at_ms: Option<u64>,
     ) {
+        // A new turn can start after the last full checkpoint. Keep detailed recovery
+        // information only when it still refers to the latest unfinished turn.
+        let mut saved = saved;
+        let mut review = review;
+        let mut interrupted_at_ms = interrupted_at_ms;
+        if interrupted_at_ms.is_none()
+            && let Some((latest, exited)) = self.saved_turn(&thread_id, None).await
+        {
+            interrupted_at_ms = Some(exited);
+            if saved
+                .as_ref()
+                .is_none_or(|turn| turn.turn_id != latest.turn_id)
+            {
+                saved = Some(latest);
+                review = None;
+            }
+        }
         let params = codex_app_server_protocol::ThreadResumeParams {
             thread_id: thread_id.clone(),
             config: tools.map(|tools| tools.overrides()),

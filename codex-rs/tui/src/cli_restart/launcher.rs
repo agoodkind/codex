@@ -179,6 +179,18 @@ pub(crate) fn take_resume_token() -> Option<String> {
         .take()
 }
 
+pub(crate) fn restart_turns(
+    home: &Path,
+) -> std::collections::HashMap<codex_protocol::ThreadId, String> {
+    SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .filter(|session| session.home == home)
+        .map(|session| session.recovery_turns.clone())
+        .unwrap_or_default()
+}
+
 pub(crate) fn restart_ticket(id: codex_protocol::ThreadId) -> Option<uuid::Uuid> {
     TICKETS
         .lock()

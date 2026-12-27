@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
 use std::fs;
+use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
@@ -31,6 +32,10 @@ pub(super) struct Journal {
     pub(super) successor_pid: u32,
     pub(super) phase: Phase,
     pub(super) recoverable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) offline_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) writer_ids: Vec<String>,
     started_ms: u64,
     #[serde(default)]
     pub(super) cutover_started_ms: Option<u64>,
@@ -77,13 +82,53 @@ pub(crate) async fn diagnostics(daemon: &Daemon) -> Result<Option<Value>> {
     Ok(Some(output))
 }
 
-// [ag] Read the same journal as daemon version without probing a socket from the terminal.
-pub(crate) fn replacement(home: &std::path::Path, selected: &str) -> Result<Option<String>> {
-    let path = home
-        .join(crate::STATE_DIR_NAME)
+fn journal_path(home: &Path) -> PathBuf {
+    home.join(crate::STATE_DIR_NAME)
         .join(crate::DAEMON_PID_FILE_NAME)
-        .with_extension("handoff.json");
-    let Some(journal) = Journal::read_path(&path)? else {
+        .with_extension("handoff.json")
+}
+
+/// During routing the source can skip the extra live candidate exchange.
+pub fn pull_recovery_enabled(home: &Path) -> bool {
+    match Journal::read_path(&journal_path(home)) {
+        Ok(Some(record)) => {
+            record.phase == Phase::Routing
+                && record.source_pid == std::process::id()
+                && record.source_exited_ms.is_none()
+                && record.writer_key().is_some()
+        }
+        Ok(None) => false,
+        Err(error) => {
+            tracing::warn!(%error, "Cannot verify the update journal. Using live recovery.");
+            false
+        }
+    }
+}
+
+/// Source identity, exit time in milliseconds, possible thread IDs and the update ID.
+pub type RecoverySource = (String, u64, Vec<String>, String);
+
+/// Only the successor may inspect its predecessor's chats after the writer exits.
+pub fn recovery_source(home: &Path) -> Result<Option<RecoverySource>> {
+    let Some(record) = Journal::read_path(&journal_path(home))? else {
+        return Ok(None);
+    };
+    if record.phase != Phase::Restarting || record.successor_pid != std::process::id() {
+        return Ok(None);
+    }
+    let Some(key) = record.writer_key() else {
+        return Ok(None);
+    };
+    let Some(exited) = record.source_exited_ms.filter(|time| *time > 0) else {
+        return Ok(None);
+    };
+    let update = format!("{}-{}", record.source_pid, record.successor_pid);
+    Ok(Some((key.to_owned(), exited, record.writer_ids, update)))
+}
+
+// [ag] Read the same journal as daemon version without probing a socket from the terminal.
+pub(crate) fn replacement(home: &Path, selected: &str) -> Result<Option<String>> {
+    let Some(journal) = Journal::read_path(&journal_path(home))? else {
         return Ok(None);
     };
     let suffix = format!("-{}", super::TARGET);
@@ -105,6 +150,19 @@ pub(crate) fn replacement(home: &std::path::Path, selected: &str) -> Result<Opti
 }
 
 impl Journal {
+    fn writer_key(&self) -> Option<&str> {
+        if !self.recoverable
+            || self.source_pid == 0
+            || self.successor_pid == 0
+            || self.source_pid == self.successor_pid
+        {
+            return None;
+        }
+        self.offline_key
+            .as_deref()
+            .filter(|key| blake3::Hash::from_hex(key.as_bytes()).is_ok())
+    }
+
     pub(super) fn new(plan: &Handoff<'_>, source_pid: u32) -> Result<Self> {
         Ok(Self {
             original: plan
@@ -122,6 +180,8 @@ impl Journal {
             successor_pid: 0,
             phase: Phase::Starting,
             recoverable: false,
+            offline_key: None,
+            writer_ids: Vec::new(),
             started_ms: timestamp(),
             cutover_started_ms: None,
             source_exited_ms: None,
@@ -257,6 +317,69 @@ mod tests {
         }
     }
 
+    fn test_journal(home: &Path, daemon: &Daemon) -> Result<Journal> {
+        let exe = ExecutableIdentity {
+            digest: [1; 32],
+            path_digest: None,
+        };
+        let previous = format!("0.177.4+ag.15-{}", crate::FORK_TARGET);
+        let plan = Handoff {
+            daemon,
+            root: home,
+            previous: std::path::Path::new(&previous),
+            stage: home,
+            name: &format!("0.177.4+ag.16-{}", crate::FORK_TARGET),
+            identity: exe.clone(),
+            target: exe,
+            settings: DaemonSettings::default(),
+            source: Source::Manual,
+        };
+        Journal::new(&plan, 10)
+    }
+
+    #[test]
+    fn ag_offline_recovery_checks_writer_phase_and_owner() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let state = home.path().join(crate::STATE_DIR_NAME);
+        fs::create_dir(&state)?;
+        let daemon = test_daemon(&state);
+        let this = std::process::id();
+        let other = this + 1;
+        let mut record = test_journal(home.path(), &daemon)?;
+        record.source_pid = this;
+        record.successor_pid = other;
+        record.recoverable = true;
+        let key = "a".repeat(64);
+        record.offline_key = Some(key.clone());
+        record.advance(&daemon, Phase::Routing)?;
+        assert!(pull_recovery_enabled(home.path()));
+        assert_eq!(recovery_source(home.path())?, None);
+        record.source_pid = other;
+        record.successor_pid = this;
+        record.advance(&daemon, Phase::Restarting)?;
+        assert!(!pull_recovery_enabled(home.path()));
+        assert_eq!(recovery_source(home.path())?, None);
+        record.source_exited_ms = Some(42);
+        record.writer_ids = vec!["chat".into()];
+        record.persist(&daemon)?;
+        assert_eq!(
+            recovery_source(home.path())?,
+            Some((
+                key,
+                42,
+                record.writer_ids.clone(),
+                format!("{other}-{this}")
+            ))
+        );
+        record.successor_pid = this + 2;
+        record.persist(&daemon)?;
+        assert_eq!(recovery_source(home.path())?, None);
+        record.successor_pid = this;
+        record.advance(&daemon, Phase::Promoted)?;
+        assert_eq!(recovery_source(home.path())?, None);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn ag_handoff_diagnostics_preserve_first_failure_and_recovery() -> Result<()> {
         let home = tempfile::tempdir()?;
@@ -264,23 +387,7 @@ mod tests {
         fs::create_dir(&state)?;
         let daemon = test_daemon(&state);
         assert_eq!(diagnostics(&daemon).await?, None);
-        let exe = ExecutableIdentity {
-            digest: [1; 32],
-            path_digest: None,
-        };
-        let previous = format!("0.177.4+ag.15-{}", crate::FORK_TARGET);
-        let plan = Handoff {
-            daemon: &daemon,
-            root: home.path(),
-            previous: std::path::Path::new(&previous),
-            stage: home.path(),
-            name: &format!("0.177.4+ag.16-{}", crate::FORK_TARGET),
-            identity: exe.clone(),
-            target: exe,
-            settings: DaemonSettings::default(),
-            source: Source::Manual,
-        };
-        let mut journal = Journal::new(&plan, 10)?;
+        let mut journal = test_journal(home.path(), &daemon)?;
         journal.successor_pid = 20;
         journal.advance(&daemon, Phase::Routing)?;
         assert_eq!(

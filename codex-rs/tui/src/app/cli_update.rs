@@ -422,6 +422,9 @@ fn snapshot(
     )? {
         return Ok(None);
     }
+    let Some(recovery_turns) = app.restart_turns() else {
+        return Ok(None);
+    };
     let mut temporary = HashMap::new();
     for id in temporary_threads(app) {
         let Some((ticket, _)) = tickets.get(&id) else {
@@ -630,6 +633,7 @@ fn snapshot(
             .restart_transcript(&app.transcript_cells),
     };
     let session = Session {
+        recovery_turns,
         task_tool_token: Some(crate::cli_restart::task_tool_token()),
         chooser,
         voice_ended: app.voice_owner_thread_id().is_some(),
@@ -711,6 +715,7 @@ pub(super) async fn restore(
             );
         }
     }
+    Box::pin(app.recover_background_chats(server)).await;
     for (id, input) in session.parked {
         let mut state = app.chat_widget.restore_parked(input)?;
         app.reconcile_saved_session_input(id, &mut state).await;

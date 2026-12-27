@@ -10,6 +10,7 @@ use crate::dynamic_tools_mcp::ThreadToolTransport;
 
 // [ag] See fork.rs.
 mod fork;
+mod turns; // [ag]
 pub(super) use fork::DeferredResume;
 use fork::UpdateTimeout;
 use fork::wait_for_owner;
@@ -63,11 +64,13 @@ pub(super) async fn reconnect(
     task_tools: ThreadToolTransport,
     presentation: ReconnectPresentation,
     retry_now: Arc<tokio::sync::Notify>,
+    open_chats: Vec<turns::OpenChat>,
 ) -> Result<Reconnected> {
     if matches!(target, AppServerTarget::Cloud) {
         color_eyre::eyre::bail!("Reopen Codex to reconnect the cloud backend.");
     }
     let mode = target.thread_params_mode();
+    let active = turns::working_turns(open_chats).await;
     if matches!(target, AppServerTarget::Embedded) {
         color_eyre::eyre::bail!("in-process sessions have no connection to restore");
     }
@@ -120,6 +123,7 @@ pub(super) async fn reconnect(
                 .with_local_config(&config)
                 .with_remote_cwd_override(remote_cwd.clone())
                 .with_thread_tool_transport(task_tools.clone());
+            session.fork.recovery_turns.extend(active.clone());
             let deferred = match &presentation {
                 ReconnectPresentation::Resume(resume)
                     if resume.key.backend_id == backend_id
@@ -300,6 +304,7 @@ impl App {
             session.thread_tool_transport(),
             self.reconnect.presentation.clone(),
             Arc::clone(&self.reconnect.fork.retry_now),
+            self.open_daemon_chats(),
         )
     }
 
@@ -1027,6 +1032,7 @@ impl App {
                 None,
             );
         }
+        Box::pin(self.recover_background_chats(app_server)).await;
         self.refresh_pending_thread_approvals().await;
         // Discover tasks whose notifications were missed, without clearing retained rows.
         // A hidden overview performs this discovery when it is next opened.

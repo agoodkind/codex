@@ -6,6 +6,8 @@ mod coordination;
 mod cutover;
 #[cfg(unix)]
 mod fallback;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use fallback::offline::TurnRecovery;
 mod pending;
 pub(crate) mod question;
 pub(super) use pending::MAX_REQUESTS;
@@ -970,7 +972,7 @@ impl Router {
             }
         }
         if self.live
-            && let Err(error) = self.negotiate().await
+            && let Err(error) = self.negotiate(&processor).await
         {
             self.failure(&error).await;
             return false;

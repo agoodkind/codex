@@ -43,7 +43,9 @@ pub(crate) use owner::delegate;
 pub(crate) use owner::request_release;
 pub(crate) use rolling::diagnostics;
 pub(crate) use rolling::pending;
+pub use rolling::pull_recovery_enabled;
 pub(crate) use rolling::recover;
+pub use rolling::recovery_source;
 pub(crate) use rolling::replacement;
 
 // [ag] Exclude competing updates across CLI and updater processes without
@@ -404,7 +406,14 @@ pub(super) async fn apply_download(
         let prepared = tokio::select! {
             biased;
             _ = &mut cancellation => return Ok((UpdateLoopControl::Stop, None)),
-            result = backend.prepare_update(&daemon.socket_path) => result?,
+            result = backend.prepare_update(&daemon.socket_path) => match result {
+                Ok(permit) => permit,
+                Err(error) => {
+                    let pid = backend.active_pid().await?;
+                    tracing::warn!(%pid, error_type = ?error.downcast_ref::<std::io::Error>().map(std::io::Error::kind), "Cannot reserve the source daemon. Starting a verified replacement.");
+                    None
+                }
+            },
         };
         let Some(permit) = prepared else {
             return rolling::Handoff {

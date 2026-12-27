@@ -457,6 +457,9 @@ impl AppServerSession {
                 serde_json::Value::String(ticket.to_string()),
             );
         }
+        if !metadata.as_ref().is_some_and(|thread| thread.ephemeral) {
+            self.request_turn_recovery(thread_id, &mut params);
+        }
         // [ag] A temporary thread can only report the current turn during attachment.
         params.exclude_turns =
             paginated && !known_legacy && !metadata.as_ref().is_some_and(|thread| thread.ephemeral);
@@ -615,6 +618,7 @@ impl AppServerSession {
         let mut started =
             started_thread_from_resume_response(response, local_settings, owner, convention)
                 .await?;
+        self.verify_turn_recovery(thread_id, &started.turns); // [ag]
         started.session.fork_parent_title = fork_parent_title;
         if self.dynamic_tool_mcp.is_some() || self.task_tools_available(thread_id) {
             self.remember_task_tool_thread(thread_id);

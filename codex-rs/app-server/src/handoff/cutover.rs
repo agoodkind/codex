@@ -21,6 +21,8 @@ use uuid::Uuid;
 pub(super) struct Checkpoint {
     target: u32,
     saved: RecoverySnapshot,
+    #[serde(skip)]
+    inspect: std::collections::BTreeSet<String>,
     // [ag] Only this private, in-memory checkpoint can contain terminal credentials.
     #[serde(default)]
     task_tools: HashMap<String, codex_config::TuiTools>,
@@ -53,6 +55,19 @@ impl Checkpoint {
 }
 
 impl Router {
+    pub(super) fn pull_recovery_enabled(processor: &MessageProcessor) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(recovery) = processor
+            .thread_processor
+            .thread_state_manager
+            .recovery
+            .get()
+        {
+            return recovery.uses_history();
+        }
+        false
+    }
+
     pub(super) async fn stage_checkpoint(&self, processor: &MessageProcessor) {
         match tokio::time::timeout(
             Duration::from_millis(600),
@@ -115,6 +130,7 @@ impl Router {
         let checkpoint = Checkpoint {
             target: epoch.target,
             saved,
+            inspect: Default::default(),
             task_tools,
             temporary,
             values,
@@ -208,14 +224,27 @@ impl Router {
         let owners = self.owners(processor).await;
         let children = {
             let mut pending = self.pending_recovery().await;
-            let Some(checkpoint) = pending.as_mut() else {
-                return;
-            };
+            let checkpoint = pending.get_or_insert_with(Checkpoint::default);
             checkpoint.exclude(&owners);
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let Some(recovery) = processor
+                .thread_processor
+                .thread_state_manager
+                .recovery
+                .get()
+            {
+                checkpoint.inspect = recovery
+                    .prepare(&owners)
+                    .into_iter()
+                    .filter(|id| !checkpoint.saved.loaded.contains(id))
+                    .collect();
+            }
+            let mut pending_ids = checkpoint.saved.loaded.clone();
+            pending_ids.extend(checkpoint.inspect.iter().cloned());
             processor
                 .thread_processor
                 .pending_recovery
-                .register(&checkpoint.saved.loaded);
+                .register(&pending_ids);
             std::mem::take(&mut checkpoint.children)
         };
         processor
@@ -252,14 +281,22 @@ impl Router {
                 tracing::warn!(%id, "Could not restore temporary Code Mode values");
             }
         }
-        processor
-            .restore_cutover_threads(
-                checkpoint.saved,
-                checkpoint.values,
-                checkpoint.task_tools,
-                interrupted_at_ms,
-            )
-            .await;
+        let saved = processor.restore_cutover_threads(
+            checkpoint.saved,
+            checkpoint.values,
+            checkpoint.task_tools,
+            interrupted_at_ms,
+        );
+        let background = futures::future::join_all(checkpoint.inspect.into_iter().map(|id| {
+            let threads = &processor.thread_processor;
+            async move {
+                let _completion = threads.pending_recovery.restoring(&id);
+                if let Ok(_permit) = processor.turn_admission.admit() {
+                    threads.recover_from_history(&id, None).await;
+                }
+            }
+        }));
+        tokio::join!(saved, background);
     }
 }
 
@@ -272,6 +309,7 @@ mod tests {
     fn ag_cutover_excludes_running_threads_and_rejects_empty_snapshots() -> anyhow::Result<()> {
         let mut pending = Checkpoint {
             target: std::process::id(),
+            inspect: Default::default(),
             children: HashMap::new(),
             saved: RecoverySnapshot {
                 loaded: ["finished".into(), "pending".into()].into(),

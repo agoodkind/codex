@@ -12,6 +12,8 @@ use serde::Serialize;
 pub(crate) use pid::PidBackend;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use pid::SuccessorProcess;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use pid::recovery_key;
 pub(crate) use pid::wait_for_process_exit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
