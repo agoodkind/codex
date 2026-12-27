@@ -75,6 +75,9 @@ mod patch_approval_tests;
 mod permission_selection_tests;
 #[path = "tests/projectless_tests.rs"]
 mod projectless_tests;
+// [ag] Exercise queue shortcuts in both terminal modes.
+#[path = "tests/queue_keys.rs"]
+mod queue_keys;
 #[path = "tests/quick_dials_tests.rs"]
 mod quick_dials_tests;
 #[path = "tests/request_failure_tests.rs"]

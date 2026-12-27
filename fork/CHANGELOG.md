@@ -2,6 +2,10 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #165](https://github.com/agoodkind/codex/pull/165)
+
+- With the composer empty, Esc restores the last queued follow-up for editing. Enter sends waiting messages immediately in local chats. Tests cover transcript navigation, resumed turns, repeated Enter presses, images, and messages awaiting delivery confirmation.
+
 ## [PR #164](https://github.com/agoodkind/codex/pull/164)
 
 - Compatible daemons record unfinished turns separately so saved chats can resume automatically when the full update snapshot times out. The replacement checks for cancellations, completed work and newer instructions before continuing.

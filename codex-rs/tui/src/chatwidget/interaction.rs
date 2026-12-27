@@ -322,6 +322,11 @@ impl ChatWidget {
             return KeyEventAction::None;
         }
 
+        // [ag] Edit or send waiting input before Esc can cancel an image submission.
+        if self.handle_empty_queue_key(key_event) {
+            return KeyEventAction::None;
+        }
+
         if (self.chat_keymap.interrupt_turn.is_pressed(key_event)
             || key_hint::ctrl(KeyCode::Char('c')).is_press(key_event))
             && self.bottom_pane.no_modal_or_popup_active()

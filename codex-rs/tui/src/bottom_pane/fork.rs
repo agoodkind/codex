@@ -29,10 +29,22 @@ impl BottomPane {
         !self.shortcut_overlay_visible() && self.composer.moves_above_first_line(key)
     }
 
-    pub(crate) fn set_queue_hints(&mut self, take_back: bool, send_now: bool) {
+    pub(super) fn update_empty_queue_hints(&self) {
+        let empty = self.composer_is_empty()
+            && !self.is_in_paste_burst()
+            && self.no_modal_or_popup_active()
+            && !self.shortcut_overlay_visible();
+        self.pending_input_preview
+            .queue_hints
+            .empty_composer
+            .set(empty);
+    }
+
+    pub(crate) fn set_queue_hints(&mut self, take_back: bool, send_now: bool, edit_last: bool) {
         let hints = &mut self.pending_input_preview.queue_hints;
         hints.can_take_back = take_back;
         hints.can_send_now = send_now;
+        hints.can_edit_last = edit_last;
     }
 
     pub(crate) fn submit_draft(&mut self, queue: bool) -> super::InputResult {

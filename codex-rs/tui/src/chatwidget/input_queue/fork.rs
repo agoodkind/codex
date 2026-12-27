@@ -2,8 +2,8 @@
 //!
 //! Up moves every waiting message into the composer without stopping the turn. The server
 //! already has the steers. It returns only those that the model has not read.
-//! Esc stops the turn and sends waiting messages in order. Send now also includes the draft
-//! and combines messages up to the first queued command into one turn.
+//! With an empty composer, Esc edits the latest follow-up and Enter sends waiting messages.
+//! Send now combines messages up to the first queued command into one turn.
 
 use super::super::user_messages::merge_user_messages_with_history_record;
 use super::super::user_messages::remap_colliding_paste_placeholders;
@@ -62,6 +62,78 @@ fn can_combine(message: &QueuedUserMessage) -> bool {
 }
 
 impl ChatWidget {
+    /// Wait for this turn's interruption before sending the queue.
+    pub(crate) fn note_active_queue_turn(&mut self, turn_id: String) {
+        self.turn_lifecycle.admitted_turn_id = Some(turn_id);
+        self.update_task_running_state();
+    }
+
+    /// Reserve plain keys before transcript navigation can consume them.
+    pub(crate) fn empty_queue_key(&self, key: KeyEvent) -> bool {
+        if !matches!(key.code, KeyCode::Esc | KeyCode::Enter)
+            || key.kind != KeyEventKind::Press
+            || !key.modifiers.is_empty()
+            || self.blocks_direct_input
+            || self.dot_room.is_some()
+            || self.thread_stream_disconnected
+            || !self.bottom_pane.no_modal_or_popup_active()
+            || self.shortcut_overlay_visible()
+            || !self.composer_is_empty()
+        {
+            return false;
+        }
+        match key.code {
+            KeyCode::Esc => {
+                !self.should_handle_vim_insert_escape(key)
+                    && !self.bottom_pane.has_manual_suggestion()
+                    && self.can_edit_queued_follow_up()
+            }
+            KeyCode::Enter => {
+                self.thread_params_mode != crate::ThreadParamsMode::Cloud
+                    && (self.has_queued_follow_up_messages()
+                        || !self.input_queue.pending_steers.is_empty())
+            }
+            _ => false,
+        }
+    }
+
+    /// Image preparation and steers held for reconnect have their own interrupt handling.
+    fn can_edit_queued_follow_up(&self) -> bool {
+        self.pending_image_submission.is_none()
+            && self.has_queued_follow_up_messages()
+            && self
+                .input_queue
+                .queued_user_messages
+                .back()
+                .is_none_or(|row| row.steer_turn_id().is_none())
+    }
+
+    pub(in crate::chatwidget) fn handle_empty_queue_key(&mut self, key: KeyEvent) -> bool {
+        if !self.empty_queue_key(key) {
+            return false;
+        }
+        if key.code == KeyCode::Enter {
+            self.send_queued_now();
+        } else if self
+            .input_queue
+            .queued_user_messages
+            .back()
+            .is_some_and(awaits_receipt)
+        {
+            self.show_queue_notice(
+                "Wait for Codex to confirm delivery before editing this message.",
+            );
+        } else if !self.block_recovered_recall()
+            && let Some(composer) = self.pop_latest_queued_composer_state()
+        {
+            self.restore_composer_state(composer);
+            self.refresh_startup_recovery();
+            self.refresh_pending_input_preview();
+            self.request_redraw();
+        }
+        true
+    }
+
     /// Handle the keys that take back or send waiting messages.
     pub(in crate::chatwidget) fn handle_queue_key(&mut self, key: KeyEvent) -> bool {
         if key.kind != KeyEventKind::Press
@@ -139,8 +211,16 @@ impl ChatWidget {
         let connected = !self.thread_stream_disconnected;
         let cloud = self.thread_params_mode == crate::ThreadParamsMode::Cloud;
         let take_back = connected && self.has_messages_to_take_back();
+        let edit_last = connected
+            && self.can_edit_queued_follow_up()
+            && !self
+                .input_queue
+                .queued_user_messages
+                .back()
+                .is_some_and(awaits_receipt);
+        let send_now = connected && !cloud && !self.input_queue.has_unconfirmed_messages();
         self.bottom_pane
-            .set_queue_hints(take_back, /*send_now*/ connected && !cloud);
+            .set_queue_hints(take_back, send_now, edit_last);
     }
 
     fn request_steer_withdrawal(&self) {
@@ -198,12 +278,32 @@ impl ChatWidget {
     }
 
     fn send_queued_now(&mut self) {
-        if !self.is_user_turn_pending_or_running() {
+        let running = self.is_user_turn_pending_or_running();
+        if !running && (!self.composer_is_empty() || !self.has_queued_follow_up_messages()) {
             self.submit_draft(/*queue*/ false);
+            return;
+        }
+        if self.input_queue.submit_pending_steers_after_interrupt {
             return;
         }
         if self.thread_params_mode == crate::ThreadParamsMode::Cloud {
             self.show_queue_notice("Cloud chats cannot send queued messages early.");
+            return;
+        }
+        if self.input_queue.has_unconfirmed_messages() {
+            self.show_queue_notice("Wait for Codex to confirm delivery before sending again.");
+            return;
+        }
+        if !running {
+            if !self.input_queue.pending_steers.is_empty() {
+                self.show_queue_notice("Wait for Codex to confirm the pending messages.");
+                return;
+            }
+            self.combine_waiting_messages();
+            self.input_queue.recovered_queue = false;
+            self.maybe_send_next_queued_input();
+            self.refresh_pending_input_preview();
+            self.request_redraw();
             return;
         }
         let steers_wait_for_review = self.review.is_review_mode
@@ -260,6 +360,7 @@ impl ChatWidget {
         }
         if combine {
             self.combine_waiting_messages();
+            self.input_queue.recovered_queue = false;
         }
         self.input_queue.pending_steers.is_empty() && self.has_queued_follow_up_messages()
     }

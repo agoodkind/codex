@@ -4,15 +4,15 @@ expression: "normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, 80))
 ---
 • Working
 
-• Messages to be submitted after next tool call (press esc to interrupt and send
-  immediately)
+• Messages to be submitted after next tool call (press enter to interrupt and
+  send immediately)
   ↳ first steer
   ↳ second steer
 
 • Queued follow-up inputs
   ↳ follow-up
     ⇧← edit last queued message
-    ↑ take back · ⌃enter send now
+    esc edit last · ↑ take back · enter send now
 
 › Ask Codex to do anything
 

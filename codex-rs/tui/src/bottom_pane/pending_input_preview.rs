@@ -105,7 +105,8 @@ impl PendingInputPreview {
 
         if !self.pending_steers.is_empty() {
             let mut header = vec!["Messages to be submitted after next tool call".into()];
-            if let Some(interrupt_binding) = self.interrupt_binding {
+            if let Some(interrupt_binding) = self.queue_hints.interrupt_key(self.interrupt_binding)
+            {
                 header.push(" (press ".dim());
                 header.extend(interrupt_binding.spans());
                 header.push(" to interrupt and send immediately)".dim());
