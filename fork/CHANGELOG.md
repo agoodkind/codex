@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #160](https://github.com/agoodkind/codex/pull/160)
+
+- The local daemon prepares provider catalogs in the background. The CLI reuses its connection and requests available models and workspace settings together. Tests cover concurrent requests, changes to credentials and settings, and older daemons.
+- Open `/model` while a new local chat starts. Codex shows `Gemini (loading...)` until Gemini replies. Tests cover cancellation, first prompt delivery, and preserving the draft when a selection fails.
+- Choose **Fork → Model preferences** to set or clear the model and reasoning effort that Codex highlights for each provider. Tests verify that Codex saves the preference and respects existing choices in a chat.
+
 ## [PR #159](https://github.com/agoodkind/codex/pull/159)
 
 - Codex collapses blocked hook reports into one red row per hook. Expand the row to see the original shell command and the full report. The app server includes the command in the optional `blockedCommand` field when a hook prevents shell execution.
