@@ -429,7 +429,11 @@ The updater checks the contents of both executables before requesting a handoff.
 
 Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
 
-When an update restarts the daemon or CLI, Codex continues working without announcing the restart in chat. Codex reports an update problem only when it blocks the task. Reopening a chat or loading older messages still shows cancellations.
+Codex first tries to continue the running turn on the replacement server. If the update interrupts a saved chat, compatible servers use a separate record of the active turn to resume work even when the full recovery snapshot times out. The updater checks that the replacement accepted the final records before it forces the original server to exit.
+
+The replacement checks that the turn still needs work and that the local environment, workspace and permissions still match. It sends a private instruction to check the state of unfinished work and continue. A cancellation, a completed turn or a newer instruction prevents automatic continuation.
+
+When work resumes after an interruption, the terminal shows the elapsed time once, for example, “Conversation interrupted for 4 seconds while Codex installed an update.” Reopening the chat shows that duration. A live transfer that keeps the turn running does not add a notice.
 
 When Codex recovers a saved turn, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
 
@@ -630,6 +634,9 @@ Fork Rust tests:
 | [Update ownership](../codex-rs/app-server-daemon/src/update_loop/owner_tests.rs) | `ag_running_updater_installs_releases_that_terminals_find`, `ag_new_release_request_advances_the_check_but_keeps_retry_delays` |
 | [Daemon deadline](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_restarting_the_updater_never_renews_the_cutover_deadline` |
 | [Private checkpoint](../codex-rs/app-server/src/handoff/cutover.rs) | `ag_cutover_excludes_running_threads_and_rejects_empty_snapshots` |
+| [Active turns during updates](../codex-rs/app-server/src/handoff/fallback/tests.rs) | `ag_recovery_rejects_late_and_misdirected_records`, `ag_recovery_preserves_full_evidence_only_for_the_current_turn`, `ag_recovery_keeps_released_turn_until_ownership_confirmation` |
+| [Recovery during reconnect](../codex-rs/app-server/src/request_processors/thread_processor/pending_recovery.rs) | `ag_recovery_waits_for_only_the_requested_chat` |
+| [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_update_interruption_survives_history_reload_and_overlapping_pages` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
@@ -675,12 +682,13 @@ Fork Rust tests:
 | [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events`, `ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft`, `ag_update_keeps_read_only_exit_keys_available`, `ag_handoff_keeps_the_live_editor_and_ignores_the_source_close`, `ag_handoff_shows_the_update_notice_only_for_the_affected_writer` |
 | [Resume during an update](../codex-rs/tui/src/app/tests/disconnect_tests.rs) | `ag_resume_during_update_replays_history_and_restores_the_draft`, `ag_only_resume_update_refusals_extend_reconnect`, `ag_handoff_retries_the_previous_writer_and_preserves_an_unsent_image`, `ag_resume_retries_server_updating_without_a_prior_notice`, `ag_daemon_update_does_not_hide_an_independent_writer`, `ag_handoff_timeout_keeps_retrying_and_preserves_the_draft` |
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
-| [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
+| [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation`, `ag_recovery_closes_admission_for_final_capture_until_rollback` |
 | [Private server startup](../codex-rs/app-server-daemon/src/backend/pid_tests.rs) | `ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings` |
 | [Conversation routing](../codex-rs/app-server/src/handoff/tests.rs) | `ag_handoff_buffers_only_the_chat_changing_servers`, `ag_handoff_accepts_idle_input_before_release`, `ag_rollback_keeps_the_private_writer_until_exit`, `ag_rollback_checks_ownership_after_losing_a_receipt`, `ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request`, `ag_reverse_handoff_commits_only_the_acknowledged_tree`, `ag_pending_requests_share_capacity_and_release_it_on_disconnect`, `ag_unconfirmed_ownership_stops_without_replaying_the_turn`, `ag_handoff_keeps_fork_and_side_context_on_one_writer`, `ag_handoff_keeps_one_question_answer_after_disconnect` |
 | [Independent chat transfers](../codex-rs/app-server/src/handoff/successor.rs) | `ag_live_transfer_reconciles_slow_writers_independently`, `ag_delayed_transfer_cannot_reclaim_a_released_writer` |
 | [Forwarded approvals and writer conflicts](../codex-rs/app-server/src/handoff/bridge.rs) | `ag_successor_hides_resume_and_routes_approval_replies_to_the_correct_server`, `ag_writer_conflicts_require_evidence_for_the_specific_chat`, `ag_handoff_limits_outstanding_receipts_and_reuses_capacity`, `ag_bridge_expires_receipts_without_replaying_or_forwarding_late_results` |
 | [Interrupted operations](../codex-rs/app-server/src/request_processors/daemon_continuation.rs) | `ag_recovery_distinguishes_pending_and_recorded_operations` |
+| [Continuation retries](../codex-rs/app-server/src/request_processors/daemon_continuation_tests.rs) | `ag_recovery_checks_latest_turn_before_submission`, `ag_recovery_rechecks_user_interruption_on_retry`, `ag_recovery_stops_retrying_after_success` |
 | [Recovery evidence](../codex-rs/app-server/src/request_processors/daemon_evidence.rs) | `ag_command_evidence_limits_output_and_excludes_credentials` |
 | [Recovery candidates](../codex-rs/app-server-transport/src/daemon_recovery.rs) | `ag_cutover_keeps_only_untransferred_threads` |
 | [Turn recovery](../codex-rs/app-server/src/handoff/transfer.rs) | `ag_update_recovers_only_the_latest_unfinished_turn`, `ag_handoff_restores_workspace_write_and_named_permissions` |

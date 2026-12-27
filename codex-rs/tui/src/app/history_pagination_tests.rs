@@ -12,6 +12,9 @@ use codex_app_server_protocol::TurnItemsView;
 use codex_app_server_protocol::UserInput;
 use pretty_assertions::assert_eq;
 
+#[path = "update_interruption_tests.rs"]
+mod update_interruption_tests; // [ag]
+
 fn turn(id: &str, status: TurnStatus, item_ids: &[&str]) -> Turn {
     Turn {
         id: id.to_string(),

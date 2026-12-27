@@ -6,6 +6,12 @@ Each entry links to the pull request that introduced the change. Entries follow 
 
 - With the composer empty, Esc restores the last queued follow-up for editing. Enter sends waiting messages immediately in local chats. Tests cover transcript navigation, resumed turns, repeated Enter presses, images, and messages awaiting delivery confirmation.
 
+## [PR #164](https://github.com/agoodkind/codex/pull/164)
+
+- Compatible daemons record unfinished turns separately so saved chats can resume automatically when the full update snapshot times out. The replacement checks for cancellations, completed work and newer instructions before continuing.
+- The terminal shows how long the update interrupted each chat. Reopening the chat preserves the duration.
+- The local update test suspends one Code Mode worker and verifies that two other chats each resume once after three snapshot timeouts. It checks that neither chat repeats its command or displays the private recovery instruction.
+
 ## [PR #163](https://github.com/agoodkind/codex/pull/163)
 
 - Choose **Fork → Model preferences** to set or clear the model and reasoning effort that `/model` highlights for each account. Tests cover saving and clearing preferences, unavailable choices, account isolation, and existing chat selections.

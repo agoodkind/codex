@@ -4,6 +4,22 @@
 use super::*;
 
 impl ChatWidget {
+    // [ag] A reconnect can replay an interruption that the live view already rendered.
+    pub(crate) fn update_interruption_cell(
+        &mut self,
+        turn: &Turn,
+    ) -> Option<history_cell::InterruptionNotice> {
+        if self.interrupted_turn_notice_mode == InterruptedTurnNoticeMode::Suppress {
+            return None;
+        }
+        let notice = history_cell::InterruptionNotice::timed_update(turn)?;
+        let previous = self
+            .turn_lifecycle
+            .rendered_completion_turn_ids
+            .insert(turn.id.clone(), true);
+        (previous != Some(true)).then_some(notice)
+    }
+
     pub(crate) fn completion_cell(
         &mut self,
         turn: &Turn,

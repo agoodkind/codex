@@ -6,7 +6,19 @@ Use an Apple silicon Mac with Xcode Command Line Tools, Node.js 24.22.1 or later
 2. Set `CODEX_BUILD_A`, `CODEX_BUILD_B`, and `CODEX_BUILD_C` to three complete package directories in ascending version order.
 3. To choose the parent directory for the isolated home, set `CODEX_TEST_TMPDIR` to an existing directory with a short path. The macOS control socket path must fit in 103 bytes.
 
-Each test runs a local model fixture. It starts the managed daemon from package A and runs `app-server daemon update --from-cli --yes` from each replacement package. The test measures the time from replacement readiness to the original process exit. It fails if the original server takes more than five seconds to exit.
+Each test runs a local model fixture. The release tests start the managed daemon from package A and run `app-server daemon update --from-cli --yes` from each replacement package. They measure the time from replacement readiness to the original process exit. They fail if the original server takes more than five seconds to exit.
+
+## Test recovery after three snapshot timeouts
+
+The [recovery test](update-recovery.mjs) opens seven chats and eight subagents. Two chats wait for command output while a third stores a Code Mode value. The timeout test suspends only the Code Mode host in the isolated test home. It checks that all three snapshots time out and that the host exits.
+
+1. Set `CODEX_BUILD_A` to the unpacked `0.180.0+ag.23` package and `CODEX_BUILD_B` to `0.180.0+ag.24`. This test does not use package C or Docker.
+2. Run `node fork/tests/update-recovery.mjs --releases` to verify that both chats resume when the host responds.
+3. Run `node fork/tests/update-recovery.mjs --releases --baseline --snapshot-timeouts 3` to reproduce the original failure. Expect `ORIGINAL FAILURE REPRODUCED` with three timeouts and zero continuations.
+4. Run `cargo build -p codex-app-server --bin codex-app-server` from the Rust workspace. Set `CODEX_TEST_APP_SERVER` to the absolute path of the resulting executable.
+5. From the repository root, run `node fork/tests/update-recovery.mjs` and then `node fork/tests/update-recovery.mjs --snapshot-timeouts 3`. Expect `PASS` with two continuations in each run.
+
+Without `--releases`, the test starts two copies of the workspace server alongside package A's Code Mode host. It controls retirement and promotion through the daemon sockets. Both conversations must request a model response before a client reconnects. The test checks that each conversation completes once and that neither shell repeats a command or receives duplicate input.
 
 ## Check the executable path
 

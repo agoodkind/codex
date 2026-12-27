@@ -343,20 +343,23 @@ impl App {
             {
                 cells[start..].sort_by_key(|cell| generated_image(cell.as_ref()).is_some());
             }
-            if turn.status == TurnStatus::Interrupted
-                && turn.error.as_ref().is_some_and(|error| {
-                    error.message
-                        == codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION
-                })
-            {
-                continue;
-            }
-            if turn.status == TurnStatus::Interrupted
+            let show_interruption = turn.status == TurnStatus::Interrupted
                 && (!preloaded
                     || turn.items_view != codex_app_server_protocol::TurnItemsView::NotLoaded)
-                && !self.threads.side_threads.contains_key(&thread_id)
+                && !self.threads.side_threads.contains_key(&thread_id);
+            if turn.status == TurnStatus::Interrupted
+                && history_cell::InterruptionNotice::is_update(turn)
             {
-                cells.push(Arc::new(history_cell::InterruptionNotice(Some(
+                if show_interruption
+                    && let Some(target) = self.view_for_thread_mut(thread_id)
+                    && let Some(cell) = target.chat_widget.update_interruption_cell(turn)
+                {
+                    cells.push(Arc::new(cell));
+                }
+                continue;
+            }
+            if show_interruption {
+                cells.push(Arc::new(history_cell::InterruptionNotice::manual(Some(
                     turn.id.clone(),
                 ))));
             }
