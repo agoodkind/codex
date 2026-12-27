@@ -97,16 +97,29 @@ async fn ag_prompt_suggestion_follows_completed_and_failed_live_turns_once() {
 }
 
 #[tokio::test]
-async fn ag_suggest_rejects_arguments_in_live_and_queued_commands() {
+async fn ag_suggest_uses_guidance_only_for_the_requested_draft() {
     let (mut chat, _, mut events, _) =
         super::super::tests::helpers::make_chatwidget_manual_with_sender().await;
     chat.thread_id = Some(ThreadId::new());
-    chat.dispatch_command_with_args(SlashCommand::Suggest, "extra".into(), vec![]);
-    chat.submit_queued_slash_prompt(UserMessage::from("/suggest extra").into());
-    assert!(!chat.has_prompt_suggestion());
-    assert!(
-        !std::iter::from_fn(|| events.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::GeneratePromptSuggestion(_)))
+    chat.dispatch_command_with_args(SlashCommand::Suggest, "  add tests  ".into(), vec![]);
+    chat.submit_queued_slash_prompt(UserMessage::from("/suggest explain the fix").into());
+    chat.dispatch_command_with_args(SlashCommand::Suggest, " \t ".into(), vec![]);
+    chat.submit_queued_slash_prompt(UserMessage::from("/suggest").into());
+
+    let requests = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::GeneratePromptSuggestion(request) => Some((request.manual, request.guidance)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        requests,
+        vec![
+            (true, Some("add tests".to_owned())),
+            (true, Some("explain the fix".to_owned())),
+            (true, None),
+            (true, None),
+        ]
     );
 }
 

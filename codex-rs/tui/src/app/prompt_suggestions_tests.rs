@@ -239,7 +239,7 @@ async fn ag_manual_requests_supersede_each_other_without_replacing_the_cached_su
     app.finish_prompt_suggestion(backend, &original, Some("Original".into()))
         .await;
 
-    app.chat_widget.dispatch_command(SlashCommand::Suggest);
+    app.chat_widget.request_manual_suggestion(Some("add tests"));
     let mut first = next_request();
     first.turn_id.clone_from(&original.turn_id);
     assert!(
@@ -249,6 +249,8 @@ async fn ag_manual_requests_supersede_each_other_without_replacing_the_cached_su
     );
     app.chat_widget.dispatch_command(SlashCommand::Suggest);
     let mut second = next_request();
+    assert!(first.cancellation.is_cancelled());
+    assert_eq!(second.guidance, None);
     second.turn_id.clone_from(&original.turn_id);
     assert!(
         app.begin_suggestion(backend, &second, true, None)
@@ -268,6 +270,7 @@ async fn ag_manual_requests_supersede_each_other_without_replacing_the_cached_su
     app.chat_widget.clear_prompt_suggestion();
     app.suggest_when_idle(id).await;
     let restored = next_request();
+    assert_eq!(restored.guidance, None);
     assert!(
         app.begin_suggestion(backend, &restored, true, None)
             .await
@@ -298,6 +301,7 @@ async fn ag_prompt_sample_cancels_only_the_pending_request() {
         let handle = AppServerClient::Cloud(client).request_handle();
         let request = SuggestionRequest {
             manual,
+            guidance: None,
             empty_history: false,
             keys: Default::default(),
             thread_id: ThreadId::new(),
@@ -567,7 +571,9 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     if blank {
         app.local_settings.tui.suggestions.automatic = Some(false);
         app.chat_widget.local_settings.tui.suggestions.automatic = Some(false);
-        app.chat_widget.dispatch_command(SlashCommand::Suggest);
+        app.chat_widget.insert_str("/suggest cover retries");
+        app.chat_widget
+            .handle_key_event(crossterm::event::KeyCode::Enter.into());
     } else {
         let _: TurnStartResponse = app_server
             .request_handle()
@@ -672,6 +678,11 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
         .expect("generation requested")
         .single_request();
     if blank {
+        assert!(
+            response.body_json()["input"]
+                .to_string()
+                .contains("cover retries")
+        );
         assert!(
             response.body_json()["tools"]
                 .as_array()

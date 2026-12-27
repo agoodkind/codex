@@ -5,8 +5,18 @@ use crate::app::owned_transcript::tests::attach_thread;
 use crate::app::owned_transcript::tests::user_cell;
 use pretty_assertions::assert_eq;
 
-#[tokio::test]
-async fn ag_empty_enter_interrupts_the_active_turn_after_resume() -> Result<()> {
+// On macOS, Codex lets only one terminal at a time redirect the process's standard error.
+#[cfg(target_os = "macos")]
+static TERMINAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn ag_empty_enter_interrupts_the_active_turn_after_resume() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let _terminal = TERMINAL.lock().expect("queue test terminal");
+    session_lifecycle_requests::run_embedded_tui_scenario("queue-resume", resume_scenario)
+}
+
+async fn resume_scenario() -> Result<()> {
     let (mut app, _events, mut ops) = boxed_future!(make_test_app_with_channels()).await;
     let id = ThreadId::new();
     attach_thread(&mut app, id);
@@ -46,8 +56,14 @@ async fn ag_empty_enter_interrupts_the_active_turn_after_resume() -> Result<()> 
     Ok(())
 }
 
-#[tokio::test]
-async fn ag_empty_composer_handles_queue_keys_before_transcript_navigation() -> Result<()> {
+#[test]
+fn ag_empty_composer_handles_queue_keys_before_transcript_navigation() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let _terminal = TERMINAL.lock().expect("queue test terminal");
+    session_lifecycle_requests::run_embedded_tui_scenario("queue-navigation", navigation_scenario)
+}
+
+async fn navigation_scenario() -> Result<()> {
     for owned in [false, true] {
         let (mut app, _events, mut ops) = boxed_future!(make_test_app_with_channels()).await;
         attach_thread(&mut app, ThreadId::new());
