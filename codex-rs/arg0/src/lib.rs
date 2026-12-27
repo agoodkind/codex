@@ -22,6 +22,8 @@ use tempfile::TempDir;
 
 #[cfg(target_os = "linux")]
 mod linux_startup_env;
+#[cfg(target_os = "macos")]
+mod macos_qos; // [ag]
 
 /// Pane-scoped credential. Only the interactive CLI may retain a private copy.
 pub const TERMINAL_RESUME_TOKEN_ENV: &str = "OSC7577_TOKEN";
@@ -310,6 +312,8 @@ fn build_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.enable_all();
     builder.thread_stack_size(THREAD_STACK_SIZE_BYTES);
+    #[cfg(target_os = "macos")]
+    macos_qos::configure(&mut builder, std::env::args_os())?;
     Ok(builder.build()?)
 }
 
