@@ -435,7 +435,9 @@ The updater checks the contents of both executables before requesting a handoff.
 
 Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
 
-Codex first tries to continue the running turn on the replacement server. If the update interrupts a saved chat, compatible servers use a separate record of the active turn to resume work even when the full recovery snapshot times out. The updater checks that the replacement accepted the final records before it forces the original server to exit.
+Codex first tries to transfer a running turn to the replacement server. During a managed update, each local CLI remembers the active turn ID for each open saved chat. On reconnect or CLI restart, it asks the server to check that turn and verifies the returned history. For chats without an open terminal, the updater collects possible chat IDs from existing writer locks.
+
+Compatible daemons include the writer identity and local recovery settings in the existing turn history entry. This does not create a separate file or require another write. If live transfer fails, the replacement checks that the previous daemon wrote the latest unfinished turn. It skips conversations it already runs. Older daemons cannot supply this history metadata.
 
 The replacement checks that the turn still needs work and that the local environment, workspace and permissions still match. It sends a private instruction to check the state of unfinished work and continue. A cancellation, a completed turn or a newer instruction prevents automatic continuation.
 
@@ -642,6 +644,11 @@ Fork Rust tests:
 | [Private checkpoint](../codex-rs/app-server/src/handoff/cutover.rs) | `ag_cutover_excludes_running_threads_and_rejects_empty_snapshots` |
 | [Active turns during updates](../codex-rs/app-server/src/handoff/fallback/tests.rs) | `ag_recovery_rejects_late_and_misdirected_records`, `ag_recovery_preserves_full_evidence_only_for_the_current_turn`, `ag_recovery_keeps_released_turn_until_ownership_confirmation` |
 | [Recovery during reconnect](../codex-rs/app-server/src/request_processors/thread_processor/pending_recovery.rs) | `ag_recovery_waits_for_only_the_requested_chat` |
+| [CLI restart and reconnect](../codex-rs/tui/src/app/tests/update_resume_tests.rs) | `ag_cli_restart_remembers_only_working_saved_chats_on_the_local_daemon`, `ag_reconnect_requests_only_the_unfinished_turn` |
+| [Recovery from saved history](../codex-rs/rollout/src/active_turn_record/tests.rs) | `ag_recovery_metadata_stays_on_the_original_turn_start`, `ag_recovery_requires_the_latest_unfinished_turn_with_its_own_input` |
+| [Previous writer verification](../codex-rs/app-server/src/handoff/fallback/offline/tests.rs) | `ag_pull_recovery_requires_matching_writer_chat_and_turn` |
+| [Daemon exit deadline](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts`, `ag_offline_recovery_preserves_the_retirement_budget`, `ag_offline_recovery_requires_a_verified_writer_for_transport_errors` |
+| [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
 | [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_update_interruption_survives_history_reload_and_overlapping_pages` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
@@ -681,7 +688,8 @@ Fork Rust tests:
 | [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag`, `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update`, `ag_manual_updates_use_handoff_without_enabling_scheduled_updates`, `ag_daemon_updates_exclude_a_second_installer_until_release` |
 | [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_failed_promotion_keeps_the_successor_available_after_retries`, `ag_partial_handoff_retries_before_reversing_without_restart_loops`, `ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest`, `ag_handoff_rejects_a_retargeted_previous_path_before_confirmation` |
 | [Updater scheduling](../codex-rs/app-server-daemon/src/update_loop_tests.rs) | `ag_recovery_backs_off_after_repeated_failures`, `ag_manual_update_can_run_during_manifest_backoff`, `background_request_advances_first_check_and_coalesces_launches` |
-| [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update` |
+| [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update`, `ag_offline_recovery_checks_writer_phase_and_owner` |
+| [Unresponsive daemon on Apple silicon](../codex-rs/app-server-daemon/src/update_loop/offline_live_tests.rs) | `ag_offline_live_update` runs the updater with two isolated packages and a separate client that controls the original daemon. |
 | [CLI installation confirmation](../codex-rs/cli/src/daemon_install_tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_handoff_requires_release_and_confirmation_before_promotion`, `ag_reverse_handoff_requires_explicit_release` |
 | [macOS daemon scheduling](../codex-rs/arg0/src/macos_qos/tests.rs) | `ag_macos_daemon_workers_run_interactively`, `ag_macos_other_commands_keep_their_priority` |

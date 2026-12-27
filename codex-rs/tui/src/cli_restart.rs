@@ -77,6 +77,8 @@ pub(crate) struct Session {
     #[serde(default)]
     pub(crate) task_tool_token: Option<uuid::Uuid>,
     #[serde(default)]
+    pub(crate) recovery_turns: HashMap<ThreadId, String>,
+    #[serde(default)]
     pub(crate) voice_ended: bool,
     #[serde(default)]
     pub(crate) transcript: Transcript,
@@ -168,6 +170,8 @@ pub(crate) use launcher::original_executable;
 pub use launcher::request;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use launcher::restart_ticket;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use launcher::restart_turns;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use launcher::resuming;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

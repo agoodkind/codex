@@ -2,6 +2,12 @@
 
 Each entry links to the pull request that introduced the change. Entries follow merge order, newest first. Release links identify tags that point directly to that merge commit. Dates use UTC.
 
+## [PR #170](https://github.com/agoodkind/codex/pull/170)
+
+- Each local CLI remembers the active turn when a connection breaks or the CLI restarts. The replacement checks saved history and can continue unfinished work even if the original daemon cannot respond.
+- The updater uses existing writer locks to identify chats without an open terminal. Codex records ownership in the normal history entry without creating another file or adding a write per turn.
+- Tests cover duplicate requests, cancellation, stale history and the five-second shutdown deadline. Two live chats continued automatically with the original daemon suspended, both with open terminals and with both terminals closed.
+
 ## [PR #168](https://github.com/agoodkind/codex/pull/168)
 
 - On macOS, the login agent installer sets `ProcessType` to `Interactive`. Managed daemons request User Interactive priority for the runtime thread and workers, including after updates. Tests verify worker priority and check that other commands retain their existing priority.

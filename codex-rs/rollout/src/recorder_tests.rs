@@ -1306,6 +1306,7 @@ async fn writer_state_retries_write_error_before_reporting_flush_success() -> st
         #[cfg(unix)]
         directories_to_sync: Vec::new(),
         pending_items: VecDeque::new(),
+        recovery: Default::default(),
         meta: None,
         codex_home: home.path().to_path_buf(),
         rollout_path: rollout_path.clone(),

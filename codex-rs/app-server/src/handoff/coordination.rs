@@ -178,7 +178,7 @@ impl Router {
             Some(tokio_util::task::AbortOnDropHandle::new(monitor));
     }
 
-    pub(super) async fn negotiate(&mut self) -> Result<()> {
+    pub(super) async fn negotiate(&mut self, processor: &MessageProcessor) -> Result<()> {
         let reply = bridge::command(&self.path, "transfer:identity".into()).await?;
         if reply == "failed" {
             return Ok(());
@@ -191,6 +191,7 @@ impl Router {
         }
         #[cfg(unix)]
         let supports_candidates = self.cutover
+            && !Self::pull_recovery_enabled(processor)
             && bridge::command(&self.path, "transfer:fallback".into()).await? == "fallback/v1";
         self.live_command_reviews = bridge::command(&self.path, "transfer:commandReviews".into())
             .await?
@@ -368,6 +369,7 @@ impl Router {
             "idle"
         };
         json!({
+            "pullRecovery":cfg!(any(target_os = "macos", target_os = "linux")),
             "updateId":state.update_id(), "phase":phase, "elapsedMs":state.elapsed(),
             "local":local.len(), "running": remote.as_ref().map(Vec::len),
             "transferring":routes.transferring.len(),
@@ -495,7 +497,7 @@ impl Router {
         {
             self.peer = Some(Arc::new(bridge::verify(&self.path, &version).await?));
         }
-        self.negotiate().await?;
+        self.negotiate(processor).await?;
         let _pause = processor
             .turn_admission
             .pause_for_handoff()

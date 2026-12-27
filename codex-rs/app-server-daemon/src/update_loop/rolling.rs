@@ -2,10 +2,18 @@
 
 #[path = "handoff_journal.rs"]
 mod journal;
+#[path = "offline.rs"]
+mod offline;
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[path = "offline_live_tests.rs"]
+mod offline_live_tests;
 
 use journal::Journal;
 pub(crate) use journal::diagnostics;
 pub(crate) use journal::pending;
+pub use journal::pull_recovery_enabled;
+pub use journal::recovery_source;
 pub(crate) use journal::replacement;
 
 use super::Source;
@@ -306,8 +314,12 @@ impl Handoff<'_> {
                     self.check_policy().await?;
                     // Older servers can reject a new transfer command by closing the socket.
                     operation = "negotiate_recovery";
-                    journal.recoverable = supports_recovery(&successor.socket_path, journal.successor_pid).await?
-                        && supports_recovery(&self.daemon.socket_path, journal.source_pid).await?;
+                    let live = supports_recovery(&successor.socket_path, journal.successor_pid).await?;
+                    if live {
+                        journal.offline_key = offline::negotiate(&successor.socket_path, journal.source_pid).await?;
+                    }
+                    journal.recoverable = live && (journal.offline_key.is_some()
+                        || supports_recovery(&self.daemon.socket_path, journal.source_pid).await?);
                     journal.advance(self.daemon, Phase::Routing)?;
                 }
                 if journal.phase == Phase::Routing && journal.recoverable
@@ -339,7 +351,8 @@ impl Handoff<'_> {
                     self.check_policy().await?;
                     previous.check_file(&previous_path).await?;
                     self.check_worker(&worker, &journal, &expected).await?;
-                    let protect_turns = journal.recoverable
+                    let offline = journal.offline_key.is_some();
+                    let mut protect_turns = !offline && journal.recoverable
                         && UpdateRequest::transfer_query(&successor.socket_path, "fallback").await? == "fallback/v1"
                         && UpdateRequest::transfer_query(&self.daemon.socket_path, "fallback").await? == "fallback/v1";
                     let now = journal::timestamp();
@@ -364,8 +377,13 @@ impl Handoff<'_> {
                             operation = "cli_interrupted";
                             anyhow::bail!("The CLI canceled the handoff");
                         }
-                        _ = tokio::time::sleep_until(end - RETIRE) => None,
-                        result = &mut handoff => Some(result?),
+                        // Older writers can supply a final live list, but never wait for
+                        // capability detection beyond the normal handoff window.
+                        () = async {
+                            protect_turns = offline::legacy_writer(&self.daemon.socket_path).await;
+                            std::future::pending::<()>().await;
+                        }, if offline => unreachable!(),
+                        result = offline::request(end - RETIRE, offline, &mut handoff) => result?,
                     };
                     operation = "verify_before_promotion";
                     timeout(Duration::from_millis(400), async {
@@ -374,12 +392,15 @@ impl Handoff<'_> {
                         ensure!(server.active_pid().await? == journal.source_pid
                             && server.running_executable_identity().await?.as_ref() == Some(&self.identity),
                             "The previous daemon changed before promotion");
+                        if let Some(key) = &journal.offline_key {
+                            ensure!(&crate::recovery_key(journal.source_pid).await? == key,
+                                "The original writer changed during the update");
+                        }
                         previous.check_file(&previous_path).await?;
                         self.check_worker(&worker, &journal, &expected).await
                     }).await.context("The updater could not verify both daemons before promotion")??;
                     journal.forced = permit.is_none();
-                    // [ag] Keep the old writer available for rollback until the successor
-                    // acknowledges the final set of unfinished turns.
+                    // [ag] Older replacements still require confirmation over the live socket.
                     if journal.forced && protect_turns {
                         operation = "protect_active_turns";
                         let request = format!("protect:{}-{}", journal.source_pid, journal.successor_pid);
@@ -387,20 +408,22 @@ impl Handoff<'_> {
                             .await.context("Timed out confirming active turns before retirement")??;
                         ensure!(reply == "protected", "The successor did not confirm active turns");
                     }
+                    if journal.forced && offline {
+                        journal.writer_ids = offline::candidates(self.daemon, end - FORCE).await;
+                    }
                     journal.advance(self.daemon, Phase::Restarting)?;
                     operation = "confirm_release";
                     if let Some(permit) = permit {
-                        match timeout_at(end - FORCE, permit.confirm()).await {
-                            Ok(result) => result?,
-                            Err(_) => journal.forced = true,
-                        }
+                        journal.forced = offline::request(end - FORCE, offline, permit.confirm()).await?.is_none();
                     }
                     if journal.forced {
                         operation = "retire_writer";
                         journal.persist(self.daemon)?;
                         journal.record("retiring");
                         let retire = format!("retire:{}-{}", journal.source_pid, journal.successor_pid);
-                        if !matches!(timeout_at(end - FORCE, UpdateRequest::transfer_query(&self.daemon.socket_path, &retire)).await, Ok(Ok(reply)) if reply == "retired") {
+                        // An early transport failure must not spend another full socket timeout.
+                        let retire_by = (end - FORCE).min(Instant::now() + (RETIRE - FORCE));
+                        if !matches!(timeout_at(retire_by, UpdateRequest::transfer_query(&self.daemon.socket_path, &retire)).await, Ok(Ok(reply)) if reply == "retired") {
                             journal.record("retire_unacknowledged");
                         }
                         self.check_worker(&worker, &journal, &expected).await?;
@@ -491,6 +514,11 @@ impl Handoff<'_> {
                 .await
                 .is_err()
             {
+                // The original process may have exited just before its updater crashed.
+                if journal.source_exited_ms.is_none() {
+                    journal.source_exited_ms = Some(journal::timestamp());
+                    journal.persist(self.daemon)?;
+                }
                 if let Ok(reply) =
                     UpdateRequest::transfer_query(&successor.socket_path, "counts").await
                     && let Ok((transferred, interrupted)) =

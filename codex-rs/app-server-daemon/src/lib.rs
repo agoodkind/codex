@@ -47,6 +47,10 @@ pub mod telemetry;
 mod thread_recovery;
 mod update_loop;
 pub use update_loop::CliUpdate;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use update_loop::fork::pull_recovery_enabled;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use update_loop::fork::recovery_source;
 pub use update_loop::request_background_update_check;
 mod update_policy;
 
@@ -63,6 +67,8 @@ pub use backend::BackendKind;
 use backend::BackendPaths;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use backend::SuccessorProcess;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use backend::recovery_key;
 use codex_app_server_protocol::RemoteControlConnectionStatus;
 use codex_app_server_protocol::RemoteControlPairingStartResponse;
 use codex_app_server_transport::app_server_control_socket_path;

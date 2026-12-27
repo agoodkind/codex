@@ -6,6 +6,7 @@ use codex_protocol::protocol::SessionSource;
 use serde::de::Error as _;
 use serde_json::Value;
 
+pub mod active_turn_record; // [ag]
 pub(crate) mod compression;
 pub(crate) mod config;
 mod images;

@@ -33,6 +33,8 @@ use crate::settings::DEFAULT_SHUTDOWN_GRACE_SECONDS;
 mod fork;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use fork::SuccessorProcess;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use fork::recovery_key;
 
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const STOP_FORCE_TIMEOUT: Duration = Duration::from_secs(10);

@@ -1,0 +1,52 @@
+use super::*;
+use codex_protocol::protocol::EnvironmentConfigState;
+use codex_protocol::protocol::TurnEnvironmentRequest;
+use codex_protocol::protocol::TurnEnvironmentSelection;
+use codex_utils_absolute_path::AbsolutePathBuf;
+use pretty_assertions::assert_eq;
+
+#[test]
+fn ag_pull_recovery_requires_matching_writer_chat_and_turn()
+-> Result<(), Box<dyn std::error::Error>> {
+    let id = ThreadId::new();
+    let environment = TurnEnvironmentSelection::new(
+        TurnEnvironmentRequest {
+            environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_owned(),
+            cwd: AbsolutePathBuf::current_dir()?.into(),
+            workspace_roots: Vec::new(),
+            config: EnvironmentConfigState::FromThread,
+        },
+        &[],
+    );
+    let saved = || Saved {
+        writer: "old".into(),
+        thread_id: id,
+        turn_id: "active".into(),
+        turn: InterruptedTurn {
+            turn_id: "active".into(),
+            client_turn_id: None,
+            output_schema: None,
+            service_tier: None,
+            cyber_access_program: None,
+            local_environment: Some((&environment).into()),
+            upgrade: None,
+        },
+    };
+    let mut source = Predecessor {
+        writer: "old".into(),
+        update_id: "11-12".into(),
+        exited_ms: 123,
+        transferred: HashSet::new(),
+    };
+    assert!(saved().for_writer(&source, ThreadId::new(), None).is_none());
+    assert!(saved().for_writer(&source, id, Some("previous")).is_none());
+    let (turn, time) = saved()
+        .for_writer(&source, id, Some("active"))
+        .expect("matching turn");
+    assert_eq!(time, 123);
+    assert_eq!(turn.upgrade.unwrap().thread_id, id.to_string());
+    assert!(saved().for_writer(&source, id, None).is_some());
+    source.writer = "unrelated".into();
+    assert!(saved().for_writer(&source, id, Some("active")).is_none());
+    Ok(())
+}

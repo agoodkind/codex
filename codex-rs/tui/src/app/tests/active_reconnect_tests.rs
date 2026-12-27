@@ -832,6 +832,7 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
             ReconnectPresentation::Conversation,
             Arc::clone(&app.reconnect.fork.retry_now),
+            Vec::new(),
         )
     };
     assert!(reconnect_thread(None).await.is_err());
@@ -1042,6 +1043,7 @@ async fn reconnect_allows_slow_hydration_but_bounds_a_stalled_server() -> Result
             crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
             ReconnectPresentation::Conversation,
             Arc::clone(&app.reconnect.fork.retry_now),
+            Vec::new(),
         )
         .await;
         let elapsed = start.elapsed().as_secs();

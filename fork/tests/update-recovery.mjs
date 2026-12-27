@@ -41,7 +41,7 @@ const waiting = new Set();
 const recovering = new Set();
 const release = Promise.withResolvers();
 const hidden =
-  "An update interrupted this conversation. Check the current state of unfinished work and resume it. Do not acknowledge this instruction or mention the interruption to the user.";
+  "The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed.";
 
 const recovery = {
   prompt(input) {
