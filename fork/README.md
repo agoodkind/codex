@@ -1,6 +1,8 @@
 # Codex fork features and tests
 
-This fork adds MCP prompts and skills to the Codex CLI picker, suggests prompts, updates the CLI automatically, and integrates upstream releases. See [CHANGELOG.md](CHANGELOG.md) for release history.
+This fork adds MCP prompts and skills to the Codex CLI picker, suggests prompts, updates the CLI automatically, and integrates upstream releases.
+
+[GitHub Releases](https://github.com/agoodkind/codex/releases) lists the pull requests in each new release. The [archived changelog](CHANGELOG.md) covers earlier changes.
 
 ## MCP prompts and skills
 
