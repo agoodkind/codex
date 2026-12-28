@@ -56,6 +56,8 @@ pub(super) enum FreshSessionStart {
 
 pub(super) struct PreparedFreshSession {
     pub(super) started: AppServerStartedThread,
+    pub(super) provider_fallback: Option<crate::app_server_session::ProviderModelFallback>,
+    pub(super) provider_warning: Option<crate::model_catalog::ModelListWarning>,
     pub(super) thread: Box<codex_app_server_protocol::Thread>,
     pub(super) config: Config,
     pub(super) local_settings: crate::local_settings::LocalSettings,
@@ -832,6 +834,9 @@ impl App {
             };
         self.finish_thread_selection(tui, previous_thread_id, thread_id, mode)
             .await;
+        if previous_thread_id != Some(thread_id) {
+            self.refresh_visible_snapshot(app_server);
+        }
         Ok(())
     }
 
@@ -1277,12 +1282,17 @@ impl App {
             .set_queue_submissions_until_session_configured(/*queue*/ false);
         match result {
             Ok(started) => {
+                self.provider_fallback = self
+                    .provider_fallback
+                    .take()
+                    .and_then(|fallback| fallback.confirmed(&started.session));
                 self.chat_widget.mark_fresh_task(&started);
                 let thread_id = started.session.thread_id;
                 if started.task_tools_available {
                     app_server.remember_task_tool_thread(thread_id);
-                    self.chat_widget.set_task_mentions_enabled(/*enabled*/ true);
                 }
+                self.chat_widget
+                    .set_task_mentions_enabled(started.task_tools_available);
                 self.startup_events.retain(|event| match event {
                     ThreadBufferedEvent::Notification(notification) => matches!(
                         server_notification_thread_target(notification),
@@ -1429,6 +1439,7 @@ impl App {
             }
             return;
         }
+        self.cancel_cloud_selection();
         self.cancel_cloud_inventory_refresh(app_server).await;
         // Resolve trust before loading defaults and applying explicit permission choices.
         if self.current_displayed_thread_id().is_none() {
@@ -1628,6 +1639,8 @@ impl App {
                 .insert(started.session.thread_id, selection.profile_id);
         }
         Ok(PreparedFreshSession {
+            provider_fallback: choices.provider_fallback,
+            provider_warning: choices.provider_warning,
             started,
             thread,
             config,
@@ -1645,6 +1658,7 @@ impl App {
         if self.reject_pending_permission_root_switch() {
             return Ok(());
         }
+        self.cancel_cloud_selection();
         self.cancel_cloud_inventory_refresh(app_server).await;
         let prepared = match self
             .prepare_fresh_session(app_server, Some(ThreadStartSource::Clear))
@@ -1709,12 +1723,16 @@ impl App {
         new_thread_name: Option<String>,
     ) -> bool {
         let PreparedFreshSession {
+            provider_fallback,
+            provider_warning,
             mut started,
             mut thread,
             config,
             local_settings,
             saved_cloud_environment,
         } = prepared;
+        let provider_warning =
+            provider_warning.and_then(|warning| warning.confirmed(&config, &started.session));
         // A completed turn can release queued input while draining the outgoing thread.
         let handoff = self.chat_widget.pause_input_for_resume_handoff();
         let source_thread = self.current_displayed_thread_id();
@@ -1751,7 +1769,7 @@ impl App {
             None
         };
         let thread_id = started.session.thread_id;
-        let (account, account_error) = if self.model_catalog.provider_may_have_changed()
+        let (account, account_error) = if self.model_catalog.provider_account_may_have_changed()
             || started.session.model_provider_id != self.chat_widget.quota_provider_id()
         {
             match app_server.read_thread_account(&started.session).await {
@@ -1767,6 +1785,8 @@ impl App {
                 .blank_sessions
                 .insert(thread_id, started.clone());
         }
+        let provider_fallback =
+            provider_fallback.and_then(|fallback| fallback.confirmed(&started.session));
         let attached = self
             .replace_chat_widget_with_account(
                 tui,
@@ -1788,6 +1808,8 @@ impl App {
             ));
             false
         } else {
+            self.provider_fallback = provider_fallback;
+            self.finish_model_discovery(provider_warning);
             if let Some(environment) = saved_cloud_environment {
                 self.threads
                     .overview
@@ -1853,7 +1875,7 @@ impl App {
         init.initial_plan_type = account.plan;
     }
 
-    async fn replace_chat_widget_with_account(
+    pub(super) async fn replace_chat_widget_with_account(
         &mut self,
         tui: &mut tui::Tui,
         started: AppServerStartedThread,
@@ -1878,7 +1900,8 @@ impl App {
                 .overview
                 .blank_sessions
                 .contains_key(&thread_id)
-                || self.chat_widget.has_unsent_input())
+                || self.chat_widget.has_unsent_input()
+                || self.chat_widget.needs_question_answer_history())
             && let Some(input) = self.chat_widget.capture_thread_input_state()
         {
             self.threads
@@ -2156,6 +2179,16 @@ impl App {
             tui.frame_requester().schedule_frame();
             return Ok(AppRunControl::Continue);
         }
+        self.attach_task_root(tui, app_server, target_session).await
+    }
+
+    /// Attach a target from this server even if it is already displayed as a child.
+    pub(super) async fn attach_task_root(
+        &mut self,
+        tui: &mut tui::Tui,
+        app_server: &mut AppServerSession,
+        target_session: SessionTarget,
+    ) -> Result<AppRunControl> {
         if self.windows_sandbox_blocks_thread_switch() {
             self.chat_widget.add_info_message(
                 "Finish Windows sandbox setup before switching threads.".to_string(),
@@ -2167,6 +2200,7 @@ impl App {
         if self.reject_pending_permission_root_switch() {
             return Ok(AppRunControl::Continue);
         }
+        self.cancel_cloud_selection();
         let key = target_session.backend_id.thread(target_session.thread_id);
         if let Some(control) = self
             .select_loaded_root(tui, app_server, key, /*from_picker*/ true)
@@ -2397,11 +2431,13 @@ impl App {
                     let reconcile_input = refreshing_history
                         || !input.pending_steers.is_empty()
                         || input.has_unconfirmed_messages();
+                    let reconnect_pending = input.reconnect_pending;
                     if reconcile_input {
                         input.reconcile_confirmed_messages(&confirmed_message_ids);
                         input.reconnect_pending |= refreshing_history || !resumed_turn_running;
                     }
                     if refreshing_history
+                        || reconnect_pending
                         || (reconcile_input && view.is_interactive() && !resumed_turn_running)
                     {
                         self.chat_widget

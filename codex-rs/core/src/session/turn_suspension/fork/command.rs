@@ -220,7 +220,7 @@ impl CodexThread {
         call_id: &str,
     ) -> Option<(Uuid, CancellationToken)> {
         let active = self.session.active_turn.lock().await;
-        let context = &active.as_ref()?.task.as_ref()?.turn_context;
+        let context = &active.as_ref()?.running()?.turn_context;
         let question = context.extension_data.get::<PendingQuestion>()?;
         if question.turn_id != turn_id
             || question.call_id != call_id

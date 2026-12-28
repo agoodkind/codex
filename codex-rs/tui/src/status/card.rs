@@ -99,7 +99,8 @@ enum StatusLayout {
 
 impl StatusReport {
     pub(crate) fn usage_url(&self) -> Option<&'static str> {
-        self.show_chatgpt_usage_link.then_some(CHATGPT_USAGE_URL)
+        (self.uses_chatgpt_quota && !crate::analytics::member_usage_hidden())
+            .then_some(CHATGPT_USAGE_URL)
     }
 
     pub(crate) fn copy_text(&self) -> String {
@@ -160,7 +161,7 @@ pub(crate) struct StatusReport {
     // [ag] Keep disk access outside rendering and copy operations.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     versions: RwLock<super::updates::Versions>,
-    show_chatgpt_usage_link: bool,
+    uses_chatgpt_quota: bool,
     thread_name: Option<String>,
     session_id: Option<String>,
     pub(crate) session_id_label: &'static str,
@@ -263,7 +264,7 @@ impl StatusReport {
         config: &Config,
         model_id: String,
         confirmed_permissions: Option<&ConfirmedPermissions>,
-        requires_openai_auth: bool,
+        uses_chatgpt_quota: bool,
         model_provider_id: Option<&str>,
         remote_connection: Option<&RemoteConnectionStatus>,
         account_display: Option<&StatusAccountDisplay>,
@@ -329,7 +330,6 @@ impl StatusReport {
                 )
             })
             .unwrap_or_else(|| "Unknown".into());
-        let show_chatgpt_usage_link = requires_openai_auth;
         let mut account = compose_account_display(account_display);
         let workspace_matches_provider = if remote_connection.is_some() {
             // A connected server owns the provider definitions; only the built-in ID is certain.
@@ -399,7 +399,7 @@ impl StatusReport {
                 config.codex_home.as_path(),
                 remote_connection.cloned(),
             )),
-            show_chatgpt_usage_link,
+            uses_chatgpt_quota,
             thread_name,
             session_id,
             session_id_label: "Session",
@@ -840,6 +840,8 @@ impl StatusReport {
         if self.token_usage.context_window.is_some() {
             push_label(&mut labels, &mut seen, "Context window");
         }
+        let show_member_usage = !crate::analytics::member_usage_hidden();
+        let show_rate_limits = !self.uses_chatgpt_quota || show_member_usage;
         let active_provider = rate_limit_state
             .provider_sections
             .first()
@@ -848,8 +850,10 @@ impl StatusReport {
             for (label, _) in &provider.fields {
                 push_label(&mut labels, &mut seen, label);
             }
-        } else {
+        } else if show_rate_limits {
             self.collect_rate_limit_labels(&rate_limit_state, &mut seen, &mut labels);
+        }
+        if show_member_usage {
             self.thread_usage.push_labels(&mut labels, &mut seen);
         }
 
@@ -977,8 +981,10 @@ impl StatusReport {
                 overview.push(ReportRow::spacer());
                 overview.extend(provider_rows(section, &formatter, None, value_width));
             }
-        } else {
+        } else if show_rate_limits {
             overview.extend(self.rate_limit_rows(&rate_limit_state, available_width, &formatter));
+        }
+        if show_member_usage {
             let thread_usage_rows = self.thread_usage.rows(&formatter, value_width);
             if !thread_usage_rows.is_empty() {
                 overview.push(ReportRow::spacer());
@@ -1005,12 +1011,12 @@ impl StatusReport {
             );
             rendered.push(Line::default());
             // Providers such as Bedrock manage limits and billing elsewhere.
-            if self.show_chatgpt_usage_link {
+            if let Some(usage_url) = self.usage_url() {
                 rendered.extend(word_wrap_lines(
                     [
                         Line::from(vec![
                             "Visit ".fg(accent_color()),
-                            CHATGPT_USAGE_URL.fg(accent_color()).underlined(),
+                            usage_url.fg(accent_color()).underlined(),
                             " for up-to-date".fg(accent_color()),
                         ]),
                         "information on rate limits and credits"

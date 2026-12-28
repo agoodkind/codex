@@ -634,7 +634,8 @@ fn snapshot(
     };
     let session = Session {
         recovery_turns,
-        task_tool_token: Some(crate::cli_restart::task_tool_token()),
+        task_tool_token: crate::cli_restart::task_tool_token(),
+        task_tool_callers: crate::dynamic_tools_mcp::saved_callers(),
         chooser,
         voice_ended: app.voice_owner_thread_id().is_some(),
         transcript,
@@ -762,6 +763,7 @@ pub(super) async fn restore(
             } => {
                 let pane = app.threads.sidebars.entry(Some(parent)).or_default();
                 pane.creation = Some(super::sidebar::SideCreation {
+                    saved: None,
                     owner: server.backend_id(),
                     state: super::sidebar::CreationState::Failed {
                         message: failure,

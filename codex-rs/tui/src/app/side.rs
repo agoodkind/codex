@@ -968,6 +968,7 @@ impl App {
             &[("source", "slash_command")],
         );
         let request = uuid::Uuid::new_v4();
+        let (confirmed, saved) = tokio::sync::oneshot::channel();
         if workspace {
             let pane = self
                 .threads
@@ -975,6 +976,7 @@ impl App {
                 .entry(Some(parent_thread_id))
                 .or_default();
             pane.creation = Some(sidebar::SideCreation {
+                saved: Some(saved),
                 owner: app_server.backend_id(),
                 state: sidebar::CreationState::Waiting {
                     request,
@@ -1013,11 +1015,18 @@ impl App {
             let tx = self.app_event_tx.clone();
             let backend_id = app_server.backend_id();
             tokio::spawn(async move {
+                let result = create.await;
+                if let Ok(fork) = &result
+                    && fork.storage == SideChatStorage::Attached
+                    && fork.boundary.is_ok()
+                {
+                    let _ = confirmed.send(fork.thread.session.clone());
+                }
                 tx.send(AppEvent::SideCreated {
                     backend_id,
                     parent: parent_thread_id,
                     request,
-                    result: create.await,
+                    result,
                 });
             });
         } else {
@@ -1053,7 +1062,9 @@ impl App {
             .and_then(|pane| pane.creation.as_mut())
             .filter(|creation| creation.request() == Some(request));
         let Some(pending) = pending else {
+            self.recover_parked_fork(parent).await;
             if let Ok(fork) = result
+                && !self.owns_thread_for_routing(fork.thread.session.thread_id)
                 && let Err(error) = app_server
                     .thread_unsubscribe(fork.thread.session.thread_id)
                     .await
@@ -1063,6 +1074,7 @@ impl App {
             return;
         };
         tui.frame_requester().schedule_frame();
+        pending.saved = None;
         if let Err(message) = result {
             pending.message = None;
             pending.state = sidebar::CreationState::Failed {

@@ -147,7 +147,6 @@ impl ThreadManagerState {
                 .session
                 .input_queue
                 .drain_mailbox()
-                .await
                 .into_iter()
                 .map(|mail| mail.communication)
                 .collect();
@@ -465,11 +464,7 @@ async fn is_unloadable(thread: &CodexThread) -> bool {
             | AgentStatus::Interrupted
     ) && !thread.has_active_turn().await
         && !thread.session.has_outstanding_durable_sleep()
-        && !thread
-            .session
-            .input_queue
-            .has_trigger_turn_mailbox_items()
-            .await
+        && !thread.session.input_queue.has_trigger_turn_mailbox_items()
 }
 
 #[cfg(test)]

@@ -209,6 +209,7 @@ async fn ag_update_waits_for_question_and_recovers_its_result_once() -> anyhow::
         codex_core::StartIfIdleSubmission::Started {
             root_turn_id: turn_id.clone(),
             turn_id: turn_id.clone(),
+            user_item_uuid: None,
         }
     );
     let completed = wait_for_event_match(&resumed.codex, |event| match event {
@@ -639,6 +640,7 @@ async fn root_turn_suspension_preserves_unfinished_turn_history(fail_child_write
             .await
             .expect("recover the unfinished turn"),
         codex_core::StartIfIdleSubmission::Started {
+            user_item_uuid: None,
             root_turn_id: turn_id.clone(),
             turn_id: turn_id.clone()
         },

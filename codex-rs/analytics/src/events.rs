@@ -83,6 +83,7 @@ pub(crate) enum TrackEventRequest {
     HookRun(CodexHookRunEventRequest),
     Compaction(Box<CodexCompactionEventRequest>),
     Goal(Box<CodexGoalEventRequest>),
+    ModelFallback(Box<crate::model_fallback::ModelFallbackEventRequest>),
     ThreadHintStatus(Box<crate::thread_hint::ThreadHintStatusEventRequest>),
     McpRuntimeRefresh(Box<crate::mcp_runtime_refresh::McpRuntimeRefreshEventRequest>),
     TurnEvent(Box<CodexTurnEventRequest>),
@@ -182,6 +183,7 @@ impl TrackEventRequest {
             Self::HookRun(event) => event.event_type,
             Self::Compaction(event) => event.event_type,
             Self::Goal(event) => event.event_type,
+            Self::ModelFallback(event) => event.event_type,
             Self::ThreadHintStatus(event) => event.event_type,
             Self::McpRuntimeRefresh(event) => event.event_type,
             Self::TurnEvent(event) => event.event_type,
@@ -472,6 +474,7 @@ pub struct GuardianReviewEventParams {
     pub risk_level: Option<GuardianRiskLevel>,
     pub user_authorization: Option<GuardianUserAuthorization>,
     pub outcome: Option<GuardianAssessmentOutcome>,
+    pub guardian_response_id: Option<String>,
     pub guardian_thread_id: Option<String>,
     pub guardian_session_kind: Option<GuardianReviewSessionKind>,
     pub guardian_model: Option<String>,
@@ -558,6 +561,8 @@ impl GuardianReviewTrackContext {
             risk_level: result.risk_level,
             user_authorization: result.user_authorization,
             outcome: result.outcome,
+            // A cached approval or cancellation can supersede the sampled verdict.
+            guardian_response_id: result.outcome.and(result.guardian_response_id),
             guardian_thread_id: result.guardian_thread_id,
             guardian_session_kind: result.guardian_session_kind,
             guardian_model: result.guardian_model,
@@ -603,12 +608,13 @@ pub struct GuardianReviewAnalyticsResult {
     pub terminal_status: GuardianReviewTerminalStatus,
     pub failure_reason: Option<GuardianReviewFailureReason>,
     pub attempt_count: i64,
-    /// An allow was validated against changed parent/root authorization or review context.
-    /// Retained across attempts; this does not identify the cause of a later cancellation.
+    /// Live reviews retain authorization or context changes detected across attempts.
+    /// GV3 shadows report subscribed posts arriving during the comparison.
     pub context_changed: bool,
     pub risk_level: Option<GuardianRiskLevel>,
     pub user_authorization: Option<GuardianUserAuthorization>,
     pub outcome: Option<GuardianAssessmentOutcome>,
+    pub guardian_response_id: Option<String>,
     pub guardian_thread_id: Option<String>,
     pub guardian_session_kind: Option<GuardianReviewSessionKind>,
     pub guardian_model: Option<String>,
@@ -637,6 +643,7 @@ impl GuardianReviewAnalyticsResult {
             risk_level: None,
             user_authorization: None,
             outcome: None,
+            guardian_response_id: None,
             guardian_thread_id: None,
             guardian_session_kind: None,
             guardian_model: None,

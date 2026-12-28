@@ -1,5 +1,4 @@
 use super::THREAD_TITLE_MAX_CHARS;
-use super::THREAD_TITLE_PROMPT_MAX_BYTES;
 use super::parse_thread_title;
 use super::thread_title_prompt;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
@@ -34,41 +33,19 @@ use tokio::sync::mpsc::unbounded_channel;
 use tokio_util::sync::CancellationToken;
 
 #[test]
-fn trims_user_message_in_title_prompt() {
-    let prompt = thread_title_prompt("  Fix the login form  \n");
-
-    assert!(prompt.ends_with("\n\nUser prompt:\nFix the login form"));
-}
-
-#[test]
-fn truncates_title_prompt_without_splitting_unicode() {
-    let user_message = "🚀".repeat(THREAD_TITLE_PROMPT_MAX_BYTES);
-    let prompt = thread_title_prompt(&user_message);
-    let prefix = thread_title_prompt("");
-    let available_bytes = THREAD_TITLE_PROMPT_MAX_BYTES - prefix.len();
-    let expected = "🚀".repeat(available_bytes / '🚀'.len_utf8());
-
-    assert_eq!(prompt.strip_prefix(&prefix), Some(expected.as_str()));
-    assert!(prompt.len() <= THREAD_TITLE_PROMPT_MAX_BYTES);
-}
-
-#[test]
-fn bounds_the_entire_title_prompt_for_dense_unicode() {
-    let repeated_characters = THREAD_TITLE_PROMPT_MAX_BYTES * 3;
-    for message in [
-        "🚀".repeat(repeated_characters),
-        "漢".repeat(repeated_characters),
-        "x".repeat(repeated_characters),
-    ] {
-        let prompt = thread_title_prompt(&message);
-
-        assert!(
-            prompt.len() <= THREAD_TITLE_PROMPT_MAX_BYTES,
-            "{} bytes for {:?}",
-            prompt.len(),
-            message.chars().next()
-        );
-    }
+fn first_title_keeps_the_request_after_a_long_preamble() {
+    let request = format!(
+        "{}Fix lost selection in the resume picker",
+        "Background. ".repeat(75)
+    );
+    let prompt = thread_title_prompt(&format!("  {request}  \n"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(
+            prompt.split_once("\n\nUser prompt:\n").unwrap().1
+        )
+        .unwrap(),
+        serde_json::json!({"user": request})
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -694,6 +671,7 @@ async fn canceled_thread_title_ignores_late_start_and_completion() -> color_eyre
         /*expected_name*/ None,
         /*fallback_title*/ None,
         /*effort*/ None,
+        /*provider_model*/ None,
         Ok(temporary_thread_id.to_string()),
         cancellation.clone(),
     );
@@ -913,6 +891,7 @@ async fn failed_thread_title_requests_are_removed() -> color_eyre::Result<()> {
         /*expected_name*/ None,
         /*fallback_title*/ None,
         /*effort*/ None,
+        /*provider_model*/ None,
         Err("startup failed".to_string()),
         CancellationToken::new(),
     );
@@ -926,6 +905,7 @@ async fn failed_thread_title_requests_are_removed() -> color_eyre::Result<()> {
         /*expected_name*/ None,
         /*fallback_title*/ None,
         /*effort*/ None,
+        /*provider_model*/ None,
         Ok("invalid-thread-id".to_string()),
         CancellationToken::new(),
     );
@@ -976,6 +956,7 @@ async fn title_helper_conflict_preserves_existing_owner() -> color_eyre::Result<
         /*expected_name*/ None,
         /*fallback_title*/ None,
         /*effort*/ None,
+        /*provider_model*/ None,
         Ok(helper.to_string()),
         CancellationToken::new(),
     );

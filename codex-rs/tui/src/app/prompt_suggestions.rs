@@ -467,7 +467,8 @@ impl App {
         let low_supported = provider.is_some_and(|info| !info.is_openai())
             && widget
                 .model_catalog()
-                .models_for(&Some(options.model_provider.clone()))
+                .catalogs
+                .models(&Some(options.model_provider.clone()))
                 .iter()
                 .any(|preset| {
                     preset.model == options.model

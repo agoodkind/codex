@@ -92,7 +92,7 @@ impl Projection {
                     "credential requires a canonical, singly linked file with read-only ancestors",
                 ));
             }
-            if crate::daemon_mounts::credential_file_mount_paths(&source, &path)?.len() != 1 {
+            if !crate::daemon_mounts::has_single_mount_path(&source, &path)? {
                 return Err(refuse("credential file has an alternate host mount"));
             }
             identities.insert((opened.dev(), opened.ino()));
@@ -157,11 +157,13 @@ impl Projection {
                 | Op::Proc
                 | Op::FileMask
                 | Op::EmptyFile
+                | Op::ReadOnlyBytes(_)
                 | Op::Data(..) => continue,
             };
             if let Source::Path(path) = source {
                 let flags = OFlags::PATH | OFlags::CLOEXEC;
-                *source = Source::Fd(rustix::fs::open(&*path, flags, Mode::empty())?.into());
+                *source =
+                    Source::Fd(File::from(rustix::fs::open(&*path, flags, Mode::empty())?).into());
             }
             let Source::Fd(file) = source else {
                 unreachable!()
@@ -245,7 +247,7 @@ impl Projection {
                         .map_err(|_| refuse("non-UTF-8 sibling symlink"))?;
                     tree.push(Op::Symlink(target.to_owned()).at(destination));
                 } else {
-                    tree.push(Op::Read(Source::Fd(file)).at(destination));
+                    tree.push(Op::Read(Source::Fd(file.into())).at(destination));
                 }
             }
         }

@@ -7,6 +7,13 @@ use std::io;
 use std::path::PathBuf;
 
 impl AsyncQuestions {
+    pub(crate) fn save_pending_answer(&mut self) {
+        if !self.state.pending.is_empty() {
+            self.save_current_draft();
+            self.persist();
+        }
+    }
+
     pub(crate) fn bind_storage(&mut self, path: Option<PathBuf>) -> io::Result<()> {
         if self.storage == path {
             return Ok(());

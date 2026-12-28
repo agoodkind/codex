@@ -151,7 +151,7 @@ impl ChatComposer {
         width: u16,
         options: ComposerRenderOptions<'_>,
     ) -> Option<Vec<Line<'static>>> {
-        if options.unfocused || options.footer.is_some_and(|footer| footer.is_interactive) {
+        if options.unfocused || options.footer.is_some_and(|footer| footer.is_interactive()) {
             return None;
         }
         // Only the renderer sees the pending label. Keys and taps require actual text.

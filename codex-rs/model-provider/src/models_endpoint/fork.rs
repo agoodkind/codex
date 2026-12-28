@@ -164,7 +164,7 @@ impl OpenAiModelsEndpoint {
         if self.exports_gateway_token()
             && let Some(Ok(manager)) = &self.gateway_auth_manager
         {
-            manager.resolve_access_token().await?;
+            manager.ensure_authenticated().await?;
         }
         Ok(())
     }

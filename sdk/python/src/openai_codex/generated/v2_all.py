@@ -1490,6 +1490,15 @@ class EnvironmentConnectionNotification(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class EnvironmentPathUri(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            description="A registered environment and absolute file path, serialized as `env://<registered-id>/<path>`. The host is the full, lowercase ID. A second leading slash in the path introduces a UNC server and share. Chat aliases are not stable enough to store here."
+        ),
+    ]
+
+
 class EnvironmentSkillsParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -3223,6 +3232,13 @@ class ModelAvailabilityNux(BaseModel):
     message: str
 
 
+class ModelListChangedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    model_provider: Annotated[str, Field(alias="modelProvider")]
+
+
 class ModelListParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -3596,6 +3612,7 @@ class UpdatePatchChangeKind(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    move_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="movePathUri")] = None
     move_path: str | None = None
     type: Annotated[Literal["update"], Field(title="UpdatePatchChangeKindType")]
 
@@ -5278,6 +5295,23 @@ class DaemonUpdateStatusChangedServerNotification(BaseModel):
     params: DaemonUpdateStatusChangedNotification
 
 
+class ModelListChangedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["model/list/changed"], Field(title="Model/list/changedNotificationMethod")
+    ]
+    params: ModelListChangedNotification
+
+
 class RemoteControlStatusChangedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -6128,6 +6162,30 @@ class ThreadId(RootModel[str]):
     root: str
 
 
+class ThreadImageRef(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    height: Annotated[int | None, Field(ge=0)] = None
+    index: Annotated[
+        int,
+        Field(
+            description="Position in the full user content array, or zero for a generated image.",
+            ge=0,
+        ),
+    ]
+    item_id: Annotated[str, Field(alias="itemId")]
+    source_key: Annotated[
+        str | None,
+        Field(
+            alias="sourceKey",
+            description="Client message ID and zero-based image attachment position, if available.",
+        ),
+    ] = None
+    turn_id: Annotated[str, Field(alias="turnId")]
+    width: Annotated[int | None, Field(ge=0)] = None
+
+
 class ThreadInjectItemsParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -6360,6 +6418,7 @@ class ImageViewThreadItem(BaseModel):
     ] = None
     id: str
     path: LegacyAppPathString
+    path_uri: Annotated[EnvironmentPathUri | None, Field(alias="pathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -6820,9 +6879,9 @@ class BemItemPromotedThreadRealtimeItem(BaseModel):
         ),
     ] = None
     realtime_session_id: Annotated[str, Field(alias="realtimeSessionId")]
-    item_id: str
+    item_id: Annotated[str, Field(alias="itemId")]
     presentation: ThreadRealtimeBemItemPresentation
-    turn_id: str
+    turn_id: Annotated[str, Field(alias="turnId")]
     type: Annotated[
         Literal["bemItemPromoted"], Field(title="BemItemPromotedThreadRealtimeItemType")
     ]
@@ -6841,12 +6900,12 @@ class TurnInputAcceptedThreadRealtimeItem(BaseModel):
         ),
     ] = None
     realtime_session_id: Annotated[str, Field(alias="realtimeSessionId")]
-    handoff_id: str
+    handoff_id: Annotated[str, Field(alias="handoffId")]
     input: str
-    input_item_id: str
+    input_item_id: Annotated[str, Field(alias="inputItemId")]
     mode: ThreadRealtimeHandoffMode
-    source_event_ids: list[str]
-    turn_id: str
+    source_event_ids: Annotated[list[str], Field(alias="sourceEventIds")]
+    turn_id: Annotated[str, Field(alias="turnId")]
     type: Annotated[
         Literal["turnInputAccepted"], Field(title="TurnInputAcceptedThreadRealtimeItemType")
     ]
@@ -6934,6 +6993,13 @@ class ExistingCallThreadRealtimeStartTransport(BaseModel):
     type: Annotated[
         Literal["existingCall"], Field(title="ExistingCallThreadRealtimeStartTransportType")
     ]
+    use_voice_backend_observer: Annotated[
+        bool | None,
+        Field(
+            alias="useVoiceBackendObserver",
+            description="Use Voice Backend for the observer connection (requires realtime v3). Defaults to false.",
+        ),
+    ] = None
 
 
 class ThreadRealtimeStartTransport(
@@ -7333,8 +7399,8 @@ class TurnStartedThreadTimelineEntry(BaseModel):
         populate_by_name=True,
     )
     position: Annotated[int, Field(ge=0)]
-    started_at: int | None = None
-    turn_id: str
+    started_at: Annotated[int | None, Field(alias="startedAt")] = None
+    turn_id: Annotated[str, Field(alias="turnId")]
     type: Annotated[Literal["turnStarted"], Field(title="TurnStartedThreadTimelineEntryType")]
 
 
@@ -7460,6 +7526,8 @@ class SteerInlineImageThreadTurnMetadataRecord(BaseModel):
         ),
     ] = None
     content_index: Annotated[int, Field(alias="contentIndex", ge=0)]
+    detail: ImageDetail | None = None
+    image_ref: Annotated[ThreadImageRef | None, Field(alias="imageRef")] = None
     type: Annotated[
         Literal["steerInlineImage"], Field(title="SteerInlineImageThreadTurnMetadataRecordType")
     ]
@@ -7479,8 +7547,11 @@ class GeneratedImageThreadTurnMetadataRecord(BaseModel):
     )
     failure: ImageGenerationFailure | None = None
     file_id: Annotated[str | None, Field(alias="fileId")] = None
+    generation_id: Annotated[str | None, Field(alias="generationId")] = None
     has_panorama_prompt: Annotated[bool | None, Field(alias="hasPanoramaPrompt")] = None
+    image_ref: Annotated[ThreadImageRef | None, Field(alias="imageRef")] = None
     saved_path: Annotated[LegacyAppPathString | None, Field(alias="savedPath")] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     status: str
     transparent_background: Annotated[bool | None, Field(alias="transparentBackground")] = None
     type: Annotated[
@@ -7692,6 +7763,26 @@ class ToolExposureSurface(Enum):
     code_mode = "code_mode"
     deferred = "deferred"
     direct = "direct"
+
+
+class ToolRequestUserInputOption(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    description: str
+    label: str
+
+
+class ToolRequestUserInputQuestion(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    header: str
+    id: str
+    is_other: Annotated[bool | None, Field(alias="isOther")] = False
+    is_secret: Annotated[bool | None, Field(alias="isSecret")] = False
+    options: list[ToolRequestUserInputOption] | None = None
+    question: str
 
 
 class ComputerUseToolSurface(BaseModel):
@@ -8324,6 +8415,9 @@ class BrowserUseRequirements(BaseModel):
     ] = None
     allow_history_access: Annotated[bool | None, Field(alias="allowHistoryAccess")] = None
     allow_webmcp: Annotated[bool | None, Field(alias="allowWebmcp")] = None
+    bypass_network_sandbox_policy: Annotated[
+        bool | None, Field(alias="bypassNetworkSandboxPolicy")
+    ] = None
     default_origin_policy: Annotated[
         BrowserUseOriginPolicy | None, Field(alias="defaultOriginPolicy")
     ] = None
@@ -9786,6 +9880,10 @@ class FileUpdateChange(BaseModel):
     diff: str
     kind: PatchChangeKind
     path: str
+    path_uri: Annotated[
+        EnvironmentPathUri | None,
+        Field(alias="pathUri", description="Older servers omit this field."),
+    ] = None
 
 
 class InputImageFunctionCallOutputContentItem(BaseModel):
@@ -10199,6 +10297,7 @@ class ImageGenerationInputImage(BaseModel):
         populate_by_name=True,
     )
     path: LegacyAppPathString
+    path_uri: Annotated[EnvironmentPathUri | None, Field(alias="pathUri")] = None
     sha256: Annotated[
         str,
         Field(description="Lowercase SHA-256 of the file bytes read before image normalization."),
@@ -12097,7 +12196,21 @@ class FileIdThreadItem(BaseModel):
         ),
     ] = None
     revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
-    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
+    saved_path: Annotated[
+        AbsolutePathBuf | None,
+        Field(
+            alias="savedPath",
+            description="Absolute spelling on the producing machine, which can run another OS.",
+        ),
+    ] = None
+    saved_path_display: Annotated[
+        str | None,
+        Field(
+            alias="savedPathDisplay",
+            description="Original spelling for display only when the file's machine is unknown and the legacy savedPath field cannot represent the path on this OS.",
+        ),
+    ] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -12146,7 +12259,21 @@ class ResultThreadItem(BaseModel):
         ),
     ] = None
     revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
-    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
+    saved_path: Annotated[
+        AbsolutePathBuf | None,
+        Field(
+            alias="savedPath",
+            description="Absolute spelling on the producing machine, which can run another OS.",
+        ),
+    ] = None
+    saved_path_display: Annotated[
+        str | None,
+        Field(
+            alias="savedPathDisplay",
+            description="Original spelling for display only when the file's machine is unknown and the legacy savedPath field cannot represent the path on this OS.",
+        ),
+    ] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -12354,9 +12481,9 @@ class SessionInputSavedThreadRealtimeItem(BaseModel):
     ] = None
     realtime_session_id: Annotated[str, Field(alias="realtimeSessionId")]
     input: str
-    input_item_id: str
+    input_item_id: Annotated[str, Field(alias="inputItemId")]
     reason: ThreadRealtimeSessionInputReason
-    source_event_ids: list[str]
+    source_event_ids: Annotated[list[str], Field(alias="sourceEventIds")]
     type: Annotated[
         Literal["sessionInputSaved"], Field(title="SessionInputSavedThreadRealtimeItemType")
     ]
@@ -12697,6 +12824,25 @@ class ThreadUsage(BaseModel):
         ),
     ] = None
     thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class ToolRequestUserInputParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    auto_resolution_ms: Annotated[
+        int | None,
+        Field(
+            alias="autoResolutionMs",
+            description="@deprecated Use `isBlocking` to decide whether the request should block.",
+            ge=0,
+        ),
+    ] = None
+    is_blocking: Annotated[bool, Field(alias="isBlocking")]
+    item_id: Annotated[str, Field(alias="itemId")]
+    questions: list[ToolRequestUserInputQuestion]
+    thread_id: Annotated[str, Field(alias="threadId")]
+    turn_id: Annotated[str, Field(alias="turnId")]
 
 
 class ToolsV2(BaseModel):
@@ -13466,6 +13612,13 @@ class PluginSummary(BaseModel):
             description="Unix timestamp in seconds when the remote plugin was installed, when available.",
         ),
     ] = None
+    installed_path: Annotated[
+        LegacyAppPathString | None,
+        Field(
+            alias="installedPath",
+            description="Absolute path on the app-server host to the installed package, when resolved.",
+        ),
+    ] = None
     interface: PluginInterface | None = None
     keywords: list[str] | None = []
     local_version: Annotated[
@@ -14047,13 +14200,13 @@ class TurnCompletedThreadTimelineEntry(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    completed_at: int | None = None
-    duration_ms: int | None = None
+    completed_at: Annotated[int | None, Field(alias="completedAt")] = None
+    duration_ms: Annotated[int | None, Field(alias="durationMs")] = None
     error: TurnError | None = None
     position: Annotated[int, Field(ge=0)]
-    started_at: int | None = None
+    started_at: Annotated[int | None, Field(alias="startedAt")] = None
     status: TurnStatus
-    turn_id: str
+    turn_id: Annotated[str, Field(alias="turnId")]
     type: Annotated[Literal["turnCompleted"], Field(title="TurnCompletedThreadTimelineEntryType")]
 
 
@@ -15912,6 +16065,7 @@ class ServerNotification(
         | AppListUpdatedServerNotification
         | ThreadServerChangedServerNotification
         | DaemonUpdateStatusChangedServerNotification
+        | ModelListChangedServerNotification
         | RemoteControlStatusChangedServerNotification
         | ExternalAgentConfigImportProgressServerNotification
         | ExternalAgentConfigImportCompletedServerNotification
@@ -16006,6 +16160,7 @@ class ServerNotification(
         | AppListUpdatedServerNotification
         | ThreadServerChangedServerNotification
         | DaemonUpdateStatusChangedServerNotification
+        | ModelListChangedServerNotification
         | RemoteControlStatusChangedServerNotification
         | ExternalAgentConfigImportProgressServerNotification
         | ExternalAgentConfigImportCompletedServerNotification

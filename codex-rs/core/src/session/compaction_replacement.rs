@@ -2,11 +2,14 @@
 //! Validation, suffix retention, and window advancement stay atomic with installation.
 
 use super::CompactionPrefix;
+use super::PreparedInitialContext;
+use super::step_context::StepContext;
 use super::turn_context::TurnContext;
 use crate::compact;
 use crate::compact::CompactedHistoryMetadata;
 use crate::context::ContextualUserFragment;
 use crate::context::DeveloperInstructions;
+use crate::context::world_state::TopLevelToolsState;
 use crate::context::world_state::WorldStateSnapshot;
 use crate::state::SessionState;
 use codex_history::ResponseItemEnvelope;
@@ -20,8 +23,8 @@ pub(crate) struct PrefixCompactionInstallation<'a> {
     pub(crate) prefix: CompactionPrefix,
     pub(crate) message: String,
     pub(crate) retention: &'a mut crate::compact_keep::Retention,
-    pub(crate) prefix_context: Vec<ResponseItem>,
-    pub(crate) initial_context: Vec<ResponseItemEnvelope>,
+    pub(crate) step: &'a StepContext,
+    pub(crate) initial_context: PreparedInitialContext,
     pub(crate) window_prefix_ids: Vec<&'static str>,
     pub(crate) reset_world_state_sections: Vec<&'static str>,
     pub(crate) model_info: &'a ModelInfo,
@@ -54,9 +57,6 @@ impl<'a> PrefixCompactionInstallation<'a> {
         {
             return None;
         }
-        let current = state.history.annotated_items();
-        let suffix = &current[self.prefix.len..];
-        let initial_context = self.initial_context;
         let previous = state.history.world_state_baseline();
         // A retained suffix may use short paths assigned by the old prefix. If the
         // rebuilt prefix changed their meaning we cannot safely splice the two.
@@ -68,6 +68,13 @@ impl<'a> PrefixCompactionInstallation<'a> {
         if let Some(previous) = previous {
             world_state_baseline = previous.clone();
         }
+        let (window_ids, commit_window) = state.prepare_compaction_window();
+        let (prefix_context, context) = self.initial_context.render(self.step, window_ids.clone());
+        let initial_context = context
+            .into_iter()
+            .map(ResponseItemEnvelope::new)
+            .collect::<Vec<_>>();
+        let suffix = &state.history.annotated_items()[self.prefix.len..];
         if suffix.iter().any(|envelope| {
             crate::compact_retained_tool_outputs::is_retained_tool_output(envelope)
                 || compact::is_real_user_or_agent_message(&envelope.item)
@@ -81,9 +88,7 @@ impl<'a> PrefixCompactionInstallation<'a> {
         }
         items.splice(
             0..0,
-            self.prefix_context
-                .into_iter()
-                .map(ResponseItemEnvelope::new),
+            prefix_context.into_iter().map(ResponseItemEnvelope::new),
         );
         let mut retained = suffix
             .iter()
@@ -116,9 +121,13 @@ impl<'a> PrefixCompactionInstallation<'a> {
         for section_id in self.reset_world_state_sections {
             world_state_baseline.remove_section(section_id);
         }
+        TopLevelToolsState::prune_withdrawals(
+            &mut world_state_baseline,
+            items.iter().map(|entry| &entry.item),
+        );
         // Prefix replacement already retains all edits in the live suffix.
         let input_goal_ids = Default::default();
-        let (window_number, window_ids) = state.advance_auto_compact_window();
+        let window_number = commit_window(state);
         Some(CompactedHistoryReplacement {
             items,
             world_state_baseline,

@@ -25,8 +25,14 @@ impl Default for VimSearchKeymap {
 }
 
 impl RuntimeKeymapData {
-    pub(super) fn configure_action_defaults(&mut self, config: &TuiKeymap) -> Result<(), String> {
+    pub(super) fn configure_fallback_bindings(
+        &mut self,
+        config: &TuiKeymap,
+        pane_chords: &[chords::RuntimeChordBinding],
+    ) -> Result<(), String> {
         for (context, name) in [
+            (KeymapContext::Global, "back"),
+            (KeymapContext::Global, "forward"),
             (KeymapContext::Global, "find_transcript"),
             (KeymapContext::Pager, "find"),
             (KeymapContext::Pager, "mark_markdown"),
@@ -43,7 +49,13 @@ impl RuntimeKeymapData {
                 action.overlaps(target)
                     || name == "mark_markdown"
                         && KeymapContextSet::transcript().contains_action(action)
-                    || context == KeymapContext::Global && action.context == KeymapContext::Approval
+                    || name == "find_transcript" && action.context == KeymapContext::Approval
+            };
+            // Back and Forward must also yield to existing workspace prefixes.
+            let pane_chords = if target.is_view_navigation() {
+                pane_chords
+            } else {
+                &[]
             };
             let configured: Vec<_> = runtime_action_bindings(self)
                 .filter(|action| {
@@ -57,11 +69,14 @@ impl RuntimeKeymapData {
                     self.chords
                         .bindings
                         .iter()
+                        .chain(pane_chords)
                         .filter(|chord| conflicts(chord.action))
                         .map(|chord| chord.chord.prefix),
                 )
                 .collect();
             let bindings = match name {
+                "back" => &mut self.app.back,
+                "forward" => &mut self.app.forward,
                 "find_transcript" => &mut self.app.find_transcript,
                 "mark_markdown" => &mut self.pager.mark_markdown,
                 "stash" => &mut self.composer.stash,
@@ -69,7 +84,9 @@ impl RuntimeKeymapData {
             };
             bindings.retain(|binding| {
                 let (code, modifiers) = binding.parts();
-                !configured.is_pressed(KeyEvent::new(code, modifiers))
+                let event = KeyEvent::new(code, modifiers);
+                !configured.is_pressed(event)
+                    && !(target.is_view_navigation() && self.chords.leader.is_pressed(event))
             });
         }
         let others: Vec<_> = runtime_action_bindings(self)

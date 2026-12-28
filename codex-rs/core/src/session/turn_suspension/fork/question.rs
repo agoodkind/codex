@@ -85,7 +85,7 @@ impl ReviewPolicy {
         context: &TurnContext,
         environment: &TurnEnvironment,
     ) -> Self {
-        let settings = context.next_step_settings.load();
+        let settings = context.next_step_settings();
         Self {
             id: environment.selection.environment_id.clone(),
             cwd: environment.cwd().clone(),

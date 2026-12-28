@@ -150,6 +150,8 @@ impl ModelClient {
         &self,
         provider: SharedModelProvider,
         config: &crate::config::Config,
+        isolation: codex_extension_api::SessionIsolation,
+        catalog: &crate::SharedModelsManager,
     ) -> Self {
         let state = &self.state;
         let mut next = Self::new(
@@ -182,8 +184,12 @@ impl ModelClient {
         next.executed_tool_calls = self.executed_tool_calls.clone();
         next.usage_attribution_policy = self.usage_attribution_policy;
         next.required_cyber_access_programs = self.required_cyber_access_programs.clone();
-        next.api_key_cyber_access_programs =
-            cyber_access_program::ApiKeyCyberAccessPrograms::from_config(config);
+        next.cyber_policy = cyber_access_program::SessionPolicy::for_session(
+            config,
+            &state.session_source,
+            isolation,
+            catalog,
+        );
         next.restored_history = true;
         next
     }

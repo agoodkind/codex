@@ -162,6 +162,8 @@ mod turn_cost_worker;
 mod turn_metadata;
 mod user_verification;
 mod user_verification_response;
+mod voice_backend;
+pub use voice_backend::cli_voice_gateway;
 
 pub use crate::code_mode_host::AppServerCodeModeHostArgs;
 pub use crate::code_mode_host::CodeModeHostTransport;
@@ -581,7 +583,7 @@ pub async fn run_main_with_transport_options(
         arg0_paths.clone(),
         Arc::new(NoopThreadConfigLoader),
     )
-    .with_mcp_launch_cwds(runtime_options.plugin_mcp_launch.into_cwds()?);
+    .with_mcp_launch_settings(runtime_options.plugin_mcp_launch.into_settings()?);
     let startup = config_manager
         .load_managed_startup_config(startup_cwd.clone(), /*previous*/ None)
         .await?;
@@ -1028,6 +1030,9 @@ pub async fn run_main_with_transport_options(
     } else {
         None
     };
+    // Keep exporting while the processor drains after the transports stop.
+    let otel_shutdown_token = CancellationToken::new();
+    let otel_shutdown = otel_shutdown_token.clone().drop_guard();
     let otel_reloader_handle = otel_reloader::spawn(
         otel,
         otel_logger_reload_handle,
@@ -1035,7 +1040,7 @@ pub async fn run_main_with_transport_options(
         config_manager.clone(),
         Arc::clone(&auth_manager),
         default_analytics_enabled,
-        transport_shutdown_token.clone(),
+        otel_shutdown_token,
     );
 
     let outbound_handle = tokio::spawn(async move {
@@ -1205,6 +1210,11 @@ pub async fn run_main_with_transport_options(
                     }
                     let finished = snapshot_finished || shutdown_state.forced();
                     if finished {
+                        codex_rmcp_client::trace_mcp_oauth_shutdown(if shutdown_state.forced() {
+                            "forced_shutdown_requested"
+                        } else {
+                            "shutdown_requested"
+                        });
                         transport_shutdown_token.cancel();
                     }
                     if managed_daemon && shutdown_state.forced() {
@@ -1558,6 +1568,9 @@ pub async fn run_main_with_transport_options(
                 }
             };
 
+            if !transport_shutdown_token.is_cancelled() {
+                codex_rmcp_client::trace_mcp_oauth_shutdown(exit_reason);
+            }
             if let Some(task) = recovery_task {
                 task.abort();
             }
@@ -1596,6 +1609,7 @@ pub async fn run_main_with_transport_options(
     let _ = outbound_handle.await;
 
     transport_shutdown_token.cancel();
+    drop(otel_shutdown);
     let _ = otel_reloader_handle.await;
     for handle in transport_accept_handles {
         let _ = handle.await;

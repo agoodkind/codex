@@ -47,11 +47,15 @@ impl InputQueue {
         turn_id: &str,
         client_ids: &[String],
     ) -> Vec<String> {
-        let Some(turn_state) = self.turn_state_for_sub_id(active_turn, turn_id).await else {
+        let mut active = active_turn.lock().await;
+        let Some(running) = active
+            .as_mut()
+            .and_then(ActiveTurn::running_mut)
+            .filter(|running| running.turn_context.sub_id == turn_id)
+        else {
             return Vec::new();
         };
-        let mut turn_state = turn_state.lock().await;
-        let pending = &mut turn_state.pending_input;
+        let pending = &mut running.pending_input;
         let withdrawn = pending
             .items
             .extract_if(.., |entry| {
@@ -76,12 +80,12 @@ impl InputQueue {
         withdrawn
     }
 
-    pub(in crate::session) async fn close_root_for_update(
+    pub(in crate::session) fn close_root_for_update(
         &self,
         runtime: &LocalAgentRuntime,
         save_results: bool,
     ) -> Result<(), IdleUpdateBlocker> {
-        let mut pending = self.mailbox_pending_mails.lock().await;
+        let mut pending = self.lock_mailbox();
         runtime.close_for_update(save_results, || {
             self.read_mailbox(&mut pending);
             pending

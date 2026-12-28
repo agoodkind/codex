@@ -2,6 +2,9 @@
 //! threads using ordinary resume/history semantics. Confirmed submissions are reconciled before
 //! unsent queues resume; uncertain submissions and old async completions remain quarantined.
 
+mod background;
+mod replacement;
+
 use super::*;
 use crate::app_server_session::ResumeModelSettings;
 use crate::app_server_session::is_server_shutting_down_error;
@@ -22,6 +25,7 @@ pub(super) enum ReconnectPresentation {
     Handoff(crate::backend_id::ThreadKey),
     Resume(DeferredResume),
     Overview,
+    Background,
     Startup(tokio::time::Instant),
 }
 
@@ -65,6 +69,7 @@ pub(super) async fn reconnect(
     presentation: ReconnectPresentation,
     retry_now: Arc<tokio::sync::Notify>,
     open_chats: Vec<turns::OpenChat>,
+    model_provider_override: Option<String>,
 ) -> Result<Reconnected> {
     if matches!(target, AppServerTarget::Cloud) {
         color_eyre::eyre::bail!("Reopen Codex to reconnect the cloud backend.");
@@ -85,12 +90,13 @@ pub(super) async fn reconnect(
     // Connecting already has transport deadlines. Give healthy history/inventory hydration one
     // shared budget instead of repeatedly discarding its progress on a short per-attempt timer.
     let retry_budget = Duration::from_secs(120);
-    let deadline = match presentation {
-        ReconnectPresentation::Startup(deadline) => deadline,
+    let foreground_deadline = match presentation {
+        ReconnectPresentation::Startup(deadline) => Some(deadline),
+        ReconnectPresentation::Background => None,
         ReconnectPresentation::Conversation
         | ReconnectPresentation::Handoff(_)
         | ReconnectPresentation::Resume(_)
-        | ReconnectPresentation::Overview => tokio::time::Instant::now() + retry_budget,
+        | ReconnectPresentation::Overview => Some(tokio::time::Instant::now() + retry_budget),
     };
     // [ag] A previous writer can still be closing while the new daemon accepts connections.
     let mut handoff = match &presentation {
@@ -109,6 +115,8 @@ pub(super) async fn reconnect(
         .map(Duration::from_secs)
         .chain(std::iter::repeat(max_delay))
     {
+        let deadline =
+            foreground_deadline.unwrap_or_else(|| tokio::time::Instant::now() + retry_budget);
         let attempt = async {
             if !delay.is_zero() {
                 tokio::select! {
@@ -118,12 +126,15 @@ pub(super) async fn reconnect(
                 }
             }
             stage = "connecting to the server";
-            let client = target.connect_session(&config).await?;
+            let client = target
+                .connect_session(local_settings.prefer_search_mcp)
+                .await?;
             let mut session = AppServerSession::new(backend_id, client, mode)
                 .with_local_config(&config)
                 .with_remote_cwd_override(remote_cwd.clone())
                 .with_thread_tool_transport(task_tools.clone());
             session.fork.recovery_turns.extend(active.clone());
+            session.model_provider_override = model_provider_override.clone();
             let deferred = match &presentation {
                 ReconnectPresentation::Resume(resume)
                     if resume.key.backend_id == backend_id
@@ -273,6 +284,7 @@ pub(super) async fn reconnect(
                 return Ok(connected);
             }
             Ok(Err(_)) => {}
+            Err(_) if foreground_deadline.is_none() => {}
             Err(_) => break,
         }
     }
@@ -287,12 +299,32 @@ pub(super) async fn reconnect(
     color_eyre::eyre::bail!("Automatic reconnect timed out while {stage}.");
 }
 
+fn with_network_policy<F: Future<Output = Result<Reconnected>>>(
+    session: &AppServerSession,
+    attempt: F,
+) -> impl Future<Output = Result<Reconnected>> + use<F> {
+    // A failed request can start recovery before we receive the disconnect event.
+    if let Some(network) = &session.network_policy {
+        network.policy().invalidate();
+    }
+    let network = session.network_policy.clone();
+    async move {
+        let mut connected = attempt.await?;
+        // Finish the policy read before restoring views that issue HTTP requests.
+        if let Some(network) = network {
+            network.refresh(connected.session.request_handle()).await;
+            connected.session.network_policy = Some(network);
+        }
+        Ok(connected)
+    }
+}
+
 impl App {
     pub(super) fn prepare_reconnect(
         &self,
         session: &AppServerSession,
     ) -> impl Future<Output = Result<Reconnected>> + use<> {
-        reconnect(
+        let attempt = reconnect(
             session.backend_id(),
             self.app_server_target.clone(),
             self.config.clone(),
@@ -305,7 +337,9 @@ impl App {
             self.reconnect.presentation.clone(),
             Arc::clone(&self.reconnect.fork.retry_now),
             self.open_daemon_chats(),
-        )
+            session.model_provider_override.clone(),
+        );
+        with_network_policy(session, attempt)
     }
 
     pub(crate) fn is_offline(&self) -> bool {
@@ -410,7 +444,7 @@ impl App {
                 | ReconnectPresentation::Handoff(_)
                 | ReconnectPresentation::Resume(_) => self.reconnect_thread_id().is_some(),
                 ReconnectPresentation::Overview => true,
-                ReconnectPresentation::Startup(_) => false,
+                ReconnectPresentation::Background | ReconnectPresentation::Startup(_) => false,
             }
     }
 
@@ -494,12 +528,6 @@ impl App {
             self.chat_widget.config_panel_reasoning_summary = None;
             self.chat_widget.refresh_config_panel(/*notice*/ None);
             self.account_email_request_id = None;
-            // Cached blank sessions are usable only while this connection owns a subscription.
-            self.threads.overview.blank_sessions.retain(|id, _| {
-                self.backend_registry
-                    .owner(*id)
-                    .is_some_and(|owner| owner != backend_id)
-            });
             self.reconnect.failed = false;
             if self.pending_server_version_notice.take().is_some() {
                 self.reconnect.seen_version_notice = None;
@@ -519,25 +547,7 @@ impl App {
             self.disconnect_backend(backend_id);
             self.cancel_agents_overview_refresh(backend_id);
             self.reset_agents_overview_discovery(backend_id);
-            let registry = &self.backend_registry;
-            let other_backend =
-                |id: &ThreadId| registry.owner(*id).is_some_and(|owner| owner != backend_id);
-            self.threads
-                .overview
-                .refresh_notifications
-                .retain(|id, _| other_backend(id));
-            self.threads
-                .overview
-                .usage
-                .retain(|id, _| other_backend(id));
-            self.threads
-                .overview
-                .activity
-                .retain(|id, _| other_backend(id));
-            self.threads
-                .overview
-                .last_messages
-                .retain(|id, _| other_backend(id));
+            self.clear_disconnected_overview(backend_id);
             self.agents_overview.pending_usage = None;
             self.agents_overview.usage_disabled = false;
             self.statusline_picker = None;
@@ -656,6 +666,8 @@ impl App {
                 }
             }
         }
+        // Each pending write has a distinct channel lock from for_connection.
+        retained.extend(self.pending_toggles.values().map(|pending| &pending.sender));
         AppEventSender::migrate_views(&retained, receiver, &tx);
         *receiver = rx;
     }
@@ -722,27 +734,6 @@ impl App {
         self.model_preview_load = None;
         self.retain_unconfirmed_dot_sends();
         self.backtrack.revert_queued = false;
-        for (parent, pane) in &mut self.threads.sidebars {
-            pane.desktop_click = None;
-            pane.focus_document_request = None;
-            pane.agents.pending_link = None;
-            if let Some(tab) = pane.diff_tab() {
-                pane.remove_document(tab);
-            }
-            for (tab, doc) in &mut pane.documents {
-                if let Some(parent) = parent
-                    && doc.backend == session.backend_id()
-                    && !doc.model_loading()
-                {
-                    doc.subscribe(*tab, *parent, &session, self.app_event_tx.clone());
-                } else {
-                    doc.connection_replaced();
-                }
-            }
-            if let Some(files) = &mut pane.files {
-                files.connection_replaced();
-            }
-        }
         // The old timer targets the discarded channel, so a new preview can be scheduled.
         self.config_notification_test_pending = None;
         {
@@ -761,9 +752,8 @@ impl App {
         self.agents_mut().picker_refresh = None;
         self.agents_mut().backfilled = false;
         self.rate_limit_refresh_state.invalidate_recovery();
-        session.inherit_task_tool_capabilities(app_server);
-        *app_server = session;
-        app_server.fork.request_status = self.app_event_tx.request_status.clone();
+        self.install_reconnected_session(app_server, session, read_only)
+            .await;
         #[cfg(any(target_os = "windows", test))]
         let interrupted_windows_setup = self.windows_sandbox.pending_setup.take().is_some();
         #[cfg(any(target_os = "windows", test))]
@@ -788,7 +778,7 @@ impl App {
             connection.is_managed_daemon = connection.is_local_daemon && managed_daemon;
         }
         self.model_catalog = Arc::new(
-            ModelCatalog::new(bootstrap.available_models, bootstrap.catalog_provider)
+            ModelCatalog::from_catalogs(app_server.catalogs.clone())
                 .for_backend(app_server.backend_id(), &mut self.provider_writes)
                 .with_collaboration_modes(bootstrap.collaboration_modes),
         );
@@ -798,7 +788,6 @@ impl App {
             self.cancel_agents_overview_refresh(owner);
         }
         let reconnecting = app_server.backend_id();
-        self.threads.forget_parked_stores(reconnecting);
         // The displayed task was resumed above. Keep offscreen selections pending until those
         // tasks can be resumed from the server too; their old confirmations cannot arrive.
         if let Some(id) = displayed {
@@ -812,98 +801,12 @@ impl App {
                 self.clear_runtime_permission_overrides();
             }
         }
-        let registry = &self.backend_registry;
-        self.threads
-            .pending_app_server_requests
-            .retain_threads(|id| {
-                ThreadId::from_string(id)
-                    .ok()
-                    .and_then(|id| registry.owner(id))
-                    .is_some_and(|owner| owner != reconnecting)
-            });
         self.thread_views.current_mut().startup_events.clear();
         self.reconnect.startup_cloud_losses.clear();
-        self.pending_plugin_enabled_writes.clear();
-        self.pending_hook_enabled_writes.clear();
-        // [ag] Remove suggestion requests for the reconnecting backend.
-        self.threads
-            .fork
-            .prompt_requests
-            .retain(|key, _| key.backend_id != reconnecting);
-        self.threads
-            .temporary_structured_requests
-            .retain(|thread, _| {
-                registry
-                    .owner(*thread)
-                    .is_some_and(|owner| owner != reconnecting)
-            });
-        self.threads
-            .pending_thread_titles
-            .retain(|(thread, _), cancellation| {
-                if registry
-                    .owner(*thread)
-                    .is_some_and(|owner| owner != reconnecting)
-                {
-                    true
-                } else {
-                    cancellation.cancel();
-                    false
-                }
-            });
-        self.threads
-            .overview
-            .dispatched_requests
-            .retain(|thread, _| {
-                registry
-                    .owner(*thread)
-                    .is_some_and(|owner| owner != reconnecting)
-            });
-        for (key, input) in &mut self.threads.input_states {
-            if key.backend_id == reconnecting {
-                input.reconnect_pending = true;
-            }
-        }
         self.pending_startup_thread_start = matches!(
             self.reconnect.presentation,
             ReconnectPresentation::Startup(_)
         );
-        // Move cached UI state into fresh channels. Old producers retain the old sender/store,
-        // so their late requests cannot leak into recovery. Background threads attach on selection.
-        for (&thread_id, channel) in &mut self.threads.thread_event_channels {
-            if registry
-                .owner(thread_id)
-                .is_some_and(|owner| owner != reconnecting)
-            {
-                continue;
-            }
-            let mut replacement = ThreadEventChannel::new(THREAD_EVENT_CHANNEL_CAPACITY);
-            replacement.archived =
-                channel.archived || read_only == Some((thread_id, ReadOnlyThread::Archived));
-            replacement.backend_id = channel.backend_id;
-            if !replacement.archived
-                && (channel.attachment() == ThreadEventAttachment::ExternalWriter
-                    || read_only == Some((thread_id, ReadOnlyThread::ExternalWriter)))
-            {
-                replacement.mark_external_writer();
-            } else {
-                replacement.mark_replay_only();
-            }
-            let mut store = std::mem::replace(
-                &mut *channel.store.lock().await,
-                ThreadEventStore::new(THREAD_EVENT_CHANNEL_CAPACITY),
-            );
-            store.pending_interactive_replay = Default::default();
-            store.pending_interrupt_turn_id = None;
-            if let Some(session) = &mut store.session {
-                session.read_only_history = true;
-            }
-            store.retain_notifications();
-            if let Some(input) = store.input_state.as_mut() {
-                input.reconnect_pending = true;
-            }
-            *replacement.store.lock().await = store;
-            *channel = replacement;
-        }
         if let Some(id) = self.current_displayed_thread_id()
             && let Some(mut input) = input.clone()
         {
@@ -1034,10 +937,7 @@ impl App {
         }
         Box::pin(self.recover_background_chats(app_server)).await;
         self.refresh_pending_thread_approvals().await;
-        // Discover tasks whose notifications were missed, without clearing retained rows.
-        // A hidden overview performs this discovery when it is next opened.
-        self.reset_agents_overview_discovery(app_server.backend_id());
-        self.backend_registry.connect(app_server);
+        self.register_reconnected_backend(app_server);
         if self.agents_overview.workspace.is_open() {
             self.repaint_agents_overview();
         } else if self.reconnect.presentation == ReconnectPresentation::Overview {
@@ -1062,11 +962,6 @@ impl App {
                 "Windows sandbox setup was interrupted. Restart Codex before using Agent mode."
                     .to_string(),
             );
-        }
-        // Only accept fresh task-tool calls once this connection and its event queue are adopted.
-        let sender = self.backend_completion_sender(app_server.backend_id());
-        if let ThreadToolTransport::Mcp(server) = app_server.thread_tool_transport() {
-            server.reconnect(app_server.request_handle(), sender);
         }
         // [ag] The new connection receives fresh assignments from the router.
         self.app_event_tx

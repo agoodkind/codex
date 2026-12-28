@@ -5,6 +5,7 @@
 //! state: keep its trailing reasoning provisional until live events identify the next item.
 
 use super::*;
+use crate::terminal_hyperlinks::FileEnvironment;
 
 /// Local item ID to the last observed ordering of items in its turn.
 pub(crate) type FragmentNeighbors = HashMap<String, Arc<HashMap<String, usize>>>;
@@ -48,7 +49,7 @@ impl ChatWidget {
         turn_id: &str,
         entry: &codex_app_server_protocol::ThreadItem,
         status: &TurnStatus,
-    ) -> Option<(String, String)> {
+    ) -> Option<((String, String), FileEnvironment)> {
         let key = (turn_id.to_owned(), entry.id().to_owned());
         if self.transcript.has_replayed_cloud_text(turn_id, entry.id()) {
             return None;
@@ -62,6 +63,19 @@ impl ChatWidget {
             entry.id().to_owned(),
             ((!finished).then(String::new), position),
         );
+        let binding = if finished {
+            self.transcript.file_environments.remove(&key)
+        } else {
+            Some(self.transcript.file_environment(key.clone()))
+        };
+        if let Some(slot) = &binding
+            && let ThreadItemPayload::AgentMessage {
+                file_environment: Some(environment),
+                ..
+            } = &entry.payload
+        {
+            slot.get_or_init(|| environment.clone());
+        }
         if finished {
             if self.transcript.last_agent_source.is_none()
                 && let ThreadItemPayload::AgentMessage { text, .. } = &entry.payload
@@ -82,7 +96,7 @@ impl ChatWidget {
             }
             return None;
         }
-        Some(key)
+        binding.map(|slot| (key, slot))
     }
 
     /// Restores the active typed reasoning item after a thread switch or session refresh.
@@ -195,6 +209,8 @@ impl ChatWidget {
         corrected: &CloudReplayCorrections,
         active_turn: Option<&str>,
     ) {
+        let saved_questions = self.prepare_question_replay(&turns);
+        self.seed_question_owner(saved_questions.as_ref());
         self.restore_interrupted_cloud_queue(&turns);
         for turn_id in &corrected.steer_receipts.ambiguous_turns {
             self.hold_cloud_steer_retry(turn_id, /*receipt*/ None);
@@ -399,6 +415,7 @@ impl ChatWidget {
             self.transcript.recovery_order = Some(Arc::new(order));
         }
         self.replay_turns(turns, ReplayKind::ThreadSnapshot, Some(boundary));
+        self.restore_replayed_questions(saved_questions);
         self.transcript.recovery_order = None;
     }
 
@@ -432,7 +449,19 @@ impl ChatWidget {
         replay_kind: ReplayKind,
         recovery: Option<CloudReplayBoundary<'_>>,
     ) {
-        self.turn_lifecycle.has_turn_history |= !turns.is_empty();
+        if let Some(turn) = turns.last() {
+            self.turn_lifecycle.has_turn_history = true;
+            // A partial page of older, finished turns need not include the current editor.
+            if turn.status == TurnStatus::InProgress
+                || turns
+                    .iter()
+                    .any(|t| self.turn_lifecycle.question_status(&t.id).is_some())
+            {
+                self.turn_lifecycle.record_question_turn(turn);
+            } else {
+                self.turn_lifecycle.record_question_completion(turn);
+            }
+        }
         if !turns.is_empty() || matches!(replay_kind, ReplayKind::ThreadSnapshot) {
             self.bottom_pane.dismiss_composer_sparkle();
         }
@@ -482,6 +511,7 @@ impl ChatWidget {
                 && turn.items.is_empty()
                 && !was_active
             {
+                self.turn_lifecycle.defer_completion(&turn);
                 continue;
             }
             let Turn {
@@ -718,7 +748,7 @@ impl ChatWidget {
             if hidden_nested_review_turn {
                 self.turn_lifecycle
                     .rendered_completion_turn_ids
-                    .insert(turn_id.clone(), /*v*/ true);
+                    .insert(turn_id.clone(), history_cell::CompletionBoundary::Timed);
             }
             if matches!(
                 status,
@@ -760,7 +790,7 @@ impl ChatWidget {
                 ..
             } => {
                 if !changes.is_empty() {
-                    self.on_patch_apply_begin(file_update_changes_to_display(changes));
+                    self.on_patch_apply_begin(changes);
                 }
             }
             item => {
@@ -799,9 +829,7 @@ impl ChatWidget {
                         .collect::<Vec<_>>();
                     let displayed_answer_changed =
                         self.bottom_pane.question_editor().resolve_answers(&ids);
-                    if held {
-                        self.prune_recovered_answers();
-                    }
+                    self.prune_recovered_answers();
                     if displayed_answer_changed && !self.bottom_pane.has_active_view() {
                         self.bottom_pane.key_chord_reset_requested = true;
                     }
@@ -841,6 +869,7 @@ impl ChatWidget {
                         memory_citation: memory_citation.clone(),
                         delivery,
                         questions: questions.clone(),
+                        intelligent_ui: None,
                     },
                     from_replay,
                 ) {
@@ -872,6 +901,8 @@ impl ChatWidget {
                         }),
                         delivery,
                         questions,
+                        content_format: None,
+                        rendering: None,
                     },
                     &turn_id,
                     from_replay,
@@ -931,8 +962,8 @@ impl ChatWidget {
                         .unwrap_or(codex_app_server_protocol::WebSearchAction::Other),
                 );
             }
-            ThreadItemPayload::ImageView { id, path } => {
-                self.on_view_image_tool_call(id, path);
+            ThreadItemPayload::ImageView { id, path, path_uri } => {
+                self.on_view_image_tool_call(id, path, path_uri.as_ref());
             }
             ThreadItemPayload::ImageGeneration(item) => {
                 self.on_image_generation_end(&turn_id, item);

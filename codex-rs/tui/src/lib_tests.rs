@@ -39,7 +39,7 @@ async fn build_config(temp_dir: &TempDir) -> std::io::Result<Config> {
 }
 
 #[tokio::test]
-async fn cloud_startup_resume_by_id_selects_the_unattached_thread() -> color_eyre::Result<()> {
+async fn cloud_startup_by_id_selects_the_unattached_thread() -> color_eyre::Result<()> {
     let home = TempDir::new()?;
     let config = build_config(&home).await?;
     let (client, commands, _events) =
@@ -53,9 +53,16 @@ async fn cloud_startup_resume_by_id_selects_the_unattached_thread() -> color_eyr
         ThreadParamsMode::Cloud,
     );
     let id = ThreadId::new();
-    let target = lookup_startup_resume_target(&mut server, &config, &id.to_string())
+    use resume_picker::SessionPickerAction;
+    let key = id.to_string();
+    let fork = lookup_startup_session_target(SessionPickerAction::Fork, &mut server, &config, &key)
         .await?
-        .expect("thread/resume resolves the target");
+        .expect("thread/fork resolves the target");
+    assert_eq!((fork.backend_id, fork.thread_id), (backend, id));
+    let target =
+        lookup_startup_session_target(SessionPickerAction::Resume, &mut server, &config, &key)
+            .await?
+            .expect("thread/resume resolves the target");
     assert_eq!(
         (
             target.backend_id,
@@ -66,6 +73,43 @@ async fn cloud_startup_resume_by_id_selects_the_unattached_thread() -> color_eyr
         ),
         (backend, id, None, None, None),
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_account_errors_preserve_typed_diagnostics() -> color_eyre::Result<()> {
+    let home = TempDir::new()?;
+    let config = build_config(&home).await?;
+    let (client, mut commands, _events) =
+        codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
+    let mut server = AppServerSession::new(
+        backend_id::BackendId::new(),
+        AppServerClient::Cloud(client),
+        ThreadParamsMode::Cloud,
+    );
+    let mut messages = Vec::new();
+    for reply in [
+        Ok(Err(codex_app_server_protocol::JSONRPCErrorError {
+            code: -32603,
+            message: "workspace routing discovery timed out".into(),
+            data: None,
+        })),
+        Err(std::io::Error::other("connection closed")),
+        Ok(Ok(serde_json::json!({}))),
+    ] {
+        let (result, ()) = tokio::join!(get_login_status(&mut server, &config), async {
+            let command = commands.recv().await.expect("account/read request");
+            command.response.send(reply).unwrap();
+        });
+        let error = result.unwrap_err();
+        assert!(error.is::<TypedRequestError>());
+        messages.push(error.to_string());
+    }
+    insta::assert_snapshot!(messages.join("\n"), @"
+        account/read failed: workspace routing discovery timed out (code -32603)
+        account/read transport error: connection closed
+        account/read response decode error: missing field `requiresOpenaiAuth`
+    ");
     Ok(())
 }
 

@@ -10,6 +10,8 @@ use crate::bottom_pane::ComposerDraft;
 use crate::bottom_pane::ComposerDraftSnapshot;
 use crate::bottom_pane::KillBufferSnapshot;
 use crate::bottom_pane::PickerUsage;
+use crate::bottom_pane::prompt_args::parse_slash_name;
+use crate::bottom_pane::slash_commands::builtin_command_name;
 
 use super::user_messages::remap_colliding_paste_placeholders;
 use super::*;
@@ -292,6 +294,8 @@ impl ChatWidget {
     pub(super) fn pop_next_queued_user_message(
         &mut self,
     ) -> Option<(QueuedUserMessage, UserMessageHistoryRecord)> {
+        // A remote reply may have arrived before the local steer was rejected or restored.
+        self.prune_recovered_answers();
         if self.input_queue.rejected_steers_queue.is_empty() {
             let queue = &mut self.input_queue;
             let message = queue.queued_user_messages.pop_front()?;
@@ -430,6 +434,10 @@ impl ChatWidget {
         self.input_queue
             .rejected_steer_history_records
             .push_back(history);
+        // A sibling may have been confirmed while this batch was still in flight.
+        if source == UserMessageSource::QuestionAnswer {
+            self.prune_recovered_answers();
+        }
         self.refresh_pending_input_preview();
         self.update_task_running_state();
         true
@@ -585,6 +593,16 @@ impl ChatWidget {
             // Input queued during the outage belongs to the next turn.
             return;
         }
+        // Only the interrupted turn's steers are here. A remote answer can
+        // arrive after submission but before the server discards the steer.
+        if (!retry || self.thread_stream_disconnected)
+            && let Some(questions) = &self.bottom_pane.questions
+        {
+            self.input_queue.pending_steers.retain_mut(|steer| {
+                steer.source != UserMessageSource::QuestionAnswer
+                    || !questions.prune_settled_answers(&mut steer.user_message.text)
+            });
+        }
         if !retry && self.protects_cloud_draft() {
             while let Some(steer) = self.input_queue.pending_steers.back() {
                 let id = steer.client_id.clone();
@@ -636,7 +654,10 @@ impl ChatWidget {
                         .rejected_steer_history_records
                         .push_back(pending.history_record);
                 }
+                // Retry steers only. Receipts may leave just unrelated queued follow-ups.
+                self.prune_recovered_answers();
                 if !defer_retry
+                    && !self.input_queue.rejected_steers_queue.is_empty()
                     && let Some((message, history_record)) = self.pop_next_queued_user_message()
                 {
                     let source = message.source;
@@ -866,6 +887,7 @@ impl ChatWidget {
     ) -> Option<ThreadComposerState> {
         let messages = std::mem::take(&mut self.input_queue.queued_user_messages);
         let mut records = std::mem::take(&mut self.input_queue.queued_user_message_history_records);
+        let combining = messages.len() > 1 || !to_merge.is_empty() || !self.composer_is_empty();
         let mut literal = false;
         let mut pending_pastes = Vec::new();
         let mut used_paste_placeholders = HashSet::new();
@@ -873,7 +895,18 @@ impl ChatWidget {
             let record = records
                 .pop_front()
                 .unwrap_or(UserMessageHistoryRecord::UserMessageText);
-            if !restore(&message) {
+            // Merging a command with a separate draft can consume the draft as arguments.
+            let restoring = restore(&message);
+            let hold_command = restoring
+                && combining
+                && message.action == QueuedInputAction::ParseSlash
+                && parse_slash_name(&message.text).is_some_and(|(name, args, _)| {
+                    builtin_command_name(name).is_some_and(|cmd| {
+                        cmd.queues_during_task() && (args.is_empty() || cmd.supports_inline_args())
+                    })
+                });
+            self.input_queue.recovered_queue |= hold_command;
+            if !restoring || hold_command {
                 self.input_queue.queued_user_messages.push_back(message);
                 self.input_queue
                     .queued_user_message_history_records
@@ -895,7 +928,8 @@ impl ChatWidget {
         if to_merge.is_empty() {
             return None;
         }
-        let composer = self.bottom_pane.composer_draft_snapshot();
+        // The main draft may still have a buffered keystroke when the turn stops.
+        let composer = self.bottom_pane.composer_recovery_snapshot();
         let composer_pending_pastes = composer.pending_pastes;
         let existing_message = UserMessage {
             text: composer.text,
@@ -1041,11 +1075,7 @@ impl ChatWidget {
         Some(ThreadInputState {
             restart_forms: self.bottom_pane.restart_forms(),
             provider_error: self.provider_error.clone(),
-            questions: self
-                .bottom_pane
-                .questions
-                .as_deref_mut()
-                .map(crate::bottom_pane::AsyncQuestions::capture),
+            questions: self.capture_questions(),
             pending_thread_settings: None,
             initial_user_message: self.initial_user_message.clone(),
             // Task confirmations belong to the resident editor and its login only.
@@ -1237,6 +1267,8 @@ impl ChatWidget {
             self.restore_composer_state(Default::default());
             self.bottom_pane.set_stashed_draft(None);
         }
+        // Replay may already have settled some answers before their local queue was restored.
+        self.prune_recovered_answers();
         self.input_queue.recovered_queue &= self.input_queue.has_queued_follow_up_messages()
             || !self.input_queue.pending_steers.is_empty();
         let effort = self.effective_reasoning_effort();

@@ -173,7 +173,9 @@ fn fallback_model(slug: &str) -> ModelInfo {
         multi_agent_tools_in_code_mode: None,
         code_mode_all_tools_schema: None,
         compress_skill_paths: None,
+        model_etag: None,
         pathless_host_skills: None,
+        injected_additional_context_keys: None,
     }
 }
 

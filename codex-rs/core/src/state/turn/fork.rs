@@ -9,8 +9,7 @@ impl TurnState {
             .pending_approvals
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        self.pending_input.is_empty()
-            && self.pending_elicitations.is_empty()
+        self.pending_elicitations.is_empty()
             && self.pending_dynamic_tools.is_empty()
             && pending.len() == 1
             && pending.get(call).is_some_and(|entry| {
@@ -21,8 +20,7 @@ impl TurnState {
     }
 
     pub(crate) fn can_suspend_for_update(&self) -> bool {
-        self.pending_input.is_empty()
-            && self.pending_elicitations.is_empty()
+        self.pending_elicitations.is_empty()
             && self.pending_dynamic_tools.is_empty()
             && self
                 .pending_approvals

@@ -46,6 +46,12 @@ pub(super) async fn running(sess: &Session) -> bool {
     !sess.state.lock().await.async_compaction.tasks.is_empty()
 }
 
+impl AsyncCompactionState {
+    pub(super) fn is_pending(&self) -> bool {
+        self.result.is_some()
+    }
+}
+
 pub(super) fn enabled(sess: &Session, turn_context: &TurnContext) -> bool {
     let features = &turn_context.config.features;
     features.enabled(Feature::AsyncCompaction)

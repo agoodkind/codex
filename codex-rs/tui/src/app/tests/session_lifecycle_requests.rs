@@ -2,6 +2,10 @@
 mod archived_thread_tests;
 #[path = "cloud_rows_tests.rs"]
 mod cloud_rows;
+#[path = "daybreak_selection_tests.rs"]
+mod daybreak_selection;
+#[path = "dynamic_tool_test_support.rs"]
+mod dynamic_tool_test_support;
 
 use super::realtime_requests::test_agent_message;
 use super::realtime_requests::test_user_message;
@@ -1250,7 +1254,8 @@ async fn quiet_cloud_recovery_keeps_the_draft() -> Result<()> {
                 drive_automatic_recovery(select, &mut commands).await?;
             }
             if case == Unchanged {
-                app.chat_widget.show_transcript_export_file_prompt();
+                app.chat_widget
+                    .show_transcript_export_file_prompt(/*loaded_only*/ false);
                 app.chat_widget.handle_paste(".draft".into());
             }
             let mut area = tui.terminal.viewport_area;
@@ -1357,7 +1362,7 @@ async fn quiet_cloud_recovery_keeps_the_draft() -> Result<()> {
             assert_eq!(rendered, 1);
         }
         if case == Unchanged {
-            assert!(app_events.iter().any(|e| matches!(e,AppEvent::ExportTranscript {destination:TranscriptExportDestination::File(p)} if p.to_string_lossy().contains(".draft"))));
+            assert!(app_events.iter().any(|e| matches!(e,AppEvent::ExportTranscript {destination:TranscriptExportDestination::File(p), loaded_only: false} if p.to_string_lossy().contains(".draft"))));
         }
         if let LongSteer(receipt) = case {
             let expected = match receipt {
@@ -1851,6 +1856,190 @@ async fn cloud_recovery_discards_a_reply_cut_short_by_steers() -> Result<()> {
     Ok(())
 }
 
+fn question_item(id: ThreadId, request: &str) -> ServerNotification {
+    let mut item = test_agent_message(request, "Which way?");
+    if let ThreadItemPayload::AgentMessage { questions, .. } = &mut item {
+        *questions = Some(vec![codex_app_server_protocol::AsyncUserInputQuestion {
+            title: "Which way?".into(),
+            options: None,
+        }]);
+    }
+    completed_item(id, "current", item)
+}
+
+fn start_question_draft(chat: &mut crate::chatwidget::ChatWidget, id: ThreadId) {
+    chat.handle_server_notification(
+        turn_started_notification(id, "current"),
+        /*replay_kind*/ None,
+    );
+    chat.apply_external_edit("main draft".into());
+    for request in ["started", "untouched"] {
+        chat.handle_server_notification(question_item(id, request), /*replay_kind*/ None);
+    }
+    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    chat.handle_paste("North".into());
+}
+
+#[tokio::test]
+async fn cloud_question_draft_survives_a_partial_preload_until_its_outcome_arrives() {
+    let mut app = make_test_app().await;
+    let id = ThreadId::new();
+    app.configure_test_session(test_thread_session(id, test_path_buf("/tmp/project")));
+    let chat = &mut app.chat_widget;
+    start_question_draft(chat, id);
+    chat.thread_params_mode = crate::ThreadParamsMode::Cloud;
+    chat.begin_cloud_connection(id, /*thread_name*/ None);
+    let mut store = ThreadEventStore::new(THREAD_EVENT_CHANNEL_CAPACITY);
+    store.set_session(
+        test_thread_session(id, test_path_buf("/tmp/project")),
+        vec![test_turn("older", TurnStatus::Completed, vec![])],
+    );
+    app.replay_thread_snapshot(store.snapshot(), /*resume_restored_queue*/ false);
+    let chat = &mut app.chat_widget;
+    chat.finish_cloud_connection(id);
+    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    assert!(render_bottom_popup(chat, /*width*/ 80).contains("North"));
+    chat.handle_server_notification(
+        turn_completed_notification(id, "current", TurnStatus::Interrupted),
+        /*replay_kind*/ None,
+    );
+    assert!(!chat.needs_question_answer_history());
+    assert_eq!(chat.composer_text_with_pending(), "main draft");
+}
+
+#[tokio::test]
+async fn replayed_start_and_question_cannot_reopen_a_settled_turn() {
+    let interrupted = Turn {
+        items_view: codex_app_server_protocol::TurnItemsView::NotLoaded,
+        ..test_turn("current", TurnStatus::Interrupted, vec![])
+    };
+    for turns in [
+        vec![test_turn("current", TurnStatus::Failed, vec![])],
+        vec![interrupted.clone()],
+        vec![
+            interrupted,
+            test_turn("newer", TurnStatus::InProgress, vec![]),
+        ],
+    ] {
+        let mut app = make_test_app().await;
+        let id = ThreadId::new();
+        app.configure_test_session(test_thread_session(id, test_path_buf("/tmp/project")));
+        start_question_draft(&mut app.chat_widget, id);
+        // Restore an idle widget with a retained draft; a stale start must not restart it.
+        app.chat_widget.handle_server_notification(
+            turn_completed_notification(id, "current", TurnStatus::Completed),
+            /*replay_kind*/ None,
+        );
+        let mut store = ThreadEventStore::new(THREAD_EVENT_CHANNEL_CAPACITY);
+        store.input_state = app.chat_widget.capture_thread_input_state();
+        let newer = turns.len() > 1;
+        store.set_turns(turns);
+        store.push_notification(turn_started_notification(id, "current"));
+        store.push_notification(question_item(id, "late"));
+        app.chat_widget = make_chatwidget_manual_with_sender().await.0;
+        app.replay_thread_snapshot(store.snapshot(), /*resume_restored_queue*/ false);
+        assert!(!app.chat_widget.needs_question_answer_history());
+        assert_eq!(app.chat_widget.is_agent_turn_running(), newer);
+        assert_eq!(app.chat_widget.last_turn_id(), newer.then_some("newer"));
+    }
+}
+
+#[tokio::test]
+async fn superseded_question_draft_still_suppresses_a_replayed_skip() {
+    let mut app = make_test_app().await;
+    let id = ThreadId::new();
+    app.configure_test_session(test_thread_session(id, test_path_buf("/tmp/project")));
+    let chat = &mut app.chat_widget;
+    chat.handle_server_notification(question_item(id, "skipped"), /*replay_kind*/ None);
+    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
+    assert!(!chat.needs_question_answer_history());
+    start_question_draft(chat, id);
+    let mut store = ThreadEventStore::new(THREAD_EVENT_CHANNEL_CAPACITY);
+    store.input_state = chat.capture_thread_input_state();
+    store.push_notification(question_item(id, "skipped"));
+    store.push_notification(turn_started_notification(id, "newer"));
+    app.chat_widget = make_chatwidget_manual_with_sender().await.0;
+    app.replay_thread_snapshot(store.snapshot(), /*resume_restored_queue*/ false);
+    assert!(!app.chat_widget.needs_question_answer_history());
+    app.chat_widget
+        .handle_server_notification(question_item(id, "skipped"), /*replay_kind*/ None);
+    assert!(!app.chat_widget.needs_question_answer_history());
+}
+
+#[tokio::test]
+async fn question_replay_keeps_drafts_only_for_the_same_successful_turn() {
+    for (turn, status) in [
+        ("current", TurnStatus::Completed),
+        ("current", TurnStatus::Failed),
+        ("current", TurnStatus::Interrupted),
+        ("newer", TurnStatus::Completed),
+    ] {
+        for cloud in [false, true] {
+            let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+            let id = ThreadId::new();
+            app.configure_test_session(test_thread_session(id, test_path_buf("/tmp/project")));
+            let chat = &mut app.chat_widget;
+            start_question_draft(chat, id);
+            let mut store = ThreadEventStore::new(THREAD_EVENT_CHANNEL_CAPACITY);
+            if cloud {
+                chat.thread_params_mode = crate::ThreadParamsMode::Cloud;
+                chat.begin_cloud_connection(id, /*thread_name*/ None);
+                store.set_turns(vec![Turn {
+                    started_at: Some(0),
+                    ..test_turn("current", TurnStatus::InProgress, vec![])
+                }]);
+            } else {
+                // The saved panel already survived completion. Older events must not expire it.
+                chat.handle_server_notification(
+                    turn_completed_notification(id, "current", TurnStatus::Completed),
+                    /*replay_kind*/ None,
+                );
+                store.input_state = chat.capture_thread_input_state();
+                let (widget, _tx, _rx, new_ops) = make_chatwidget_manual_with_sender().await;
+                app.chat_widget = widget;
+                ops = new_ops;
+                // A bounded buffer can retain only the completion after evicting the start.
+                if turn == "newer" {
+                    store.push_notification(turn_started_notification(id, "older"));
+                    store.push_notification(question_item(id, "during-switch"));
+                } else if status == TurnStatus::Completed {
+                    store.set_turns(vec![test_turn("older", TurnStatus::Completed, vec![])]);
+                }
+            }
+            let keep = turn == "current" && status == TurnStatus::Completed;
+            // Even without its start event, an explicitly later turn supersedes the draft.
+            let mut completion = turn_completed_notification(id, turn, status.clone());
+            if turn == "newer"
+                && let ServerNotification::TurnCompleted(done) = &mut completion
+            {
+                done.turn.started_at = Some(1);
+            }
+            store.push_notification(completion);
+            app.replay_thread_snapshot(store.snapshot(), /*resume_restored_queue*/ false);
+            let chat = &mut app.chat_widget;
+            if cloud {
+                // The connection handoff collapses the panel. Reopen it to check the draft.
+                chat.finish_cloud_connection(id);
+                chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+            }
+            let panel = render_bottom_popup(chat, /*width*/ 80);
+            assert_eq!(chat.needs_question_answer_history(), keep);
+            assert!(!panel.contains("1 of 2"), "{panel}");
+            assert_eq!(
+                panel.contains("North"),
+                keep,
+                "cloud={cloud} {status:?} {turn} {panel}"
+            );
+            assert_eq!(chat.composer_text_with_pending(), "main draft");
+            assert!(
+                !std::iter::from_fn(|| ops.try_recv().ok())
+                    .any(|op| matches!(op, Op::UserTurn { .. }))
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
     use codex_app_server_client::CloudOperation;
@@ -1934,7 +2123,7 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
         let late_answer = catch_up_answer != NoQuestion;
         let (mut app, mut app_events, mut ops) = make_test_app_with_channels().await;
         let metrics = Collector::new();
-        app.statusline_metrics = metrics.metrics(&mut app.config);
+        app.statusline_metrics = metrics.metrics();
         app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
         let native = matches!(pages, NativeCursor | TurnCursor);
         let malformed = matches!(pages, MissingTurn | RepeatedTurn | EndlessTurns);
@@ -1967,10 +2156,7 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
             title: title.into(),
             options: None,
         };
-        let mut questions = vec![question(title)];
-        if check_drafts {
-            questions.extend(["First note?", "Second note?"].map(question));
-        }
+        let questions = vec![question(title)];
         chat.handle_server_notification(
             ServerNotification::ItemCompleted(ItemCompletedNotification::new(
                 id.to_string(),
@@ -1984,6 +2170,7 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
                     memory_citation: None,
                     delivery: None,
                     questions: Some(questions),
+                    intelligent_ui: None,
                 },
                 /*started_at_ms*/ None,
                 /*completed_at_ms*/ 1,
@@ -2027,6 +2214,16 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
             answer_locally(&mut app);
             if check_drafts {
                 let chat = &mut app.chat_widget;
+                // Later questions keep their own drafts while the submitted batch awaits a receipt.
+                let mut notes = reply("notes");
+                if let ThreadItemPayload::AgentMessage { questions, .. } = &mut notes {
+                    *questions = Some(vec![question("First note?"), question("Second note?")]);
+                }
+                chat.handle_server_notification(
+                    completed_item(id, "active", notes),
+                    /*replay_kind*/ None,
+                );
+                chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
                 chat.handle_paste("typed first".into());
                 chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
                 chat.handle_paste("typed second".into());
@@ -2055,7 +2252,7 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
             let mut rows: Vec<_> = history.items.iter().rev().map(|item| {
                 serde_json::json!({"turnId": history.id, "item": item, "outputDeferred": false})
             }).collect();
-            // Older clients can settle the whole question message, including both unsent notes.
+            // Older clients can settle the whole source message.
             let key = question_id.as_str();
             let remote_id = if check_drafts { "question" } else { key };
             let remote = AnsweredQuestion::new(remote_id, title, "remote")
@@ -2257,10 +2454,14 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
                 }
             }
             if check_drafts {
-                let draft = app.chat_widget.composer_text_with_pending();
-                for text in ["Keep this draft", "typed first", "typed second"] {
-                    assert!(draft.contains(text), "missing {text} in {draft}");
+                let chat = &mut app.chat_widget;
+                assert_eq!(chat.composer_text_with_pending(), "Keep this draft");
+                for text in ["typed first", "typed second"] {
+                    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+                    let panel = render_bottom_popup(chat, /*width*/ 80);
+                    assert!(panel.contains(text), "missing {text} in {panel}");
                 }
+                chat.handle_key_event(KeyCode::Esc.into());
             }
             assert!(!app.pending_open_resume_picker);
             let events: Vec<_> = std::iter::from_fn(|| app_events.try_recv().ok()).collect();
@@ -3288,6 +3489,7 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
                 })
                 .to_vec()
         }),
+        intelligent_ui: None,
     };
     let stored = agent_item("stored-item", "Canonical response", None);
     let commentary = agent_item(
@@ -3915,12 +4117,17 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
     assert!(app.chat_widget.thread_stream_disconnected);
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
-    for text in ["west", "small"] {
+    for (title, text) in QUESTION_TITLES.into_iter().zip(["west", "small"]) {
+        assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains(title));
         app.chat_widget.handle_paste(text.into());
         app.chat_widget.handle_key_event(KeyCode::Enter.into());
     }
     let queued = app.chat_widget.queued_user_message_texts();
-    assert!(queued.ends_with(&[answer(0, "west"), answer(1, "small")]));
+    assert_eq!(queued.len(), 2);
+    assert_eq!(
+        crate::async_question_reply::display_text(&queued[1]).as_deref(),
+        Some("> Region?\n\nwest\n\n> Size?\n\nsmall")
+    );
     app.handle_app_server_event(
         &server,
         AppServerEvent::ThreadStreamReconnected(original.to_string()),
@@ -4196,15 +4403,30 @@ async fn conventional_steer_defers_review_and_holds_a_lost_reply() -> Result<()>
         );
         app.chat_widget.apply_external_edit("first".into());
         app.chat_widget.handle_key_event(KeyCode::Enter.into());
-        let op = next_user_turn_op(&mut ops);
+        let mut op = next_user_turn_op(&mut ops);
         let Op::UserTurn {
             client_user_message_id,
+            selected_cloud_threads,
             items,
             ..
-        } = &op
+        } = &mut op
         else {
             unreachable!();
         };
+        // A held steer and an unbound link cannot authorize a Cloud read.
+        let target = ThreadId::new();
+        selected_cloud_threads.push(target);
+        let pasted = ThreadId::new();
+        let link = format!("[@plan](thread://cloud/{target})");
+        let span = codex_app_server_protocol::ByteRange {
+            start: 0,
+            end: link.len(),
+        };
+        let selected = codex_app_server_protocol::TextElement::new(span, Some("@plan".into()));
+        items.push(UserInput::Text {
+            text: format!("{link} [@pasted](thread://cloud/{pasted})"),
+            text_elements: vec![selected],
+        });
         let (client_id, input) = (Some(client_user_message_id.clone()), items.clone());
         if review_active {
             app.chat_widget.apply_external_edit("second".into());
@@ -4252,6 +4474,8 @@ async fn conventional_steer_defers_review_and_holds_a_lost_reply() -> Result<()>
             }
         });
         result?;
+        let store = Arc::clone(&app.ensure_thread_channel(id).store);
+        assert!(!store.lock().await.cloud_reads.contains(target));
         if review_active {
             assert_eq!(
                 app.chat_widget.queued_user_message_texts(),
@@ -4267,23 +4491,35 @@ async fn conventional_steer_defers_review_and_holds_a_lost_reply() -> Result<()>
                 /*replay_kind*/ None,
             );
             assert_eq!(app.chat_widget.composer_text_with_pending(), "");
-            for client_id in [None, client_id] {
-                let confirmed = client_id.is_some();
+            for received in [
+                None,
+                Some(uuid::Uuid::new_v4().to_string()),
+                client_id.clone(),
+            ] {
+                let confirmed = received == client_id;
                 assert_eq!(app.chat_widget.queued_user_message_texts(), ["first"]);
-                app.chat_widget.handle_server_notification(
+                let user_message_completed =
                     ServerNotification::ItemCompleted(ItemCompletedNotification::new(
                         id.to_string(),
                         turn_id.into(),
                         ThreadItemPayload::UserMessage {
-                            id: format!("user-item-{confirmed}"),
-                            client_id,
+                            id: format!("user-item-{received:?}"),
+                            client_id: received,
                             content: input.clone(),
                         },
                         /*started_at_ms*/ None,
                         /*completed_at_ms*/ 1,
-                    )),
-                    /*replay_kind*/ None,
-                );
+                    ));
+                let mut history = store.lock().await;
+                history.attachment_prefix = Some(history.buffer.len());
+                history.push_notification_ref(&user_message_completed);
+                assert_eq!(history.cloud_reads.contains(target), confirmed);
+                history.set_turns(Vec::new());
+                history.rebase_buffer_after_session_refresh();
+                assert_eq!(history.cloud_reads.contains(target), confirmed);
+                assert!(!history.cloud_reads.contains(pasted));
+                app.chat_widget
+                    .handle_server_notification(user_message_completed, /*replay_kind*/ None);
             }
             assert!(app.chat_widget.queued_user_message_texts().is_empty());
         }
@@ -4384,380 +4620,6 @@ fn is_recording_client_disconnect(error: &WebSocketError) -> bool {
         ),
         _ => false,
     }
-}
-
-#[tokio::test]
-async fn daybreak_refusal_switch_changes_only_the_offered_thread_without_resending() -> Result<()> {
-    use crate::chatwidget::tests::helpers::set_test_model_catalog;
-    use crate::test_support::DAYBREAK_PROGRAMS;
-    use codex_protocol::turn_input::CyberAccessProgram;
-
-    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-    app.config.model = Some("gpt-5.5".into());
-    let (mut server, requests, proxy) = start_recording_app_server(
-        &app.config,
-        /*blocked_thread_list*/ None,
-        /*failed_thread_name*/ None,
-    )
-    .await?;
-    let started = server.start_thread(&app.config).await?;
-    let thread_id = started.session.thread_id;
-    let mut missing = started.session.clone();
-    missing.thread_id = ThreadId::new();
-    let missing_id = missing.thread_id;
-    app.bind_thread_view(Some(missing_id));
-    app.chat_widget.handle_thread_session_quiet(missing);
-    app.chat_widget.update_account_state(
-        /*status_account_display*/ None, /*plan_type*/ None,
-        /*has_chatgpt_account*/ true, /*has_codex_backend_auth*/ true,
-    );
-    let mut current = crate::test_support::TEST_MODEL_PRESETS[0].clone();
-    current.model = app.chat_widget.current_model().to_owned();
-    let mut target = current.clone();
-    target.model = "gpt-5.6-terra".into();
-    target.model_specialty = None;
-    target.show_in_picker = true;
-    target.available_access_programs = Some(DAYBREAK_PROGRAMS.clone());
-    let mut standard = DAYBREAK_PROGRAMS.clone();
-    standard.cyber = vec![CyberAccessProgram::Standard];
-    current.available_access_programs = Some(standard);
-    set_test_model_catalog(&mut app.chat_widget, vec![current.clone(), target.clone()]);
-    let defaults = recorded_params(&requests, "config/batchWrite");
-    app.switch_to_daybreak_model(&mut server, thread_id, target.model.clone())
-        .await;
-    assert_eq!(app.chat_widget.current_model(), current.model);
-    assert!(!app.chat_widget.daybreak_enabled);
-    while events.try_recv().is_ok() {}
-    app.switch_to_daybreak_model(&mut server, missing_id, target.model.clone())
-        .await;
-    assert!(next_history_message(&mut events).contains("Failed to read the thread"));
-    assert_eq!(app.chat_widget.current_model(), current.model);
-    assert!(!app.chat_widget.daybreak_enabled);
-
-    app.bind_thread_view(Some(thread_id));
-    app.chat_widget.handle_thread_session_quiet(started.session);
-    app.switch_to_daybreak_model(&mut server, thread_id, target.model.clone())
-        .await;
-    assert_eq!(app.chat_widget.current_model(), target.model);
-    assert_eq!(
-        app.daybreak_program_for_turn(thread_id, &target.model),
-        Ok(Some(CyberAccessProgram::DaybreakBlue))
-    );
-    assert_eq!(
-        server
-            .thread_read(thread_id, /*include_turns*/ false)
-            .await?
-            .daybreak_enabled,
-        Some(true)
-    );
-    assert_eq!(recorded_params(&requests, "config/batchWrite"), defaults);
-    assert!(recorded_params(&requests, "turn/start").is_empty());
-    server.shutdown().await?;
-    proxy.await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn daybreak_command_persists_and_confirms_each_selection() -> Result<()> {
-    use codex_protocol::openai_models::ModelAccessPrograms;
-    use codex_protocol::turn_input::CyberAccessProgram;
-
-    let (mut app, mut events, mut ops) = make_test_app_with_channels().await;
-    let (mut server, requests, proxy) = start_recording_app_server(
-        &app.config,
-        /*blocked_thread_list*/ None,
-        /*failed_thread_name*/ None,
-    )
-    .await?;
-    let mut enabled_config = app.config.clone();
-    enabled_config.daybreak_enabled = true;
-    let startup = crate::app_server_session::start_thread_with_request_handle(
-        server.request_handle(),
-        &app.local_settings,
-        enabled_config.clone(),
-        crate::app_server_session::ThreadParamsMode::Embedded,
-        /*remote_cwd_override*/ None,
-        server.thread_tool_transport(),
-        crate::app_server_session::StartupLaunchChoices::default(),
-    )
-    .await?;
-    assert!(startup.session.daybreak_enabled);
-    enabled_config.ephemeral = true;
-    let ephemeral = server.start_thread(&enabled_config).await?;
-    assert!(ephemeral.session.daybreak_enabled);
-    let starts = recorded_params(&requests, "thread/start");
-    assert_eq!(starts[0]["daybreakEnabled"], true);
-    assert!(starts[1]["daybreakEnabled"].is_null());
-
-    let started = server.start_thread(&app.config).await?;
-    let thread_id = started.session.thread_id;
-    app.bind_thread_view(Some(thread_id));
-    app.chat_widget.handle_thread_session_quiet(started.session);
-    app.chat_widget.update_account_state(
-        /*status_account_display*/ None, /*plan_type*/ None,
-        /*has_chatgpt_account*/ true, /*has_codex_backend_auth*/ true,
-    );
-    app.chat_widget.open_model_popup();
-    let request_id = std::iter::from_fn(|| events.try_recv().ok())
-        .find_map(|event| match event {
-            AppEvent::FetchModels { request_id } => Some(request_id),
-            _ => None,
-        })
-        .expect("model catalog request");
-    let mut model = crate::test_support::TEST_MODEL_PRESETS[0].clone();
-    model.model = app.chat_widget.current_model().to_string();
-    model.available_access_programs = Some(ModelAccessPrograms {
-        daybreak_availability: Default::default(),
-        cyber: vec![
-            CyberAccessProgram::Standard,
-            CyberAccessProgram::DaybreakBlue,
-        ],
-    });
-    let mut unsupported_model = model.clone();
-    unsupported_model.model = "standard-only".into();
-    unsupported_model.available_access_programs = Some(ModelAccessPrograms {
-        daybreak_availability: Default::default(),
-        cyber: vec![CyberAccessProgram::Standard],
-    });
-    app.chat_widget
-        .on_models_loaded(request_id, Ok(vec![model, unsupported_model]));
-    app.chat_widget
-        .handle_key_event(KeyEvent::from(KeyCode::Esc));
-
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    let mut confirmations = Vec::new();
-    for enabled in [true, false] {
-        app.chat_widget.insert_str("/daybreak");
-        app.chat_widget
-            .handle_key_event(KeyEvent::from(KeyCode::Esc));
-        app.chat_widget
-            .handle_key_event(KeyEvent::from(KeyCode::Enter));
-        let selection = std::iter::from_fn(|| events.try_recv().ok())
-            .find(|event| matches!(event, AppEvent::PersistDaybreakSelection { .. }))
-            .expect("Daybreak selection event");
-        app.handle_event(&mut tui, &mut server, selection).await?;
-        confirmations.push(next_history_message(&mut events));
-        assert_eq!(
-            server
-                .thread_read(thread_id, /*include_turns*/ false)
-                .await?
-                .daybreak_enabled,
-            Some(enabled)
-        );
-        assert_eq!(app.config.daybreak_enabled, enabled);
-        let writes = recorded_params(&requests, "config/batchWrite");
-        let edit = &writes.last().expect("config write")["edits"][0];
-        assert_eq!(edit["keyPath"], "daybreak");
-        assert_eq!(edit["value"], enabled);
-    }
-    insta::assert_snapshot!("daybreak_toggle_confirmations", confirmations.join("\n\n"));
-
-    app.chat_widget.set_daybreak_enabled(/*enabled*/ true);
-    app.chat_widget
-        .handle_key_event(KeyEvent::from(KeyCode::Esc));
-    app.chat_widget
-        .apply_external_edit("side prompt".to_string());
-    app.chat_widget
-        .handle_key_event(KeyEvent::from(KeyCode::Enter));
-    let turn = next_user_turn_op(&mut ops);
-    let mut unsupported_turn = turn.clone();
-    let Op::UserTurn { model, .. } = &mut unsupported_turn else {
-        unreachable!("expected user turn");
-    };
-    *model = "standard-only".into();
-    while events.try_recv().is_ok() {}
-    app.submit_thread_op(&mut server, thread_id, unsupported_turn.clone())
-        .await?;
-    assert!(recorded_params(&requests, "turn/start").is_empty());
-    assert!(next_history_message(&mut events).contains("Daybreak support for model standard-only"));
-
-    app.chat_widget
-        .set_side_conversation_active(/*active*/ true);
-    app.submit_thread_op(&mut server, thread_id, turn.clone())
-        .await?;
-    app.chat_widget
-        .set_side_conversation_active(/*active*/ false);
-    app.submit_thread_op(&mut server, thread_id, turn.clone())
-        .await?;
-    let background_thread_id = server.start_thread(&app.config).await?.session.thread_id;
-    app.threads.side_threads.insert(
-        background_thread_id,
-        crate::app::side::SideThreadState::new(thread_id),
-    );
-    app.submit_thread_op(&mut server, background_thread_id, turn.clone())
-        .await?;
-    let turns = recorded_params(&requests, "turn/start");
-    assert_eq!(turns.len(), 3);
-    assert_eq!(turns[0]["cyberAccessProgram"], "standard");
-    assert_eq!(turns[1]["cyberAccessProgram"], "daybreakBlue");
-    assert_eq!(turns[2]["cyberAccessProgram"], "standard");
-    app.chat_widget
-        .set_feature_enabled(Feature::CliDaybreak, /*enabled*/ false);
-    for target in [thread_id, background_thread_id] {
-        app.submit_thread_op(&mut server, target, turn.clone())
-            .await?;
-    }
-    let turns = recorded_params(&requests, "turn/start");
-    assert!(turns[3]["cyberAccessProgram"].is_null());
-    assert!(turns[4]["cyberAccessProgram"].is_null());
-    app.chat_widget
-        .set_feature_enabled(Feature::CliDaybreak, /*enabled*/ true);
-    app.chat_widget.set_daybreak_enabled(/*enabled*/ true);
-    app.chat_widget
-        .set_feature_enabled(Feature::ApiKeyCyberAccessPrograms, /*enabled*/ false);
-    let mut models = app.chat_widget.model_catalog().models().to_vec();
-    for (name, cyber) in [
-        ("red", vec![CyberAccessProgram::DaybreakRed]),
-        ("empty", vec![]),
-    ] {
-        models.push(ModelPreset {
-            model: name.into(),
-            available_access_programs: Some(ModelAccessPrograms {
-                cyber,
-                daybreak_availability: Default::default(),
-            }),
-            ..models[0].clone()
-        });
-    }
-    app.chat_widget.update_account_state(
-        Some(crate::status::StatusAccountDisplay::ApiKey),
-        /*plan_type*/ None,
-        /*has_chatgpt_account*/ false,
-        /*has_codex_backend_auth*/ false,
-    );
-    assert!(!app.chat_widget.daybreak_enabled);
-    let request_id = std::iter::from_fn(|| events.try_recv().ok())
-        .filter_map(|event| match event {
-            AppEvent::FetchModels { request_id } => Some(request_id),
-            _ => None,
-        })
-        .last()
-        .expect("account model refresh");
-    let next_disable = |events: &mut tokio::sync::mpsc::UnboundedReceiver<_>| {
-        std::iter::from_fn(|| events.try_recv().ok())
-            .find(|event| matches!(event, AppEvent::DisableUnavailableDaybreak { .. }))
-    };
-    // A switch during discovery must wait for the current account's catalog.
-    app.chat_widget
-        .set_feature_enabled(Feature::ApiKeyCyberAccessPrograms, /*enabled*/ true);
-    app.chat_widget.set_daybreak_enabled(/*enabled*/ true);
-    let original_model = app.chat_widget.current_model().to_owned();
-    app.chat_widget.set_model("standard-only");
-    assert!(next_disable(&mut events).is_none());
-    assert!(app.chat_widget.on_models_loaded(request_id, Ok(models)));
-    assert!(matches!(next_disable(&mut events),
-        Some(AppEvent::DisableUnavailableDaybreak { thread_id: id, model })
-            if id == thread_id && model == "standard-only"
-    ));
-    for model in ["red", "empty", "unlisted", &original_model] {
-        app.chat_widget.set_model(model);
-    }
-    assert!(next_disable(&mut events).is_none());
-    for (cli_daybreak, api_key_cyber_access_programs, enabled) in [
-        (false, false, true),
-        (false, true, true),
-        (true, false, true),
-        (true, true, true),
-        (true, true, false),
-    ] {
-        app.chat_widget
-            .set_feature_enabled(Feature::CliDaybreak, cli_daybreak);
-        app.chat_widget.set_feature_enabled(
-            Feature::ApiKeyCyberAccessPrograms,
-            api_key_cyber_access_programs,
-        );
-        app.chat_widget.set_daybreak_enabled(enabled);
-        app.submit_thread_op(&mut server, thread_id, turn.clone())
-            .await?;
-    }
-    let turns = recorded_params(&requests, "turn/start");
-    assert_eq!(
-        turns[5..]
-            .iter()
-            .map(|turn| turn["cyberAccessProgram"].as_str())
-            .collect::<Vec<_>>(),
-        vec![None, None, None, Some("daybreakBlue"), Some("standard")]
-    );
-    while events.try_recv().is_ok() {}
-
-    let missing_thread_id = ThreadId::new();
-    app.bind_thread_view(Some(missing_thread_id));
-    assert!(
-        !app.persist_daybreak_selection(&mut server, missing_thread_id, /*enabled*/ true)
-            .await
-    );
-    assert!(next_history_message(&mut events).contains("Failed to read the thread"));
-    assert!(!app.chat_widget.daybreak_enabled);
-    assert!(!app.config.daybreak_enabled);
-
-    app.bind_thread_view(Some(thread_id));
-    app.persist_daybreak_selection(&mut server, thread_id, /*enabled*/ true)
-        .await;
-    assert!(next_history_message(&mut events).contains("Daybreak on"));
-    let defaults = recorded_params(&requests, "config/batchWrite");
-    app.chat_widget.set_model("standard-only");
-    let disable = next_disable(&mut events).expect("model switch disables Daybreak");
-    assert!(app.chat_widget.daybreak_enabled);
-    app.handle_event(&mut tui, &mut server, disable).await?;
-    let warning = next_history_message(&mut events);
-    insta::assert_snapshot!("daybreak_model_switch_warning", warning);
-    assert_eq!(
-        server
-            .thread_read(thread_id, /*include_turns*/ false)
-            .await?
-            .daybreak_enabled,
-        Some(false)
-    );
-    assert!(app.config.daybreak_enabled);
-    assert_eq!(recorded_params(&requests, "config/batchWrite"), defaults);
-    app.submit_thread_op(&mut server, thread_id, unsupported_turn)
-        .await?;
-    assert_eq!(
-        recorded_params(&requests, "turn/start")[turns.len()]["cyberAccessProgram"],
-        "standard"
-    );
-    app.chat_widget.set_model(&original_model);
-    assert!(!app.chat_widget.daybreak_enabled);
-    app.chat_widget.set_model("red");
-    while events.try_recv().is_ok() {}
-    app.chat_widget
-        .dispatch_command(crate::slash_command::SlashCommand::Daybreak);
-    insta::assert_snapshot!(
-        next_history_message(&mut events),
-        @"• red requires Daybreak. Use /model to choose a model with Standard access."
-    );
-    assert!(
-        !std::iter::from_fn(|| events.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::PersistDaybreakSelection { .. }))
-    );
-    let mut required_turn = turn;
-    let Op::UserTurn { model, .. } = &mut required_turn else {
-        unreachable!("expected user turn");
-    };
-    *model = "red".into();
-    let before = recorded_params(&requests, "turn/start");
-    app.chat_widget
-        .set_side_conversation_active(/*active*/ true);
-    app.submit_thread_op(&mut server, thread_id, required_turn.clone())
-        .await?;
-    insta::assert_snapshot!(
-        next_history_message(&mut events),
-        @"■ red requires Daybreak. Side chats need a model with Standard access."
-    );
-    app.chat_widget
-        .set_side_conversation_active(/*active*/ false);
-    app.submit_thread_op(&mut server, background_thread_id, required_turn.clone())
-        .await?;
-    assert_eq!(recorded_params(&requests, "turn/start"), before);
-    app.submit_thread_op(&mut server, thread_id, required_turn)
-        .await?;
-    assert_eq!(
-        recorded_params(&requests, "turn/start").last().unwrap()["cyberAccessProgram"],
-        "daybreakRed"
-    );
-    server.shutdown().await?;
-    proxy.await??;
-    Ok(())
 }
 
 async fn complete_managed_worktree_creation(
@@ -4956,6 +4818,7 @@ pub(super) enum HistoryCapabilities {
     LegacyDynamicToolsAndHistory,
     ForkHydrationFails,
     ReadAfterResumeFails,
+    FirstOverviewReadFails,
     ItemsListFails,
     ItemsAndSummaryTurnsFail,
     ThreadListFails,
@@ -4964,6 +4827,7 @@ pub(super) enum HistoryCapabilities {
     ThreadStartWhileShuttingDown,
     ThreadStartDuringLegacyShutdown,
     ConfigReadUnsupported(i64),
+    MissingDaybreakMetadata,
     ConfigReadFails,
     ConfigRequirementsReadFails,
     LegacyRateLimits,
@@ -5095,6 +4959,7 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
         let mut inventories = usize::from(failed_thread_name == Some("background"));
         let mut reject_detach = false;
         let mut reject_thread_list = history_capabilities == HistoryCapabilities::ThreadListFails;
+        let mut reject_overview_read = false;
         loop {
             let frame = tokio::select! {
                 frame = websocket.next() => frame,
@@ -5156,6 +5021,10 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
                     }
                     let request_id = request.id.clone();
                     let params = request.params.as_ref();
+                    if request.method == "thread/loaded/list" {
+                        reject_overview_read =
+                            history_capabilities == HistoryCapabilities::FirstOverviewReadFails;
+                    }
                     let legacy_history = matches!(
                         history_capabilities,
                         HistoryCapabilities::LegacyOnly
@@ -5211,6 +5080,8 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
                         || (history_capabilities == HistoryCapabilities::ItemsAndSummaryTurnsFail
                             && request.method == "thread/turns/list"
                             && params.is_some_and(|params| params["itemsView"] == "summary"))))
+                        || (request.method == "thread/read"
+                            && std::mem::take(&mut reject_overview_read))
                         || (history_capabilities == HistoryCapabilities::ReadAfterResumeFails
                             && request.method == "thread/read"
                             && request_sink
@@ -5450,6 +5321,15 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
                                     | ClientRequest::ThreadFork { .. }
                             ) || matches!(&request, ClientRequest::ThreadRead { params, .. } if params.include_turns);
                             let mut result = embedded.request(request).await?;
+                            if history_capabilities == HistoryCapabilities::MissingDaybreakMetadata
+                                && let Ok(value) = &mut result
+                                && let Some(thread) = value
+                                    .get_mut("thread")
+                                    .and_then(serde_json::Value::as_object_mut)
+                            {
+                                thread.remove("daybreakEnabled");
+                                thread.remove("daybreakProgramPropagationEnrolled");
+                            }
                             if returning_thread
                                 && let HistoryCapabilities::MismatchedThreadId(id) =
                                     history_capabilities
@@ -5575,6 +5455,47 @@ async fn make_history_test_app() -> Result<(Box<App>, tempfile::TempDir)> {
     app.config.codex_home = codex_home.path().to_path_buf().abs();
     app.config.sqlite = SqliteConfig::new_for_testing(codex_home.path().abs());
     Ok((app, codex_home))
+}
+
+#[tokio::test]
+async fn fork_keeps_a_collapsed_question_draft_in_the_source_chat() -> Result<()> {
+    let (mut app, _home) = make_history_test_app().await?;
+    let source = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "original")?;
+    let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    app.bind_test_backend(server.backend_id());
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let session = test_thread_session(source, app.config.cwd.to_path_buf());
+    app.enqueue_primary_thread_session(session, vec![]).await?;
+    let question = serde_json::from_value(serde_json::json!({
+        "type": "agentMessage", "id": "question", "text": "Where?",
+        "questions": [{"title": "Which region?"}]
+    }))?;
+    app.enqueue_thread_notification(source, turn_started_notification(source, "turn"))
+        .await?;
+    app.enqueue_thread_notification(source, completed_item(source, "turn", question))
+        .await?;
+    app.drain_active_thread_events(&mut tui).await?;
+    let expand = KeyEvent::new(KeyCode::Up, KeyModifiers::ALT);
+    app.chat_widget.handle_key_event(expand);
+    app.chat_widget.handle_paste("Northern Europe".into());
+    app.chat_widget
+        .handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
+    assert!(app.chat_widget.composer_is_empty());
+
+    Box::pin(app.handle_event(
+        &mut tui,
+        &mut server,
+        AppEvent::ForkCurrentSession { name: None },
+    ))
+    .await?;
+    assert_ne!(app.chat_widget.thread_id(), Some(source));
+    assert!(!app.chat_widget.needs_question_answer_history());
+    Box::pin(app.select_agents_overview_thread(&mut tui, &mut server, source)).await?;
+    app.chat_widget.handle_key_event(expand);
+    let popup = render_bottom_popup(&app.chat_widget, /*width*/ 80);
+    assert_eq!(popup.matches("Northern Europe").count(), 1, "{popup}");
+    server.shutdown().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -5792,7 +5713,7 @@ async fn first_prompt_counts_once_before_and_after_resume() -> Result<()> {
         .rebuild_config_for_cwd(app.config.cwd.to_path_buf())
         .await?;
     let metrics = Collector::new();
-    app.statusline_metrics = metrics.metrics(&mut app.config);
+    app.statusline_metrics = metrics.metrics();
     let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let saved = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "saved prompt")?;
@@ -6208,50 +6129,6 @@ async fn delete_current_thread_navigates_only_after_success() -> Result<()> {
     Ok(())
 }
 
-fn spawn_approved_task_tool_call(
-    app: &App,
-    app_server: &AppServerSession,
-    request_id: AppServerRequestId,
-    params: codex_app_server_protocol::DynamicToolCallParams,
-) {
-    let request_handle = app_server.request_handle();
-    let backend_id = app_server.backend_id();
-    let generation = uuid::Uuid::new_v4();
-    let app_event_tx = app.app_event_tx.for_backend(backend_id);
-    let status_updates = app.dynamic_tool_status_updates.subscribe();
-    let mut thread_start_params = crate::app_server_session::thread_start_params_from_config(
-        crate::app_server_session::LaunchOverrides::for_session(
-            &app.config,
-            app_server.thread_params_mode(),
-        ),
-        &app.config,
-        app_server.thread_params_mode(),
-        app_server.remote_cwd_override(),
-        /*session_start_source*/ None,
-    );
-    app_server
-        .thread_tool_transport()
-        .configure(&mut thread_start_params);
-    let features = app.config.features.get().clone();
-    tokio::spawn(async move {
-        let response = crate::dynamic_tools::execute(
-            request_handle,
-            params,
-            thread_start_params,
-            features,
-            status_updates,
-            Some(&app_event_tx),
-        )
-        .await;
-        app_event_tx.send(AppEvent::DynamicToolCallCompleted {
-            backend_id,
-            generation,
-            request_id,
-            response,
-        });
-    });
-}
-
 #[tokio::test]
 async fn external_transport_registers_dynamic_tools_and_finds_task_mentions() -> Result<()> {
     let (app, _codex_home) = make_history_test_app().await?;
@@ -6339,7 +6216,8 @@ async fn external_transport_registers_dynamic_tools_and_finds_task_mentions() ->
 
     let handle = restarted_app_server.request_handle();
     restarted_app_server.task_search.spawn(
-        handle,
+        vec![handle],
+        Arc::downgrade(&app.backend_registry.cloud_task_epoch),
         restarted_app_server.thread_tool_transport(),
         "bbd".to_string(),
         startup.session.thread_id,
@@ -6823,7 +6701,8 @@ async fn ag_task_mentions_check_the_current_thread_after_reattaching() -> Result
         let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
         tokio::time::pause();
         server.task_search.spawn(
-            server.request_handle(),
+            vec![server.request_handle()],
+            Arc::downgrade(&app.backend_registry.cloud_task_epoch),
             server.thread_tool_transport(),
             "Bluebird".to_string(),
             id,
@@ -6857,7 +6736,7 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths() 
 
 async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_scenario()
 -> Result<()> {
-    let (mut app, events, _ops) = Box::pin(make_test_app_with_channels()).await;
+    let (mut app, mut events, _ops) = Box::pin(make_test_app_with_channels()).await;
     // Invalid optional worktree settings must preserve both daemon start paths.
     let codex_home = tempdir()?;
     app.config.codex_home = codex_home.path().to_path_buf().abs();
@@ -6873,11 +6752,13 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
         /*failed_thread_name*/ None,
     ))
     .await?;
+    let sender = app.app_event_tx.for_backend(app_server.backend_id());
+    app.backend_registry.cloud_task_routing = sender.cloud_task_routing.clone();
     Box::pin(app_server.start_dynamic_tool_mcp(
         app.config.clone(),
         /*source_config*/ Default::default(),
         /*workspace_enabled*/ false,
-        app.app_event_tx.clone(),
+        sender,
         app.dynamic_tool_status_updates.clone(),
     ))
     .await?;
@@ -6953,6 +6834,15 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
         }
     }
 
+    let server_config =
+        |params: &serde_json::Value| params["config"]["mcp_servers.codex_tui"].clone();
+    let token = |params: &serde_json::Value| {
+        server_config(params)["http_headers"]["Authorization"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(token(&starts[0]) != token(&starts[1]));
     let mcp_url = starts[0]["config"]["mcp_servers.codex_tui"]["url"]
         .as_str()
         .expect("MCP server URL");
@@ -6981,10 +6871,7 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
     let resumed = recorded_params(&requests, "thread/resume")
         .pop()
         .expect("resumed task request");
-    assert_eq!(
-        resumed["config"]["mcp_servers.codex_tui"],
-        starts[0]["config"]["mcp_servers.codex_tui"]
-    );
+    assert!(token(&resumed) != token(&starts[0]));
     let mut attachment = app_server.attachment_view(delegation_source);
     Box::pin(attachment.resume_thread(
         &app.local_settings,
@@ -6996,28 +6883,19 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
     let reattached = recorded_params(&requests, "thread/resume")
         .pop()
         .expect("reattached task request");
-    assert_eq!(
-        reattached["config"]["mcp_servers.codex_tui"],
-        starts[0]["config"]["mcp_servers.codex_tui"]
-    );
+    assert!(server_config(&reattached) == server_config(&resumed));
     Box::pin(app_server.fork_thread(&app.local_settings, app.config.clone(), delegation_source))
         .await?;
     let forked = recorded_params(&requests, "thread/fork")
         .pop()
         .expect("forked task request");
-    assert_eq!(
-        forked["config"]["mcp_servers.codex_tui"],
-        starts[0]["config"]["mcp_servers.codex_tui"]
-    );
-    let authorization =
-        starts[0]["config"]["mcp_servers.codex_tui"]["http_headers"]["Authorization"]
-            .as_str()
-            .expect("MCP bearer token");
+    assert!(token(&forked) != token(&resumed));
+    let authorization = token(&resumed);
     let client = codex_http_client::HttpClientBuilder::new().build_direct()?;
-    let call_tool = |id: u32, tool: &'static str, arguments: serde_json::Value| {
+    let call_as = |id: u32, caller: ThreadId, tool: &'static str, arguments: serde_json::Value| {
         client
             .post(mcp_url)
-            .header("Authorization", authorization)
+            .header("Authorization", &authorization)
             .header("Accept", "application/json, text/event-stream")
             .header("MCP-Protocol-Version", "2026-07-28")
             .header("MCP-Method", "tools/call")
@@ -7030,13 +6908,61 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
                     "name": tool,
                     "arguments": arguments,
                     "_meta": {
-                        "threadId": delegation_source,
+                        "threadId": caller,
                         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
                         "io.modelcontextprotocol/clientCapabilities": {}
                     }
                 }
             }))
     };
+    // The credential belongs to delegation_source. Claiming the other legitimate
+    // local caller in MCP metadata must fail before the app looks up its grants.
+    let forged = call_as(
+        4,
+        thread_id,
+        "read_thread",
+        serde_json::json!({"threadId": startup.session.thread_id}),
+    )
+    .send()
+    .await?
+    .text()
+    .await?;
+    assert!(forged.contains("Unverified task caller"), "{forged}");
+    let call_tool = |id, tool, arguments| call_as(id, delegation_source, tool, arguments);
+    let valid = call_tool(5, "read_thread", serde_json::json!({"threadId": thread_id}))
+        .send()
+        .await?
+        .text()
+        .await?;
+    assert!(valid.contains("schemaVersion"), "{valid}");
+    // The UI loop isn't draining events (as when an external editor has focus).
+    // A local-only read must not enqueue a Cloud lookup and wait for its timeout.
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::ResolveCloudTaskRead { .. }))
+    );
+    let (cloud, _commands, _inbox) = crate::app::agents_overview::tests::overview_session_stub(
+        crate::backend_id::BackendId::new(),
+        crate::ThreadParamsMode::Cloud,
+    );
+    app.backend_registry.connect(&cloud);
+    let read = call_tool(6, "read_thread", serde_json::json!({"threadId": thread_id})).send();
+    let (response, ()) = tokio::join!(read, async {
+        let Some(AppEvent::ResolveCloudTaskRead {
+            caller,
+            target,
+            reply,
+            ..
+        }) = events.recv().await
+        else {
+            panic!("expected routing after discovery");
+        };
+        assert_eq!(caller, app_server.backend_id().thread(delegation_source));
+        assert_eq!(target, thread_id);
+        assert!(reply.send(Ok(None)).is_ok());
+    });
+    assert!(response?.text().await?.contains("schemaVersion"));
+    app.backend_registry.disconnect(cloud.backend_id());
     let transport = app_server.thread_tool_transport();
     let crate::dynamic_tools_mcp::ThreadToolTransport::Mcp(tool_server) = &transport else {
         panic!("expected the daemon task-tool bridge");
@@ -7119,10 +7045,7 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
         .expect("MCP child thread/start request");
     assert_eq!(child["dynamicTools"], serde_json::Value::Null);
     assert!(child["config"]["web_search"].is_null());
-    assert_eq!(
-        child["config"]["mcp_servers.codex_tui"],
-        starts[0]["config"]["mcp_servers.codex_tui"]
-    );
+    assert!(token(&child) != authorization);
     // Fork another task: this synthetic MCP call has no active turn to cut before.
     let fork_source =
         create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "Task to fork")?;
@@ -7163,10 +7086,7 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
     let forked = recorded_params(&requests, "thread/fork")
         .pop()
         .expect("MCP-created fork request");
-    assert_eq!(
-        forked["config"]["mcp_servers.codex_tui"],
-        starts[0]["config"]["mcp_servers.codex_tui"]
-    );
+    assert!(token(&forked) != authorization && token(&forked) != token(&child));
 
     app_server.shutdown().await?;
     proxy.await??;
@@ -7337,24 +7257,53 @@ async fn dynamic_tool_requests_ignore_other_namespaces_and_dispatch_tui_namespac
     use codex_app_server_protocol::AuthMode::ApiKey;
     use codex_app_server_protocol::AuthMode::Chatgpt;
 
+    let on = Some(true);
+    let blue = Some("daybreakBlue");
     for (
         rollout_enabled,
         auth_mode,
         api_key_cyber_access_programs,
+        configured_daybreak,
         history_capabilities,
         expected_program,
     ) in [
-        (true, Chatgpt, false, Current, Some("daybreakBlue")),
-        (false, Chatgpt, false, Current, None),
-        (true, ApiKey, false, Current, None),
-        (true, ApiKey, true, Current, Some("daybreakBlue")),
-        (true, Chatgpt, false, ConfigReadUnsupported(-32601), None),
-        (true, Chatgpt, false, ConfigReadUnsupported(-32600), None),
+        (true, Chatgpt, false, on, Current, blue),
+        (true, Chatgpt, false, None, Current, blue),
+        (false, Chatgpt, false, on, Current, None),
+        (true, ApiKey, false, on, Current, None),
+        (true, ApiKey, true, on, Current, blue),
+        (true, ApiKey, false, None, Current, None),
+        (true, ApiKey, true, None, Current, None),
+        (
+            true,
+            Chatgpt,
+            false,
+            on,
+            ConfigReadUnsupported(-32601),
+            None,
+        ),
+        (
+            true,
+            Chatgpt,
+            false,
+            on,
+            ConfigReadUnsupported(-32600),
+            None,
+        ),
+        (
+            true,
+            Chatgpt,
+            false,
+            None,
+            HistoryCapabilities::MissingDaybreakMetadata,
+            None,
+        ),
     ] {
         boxed_future!(check_dynamic_tool_requests(
             rollout_enabled,
             auth_mode,
             api_key_cyber_access_programs,
+            configured_daybreak,
             history_capabilities,
             expected_program,
         ))
@@ -7367,6 +7316,7 @@ async fn check_dynamic_tool_requests(
     rollout_enabled: bool,
     auth_mode: codex_app_server_protocol::AuthMode,
     api_key_cyber_access_programs: bool,
+    configured_daybreak: Option<bool>,
     history_capabilities: HistoryCapabilities,
     expected_program: Option<&str>,
 ) -> Result<()> {
@@ -7387,16 +7337,20 @@ async fn check_dynamic_tool_requests(
         model.available_access_programs =
             Some(codex_protocol::openai_models::ModelAccessPrograms {
                 daybreak_availability: Default::default(),
+                has_unknown_cyber_programs: false,
                 cyber: vec![codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue],
             });
     }
     let catalog_path = codex_home.path().join("models.json");
     std::fs::write(&catalog_path, serde_json::to_vec(&catalog)?)?;
     // The server's target-thread config may differ from the launching TUI's defaults.
+    let daybreak = configured_daybreak
+        .map(|enabled| format!("daybreak = {enabled}\n"))
+        .unwrap_or_default();
     std::fs::write(
         codex_home.path().join("config.toml"),
         format!(
-            "daybreak = true\nmodel_catalog_json = {:?}\nchatgpt_base_url = {backend_url:?}\ncli_auth_credentials_store = \"file\"\nopenai_base_url = {api_url:?}\nfeatures.cli_daybreak = {rollout_enabled}\nfeatures.api_key_cyber_access_programs = {api_key_cyber_access_programs}\n",
+            "{daybreak}model_catalog_json = {:?}\nchatgpt_base_url = {backend_url:?}\ncli_auth_credentials_store = \"file\"\nopenai_base_url = {api_url:?}\nfeatures.cli_daybreak = {rollout_enabled}\nfeatures.api_key_cyber_access_programs = {api_key_cyber_access_programs}\n",
             catalog_path.display().to_string()
         ),
     )?;
@@ -7643,7 +7597,7 @@ async fn check_dynamic_tool_requests(
     } else {
         serde_json::to_value(source_settings.sandbox)?
     };
-    spawn_approved_task_tool_call(
+    dynamic_tool_test_support::spawn_approved_task_tool_call(
         &app,
         &app_server,
         AppServerRequestId::Integer(103),
@@ -7727,8 +7681,7 @@ async fn check_dynamic_tool_requests(
     assert_eq!(
         recorded_params(&requests, "thread/start").last().unwrap()["daybreakEnabled"],
         serde_json::json!(
-            (rollout_enabled && history_capabilities == HistoryCapabilities::Current)
-                .then_some(true)
+            configured_daybreak.filter(|_| rollout_enabled && history_capabilities == HistoryCapabilities::Current)
         )
     );
     assert_eq!(
@@ -7779,12 +7732,23 @@ async fn check_dynamic_tool_requests(
 
     let config_path = codex_home.path().join("config.toml");
     let config = std::fs::read_to_string(&config_path)?;
-    std::fs::write(
-        &config_path,
-        config.replace("daybreak = true", "daybreak = false"),
-    )?;
+    if configured_daybreak.is_some() {
+        std::fs::write(
+            &config_path,
+            config.replacen("daybreak = true", "daybreak = false", 1),
+        )?;
+    } else if auth_mode == codex_app_server_protocol::AuthMode::ApiKey {
+        // Refreshed settings can advertise forwarding on a running session that started without it.
+        std::fs::write(
+            &config_path,
+            config.replace(
+                "features.api_key_cyber_access_programs = false",
+                "features.api_key_cyber_access_programs = true",
+            ),
+        )?;
+    }
 
-    spawn_approved_task_tool_call(
+    dynamic_tool_test_support::spawn_approved_task_tool_call(
         &app,
         &app_server,
         AppServerRequestId::Integer(104),
@@ -7946,6 +7910,8 @@ async fn older_pagination_reconciles_review_prompts_across_page_boundaries() -> 
             memory_citation: None,
             delivery: None,
             questions: None,
+            content_format: None,
+            rendering: None,
         })
     }));
     items.extend([
@@ -8150,6 +8116,8 @@ async fn transcript_alt_beginning_loads_every_older_history_page() -> Result<()>
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                content_format: None,
+                rendering: None,
             }),
             started_at_ms: None,
             completed_at_ms: 0,
@@ -8211,6 +8179,7 @@ async fn transcript_alt_beginning_loads_every_older_history_page() -> Result<()>
         &mut app_server,
         AppEvent::ExportTranscript {
             destination: TranscriptExportDestination::File(export_path.clone()),
+            loaded_only: false,
         },
     ))
     .await?;
@@ -8243,8 +8212,7 @@ async fn transcript_alt_beginning_loads_every_older_history_page() -> Result<()>
         &mut tui,
         &mut app_server,
         TuiEvent::Key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::ALT)),
-    )
-    .await?;
+    )?;
     while app_server.has_older_history(thread_id) {
         let event = tokio::time::timeout(Duration::from_secs(5), app_event_rx.recv())
             .await?
@@ -8368,7 +8336,7 @@ async fn remote_legacy_history_start_negotiates_once_for_resume_and_fork() -> Re
         codex_app_server_protocol::ThreadStartParams::default(),
         app.config.features.get().clone(),
         status_updates,
-        /*app_event_tx*/ None,
+        /*origin*/ None,
     )
     .await;
     assert!(response.success, "{response:?}");
@@ -8572,6 +8540,8 @@ async fn underfilled_scrollback_fetches_older_pages_without_opening_the_transcri
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                content_format: None,
+                rendering: None,
             }),
             started_at_ms: None,
             completed_at_ms: 0,
@@ -8979,6 +8949,10 @@ async fn agents_overview_seeds_loaded_threads_when_recent_listing_is_unavailable
             vec!["recency_at", "recency_at", "updated_at", "updated_at"],
         ),
         (
+            HistoryCapabilities::FirstOverviewReadFails,
+            vec!["recency_at", "recency_at"],
+        ),
+        (
             HistoryCapabilities::ThreadListFails,
             vec!["recency_at", "recency_at", "recency_at"],
         ),
@@ -8993,7 +8967,34 @@ async fn agents_overview_seeds_loaded_threads_when_recent_listing_is_unavailable
             LoaderOverrides::default(),
         )
         .await?;
-        let started = app_server.start_thread(&app.config).await?;
+        if capabilities == HistoryCapabilities::ThreadListFails {
+            // Saved turns alone do not establish a task during discovery.
+            for mode in [ThreadHistoryMode::Legacy, ThreadHistoryMode::Paginated] {
+                let hidden = create_history_rollout(&app.config, mode, /*preview*/ "")?;
+                let model = app.resume_model_settings(&app.config);
+                app_server
+                    .resume_thread(&app.local_settings, app.config.clone(), hidden, model)
+                    .await?;
+            }
+        }
+        let fail_read = capabilities == HistoryCapabilities::FirstOverviewReadFails;
+        let id = if fail_read {
+            // A name makes this editor a task, even without a preview in recent history.
+            let id = app_server
+                .start_thread(&app.config)
+                .await?
+                .session
+                .thread_id;
+            app_server.thread_set_name(id, "Named task".into()).await?;
+            id
+        } else {
+            let id = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "Saved task")?;
+            let model = app.resume_model_settings(&app.config);
+            app_server
+                .resume_thread(&app.local_settings, app.config.clone(), id, model)
+                .await?;
+            id
+        };
         app.app_server_target = AppServerTarget::LocalDaemon {
             allow_embedded_fallback: true,
             endpoint: crate::RemoteAppServerEndpoint::UnixSocket {
@@ -9003,8 +9004,11 @@ async fn agents_overview_seeds_loaded_threads_when_recent_listing_is_unavailable
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         app.app_event_tx = AppEventSender::new(tx);
         for attempt in 0..2 {
-            if attempt == 0 {
+            if attempt == 0 && !fail_read {
                 app.refresh_agents_overview_threads(&app_server);
+            } else if attempt == 1 && fail_read {
+                // A failed read must retry without a notification or reopening the overview.
+                assert!(app.agents_overview.active_refresh.is_some());
             } else {
                 app.open_agents_overview(&app_server);
             }
@@ -9014,6 +9018,10 @@ async fn agents_overview_seeds_loaded_threads_when_recent_listing_is_unavailable
                 panic!("expected overview result")
             };
             app.apply_agents_overview_thread_refresh(&app_server, request_id, result);
+            if fail_read && attempt == 0 {
+                assert!(app.threads.overview.threads.is_empty());
+                continue;
+            }
             assert_eq!(
                 app.threads
                     .overview
@@ -9021,7 +9029,7 @@ async fn agents_overview_seeds_loaded_threads_when_recent_listing_is_unavailable
                     .keys()
                     .copied()
                     .collect::<Vec<_>>(),
-                vec![started.session.thread_id]
+                vec![id]
             );
             let initial_list_failed =
                 attempt == 0 && capabilities == HistoryCapabilities::ThreadListFails;
@@ -9041,7 +9049,7 @@ async fn agents_overview_seeds_loaded_threads_when_recent_listing_is_unavailable
                     AppServerEvent::ServerNotification(Box::new(
                         ServerNotification::ThreadStatusChanged(
                             codex_app_server_protocol::ThreadStatusChangedNotification {
-                                thread_id: started.session.thread_id.to_string(),
+                                thread_id: id.to_string(),
                                 status: codex_app_server_protocol::ThreadStatus::Idle,
                             },
                         ),
@@ -9050,6 +9058,21 @@ async fn agents_overview_seeds_loaded_threads_when_recent_listing_is_unavailable
                 .await;
                 assert!(app.agents_overview.active_refresh.is_none());
             }
+        }
+        if capabilities == HistoryCapabilities::ThreadListFails {
+            let rows = &app.threads.overview.threads;
+            let titles = app
+                .agents_overview
+                .visible_thread_ids
+                .iter()
+                .map(|id| rows[id].as_ref().unwrap().preview.as_str())
+                .collect::<Vec<_>>();
+            insta::assert_snapshot!(format!("{titles:?}"), @r#"["Saved task"]"#);
+        }
+        if fail_read {
+            assert_eq!(recorded_params(&requests, "thread/loaded/list").len(), 1);
+            assert_eq!(app.agents_overview.visible_thread_ids, [id]);
+            assert_eq!(recorded_params(&requests, "thread/read").len(), 2);
         }
         let list_requests = recorded_params(&requests, "thread/list");
         let mut sort_keys = list_requests
@@ -9305,7 +9328,10 @@ async fn managed_worktree_transitions_bind_owner_and_preserve_only_fork_history(
     let project_pool = dunce::canonicalize(root.path())?.join("project-pool");
     fs::create_dir_all(&home)?;
     fs::create_dir_all(source.join(".codex"))?;
-    fs::write(home.join("config.toml"), "[features]\nworktrees = true\n")?;
+    fs::write(
+        home.join("config.toml"),
+        "[features]\nworktrees = true\napi_key_model_discovery = true\n",
+    )?;
     crate::legacy_core::config::set_project_trust_level(
         &home,
         &source,
@@ -9382,11 +9408,29 @@ model_reasoning_effort = "low"
         ("gpt-5.4", "openai", Some(ReasoningEffortConfig::Low))
     );
     // Provider selection belongs to host config, not project config.
+    let gateway = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::path("/v1/models"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(crate::test_support::provider_catalog("gateway-model")?),
+        )
+        .mount(&gateway)
+        .await;
     let host_config = home.join("config.toml");
     let contents = fs::read_to_string(&host_config)?;
     fs::write(
         host_config,
-        format!("model_provider = \"ollama\"\n{contents}"),
+        format!(
+            r#"model_provider = "gateway"
+{contents}
+[model_providers.gateway]
+name = "Gateway"
+base_url = "{url}/v1"
+model_catalog_url = "{url}/v1/models"
+experimental_bearer_token = "test"
+"#,
+            url = gateway.uri(),
+        ),
     )?;
     let original = app.chat_widget.thread_id().expect("original thread");
     server.thread_inject_items(original, vec![serde_json::from_value(serde_json::json!({
@@ -9566,6 +9610,8 @@ terminal_visualization_instructions = true
         cwd: stale_cwd,
         owner: crate::worktree_browser::Owner::None,
     });
+    // Only a fresh checkout should replace the committed model with the gateway default.
+    server.catalogs.bootstrap_provider = Some("gateway".into());
     // Another client can move the active chat while the app still caches the previous cwd.
     app.config.cwd = home.clone().abs();
     // Only the dirty source names this profile. The checkout uses its committed settings.
@@ -9633,9 +9679,13 @@ terminal_visualization_instructions = true
                 params[0]["modelProvider"].as_str(),
                 params[0]["config"]["model_reasoning_effort"].as_str(),
             ],
-            [Some("gpt-5.2"), fork.then_some("ollama"), Some("high")]
+            if fork {
+                [Some("gpt-5.2"), Some("gateway"), Some("high")]
+            } else {
+                [Some("gateway-model"), Some("gateway"), Some("medium")]
+            }
         );
-        assert_eq!(app.config.model_provider_id, "ollama");
+        assert_eq!(app.config.model_provider_id, "gateway");
         // Injection flushes and materializes a new thread's otherwise lazy rollout.
         server.thread_inject_items(replacement, vec![serde_json::from_value(serde_json::json!({
             "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": format!("replacement persistence probe {mode:?}")}]
@@ -10526,7 +10576,7 @@ fn fresh_session_keeps_its_name_and_draft_when_cycling_backends() -> Result<()> 
                     codex_app_server_protocol::ThreadStartedNotification { thread: thread.clone() },
                 ));
                 let retained_thread = ThreadId::new();
-                let mut retained = thread;
+                let mut retained = thread.clone();
                 retained.id = retained_thread.to_string();
                 retained.name = Some("Other conversation".to_string());
                 app.threads.overview.threads.insert(retained_thread, Some(retained));
@@ -10565,6 +10615,8 @@ fn fresh_session_keeps_its_name_and_draft_when_cycling_backends() -> Result<()> 
                     Ok(saved["tui"]["default_hosts"].clone().try_into()?)
                 };
                 assert!(app.backend_draft().is_some());
+                let stale_request = uuid::Uuid::new_v4();
+                app.agents_overview.active_refresh = Some((stale_request, source));
                 app.start_new_session_on_other_backend(
                     &mut tui,
                     &mut backends,
@@ -10573,6 +10625,19 @@ fn fresh_session_keeps_its_name_and_draft_when_cycling_backends() -> Result<()> 
                 )
                 .await
                 .expect("switch the named conversation with its draft");
+                // The source's response may already be queued when the switch succeeds.
+                app.apply_agents_overview_thread_refresh(
+                    backends.session_at(backends.registered_slot(source)),
+                    stale_request,
+                    Ok(crate::app_event::AgentsOverviewThreadRefresh {
+                        cleared_unread: Vec::new(),
+                        threads: [(thread_id, Some((thread, false, None)))].into(),
+                        last_messages: Default::default(),
+                        recent_seed_complete: true,
+                        discovery: None,
+                        pinned_thread_ids: None,
+                    }),
+                );
                 assert_eq!(app.selected_backend_id(), destination);
                 expected_defaults.get_mut(&project_key).unwrap().insert(
                     "chatgpt:user-a".to_string(), "remote.work".to_string(),
@@ -11148,6 +11213,8 @@ async fn command_center_read_only_open_requests_and_failure_preservation() -> Re
                             memory_citation: None,
                             delivery: None,
                             questions: None,
+                            content_format: None,
+                            rendering: None,
                         }),
                         started_at_ms: None,
                         completed_at_ms: 0,

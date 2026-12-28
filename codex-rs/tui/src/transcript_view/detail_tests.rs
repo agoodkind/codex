@@ -138,12 +138,15 @@ fn ag_expanded_image_keeps_bar_when_scrolled() {
 #[test]
 fn ag_expanded_diff_keeps_color_inside_the_bar() {
     let patch = crate::history_cell::new_patch_event(
-        std::collections::HashMap::from([(
-            std::path::PathBuf::from("test.rs"),
-            crate::diff_model::FileChange::Add {
-                content: "let value = 42;\n".into(),
-            },
-        )]),
+        codex_app_server_protocol::convert_patch_changes(
+            &std::collections::HashMap::from([(
+                std::path::PathBuf::from("test.rs"),
+                codex_protocol::protocol::FileChange::Add {
+                    content: "let value = 42;\n".into(),
+                },
+            )]),
+            None,
+        ),
         std::path::Path::new("/project"),
     );
     let plain = TextLayout::new(patch.expanded_hyperlink_lines(42), 42);

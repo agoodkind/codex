@@ -1051,22 +1051,14 @@ mod tests {
 
     #[tokio::test]
     async fn ag_queued_call_stays_cancelled_after_switching_back() -> anyhow::Result<()> {
-        use crate::session::tests::HeldStepTask;
-        use crate::state::TaskKind;
+        use crate::state::TurnKind;
         use codex_protocol::config_types::ModeKind;
 
         let (session, turn, _events) =
             crate::session::tests::make_session_and_context_with_rx().await;
         let finish = Arc::new(Notify::new());
         session
-            .spawn_task(
-                Arc::clone(&turn),
-                Vec::new(),
-                HeldStepTask {
-                    kind: TaskKind::Regular,
-                    finish: Arc::clone(&finish),
-                },
-            )
+            .spawn_held_turn(Arc::clone(&turn), TurnKind::Regular, Arc::clone(&finish))
             .await;
         let step = session
             .capture_step_context(Arc::clone(&turn), &CancellationToken::new())

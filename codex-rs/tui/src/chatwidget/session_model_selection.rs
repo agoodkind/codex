@@ -67,6 +67,7 @@ impl ChatWidget {
         // [ag] A side chat can change its model without changing the default for new chats.
         self.side_conversation_active()
             || !self.model_catalog.is_default_provider()
+            || self.model_catalog.source_changed(&self.config)
             || (self.model_catalog.provider().is_none()
                 && self.thread_params_mode != crate::ThreadParamsMode::Cloud)
     }

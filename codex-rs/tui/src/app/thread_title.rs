@@ -1,8 +1,8 @@
 //! Structured-output schema and validation for generated TUI thread titles.
 //!
 //! Automatic titles use the first prompt as a fallback. Cloud reads it from saved history.
-//! A saved side chat may also replace the name it inherited at fork. Manual
-//! renames cancel pending requests; canceled events cannot affect newer requests.
+//! A saved side chat may also replace the name it inherited at fork. Manual renames
+//! cancel pending requests so stale results cannot affect newer ones.
 
 use super::App;
 use crate::app_event::AppEvent;
@@ -20,6 +20,9 @@ use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadItemsListResponse;
 use codex_app_server_protocol::UserInput;
 use codex_protocol::ThreadId;
+use codex_protocol::config_types::CollaborationMode;
+use codex_protocol::config_types::ModeKind;
+use codex_protocol::config_types::Settings;
 use codex_protocol::openai_models::ReasoningEffort;
 use pulldown_cmark::Event;
 use pulldown_cmark::Parser;
@@ -38,7 +41,7 @@ pub(super) use fork::review_prompt;
 
 pub(super) const THREAD_TITLE_MAX_CHARS: usize = 36;
 const THREAD_TITLE_MODEL: &str = "gpt-5.6-luna";
-pub(super) const THREAD_TITLE_PROMPT_MAX_BYTES: usize = 960;
+const TITLE_INPUT_MAX_CHARS: usize = 2_000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -191,6 +194,22 @@ impl App {
             }
         };
         let config = self.chat_widget.config_ref();
+        // Only a model replacement invalidates the saved effort. A provider
+        // edit (for example, a rename) can leave both preferences valid.
+        let (effort, provider_model) = if effort.is_none()
+            && let Some(crate::app_server_session::ProviderModelFallback {
+                provider,
+                model: selected,
+            }) = &self.provider_fallback
+            && provider == &config.model_provider_id
+            && selected == &model
+        {
+            let effort = self.chat_widget.current_reasoning_effort();
+            let provider_model = effort.is_none().then(|| model.clone());
+            (effort, provider_model)
+        } else {
+            (effort, None)
+        };
         let options = TemporaryStructuredThreadOptions {
             kind: TemporaryThreadKind::Title,
             model,
@@ -218,6 +237,7 @@ impl App {
                 expected_name,
                 fallback_title,
                 effort,
+                provider_model,
                 result,
             });
         });
@@ -235,6 +255,7 @@ impl App {
         expected_name: Option<String>,
         fallback_title: Option<String>,
         effort: Option<ReasoningEffort>,
+        provider_model: Option<String>,
         result: Result<String, String>,
         cancellation: CancellationToken,
     ) {
@@ -299,14 +320,25 @@ impl App {
             .map(|view| (view.chat_widget.fork.background_usage.clone(), "Titles"));
         let event_sender = self.backend_completion_sender(backend_id);
         tokio::spawn(async move {
+            let mut params = TemporaryThreadKind::Title.turn_params(
+                temporary_thread_id.to_string(),
+                prompt,
+                thread_title_output_schema(),
+                effort,
+            );
+            // Omitting effort alone inherits config.toml. Explicitly request
+            // the selected model's own default, just as a normal chat does.
+            params.collaboration_mode = provider_model.map(|model| CollaborationMode {
+                mode: ModeKind::Default,
+                settings: Settings {
+                    model,
+                    reasoning_effort: None,
+                    developer_instructions: None,
+                },
+            });
             let result = run_temporary_structured_turn(
                 request_handle,
-                TemporaryThreadKind::Title.turn_params(
-                    temporary_thread_id.to_string(),
-                    prompt,
-                    thread_title_output_schema(),
-                    effort,
-                ),
+                params,
                 receiver,
                 cancellation.clone(),
                 usage,
@@ -410,8 +442,7 @@ fn thread_title_instructions() -> String {
 /// Desktop shows a single line from the first message until a generated title is available.
 fn fallback_thread_title(message: &str) -> Option<String> {
     const MAX_CHARS: usize = 60;
-    const INPUT_CHAR_LIMIT: usize = 2_000;
-    let excerpt: String = message.trim().chars().take(INPUT_CHAR_LIMIT).collect();
+    let excerpt = title_excerpt(message);
     let mut text = String::new();
     for event in Parser::new(&excerpt) {
         match event {
@@ -436,19 +467,14 @@ fn fallback_thread_title(message: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-/// Build a bounded title request without truncating a Unicode character.
+fn title_excerpt(text: &str) -> String {
+    text.trim().chars().take(TITLE_INPUT_MAX_CHARS).collect()
+}
+
 pub(super) fn thread_title_prompt(user_message: &str) -> String {
     let instructions = thread_title_instructions();
-    let prefix = format!("{instructions}\n\nUser prompt:\n");
-    let remaining_bytes = THREAD_TITLE_PROMPT_MAX_BYTES.saturating_sub(prefix.len());
-    let user_message = user_message
-        .trim()
-        .char_indices()
-        .take_while(|(index, character)| index + character.len_utf8() <= remaining_bytes)
-        .map(|(_, character)| character)
-        .collect::<String>();
-
-    format!("{prefix}{user_message}")
+    let context = json!({ "user": title_excerpt(user_message) });
+    format!("{instructions}\n\nUser prompt:\n{context}")
 }
 
 pub(super) fn user_message_text(content: &[UserInput]) -> Option<String> {

@@ -177,11 +177,14 @@ pub(super) fn completed_item(
                 memory_citation: event.memory_citation.clone(),
                 delivery: event.delivery,
                 questions: event.questions.clone(),
+                content_format: None,
+                rendering: None,
             }),
             None,
         )),
         EventMsg::PatchApplyEnd(event) => Some((
             TurnItem::FileChange(FileChangeItem {
+                environment_cwd: event.environment_cwd.clone(),
                 id: event.call_id.clone(),
                 changes: event.changes.clone(),
                 status: Some(event.status.clone()),
@@ -250,6 +253,8 @@ pub(super) fn completed_item(
                 transparent_background: event.transparent_background,
                 failure: event.failure.clone(),
                 saved_path: event.saved_path.clone(),
+                saved_path_display: None,
+                saved_path_uri: event.saved_path_uri.clone(),
                 input_images: event.input_images.clone(),
                 imagegen_request_id: None,
                 generation_id: event.generation_id.clone(),

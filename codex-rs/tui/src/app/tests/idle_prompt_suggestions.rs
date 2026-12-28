@@ -271,6 +271,7 @@ async fn check_background_replies(storage: SideChatStorage) -> Result<()> {
             moderation: None,
             delivery: None,
             questions: None,
+            intelligent_ui: None,
             memory_citation: None,
         };
         app.enqueue_thread_notification(

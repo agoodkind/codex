@@ -56,7 +56,6 @@ use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
-use codex_protocol::items::ContextCompactionItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::AudioReference;
@@ -225,7 +224,7 @@ async fn run_remote_compact_task_inner(
         }
     }
     let started_item = if candidate.is_none() && !sess.defer_compaction_start(turn_context, phase) {
-        let item = TurnItem::ContextCompaction(ContextCompactionItem::new());
+        let item = crate::compact::new_compaction_item(sess);
         sess.emit_turn_item_started(turn_context, &item).await;
         Some(item)
     } else {
@@ -1658,6 +1657,7 @@ mod tests {
             Ok(ResponseEvent::Completed {
                 interrupted: false,
                 response_id: "compact".into(),
+                cyber_access_program: None,
                 token_usage: Some(usage.clone()),
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1806,6 +1806,7 @@ mod tests {
             event: Ok(ResponseEvent::Completed {
                 interrupted: false,
                 response_id: "resp-compact".into(),
+                cyber_access_program: None,
                 token_usage: provider_usage.clone(),
                 usage_metadata: None,
                 reasoning_removals: None,
@@ -1876,6 +1877,7 @@ mod tests {
             Ok(ResponseEvent::Completed {
                 interrupted: false,
                 response_id: "resp-compact".to_string(),
+                cyber_access_program: None,
                 token_usage: Some(TokenUsage {
                     input_tokens: 123_456,
                     cached_input_tokens: 7_890,

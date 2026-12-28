@@ -75,14 +75,14 @@ impl Session {
             ));
         }
         let _guard = thread_settings::acquire_persistence_lock(self).await;
-        let active = self.active_turn.lock().await;
-        let turn = active
-            .as_ref()
-            .and_then(|active| active.task.as_ref())
+        let mut active = self.active_turn.lock().await;
+        let running = active
+            .as_mut()
+            .and_then(|active| active.running_mut())
             .filter(|task| !task.cancellation_token.is_cancelled())
-            .map(|task| &task.turn_context)
-            .filter(|turn| turn.sub_id == expected_turn_id)
+            .filter(|task| task.turn_context.sub_id == expected_turn_id)
             .ok_or_else(|| CodexErr::InvalidRequest("This turn is no longer active.".into()))?;
+        let turn = &running.turn_context;
         if let Some(step) = agent_step
             && (!Arc::ptr_eq(&step.turn, turn) || step.collaboration_mode_changed())
         {
@@ -90,7 +90,7 @@ impl Session {
                 "The operator changed modes. Follow the current mode.".into(),
             ));
         }
-        let current = turn.next_step_settings.load_full();
+        let current = turn.next_step_settings();
         let live = current.selected_collaboration_mode();
         if live.mode == mode {
             return Ok(());
@@ -146,8 +146,10 @@ impl Session {
         let selected = Arc::make_mut(&mut config.step_settings);
         selected.collaboration_mode = selected.collaboration_mode.apply_mask(&mask);
         selected.effort_before_override = None;
-        turn.next_step_settings
-            .store(Arc::new(current.with_mode(live.apply_mask(&live_mask))));
+        super::turn_context::publish_next_step_settings(
+            running,
+            current.with_mode(live.apply_mask(&live_mask)),
+        );
         let after = notify.then(|| Self::build_effective_session_config(config));
         let snapshot = config.thread_settings_snapshot(&config.environments);
         drop(state);

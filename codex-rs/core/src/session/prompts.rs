@@ -69,7 +69,7 @@ impl CodexThread {
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.permissions.bind(id)?;
         let mut reply = ReplyTo::new(self, id, closed, Answer::Permissions);
-        if let Some(task) = active.as_ref()?.task.as_ref() {
+        if let Some(task) = active.as_ref()?.running() {
             reply.transferred = Some(super::turn_suspension::question::transferred(
                 &task.turn_context,
             ));
@@ -86,7 +86,7 @@ impl CodexThread {
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.questions.bind(id)?;
         let mut reply = ReplyTo::new(self, id, closed, Answer::Question);
-        if let Some(task) = active.as_ref()?.task.as_ref() {
+        if let Some(task) = active.as_ref()?.running() {
             reply.transferred = Some(super::turn_suspension::question::transferred(
                 &task.turn_context,
             ));
@@ -211,7 +211,7 @@ impl Session {
                 return;
             };
             // Clients treat errors as terminal. A finishing turn can still succeed.
-            let interrupt = serving.task.is_some();
+            let interrupt = serving.running().is_some();
             let msg = if interrupt {
                 EventMsg::PermissionReplyError { message }
             } else {
@@ -225,7 +225,7 @@ impl Session {
             if !interrupt {
                 return;
             }
-            (self.interrupt_task(active), request)
+            (self.interrupt_turn(active), request)
         };
         interrupt.await;
         // Let the task observe cancellation before dropping its reply sender.

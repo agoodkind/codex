@@ -1289,7 +1289,7 @@ pub(crate) async fn apply_bespoke_event_handling(
     }
 }
 
-async fn track_and_send_thread_notification(
+pub(crate) async fn track_and_send_thread_notification(
     thread_state: &Arc<Mutex<ThreadState>>,
     outgoing: &ThreadScopedOutgoingMessageSender,
     notification: ServerNotification,
@@ -1556,7 +1556,14 @@ async fn handle_turn_complete(
 
     let (status, error, last_agent_message) = match turn_summary.last_error {
         Some(error) => (TurnStatus::Failed, Some(error), None),
-        None => (TurnStatus::Completed, None, turn_summary.last_agent_message),
+        None => (
+            TurnStatus::Completed,
+            None,
+            turn_summary
+                .last_agent_message
+                .as_ref()
+                .map(ThreadItem::from),
+        ),
     };
 
     let notification = turn_completed_notification(
@@ -3658,6 +3665,8 @@ mod tests {
                         memory_citation: None,
                         delivery: None,
                         questions: None,
+                        content_format: None,
+                        rendering: None,
                     }),
                     started_at_ms: Some(42_123),
                     completed_at_ms: 42_200,
@@ -3680,6 +3689,8 @@ mod tests {
                         memory_citation: None,
                         delivery: None,
                         questions: None,
+                        content_format: None,
+                        rendering: None,
                     }),
                     started_at_ms: Some(42_321),
                     completed_at_ms: 42_400,

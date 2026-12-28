@@ -526,11 +526,16 @@ async fn cloud_fresh_session_refreshes_account_without_project_config() -> Resul
         let (mut app, mut events, _ops) = make_test_app_with_channels().await;
         app.app_server_target = AppServerTarget::Cloud;
         app.local_settings.tui.show_tooltips = false;
-        *app.model_catalog.provider_write.lock().await = provider_may_have_changed;
+        if provider_may_have_changed {
+            *app.model_catalog.provider_write.lock().await =
+                crate::model_catalog::ProviderChange::Unconfirmed;
+        }
         let id = ThreadId::new();
         let mut session = test_thread_session(id, app.config.cwd.to_path_buf());
         session.model_provider_id = provider.into();
         let prepared = PreparedFreshSession {
+            provider_fallback: None,
+            provider_warning: None,
             thread: Box::new(crate::app::agents_overview::tests::overview_thread(
                 id,
                 /*parent_thread_id*/ None,
@@ -661,7 +666,8 @@ async fn new_session_on_same_provider_preserves_quota_and_pending_recovery() -> 
         endpoint: crate::resolve_remote_addr("ws://127.0.0.1:4500")?,
     };
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    *app.model_catalog.provider_write.lock().await = true;
+    *app.model_catalog.provider_write.lock().await =
+        crate::model_catalog::ProviderChange::Unconfirmed;
     Box::pin(app.start_fresh_session(
         &mut tui,
         &mut server,
@@ -2062,6 +2068,7 @@ async fn check_resumed_backend_handoff(running: bool) -> Result<()> {
         .thread_read(resumed_id, /*include_turns*/ false)
         .await?;
     app.claim_thread_owner(destination_id.thread(resumed_id))?;
+    app.threads.overview.established_tasks.insert(resumed_id);
     app.threads
         .overview
         .threads
@@ -2967,6 +2974,8 @@ async fn fresh_session_saves_input_restored_by_a_queued_interrupt() -> Result<()
     let mut session = test_thread_session(ThreadId::new(), cwd);
     session.model_provider_id = app.chat_widget.quota_provider_id().to_owned();
     let prepared = PreparedFreshSession {
+        provider_fallback: None,
+        provider_warning: None,
         thread: Box::new(crate::app::agents_overview::tests::overview_thread(
             session.thread_id,
             /*parent_thread_id*/ None,
@@ -3681,5 +3690,16 @@ async fn cloud_switch_wait_displays_pending_submission_hint() -> Result<()> {
     let _ = finish_failed_cloud_switch(&mut app, &mut tui, tokio_stream::empty()).await;
     assert!(!app.chat_widget.cloud_submission_pending());
     assert_eq!(app.chat_widget.composer_text_with_pending(), "/plan it");
+    tui.pause_events();
+    app.app_server_target = AppServerTarget::Cloud;
+    app.chat_widget.thread_params_mode = crate::ThreadParamsMode::Cloud;
+    app.chat_widget.fork_in_progress = true;
+    let fork = std::future::pending::<Result<()>>();
+    let wait = cloud_switch_wait::wait_for_fork(&mut app, &mut tui, fork);
+    assert!(futures::poll!(std::pin::pin!(wait)).is_pending());
+    let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80);
+    insta::assert_snapshot!(rendered.lines().find(|line| line.contains("Forking")).unwrap().trim(), @"Forking conversation…");
+    app.chat_widget.show_external_writer_thread();
+    insta::assert_snapshot!(render_bottom_popup(&app.chat_widget, /*width*/ 80).trim(), @"Forking conversation…");
     Ok(())
 }

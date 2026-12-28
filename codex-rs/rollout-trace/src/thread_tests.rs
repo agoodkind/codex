@@ -474,7 +474,7 @@ fn intercepted_exec_records_patch_without_a_terminal() -> anyhow::Result<()> {
     trace.flush()?;
     let before = replay_bundle(&bundle)?.tool_calls["patch-call"].clone();
     let changes = HashMap::from([(
-        PathBuf::from("hello.txt"),
+        "hello.txt".to_string(),
         FileChange::Add {
             content: "hello\n".to_string(),
         },
@@ -482,6 +482,7 @@ fn intercepted_exec_records_patch_without_a_terminal() -> anyhow::Result<()> {
     trace.record_tool_call_event(
         "turn-1",
         &EventMsg::PatchApplyBegin(PatchApplyBeginEvent {
+            environment_cwd: None,
             call_id: "patch-call".to_string(),
             turn_id: "turn-1".to_string(),
             auto_approved: true,
@@ -491,6 +492,7 @@ fn intercepted_exec_records_patch_without_a_terminal() -> anyhow::Result<()> {
     trace.record_tool_call_event(
         "turn-1",
         &EventMsg::PatchApplyEnd(PatchApplyEndEvent {
+            environment_cwd: None,
             call_id: "patch-call".to_string(),
             turn_id: "turn-1".to_string(),
             stdout: "Success".to_string(),

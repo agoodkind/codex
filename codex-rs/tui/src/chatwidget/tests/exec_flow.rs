@@ -235,6 +235,11 @@ async fn exploration_nonzero_exits_remain_visible_beside_successful_reads() {
         let item = begin_exec(&mut chat, id, command);
         end_exec(&mut chat, item, "", "", exit_code);
     }
+    let mut declined = begin_exec(&mut chat, "call-declined", "cat private.txt");
+    if let AppServerThreadItemPayload::CommandExecution { status, .. } = &mut declined {
+        *status = AppServerCommandExecutionStatus::Declined;
+    }
+    handle_exec_end(&mut chat, declined);
     insta::assert_snapshot!(active_blob(&chat));
     insta::assert_snapshot!(
         "compact_exploration_with_failures",
@@ -430,11 +435,17 @@ async fn replayed_commands_preserve_individual_output_and_failure_status() {
         *exit_code = Some(7);
     }
     if let AppServerThreadItemPayload::CommandExecution {
-        status, exit_code, ..
+        status,
+        exit_code,
+        aggregated_output,
+        duration_ms,
+        ..
     } = &mut declined
     {
         *status = AppServerCommandExecutionStatus::Declined;
-        *exit_code = None;
+        *exit_code = Some(-1);
+        *aggregated_output = Some("exec command rejected by user".into());
+        *duration_ms = Some(0);
     }
     let turn = AppServerTurn {
         items: vec![
@@ -487,8 +498,8 @@ failure
 ✗ (7) • 5ms
 
 $ printf declined
-declined
-✗ (1) • 5ms
+exec command rejected by user
+Declined
 ");
 }
 
@@ -961,11 +972,11 @@ async fn final_worked_for_uses_cumulative_turn_duration_snapshot() {
             .reset_status_timer(Duration::from_secs(/*secs*/ 125));
         handle_agent_message_delta(&mut chat, "Final response.\n");
         chat.on_commit_tick();
-        assert!(!chat.bottom_pane.status_indicator_visible());
+        assert!(chat.bottom_pane.status_indicator_visible());
 
         complete_assistant_message(
             &mut chat,
-            "msg-final",
+            "msg-1",
             "Final response.",
             Some(MessagePhase::FinalAnswer),
         );
@@ -1615,7 +1626,9 @@ async fn approval_modal_patch_snapshot() -> anyhow::Result<()> {
     let ev = ApplyPatchApprovalRequestEvent {
         call_id: "call-approve-patch".into(),
         turn_id: "turn-approve-patch".into(),
-        changes,
+        changes: codex_app_server_protocol::convert_patch_changes(
+            &changes, /*environment_cwd*/ None,
+        ),
         reason: Some("The model wants to apply changes".into()),
         grant_root: Some(test_path_buf("/tmp/project")),
     };
@@ -1739,7 +1752,9 @@ async fn apply_patch_events_emit_history_cells() {
     let ev = ApplyPatchApprovalRequestEvent {
         call_id: "c1".into(),
         turn_id: "turn-c1".into(),
-        changes,
+        changes: codex_app_server_protocol::convert_patch_changes(
+            &changes, /*environment_cwd*/ None,
+        ),
         reason: None,
         grant_root: None,
     };
@@ -1820,7 +1835,10 @@ async fn apply_patch_manual_approval_adjusts_header() {
         ApplyPatchApprovalRequestEvent {
             call_id: "c1".into(),
             turn_id: "turn-c1".into(),
-            changes: proposed_changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &proposed_changes,
+                /*environment_cwd*/ None,
+            ),
             reason: None,
             grant_root: None,
         },
@@ -1862,7 +1880,10 @@ async fn apply_patch_manual_flow_snapshot() {
         ApplyPatchApprovalRequestEvent {
             call_id: "c1".into(),
             turn_id: "turn-c1".into(),
-            changes: proposed_changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &proposed_changes,
+                /*environment_cwd*/ None,
+            ),
             reason: Some("Manual review required".into()),
             grant_root: None,
         },
@@ -1905,7 +1926,9 @@ async fn apply_patch_approval_sends_op_with_call_id() {
     let ev = ApplyPatchApprovalRequestEvent {
         call_id: "call-999".into(),
         turn_id: "turn-999".into(),
-        changes,
+        changes: codex_app_server_protocol::convert_patch_changes(
+            &changes, /*environment_cwd*/ None,
+        ),
         reason: None,
         grant_root: None,
     };
@@ -1950,7 +1973,9 @@ async fn apply_patch_full_flow_integration_like() {
         ApplyPatchApprovalRequestEvent {
             call_id: "call-1".into(),
             turn_id: "turn-call-1".into(),
-            changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &changes, /*environment_cwd*/ None,
+            ),
             reason: None,
             grant_root: None,
         },
@@ -2025,7 +2050,9 @@ async fn apply_patch_untrusted_shows_approval_modal() -> anyhow::Result<()> {
         ApplyPatchApprovalRequestEvent {
             call_id: "call-1".into(),
             turn_id: "turn-call-1".into(),
-            changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &changes, /*environment_cwd*/ None,
+            ),
             reason: None,
             grant_root: None,
         },
@@ -2080,7 +2107,9 @@ async fn apply_patch_request_omits_diff_summary_from_modal() -> anyhow::Result<(
         ApplyPatchApprovalRequestEvent {
             call_id: "call-apply".into(),
             turn_id: "turn-apply".into(),
-            changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &changes, /*environment_cwd*/ None,
+            ),
             reason: None,
             grant_root: None,
         },

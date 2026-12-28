@@ -1,0 +1,19 @@
+# The Cloud test constructs credentials from its mock login.
+codex-rs/app-server-client/src/cloud_backend/connection_tests.rs:dotfiles-generic-secret-assignment:320
+# These fields refer to an enum that records program support.
+codex-rs/core/src/cyber_access_program.rs:dotfiles-generic-api-token:77
+codex-rs/core/src/cyber_access_program.rs:dotfiles-generic-api-token:84
+codex-rs/core/src/cyber_access_program.rs:dotfiles-generic-api-token:95
+# These sandbox tests construct paths to temporary files.
+codex-rs/exec-server/tests/file_system/shared.rs:dotfiles-generic-secret-assignment:1692
+codex-rs/exec-server/tests/file_system/shared.rs:dotfiles-generic-secret-assignment:1843
+codex-rs/linux-sandbox/src/bwrap_tests.rs:dotfiles-generic-secret-assignment:898
+codex-rs/linux-sandbox/src/bwrap_tests.rs:dotfiles-generic-secret-assignment:1614
+codex-rs/linux-sandbox/src/bwrap_tests.rs:dotfiles-generic-secret-assignment:1783
+# The registration test authenticates against a mock server.
+codex-rs/runtime-agent-instance/src/manager_tests.rs:dotfiles-generic-secret-assignment:118
+# The generated question type exposes a Boolean field.
+sdk/python/src/openai_codex/generated/v2_all.py:dotfiles-generic-secret-assignment:7783
+# These SDK tests use an invalid argument to exercise error handling.
+sdk/typescript/tests/archive.test.ts:dotfiles-generic-secret-assignment:139
+sdk/typescript/tests/threadHistory.test.ts:dotfiles-generic-secret-assignment:18

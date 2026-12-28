@@ -425,14 +425,10 @@ impl App {
                 .flat_map(|pane| pane.documents.values())
             {
                 if doc.backend == app_server_client.backend_id()
-                    && let Some((token, refresh)) = &doc.watch
-                    && *token == request
-                    && change.changed_paths.iter().any(|path| {
-                        doc.path
-                            .starts_with(&codex_utils_path_uri::PathUri::from_abs_path(path))
-                    })
+                    && let Some(watch) = &doc.watch
+                    && watch.changed(request, &doc.path, &change.changed_paths)
                 {
-                    refresh.send_replace(());
+                    watch.refresh.send_replace(());
                     break;
                 }
             }
@@ -581,7 +577,7 @@ impl App {
                 .entry(thread_id)
                 .or_default();
         }
-        let startup_restored = self.track_agents_overview_notification(&notification);
+        let refresh_overview = self.track_agents_overview_notification(&notification);
         if let ServerNotification::ThreadSettingsUpdated(settings) = &notification
             && let Ok(thread_id) = ThreadId::from_string(&settings.thread_id)
         {
@@ -592,7 +588,7 @@ impl App {
             }
             self.update_retained_blank_settings(key, settings).await;
         }
-        if startup_restored
+        if refresh_overview
             || matches!(
                 &notification,
                 ServerNotification::ThreadStarted(_)
@@ -759,6 +755,7 @@ impl App {
                     && !self.model_catalog.models().is_empty()
                     && app_server_client.thread_params_mode() != crate::ThreadParamsMode::Cloud
                 {
+                    self.model_catalog.restore_routing_models();
                     self.chat_widget.refresh_account_scoped_models();
                 }
                 if self.chat_widget.has_chatgpt_account() {
@@ -1058,7 +1055,8 @@ impl App {
                 });
                 return;
             }
-            let app_event_tx = self.backend_completion_sender(backend_id);
+            let app_event_tx =
+                app_server_client.task_tool_sender(self.backend_completion_sender(backend_id));
             let config = source_config.unwrap_or(&self.config);
             let generation = uuid::Uuid::new_v4();
             let request_handle = app_server_client.request_handle();
@@ -1101,7 +1099,7 @@ impl App {
                     thread_start_params,
                     features,
                     status_updates,
-                    Some(&app_event_tx),
+                    Some(crate::dynamic_tools::ToolOrigin::AppServer(&app_event_tx)),
                 );
                 let response = if let Some(wait) = ready
                     && !wait.await

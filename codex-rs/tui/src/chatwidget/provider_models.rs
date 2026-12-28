@@ -175,7 +175,9 @@ impl ChatWidget {
             return;
         }
         let status = result.map(|models| {
-            Arc::make_mut(&mut self.model_catalog).set_provider_models(provider.clone(), models);
+            self.model_catalog
+                .catalogs
+                .insert(Some(provider.clone()), models, None);
         });
         self.fork.provider_picker.results.insert(provider, status);
         self.refresh_provider_picker();
@@ -432,7 +434,15 @@ impl ChatWidget {
         provider: &PickerProvider,
         active: bool,
     ) -> Result<Vec<ModelPreset>, Unavailable> {
-        let models = self.model_catalog.models_for(&Some(provider.id.clone()));
+        // Keep the active thread's access restrictions when browsing another account.
+        let listed = (!active).then(|| {
+            self.model_catalog
+                .catalogs
+                .models(&Some(provider.id.clone()))
+        });
+        let models = listed
+            .as_deref()
+            .unwrap_or_else(|| self.model_catalog.models());
         match self.fork.provider_picker.results.get(&provider.id) {
             Some(Err(message)) => return Err(Unavailable::Failed(message.clone())),
             None if !active || models.is_empty() => return Err(Unavailable::Loading),

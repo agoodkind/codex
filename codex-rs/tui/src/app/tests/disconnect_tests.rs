@@ -16,6 +16,8 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
+#[path = "background_reconnect_tests.rs"]
+mod background_reconnect;
 #[path = "update_resume_tests.rs"]
 mod update_resume_tests; // [ag]
 
@@ -485,8 +487,8 @@ where
             "account/read" => {
                 Some(json!({"result": {"account": null, "requiresOpenaiAuth": false}}))
             }
-            "modelProvider/list" => {
-                Some(json!({"error": {"code": -32601, "message": "Method not found"}}))
+            "config/read" if !methods.iter().any(|method| method == "model/list") => {
+                Some(json!({"result": {"config": {}}}))
             }
             "model/list" => Some(json!({"result": {"data": [], "nextCursor": null}})),
             "collaborationMode/list" => Some(json!({"result": {"data": []}})),
@@ -826,6 +828,7 @@ async fn ag_handoff_timeout_keeps_retrying_and_preserves_the_draft() -> Result<(
         app.reconnect.presentation.clone(),
         Arc::clone(&app.reconnect.fork.retry_now),
         Vec::new(),
+        /*model_provider_override*/ None,
     )
     .await
     .err()
@@ -956,7 +959,8 @@ async fn reconnect_rechecks_managed_statusline_before_resuming_a_saved_provider(
             .iter()
             .filter(|method| *method == "config/read")
             .count();
-        assert_eq!(reads, usize::from(enabled_at_startup));
+        // Bootstrap always reads the catalog source. Only the status-line check is optional.
+        assert_eq!(reads, 1 + usize::from(enabled_at_startup));
     }
     Ok(())
 }

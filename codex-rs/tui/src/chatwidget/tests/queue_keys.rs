@@ -130,6 +130,20 @@ async fn ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages() {
 }
 
 #[tokio::test]
+async fn ag_up_restores_a_command_and_separate_draft_as_literal_text() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "/compact", TAB);
+    type_text(&mut chat, "draft");
+    chat.handle_key_event(UP);
+    assert_eq!(chat.bottom_pane.composer_text(), "/compact\ndraft");
+    assert!(chat.queued_user_message_texts().is_empty());
+
+    chat.finish_closed_turn();
+    chat.handle_key_event(ENTER);
+    assert_eq!(submitted_text(&mut ops), "/compact\ndraft");
+}
+
+#[tokio::test]
 async fn ag_up_takes_back_a_shell_command_only_when_nothing_else_waits() {
     let (mut chat, _rx, _ops) = running_chat().await;
     send(&mut chat, "follow-up", TAB);

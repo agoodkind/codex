@@ -108,6 +108,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::AccountUpdated(_)
         | ServerNotification::AccountRateLimitsUpdated(_)
         | ServerNotification::AppListUpdated(_)
+        | ServerNotification::ModelListChanged(_)
         | ServerNotification::RemoteControlStatusChanged(_)
         // [ag] Daemon update notices contain only the update state.
         | ServerNotification::ThreadServerChanged(_)

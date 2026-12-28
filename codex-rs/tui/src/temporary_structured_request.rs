@@ -51,7 +51,7 @@ pub(crate) struct TemporaryStructuredThreadOptions {
 ///
 /// Structured prompts can contain untrusted transcript text, so the effective app-server config is
 /// read first and every MCP server is explicitly disabled alongside built-in and extension tools.
-/// As on desktop, title threads request read-only permissions and the `never` approval policy.
+/// Title threads request read-only permissions and prefer `never` when allowed by the server.
 pub(crate) async fn start_temporary_thread(
     request_handle: &AppServerRequestHandle,
     options: TemporaryStructuredThreadOptions,
@@ -63,7 +63,7 @@ pub(crate) async fn start_temporary_thread(
         cwd,
         active_permission_profile,
     } = options;
-    let (source, permissions, approval_policy) = match kind {
+    let (source, permissions, preferred_approval_policy) = match kind {
         TemporaryThreadKind::PromptSuggestion | TemporaryThreadKind::Title => (
             if kind == TemporaryThreadKind::PromptSuggestion {
                 "prompt_suggestion"
@@ -81,7 +81,14 @@ pub(crate) async fn start_temporary_thread(
     };
     let response: ThreadStartResponse = tokio::time::timeout(STRUCTURED_TURN_TIMEOUT, async {
         // [ag] Share the isolated configuration with suggestion forks.
-        let mut config = isolated_thread_config(request_handle, cwd.clone(), kind).await?;
+        let (config, approval_policy) = tokio::join!(
+            isolated_thread_config(request_handle, cwd.clone(), kind),
+            crate::config_update::allowed_approval_policy_override(
+                request_handle,
+                preferred_approval_policy
+            ),
+        );
+        let mut config = config?;
         if permissions.is_none() {
             // Managed profiles take precedence over the legacy sandbox override below.
             config.insert(
@@ -180,6 +187,9 @@ pub(crate) async fn isolated_thread_config(
             "tools.experimental_request_user_input.enabled".to_string(),
             false.into(),
         ),
+        ("tools.history".to_string(), false.into()),
+        ("tools.notes.enabled".to_string(), false.into()),
+        ("tools.notes.recent".to_string(), "none".into()),
         ("tools.update_plan.enabled".to_string(), false.into()),
         ("web_search".to_string(), "disabled".into()),
     ]);
