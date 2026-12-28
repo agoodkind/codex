@@ -59,7 +59,8 @@ jobs:
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
           EXPECTED_HEAD: ${{ steps.sync.outputs.head }}
           BLOCKED: ${{ steps.sync.outputs.blocked }}
-          PR_BODY: ${{ fromJSON(steps.sync.outputs.body) }}
+          # The request action parses each input as YAML. Keep Markdown in a quoted string.
+          PR_BODY: ${{ steps.sync.outputs.body }}
           TITLE: ${{ steps.sync.outputs.title }}
           BRANCH: ${{ steps.sync.outputs.branch }}
           UPSTREAM: ${{ steps.sync.outputs.version }}
