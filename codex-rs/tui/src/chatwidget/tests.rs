@@ -283,6 +283,8 @@ mod plugin_catalog;
 mod popups_and_settings;
 #[path = "tests/program_status.rs"]
 mod program_status;
+// [ag] Test the weekly quota in the status line for third-party providers.
+mod provider_weekly_quota;
 // [ag] Take back or send the messages that wait behind a running turn.
 mod queue_keys;
 #[path = "tests/rate_limit_recovery_tests.rs"]
