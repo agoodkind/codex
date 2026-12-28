@@ -43,7 +43,6 @@ pub(crate) use owner::delegate;
 pub(crate) use owner::request_release;
 pub(crate) use rolling::diagnostics;
 pub(crate) use rolling::pending;
-pub use rolling::pull_recovery_enabled;
 pub(crate) use rolling::recover;
 pub use rolling::recovery_source;
 pub(crate) use rolling::replacement;

@@ -87,33 +87,6 @@ impl PidBackend {
         }))
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) async fn wait_for_handoff(
-        &self,
-        socket_path: &Path,
-        version: &str,
-    ) -> Result<UpdatePermit<'_>> {
-        let record = self.active_record().await?;
-        let request =
-            crate::client::UpdateRequest::handoff(socket_path, record.pid, version).await?;
-        Ok(UpdatePermit {
-            backend: self,
-            record,
-            request,
-        })
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) async fn wait_for_update(&self, socket_path: &Path) -> Result<UpdatePermit<'_>> {
-        let record = self.active_record().await?;
-        let request = crate::client::wait_for_update(socket_path, record.pid).await?;
-        Ok(UpdatePermit {
-            backend: self,
-            record,
-            request,
-        })
-    }
-
     // [ag] Never follow a replacement PID file when retiring a verified writer.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) async fn retire_writer(&self, expected: u32) -> Result<()> {

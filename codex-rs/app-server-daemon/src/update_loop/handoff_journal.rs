@@ -88,23 +88,6 @@ fn journal_path(home: &Path) -> PathBuf {
         .with_extension("handoff.json")
 }
 
-/// During routing the source can skip the extra live candidate exchange.
-pub fn pull_recovery_enabled(home: &Path) -> bool {
-    match Journal::read_path(&journal_path(home)) {
-        Ok(Some(record)) => {
-            record.phase == Phase::Routing
-                && record.source_pid == std::process::id()
-                && record.source_exited_ms.is_none()
-                && record.writer_key().is_some()
-        }
-        Ok(None) => false,
-        Err(error) => {
-            tracing::warn!(%error, "Cannot verify the update journal. Using live recovery.");
-            false
-        }
-    }
-}
-
 /// Source identity, exit time in milliseconds, possible thread IDs and the update ID.
 pub type RecoverySource = (String, u64, Vec<String>, String);
 
@@ -352,12 +335,10 @@ mod tests {
         let key = "a".repeat(64);
         record.offline_key = Some(key.clone());
         record.advance(&daemon, Phase::Routing)?;
-        assert!(pull_recovery_enabled(home.path()));
         assert_eq!(recovery_source(home.path())?, None);
         record.source_pid = other;
         record.successor_pid = this;
         record.advance(&daemon, Phase::Restarting)?;
-        assert!(!pull_recovery_enabled(home.path()));
         assert_eq!(recovery_source(home.path())?, None);
         record.source_exited_ms = Some(42);
         record.writer_ids = vec!["chat".into()];

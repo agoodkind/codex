@@ -8,10 +8,8 @@ use codex_app_server_transport::daemon_recovery::UpgradeContext;
 use codex_core::CodexThread;
 use codex_core::ThreadConfigSnapshot;
 use codex_protocol::ThreadId;
-use codex_protocol::protocol::AgentStatus;
 use codex_thread_store::PersistContext;
 use serde_json::json;
-use std::collections::HashMap;
 
 #[path = "daemon_evidence.rs"]
 pub(super) mod evidence;
@@ -84,72 +82,6 @@ impl ThreadRequestProcessor {
             }
         }
         snapshot
-    }
-
-    /// [ag] The updater must have a durable root before it can stop its writer.
-    pub(crate) async fn daemon_cutover_snapshot(
-        &self,
-        update_id: &str,
-    ) -> anyhow::Result<RecoverySnapshot> {
-        anyhow::ensure!(!update_id.is_empty(), "Provide the daemon update ID");
-        let mut snapshot = RecoverySnapshot::default();
-        let mut roots = HashMap::new();
-        let ids = self.thread_manager.list_thread_ids().await;
-        for &id in &ids {
-            match self.capture_root(id, &mut snapshot, Some(update_id)).await {
-                Ok(Some(tree)) => {
-                    roots.insert(tree, id.to_string());
-                }
-                Ok(None) => {}
-                Err(_) => warn!(%id, %update_id, "Could not save this chat for the daemon update"),
-            }
-        }
-        for id in ids {
-            let Ok(child) = self.thread_manager.get_thread(id).await else {
-                continue;
-            };
-            let source = child.session_source();
-            let Some(parent) = source.parent_thread_id() else {
-                continue;
-            };
-            let Some(root) = roots.get(&child.agent_tree_id()) else {
-                continue;
-            };
-            let status = child.agent_status().await;
-            let running = child.has_active_turn().await;
-            let context = match snapshot.interrupted.get_mut(root) {
-                Some(turn) => turn.upgrade.as_mut(),
-                None if running => snapshot.reviews.get_mut(root),
-                None => None,
-            };
-            let Some(context) = context else {
-                continue;
-            };
-            if context.children.len() >= evidence::MAX_CHILDREN {
-                continue;
-            }
-            let state: &'static str = (&status).into();
-            let result = match &status {
-                AgentStatus::Completed(Some(message)) | AgentStatus::Errored(message) => {
-                    Some(evidence::excerpt(message))
-                }
-                _ => None,
-            };
-            let objective = if running {
-                evidence::objective(&child).await
-            } else {
-                None
-            };
-            context.children.push(json!({
-                "thread_id": id, "parent_thread_id": parent,
-                "agent_path": source.get_agent_path(), "turn_id": child.current_turn_id().await,
-                "status": state, "interrupted": running, "objective": objective, "result": result,
-            }));
-        }
-        snapshot
-            .reviews
-            .retain(|_, review| !review.children.is_empty() || !review.operations.is_empty());
-        Ok(snapshot)
     }
 
     #[expect(

@@ -4838,11 +4838,7 @@ impl ThreadRequestProcessor {
                 ..
             }) => {
                 let ThreadResumeTarget::Client(request_id) = target else {
-                    if temporary {
-                        codex_thread
-                            .thread_extension_data()
-                            .insert(crate::handoff::MigratedTemporary);
-                    }
+                    let _ = temporary;
                     // Observe lifecycle events without attaching a client subscription.
                     self.thread_watch_manager
                         .upsert_thread(&thread_id.to_string())
@@ -5143,12 +5139,9 @@ impl ThreadRequestProcessor {
             let source_thread = if existing_thread.config_snapshot().await.ephemeral {
                 let extensions = existing_thread.thread_extension_data();
                 if params.path.is_some()
-                    || (extensions
-                        .get::<crate::handoff::MigratedTemporary>()
-                        .is_none()
-                        && !extensions
-                            .get::<TemporaryRestart>()
-                            .is_some_and(|lease| lease.accepts(ticket)))
+                    || !extensions
+                        .get::<TemporaryRestart>()
+                        .is_some_and(|lease| lease.accepts(ticket))
                 {
                     return Err(invalid_request(
                         "This temporary thread cannot resume from storage",
@@ -6396,17 +6389,11 @@ impl ThreadRequestProcessor {
             .await?
         };
 
-        // [ag] A new fork can appear in the handoff inventory before its creator
-        // subscribes. Reserve its ID through the response and listener setup.
-        let child_id =
-            reserved_thread_id.unwrap_or_else(|| self.thread_manager.reserve_thread_id());
-        let _child_permit =
-            admission.admit_routed(child_id, crate::turn_admission::ChatRequest::Continue);
         let fork_options = StartThreadOptions {
             attached_thread: attach_to_source,
             thread_source,
             parent_trace,
-            reserved_thread_id: Some(child_id),
+            reserved_thread_id,
             ..options
         };
         let new_thread = if let Some(prepared_fork) = prepared_fork {

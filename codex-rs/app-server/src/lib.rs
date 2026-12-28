@@ -1148,9 +1148,7 @@ pub async fn run_main_with_transport_options(
         let mut remote_control_status = remote_control_status_rx.borrow().clone();
         let transport_shutdown_token = transport_shutdown_token.clone();
         async move {
-            // [ag] A successor loads only the conversations its predecessor releases.
-            let (replay_tx, mut replay_rx) = mpsc::channel(handoff::MAX_REQUESTS);
-            let mut router = handoff::Router::new(private_socket, replay_tx);
+            let _ = private_socket;
             if managed_daemon {
                 initialize_notification_sender.set_retiring(false);
             }
@@ -1273,14 +1271,7 @@ pub async fn run_main_with_transport_options(
                             warn!("turn admission watcher closed during graceful restart drain");
                         }
                     }
-                    // [ag] Process buffered requests before later client input.
-                    event = async {
-                        tokio::select! {
-                            biased;
-                            Some(entry) = replay_rx.recv() => Some(entry.into_event()),
-                            event = transport_event_rx.recv() => event,
-                        }
-                    } => {
+                    event = transport_event_rx.recv() => {
                         let Some(event) = event else {
                             break "transport_channel_closed";
                         };
@@ -1321,39 +1312,27 @@ pub async fn run_main_with_transport_options(
                                     }));
                                 }
                             }
-                            TransportEvent::Handoff { version, started, ready, confirm } => {
-                                if standby || update.is_some() || shutdown_state.requested() { continue; }
-                                rolling = true;
-                                let router = router.clone();
-                                let processor = Arc::clone(&processor);
-                                update = Some(Box::pin(async move {
-                                    router.run(processor, version, started, ready, confirm).await
-                                }));
+                            TransportEvent::Handoff { .. } => {
+                                // Live transfer is removed; dropping the channels lets older
+                                // pull-recovery updaters proceed directly to retirement.
                             }
                             TransportEvent::Successor { command, reply } => {
                                 if !managed_daemon {continue;}
                                 if command.starts_with("promote:") {
                                     if !standby {continue;}
-                                    if router.incoming.resume_loaded(&processor).await.is_err() {
-                                        tracing::error!("Cannot promote the daemon while a transferred chat is suspended");
-                                        continue;
-                                    }
                                     let Some(events) = control_events.upgrade() else {continue};
                                     #[cfg(unix)]
-                                    router.prepare_recovery(&processor).await;
+                                    let inspect = handoff::prepare_recovery(&processor).await;
                                     match start_control_socket_acceptor(public_socket.clone(), events, transport_shutdown_token.clone(), DaemonShutdownAccess::IdleOnly, websocket_compression).await {
                                         Ok(listener) => {
                                             drop(listener);
                                             #[cfg(unix)]
                                             {
-                                                let successor = router.clone();
                                                 let processor = Arc::clone(&processor);
                                                 thread_listener_tasks.spawn(async move {
-                                                    successor.restore_checkpoint(&processor).await;
+                                                    handoff::restore_recovery(&processor, inspect).await;
                                                 });
                                             }
-                                            // [ag] Retire the previous process's transfer receipts at promotion.
-                                            router.incoming = handoff::Successor::default();
                                             standby = false;
                                             snapshot_finished = false;
                                             initial_listener.cancel();
@@ -1367,15 +1346,8 @@ pub async fn run_main_with_transport_options(
                                     }
                                 } else {
                                     let processor = Arc::clone(&processor);
-                                    if command == "transfer:revert" && update.is_some() {
-                                        let _ = reply.send("busy".into());
-                                        continue;
-                                    }
-
-                                    let router = router.clone();
-                                    let public = public_socket.as_path().to_path_buf();
                                     thread_listener_tasks.spawn(async move {
-                                        let response = router.control(&processor, standby, public, &command).await;
+                                        let response = handoff::control(&processor, standby, &command).await;
                                         let _ = reply.send(response);
                                     });
                                 }
@@ -1438,8 +1410,6 @@ pub async fn run_main_with_transport_options(
                                 writer,
                                 disconnect_sender,
                             } => {
-                                // [ag] Keep the public connection while its chats change servers.
-                                if managed_daemon { router.open(connection_id, writer.clone(), disconnect_sender.clone()).await; }
                                 let session = Arc::new(ConnectionSessionState::with_auth(origin, auth));
                                 let outbound = OutboundConnectionState::new(
                                     writer,
@@ -1463,8 +1433,6 @@ pub async fn run_main_with_transport_options(
                                     continue;
                                 };
                                 session.disconnect.cancel();
-                                // [ag] Release buffered requests and the private connection.
-                                if managed_daemon { router.close(connection_id).await; }
                                 let stdio_closed = session.origin == ConnectionOrigin::Stdio;
                                 session.rpc_gate.close().await;
                                 let outbound_closed = outbound_control_tx
@@ -1494,18 +1462,7 @@ pub async fn run_main_with_transport_options(
                                 if session.rpc_gate.is_closed() {
                                     continue;
                                 }
-                                // [ag] Authenticate each client locally before forwarding requests.
-                                let owner_permit = if managed_daemon && session.initialized() {
-                                    match router.route_request(&processor, connection_id, &message).await {
-                                        handoff::Dispatch::Handled => continue,
-                                        handoff::Dispatch::Local(permit) => permit,
-                                    }
-                                } else {
-                                    if managed_daemon {
-                                        router.initialize(connection_id, &message).await;
-                                    }
-                                    None
-                                };
+                                let owner_permit = None;
                                 match message {
                                     JSONRPCMessage::Request(request) => {
                                         if let Some(activation) = processor

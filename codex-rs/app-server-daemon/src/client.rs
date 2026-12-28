@@ -28,7 +28,7 @@ mod fork;
 pub(crate) use fork::UpdateRequest;
 #[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 pub(crate) use fork::request_idle_shutdown;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 pub(crate) use fork::wait_for_update;
 
 pub(crate) const CONTROL_SOCKET_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -342,64 +342,13 @@ mod tests {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[tokio::test]
-    async fn ag_reverse_handoff_requires_explicit_release() {
-        use codex_app_server_transport::TransportEvent;
-        let home = tempfile::tempdir().unwrap();
-        let (socket, mut events, acceptor) = control_socket(home.path()).await;
-        for (response, expected) in [
-            ("busy", Some(false)),
-            ("failed", None),
-            ("reverted", Some(true)),
-        ] {
-            let server = async {
-                let Some(TransportEvent::Successor { command, reply }) = events.recv().await else {
-                    panic!("Expected a reverse handoff request");
-                };
-                assert_eq!(command, "transfer:revert");
-                reply.send(response.to_owned()).unwrap();
-            };
-            let ((), result) = tokio::join!(server, super::UpdateRequest::revert(&socket));
-            assert_eq!(result.ok(), expected);
-        }
-        acceptor.abort();
-    }
-
-    // [ag] A lost updater cancels a handoff even while the server still owns active turns.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[tokio::test]
-    async fn ag_handoff_requires_release_and_confirmation_before_promotion() {
+    async fn ag_promote_sends_pid_to_successor_socket() {
         use codex_app_server_transport::TransportEvent;
         let home = tempfile::tempdir().unwrap();
         let (socket, mut events, acceptor) = control_socket(home.path()).await;
         let pid = std::process::id();
-        let target = "0.177.4+ag.10";
-        for cancel in [true, false] {
-            let mut waiting = Box::pin(super::UpdateRequest::handoff(&socket, pid, target));
-            let event = tokio::select! {
-                _ = &mut waiting => panic!("The server still owns active turns"),
-                event = events.recv() => event,
-            };
-            let Some(TransportEvent::Handoff {
-                version,
-                started,
-                ready,
-                confirm,
-            }) = event
-            else {
-                panic!("Expected a handoff request");
-            };
-            assert_eq!(version, target);
-            started.send(()).unwrap();
-            if cancel {
-                drop(waiting);
-                assert!(confirm.await.is_err());
-                continue;
-            }
-            ready.send(()).unwrap();
-            waiting.await.unwrap().confirm().await.unwrap();
-            confirm.await.unwrap();
-        }
         let promote = async {
             let Some(TransportEvent::Successor { command, reply }) = events.recv().await else {
                 panic!("Expected a promotion request");

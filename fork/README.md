@@ -435,49 +435,15 @@ After the first release check, `codex app-server daemon version` reports the lat
 
 The updater checks the contents of both executables before requesting a handoff. Before confirming the replacement, it checks both running processes again and verifies that neither file nor its resolved path changed.
 
-Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` use live migration between compatible managed fork releases. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
+Scheduled updates, `codex app-server daemon update`, and `codex app-server daemon update --from-cli` verify and start the replacement daemon before retiring the current daemon. Codex verifies an identical CLI package without restarting the daemon. Only one installer can change the selected release at a time.
 
-Codex first tries to transfer a running turn to the replacement server. During a managed update, each local CLI remembers the active turn ID for each open saved chat. On reconnect or CLI restart, it asks the server to check that turn and verifies the returned history. For chats without an open terminal, the updater collects possible chat IDs from existing writer locks.
+During a managed update, each local CLI remembers the active turn ID for each open saved chat. Compatible daemons include the writer identity and local recovery settings in the existing turn history entry without creating a separate file. Before retiring the previous daemon, the updater records the predecessor's recovery key and scans `thread-writer-locks` for unattended saved chats.
 
-Compatible daemons include the writer identity and local recovery settings in the existing turn history entry. This does not create a separate file or require another write. If live transfer fails, the replacement checks that the previous daemon wrote the latest unfinished turn. It skips conversations it already runs. Older daemons cannot supply this history metadata.
+After the replacement daemon takes over the public socket, it checks that the previous daemon wrote each unfinished turn and that the local environment, workspace, and permissions still match. Open CLIs reconnect or restart after the update completes and ask the replacement to check their active turns. The replacement sends a private instruction to check the state of unfinished work and continue. A cancellation, a completed turn, or a newer instruction prevents automatic continuation.
 
-The replacement checks that the turn still needs work and that the local environment, workspace and permissions still match. It sends a private instruction to check the state of unfinished work and continue. A cancellation, a completed turn or a newer instruction prevents automatic continuation.
+When work resumes after an interruption, the terminal shows the elapsed time once, for example, “Conversation interrupted for 4 seconds while Codex installed an update.” Reopening the chat shows that duration. When Codex recovers a saved turn, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
 
-When work resumes after an interruption, the terminal shows the elapsed time once, for example, “Conversation interrupted for 4 seconds while Codex installed an update.” Reopening the chat shows that duration. A live transfer that keeps the turn running does not add a notice.
-
-When Codex recovers a saved turn, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
-
-When a server has open chats, Codex starts its replacement alongside it. The new server immediately accepts new chats and queued follow-ups for saved chats. Each chat can transfer independently. The current server still accepts answers, approvals and steering messages.
-
-After the updater verifies both servers, it allows up to five seconds for the original server to exit. It reserves part of that time to stop commands and check the original process. Restarting the updater does not restart the countdown.
-
-The original server sends recovery information over the private local socket. The replacement skips chats it already runs. It restores Code Mode values that completed cells saved with `store()` and reopens available temporary history in memory. When a client reconnects with different settings, Codex preserves those values while it reopens the idle chat. It cannot resume a cell during execution. An older source such as `0.178.0+ag.11` cannot send this recovery information. For that upgrade, run `codex app-server daemon update --from-cli --yes` from the new CLI.
-
-A completed subagent can remain visible after its parent unloads. Codex releases that child when the replacement accepts its committed values and the child finishes its other work. The replacement restores the values when the same child reopens.
-
-Codex runs commands, network proxies, model requests, compaction and voice sessions under the current server. A replacement can recover completed command results. It cannot reconnect to a running command, stream or call.
-
-When the model finishes its response and only one blocking `request_user_input` call remains, compatible servers can transfer the unanswered question. The terminal keeps the draft. The new server accepts one answer for the original request ID. Older servers wait for the answer before transferring the chat.
-
-Compatible servers can also transfer one pending local `request_permissions` call. The new server checks the original workspace, permission profile and review settings before accepting the reply. It limits the grant to the requested permissions.
-
-For a local `exec_command` that requests `require_escalated` in the original working directory, compatible servers can transfer the first approval request before launch. The replacement checks the command, shell environment and execution policy again before running it. The terminal keeps the same approval request ID. Login shells, interactive terminals, shell snapshots, tool hooks, prior grants, managed proxies, additional permissions and sandbox retries still require the original server.
-
-During a managed handoff, the server that owns the parent chat accepts `/side` and `/fork` while the parent is working. If the parent changes servers during the request, Codex buffers the request until the new server takes over. Saved and temporary side chats can receive their initial context and start their own turns before the parent finishes.
-
-When the replacement server resumes a chat, it restores the model, reasoning effort, and collaboration mode that the original server last accepted.
-
-Compatible versions also restore the terminal’s chat tools before Codex continues an interrupted turn. For example, a side chat can use `@` to select a main chat that started after the update. Codex can read that chat and request approval to send it a message. The recipient sees the side chat as the sender.
-
-The local terminal checks that the current conversation can read other chats before offering them in the picker. When the CLI restarts, the same launcher can reconnect its open chats to the new local address.
-
-Codex pauses the parent and its subagents between model requests. A finished subagent can report a result after its parent stops. Codex saves those results before it closes the original writers. The new server checks the workspace, model and permissions, then resumes unfinished turns with their original IDs and shell environments.
-
-Temporary chats and their subagents transfer their model context through a private local socket. The terminal retains their transcript and queued messages in memory. Codex does not create a saved conversation for them.
-
-During migration the editor remains available. **Enter** starts a turn in an idle chat or steers the current turn. If the turn ends before Codex accepts the steer, Codex restores the draft and attachments. **Tab** queues a follow-up. The terminal reconnects when the replacement starts serving the public socket. Reconnection does not submit a draft. Run `/status` to see which server runs the current chat.
-
-If the updater disconnects, compatible servers continue serving each chat from its current owner. The next updater checks both processes and resumes the update. If Codex must cancel the update, the original server accepts each chat back before the replacement exits. With an older replacement server, Codex keeps forwarding requests until the replacement finishes its work and exits.
+Because live transfer is removed, retiring the old daemon interrupts running commands, model streams, subagents, pending prompts, and temporary in-memory chats. If an update fails before the updater retires the previous daemon, rollback stops only the replacement daemon and restores the previous package selection.
 
 If the server rejects a fork, a side conversation, or a settings change, Codex displays the reason and the server’s error details. When the server reports `serverUpdating`, Codex explains when to retry. For a refused turn, the **Updating Codex** notice shows the details until the update ends. The CLI shows the version of the server handling the chat when it knows that version. Otherwise, it labels the connection version separately. The diagnostic log includes the request ID, chat ID, and available update state.
 
@@ -642,14 +608,11 @@ Fork Rust tests:
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
 | [Shared macOS installation](../codex-rs/app-server-daemon/src/fork_release/stable/tests.rs) | `ag_shared_install_migrates_and_replaces_twice_at_the_same_path`, `ag_invalid_candidate_leaves_the_current_package_runnable`, `ag_signed_packages_keep_the_running_daemon_path` |
 | [Update ownership](../codex-rs/app-server-daemon/src/update_loop/owner_tests.rs) | `ag_running_updater_installs_releases_that_terminals_find`, `ag_new_release_request_advances_the_check_but_keeps_retry_delays` |
-| [Daemon deadline](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_restarting_the_updater_never_renews_the_cutover_deadline` |
-| [Private checkpoint](../codex-rs/app-server/src/handoff/cutover.rs) | `ag_cutover_excludes_running_threads_and_rejects_empty_snapshots` |
-| [Active turns during updates](../codex-rs/app-server/src/handoff/fallback/tests.rs) | `ag_recovery_rejects_late_and_misdirected_records`, `ag_recovery_preserves_full_evidence_only_for_the_current_turn`, `ag_recovery_keeps_released_turn_until_ownership_confirmation` |
 | [Recovery during reconnect](../codex-rs/app-server/src/request_processors/thread_processor/pending_recovery.rs) | `ag_recovery_waits_for_only_the_requested_chat` |
 | [CLI restart and reconnect](../codex-rs/tui/src/app/tests/update_resume_tests.rs) | `ag_cli_restart_remembers_only_working_saved_chats_on_the_local_daemon`, `ag_reconnect_requests_only_the_unfinished_turn` |
 | [Recovery from saved history](../codex-rs/rollout/src/active_turn_record/tests.rs) | `ag_recovery_metadata_stays_on_the_original_turn_start`, `ag_recovery_requires_the_latest_unfinished_turn_with_its_own_input` |
-| [Previous writer verification](../codex-rs/app-server/src/handoff/fallback/offline/tests.rs) | `ag_pull_recovery_requires_matching_writer_chat_and_turn` |
-| [Daemon exit deadline](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts`, `ag_offline_recovery_preserves_the_retirement_budget`, `ag_offline_recovery_requires_a_verified_writer_for_transport_errors` |
+| [Previous writer verification](../codex-rs/app-server/src/handoff/offline/tests.rs) | `ag_pull_recovery_requires_matching_writer_chat_and_turn` |
+| [Unattended chat lock scan](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts` |
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
 | [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_update_interruption_survives_history_reload_and_overlapping_pages` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
@@ -694,22 +657,18 @@ Fork Rust tests:
 | [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update`, `ag_offline_recovery_checks_writer_phase_and_owner` |
 | [Unresponsive daemon on Apple silicon](../codex-rs/app-server-daemon/src/update_loop/offline_live_tests.rs) | `ag_offline_live_update` runs the updater with two isolated packages and a separate client that controls the original daemon. |
 | [CLI installation confirmation](../codex-rs/cli/src/daemon_install_tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
-| [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_handoff_requires_release_and_confirmation_before_promotion`, `ag_reverse_handoff_requires_explicit_release` |
+| [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_promote_sends_pid_to_successor_socket` |
 | [macOS daemon scheduling](../codex-rs/arg0/src/macos_qos/tests.rs) | `ag_macos_daemon_workers_run_interactively`, `ag_macos_other_commands_keep_their_priority` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice`, `ag_rollback_accepts_input_until_the_private_daemon_is_idle` |
 | [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events`, `ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft`, `ag_update_keeps_read_only_exit_keys_available`, `ag_handoff_keeps_the_live_editor_and_ignores_the_source_close`, `ag_handoff_shows_the_update_notice_only_for_the_affected_writer` |
 | [Resume during an update](../codex-rs/tui/src/app/tests/disconnect_tests.rs) | `ag_resume_during_update_replays_history_and_restores_the_draft`, `ag_only_resume_update_refusals_extend_reconnect`, `ag_handoff_retries_the_previous_writer_and_preserves_an_unsent_image`, `ag_resume_retries_server_updating_without_a_prior_notice`, `ag_daemon_update_does_not_hide_an_independent_writer`, `ag_handoff_timeout_keeps_retrying_and_preserves_the_draft` |
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
-| [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation`, `ag_recovery_closes_admission_for_final_capture_until_rollback` |
+| [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
 | [Private server startup](../codex-rs/app-server-daemon/src/backend/pid_tests.rs) | `ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings` |
-| [Conversation routing](../codex-rs/app-server/src/handoff/tests.rs) | `ag_handoff_buffers_only_the_chat_changing_servers`, `ag_handoff_accepts_idle_input_before_release`, `ag_rollback_keeps_the_private_writer_until_exit`, `ag_rollback_checks_ownership_after_losing_a_receipt`, `ag_cold_resume_reports_a_managed_transfer_without_replaying_the_request`, `ag_reverse_handoff_commits_only_the_acknowledged_tree`, `ag_pending_requests_share_capacity_and_release_it_on_disconnect`, `ag_unconfirmed_ownership_stops_without_replaying_the_turn`, `ag_handoff_keeps_fork_and_side_context_on_one_writer`, `ag_handoff_keeps_one_question_answer_after_disconnect` |
-| [Independent chat transfers](../codex-rs/app-server/src/handoff/successor.rs) | `ag_live_transfer_reconciles_slow_writers_independently`, `ag_delayed_transfer_cannot_reclaim_a_released_writer` |
-| [Forwarded approvals and writer conflicts](../codex-rs/app-server/src/handoff/bridge.rs) | `ag_successor_hides_resume_and_routes_approval_replies_to_the_correct_server`, `ag_writer_conflicts_require_evidence_for_the_specific_chat`, `ag_handoff_limits_outstanding_receipts_and_reuses_capacity`, `ag_bridge_expires_receipts_without_replaying_or_forwarding_late_results` |
 | [Interrupted operations](../codex-rs/app-server/src/request_processors/daemon_continuation.rs) | `ag_recovery_distinguishes_pending_and_recorded_operations` |
 | [Continuation retries](../codex-rs/app-server/src/request_processors/daemon_continuation_tests.rs) | `ag_recovery_checks_latest_turn_before_submission`, `ag_recovery_rechecks_user_interruption_on_retry`, `ag_recovery_stops_retrying_after_success` |
 | [Recovery evidence](../codex-rs/app-server/src/request_processors/daemon_evidence.rs) | `ag_command_evidence_limits_output_and_excludes_credentials` |
 | [Recovery candidates](../codex-rs/app-server-transport/src/daemon_recovery.rs) | `ag_cutover_keeps_only_untransferred_threads` |
-| [Turn recovery](../codex-rs/app-server/src/handoff/transfer.rs) | `ag_update_recovers_only_the_latest_unfinished_turn`, `ag_handoff_restores_workspace_write_and_named_permissions` |
 | [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts`, `ag_idle_update_waits_for_the_result_receipt` |
 | [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
 | [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
@@ -741,9 +700,7 @@ The [app server integration test](../codex-rs/app-server/tests/suite/v2/request_
 
 [Run the package tests](tests/README.md) on an Apple silicon Mac to measure daemon exit time across two upgrades. The tests check shell and remote commands, side conversations, saved Code Mode values, approval replies and partial answers. The messaging test checks that a new main chat receives one approved message from the original side chat after each restart.
 
-The [daemon handoff tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) disconnect the updater during a running turn. Two fresh clients resume that turn through the public socket. The tests verify promotion, rollback, and rollback after a previous promotion. Each case checks the original turn IDs, a follow-up, and the exact number of model requests. In `ag_fork_works_during_a_running_parent_handoff`, the server creates an ordinary fork, a saved side chat, or a temporary side chat while the parent waits for a model response. Each case checks that the fork inherits the conversation, uses the side context once, and completes its own turn before the parent receives its reply. In `ag_blocking_question_survives_two_daemon_exits`, the client reconnects after each promotion and answers the original question once. In `ag_permission_approval_survives_two_daemon_exits`, the third server excludes an unrequested write path from the grant. In `ag_command_review_survives_two_daemon_exits`, the third server launches the command once on approval and skips it on denial.
-
-The fork cases also reconnect a client during the transfer, change the parent’s model, reasoning effort, and collaboration mode, and verify the settings after the new server takes over. On Apple silicon, `CODEX_TEST_HANDOFF_SOURCE_CLI` and `CODEX_TEST_HANDOFF_SUCCESSOR_CLI` each accept an absolute path to a release’s `codex` executable. For each variable that the test runner omits, the test uses the workspace build of `codex-app-server`.
+The [daemon recovery tests](../codex-rs/app-server/tests/suite/v2/daemon_handoff.rs) verify that a reconnect hint alone cannot authorize history-based turn recovery without a verified daemon update journal.
 
 The [daemon recovery tests](../codex-rs/app-server/tests/suite/v2/daemon_update_recovery.rs) check that the replacement server asks the model to continue quietly and seek approval before a risky retry.
 

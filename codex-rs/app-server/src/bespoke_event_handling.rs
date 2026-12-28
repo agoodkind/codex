@@ -164,10 +164,7 @@ pub(crate) async fn apply_bespoke_event_handling(
     let assessment_starts_command = msg.guardian_command_start().is_some();
     match msg {
         EventMsg::TurnStarted(payload) => {
-            // [ag] The successor registers this turn's question before starting its task.
-            if !crate::handoff::question::restoring(&conversation, &payload.turn_id) {
-                outgoing.abort_pending_server_requests().await;
-            }
+            outgoing.abort_pending_server_requests().await;
             thread_watch_manager
                 .note_turn_started(&conversation_id.to_string())
                 .await;
@@ -734,12 +731,8 @@ pub(crate) async fn apply_bespoke_event_handling(
                 None
             };
             let (pending_request_id, rx) = if let Some((id, _)) = &registration {
-                let request_id = crate::handoff::question::id(conversation_id, *id);
-                if let Some(receiver) = crate::handoff::question::take(&conversation, &request_id) {
-                    (request_id, receiver)
-                } else {
-                    outgoing.send_question(payload, request_id).await
-                }
+                let request_id = crate::handoff::question_id(conversation_id, *id);
+                outgoing.send_question(payload, request_id).await
             } else {
                 outgoing.send_request(payload).await
             };
@@ -798,16 +791,10 @@ pub(crate) async fn apply_bespoke_event_handling(
             let Some(id) = request.reply_id else {
                 return;
             };
-            let request_id = crate::handoff::question::id(conversation_id, id);
-            let (pending_request_id, rx) = if let Some(receiver) =
-                crate::handoff::question::take(&conversation, &request_id)
-            {
-                (request_id, receiver)
-            } else {
-                outgoing
-                    .send_question(question_payload(conversation_id, request), request_id)
-                    .await
-            };
+            let request_id = crate::handoff::question_id(conversation_id, id);
+            let (pending_request_id, rx) = outgoing
+                .send_question(question_payload(conversation_id, request), request_id)
+                .await;
             let responses = thread_state.lock().await.response_tasks.clone();
             responses.spawn(async move {
                 on_request_user_input_response(
@@ -920,19 +907,13 @@ pub(crate) async fn apply_bespoke_event_handling(
             let Some(id) = request.reply_id else {
                 return;
             };
-            let request_id = crate::handoff::question::id(conversation_id, id);
-            let (pending_request_id, rx) = if let Some(receiver) =
-                crate::handoff::question::take(&conversation, &request_id)
-            {
-                (request_id, receiver)
-            } else {
-                outgoing
-                    .send_question(
-                        ServerRequestPayload::PermissionsRequestApproval(params),
-                        request_id,
-                    )
-                    .await
-            };
+            let request_id = crate::handoff::question_id(conversation_id, id);
+            let (pending_request_id, rx) = outgoing
+                .send_question(
+                    ServerRequestPayload::PermissionsRequestApproval(params),
+                    request_id,
+                )
+                .await;
             let pending_response = PendingRequestPermissionsResponse {
                 reply,
                 pending_request_id,

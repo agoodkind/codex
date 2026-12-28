@@ -48,8 +48,6 @@ mod thread_recovery;
 mod update_loop;
 pub use update_loop::CliUpdate;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub use update_loop::fork::pull_recovery_enabled;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use update_loop::fork::recovery_source;
 pub use update_loop::request_background_update_check;
 mod update_policy;
