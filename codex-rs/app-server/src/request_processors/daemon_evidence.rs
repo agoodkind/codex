@@ -4,14 +4,10 @@ use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
 use codex_core::CodexThread;
-use codex_protocol::models::ContentItem;
-use codex_protocol::models::ResponseItem;
-use codex_protocol::models::plaintext_agent_message_content;
 use serde_json::Value;
 use serde_json::json;
 
 pub(crate) const MAX_OPERATIONS: usize = 24;
-pub(super) const MAX_CHILDREN: usize = 16;
 const EXCERPT_BYTES: usize = 512;
 
 pub(crate) fn excerpt(value: &str) -> String {
@@ -44,29 +40,6 @@ pub(crate) fn excerpt(value: &str) -> String {
         safe.push('…');
     }
     safe
-}
-
-pub(super) async fn objective(child: &CodexThread) -> Option<String> {
-    let history = child.conversation_history_snapshot().await;
-    let mut last = None;
-    for item in history.items() {
-        match item {
-            ResponseItem::AgentMessage { content, .. } => {
-                if let Some(message) = plaintext_agent_message_content(content) {
-                    last = Some(excerpt(&message));
-                }
-            }
-            ResponseItem::Message { role, content, .. } if role == "user" => {
-                if let Some(ContentItem::InputText { text }) = content.last()
-                    && !text.starts_with('<')
-                {
-                    last = Some(excerpt(text));
-                }
-            }
-            _ => {}
-        }
-    }
-    last
 }
 
 fn pending_request(request: &ServerRequest) -> Value {

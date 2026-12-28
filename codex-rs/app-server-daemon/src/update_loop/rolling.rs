@@ -12,7 +12,6 @@ mod offline_live_tests;
 use journal::Journal;
 pub(crate) use journal::diagnostics;
 pub(crate) use journal::pending;
-pub use journal::pull_recovery_enabled;
 pub use journal::recovery_source;
 pub(crate) use journal::replacement;
 
@@ -42,14 +41,9 @@ use tokio::time::Instant;
 use tokio::time::timeout;
 use tokio::time::timeout_at;
 
-const CUTOVER: Duration = Duration::from_secs(5);
 // Reserve time to close active terminals and verify that the old writer exited.
 const RETIRE: Duration = Duration::from_millis(900);
 const FORCE: Duration = Duration::from_millis(300);
-
-fn remaining(started: u64, now: u64) -> Duration {
-    CUTOVER.saturating_sub(Duration::from_millis(now.saturating_sub(started)))
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -284,17 +278,12 @@ impl Handoff<'_> {
         mut journal: Journal,
     ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
         tokio::pin!(cancellation);
-        let version = self
-            .name
-            .strip_suffix(&format!("-{TARGET}"))
-            .context("Invalid successor release name")?;
         let successor = self.successor();
         let server = pid_backend(self.daemon.backend_paths(&self.settings));
         let worker = pid_backend(successor.backend_paths(&self.settings));
         let mut stopped = false;
         let mut operation = "start_successor";
         let mut attempts = 0;
-        let mut deadline = None;
         let (error, recovery) = loop {
             let update = async {
                 let starting = journal.phase == Phase::Starting;
@@ -312,14 +301,14 @@ impl Handoff<'_> {
                     journal.successor_pid = worker.active_pid().await?;
                     operation = "check_policy";
                     self.check_policy().await?;
-                    // Older servers can reject a new transfer command by closing the socket.
                     operation = "negotiate_recovery";
-                    let live = supports_recovery(&successor.socket_path, journal.successor_pid).await?;
-                    if live {
-                        journal.offline_key = offline::negotiate(&successor.socket_path, journal.source_pid).await?;
-                    }
-                    journal.recoverable = live && (journal.offline_key.is_some()
-                        || supports_recovery(&self.daemon.socket_path, journal.source_pid).await?);
+                    ensure!(
+                        UpdateRequest::transfer_query(&successor.socket_path, "identity").await?
+                            == journal.successor_pid.to_string(),
+                        "The recovery socket does not match the managed daemon"
+                    );
+                    journal.offline_key = offline::negotiate(&successor.socket_path, journal.source_pid).await?;
+                    journal.recoverable = journal.offline_key.is_some();
                     journal.advance(self.daemon, Phase::Routing)?;
                 }
                 if journal.phase == Phase::Routing && journal.recoverable
@@ -332,7 +321,6 @@ impl Handoff<'_> {
                 }
                 if journal.phase == Phase::Routing {
                     operation = "verify_predecessor";
-                    // [ag] Hash both executables before asking the server to start its confirmation timer.
                     let previous_path = self.previous.join("bin/codex");
                     let previous = VerifiedExecutable::read(&previous_path, &self.identity).await?;
                     let same_path = previous.identity == self.identity;
@@ -351,21 +339,12 @@ impl Handoff<'_> {
                     self.check_policy().await?;
                     previous.check_file(&previous_path).await?;
                     self.check_worker(&worker, &journal, &expected).await?;
-                    let offline = journal.offline_key.is_some();
-                    let mut protect_turns = !offline && journal.recoverable
-                        && UpdateRequest::transfer_query(&successor.socket_path, "fallback").await? == "fallback/v1"
-                        && UpdateRequest::transfer_query(&self.daemon.socket_path, "fallback").await? == "fallback/v1";
                     let now = journal::timestamp();
-                    let started = *journal.cutover_started_ms.get_or_insert(now);
-                    let end = *deadline.get_or_insert_with(|| Instant::now() + remaining(started, now));
+                    journal.cutover_started_ms.get_or_insert(now);
                     journal.persist(self.daemon)?;
                     journal.record("cutover_started");
-                    operation = "transfer_chats";
-                    let handoff = server.wait_for_handoff(&self.daemon.socket_path, version);
-                    tokio::pin!(handoff);
-                    // Keep the control socket open until exit. Dropping it tells the
-                    // original server to take back conversations during rollback.
-                    let permit = tokio::select! {
+                    operation = "verify_before_promotion";
+                    tokio::select! {
                         biased;
                         _ = &mut cancellation => {
                             stopped = true;
@@ -377,58 +356,38 @@ impl Handoff<'_> {
                             operation = "cli_interrupted";
                             anyhow::bail!("The CLI canceled the handoff");
                         }
-                        // Older writers can supply a final live list, but never wait for
-                        // capability detection beyond the normal handoff window.
-                        () = async {
-                            protect_turns = offline::legacy_writer(&self.daemon.socket_path).await;
-                            std::future::pending::<()>().await;
-                        }, if offline => unreachable!(),
-                        result = offline::request(end - RETIRE, offline, &mut handoff) => result?,
-                    };
-                    operation = "verify_before_promotion";
-                    timeout(Duration::from_millis(400), async {
-                        self.check_policy().await?;
-                        crate::client::probe(&successor.socket_path).await?;
-                        ensure!(server.active_pid().await? == journal.source_pid
-                            && server.running_executable_identity().await?.as_ref() == Some(&self.identity),
-                            "The previous daemon changed before promotion");
-                        if let Some(key) = &journal.offline_key {
-                            ensure!(&crate::recovery_key(journal.source_pid).await? == key,
-                                "The original writer changed during the update");
+                        verified = timeout(Duration::from_millis(400), async {
+                            self.check_policy().await?;
+                            crate::client::probe(&successor.socket_path).await?;
+                            ensure!(server.active_pid().await? == journal.source_pid
+                                && server.running_executable_identity().await?.as_ref() == Some(&self.identity),
+                                "The previous daemon changed before promotion");
+                            if let Some(key) = &journal.offline_key {
+                                ensure!(&crate::recovery_key(journal.source_pid).await? == key,
+                                    "The original writer changed during the update");
+                            }
+                            previous.check_file(&previous_path).await?;
+                            self.check_worker(&worker, &journal, &expected).await
+                        }) => {
+                            verified.context("The updater could not verify both daemons before promotion")??;
                         }
-                        previous.check_file(&previous_path).await?;
-                        self.check_worker(&worker, &journal, &expected).await
-                    }).await.context("The updater could not verify both daemons before promotion")??;
-                    journal.forced = permit.is_none();
-                    // [ag] Older replacements still require confirmation over the live socket.
-                    if journal.forced && protect_turns {
-                        operation = "protect_active_turns";
-                        let request = format!("protect:{}-{}", journal.source_pid, journal.successor_pid);
-                        let reply = timeout_at(end - FORCE, UpdateRequest::transfer_query(&self.daemon.socket_path, &request))
-                            .await.context("Timed out confirming active turns before retirement")??;
-                        ensure!(reply == "protected", "The successor did not confirm active turns");
                     }
-                    if journal.forced && offline {
-                        journal.writer_ids = offline::candidates(self.daemon, end - FORCE).await;
+                    journal.forced = true;
+                    if journal.offline_key.is_some() {
+                        journal.writer_ids =
+                            offline::candidates(self.daemon, Instant::now() + Duration::from_secs(2)).await;
                     }
                     journal.advance(self.daemon, Phase::Restarting)?;
-                    operation = "confirm_release";
-                    if let Some(permit) = permit {
-                        journal.forced = offline::request(end - FORCE, offline, permit.confirm()).await?.is_none();
+                    operation = "retire_writer";
+                    journal.persist(self.daemon)?;
+                    journal.record("retiring");
+                    let retire = format!("retire:{}-{}", journal.source_pid, journal.successor_pid);
+                    let retire_by = Instant::now() + (RETIRE - FORCE);
+                    if !matches!(timeout_at(retire_by, UpdateRequest::transfer_query(&self.daemon.socket_path, &retire)).await, Ok(Ok(reply)) if reply == "retired") {
+                        journal.record("retire_unacknowledged");
                     }
-                    if journal.forced {
-                        operation = "retire_writer";
-                        journal.persist(self.daemon)?;
-                        journal.record("retiring");
-                        let retire = format!("retire:{}-{}", journal.source_pid, journal.successor_pid);
-                        // An early transport failure must not spend another full socket timeout.
-                        let retire_by = (end - FORCE).min(Instant::now() + (RETIRE - FORCE));
-                        if !matches!(timeout_at(retire_by, UpdateRequest::transfer_query(&self.daemon.socket_path, &retire)).await, Ok(Ok(reply)) if reply == "retired") {
-                            journal.record("retire_unacknowledged");
-                        }
-                        self.check_worker(&worker, &journal, &expected).await?;
-                        server.retire_writer(journal.source_pid).await?;
-                    }
+                    self.check_worker(&worker, &journal, &expected).await?;
+                    server.retire_writer(journal.source_pid).await?;
                     journal.source_exited_ms = Some(journal::timestamp());
                     journal.persist(self.daemon)?;
                     journal.record("source_exited");
@@ -564,40 +523,7 @@ impl Handoff<'_> {
         let successor = self.successor();
         if worker.is_starting_or_running().await? {
             self.verify_worker(worker, journal).await?;
-            if journal.phase == Phase::Starting {
-                worker.stop_with_grace(2).await?;
-            } else {
-                if journal.recoverable && journal.phase != Phase::Reverted {
-                    journal.advance(self.daemon, Phase::Reverting)?;
-                    loop {
-                        ensure!(
-                            server.active_pid().await? == journal.source_pid,
-                            "The original daemon changed during rollback"
-                        );
-                        if UpdateRequest::revert(&self.daemon.socket_path).await? {
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                    journal.advance(self.daemon, Phase::Reverted)?;
-                    self.verify_worker(worker, journal).await?;
-                }
-                // A live/v2 successor releases every conversation before shutdown.
-                // Earlier versions still require the compatibility drain.
-                let socket = if journal.phase == Phase::Promoted {
-                    &self.daemon.socket_path
-                } else {
-                    &successor.socket_path
-                };
-                let permit = match worker.wait_for_update(socket).await {
-                    Err(error) if journal.phase == Phase::Restarting => {
-                        tracing::warn!(%error, "Checking the public socket after promotion");
-                        worker.wait_for_update(&self.daemon.socket_path).await?
-                    }
-                    result => result?,
-                };
-                permit.confirm().await?;
-            }
+            worker.stop_with_grace(2).await?;
         }
         let _operation = self.daemon.acquire_operation_lock().await?;
         let _install = crate::install_lock::acquire_install_lock(self.root).await?;
@@ -626,34 +552,6 @@ impl Handoff<'_> {
             fs::rename(&release, self.stage.join("payload"))?;
         }
         journal.finish(self.daemon, "restored")
-    }
-}
-
-async fn supports_recovery(socket: &Path, pid: u32) -> Result<bool> {
-    use tokio_tungstenite::tungstenite::Error;
-    use tokio_tungstenite::tungstenite::error::ProtocolError;
-
-    match UpdateRequest::transfer_query(socket, "recovery").await {
-        Ok(reply) if reply == "live/v2" => {
-            ensure!(
-                UpdateRequest::transfer_query(socket, "identity").await? == pid.to_string(),
-                "The recovery socket does not match the managed daemon"
-            );
-            Ok(true)
-        }
-        Ok(reply) if reply == "failed" => Ok(false),
-        Ok(_) => anyhow::bail!("Unexpected recovery protocol version"),
-        // Older public daemons close the socket without replying to unsupported commands.
-        Err(error)
-            if matches!(
-                error.downcast_ref::<Error>(),
-                Some(Error::Protocol(ProtocolError::ResetWithoutClosingHandshake))
-            ) =>
-        {
-            crate::diagnostics::event("legacy_handoff", serde_json::json!({"pid": pid}));
-            Ok(false)
-        }
-        Err(error) => Err(error).context("Unable to verify the recovery protocol"),
     }
 }
 
@@ -738,15 +636,6 @@ mod tests {
     use super::executable_identity;
     use pretty_assertions::assert_eq;
     use std::fs;
-
-    #[test]
-    fn ag_restarting_the_updater_never_renews_the_cutover_deadline() {
-        use std::time::Duration;
-        assert_eq!(super::remaining(100, 100), Duration::from_secs(5));
-        assert_eq!(super::remaining(100, 4100), Duration::from_secs(1));
-        assert_eq!(super::remaining(100, 5100), Duration::ZERO);
-        assert_eq!(super::remaining(100, 9100), Duration::ZERO);
-    }
 
     #[tokio::test]
     async fn ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest()

@@ -1,7 +1,7 @@
 //! [ag] Verify a saved turn against the writer that the updater just retired.
 
-use super::InterruptedTurn;
-use super::UpgradeContext;
+use codex_app_server_transport::daemon_recovery::InterruptedTurn;
+use codex_app_server_transport::daemon_recovery::UpgradeContext;
 use codex_core::active_turn_record::Recorder;
 use codex_core::config::Config;
 use codex_extension_api::ThreadStartInput;
@@ -72,10 +72,6 @@ impl TurnRecovery {
             serde_json::to_value(saved)
                 .expect("the turn contains only serializable recovery fields")
         })));
-    }
-
-    pub(crate) fn uses_history(&self) -> bool {
-        codex_app_server_daemon::pull_recovery_enabled(&self.home)
     }
 
     // Capture the journal while the replacement still owns only its private socket.
