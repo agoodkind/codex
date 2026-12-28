@@ -99,6 +99,38 @@ impl ModelClient {
         self
     }
 
+    pub(crate) fn with_provider_outputs(self, outputs: Option<HashSet<ResponseItemId>>) -> Self {
+        if let Some(ids) = outputs {
+            self.state
+                .local_outputs
+                .get_or_init(|| Arc::new(StdMutex::new(ids)));
+        }
+        self
+    }
+
+    /// Save the active filter's decision on the host envelope, outside the model input.
+    pub(crate) fn record_provider_replay(
+        &self,
+        provider: &str,
+        items: &mut [codex_history::ResponseItemEnvelope],
+    ) {
+        let Some(outputs) = self.state.local_outputs.get() else {
+            return;
+        };
+        let outputs = outputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for entry in items {
+            let local_output = entry.item.id().is_some_and(|id| outputs.contains(id));
+            entry.metadata.get_or_insert_default().provider_replay =
+                Some(Box::new(codex_history::ProviderReplay {
+                    thread_id: self.state.thread_id,
+                    provider: provider.to_owned(),
+                    local_output,
+                }));
+        }
+    }
+
     pub(crate) fn crossed_provider_boundary(&self) -> bool {
         self.state.local_outputs.get().is_some()
     }

@@ -730,19 +730,6 @@ async fn warm_plugins_and_skills_for_session_init(
 }
 
 impl Session {
-    // [ag] A conversation can return to its first provider after using another key.
-    pub(super) fn provider_history_changed(items: &[RolloutItem], provider: &str) -> bool {
-        items.iter().any(|item| match item {
-            RolloutItem::SessionMeta(meta) => meta
-                .meta
-                .model_provider
-                .as_deref()
-                .is_some_and(|id| id != provider),
-            _ => matches!(item.event_msg(), Some(EventMsg::ThreadSettingsApplied(event))
-                if event.thread_settings.model_provider_id != provider),
-        })
-    }
-
     pub(crate) fn turn_starts_closed(&self) -> bool {
         self.shutting_down.is_cancelled()
             || self.conversation.history_recovery_required()
@@ -2141,9 +2128,13 @@ impl Session {
                     .is_some(),
             )
             .with_provider_limit_id(&config.model_provider_id)
-            .with_provider_history_boundary(
-                thread_extension_data.get::<crate::ProviderChanged>().is_some()
-                    || Self::provider_history_changed(initial_history.get_rollout_items(), &config.model_provider_id),
+            .with_provider_outputs(
+                Self::provider_replay_outputs(
+                    &initial_history,
+                    &config.model_provider_id,
+                    thread_extension_data.get::<crate::ProviderChanged>().is_some(),
+                    thread_store.as_ref(),
+                ).await,
             )
             .with_budget_policy(budget_policy.clone())
             .with_executed_tool_calls(executed_tool_calls.clone())

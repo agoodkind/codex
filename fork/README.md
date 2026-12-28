@@ -91,6 +91,8 @@ reasoning_effort = "medium"
 
 The next turn sends the conversation history to the selected provider. A running turn finishes on its original provider. Codex remembers the selection for this chat. Switching providers leaves ChatGPT signed in and preserves the default for new chats. Forks inherit the selection and can change it independently.
 
+After a provider switch, Codex records which replies the current provider can reuse. Reopening a fork preserves that selection across restarts and compaction. Codex keeps the current provider’s reasoning summaries and signatures without restoring earlier provider instructions or duplicating tool declarations. Workspace rules and permission changes still apply.
+
 Saved and temporary side chats start with the parent chat’s model. Use `/model` in a side chat to change only that chat. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
 
 Open **Fork → Provider models** to configure one entry per account. The ID in the table heading, such as `work`, identifies the account in saved chats. Set an optional `name` to display a friendlier label. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
@@ -552,6 +554,7 @@ Fork Rust tests:
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | Model preferences and loading | `ag_fork_settings_save_and_clear_provider_preference`, `ag_fork_model_search_matches_name_id_and_automatic`, `ag_model_picker_highlights_preferences_without_switching_until_acceptance`, `ag_picker_preserves_chat_choices_and_ignores_other_accounts_and_missing_models`, `ag_pending_provider_shows_loading_until_discovery_fails` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
+| [Provider history after a restart](../codex-rs/core/src/client/provider_replay_tests.rs) | `ag_provider_replay_restores_legacy_paginated_fork_input`, `ag_provider_replay_keeps_only_child_outputs_across_compaction_and_switch_back` |
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |
 | Provider rate limit headers | `ag_provider_limits_preserve_independent_counts_and_reset_times`, `ag_provider_limits_discard_invalid_values_without_losing_other_limits` |
 | Active provider limits and warnings | `ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshold` |
