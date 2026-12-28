@@ -115,7 +115,7 @@ fn ag_blocked_hook_collapses_to_one_red_row_and_expands_in_place() {
     let expanded = text(&open);
     assert!(expanded.contains("▾ Command requires approval"));
     assert!(
-        expanded.contains("$ echo 'hello'\n    echo world"),
+        expanded.contains("    │   $ echo 'hello'\n    │     echo world"),
         "{expanded}"
     );
     assert_eq!(expanded.matches("Review the destination").count(), 2);

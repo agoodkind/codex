@@ -97,11 +97,7 @@ pub(in crate::transcript_view) fn regions(
     layout: &TextLayout,
 ) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>)> {
     let trailing = layout.visible_image().map(|image| {
-        let indent = if layout.image_left_aligned {
-            2
-        } else {
-            (layout.width - image.columns) / 2
-        };
+        let indent = layout.image_indent(image.columns);
         (layout.rows.len(), indent, image)
     });
     layout

@@ -1,6 +1,6 @@
 ---
 source: tui/src/transcript_view/search_tests.rs
-assertion_line: 989
+assertion_line: 1527
 expression: "crate::transcript_view::tests::text(&buffer)"
 ---
 • Running 'echo visible …
@@ -11,10 +11,10 @@ expression: "crate::transcript_view::tests::text(&buffer)"
   └ (no output)
     + Show details
 
-$ 'echo visible
-    echo hidden newer needle'
     − Hide details
+    │ $ 'echo visible
+    │     echo hidden newer needle'
 
-$ 'echo visible
-    echo hidden manual'
     − Hide details
+    │ $ 'echo visible
+    │     echo hidden manual'

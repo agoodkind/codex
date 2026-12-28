@@ -1,4 +1,5 @@
 use super::CellPresentation;
+use super::Detail;
 use super::HistoryCell;
 use super::TextLayout;
 use super::bidi;
@@ -12,7 +13,7 @@ pub(super) fn blocked_hook(
 ) -> Option<TextLayout> {
     let label = cell.as_any().downcast_ref::<HookCell>()?.block_label()?;
     let (arrow, lines) = if presentation.expanded {
-        let mut details = cell.expanded_hyperlink_lines(width);
+        let mut details = cell.expanded_hyperlink_lines(Detail::Result.body_width(width));
         // Hook output can specify its own foreground color on individual spans.
         for detail in &mut details {
             for span in &mut detail.line.spans {
@@ -23,5 +24,9 @@ pub(super) fn blocked_hook(
     } else {
         ("▸", Vec::new())
     };
-    Some(TextLayout::new(lines, width).with_block_disclosure(format!("{arrow} {label}")))
+    Some(
+        Detail::Result
+            .layout(lines, Vec::new(), width)
+            .with_block_disclosure(format!("{arrow} {label}")),
+    )
 }

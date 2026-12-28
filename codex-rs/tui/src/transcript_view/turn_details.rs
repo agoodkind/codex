@@ -1,6 +1,7 @@
 //! Summarize tool invocations on the full-screen conversation surface. The transcript, Find,
 //! and scrollback retain their original cells, including command output.
 
+use super::text::detail::Detail;
 use super::*;
 use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::AgentMessageCell;
@@ -59,18 +60,33 @@ impl TurnRow {
         };
         let mut lines = Vec::new();
         let mut first = None;
+        let mut detail = Detail::Plain;
         if (expanded || group.is_none())
             && let Some(cell) = cell
         {
             let nested = self.first_command().is_some();
             let open = if nested { first_open } else { expanded };
             if command.is_some() && open {
-                lines = bidi::session_lines(cell.expanded_hyperlink_lines(width), bidi_layout);
+                detail = if nested || group.is_none() {
+                    Detail::Nested
+                } else {
+                    Detail::Result
+                };
+                lines = bidi::session_lines(
+                    cell.expanded_hyperlink_lines(detail.body_width(width)),
+                    bidi_layout,
+                );
             }
             let arrow = if open { "▾" } else { "▸" };
             for call in cell.tool_call_labels() {
                 let label = call.replace(char::is_control, " ");
-                if command.is_none() {
+                if command.is_none() && group.is_some_and(|group| group.call_count == 1) {
+                    detail = Detail::Result;
+                    lines.push(clipped_line(
+                        Line::from(label).dim(),
+                        detail.body_width(width),
+                    ));
+                } else if command.is_none() {
                     let line = Line::from(format!("      {label}")).dim();
                     lines.push(clipped_line(line, width));
                 } else if nested {
@@ -78,16 +94,16 @@ impl TurnRow {
                         .as_ref()
                         .map(|id| (id.clone(), format!("{arrow} {label}")));
                 } else if group.is_none() {
-                    lines.extend(auxiliary);
-                    return TextLayout::new(lines, width).with_disclosure_control_at(
-                        format!("  {arrow} {label}"),
-                        /*source_offset*/ 0,
-                    );
+                    return detail
+                        .layout(lines, auxiliary, width)
+                        .with_disclosure_control_at(
+                            format!("  {arrow} {label}"),
+                            /*source_offset*/ 0,
+                        );
                 }
             }
         }
-        lines.extend(auxiliary);
-        let mut layout = TextLayout::new(lines, width);
+        let mut layout = detail.layout(lines, auxiliary, width);
         let Some(group) = group else { return layout };
         layout.first_command = first;
         let label = group.label();
