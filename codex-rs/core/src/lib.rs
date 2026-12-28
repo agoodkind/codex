@@ -21,6 +21,7 @@ pub mod active_turn_record; // [ag]
 mod responses_metadata;
 mod responses_retry;
 pub(crate) mod session;
+// [ag] Let the workspace resolver identify speculative startup requests.
 pub use codex_protocol::InvalidRequestCountry;
 pub use codex_protocol::RequestCountry;
 pub use codex_protocol::turn_input::NotSubmittedReason;
@@ -38,6 +39,8 @@ pub use session::IdleUpdateBlocker;
 pub use session::IdleUpdateOutcome;
 pub use session::PendingAction;
 pub use session::PendingQuestion;
+pub use session::startup_prewarm::LocalStartupCatalog;
+pub use session::startup_prewarm::in_startup_prewarm;
 pub use turn_metadata::detached_memory_responses_metadata;
 mod codex_thread;
 pub use codex_thread::ProviderChanged;

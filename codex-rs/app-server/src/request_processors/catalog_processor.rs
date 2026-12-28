@@ -229,6 +229,7 @@ impl CatalogRequestProcessor {
         &self,
         request_id: ConnectionRequestId,
         params: ModelListParams,
+        local_startup: bool,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let mut uses_default_catalog = true;
         let (config, models_manager) = match params.model_provider.as_deref() {
@@ -295,13 +296,15 @@ impl CatalogRequestProcessor {
                 return Err(invalid_request(error.to_string()));
             }
         }
+        // [ag] A local chat can use cached models while the workspace check runs.
+        let strategy = if local_startup && codex_core::LocalStartupCatalog::applies(&config) {
+            RefreshStrategy::Offline
+        } else {
+            RefreshStrategy::OnlineIfUncached
+        };
         let presets = self
             .model_catalog
-            .list_models_from_snapshot(
-                Arc::clone(&config),
-                models_manager,
-                RefreshStrategy::OnlineIfUncached,
-            )
+            .list_models_from_snapshot(Arc::clone(&config), models_manager, strategy)
             .await
             .map_err(|err| config_load_error(&err))?;
         // Clients can request different pages or include hidden models.

@@ -156,7 +156,8 @@ impl ChatWidget {
                     return;
                 }
                 self.app_event_tx.send(AppEvent::FollowTranscript);
-                let should_submit_now = !self.cloud_input_waiting()
+                let should_submit_now = !self.workspace_pending()
+                    && !self.cloud_input_waiting()
                     && self.is_session_configured()
                     && (!self.is_plan_streaming_in_tui()
                         || self.turn_lifecycle.is_persistent_turn())
@@ -302,7 +303,8 @@ impl ChatWidget {
         if self.has_misalignment_policy_violation() {
             return false;
         }
-        let should_run_now = !self.daemon_updating()
+        let should_run_now = !self.workspace_pending()
+            && !self.daemon_updating()
             && !self.cloud_input_waiting()
             && self.is_session_configured()
             && !self.is_user_turn_pending_or_running()
@@ -388,7 +390,10 @@ impl ChatWidget {
     pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
         self.input_queue.wait_for_picker &=
             self.has_active_modal() || self.input_queue.resume_handoff.strong_count() > 0;
-        if self.cloud_connection_pending() || !self.app_event_tx.view_focused() {
+        if self.workspace_pending()
+            || self.cloud_connection_pending()
+            || !self.app_event_tx.view_focused()
+        {
             return false;
         }
         // [ag] Do not remove a queued prompt until this backend can start a turn.
@@ -551,6 +556,7 @@ impl ChatWidget {
 
     /// Rebuild and update the bottom-pane pending-input preview.
     pub(super) fn refresh_pending_input_preview(&mut self) {
+        self.fork.offline.queue_changed();
         if self.input_queue.recovered_answers && !self.has_queued_question_answer() {
             self.input_queue.recovered_answers = false;
         }

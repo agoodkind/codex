@@ -29,6 +29,9 @@ mod bedrock_setup;
 mod enterprise_login;
 mod gateway_oauth;
 mod gcp_setup;
+// [ag] Read the local login without resolving a model destination.
+mod local_startup;
+pub(crate) use local_startup::StartupAccount;
 mod organization_messages;
 mod rate_limit_resets;
 mod security_setup;

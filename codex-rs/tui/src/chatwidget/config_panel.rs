@@ -26,6 +26,10 @@ impl ChatWidget {
         handoff: ConfigEditorHandoff,
         resume_current_availability: crate::config_panel::ResumeCurrentAvailability,
     ) {
+        if self.workspace_pending() && handoff.editor.requires_workspace() {
+            self.config_editor_open_failed(crate::config_panel::WORKSPACE_REQUIRED.into());
+            return;
+        }
         match handoff.editor {
             #[cfg(target_os = "macos")]
             ConfigEditor::KeychainAccess => {
@@ -238,6 +242,7 @@ impl ChatWidget {
 
     fn config_panel_status(&self) -> ConfigPanelStatus {
         ConfigPanelStatus {
+            workspace_pending: self.workspace_pending(),
             question_mode: self.local_settings.question_mode,
             keep_recent_percent: self.local_settings.keep_recent_percent,
             transcript_mode: self.local_settings.transcript_mode,

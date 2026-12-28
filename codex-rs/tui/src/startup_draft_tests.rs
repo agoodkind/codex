@@ -61,7 +61,6 @@ where
         pending_paste_newline: None,
         submission_pending: false,
         mode_toggle: false,
-        waiting_for_network: false,
         key_chord_matcher: Default::default(),
         key_chords: crate::keymap::RuntimeKeymap::defaults().chords.clone(),
     }

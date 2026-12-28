@@ -19,6 +19,9 @@ use crate::goal_display::GOAL_USAGE;
 use crate::goal_files::GoalDraft;
 use std::sync::Arc;
 
+// [ag] Local preferences and saved chats remain available before verification.
+mod workspace;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SlashCommandDispatchSource {
     Live,
@@ -333,6 +336,9 @@ impl ChatWidget {
         cmd: SlashCommand,
         source: SlashCommandDispatchSource,
     ) {
+        if self.block_workspace_command(cmd, /*has_args*/ false) {
+            return;
+        }
         if cmd == SlashCommand::Pets && !self.pets_enabled() {
             return;
         }
@@ -706,7 +712,10 @@ impl ChatWidget {
             )),
             SlashCommand::Warnings => self.app_event_tx.send(AppEvent::OpenWarnings),
             SlashCommand::Status => {
-                let quota_request = self.rate_limit_source().map(|_| uuid::Uuid::new_v4());
+                let quota_request = self
+                    .rate_limit_source()
+                    .filter(|_| !self.workspace_pending())
+                    .map(|_| uuid::Uuid::new_v4());
                 self.show_status(quota_request);
                 if let Some(request_id) = quota_request {
                     self.app_event_tx.send(AppEvent::RefreshRateLimits {
@@ -746,8 +755,10 @@ impl ChatWidget {
             SlashCommand::Config => {
                 self.config_panel_reasoning_summary = None;
                 self.open_config_panel();
-                self.app_event_tx
-                    .send(AppEvent::RefreshConfigReasoningSummary);
+                if !self.workspace_pending() {
+                    self.app_event_tx
+                        .send(AppEvent::RefreshConfigReasoningSummary);
+                }
             }
             SlashCommand::Theme => {
                 self.open_theme_picker();
@@ -842,6 +853,9 @@ impl ChatWidget {
         args: String,
         text_elements: Vec<TextElement>,
     ) {
+        if self.block_workspace_command(cmd, !args.trim().is_empty()) {
+            return;
+        }
         if cmd == SlashCommand::Pets && !self.pets_enabled() {
             return;
         }

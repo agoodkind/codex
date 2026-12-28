@@ -285,7 +285,9 @@ use self::ide_context::IdeContextState;
 // [ag] Preserve unsent terminal input when replacing the client.
 mod cli_restart;
 pub(crate) use cli_restart::RestartInput;
+// [ag] Keep local input usable before the workspace check finishes.
 mod input_queue;
+pub(crate) mod offline;
 mod provider_error;
 mod reconnect;
 use self::input_queue::InputQueueState;

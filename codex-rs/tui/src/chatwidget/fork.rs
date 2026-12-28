@@ -5,6 +5,7 @@ use super::*;
 /// Fork state in a chat widget: provider details, MCP commands, usage, and side chat storage.
 #[derive(Default)]
 pub(crate) struct WidgetForkState {
+    pub(super) offline: offline::Offline,
     pub(in crate::chatwidget) provider_picker: provider_models::ProviderPicker,
     // Keep discovery and invocation scoped to this editor.
     pub(in crate::chatwidget) mcp_commands: mcp_commands::CommandCatalog,

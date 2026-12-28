@@ -83,7 +83,7 @@ impl App {
         source_text: &str,
         expected_name: Option<String>,
     ) {
-        if self.chat_widget.has_provider_error() {
+        if !self.chat_widget.background_model_available() {
             return;
         }
         let request_handle = app_server.request_handle();

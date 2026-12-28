@@ -301,8 +301,12 @@ impl App {
         if self.chat_widget.thread_id() != Some(thread_id) {
             return;
         }
-        if self.chat_widget.has_provider_error() {
+        if !self.chat_widget.background_model_available() {
             self.chat_widget.set_generating_title(false);
+            if self.chat_widget.workspace_pending() {
+                self.chat_widget.report_pending_workspace("rename");
+                return;
+            }
             self.chat_widget
                 .add_error_message("Choose an available provider before running /rename.".into());
             return;

@@ -200,7 +200,8 @@ impl WorkspaceRoutingResolver for AccountRequestProcessor {
         request: WorkspaceRoutingRequest,
     ) -> Pin<Box<dyn Future<Output = io::Result<Option<WorkspaceRouting>>> + Send + '_>> {
         Box::pin(async move {
-            self.read_account(Some(&request))
+            // [ag] A speculative prewarm must respect the ongoing workspace retry.
+            self.read_account_with_network_retry(Some(&request), codex_core::in_startup_prewarm())
                 .await
                 .map(|account| account.workspace_routing)
                 .map_err(|error| match error {

@@ -340,9 +340,11 @@ Prompt suggestion settings:
 
 ## Start a chat while offline
 
-If Codex cannot connect to ChatGPT to check the workspace, the terminal shows **Waiting for network**. Codex keeps the selected chat and any draft while it retries. Once the check succeeds, Codex opens the new or saved chat automatically.
+With a saved ChatGPT login, Codex opens local chat history while it verifies the workspace in the background. While the terminal shows **Waiting for network**, `/resume` opens other local chats and `/config` saves local preferences. Model selection and permission changes wait for verification.
 
-Terminals that use one app server share a retry schedule for each account and workspace. Canceling startup in one terminal leaves the others running. Codex still reports sign-in and policy errors immediately. Scripts keep their existing error behavior.
+Press **Enter** to queue each message. Codex saves a new local chat on the first submission. Reopening a saved chat restores its draft and queued messages. Temporary chats keep input in memory.
+
+Terminals that use one app server share retries for each account and workspace. Once Codex verifies the original login and workspace, it sends queued messages in order. If verification fails, Codex keeps the messages and reports the error. Reopen the chat with the original account after resolving the error.
 
 ## OSC 7577 resume records
 
@@ -623,7 +625,10 @@ Fork Rust tests:
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input`, `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_title_progress_hides_suggestions_without_accepting_or_canceling_them`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
 | [Workspace checks during startup](../codex-rs/app-server/src/request_processors/account_processor/workspace_routing/ag_network_tests.rs) | Codex shares retry deadlines, separates workspaces and credentials, and resets the delay after recovery. |
-| [Interactive startup while offline](../codex-rs/tui/src/startup_draft/workspace_retry/tests.rs) | Codex preserves drafts, accepts cancellation, and rejects invalid retry instructions. |
+| [Background verification](../codex-rs/tui/src/startup_draft/workspace_retry/tests.rs) | Codex opens a local chat before verification finishes and rejects unexpected identities and invalid retry delays. |
+| [Offline input](../codex-rs/tui/src/chatwidget/offline/tests.rs) | Codex restores the draft and queue, checks ownership, and reconciles delivery after a restart. |
+| [Offline settings](../codex-rs/tui/src/chatwidget/slash_dispatch/workspace/tests.rs) | Codex allows local preferences and defers commands that require a verified workspace. |
+| [Local history at startup](../codex-rs/app-server/tests/suite/v2/ag_local_startup.rs) | Codex checks ownership and indexes new chats before their first turn. |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | Reports the saved chat ID and folder from project and home directories and checks executable locations. |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |

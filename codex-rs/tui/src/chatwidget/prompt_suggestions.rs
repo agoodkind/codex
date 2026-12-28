@@ -6,6 +6,10 @@ use crate::prompt_suggestions::SuggestionRequest;
 use tokio_util::sync::CancellationToken;
 
 impl ChatWidget {
+    pub(crate) fn background_model_available(&self) -> bool {
+        !self.workspace_pending() && !self.has_provider_error()
+    }
+
     pub(crate) fn has_prompt_suggestion(&self) -> bool {
         self.bottom_pane.has_prompt_suggestion()
     }
@@ -42,6 +46,7 @@ impl ChatWidget {
             _ => false,
         };
         if !eligible
+            || self.workspace_pending()
             || self.turn_lifecycle.fork.suggestion_requested
             || self.has_prompt_suggestion()
             || !self.local_settings.tui.prompt_suggestions_enabled()

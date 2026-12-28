@@ -236,7 +236,7 @@ impl ChatWidget {
         self.snapshot_for_restart(input.clone(), None, Vec::new())
     }
 
-    fn snapshot_for_restart(
+    pub(super) fn snapshot_for_restart(
         &self,
         mut state: ThreadInputState,
         draft: Option<ComposerDraftSnapshot>,

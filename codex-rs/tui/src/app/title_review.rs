@@ -196,7 +196,7 @@ impl App {
         };
         let widget = &view.chat_widget;
         if (!deferred && widget.thread_name().as_ref() != Some(&title))
-            || widget.has_provider_error()
+            || !widget.background_model_available()
             || widget.is_read_only_view()
         {
             return;

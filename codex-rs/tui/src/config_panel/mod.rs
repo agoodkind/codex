@@ -97,6 +97,7 @@ fn reasoning_summary_label(summary: Option<ReasoningSummary>) -> &'static str {
 #[derive(Clone, Copy)]
 pub(crate) struct ConfigPanelStatus {
     pub(crate) transcript_mode: crate::transcript_mode::TranscriptMode,
+    pub(crate) workspace_pending: bool,
     pub(crate) workspace_enabled: bool,
     pub(crate) copy_on_select: bool,
     pub(crate) right_click_paste: Result<bool, &'static str>,
@@ -165,7 +166,31 @@ impl ConfigEditorHandoff {
 }
 
 impl ConfigEditor {
+    pub(crate) fn requires_workspace(self) -> bool {
+        use fork::Page;
+        matches!(
+            self,
+            Self::ModelProviders
+                | Self::ReasoningSummary
+                | Self::Fork(
+                    Page::Questions
+                        | Page::Compaction
+                        | Page::Background
+                        | Page::ModelPicker
+                        | Page::TitleModel
+                        | Page::SuggestionModel
+                        | Page::Provider
+                        | Page::SharedModel
+                )
+        )
+    }
+
     fn value(self, tui: &Tui, status: ConfigPanelStatus) -> ConfigSettingValue {
+        if status.workspace_pending && self.requires_workspace() {
+            return ConfigSettingValue::Unavailable {
+                reason: WORKSPACE_REQUIRED,
+            };
+        }
         let label = match self {
             Self::Fork(page) => page.value(tui, status),
             Self::ModelProviders => "Choose".to_string(),
@@ -225,6 +250,8 @@ impl ConfigEditor {
         }
     }
 }
+
+pub(crate) const WORKSPACE_REQUIRED: &str = "Try again after Codex verifies the workspace.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConfigSection {

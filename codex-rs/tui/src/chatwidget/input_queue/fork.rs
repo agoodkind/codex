@@ -230,7 +230,10 @@ impl ChatWidget {
                 .queued_user_messages
                 .back()
                 .is_some_and(awaits_receipt);
-        let send_now = connected && !cloud && !self.input_queue.has_unconfirmed_messages();
+        let send_now = connected
+            && !cloud
+            && !self.workspace_pending()
+            && !self.input_queue.has_unconfirmed_messages();
         self.bottom_pane
             .set_queue_hints(take_back, send_now, edit_last);
     }
@@ -290,6 +293,10 @@ impl ChatWidget {
     }
 
     fn send_queued_now(&mut self) {
+        if self.workspace_pending() {
+            self.submit_draft(true);
+            return;
+        }
         let running = self.is_user_turn_pending_or_running();
         if !running && (!self.composer_is_empty() || !self.has_queued_follow_up_messages()) {
             self.submit_draft(/*queue*/ false);
