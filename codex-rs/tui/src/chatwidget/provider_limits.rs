@@ -148,7 +148,28 @@ impl ChatWidget {
         ))
     }
 
+    fn provider_weekly_window(&self) -> Option<&RateLimitWindowDisplay> {
+        let snapshot = self
+            .rate_limit_snapshots_by_limit_id
+            .get(self.quota_provider_id())
+            .filter(|snapshot| snapshot.provider_windows)?;
+        snapshot
+            .primary
+            .iter()
+            .chain(&snapshot.secondary)
+            .find(|window| {
+                window
+                    .window_minutes
+                    .and_then(rate_limits::get_limits_duration)
+                    .as_deref()
+                    == Some("weekly")
+            })
+    }
+
     pub(super) fn provider_status_line(&self, requests: bool) -> Option<String> {
+        if !requests && let Some(window) = self.provider_weekly_window() {
+            return self.status_line_limit_display(Some(window), "weekly");
+        }
         let now = Local::now().timestamp_millis();
         let (name, value) = limits(self.active_reading()?)
             .filter(|(name, limit)| (*name == "Request limit") == requests && fresh(limit, now))

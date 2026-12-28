@@ -172,7 +172,9 @@ env_key = "LAB_API_KEY"
 
 Codex lists the active account first in its group. Each account shows its own limits and token counts. If two accounts share a label in one group, Codex adds their provider IDs to distinguish them. Omit both labels to keep a standalone entry.
 
-For example, when Work reports 59 of 60 requests remaining, the status line shows **Request limit 98% left**. **Text limit** shows the percentage of tokens remaining. These values use the five-hour and weekly positions while Work is active. Codex hides unavailable percentages and warns when 25% or less remains and again at zero.
+When Work reports 59 of 60 requests remaining, the five-hour item in the status line shows **Request limit 98% left**. Codex warns when 25% or less of a request or token limit remains and again at zero.
+
+The `weekly-limit` item shows the active account’s weekly quota from `/status`, for example **weekly 61% left**. If the account does not report a weekly quota, Codex shows the lower remaining percentage from the model’s **Text limit** and **Project text limit**. If only one token limit has a percentage, Codex shows that limit. Codex hides the item when neither quota nor token percentages are available.
 
 Codex reads [OpenAI rate limit headers](https://developers.openai.com/api/docs/guides/rate-limits) from model responses. Open `/status` to see the counts and reset times that the provider reports. Opening the panel refreshes ChatGPT limits without sending a model request.
 
@@ -555,6 +557,7 @@ Fork Rust tests:
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |
 | Provider rate limit headers | `ag_provider_limits_preserve_independent_counts_and_reset_times`, `ag_provider_limits_discard_invalid_values_without_losing_other_limits` |
 | Active provider limits and warnings | `ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshold` |
+| Weekly quota in the status line | `ag_weekly_limit_follows_the_active_provider`, `ag_weekly_limit_prefers_provider_quota_until_refresh_removes_it` |
 | Provider sections and field selection | `ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selected_provider` |
 | Provider usage requests | `ag_provider_limits_read_an_inactive_endpoint_without_switching_accounts`, `ag_provider_limits_identify_the_request_model_and_source_thread` |
 | Provider quota windows | `ag_provider_usage_accepts_quota_windows`, `ag_provider_usage_rejects_invalid_windows`, `ag_provider_limits_read_account_windows` |
