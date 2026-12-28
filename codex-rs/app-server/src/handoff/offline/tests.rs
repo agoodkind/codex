@@ -50,3 +50,23 @@ fn ag_pull_recovery_requires_matching_writer_chat_and_turn()
     assert!(saved().for_writer(&source, id, Some("active")).is_none());
     Ok(())
 }
+
+#[test]
+fn ag_pull_recovery_registers_saved_chats_and_skips_subagents_and_ephemeral() {
+    use codex_protocol::protocol::SessionSource;
+    use codex_protocol::protocol::SubAgentSource;
+
+    assert!(TurnRecovery::should_register(false, &SessionSource::Cli));
+    assert!(TurnRecovery::should_register(false, &SessionSource::VSCode));
+    assert!(!TurnRecovery::should_register(true, &SessionSource::Cli));
+    assert!(!TurnRecovery::should_register(
+        false,
+        &SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+            parent_thread_id: ThreadId::new(),
+            depth: 1,
+            agent_path: None,
+            agent_nickname: None,
+            agent_role: None,
+        })
+    ));
+}

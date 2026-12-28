@@ -46,11 +46,15 @@ impl TurnRecovery {
         })
     }
 
+    pub(crate) fn should_register(
+        ephemeral: bool,
+        session_source: &codex_protocol::protocol::SessionSource,
+    ) -> bool {
+        !ephemeral && !session_source.is_non_root_agent()
+    }
+
     pub(crate) fn register(&self, input: &ThreadStartInput<'_, Config>) {
-        if input.config.ephemeral
-            || input.session_source.is_non_root_agent()
-            || input.session_source.parent_thread_id().is_some()
-        {
+        if !Self::should_register(input.config.ephemeral, input.session_source) {
             return;
         }
         let writer = self.writer.clone();

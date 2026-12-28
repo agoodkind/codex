@@ -12,7 +12,7 @@ impl ChatWidget {
         if self.interrupted_turn_notice_mode == InterruptedTurnNoticeMode::Suppress {
             return None;
         }
-        let notice = history_cell::InterruptionNotice::timed_update(turn)?;
+        let notice = history_cell::InterruptionNotice::update(turn)?;
         let previous = self
             .turn_lifecycle
             .rendered_completion_turn_ids
