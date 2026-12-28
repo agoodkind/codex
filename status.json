@@ -1,1 +1,1 @@
-{"upstream":"0.180.0","state":"integrating","updated_at":"2026-12-28T21:33:29.772Z","run":"52383989551","detail":"Building 0.180.0+ag.43","url":"https://github.com/agoodkind/codex/actions/runs/52383989551"}
+{"upstream":"0.180.0","state":"blocked","updated_at":"2026-12-28T21:43:24.009Z","run":"52391715272","detail":"Import failed. Check the synchronization run","url":"https://github.com/agoodkind/codex/actions/runs/52391715272"}
