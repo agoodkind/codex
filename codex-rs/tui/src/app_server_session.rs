@@ -1163,6 +1163,7 @@ impl AppServerSession {
             && !config.model_provider.requires_openai_auth
             && crate::daemon_startup::is_builtin_oss_provider(&config.model_provider_id)
         {
+            self.fork.workspace_check = None;
             return Ok(GetAccountResponse {
                 account: None,
                 user_id: None,
@@ -1170,7 +1171,7 @@ impl AppServerSession {
                 workspace_routing: None,
             });
         }
-        crate::startup_draft::workspace_retry::read_account(self).await
+        crate::startup_draft::workspace_retry::read_account(self, config).await
     }
 
     pub(crate) fn prefetch_model_list(&mut self, config: &Config) {

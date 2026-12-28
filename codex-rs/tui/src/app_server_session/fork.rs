@@ -1,10 +1,12 @@
 //! [ag] Fork additions to `app_server_session`.
 
 use super::*;
+use crate::startup_draft::workspace_retry::WorkspaceCheck;
 
 /// Fork state for one server connection.
 #[derive(Default)]
 pub(crate) struct SessionForkState {
+    pub(crate) workspace_check: Option<tokio::sync::watch::Receiver<WorkspaceCheck>>,
     // The daemon checks whether this exact turn still needs a continuation.
     pub(crate) recovery_turns: HashMap<ThreadId, String>,
     // Only the submitting terminal can identify its own environment.

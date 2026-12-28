@@ -8,6 +8,8 @@ pub(super) use daemon_snapshot::TemporaryRestart;
 #[path = "realtime_history.rs"]
 mod realtime_history;
 
+// [ag] Apply local history checks before opening or saving offline chats.
+mod offline_history;
 mod pending_recovery; // [ag]
 mod resume_permit;
 mod workspace_switching;
@@ -571,6 +573,7 @@ fn validate_dynamic_tools(tools: &[DynamicToolSpec]) -> Result<(), String> {
 
 #[derive(Clone)]
 pub(crate) struct ThreadRequestProcessor {
+    offline_history: Option<offline_history::OfflineHistory>,
     pub(crate) pending_recovery: pending_recovery::PendingRecovery, // [ag]
     turn_cache: Arc<TurnCache>,
     pub(super) auth_manager: Arc<AuthManager>,
@@ -638,6 +641,7 @@ impl ThreadRequestProcessor {
         sample_responses: Arc<crate::thread_sample::SampleResponseRegistry>,
     ) -> Self {
         Self {
+            offline_history: None,
             pending_recovery: Default::default(),
             turn_cache: TurnCache::start(config.sqlite_config(), &thread_store),
             auth_manager,
@@ -1581,8 +1585,10 @@ impl ThreadRequestProcessor {
         let initial_config_warnings = Arc::clone(&self.initial_config_warnings);
         let outgoing = Arc::clone(&listener_task_context.outgoing);
         let error_request_id = request_id.clone();
+        let offline_history = self.offline_history;
         let thread_start_task = async move {
             if let Err(error) = Self::thread_start_task(
+                offline_history,
                 listener_task_context,
                 thread_store,
                 config_manager,
@@ -1675,6 +1681,7 @@ impl ThreadRequestProcessor {
 
     #[allow(clippy::too_many_arguments)]
     async fn thread_start_task(
+        offline_history: Option<offline_history::OfflineHistory>,
         listener_task_context: ListenerTaskContext,
         thread_store: Arc<dyn ThreadStore>,
         config_manager: ConfigManager,
@@ -1835,7 +1842,7 @@ impl ThreadRequestProcessor {
         });
         let plugin_scan = Arc::default();
         config.config_layer_stack.startup_plugin_scan = Arc::downgrade(&plugin_scan);
-        let mut start_options = StartThreadOptions::new(config);
+        let mut start_options = offline_history::start_options(config, offline_history);
         if let Some(instructions) = explicit_instructions {
             start_options.set_explicit_isolation(instructions);
             start_options.thread_extension_init.insert(ToolPolicy {
@@ -3603,7 +3610,12 @@ impl ThreadRequestProcessor {
             })
             .await
         {
-            Ok(stored_thread) => Ok(Some(stored_thread)),
+            Ok(stored_thread) => {
+                self.check_offline_history(&stored_thread)
+                    .await
+                    .map_err(ThreadReadViewError::JsonRpc)?;
+                Ok(Some(stored_thread))
+            }
             Err(err) if err.is_missing_for_read(thread_id) => Ok(None),
             Err(ThreadStoreError::InvalidRequest { message }) => {
                 Err(ThreadReadViewError::InvalidRequest(message))
@@ -4465,6 +4477,7 @@ impl ThreadRequestProcessor {
                     retry.upgrade(permit).await?;
                     return Ok(ControlFlow::Continue(()));
                 }
+                self.check_offline_history(&stored_thread).await?;
                 thread_resume_account::check(
                     &self.config.features,
                     app_server_client_name.as_deref(),
@@ -4838,7 +4851,7 @@ impl ThreadRequestProcessor {
                     ThreadResumeTarget::DaemonRecovery(..) | ThreadResumeTarget::Update(..) => None,
                 },
                 client_mcp_extensions,
-                ..StartThreadOptions::new(config)
+                ..offline_history::start_options(config, self.offline_history)
             })
             .await
         {
@@ -5193,6 +5206,7 @@ impl ThreadRequestProcessor {
 
         if let Some((existing_thread_id, existing_thread, mut source_thread)) = running_thread {
             if let Some(stored) = source_thread.as_ref() {
+                self.check_offline_history(stored).await?;
                 thread_resume_account::check(
                     &self.config.features,
                     app_server_client_name.as_deref(),

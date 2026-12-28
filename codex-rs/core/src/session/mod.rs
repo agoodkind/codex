@@ -807,11 +807,14 @@ impl Session {
         config: &Config,
         session_source: &SessionSource,
         allow_provider_model_fallback: bool,
+        local_catalog: bool,
     ) -> CodexResult<(String, CatalogModel)> {
         // Child catalogs are initialized by their selector. Reading only memory here
         // preserves the loaded snapshot shared with the parent.
         let refresh_strategy = if session_source.is_non_root_agent() {
             RefreshStrategy::InMemory
+        } else if local_catalog {
+            RefreshStrategy::Offline
         } else {
             RefreshStrategy::OnlineIfUncached
         };
@@ -1045,6 +1048,9 @@ impl Session {
             &config,
             &session_source,
             allow_provider_model_fallback,
+            thread_extension_init
+                .get::<crate::LocalStartupCatalog>()
+                .is_some(),
         )
         .await?;
         // [ag] Seed fresh chats from the selected provider. A resumed chat may have explicitly cleared effort.

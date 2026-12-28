@@ -27,6 +27,7 @@ const STATUS: ConfigPanelStatus = ConfigPanelStatus {
     question_mode: codex_config::config_toml::QuestionMode::Wait,
     keep_recent_percent: 0,
     transcript_mode: crate::transcript_mode::TranscriptMode::Owned,
+    workspace_pending: false,
     workspace_enabled: true,
     copy_on_select: true,
     right_click_paste: Ok(false),
@@ -68,6 +69,39 @@ fn render(view: &impl Renderable, width: u16) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn ag_workspace_check_allows_keyboard_but_defers_provider_selection() {
+    for (query, editor) in [
+        ("Keyboard shortcuts", ConfigEditor::Keyboard),
+        ("Model providers", ConfigEditor::ModelProviders),
+    ] {
+        let (mut panel, mut events) = panel();
+        let mut update = ConfigPanelUpdate {
+            tui: Tui::default(),
+            keymap: RuntimeKeymap::default_list(),
+            status: ConfigPanelStatus {
+                workspace_pending: true,
+                ..STATUS
+            },
+            notice: None,
+        };
+        panel.update_config_panel(&update);
+        panel.handle_key_event(KeyCode::Char('/').into());
+        assert!(panel.handle_paste(query.into()));
+        panel.handle_key_event(KeyCode::Enter.into());
+        if editor == ConfigEditor::ModelProviders {
+            assert!(events.try_recv().is_err());
+            update.status.workspace_pending = false;
+            panel.update_config_panel(&update);
+            panel.handle_key_event(KeyCode::Enter.into());
+        }
+        assert!(matches!(
+            events.try_recv(),
+            Ok(AppEvent::OpenConfigEditor(handoff)) if handoff.editor == editor
+        ));
+    }
 }
 
 #[test]

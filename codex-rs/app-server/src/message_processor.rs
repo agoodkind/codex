@@ -196,7 +196,7 @@ pub(crate) struct MessageProcessor {
 #[derive(Debug)]
 pub(crate) struct ConnectionSessionState {
     // [ag] Pin a pending terminal startup to the account that began it.
-    startup_owner: tokio::sync::Mutex<Option<u64>>,
+    startup_account: crate::request_processors::account_processor::StartupAccount,
     pub(crate) disconnect: CancellationToken,
     pub(crate) rpc_gate: Arc<ConnectionRpcGate>,
     pub(crate) origin: crate::transport::ConnectionOrigin,
@@ -226,7 +226,7 @@ impl ConnectionSessionState {
         let mut rpc_gate = ConnectionRpcGate::new();
         rpc_gate.auth = auth;
         Self {
-            startup_owner: Default::default(),
+            startup_account: Default::default(),
             origin,
             disconnect: CancellationToken::new(),
             rpc_gate: Arc::new(rpc_gate),
@@ -1222,7 +1222,16 @@ impl MessageProcessor {
             }
             _ => None,
         };
-        let serialization_scope = codex_request.serialization_scope();
+        // [ag] Local reads must not queue behind a terminal's online workspace check.
+        let serialization_scope = if self.account_processor.local_startup_read(
+            session.app_server_client_name(),
+            &codex_request,
+            &session.startup_account,
+        ) {
+            None
+        } else {
+            codex_request.serialization_scope()
+        };
         let error_request_id = connection_request_id.clone();
         let rpc_gate = Arc::clone(&session.rpc_gate);
         let processor = Arc::clone(self);
@@ -1322,6 +1331,10 @@ impl MessageProcessor {
     ) -> Result<(), JSONRPCErrorError> {
         let connection_id = connection_request_id.connection_id;
         let app_server_client_name = session.app_server_client_name().map(str::to_string);
+        if app_server_client_name.as_deref() == Some("codex-tui") {
+            self.account_processor
+                .check_saved_input(&codex_request, &session.startup_account)?;
+        }
         let client_version = session.client_version().map(str::to_string);
         let client_mcp_extensions = session.client_mcp_extensions();
         let request_id = ConnectionRequestId {
@@ -1554,6 +1567,7 @@ impl MessageProcessor {
                 .map(|response| Some(response.into())),
             ClientRequest::ThreadStart { params, .. } => {
                 self.thread_processor
+                    .for_local_history(&session.startup_account)
                     .thread_start(
                         request_id.clone(),
                         params,
@@ -1577,6 +1591,7 @@ impl MessageProcessor {
             }
             ClientRequest::ThreadResume { params, .. } => {
                 self.thread_processor
+                    .for_local_history(&session.startup_account)
                     .thread_resume(
                         ThreadResumeTarget::Client(request_id.clone()),
                         params,
@@ -1853,8 +1868,22 @@ impl MessageProcessor {
             ClientRequest::ThreadLoadedList { params, .. } => {
                 self.thread_processor.thread_loaded_list(params).await
             }
+            ClientRequest::ThreadRead {
+                ref request_id,
+                ref params,
+            } if app_server_client_name.as_deref() == Some("codex-tui")
+                && matches!(request_id, codex_app_server_protocol::RequestId::String(id)
+                        if id.starts_with("offline-save-")) =>
+            {
+                self.thread_processor
+                    .save_offline_chat(connection_id, session.startup_account.local_owner(), params)
+                    .await
+            }
             ClientRequest::ThreadRead { params, .. } => {
-                self.thread_processor.thread_read(&request_id, params).await
+                self.thread_processor
+                    .for_local_history(&session.startup_account)
+                    .thread_read(&request_id, params)
+                    .await
             }
             ClientRequest::ThreadReadStateUpdate { params, .. } => {
                 self.thread_processor.thread_read_state_update(params).await
@@ -1971,7 +2000,11 @@ impl MessageProcessor {
             }
             ClientRequest::ModelList { params, .. } => {
                 self.catalog_processor
-                    .model_list(request_id.clone(), params)
+                    .model_list(
+                        request_id.clone(),
+                        params,
+                        session.startup_account.use_local_catalog(),
+                    )
                     .await
             }
             ClientRequest::ExperimentalFeatureList { params, .. } => {
@@ -2216,13 +2249,15 @@ impl MessageProcessor {
                 self.account_processor.cancel_login_account(params).await
             }
             ClientRequest::GetAccount { params, request_id } => {
-                // [ag] Only the interactive client waits across account reads.
-                let startup = (app_server_client_name.as_deref() == Some("codex-tui")
-                    && !params.refresh_token
-                    && matches!(request_id, codex_app_server_protocol::RequestId::String(id)
-                        if id.starts_with("startup-account-")))
-                .then_some(&session.startup_owner);
-                self.account_processor.get_account(params, startup).await
+                // [ag] Keep local history startup separate from workspace verification.
+                self.account_processor
+                    .read_terminal_account(
+                        params,
+                        app_server_client_name.as_deref(),
+                        &request_id,
+                        &session.startup_account,
+                    )
+                    .await
             }
             ClientRequest::GetAuthStatus { params, .. } => {
                 self.account_processor.get_auth_status(params).await

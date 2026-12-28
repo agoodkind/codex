@@ -67,6 +67,13 @@ impl App {
         server: &AppServerSession,
         requested: Option<codex_protocol::config_types::ReasoningSummary>,
     ) {
+        if self.chat_widget.workspace_pending() {
+            if requested.is_some() {
+                self.chat_widget
+                    .report_config_save_error(crate::config_panel::WORKSPACE_REQUIRED.into());
+            }
+            return;
+        }
         let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             if self.reconnect.offline {
                 color_eyre::eyre::bail!(

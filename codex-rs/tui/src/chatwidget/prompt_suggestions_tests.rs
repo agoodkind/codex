@@ -98,6 +98,21 @@ async fn ag_prompt_suggestion_follows_completed_and_failed_live_turns_once() {
 }
 
 #[tokio::test]
+async fn ag_workspace_check_delays_automatic_suggestions() {
+    let (mut chat, _, mut events, _) =
+        super::super::tests::helpers::make_chatwidget_manual_with_sender().await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.local_settings.tui.suggestions.automatic = Some(true);
+    for pending in [true, false] {
+        chat.set_workspace_pending_for_test(pending);
+        chat.reconcile_prompt_suggestion(Some("turn".into()), Some(TurnStatus::Completed), None);
+        let requested = std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::GeneratePromptSuggestion(_)));
+        assert_eq!(requested, !pending);
+    }
+}
+
+#[tokio::test]
 async fn ag_suggest_uses_guidance_only_for_the_requested_draft() {
     let (mut chat, _, mut events, _) =
         super::super::tests::helpers::make_chatwidget_manual_with_sender().await;

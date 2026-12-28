@@ -40,6 +40,11 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use futures::FutureExt;
 
+// [ag] Share workspace retries only while preparing a speculative startup request.
+mod network;
+pub use network::LocalStartupCatalog;
+pub use network::in_startup_prewarm;
+
 #[derive(Debug)]
 pub(crate) enum PrewarmInput {
     Base,
@@ -321,7 +326,7 @@ impl Session {
             // register or engage this session's bearer fallback before the first user request.
             let model_client = state.session_configuration.model_client(self).clone();
             tokio::spawn(async move {
-                if let Err(err) = model_client.prewarm_auth().await {
+                if let Err(err) = network::prewarm(model_client.prewarm_auth()).await {
                     warn!("startup auth prewarm failed: {err:#}");
                 }
             });
@@ -345,13 +350,13 @@ impl Session {
         let worker_claim = Arc::clone(&warmup_claim);
         let startup_prewarm = tokio::spawn(
             async move {
-                let result = schedule_startup_prewarm_inner(
+                let warmup = schedule_startup_prewarm_inner(
                     startup_prewarm_session,
                     client_session,
                     input,
                     &worker_claim,
-                )
-                .await;
+                );
+                let result = network::prewarm(warmup).await;
                 let status = if result.is_ok() { "ready" } else { "failed" };
                 session_telemetry.record_startup_phase(
                     "startup_prewarm_total",

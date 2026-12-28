@@ -1461,6 +1461,10 @@ impl ThreadManager {
             &options.config,
             &source,
             options.allow_provider_model_fallback,
+            options
+                .thread_extension_init
+                .get::<crate::LocalStartupCatalog>()
+                .is_some(),
         )
         .await?;
         Ok(info.model)

@@ -220,7 +220,8 @@ impl ChatWidget {
             None
         };
         let answering = source == UserMessageSource::QuestionAnswer && self.is_agent_turn_running();
-        if (self.daemon_updating() && !answering)
+        if self.workspace_pending()
+            || (self.daemon_updating() && !answering)
             || !self.app_event_tx.view_focused()
             || self.input_queue.rate_limit_recovery_pending
             || (self.daybreak_refresh_pending && !self.turn_lifecycle.agent_turn_running)
@@ -607,7 +608,7 @@ impl ChatWidget {
         };
         let submitted_image_display = (render_in_history && !local_images.is_empty())
             .then(|| Self::user_message_display_from_inputs(&items));
-        let client_user_message_id = uuid::Uuid::new_v4().to_string();
+        let client_user_message_id = self.fork.offline.message_id();
         crate::startup_recovery::bind_submission(&text, &client_user_message_id);
         let pending_steer = (!render_in_history).then(|| PendingSteer {
             client_id: client_user_message_id.clone(),
@@ -661,6 +662,11 @@ impl ChatWidget {
             text_elements,
             mention_bindings,
         };
+        if let Err(error) = self.record_offline_dispatch(&client_user_message_id) {
+            self.restore_user_message_to_composer(submitted_message);
+            self.offline_storage_error(error);
+            return (false, None);
+        }
 
         // App-event submissions are handled serially, and turn/start can wait on remote work.
         // Queue the optimistic prompt first so the user's input is visible while that happens.

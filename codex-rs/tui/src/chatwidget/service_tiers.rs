@@ -60,6 +60,10 @@ impl ChatWidget {
     }
 
     pub(crate) fn toggle_service_tier_from_ui(&mut self, command: ServiceTierCommand) {
+        if self.workspace_pending() {
+            self.report_pending_workspace(&command.name);
+            return;
+        }
         if self.thread_params_mode.settings_owner() == ThreadSettingsOwner::Server {
             if let Some(thread_id) = self.thread_id {
                 self.app_event_tx.send(AppEvent::ToggleCloudServiceTier {

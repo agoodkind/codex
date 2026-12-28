@@ -21,6 +21,14 @@ impl App {
         server: &mut AppServerSession,
         event: Event,
     ) {
+        if self.chat_widget.workspace_pending()
+            && let Event::Open(page) = &event
+            && crate::config_panel::ConfigEditor::Fork(*page).requires_workspace()
+        {
+            self.chat_widget
+                .report_config_save_error(crate::config_panel::WORKSPACE_REQUIRED.into());
+            return;
+        }
         match event {
             Event::Open(Page::Stash) => {
                 let keymap = self.keymap.clone();

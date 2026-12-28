@@ -1499,6 +1499,8 @@ See the Codex keymap documentation for supported actions and examples."
             _test_codex_home: None,
         };
         app.provider_fallback = provider_fallback;
+        // [ag] Pause submissions before replay or a startup prompt can submit a turn.
+        app.chat_widget.begin_workspace_check(&mut app_server);
         if tui.is_owned_screen()
             && app.right_click_paste_environment.wsl
             && app.right_click_paste_environment.allows(
@@ -1806,6 +1808,12 @@ See the Codex keymap documentation for supported actions and examples."
                 }
                 let displayed_owner = app.selected_backend_id();
                 let displayed_session = backends.registered_slot(displayed_owner);
+                // [ag] Load pending local input before accepting more terminal events.
+                let workspace_wait = Box::pin(
+                    app.chat_widget
+                        .sync_workspace(backends.session_at_mut(displayed_session)),
+                )
+                .await;
                 app.refresh_model_policy(backends.session_at(displayed_session));
                 if previous_owner != displayed_owner {
                     let slot = backends.registered_slot(previous_owner);
@@ -2057,6 +2065,9 @@ See the Codex keymap documentation for supported actions and examples."
                 let current_root = app.task_root;
                 let thread_view = app.thread_views.current_mut();
                 let control = wait::select! {
+                    () = workspace_changed(workspace_wait) => {
+                        AppRunControl::Continue
+                    }
                     () = restart_tick(&mut restart) => {
                         let safe = can_read_terminal && !has_pending_app_events
                             && !waiting_for_initial_session_configured && pending_startup_draft.is_none()

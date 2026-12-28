@@ -12,6 +12,8 @@ macro_rules! select {
     };
     // [ag] Check for fork updates without blocking terminal input.
     (@restart_tick($state:expr)) => ($state.tick());
+    // [ag] Wake the terminal when the workspace verification state changes.
+    (@workspace_changed($slot:expr)) => (crate::chatwidget::offline::changed($slot));
     (@task($slot:expr)) => (crate::reactive::Task::take($slot));
     (@blank_release($overview:expr, $current:expr)) => (
         crate::app::agents_overview::OverviewThreads::wait_for_blank_release($overview, $current)

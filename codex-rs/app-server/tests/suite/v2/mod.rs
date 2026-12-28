@@ -197,6 +197,8 @@ mod turn_steer_withdraw;
 mod view_image;
 mod web_search;
 mod windows_sandbox_setup;
+// [ag] Check offline startup through the terminal protocol.
+mod ag_local_startup;
 mod workspace_routing;
 
 mod user_verification;
