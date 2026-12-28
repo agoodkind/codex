@@ -346,7 +346,7 @@ The terminal decides whether to run the reported command on restart. The report 
 
 ## Inspect a blocked hook
 
-When a hook blocks an action, the full-screen conversation shows the first visible line of the report in red. Click the row to expand or collapse the report. **Ctrl+T** opens the full transcript.
+When a hook blocks an action, the full-screen conversation shows the first visible line of the report in red. Click the row to read the full report in red. Click again to collapse it. **Ctrl+T** opens the full transcript.
 
 When a hook blocks a shell command before execution, the app server includes the original command in the optional `blockedCommand` field of the hook notification. Codex shows the command above the expanded report. Older servers omit the field.
 

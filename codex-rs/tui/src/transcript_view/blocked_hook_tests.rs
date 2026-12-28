@@ -55,7 +55,7 @@ fn ag_blocked_hook_collapses_to_one_red_row_and_expands_in_place() {
         1,
         HookOutputEntry {
             kind: HookOutputEntryKind::Warning,
-            text: message.into(),
+            text: format!("\x1b[32m{message}\x1b[0m"),
         },
     );
     let mut started = run.clone();
@@ -120,6 +120,20 @@ fn ag_blocked_hook_collapses_to_one_red_row_and_expands_in_place() {
     );
     assert_eq!(expanded.matches("Review the destination").count(), 2);
     assert!(!expanded.contains("model context"));
+    assert!(expanded.contains("Blocked by hook"));
+    let next = expanded
+        .lines()
+        .position(|line| line.contains("▸ Ran 2 commands"))
+        .unwrap() as u16;
+    for y in row + 1..next {
+        for x in open.area.left()..open.area.right() {
+            let cell = &open[(x, y)];
+            if !cell.symbol().trim().is_empty() {
+                assert_eq!(cell.fg, Color::Red, "column {x}, row {y}: {expanded}");
+            }
+        }
+    }
+    assert_ne!(open[(4, next)].fg, Color::Red);
     assert!(view.toggle_disclosure_at(&cells, /*column*/ 4, row));
     assert_eq!(
         text(&render(
