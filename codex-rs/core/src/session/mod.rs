@@ -470,6 +470,8 @@ use codex_utils_stream_parser::ProposedPlanSegment;
 
 // [ag] See fork.rs.
 mod fork;
+// [ag] Restore the provider filter before assembling the next request.
+mod provider_replay;
 
 /// Whether reported usage updates the installed context baseline or only spending.
 #[derive(Clone, Copy)]
@@ -4667,6 +4669,10 @@ impl Session {
         durable: Option<DurableRecord<'_>>,
         origin: Option<InputOrigin>,
     ) -> std::io::Result<u64> {
+        // [ag] A running turn can finish after the thread switches providers.
+        turn_context
+            .model_client
+            .record_provider_replay(&turn_context.config.model_provider_id, &mut items);
         // Save the originating history budget for replay.
         // Preserve any existing tool-specific override.
         let policy: codex_utils_output_truncation::TruncationPolicy =
@@ -5818,6 +5824,17 @@ impl Session {
                 );
             }
             state.history.checkpoint_sampling(&mut items);
+            // [ag] A checkpoint can replace every earlier provider selection record.
+            state
+                .session_configuration
+                .model_client(self)
+                .record_provider_replay(
+                    &state
+                        .session_configuration
+                        .original_config_do_not_use
+                        .model_provider_id,
+                    &mut items,
+                );
             let replacement_history = items.clone();
             state
                 .history

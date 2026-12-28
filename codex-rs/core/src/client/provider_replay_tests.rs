@@ -1,0 +1,235 @@
+//! [ag] Verify the input sent after a cold resume against the active client's input.
+
+use super::*;
+use crate::session::session::Session;
+use crate::session::tests::attach_in_memory_thread_store;
+use crate::session::tests::make_session_and_context;
+use codex_context_fragments::AnnotatedContent;
+use codex_context_fragments::message_from_parts;
+use codex_history::InitialHistory;
+use codex_history::ResponseItemEnvelope;
+use codex_history::ResumedHistory;
+use codex_history::RolloutItem;
+use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::ContentItemMetadata;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::HistoryPosition;
+use codex_protocol::protocol::SessionMeta;
+use codex_protocol::protocol::SessionMetaLine;
+use codex_protocol::protocol::ThreadHistoryMode;
+use codex_protocol::protocol::ThreadSettingsAppliedEvent;
+use codex_thread_store::ThreadStore;
+use pretty_assertions::assert_eq;
+
+fn request(client: &ModelClient, input: &[ResponseItemEnvelope]) -> serde_json::Value {
+    let request = client
+        .build_responses_request(
+            &Prompt {
+                input: input.iter().map(|entry| entry.item.clone()).collect(),
+                base_instructions: BaseInstructions {
+                    text: "current instructions".to_owned(),
+                    provenance: None,
+                },
+                ..Default::default()
+            },
+            &test_model_info(),
+            None,
+            codex_protocol::config_types::ReasoningSummary::None,
+            None,
+            &test_responses_metadata_for_client(
+                client,
+                None,
+                format!("{}:0", client.state.thread_id),
+                None,
+                TestCodexResponsesRequestKind::Turn,
+            ),
+            false,
+        )
+        .expect("build Responses request");
+    serde_json::to_value(request).unwrap()["input"].take()
+}
+
+fn reasoning(id: &str, turn: &str) -> ResponseItemEnvelope {
+    let mut item: ResponseItem = serde_json::from_value(json!({
+        "type": "reasoning", "id": id, "encrypted_content": id,
+        "summary": [{"type":"summary_text","text":turn}]
+    }))
+    .unwrap();
+    item.set_turn_id_if_missing(turn);
+    ResponseItemEnvelope::new(item)
+}
+
+fn client(id: ThreadId) -> ModelClient {
+    test_model_client_with_ids(id, SessionSource::Cli, thread_context_ids())
+}
+
+async fn resume(owner: ThreadId, records: &[RolloutItem], store: &dyn ThreadStore) -> ModelClient {
+    let stored = codex_rollout::persisted_rollout_items(records, ThreadHistoryMode::Paginated);
+    let serialized = serde_json::to_vec(&stored).unwrap();
+    let history = InitialHistory::Resumed(ResumedHistory {
+        conversation_id: owner,
+        history: Arc::new(serde_json::from_slice(&serialized).unwrap()),
+        rollout_path: None,
+        history_revision: None,
+    });
+    let outputs = Session::provider_replay_outputs(&history, "gemini", false, store).await;
+    client(owner).with_provider_outputs(outputs)
+}
+
+#[tokio::test]
+async fn ag_provider_replay_restores_legacy_paginated_fork_input() {
+    let (mut parent, _) = make_session_and_context().await;
+    let store = attach_in_memory_thread_store(&mut parent).await;
+    let owner = ThreadId::new();
+    let parent_id = parent.thread_id();
+    let mut settings = parent.thread_settings_snapshot().await;
+    assert_ne!(settings.model_provider_id, "gemini");
+    settings.model_provider_id = "gemini".into();
+    let select = |id| {
+        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(
+            ThreadSettingsAppliedEvent {
+                thread_id: Some(id),
+                thread_settings: settings.clone(),
+            },
+        ))
+    };
+    let mut question: ResponseItem = serde_json::from_value(json!({
+        "type": "function_call", "name": "request_user_input", "id": "fc_question",
+        "call_id": "ask", "arguments": "{}"
+    }))
+    .unwrap();
+    question.set_turn_id_if_missing("child");
+    let mut items = vec![
+        ResponseItemEnvelope::new(ContextualUserFragment::into(BaseInstructionsFragment(
+            "stale instructions".to_owned(),
+        ))),
+        reasoning("rs_inherited", "parent"),
+        reasoning("rs_late", "parent"),
+        reasoning("rs_local", "child"),
+        ResponseItemEnvelope::new(message_from_parts(
+            "developer",
+            vec![
+                AnnotatedContent::text(
+                    "stale tools",
+                    ContentItemKind("tools.deferred_namespaces".into()),
+                    ContentItemMetadata::harness(),
+                ),
+                AnnotatedContent::text(
+                    "updated workspace rules",
+                    ContentItemKind("permissions".into()),
+                    ContentItemMetadata::harness(),
+                ),
+            ],
+        )),
+        ResponseItemEnvelope::new(question),
+    ];
+    let records = vec![
+        RolloutItem::SessionMeta(Box::new(SessionMetaLine {
+            meta: SessionMeta {
+                id: owner,
+                session_id: parent_id.into(),
+                model_provider: Some("gemini".into()),
+                history_base: Some(HistoryPosition {
+                    thread_id: parent_id,
+                    end_ordinal_exclusive: 10,
+                    end_byte_offset: 100,
+                }),
+                forked_from_id: Some(parent_id),
+                ..Default::default()
+            },
+            git: None,
+        })),
+        select(parent_id),
+        RolloutItem::ResponseItem(items[0].clone()),
+        RolloutItem::ResponseItem(items[1].clone()),
+        select(owner),
+        RolloutItem::EventMsg(
+            serde_json::from_value(json!({
+                "type":"task_started","turn_id":"child","model_context_window":null
+            }))
+            .unwrap(),
+        ),
+        RolloutItem::ResponseItem(items[2].clone()),
+        RolloutItem::ResponseItem(items[3].clone()),
+        RolloutItem::ResponseItem(items[4].clone()),
+        RolloutItem::ResponseItem(items[5].clone()),
+    ];
+    let warm = client(owner).with_provider_outputs(Some(
+        [
+            items[3].item.id().unwrap().clone(),
+            items[5].item.id().unwrap().clone(),
+        ]
+        .into(),
+    ));
+    let preceding = request(&warm, &items);
+    let cold = resume(owner, &records, store.as_ref()).await;
+    items.push(ResponseItemEnvelope::new(
+        ResponseInputItem::FunctionCallOutput {
+            call_id: "ask".into(),
+            output: FunctionCallOutputPayload::from_text("approved".into()),
+        }
+        .into(),
+    ));
+    let input = request(&cold, &items);
+    assert_eq!(input, request(&warm, &items));
+    assert_eq!(input.as_array().unwrap().len(), 5);
+    assert_eq!(
+        &input.as_array().unwrap()[..4],
+        preceding.as_array().unwrap().as_slice()
+    );
+    assert_eq!(input[3]["name"], "request_user_input");
+    assert_eq!(input[3]["call_id"], "ask");
+    assert_eq!(input[4]["type"], "function_call_output");
+    assert_eq!(input[4]["call_id"], input[3]["call_id"]);
+    assert_eq!(input[4]["output"], "approved");
+    assert_eq!(input[1]["encrypted_content"], "rs_local");
+    assert_eq!(
+        input[2]["content"],
+        json!([{"type":"input_text","text":"updated workspace rules"}])
+    );
+}
+
+#[tokio::test]
+async fn ag_provider_replay_keeps_only_child_outputs_across_compaction_and_switch_back() {
+    let (session, _) = make_session_and_context().await;
+    let owner = session.thread_id();
+    let mut items = vec![
+        reasoning("rs_parent", "parent"),
+        reasoning("rs_child", "child"),
+    ];
+    let warm =
+        client(owner).with_provider_outputs(Some([items[1].item.id().unwrap().clone()].into()));
+    let parent = client(ThreadId::new())
+        .with_provider_outputs(Some([items[0].item.id().unwrap().clone()].into()));
+    parent.record_provider_replay("gemini", &mut items[..1]);
+    warm.record_provider_replay("gemini", &mut items[1..]);
+    let store = codex_thread_store::InMemoryThreadStore::default();
+    let mut records = items
+        .iter()
+        .cloned()
+        .map(RolloutItem::ResponseItem)
+        .collect::<Vec<_>>();
+    let cold = resume(owner, &records, &store).await;
+    assert_eq!(request(&cold, &items), request(&warm, &items));
+
+    warm.record_provider_replay("gemini", &mut items);
+    let mut checkpoint: codex_history::CompactedItem =
+        serde_json::from_value(json!({"message":"summary","window_number":2})).unwrap();
+    checkpoint.replacement_history = Some(items.clone());
+    records = vec![RolloutItem::Compacted(Box::new(checkpoint))];
+    let resumed = resume(owner, &records, &store).await;
+    assert_eq!(request(&resumed, &items), request(&warm, &items));
+
+    let mut settings = session.thread_settings_snapshot().await;
+    for provider in ["other", "gemini"] {
+        settings.model_provider_id = provider.into();
+        records.push(RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(
+            ThreadSettingsAppliedEvent {
+                thread_id: Some(owner),
+                thread_settings: settings.clone(),
+            },
+        )));
+    }
+    let switched_back = resume(owner, &records, &store).await;
+    assert_eq!(request(&switched_back, &items).as_array().unwrap().len(), 1);
+}

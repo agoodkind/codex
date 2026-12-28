@@ -1,6 +1,10 @@
 #[path = "client_runtime_auth_tests.rs"]
 mod runtime_auth_tests;
 
+// [ag] Request parity after a provider switch and restart.
+#[path = "client/provider_replay_tests.rs"]
+mod provider_replay_tests;
+
 use super::AuthRequestTelemetryContext;
 use super::ModelClient;
 use super::NonIncrementalReason;

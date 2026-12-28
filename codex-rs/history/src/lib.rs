@@ -77,10 +77,22 @@ pub struct GuardianMcpHandoff {
     pub recipient: Option<codex_protocol::AgentPath>,
 }
 
+/// [ag] Only the active provider can reuse its original response IDs and opaque data.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+pub struct ProviderReplay {
+    pub thread_id: ThreadId,
+    pub provider: String,
+    pub local_output: bool,
+}
+
 /// Metadata owned by the Codex harness and persisted with a response item.
 ///
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 pub struct CodexHarnessMetadata {
+    /// [ag] The request filter records eligibility across restarts and compaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_replay: Option<Box<ProviderReplay>>,
+
     /// Realtime provenance for an accepted ordinary turn input. Never model-visible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realtime_handoff: Option<Box<RealtimeHandoffMetadata>>,
