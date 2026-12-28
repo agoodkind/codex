@@ -9,9 +9,16 @@ use codex_app_server_protocol::McpToolCallProgressNotification;
 use codex_utils_path_uri::EnvironmentPathUri;
 use codex_utils_path_uri::LegacyAppPathString;
 
+mod patch_output; // [ag] Keep the original diff visible when the tool finishes.
+
 impl ChatWidget {
-    pub(super) fn on_patch_apply_begin(&mut self, changes: Vec<FileUpdateChange>) {
-        self.add_to_history(history_cell::new_patch_event(changes, &self.config.cwd));
+    pub(super) fn on_patch_apply_begin(&mut self, id: String, changes: Vec<FileUpdateChange>) {
+        let mut diff =
+            history_cell::new_patch_event(changes, &self.config.cwd).with_activity_id(id.clone());
+        self.transcript
+            .patch_outputs
+            .insert(id, diff.pending_output());
+        self.add_to_history(diff);
     }
 
     pub(super) fn on_view_image_tool_call(
@@ -133,6 +140,7 @@ impl ChatWidget {
         call_id: String,
         query: String,
         action: codex_app_server_protocol::WebSearchAction,
+        mut results: Option<Vec<serde_json::Value>>,
     ) {
         self.flush_answer_stream_with_separator();
         let mut handled = false;
@@ -144,6 +152,7 @@ impl ChatWidget {
             && cell.call_id() == call_id
         {
             cell.update(action.clone(), query.clone());
+            cell.set_results(results.take());
             cell.complete();
             self.bump_active_cell_revision();
             self.flush_active_cell();
@@ -151,7 +160,9 @@ impl ChatWidget {
         }
 
         if !handled {
-            self.add_to_history(history_cell::new_web_search_call(call_id, query, action));
+            let mut cell = history_cell::new_web_search_call(call_id, query, action);
+            cell.set_results(results);
+            self.add_to_history(cell);
         }
     }
 
@@ -214,14 +225,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_file_change_completed_now(&mut self, item: ThreadItemPayload) {
-        let ThreadItemPayload::FileChange { status, .. } = item else {
-            return;
-        };
-        // If the patch was successful, just let the "Edited" block stand.
-        // Otherwise, add a failure block.
-        if matches!(status, codex_app_server_protocol::PatchApplyStatus::Failed) {
-            self.add_to_history(history_cell::new_patch_apply_failure(String::new()));
-        }
+        self.finish_patch_output(item);
     }
 
     pub(crate) fn handle_mcp_tool_call_started_now(&mut self, item: ThreadItemPayload) {

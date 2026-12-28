@@ -96,7 +96,15 @@ exitCode: number | null,
 /**
  * The duration of the command execution in milliseconds.
  */
-durationMs: number | null, } | { "type": "fileChange", id: string, changes: Array<FileUpdateChange>, status: PatchApplyStatus, } | { "type": "mcpToolCall", id: string, server: string,
+durationMs: number | null, } | { "type": "fileChange", id: string, changes: Array<FileUpdateChange>, status: PatchApplyStatus,
+/**
+ * [ag] The patch tool reports its summary on standard output.
+ */
+stdout?: string,
+/**
+ * [ag] The patch tool reports diagnostics on standard error.
+ */
+stderr?: string, } | { "type": "mcpToolCall", id: string, server: string,
 /**
  * Registration scope, not necessarily the server's execution environment.
  */

@@ -24,12 +24,14 @@ pub(super) enum McpResultKind {
 #[derive(Debug)]
 pub(super) struct McpToolResult {
     pub(super) content: Vec<McpContentBlock>,
+    pub(super) structured_content: Option<serde_json::Value>,
     pub(super) is_error: bool,
     pub(super) has_image: bool,
 }
 
 #[derive(Debug)]
 pub(super) struct McpContentBlock {
+    pub(super) detail: Option<super::tool_content::BlockDetail>,
     display: McpContentDisplay,
     pub(super) is_image: bool,
     /// Code mode uses a top-level `text` field even on malformed or non-text blocks.
@@ -44,7 +46,7 @@ enum McpContentDisplay {
 }
 
 impl McpToolResult {
-    /// Consumes a wire result, dropping bodies represented only by media or resource summaries.
+    /// Keep media markers for compact history and retain images and text for disclosure.
     ///
     /// Canonical MCP deserialization preserves full text and the exact JSON fallback for malformed
     /// or unknown blocks. Every block is projected, but image decoding stops at the first fully
@@ -58,6 +60,8 @@ impl McpToolResult {
                 // Deserialize by reference so malformed blocks remain available for the exact
                 // JSON fallback. Successful blocks no longer retain their wire representation.
                 let parsed = ContentBlock::deserialize(&block);
+                let detail =
+                    super::tool_content::BlockDetail::from_block(parsed.as_ref().ok(), &block);
                 let is_image = matches!(&parsed, Ok(ContentBlock::Image(_)));
                 let original_text = match (&parsed, kind) {
                     (Ok(ContentBlock::Text(_)), _) | (_, McpResultKind::Standard) => None,
@@ -95,6 +99,7 @@ impl McpToolResult {
                     Ok(_) | Err(_) => McpContentDisplay::Json(block.to_string()),
                 };
                 McpContentBlock {
+                    detail,
                     display,
                     is_image,
                     original_text,
@@ -104,6 +109,7 @@ impl McpToolResult {
 
         Self {
             content,
+            structured_content: result.structured_content,
             is_error: result.is_error.unwrap_or(false),
             has_image,
         }

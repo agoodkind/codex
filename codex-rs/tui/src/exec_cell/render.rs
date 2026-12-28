@@ -209,7 +209,18 @@ fn activity_marker(start_time: Option<Instant>, animations_enabled: bool) -> Spa
     .unwrap_or_else(|| "•".dim())
 }
 
+mod tool_details; // [ag] Show one read, search or terminal interaction at a time.
+
 impl HistoryCell for ExecCell {
+    fn tool_details(
+        &self,
+        index: usize,
+        width: u16,
+        input: bool,
+    ) -> Option<crate::history_cell::ToolDetails> {
+        tool_details::details(self, index, width, input)
+    }
+
     fn append_reasoning(&mut self, cell: Box<dyn HistoryCell>) -> Result<(), Box<dyn HistoryCell>> {
         if self.is_exploring_cell() {
             self.group.push_detail(std::sync::Arc::from(cell));

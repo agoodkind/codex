@@ -49,6 +49,8 @@ pub(super) struct TranscriptState {
         std::collections::HashMap<String, crate::history_cell::DynamicToolCallCell>,
     /// Keep a handle to the original rows if another activity displaces a live MCP call.
     pub(super) mcp_calls: std::collections::HashMap<String, PendingMcpCall>,
+    // [ag] Update the diff that appeared before patch approval.
+    pub(super) patch_outputs: std::collections::HashMap<String, crate::history_cell::PatchOutput>,
     /// Monotonic-ish counter used to invalidate transcript overlay caching.
     pub(super) active_cell_revision: u64,
     /// One bounded entry shared by layout and paint across unchanged active-cell frames.
@@ -170,6 +172,7 @@ impl TranscriptState {
     }
 
     pub(super) fn reset_turn_flags(&mut self) {
+        self.patch_outputs.clear();
         self.committed_turn_response = None;
         self.last_completed_agent_message = None;
         self.active_streamed_agent_message = None;

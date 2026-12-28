@@ -239,6 +239,17 @@ pub(crate) struct PlanUpdateCell {
 }
 
 impl HistoryCell for PlanUpdateCell {
+    fn tool_details(&self, _index: usize, width: u16, _input: bool) -> Option<super::ToolDetails> {
+        Some(super::ToolDetails {
+            output: self
+                .display_hyperlink_lines(width)
+                .into_iter()
+                .skip(1)
+                .collect(),
+            input: None,
+        })
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         vec!["Updated plan".into()]
     }

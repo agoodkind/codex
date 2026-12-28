@@ -3,7 +3,9 @@
 #[path = "transcript_view/blocked_hook_tests.rs"]
 mod blocked_hook_tests; // [ag] Exercise blocked hooks in the conversation and transcript.
 #[path = "transcript_view/detail_tests.rs"]
-mod detail_tests; // [ag] Check expanded results in the conversation.
+mod detail_tests;
+#[path = "transcript_view/tool_output_tests.rs"]
+mod tool_output_tests; // [ag] Verify nested tool input and output. // [ag] Check expanded results in the conversation.
 
 use super::*;
 use crate::history_cell::new_user_prompt;
@@ -1663,7 +1665,7 @@ fn turn_screen(view: &mut TranscriptView, cells: &[Arc<dyn HistoryCell>]) -> Str
 }
 
 #[test]
-fn tool_disclosure_hides_output() {
+fn image_generation_keeps_prompt_behind_input() {
     let image = crate::test_support::image_generation_cell(
         "image".into(),
         "failed",
@@ -1679,7 +1681,8 @@ fn tool_disclosure_hides_output() {
     insta::assert_snapshot!(format!("{collapsed}\n{expanded}"), @r"
         ▸ Image generation failed
         ▾ Image generation failed
-        │ Image generation failed
+        │ ▸ Input
+        │ (output unavailable)
     ");
 }
 
@@ -1909,7 +1912,13 @@ fn hiding_a_read_match_preserves_an_open_command() {
     });
     let mut view = TranscriptView::default();
     parked_screen(&mut view, &cells, /*active*/ None);
-    for key in [KeyCode::F(4), KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+    for key in [
+        KeyCode::F(4),
+        KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Enter,
+    ] {
         view.handle_key(key.into(), &cells);
         turn_screen(&mut view, &cells);
     }
@@ -2298,7 +2307,7 @@ fn legacy_progress_stays_visible_until_a_final_answer() {
     view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
     let joined = turn_screen(&mut view, &cells);
     assert!(joined.contains("▾ 3 tool calls"));
-    assert!(joined.contains("      Image generation failed\n      Searched the web for fixture\n      Searched the web for docs"));
+    assert!(joined.contains("      ▸ Image generation failed\n      Searched the web for fixture\n      Searched the web for docs"), "{joined}");
     cells.extend([
         assistant_message("Fixture verified", /*phase*/ None),
         Arc::new(crate::history_cell::FinalMessageSeparator::new(
@@ -2365,6 +2374,10 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
         parked_screen(&mut focused, &[], Some(&command)).contains("Searching for FIXME in src")
     );
     focused.handle_key(KeyCode::Left.into(), &[]);
+    let list = parked_screen(&mut focused, &[], Some(&command));
+    assert!(list.contains("▸ Searching for TODO") && !list.contains("private output"));
+    focused.handle_key(KeyCode::Up.into(), &[]);
+    focused.handle_key(KeyCode::Left.into(), &[]);
     assert_eq!(parked_screen(&mut focused, &[], Some(&command)), grouped);
     assert!(view.toggle_disclosure_at(&[], /*column*/ 4, /*row*/ 0));
     let opened = parked_screen(&mut view, &[], Some(&command));
@@ -2391,8 +2404,8 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
         ⌕ Searching for TODO in src
         ⌕ 2 tool calls · Searching for FIXME
         ▾ 2 tool calls · Searching for FIXME
-          Searching for TODO in src
-          Searching for FIXME in src
+          ▸ Searching for TODO in src
+          ▸ Searching for FIXME in src
     ");
 
     let mut view = TranscriptView::default();

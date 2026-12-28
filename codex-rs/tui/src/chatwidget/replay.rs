@@ -784,14 +784,11 @@ impl ChatWidget {
     ) {
         match item {
             // Snapshots contain the completed item, without the live start that renders its diff.
-            ThreadItemPayload::FileChange {
-                changes,
+            item @ ThreadItemPayload::FileChange {
                 status: codex_app_server_protocol::PatchApplyStatus::Completed,
                 ..
             } => {
-                if !changes.is_empty() {
-                    self.on_patch_apply_begin(changes);
-                }
+                self.handle_file_change_completed_now(item);
             }
             item => {
                 self.handle_thread_item(item, turn_id, ThreadItemRenderSource::Replay(replay_kind));
@@ -960,6 +957,7 @@ impl ChatWidget {
                     item.query,
                     item.action
                         .unwrap_or(codex_app_server_protocol::WebSearchAction::Other),
+                    item.results,
                 );
             }
             ThreadItemPayload::ImageView { id, path, path_uri } => {

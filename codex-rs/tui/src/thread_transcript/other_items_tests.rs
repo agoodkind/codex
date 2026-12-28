@@ -50,6 +50,8 @@ fn completed_patch_restores_rich_diff_and_styles() {
     let actual = cells(
         ThreadItemPayload::FileChange {
             id: "patch-1".to_string(),
+            stdout: None,
+            stderr: None,
             changes,
             status: PatchApplyStatus::Completed,
         },
@@ -76,6 +78,8 @@ fn unfinished_and_rejected_patches_keep_their_outcome() {
         cells(
             ThreadItemPayload::FileChange {
                 id: "patch-1".to_string(),
+                stdout: None,
+                stderr: None,
                 changes: vec![FileUpdateChange {
                     path: "main.rs".to_string(),
                     path_uri: None,

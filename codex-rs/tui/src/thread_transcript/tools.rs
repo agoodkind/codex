@@ -115,7 +115,7 @@ pub(crate) fn historical_tool_fallback(
         _ => return None,
     };
     let cell = PlainHistoryCell::new(lines);
-    Some(match item {
+    let cell = match item {
         ThreadItemPayload::CommandExecution {
             status: CommandExecutionStatus::Declined,
             command,
@@ -123,7 +123,8 @@ pub(crate) fn historical_tool_fallback(
         } => cell.with_tool_label(format!("Declined · {command}")),
         ThreadItemPayload::CommandExecution { .. } => cell.with_tool_header(/*count*/ 2),
         _ => cell.with_tool_header(/*count*/ 1),
-    })
+    };
+    Some(cell.with_source(item, |_| crate::multi_agents::AgentMetadata::default()))
 }
 
 // The protocol joins argv with shlex. Keep noncanonical legacy commands verbatim.
@@ -255,3 +256,7 @@ impl McpHistory {
 #[cfg(test)]
 #[path = "tools_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tool_details_tests.rs"]
+mod tool_details_tests; // [ag] Check per-call output from replay.

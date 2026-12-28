@@ -830,6 +830,8 @@ pub(super) fn handle_patch_apply_begin(
             turn_id.into(),
             AppServerThreadItemPayload::FileChange {
                 id: call_id.into(),
+                stdout: None,
+                stderr: None,
                 changes: codex_app_server_protocol::convert_patch_changes(
                     &changes, /*environment_cwd*/ None,
                 ),
@@ -854,6 +856,8 @@ pub(super) fn handle_patch_apply_end(
             turn_id.into(),
             AppServerThreadItemPayload::FileChange {
                 id: call_id.into(),
+                stdout: None,
+                stderr: None,
                 changes: codex_app_server_protocol::convert_patch_changes(
                     &changes, /*environment_cwd*/ None,
                 ),

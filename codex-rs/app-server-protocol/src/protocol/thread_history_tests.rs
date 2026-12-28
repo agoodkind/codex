@@ -1811,6 +1811,8 @@ fn reconstructs_declined_exec_and_patch_items() {
         turns[0].items[2].payload,
         ThreadItemPayload::FileChange {
             id: "patch-declined".into(),
+            stdout: Some(String::new()),
+            stderr: Some("patch rejected by user".into()),
             changes: vec![FileUpdateChange {
                 path_uri: None,
                 path: "README.md".into(),
@@ -2271,6 +2273,8 @@ fn patch_apply_begin_records_file_change() {
             },
             &ThreadItemPayload::FileChange {
                 id: "patch-call".into(),
+                stdout: None,
+                stderr: None,
                 changes: vec![FileUpdateChange {
                     path_uri: Some("env://build/work/README.md".to_owned().try_into().unwrap()),
                     path: "README.md".into(),
@@ -2329,6 +2333,8 @@ fn apply_patch_approval_request_records_file_change() {
             },
             &ThreadItemPayload::FileChange {
                 id: "patch-call".into(),
+                stdout: None,
+                stderr: None,
                 changes: vec![FileUpdateChange {
                     path_uri: None,
                     path: "README.md".into(),

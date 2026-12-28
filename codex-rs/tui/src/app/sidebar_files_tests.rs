@@ -96,6 +96,8 @@ fn sidebar_files_chooser_matches_the_grouped_file_inventory() -> color_eyre::eyr
         Some(&cwd),
         &ThreadItemPayload::FileChange {
             id: "remote".into(),
+            stdout: None,
+            stderr: None,
             changes: vec![FileUpdateChange {
                 path: "src/remote.rs".into(),
                 path_uri: Some(registered("env://build/src/remote.rs")),
@@ -684,6 +686,8 @@ fn sidebar_files_respect_page_boundaries_for_typed_voice_and_review_items() {
             status("typed"),
             entry(ThreadItemPayload::FileChange {
                 id: "edit".into(),
+                stdout: None,
+                stderr: None,
                 changes: vec![FileUpdateChange {
                     path: "src/lib.rs".into(),
                     path_uri: Some(registered("env://local/src/lib.rs")),

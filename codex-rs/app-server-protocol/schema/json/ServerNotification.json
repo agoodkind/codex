@@ -5613,6 +5613,20 @@
             "status": {
               "$ref": "#/definitions/PatchApplyStatus"
             },
+            "stderr": {
+              "description": "[ag] The patch tool reports diagnostics on standard error.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stdout": {
+              "description": "[ag] The patch tool reports its summary on standard output.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "type": {
               "enum": [
                 "fileChange"

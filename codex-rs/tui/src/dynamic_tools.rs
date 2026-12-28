@@ -1917,6 +1917,7 @@ fn summarize_turn(
                 id,
                 changes,
                 status,
+                ..
             } => json!({
                 "type": "fileChange",
                 "id": id,

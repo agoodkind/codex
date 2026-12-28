@@ -96,6 +96,9 @@ use url::Url;
 const RAW_DIFF_SUMMARY_WIDTH: usize = 10_000;
 
 mod activity_details;
+mod tool_details; // [ag] Keep tool results separate from their inputs.
+pub(crate) use tool_details::ToolDetails;
+pub(crate) use tool_details::tool_lines;
 pub(crate) mod activity_preview;
 mod approvals;
 mod async_questions;
@@ -267,6 +270,15 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
 
     /// Output-free descriptions of individual tool invocations, in transcript order.
     fn tool_call_labels(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    // [ag] A single history cell can contain several independent calls.
+    fn tool_details(&self, _index: usize, _width: u16, _input: bool) -> Option<ToolDetails> {
+        None
+    }
+
+    fn tool_images(&self, _index: usize) -> Vec<std::sync::Arc<str>> {
         Vec::new()
     }
 

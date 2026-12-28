@@ -3,6 +3,8 @@
 use super::*;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 
+mod fork; // [ag] Keep web results for individual calls.
+
 #[cfg(test)]
 #[path = "search_tests.rs"]
 mod tests;
@@ -41,6 +43,7 @@ pub(crate) struct WebSearchCell {
     call_id: String,
     query: String,
     action: Option<WebSearchAction>,
+    results: Option<Vec<serde_json::Value>>,
     start_time: Instant,
     completed: bool,
     animations_enabled: bool,
@@ -57,6 +60,7 @@ impl WebSearchCell {
             call_id,
             query,
             action,
+            results: None,
             start_time: Instant::now(),
             completed: false,
             animations_enabled,
@@ -125,6 +129,10 @@ impl WebSearchCell {
 }
 
 impl HistoryCell for WebSearchCell {
+    fn tool_details(&self, _index: usize, width: u16, input: bool) -> Option<super::ToolDetails> {
+        Some(self.search_details(width, input))
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         vec![self.summary().to_string()]
     }

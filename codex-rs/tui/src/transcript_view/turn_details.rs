@@ -13,6 +13,8 @@ use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
 use codex_protocol::models::MessagePhase;
 
+mod tools; // [ag] Expand individual results inside a group.
+
 #[derive(Clone)]
 pub(crate) enum TurnRow {
     Prompt {
@@ -23,6 +25,7 @@ pub(crate) enum TurnRow {
     Member {
         distance: usize,
         command: Option<String>,
+        additional: Vec<String>,
     },
     Hidden,
 }
@@ -52,13 +55,21 @@ impl TurnRow {
         cell: Option<&dyn HistoryCell>,
         auxiliary: Vec<HyperlinkLine>,
         bidi_layout: bool,
-        first_open: bool,
+        opened: &std::collections::HashSet<String>,
     ) -> TextLayout {
         let (group, command) = match self {
             Self::Tools(group) => (Some(group), &group.command),
             Self::Member { command, .. } => (None, command),
             _ => return TextLayout::new(auxiliary, width),
         };
+        let first_open = self.first_command().is_some_and(|id| opened.contains(id));
+        if let Some(id) = command
+            && let Some(cell) = cell
+            && (expanded || group.is_none())
+            && tools::uses_details(cell)
+        {
+            return self.tool_layout(cell, id, width, expanded, auxiliary, bidi_layout, opened);
+        }
         let mut lines = Vec::new();
         let mut first = None;
         let mut detail = Detail::Plain;
@@ -149,6 +160,7 @@ pub(crate) struct ToolGroup {
     anchor: Option<usize>,
     members: Vec<(usize, usize)>,
     command: Option<String>,
+    additional: Vec<String>,
     ids: Vec<String>,
     call_count: usize,
     last_call: Option<String>,
@@ -158,9 +170,10 @@ pub(crate) struct ToolGroup {
 }
 
 pub(super) fn is_command(cell: &dyn HistoryCell) -> bool {
-    cell.as_any()
-        .downcast_ref::<ExecCell>()
-        .is_some_and(|exec| !exec.is_exploring_cell())
+    !cell
+        .as_any()
+        .downcast_ref::<WebSearchCell>()
+        .is_some_and(|search| search.is_completed() && !search.has_results())
 }
 
 fn summary_ids(cell: &dyn HistoryCell) -> Vec<String> {
@@ -198,7 +211,7 @@ impl ToolGroup {
                 && cells
                     .get(anchor)
                     .and_then(|cell| cell.as_any().downcast_ref::<WebSearchCell>())
-                    .is_some_and(WebSearchCell::is_completed)
+                    .is_some_and(|search| search.is_completed() && !search.has_results())
             {
                 rows[anchor].row = None;
                 return;
@@ -419,8 +432,16 @@ impl TurnDetails {
                     .map_or(self.live.2, |cell| is_command(cell.as_ref()))
                     .then(|| format!("command:{}", group.ids[id]))
             };
-            group.command = members.pop().and_then(command_id);
-            if members.is_empty() {
+            let additional = |(member, id): (usize, usize)| {
+                let count = cells
+                    .get(member)
+                    .map_or_else(|| self.live.0.len(), |cell| cell.tool_call_labels().len());
+                tools::additional_ids(&group.ids, id, count)
+            };
+            let anchor = members.pop().expect("a tool group has an anchor");
+            group.command = command_id(anchor);
+            group.additional = additional(anchor);
+            if group.call_count == 1 {
                 group.ids.extend(group.command.iter().cloned());
                 continue;
             }
@@ -429,6 +450,7 @@ impl TurnDetails {
                 tail[member - index - 1].row = Some(TurnRow::Member {
                     distance: member - index,
                     command,
+                    additional: additional((member, id)),
                 });
             }
         }

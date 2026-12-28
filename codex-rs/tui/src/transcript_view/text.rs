@@ -55,6 +55,7 @@ use ratatui::text::Line;
 
 /// One cell's logical text and its width-dependent display rows.
 pub(crate) struct TextLayout {
+    tools: Vec<tools::ToolRow>, // [ag] Controls and images within grouped calls.
     blocks: std::sync::OnceLock<blocks::BlockIndex>,
     pub(super) image: Option<std::sync::Arc<crate::transcript_image::TranscriptImage>>,
     pub(super) tool_image: Option<Box<super::image_requests::Request>>,
@@ -79,6 +80,8 @@ pub(crate) struct TextLayout {
     leading_blank_hidden: bool,
     disclosure_control: Option<DisclosureControl>,
 }
+
+pub(super) mod tools; // [ag] Keep per-call controls outside the source text.
 
 #[derive(Clone, Copy, PartialEq)]
 enum DisclosureAnchor {
@@ -269,6 +272,8 @@ impl TextLayout {
         if let Some(control) = &self.disclosure_control {
             layout = layout.with_control(control.label.clone(), control.anchor);
         }
+        layout.tools.clone_from(&self.tools);
+        layout.place_tool_rows();
         layout.image = self.image.clone();
         layout.tool_image = self.tool_image.clone();
         layout.image_left_aligned = self.image_left_aligned;
@@ -1336,6 +1341,7 @@ impl TextLayout {
         }
         Self {
             blocks: Default::default(),
+            tools: Vec::new(),
             image: None,
             tool_image: None,
             image_left_aligned: false,

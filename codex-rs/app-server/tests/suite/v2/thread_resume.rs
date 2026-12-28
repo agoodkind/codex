@@ -6609,6 +6609,8 @@ async fn thread_resume_replays_pending_file_change_request_approval() -> Result<
     let expected_readme_path = workspace.join("README.md");
     let expected_file_change = ThreadItemPayload::FileChange {
         id: "patch-call".to_string(),
+        stdout: None,
+        stderr: None,
         changes: vec![codex_app_server_protocol::FileUpdateChange {
             path_uri: Some(super::local_file(&expected_readme_path)),
             path: expected_readme_path.to_string_lossy().into_owned(),

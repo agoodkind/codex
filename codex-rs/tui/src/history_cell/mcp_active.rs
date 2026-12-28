@@ -83,6 +83,16 @@ impl ActiveMcpCalls {
 }
 
 impl HistoryCell for ActiveMcpCalls {
+    fn tool_details(&self, index: usize, width: u16, input: bool) -> Option<ToolDetails> {
+        Some(self.calls().get(index)?.details(width, input))
+    }
+
+    fn tool_images(&self, index: usize) -> Vec<Arc<str>> {
+        self.calls()
+            .get(index)
+            .map_or_else(Vec::new, McpToolCallCell::inline_images)
+    }
+
     fn is_pending_tool(&self) -> bool {
         self.calls()
             .iter()

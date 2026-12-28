@@ -8,6 +8,9 @@ use codex_app_server_protocol::McpToolCallStatus;
 use codex_app_server_protocol::ThreadItem;
 use pretty_assertions::assert_eq;
 
+#[path = "patch_output_tests.rs"]
+mod patch_output_tests; // [ag] Check patch output during approval and replay.
+
 #[tokio::test]
 async fn replay_resolves_visualizations_only_for_messages_that_can_use_them() -> anyhow::Result<()>
 {
@@ -459,6 +462,8 @@ async fn snapshot_formatter_empty_success_and_failed_patch_keep_their_outcomes()
     chat.replay_thread_item(
         AppServerThreadItemPayload::FileChange {
             id: "empty".to_string(),
+            stdout: None,
+            stderr: None,
             changes: Vec::new(),
             status: AppServerPatchApplyStatus::Completed,
         },
@@ -480,6 +485,8 @@ async fn snapshot_formatter_empty_success_and_failed_patch_keep_their_outcomes()
 fn patch_item(status: AppServerPatchApplyStatus) -> AppServerThreadItemPayload {
     AppServerThreadItemPayload::FileChange {
         id: "patch".to_string(),
+        stdout: None,
+        stderr: None,
         changes: vec![FileUpdateChange {
             path: "sample.txt".to_string(),
             path_uri: None,

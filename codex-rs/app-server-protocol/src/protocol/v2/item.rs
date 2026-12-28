@@ -475,6 +475,14 @@ pub enum ThreadItemPayload {
         id: String,
         changes: Vec<FileUpdateChange>,
         status: PatchApplyStatus,
+        /// [ag] The patch tool reports its summary on standard output.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        stdout: Option<String>,
+        /// [ag] The patch tool reports diagnostics on standard error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        stderr: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
@@ -1191,6 +1199,8 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                     .as_ref()
                     .map(PatchApplyStatus::from)
                     .unwrap_or(PatchApplyStatus::InProgress),
+                stdout: file_change.stdout,
+                stderr: file_change.stderr,
             },
             CoreTurnItem::McpToolCall(mcp) => {
                 let duration_ms = mcp
