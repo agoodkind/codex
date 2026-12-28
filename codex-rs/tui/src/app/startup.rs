@@ -558,7 +558,7 @@ impl App {
         if bootstrap.is_none() && !server_owned_fresh_bootstrap {
             bootstrap = Some(
                 match startup_draft
-                    .run_until(tui, app_server.bootstrap(&config))
+                    .run_with_workspace_retry(tui, app_server.bootstrap(&config))
                     .await
                 {
                     Ok(bootstrap) => startup_try!(bootstrap),
@@ -652,7 +652,7 @@ impl App {
         let bootstrap = match bootstrap {
             Some(bootstrap) => bootstrap,
             None => match startup_draft
-                .run_until(
+                .run_with_workspace_retry(
                     tui,
                     bootstrap_server_owned_start(
                         &mut app_server,

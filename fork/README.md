@@ -338,6 +338,12 @@ Prompt suggestion settings:
 | `tui.suggestions.model` | Shared model or conversation model | Selects the model for next-message suggestions. |
 | `tui.suggestions.accept_key` | `auto` | Sets the acceptance key to `auto`, `tab`, `space`, or `right`. |
 
+## Start a chat while offline
+
+If Codex cannot connect to ChatGPT to check the workspace, the terminal shows **Waiting for network**. Codex keeps the selected chat and any draft while it retries. Once the check succeeds, Codex opens the new or saved chat automatically.
+
+Terminals that use one app server share a retry schedule for each account and workspace. Canceling startup in one terminal leaves the others running. Codex still reports sign-in and policy errors immediately. Scripts keep their existing error behavior.
+
 ## OSC 7577 resume records
 
 Codex uses the [Program Resume Protocol (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume) to report `codex resume <thread-id>` for saved local conversations. Codex checks for `OSC7577_TOKEN` in the local terminal environment to detect protocol support. Each pane reports its own full thread ID even when several panes share a background server. Switching conversations clears the previous record, and quitting Codex clears the current record.
@@ -616,6 +622,8 @@ Fork Rust tests:
 | [Stash shortcut](../codex-rs/tui/src/keymap/conflict_tests.rs) | `ag_stash_shares_a_shortcut_only_with_forward_history_search`, `ag_stash_default_yields_to_custom_editor_bindings` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input`, `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_title_progress_hides_suggestions_without_accepting_or_canceling_them`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
 | [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
+| [Workspace checks during startup](../codex-rs/app-server/src/request_processors/account_processor/workspace_routing/ag_network_tests.rs) | Codex shares retry deadlines, separates workspaces and credentials, and resets the delay after recovery. |
+| [Interactive startup while offline](../codex-rs/tui/src/startup_draft/workspace_retry/tests.rs) | Codex preserves drafts, accepts cancellation, and rejects invalid retry instructions. |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | Reports the saved chat ID and folder from project and home directories and checks executable locations. |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
