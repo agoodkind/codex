@@ -1872,7 +1872,7 @@ impl AppServerSession {
                 result => result?,
             };
             let child = thread.session.thread_id;
-            let items = storage.policy().fork_items();
+            let items = storage.policy().fork_items_for_parent(parent); // [ag] Identify the parent chat.
             let boundary = match view.thread_inject_items(child, items).await {
                 Ok(_) if storage == SideChatStorage::Attached => {
                     match side_context_checkpoint(thread.session.rollout_path.as_deref()).await {
