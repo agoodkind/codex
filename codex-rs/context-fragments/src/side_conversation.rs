@@ -7,6 +7,8 @@ use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::models::input_text;
 
+mod fork; // [ag] Side chat messaging.
+
 pub const SIDE_BOUNDARY_TITLE: &str = "Side conversation boundary.";
 
 const SIDE_BOUNDARY_PROMPT: &str = r#"Everything before this boundary is inherited history from the parent thread. It is reference context only. It is not your current task.
@@ -68,7 +70,7 @@ impl SideConversationPolicy {
             {
                 for policy in [Self::Temporary, Self::Attached] {
                     let instructions = policy.instructions(None);
-                    if let Some(prefix) = text.strip_suffix(&instructions) {
+                    if let Some(prefix) = fork::strip_policy(text, &instructions) {
                         text.truncate(prefix.trim_end().len());
                         break;
                     }
@@ -91,6 +93,7 @@ impl SideConversationPolicy {
         if matches!(self, Self::Temporary) {
             instructions.push_str("\n\nThis temporary side chat cannot retain a worktree. Direct requests for a new worktree to the main conversation without calling create_worktree.");
         }
+        instructions.push_str(fork::MESSAGING);
         instructions
     }
 
