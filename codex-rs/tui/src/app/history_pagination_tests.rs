@@ -171,7 +171,7 @@ fn repeated_prompt_matching_removes_only_the_hidden_occurrence() {
 }
 
 #[tokio::test]
-async fn ag_resume_omits_only_update_interruptions() {
+async fn ag_resume_renders_untimed_update_interruptions_in_accent_blue() {
     let (mut app, mut events, _) = crate::app::tests::make_test_app_with_channels().await;
     let thread_id = ThreadId::new();
     app.bind_thread_view(Some(thread_id));
@@ -192,9 +192,12 @@ async fn ag_resume_omits_only_update_interruptions() {
         }
     }
     let cwd = app.config.cwd.clone();
+    let mut earlier = turn("updating-earlier", TurnStatus::Interrupted, &[]);
+    earlier.error = turns[0].error.clone();
+    let older_turns = vec![earlier, turn("canceled-earlier", TurnStatus::Interrupted, &[])];
     let (older, _) = app.project_older_history_cells(
         Vec::new(),
-        &turns,
+        &older_turns,
         &HashSet::new(),
         thread_id,
         &cwd,
@@ -209,8 +212,16 @@ async fn ag_resume_omits_only_update_interruptions() {
     for lines in [replayed, paged] {
         assert_eq!(
             lines.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            ["■ Conversation interrupted - use /feedback if something went wrong"]
+            [
+                "■ Conversation interrupted while Codex installed an update.",
+                "■ Conversation interrupted - use /feedback if something went wrong",
+            ]
         );
+        assert_eq!(
+            lines[0].style,
+            ratatui::style::Style::default().fg(crate::style::accent_color())
+        );
+        assert_eq!(lines[1].style, crate::style::secondary_text_style());
     }
 }
 

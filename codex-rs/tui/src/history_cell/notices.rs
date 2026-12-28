@@ -363,11 +363,14 @@ pub(crate) fn new_info_event(message: String, hint: Option<String>) -> PlainHist
 mod update_interruption;
 
 #[derive(Debug)]
-pub(crate) struct InterruptionNotice(pub(crate) Option<String>, Option<u64>);
+pub(crate) struct InterruptionNotice(
+    pub(crate) Option<String>,
+    update_interruption::InterruptionKind,
+);
 
 impl HistoryCell for InterruptionNotice {
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
-        if let Some(elapsed_ms) = self.1 {
+        if let update_interruption::InterruptionKind::Update(elapsed_ms) = self.1 {
             return vec![update_interruption::line(elapsed_ms)];
         }
         vec![

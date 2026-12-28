@@ -25,7 +25,6 @@ pub(crate) async fn publish(
 ) {
     if kind == TaskKind::Regular
         && !context.config.ephemeral
-        && context.parent_thread_id.is_none()
         && !context.session_source.is_non_root_agent()
         && let Some(recorder) = session.services.thread_extension_data.get::<Recorder>()
         && let Some((turn_id, options, environment)) = session.recovery_input(context)

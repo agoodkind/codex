@@ -273,6 +273,12 @@ impl ThreadRequestProcessor {
             }
             RecoveryOutcome::RetryableFailure | RecoveryOutcome::PermanentFailure => {
                 tracing::warn!(%thread_id, ?outcome, "Could not resume the interrupted turn");
+                if should_record_declined_interruption(&outcome, &saved) {
+                    let event = interruption_event(&saved, recovery.interrupted_at_ms);
+                    if let Err(err) = thread.append_rollout_items(&[event]).await {
+                        tracing::warn!(%thread_id, %err, "Could not record the update interruption");
+                    }
+                }
                 crate::extensions::send_thread_warning(
                     &self.outgoing,
                     &self.thread_state_manager,
@@ -282,7 +288,15 @@ impl ThreadRequestProcessor {
                 )
                 .await;
             }
-            _ => tracing::debug!(%thread_id, ?outcome, "Skipped recovery continuation"),
+            _ => {
+                if should_record_declined_interruption(&outcome, &saved) {
+                    let event = interruption_event(&saved, recovery.interrupted_at_ms);
+                    if let Err(err) = thread.append_rollout_items(&[event]).await {
+                        tracing::warn!(%thread_id, %err, "Could not record the update interruption");
+                    }
+                }
+                tracing::debug!(%thread_id, ?outcome, "Skipped recovery continuation");
+            }
         }
         Ok(())
     }
@@ -414,6 +428,14 @@ impl ThreadRequestProcessor {
             }
         }
     }
+}
+
+fn should_record_declined_interruption(outcome: &RecoveryOutcome, saved: &InterruptedTurn) -> bool {
+    saved.upgrade.is_some()
+        && matches!(
+            outcome,
+            RecoveryOutcome::Ineligible | RecoveryOutcome::PermanentFailure
+        )
 }
 
 fn interruption_event(saved: &InterruptedTurn, interrupted_at_ms: Option<u64>) -> RolloutItem {

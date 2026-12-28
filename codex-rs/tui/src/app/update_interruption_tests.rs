@@ -90,5 +90,8 @@ async fn ag_update_interruption_survives_history_reload_and_overlapping_pages() 
         lines[0].to_string(),
         "■ Conversation interrupted for 1 minute 23 seconds while Codex installed an update."
     );
-    assert_eq!(lines[0].style, crate::style::secondary_text_style());
+    assert_eq!(
+        lines[0].style,
+        ratatui::style::Style::default().fg(crate::style::accent_color())
+    );
 }
