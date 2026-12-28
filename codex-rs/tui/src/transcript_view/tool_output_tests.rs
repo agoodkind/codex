@@ -66,6 +66,46 @@ fn ag_click_reveals_tack_output_before_input() {
 }
 
 #[test]
+fn ag_expanded_json_resizes_and_copies_without_controls() {
+    let mut view = TranscriptView::default();
+    let mut lookup = call("issue");
+    let record = json!({"title":"Visible result","count":2,"done":false});
+    lookup.complete(
+        Duration::ZERO,
+        Ok(CallToolResult {
+            content: vec![],
+            structured_content: Some(record.clone()),
+            is_error: None,
+            meta: None,
+        }),
+    );
+    let cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(lookup)];
+    parked_screen(&mut view, &cells, None);
+    assert!(view.toggle_disclosure_at(&cells, 4, 0));
+    for width in [80, 36, 80] {
+        let frame = render(&mut view, &cells, width, 12);
+        let screen = text(&frame);
+        let first = screen.lines().position(|line| line.contains('{')).unwrap() as u16;
+        let last = screen.lines().position(|line| line.contains('}')).unwrap() as u16;
+        assert_eq!(first == last, width == 80, "{screen}");
+        if width == 36 {
+            assert!(
+                screen.contains("│   \"count\": 2, \"done\": false"),
+                "{screen}"
+            );
+        }
+        view.begin_selection(&cells, 6, first, 1);
+        view.extend_selection(width - 1, last);
+        let copied = view.selected_text(&cells).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&copied).unwrap(),
+            record
+        );
+        view.end_selection(&cells);
+    }
+}
+
+#[test]
 fn ag_concurrent_results_keep_their_controls_after_completion() {
     let pending = crate::history_cell::ActiveMcpCalls::default();
     pending.start(call("one"));

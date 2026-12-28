@@ -56,10 +56,14 @@ fn output(cell: &dyn HistoryCell, index: usize) -> String {
 fn ag_tool_details_show_json_once_and_open_input_independently() {
     let mut lookup = call("issue-1");
     let structured = json!({"title": "Visible title"});
-    let expected = serde_json::to_string_pretty(&structured).unwrap();
+    let expected = r#"{"title": "Visible title"}"#;
     for content in [
         Vec::new(),
         vec![json!({"type":"text","text": structured.to_string()})],
+        vec![json!({"type":"text","text":json!(structured.to_string()).to_string()})],
+        vec![
+            json!({"type":"text","text":json!([{"type":"input_text","text":structured.to_string()}]).to_string()}),
+        ],
     ] {
         lookup.complete(
             Duration::ZERO,
@@ -72,6 +76,68 @@ fn ag_tool_details_show_json_once_and_open_input_independently() {
         assert_eq!(text(open.output), expected);
         assert!(text(open.input.unwrap()).contains("issue-1"));
     }
+}
+
+#[test]
+fn ag_json_details_reflow_records_without_losing_types_or_links() {
+    let mut lookup = call("workspaces");
+    let records = json!([
+        {"ws":"p8z68","head":1,"cut":false},
+        {"ws":"shared-cloudflare-zero-trust","head":1,"cut":true,"reads":2},
+        {"run":"2429","fields":[],"note":null},
+    ]);
+    lookup.complete(
+        Duration::ZERO,
+        Ok(result(Vec::new(), Some(records.clone()))),
+    );
+    let wide = output(&lookup, 0);
+    assert_eq!(wide.lines().count(), 5);
+    let narrow = text(lookup.tool_details(0, 44, false).unwrap().output);
+    assert!(
+        narrow.contains("    \"head\": 1, \"cut\": true, \"reads\": 2"),
+        "{narrow}"
+    );
+    assert_eq!(serde_json::from_str::<Value>(&narrow).unwrap(), records);
+
+    let wrapper = json!({"type":"text","text":"{\"ok\":true}","url":"https://example.org"});
+    lookup.complete(Duration::ZERO, Ok(result(Vec::new(), Some(wrapper))));
+    let lines = lookup.tool_details(0, 80, false).unwrap().output;
+    assert_eq!(lines[0].hyperlinks.len(), 1);
+    let spans = &lines[0].line.spans;
+    assert!(spans.windows(2).any(|pair| pair[0].style != pair[1].style));
+    assert_eq!(
+        text(lines),
+        r#"{"type": "text", "text": {"ok": true}, "url": "https://example.org"}"#
+    );
+}
+
+#[test]
+fn ag_mixed_json_details_preserve_broken_records_and_resume_formatting() {
+    let mut lookup = call("logs");
+    let broken = r#"{"workspace":"proxmox-access-vp6670","fields":["#;
+    let log = format!("Output:\n{broken}\n\n[\n[\"smoke-fetch\",\"success\",[]]\n]\nDone");
+    let content = vec![json!({"type":"text","text":log})];
+    let jobs = json!([["smoke-fetch", "success", []]]);
+    lookup.complete(Duration::ZERO, Ok(result(content, Some(jobs))));
+    assert_eq!(
+        output(&lookup, 0),
+        format!("Output:\n{broken}\n\n[[\"smoke-fetch\", \"success\", []]]\nDone")
+    );
+}
+
+#[test]
+fn ag_json_limits_keep_raw_text_and_the_next_block() {
+    let mut lookup = call("limits");
+    let deep = format!("{}1,2{}", "[".repeat(40), "]".repeat(40));
+    let many = format!("[{}0]", "0,".repeat(8192));
+    let content = vec![
+        json!({"type":"text","text":deep}),
+        json!({"type":"text","text":many}),
+        json!({"type":"text","text":"{\"issues\":[]}"}),
+    ];
+    lookup.complete(Duration::ZERO, Ok(result(content, None)));
+    let lines = lookup.tool_details(0, 20000, false).unwrap().output;
+    assert_eq!(text(lines), format!("{deep}\n{many}\n{{\"issues\": []}}"));
 }
 
 #[test]
@@ -120,7 +186,7 @@ fn ag_dynamic_details_show_inline_images_without_fetching_urls() {
         status: DynamicToolCallStatus::Completed,
         content_items: Some(vec![
             DynamicToolCallOutputContentItem::InputText {
-                text: "Two images".into(),
+                text: "Two images\n{\"note\":\"first\\nsecond\",\"count\":2}".into(),
             },
             DynamicToolCallOutputContentItem::InputImage {
                 image_url: "data:image/png;base64,AQ==".into(),
@@ -140,7 +206,7 @@ fn ag_dynamic_details_show_inline_images_without_fetching_urls() {
     assert_eq!(images.len(), 1);
     assert_eq!(&*images[0], "data:image/png;base64,AQ==");
     let body = output(&cell, 0);
-    assert!(body.contains("Two images"));
+    assert!(body.contains("Two images\n{\"note\": \"first\\nsecond\", \"count\": 2}"));
     assert!(body.contains("audio/wav"));
     assert!(!body.contains("secret-input"));
     assert!(!body.contains("base64"));
