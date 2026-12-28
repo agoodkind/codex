@@ -25,8 +25,8 @@ runs:
         route: POST /repos/${{ github.repository }}/pulls
         head: ${{ env.BRANCH }}
         base: main
-        title: Import OpenAI Codex ${{ env.UPSTREAM }}
-        body: Merge the verified upstream release snapshot and retain the fork workflows.
+        title: ${{ env.TITLE }}
+        body: ${{ env.PR_BODY }}
 
     - id: monitor
       shell: sh
@@ -34,4 +34,5 @@ runs:
       env:
         GH_TOKEN: ${{ env.GITHUB_TOKEN }}
         CHECKS_TOKEN: ${{ github.token }}
+        PR_AUTHOR: ${{ fromJSON(steps.existing.outputs.data)[0].user.login || fromJSON(steps.create.outputs.data).user.login }}
         PULL_NUMBER: ${{ fromJSON(steps.existing.outputs.data)[0].number || fromJSON(steps.create.outputs.data).number }}

@@ -73,7 +73,7 @@ def import_release(previous: str, version: str, source: str) -> str:
 
 
 def records_snapshot(ref: str, snapshot: str) -> bool:
-    """Compare the marker file because a squash merge drops the snapshot parent."""
+    """Identify the stable snapshot independently of the Git merge parents."""
     if git("ls-tree", "--name-only", ref, "--", MARKER) != MARKER:
         return False
     return git("show", f"{ref}:{MARKER}") == snapshot
@@ -84,11 +84,7 @@ def is_generated(file: str) -> bool:
 
 
 def conflict_files(base: str, main: str, incoming: str) -> list[str]:
-    """List the files that conflict when Git merges from the recorded base.
-
-    GitHub compares an unresolved import with an older release because squash merges
-    omit snapshots from the history of main.
-    """
+    """List files that conflict against the previous stable snapshot."""
     try:
         git(
             "merge-tree",
@@ -109,8 +105,8 @@ def conflict_files(base: str, main: str, incoming: str) -> list[str]:
     return []
 
 
-def prepare_candidate(snapshot: str, main: str, version: str) -> str:
-    """Use the previous upstream tree as the base even after GitHub squashes an import."""
+def release_tree(snapshot: str, main: str, version: str) -> str | None:
+    """Apply the stable release delta and keep the fork workflows."""
     git("read-tree", snapshot)
     git("restore", f"--source={main}", "--staged", "--", WORKFLOWS)
     tree = git("write-tree")
@@ -125,9 +121,8 @@ def prepare_candidate(snapshot: str, main: str, version: str) -> str:
             raise
         # Do not publish conflict markers or enable automatic merging for this candidate.
         print(error.stdout, file=sys.stderr)
-        return candidate
+        return None
     git("read-tree", merged)
     blob = git("hash-object", "-w", "--stdin", stdin=f"{snapshot}\n")
     git("update-index", "--add", "--cacheinfo", f"100644,{blob},{MARKER}")
-    tree = git("write-tree")
-    return git("commit-tree", tree, "-p", main, "-m", f"Import OpenAI Codex {version}")
+    return git("write-tree")
