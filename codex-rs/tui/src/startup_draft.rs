@@ -55,6 +55,8 @@ mod handoff;
 
 #[path = "startup_draft_input.rs"]
 mod input;
+// [ag] Only interactive startup waits for workspace connectivity.
+pub(crate) mod workspace_retry;
 #[cfg(test)]
 use input::handle_startup_draft_key;
 
@@ -124,6 +126,7 @@ pub(crate) struct StartupDraftPump {
     pending_paste_newline: Option<(Instant, String)>,
     submission_pending: bool,
     mode_toggle: bool,
+    waiting_for_network: bool,
     key_chord_matcher: crate::keymap::KeyChordMatcher,
     key_chords: std::sync::Arc<crate::keymap::RuntimeChordKeymap>,
 }
@@ -238,6 +241,7 @@ impl StartupDraftPump {
             configured_cwd: None,
             submission_pending: false,
             mode_toggle: false,
+            waiting_for_network: false,
             key_chord_matcher: Default::default(),
             key_chords: RuntimeKeymap::defaults().chords.clone(),
         }
@@ -540,6 +544,9 @@ impl StartupDraftPump {
 
     fn refresh_pending_hint(&mut self) {
         let mut items = Vec::new();
+        if self.waiting_for_network {
+            items.push((workspace_retry::WAITING.into(), String::new()));
+        }
         if self.mode_toggle {
             let label = match self.session_action {
                 StartupDraftSessionAction::New | StartupDraftSessionAction::NewWhileRunning => {
@@ -552,7 +559,9 @@ impl StartupDraftPump {
             items.push((label.into(), String::new()));
         }
         if self.submission_pending {
-            items.push(("Waiting for startup".into(), String::new()));
+            if !self.waiting_for_network {
+                items.push(("Waiting for startup".into(), String::new()));
+            }
             items.push(("esc".into(), "cancel".into()));
         }
         self.bottom_pane

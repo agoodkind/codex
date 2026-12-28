@@ -195,6 +195,8 @@ pub(crate) struct MessageProcessor {
 
 #[derive(Debug)]
 pub(crate) struct ConnectionSessionState {
+    // [ag] Pin a pending terminal startup to the account that began it.
+    startup_owner: tokio::sync::Mutex<Option<u64>>,
     pub(crate) disconnect: CancellationToken,
     pub(crate) rpc_gate: Arc<ConnectionRpcGate>,
     pub(crate) origin: crate::transport::ConnectionOrigin,
@@ -224,6 +226,7 @@ impl ConnectionSessionState {
         let mut rpc_gate = ConnectionRpcGate::new();
         rpc_gate.auth = auth;
         Self {
+            startup_owner: Default::default(),
             origin,
             disconnect: CancellationToken::new(),
             rpc_gate: Arc::new(rpc_gate),
@@ -2212,8 +2215,14 @@ impl MessageProcessor {
             ClientRequest::CancelLoginAccount { params, .. } => {
                 self.account_processor.cancel_login_account(params).await
             }
-            ClientRequest::GetAccount { params, .. } => {
-                self.account_processor.get_account(params).await
+            ClientRequest::GetAccount { params, request_id } => {
+                // [ag] Only the interactive client waits across account reads.
+                let startup = (app_server_client_name.as_deref() == Some("codex-tui")
+                    && !params.refresh_token
+                    && matches!(request_id, codex_app_server_protocol::RequestId::String(id)
+                        if id.starts_with("startup-account-")))
+                .then_some(&session.startup_owner);
+                self.account_processor.get_account(params, startup).await
             }
             ClientRequest::GetAuthStatus { params, .. } => {
                 self.account_processor.get_auth_status(params).await

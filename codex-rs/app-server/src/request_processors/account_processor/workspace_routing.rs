@@ -85,6 +85,8 @@ pub(super) enum WorkspaceRoutingError {
     RefreshTokenRejected(RefreshTokenFailedError),
     #[error("workspace routing discovery failed")]
     DiscoveryFailed,
+    #[error("workspace routing discovery failed")]
+    NetworkUnavailable(u64),
     #[error("selected workspace missing from routing discovery")]
     MissingWorkspace,
     #[error("duplicate workspace in routing discovery")]
@@ -232,7 +234,9 @@ impl AccountRequestProcessor {
             return Ok(None);
         }
 
-        self.read_account(/*request*/ None).await.map(Some)
+        self.read_account_with_network_retry(None, true)
+            .await
+            .map(Some)
     }
 
     pub(crate) fn notify_workspace_routing_to_connection(&self, connection_id: ConnectionId) {
@@ -267,13 +271,17 @@ impl AccountRequestProcessor {
     pub(crate) async fn get_account(
         &self,
         params: GetAccountParams,
+        startup: Option<&Mutex<Option<u64>>>,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         self.refresh_token_if_requested(params.refresh_token).await;
         let read = self
-            .read_account(/*request*/ None)
+            .read_client_account(startup)
             .await
             .map_err(|error| match error {
                 AccountReadError::InvalidAccount(error) => invalid_request(error.to_string()),
+                AccountReadError::Routing(WorkspaceRoutingError::NetworkUnavailable(delay)) => {
+                    super::startup_network::retry_response(delay)
+                }
                 AccountReadError::Routing(
                     error @ WorkspaceRoutingError::GovernmentWorkspaceRequired,
                 ) => {
@@ -316,9 +324,18 @@ impl AccountRequestProcessor {
         &self,
         request: Option<&WorkspaceRoutingRequest>,
     ) -> Result<AccountRead, AccountReadError> {
+        self.read_account_with_network_retry(request, false).await
+    }
+
+    pub(super) async fn read_account_with_network_retry(
+        &self,
+        request: Option<&WorkspaceRoutingRequest>,
+        share_retry: bool,
+    ) -> Result<AccountRead, AccountReadError> {
         let mut auth_changes = self.auth_manager.auth_change_state_receiver();
         let auth_state = *auth_changes.borrow_and_update();
         let current_auth_changes = auth_changes.clone();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         let read = Box::pin(async {
             let session = request.and_then(|request| request.session.as_ref());
             let load_config = |layers| {
@@ -462,11 +479,12 @@ impl AccountRequestProcessor {
                         Some(config) => config,
                         None => &reload_config().await?,
                     };
-                    let _permit = fetch
-                        .discovery
-                        .acquire()
-                        .await
-                        .map_err(|_| WorkspaceRoutingError::DiscoveryCancelled)?;
+                    let _permit = super::startup_network::acquire_discovery(
+                        &fetch.discovery,
+                        deadline,
+                        share_retry,
+                    )
+                    .await?;
                     if let Some(cached) = cached_route().await {
                         break 'resolve cached;
                     }
@@ -490,7 +508,13 @@ impl AccountRequestProcessor {
                         )
                         .await
                         .map_err(|_| WorkspaceRoutingError::DiscoveryFailed)?;
-                        match client.get_accounts_check().await {
+                        let check = client.get_accounts_check();
+                        let result = if share_retry {
+                            self.startup_network.check(&key, deadline, check).await?
+                        } else {
+                            check.await
+                        };
+                        match result {
                             Ok(response) => break response,
                             Err(error) => {
                                 let unauthorized = error.is_unauthorized();
@@ -625,7 +649,7 @@ impl AccountRequestProcessor {
             _ = auth_changes.wait_for(|state| state.owner_generation != auth_state.owner_generation) => {
                 return Err(WorkspaceRoutingError::AccountChanged.into());
             }
-            result = tokio::time::timeout(Duration::from_secs(/*secs*/ 15), read) => {
+            result = tokio::time::timeout_at(deadline, read) => {
                 result.map_err(|_| WorkspaceRoutingError::DiscoveryTimeout)?
             }
         };
@@ -698,3 +722,7 @@ fn parse_backend_url(value: &str) -> Result<Url, AccountReadError> {
 #[cfg(test)]
 #[path = "workspace_routing_tests.rs"]
 mod tests;
+
+// [ag] Exercise network retries with the workspace routing key.
+#[cfg(test)]
+mod ag_network_tests;

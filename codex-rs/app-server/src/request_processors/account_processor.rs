@@ -32,6 +32,8 @@ mod gcp_setup;
 mod organization_messages;
 mod rate_limit_resets;
 mod security_setup;
+// [ag] Coordinate temporary workspace connection failures across terminal launches.
+mod startup_network;
 mod usage;
 mod voice_settings;
 mod workspace_routing;
@@ -125,6 +127,7 @@ pub(crate) struct AccountRequestProcessor {
     active_login: Arc<Mutex<Option<ActiveLogin>>>,
     workspace_routing: Arc<Mutex<Option<workspace_routing::CachedWorkspaceRouting>>>,
     workspace_routing_fetches: Arc<Mutex<workspace_routing::WorkspaceRoutingFetches>>,
+    startup_network: startup_network::WorkspaceRetries,
     workspace_routing_shutdown: CancellationToken,
     gateway_login: Arc<std::sync::Mutex<Option<gateway_oauth::ActiveGatewayLogin>>>,
     gateway_clients:
@@ -165,6 +168,7 @@ impl AccountRequestProcessor {
             gateway_clients: Arc::new(std::sync::Mutex::new(HashMap::new())),
             workspace_routing: Arc::new(Mutex::new(None)),
             workspace_routing_fetches: Arc::new(Mutex::new(HashMap::new())),
+            startup_network: Default::default(),
             workspace_routing_shutdown: CancellationToken::new(),
             enterprise_login,
         });

@@ -1498,7 +1498,7 @@ async fn run_ratatui_app(
         unreachable!("app server should exist when auth is required");
     };
     let login_status = startup_draft
-        .run_until(
+        .run_with_workspace_retry(
             &mut tui,
             get_login_status(active_app_server, &initial_config),
         )
@@ -2441,7 +2441,7 @@ async fn run_ratatui_app(
         .clone_from(&overrides.model_provider);
     app_server.prefetch_model_list(&config);
     let startup_prefetch = startup_draft
-        .run_until(&mut tui, async {
+        .run_with_workspace_retry(&mut tui, async {
             tokio::join!(
                 async {
                     if server_owned_fresh_bootstrap {

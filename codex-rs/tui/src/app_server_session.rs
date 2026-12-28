@@ -1170,7 +1170,7 @@ impl AppServerSession {
                 workspace_routing: None,
             });
         }
-        self.read_account().await
+        crate::startup_draft::workspace_retry::read_account(self).await
     }
 
     pub(crate) fn prefetch_model_list(&mut self, config: &Config) {
