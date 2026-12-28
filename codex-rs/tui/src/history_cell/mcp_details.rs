@@ -9,6 +9,10 @@ use rmcp::model::ResourceContents;
 use serde_json::Value;
 use std::sync::Arc;
 
+#[path = "json_output.rs"]
+mod json_output; // [ag] Format JSON only in expanded tool results.
+pub(in crate::history_cell) use json_output::append_output;
+
 pub(super) enum BlockDetail {
     TextResource(String),
     Media {
@@ -104,7 +108,7 @@ impl McpToolCallCell {
                     }
                 }
                 if let Some(value) = structured {
-                    output.extend(json_lines(value, width));
+                    json_output::append_structured(&mut output, value, width);
                 }
                 if output.is_empty() {
                     output = tool_lines("(no output)", width);
@@ -124,10 +128,6 @@ impl McpToolCallCell {
     }
 }
 
-fn json_lines(value: &Value, width: u16) -> Vec<HyperlinkLine> {
-    tool_lines(&format!("{value:#}"), width)
-}
-
 pub(in crate::history_cell) fn arguments(
     value: Option<&Value>,
     width: u16,
@@ -135,26 +135,10 @@ pub(in crate::history_cell) fn arguments(
 ) -> Option<Vec<HyperlinkLine>> {
     let value = value.filter(|value| !value.is_null())?;
     Some(if input {
-        json_lines(value, width)
+        tool_lines(&format!("{value:#}"), width)
     } else {
         Vec::new()
     })
-}
-
-/// Return true when this text block already includes the structured result.
-pub(in crate::history_cell) fn append_output(
-    lines: &mut Vec<HyperlinkLine>,
-    text: &str,
-    width: u16,
-    structured: Option<&Value>,
-) -> bool {
-    if let Ok(value) = serde_json::from_str::<Value>(text) {
-        lines.extend(json_lines(&value, width));
-        structured == Some(&value)
-    } else {
-        lines.extend(tool_lines(text, width));
-        structured.and_then(Value::as_str) == Some(text)
-    }
 }
 
 #[cfg(test)]
