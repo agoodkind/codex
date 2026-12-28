@@ -8,6 +8,7 @@ use crate::key_hint::ShortcutHint;
 use crate::keymap::KeymapContext;
 use std::sync::Weak;
 
+use super::text::detail::Detail;
 use super::*;
 
 mod fork; // [ag] Draw collapsed hook reports.
@@ -36,7 +37,7 @@ impl ActivityTranscriptLines {
             && active.is_some_and(|cell| !cell.activity_ids().is_empty());
         let activity = active.map_or_else(Vec::new, |cell| {
             if expanded && has_activity {
-                cell.expanded_hyperlink_lines(width)
+                cell.expanded_hyperlink_lines(Detail::Result.body_width(width))
             } else {
                 crate::history_cell::fullscreen_session_lines(
                     cell, width, /*detailed*/ false, mode,
@@ -62,17 +63,30 @@ impl ActivityTranscriptLines {
 
 /// Keep disclosure controls outside selectable source without rendering hidden details.
 pub(super) fn activity_layout(
-    mut lines: ActivityTranscriptLines,
+    lines: ActivityTranscriptLines,
     width: u16,
     expanded: bool,
     bidi_layout: bool,
     shortcut: Option<ShortcutHint>,
 ) -> TextLayout {
     let has_details = !lines.activity.is_empty() && (expanded || lines.disclosure.is_some());
-    let source_offset = (!lines.auxiliary.is_empty())
-        .then(|| TextLayout::new(lines.activity.clone(), width).text().len());
-    lines.activity.extend(lines.auxiliary);
-    let layout = TextLayout::new(bidi::session_lines(lines.activity, bidi_layout), width);
+    let source_offset = if expanded {
+        // [ag] Draw the control above the expanded text and image.
+        Some(0)
+    } else {
+        (!lines.auxiliary.is_empty())
+            .then(|| TextLayout::new(lines.activity.clone(), width).text().len())
+    };
+    let detail = if expanded && has_details {
+        Detail::Result
+    } else {
+        Detail::Plain
+    };
+    let layout = detail.layout(
+        bidi::session_lines(lines.activity, bidi_layout),
+        bidi::session_lines(lines.auxiliary, bidi_layout),
+        width,
+    );
     if !has_details {
         return layout;
     }
@@ -120,7 +134,7 @@ fn cell_content_layout(
         activity_layout(
             ActivityTranscriptLines {
                 activity: if presentation.expanded {
-                    cell.expanded_hyperlink_lines(width)
+                    cell.expanded_hyperlink_lines(Detail::Result.body_width(width))
                 } else {
                     cell.compact_hyperlink_lines(width)
                 },
@@ -253,8 +267,8 @@ impl TranscriptView {
             return Arc::clone(held);
         };
         request.cell_size = self.cache.cell_size();
-        let image = if held.width > 2 {
-            self.cache.images.fitted(&request, held.width - 2)
+        let image = if held.image_width() > 2 {
+            self.cache.images.fitted(&request, held.image_width() - 2)
         } else {
             None
         };
@@ -529,7 +543,7 @@ impl LayoutCache {
         let mut layout = render();
         if !presentation.summarized
             && let Some(protocol) = presentation.image_protocol
-            && width > 2
+            && layout.image_width() > 2
             && let Some(path) = cell.image_path()
         {
             use crate::transcript_image::PreviewKind;
@@ -550,7 +564,7 @@ impl LayoutCache {
                 protocol,
                 cell_size: self.cell_size(),
             };
-            layout.image = self.images.fitted(&request, width - 2);
+            layout.image = self.images.fitted(&request, layout.image_width() - 2);
             layout.tool_image = Some(Box::new(request));
             layout.image_left_aligned = kind == PreviewKind::Generated;
         }

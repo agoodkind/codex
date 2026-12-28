@@ -344,6 +344,12 @@ When a chat starts in the account's home directory, Codex allows the fork's mana
 
 The terminal decides whether to run the reported command on restart. The report uses the program name `codex`. The restart environment determines which installation that name selects.
 
+## Expanded activity details
+
+The full-screen conversation shows a dim vertical bar beside each expanded result. The bar continues through blank lines, wrapped output, diffs, and image previews. Expanding a group of commands adds a bar only to each command that has its output open.
+
+Find and Copy use the original text without the bar or the extra indentation. The full transcript keeps its existing layout.
+
 ## Inspect a blocked hook
 
 When a hook blocks an action, the full-screen conversation shows the first visible line of the report in red. Click the row to read the full report in red. Click again to collapse it. **Ctrl+T** opens the full transcript.
@@ -684,6 +690,7 @@ Fork Rust tests:
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
+| [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests check command grouping, text selection, link positions, search highlights, diff colors, and image placement after scrolling. |
 | [Blocked hook reports](../codex-rs/tui/src/transcript_view/blocked_hook_tests.rs) | `ag_blocked_hook_collapses_to_one_red_row_and_expands_in_place`, `ag_only_blocked_hooks_collapse_on_replay` |
 | [Executable version and app-server startup](../codex-rs/cli/tests/app_server.rs) | `ag_updater_reads_the_cli_version_from_the_executable`, `ag_cli_and_startup_oauth_report_the_executable_version` |
 | [Fork revision ordering](../codex-rs/build-info/src/build_info_tests.rs) | `ag_fork_revisions_order_numerically_within_each_release` |

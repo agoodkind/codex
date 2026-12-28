@@ -1,5 +1,6 @@
 ---
 source: tui/src/transcript_view/footer_tests.rs
+assertion_line: 561
 expression: "hints.join(\"\\n\")"
 ---
 collapsed
@@ -42,16 +43,19 @@ expanded
 Buffer {
     area: Rect { x: 0, y: 0, width: 32, height: 3 },
     content: [
-        "Activity summary                ",
-        "Hidden details                  ",
         "    − Hide details              ",
+        "    │ Activity summary          ",
+        "    │ Hidden details            ",
     ],
     styles: [
-        x: 0, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: UNDERLINED,
+        x: 0, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
+        x: 4, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: BOLD,
+        x: 18, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
         x: 0, y: 1, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
-        x: 0, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
-        x: 4, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: BOLD,
-        x: 18, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
+        x: 4, y: 1, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
+        x: 5, y: 1, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: DIM,
+        x: 5, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
     ]
 }
 expanded, 80 columns: ↑ previous · ↓ next · enter collapse · esc back

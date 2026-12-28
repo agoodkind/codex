@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 #[path = "text_blocks.rs"]
 pub(super) mod blocks;
+pub(super) mod detail; // [ag] Keep expanded result bars outside selectable text.
 #[path = "text_images.rs"]
 pub(super) mod images;
 #[path = "text_logical.rs"]
@@ -65,6 +66,7 @@ pub(crate) struct TextLayout {
     pub(crate) embedded_images: Vec<(usize, u16, Arc<crate::transcript_image::TranscriptImage>)>,
     dot_source: Option<Arc<dyn crate::history_cell::HistoryCell>>,
     pub(super) dot_frame: Option<crate::dot::irc::MessageFrame>,
+    detail: detail::Block,
     logical: Vec<LogicalLine>,
     text: String,
     rows: Vec<TextRow>,
@@ -98,6 +100,7 @@ struct TextRow {
     source: Range<usize>,
     /// Source offset at the logical line end; absent on soft wraps and synthetic rows.
     line_end: Option<usize>,
+    detail_inset: u16,
     content_width: u16,
     first_column: usize,
     prefix_columns: usize,
@@ -211,7 +214,7 @@ impl TextLayout {
 
     pub(crate) fn new(lines: Vec<HyperlinkLine>, width: u16) -> Self {
         let logical = logical_lines(&lines);
-        Self::from_logical(logical, width)
+        Self::from_logical(logical, width, detail::Block::default())
     }
 
     /// Freeze the exact painted rows of a plain-text viewport, including tab stops.
@@ -259,7 +262,7 @@ impl TextLayout {
                 let frame = self.dot_frame.as_ref()?;
                 Self::from_dot_source(cell, width, frame.protocol, frame.cell_size)
             })
-            .unwrap_or_else(|| Self::from_logical(self.logical.clone(), width));
+            .unwrap_or_else(|| Self::from_logical(self.logical.clone(), width, self.detail));
         layout.has_markdown_images = self.has_markdown_images;
         images::place(&mut layout, images);
         layout.first_command.clone_from(&self.first_command);
@@ -368,11 +371,12 @@ impl TextLayout {
         let line = truncate_line_to_width(line, usize::from(self.width));
         self.insert_presentation_row(control_row, source_offset, indent, line);
         if let Some((_, command)) = &self.first_command {
+            let indent = detail::Detail::Nested.bar_column(self.width);
             let line = truncate_line_with_ellipsis_if_overflow(
-                Line::from(format!("      {command}")).dim(),
+                Line::from(format!("{}{command}", " ".repeat(indent))).dim(),
                 usize::from(self.width),
             );
-            self.insert_presentation_row(control_row + 1, source_offset, /*indent*/ 6, line);
+            self.insert_presentation_row(control_row + 1, source_offset, indent, line);
         }
         self.disclosure = true;
         self.disclosure_control = Some(DisclosureControl {
@@ -439,6 +443,7 @@ impl TextLayout {
                 line: HyperlinkLine::from(line),
                 source: offset..offset,
                 line_end: None,
+                detail_inset: 0,
                 content_width: self.width,
                 first_column: indent,
                 prefix_columns: indent,
@@ -785,6 +790,7 @@ impl TextLayout {
                         line,
                         source: edge..edge,
                         line_end: None,
+                        detail_inset: 0,
                         content_width: width,
                         first_column: 0,
                         prefix_columns: 0,
@@ -821,7 +827,7 @@ impl TextLayout {
         // LayoutCache drops these layouts when the frame's cell size changes.
         self.image
             .as_ref()
-            .filter(|image| image.columns + 2 <= self.width)
+            .filter(|image| image.columns + 2 <= self.image_width())
     }
 
     /// A control label is visible activity even when its selectable source is empty.
@@ -849,9 +855,16 @@ impl TextLayout {
 
     /// Paint visible rows, including inherited styles on empty rows and trailing columns.
     pub(crate) fn render(&self, area: Rect, buf: &mut Buffer, start_row: usize) {
+        self.draw_image_bar(area, buf, start_row);
         for (screen_row, row) in self.visible_rows(area, start_row) {
-            let mut row_area =
-                Rect::new(area.x, area.y + screen_row, area.width, /*height*/ 1);
+            let inset = row.detail_inset;
+            self.draw_bar(buf, area.x, area.y + screen_row, inset);
+            let mut row_area = Rect::new(
+                area.x + inset,
+                area.y + screen_row,
+                area.width - inset,
+                /*height*/ 1,
+            );
             // Selection and Find can keep this layout across palette changes.
             let colors = row
                 .markdown_reply
@@ -868,7 +881,7 @@ impl TextLayout {
                     colors.apply(&mut text, visual, source());
                 }
                 buf.set_style(row_area, text.style);
-                row_area.width = row.content_width;
+                row_area.width = row.content_width - inset;
                 Paragraph::new(text).render(row_area, buf);
             } else {
                 let mut line = Cow::Borrowed(line);
@@ -876,7 +889,7 @@ impl TextLayout {
                     colors.apply(&mut line.to_mut().line, visual, source());
                 }
                 buf.set_style(row_area, line.line.style);
-                row_area.width = row.content_width;
+                row_area.width = row.content_width - inset;
                 HyperlinkParagraph::new(std::slice::from_ref(line.as_ref()), line.line.style)
                     .render(row_area, buf);
             }
@@ -1261,7 +1274,7 @@ impl TextLayout {
             .map(|(row, text)| (row as u16, text))
     }
 
-    fn from_logical(logical: Vec<LogicalLine>, width: u16) -> Self {
+    fn from_logical(logical: Vec<LogicalLine>, width: u16, detail: detail::Block) -> Self {
         let width = width.max(/*other*/ 1);
         let mut text = String::new();
         let mut rows = Vec::new();
@@ -1277,7 +1290,7 @@ impl TextLayout {
                     .iter()
                     .map(|span| span.content.as_ref()),
             );
-            rows.extend(layout_line(line, start, width));
+            rows.extend(detail.wrap(index, line, start, width));
             if let Some(row) = rows.last_mut() {
                 row.line_end = Some(text.len());
             }
@@ -1292,6 +1305,7 @@ impl TextLayout {
             embedded_images: Vec::new(),
             dot_source: None,
             dot_frame: None,
+            detail,
             logical,
             text,
             mapping_bytes: rows
@@ -1403,6 +1417,7 @@ fn layout_line(logical: &LogicalLine, text_start: usize, width: u16) -> Vec<Text
                 line: wrapped,
                 source: range,
                 line_end: None,
+                detail_inset: 0,
                 content_width,
                 first_column: first_column + prefix_columns,
                 prefix_columns,

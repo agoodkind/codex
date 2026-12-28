@@ -2,6 +2,8 @@
 
 #[path = "transcript_view/blocked_hook_tests.rs"]
 mod blocked_hook_tests; // [ag] Exercise blocked hooks in the conversation and transcript.
+#[path = "transcript_view/detail_tests.rs"]
+mod detail_tests; // [ag] Check expanded results in the conversation.
 
 use super::*;
 use crate::history_cell::new_user_prompt;
@@ -1570,7 +1572,7 @@ fn tool_disclosure_hides_output() {
     insta::assert_snapshot!(format!("{collapsed}\n{expanded}"), @r"
         ▸ Image generation failed
         ▾ Image generation failed
-          Image generation failed
+        │ Image generation failed
     ");
 }
 
@@ -1660,9 +1662,9 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
           ▸ Running just test
         ▾ 2 tool calls · Running just test
           ▾ Ran just lint
-    $ just lint
-    lint passed
-    ✓ • 0ms
+          │ $ just lint
+          │ lint passed
+          │ ✓ • 0ms
           ▸ Running just test
     ");
     assert!(view.toggle_disclosure_at(cells, /*column*/ 6, /*row*/ 5));
@@ -1748,7 +1750,7 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
         .position(|line| line.contains("tests passed"))
         .unwrap() as u16;
     view.begin_selection(&copy, /*column*/ 0, /*row*/ 0, /*clicks*/ 1);
-    view.extend_selection(/*column*/ 12, end);
+    view.extend_selection(/*column*/ 20, end);
     render(&mut view, &copy, /*width*/ 32, /*height*/ 20);
     assert_eq!(
         view.selected_text(&copy).as_deref(),
@@ -1859,7 +1861,7 @@ fn late_command_completion_keeps_tool_groups_independent() {
     );
     insta::assert_snapshot!(independent, @r"
         ▾ Running check
-    $ check
+        │ $ check
 
     • Checking the result.
         ▸ Ran check
@@ -1873,7 +1875,7 @@ fn late_command_completion_keeps_tool_groups_independent() {
     let both = parked_screen(&mut view, &cells, /*active*/ None);
     assert!(
         both.contains("▾ Running check")
-            && both.contains("▾ Ran check\n$ check\nall checks passed"),
+            && both.contains("▾ Ran check\n    │ $ check\n    │ all checks passed"),
         "{both}"
     );
     view.handle_key(KeyCode::Enter.into(), &cells);

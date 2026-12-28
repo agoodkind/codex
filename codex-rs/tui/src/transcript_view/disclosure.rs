@@ -106,7 +106,12 @@ impl TranscriptView {
                 key: EntryKey::cell(cell),
                 index,
                 offset: 0,
-                row_bias: 0,
+                // [ag] Preserve a visible header above the first character when a tool finishes.
+                row_bias: if anchor.offset == 0 {
+                    anchor.row_bias
+                } else {
+                    0
+                },
             });
         }
         if self.snapshot().is_none()
@@ -528,6 +533,10 @@ impl TranscriptView {
                 row_bias: 0,
             });
         let collapsing = matched || self.disclosure.is_expanded(&ids);
+        if !collapsing && summary.is_none() && anchor.key == key {
+            // [ag] The expanded control precedes the first selectable character.
+            self.disclosure.anchor_control = Some((key, 0));
+        }
         if collapsing {
             self.disclosure.expanded.retain(|id| !ids.contains(id));
         } else {
