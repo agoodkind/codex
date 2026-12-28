@@ -1,13 +1,15 @@
 use super::*;
 use crate::config::Constrained;
+use crate::session::NetworkApprovalTurn;
 use crate::session::step_settings::StepSettingsUpdate;
-use crate::session::tests::NeverEndingTask;
 use crate::session::tests::make_session_and_context;
 use crate::session::tests::make_session_and_context_with_rx;
 use crate::session::tests::submit_steer_only;
-use crate::state::TaskKind;
+use crate::state::TurnKind;
+use assert_matches::assert_matches;
 use codex_features::Feature;
 use codex_protocol::AgentPath;
+use codex_protocol::approvals::ExecApprovalKind;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
@@ -22,12 +24,17 @@ use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InterAgentCommunication;
+use codex_protocol::protocol::NetworkApprovalContext;
+use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnAbortReason;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use core_test_support::test_codex::local_selections;
+use futures::FutureExt;
 use pretty_assertions::assert_eq;
+use std::time::Duration;
 use test_case::test_case;
 use uuid::Uuid;
 
@@ -59,30 +66,271 @@ async fn submit_start_only(
     .expect("start-only submission should be valid")
 }
 
+async fn replace_task(session: &Arc<Session>, first: &Arc<TurnContext>) -> Arc<TurnContext> {
+    session.spawn_cancellable_turn(Arc::clone(first)).await;
+    session.abort_turn(TurnAbortReason::Interrupted).await;
+    let current = session
+        .new_turn_with_default_settings(first.sub_id.clone(), Default::default())
+        .await;
+    session.spawn_cancellable_turn(Arc::clone(&current)).await;
+    current
+}
+
 #[tokio::test]
-#[expect(
-    clippy::await_holding_invalid_type,
-    reason = "simulate an in-flight realtime append while checking input admission"
-)]
+async fn new_context_request_belongs_to_one_turn_and_window() {
+    let (session, first) = make_session_and_context().await;
+    session.request_new_context_window(&first).await;
+
+    // Recovery can reuse the public ID without inheriting the old worker's reset.
+    let next = session
+        .new_turn_with_default_settings(first.sub_id.clone(), Default::default())
+        .await;
+    assert!(!session.take_new_context_window_request(&next).await);
+    assert!(session.take_new_context_window_request(&first).await);
+    assert!(!session.take_new_context_window_request(&first).await);
+
+    session.request_new_context_window(&next).await;
+    session.advance_auto_compact_window().await;
+    assert!(!session.take_new_context_window_request(&next).await);
+}
+
+#[tokio::test]
+async fn aborting_a_reservation_keeps_its_input_out_of_the_replacement() {
+    let (session, first, _events) = make_session_and_context_with_rx().await;
+    let reservation = {
+        let mut active = session.active_turn.lock().await;
+        let turn = active.insert(ActiveTurn::default());
+        Arc::clone(&turn.turn_state)
+    };
+    session
+        .inject_if_running(vec![user_message("only for the reservation")])
+        .await
+        .unwrap();
+    session.abort_turn(TurnAbortReason::Replaced).await;
+    assert!(session.active_turn.lock().await.is_none());
+
+    let next = session
+        .new_turn_with_default_settings(first.sub_id.clone(), Default::default())
+        .await;
+    session.spawn_cancellable_turn(Arc::clone(&next)).await;
+    // The old start finished preparing its input after the replacement took the slot.
+    let late = TurnInput::ResponseItem(user_message("late").into());
+    assert_eq!(
+        session
+            .start_reserved_turn(first, &reservation, Vec::new(), Some(Box::new(late.into())))
+            .await,
+        TurnInputSubmission::NotSubmitted {
+            reason: NotSubmittedReason::Superseded
+        },
+    );
+    assert!(session.take_for_sampling(&next).await.unwrap().is_empty());
+    session.abort_turn(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn a_steer_only_preempts_a_listening_request() {
+    let (session, turn, _events) = make_session_and_context_with_rx().await;
+    session.spawn_cancellable_turn(Arc::clone(&turn)).await;
+    let finished = tokio_util::sync::CancellationToken::new();
+    drop(session.watch_user_input(&turn, finished.clone()).await);
+    let steer = || {
+        submit_steer_only(
+            &session,
+            vec![ResolvedUserInput::text("correction".to_string())],
+            &turn.sub_id,
+        )
+    };
+    steer().await;
+    assert!(!finished.is_cancelled());
+    let late = tokio_util::sync::CancellationToken::new();
+    let _late = session.watch_user_input(&turn, late.clone()).await;
+    assert!(late.is_cancelled());
+    session.take_for_sampling(&turn).await.unwrap();
+
+    let current = tokio_util::sync::CancellationToken::new();
+    let _current = session.watch_user_input(&turn, current.clone()).await;
+    session
+        .inject_if_running(vec![user_message("injected context")])
+        .await
+        .unwrap();
+    assert!(!current.is_cancelled());
+    steer().await;
+    assert!(current.is_cancelled());
+    session.abort_turn(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn stale_execution_cannot_close_a_reused_turn_id() {
+    let (session, first, events) = make_session_and_context_with_rx().await;
+    let current = replace_task(&session, &first).await;
+    session
+        .interrupt_turn_with_warning(
+            Arc::clone(&first),
+            EventMsg::GuardianWarning(codex_protocol::protocol::WarningEvent {
+                message: "delayed denial".into(),
+            }),
+            /*error*/ None,
+        )
+        .await;
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(event.msg, EventMsg::GuardianWarning(_)));
+    }
+
+    assert!(
+        !session
+            .abort_turn_if_active(&first, TurnAbortReason::Interrupted, /*error*/ None)
+            .await
+    );
+    let _ = session
+        .try_finish_turn(Arc::clone(&first), Ok(None), /*can_continue*/ false)
+        .await;
+
+    assert!(
+        session
+            .turn_context_for_sub_id(&current.sub_id)
+            .await
+            .is_some()
+    );
+    session.abort_turn(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn stale_execution_cannot_consume_replacement_input() {
+    let (session, first, _events) = make_session_and_context_with_rx().await;
+    let current = replace_task(&session, &first).await;
+    let note = InterAgentCommunication::new(
+        AgentPath::try_from("/root/worker").unwrap(),
+        AgentPath::root(),
+        Vec::new(),
+        "Use staging instead.".into(),
+        /*trigger_turn*/ false,
+    )
+    .to_model_input_item();
+    session
+        .inject_client_response_items(vec![note.clone()], &current)
+        .await
+        .unwrap();
+    let error = session.has_input_for_sampling(&first).await.unwrap_err();
+    assert!(matches!(error.details(), CodexErrorDetails::TurnAborted));
+    let error = session.take_for_sampling(&first).await.unwrap_err();
+    assert!(matches!(error.details(), CodexErrorDetails::TurnAborted));
+    session.defer_mailbox_delivery_to_next_turn(&first).await;
+    // A different model view of the replacement still owns this input.
+    let view = current
+        .with_model("gpt-5.4".into(), &session.services.models_manager)
+        .await;
+    assert!(session.has_input_for_sampling(&view).await.unwrap());
+    assert_eq!(
+        session.take_for_sampling(&current).await.unwrap(),
+        vec![InputQueueEntry::from(TurnInput::ResponseItem(note.into()))]
+    );
+    session.abort_turn(TurnAbortReason::Interrupted).await;
+}
+
+#[tokio::test]
+async fn stale_execution_approvals_follow_the_requester_or_the_serving_task() {
+    let (session, first, events) = make_session_and_context_with_rx().await;
+    let current = replace_task(&session, &first).await;
+    let cwd = first
+        .initial_environments
+        .turn_environments()
+        .next()
+        .expect("turn environment")
+        .cwd();
+    let request = |kind, network| {
+        session.request_command_approval(
+            &first,
+            kind,
+            crate::guardian::GuardianReviewContext::from(Arc::clone(&first)).model_context(),
+            "late-command".into(),
+            /*timing_call_id*/ None,
+            /*approval_id*/ None,
+            /*environment_id*/ None,
+            vec!["echo".into()],
+            cwd.clone(),
+            /*reason*/ None,
+            network,
+            /*proposed_execpolicy_amendment*/ None,
+            /*additional_permissions*/ None,
+            /*available_decisions*/ None,
+            /*command_environment*/ None,
+            /*command_approval*/ None,
+        )
+    };
+    let origin = (
+        NetworkApprovalContext {
+            host: "example.com".into(),
+            protocol: codex_protocol::approvals::NetworkApprovalProtocol::Https,
+        },
+        NetworkApprovalTurn::Originating,
+    );
+    // No replacement prompt should open for the old execution's network policy.
+    assert_eq!(
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            request(ExecApprovalKind::Command, Some(origin))
+        )
+        .await
+        .expect("stale request opened a prompt"),
+        ReviewDecision::Abort
+    );
+
+    let cancel_prompt = async || {
+        while !matches!(
+            events.recv().await.expect("prompt").msg,
+            EventMsg::ExecApprovalRequest(_)
+        ) {}
+        session
+            .resolve_exec_approval(
+                "late-command".into(),
+                Some(first.sub_id.clone()),
+                ReviewDecision::Abort,
+                /*submissions*/ None,
+            )
+            .await;
+    };
+    // Managed decisions belong to the requester. Ordinary command approvals
+    // can ask the current task to service a yielded cell.
+    for (kind, stays_active) in [
+        (ExecApprovalKind::HumanCommand, true),
+        (ExecApprovalKind::Command, false),
+    ] {
+        let (decision, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(request(kind, /*network*/ None), cancel_prompt())
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {kind:?} decision"));
+        assert_eq!(decision, ReviewDecision::Abort);
+        assert_eq!(
+            session
+                .turn_context_for_sub_id(&current.sub_id)
+                .await
+                .is_some(),
+            stays_active
+        );
+    }
+}
+
+#[tokio::test]
 async fn steering_does_not_wait_for_realtime_history() {
     let (mut session, turn_context) = make_session_and_context().await;
     session.realtime_history = Some(tokio::sync::Mutex::new(Default::default()));
     let session = Arc::new(session);
     let turn_context = Arc::new(turn_context);
     session
-        .spawn_task(
-            Arc::clone(&turn_context),
-            Vec::new(),
-            NeverEndingTask::regular(),
-        )
+        .spawn_cancellable_turn(Arc::clone(&turn_context))
         .await;
 
-    let history = session
-        .realtime_history
-        .as_ref()
-        .expect("realtime history")
-        .lock()
-        .await;
+    let history = session.realtime_history.as_ref().expect("realtime history");
+    // Pause a handoff while it waits for the realtime recorder. The queued
+    // handoff has the next lock, but ordinary text must still be accepted.
+    let handoff = session.lock_active_with(history);
+    tokio::pin!(handoff);
+    {
+        let _recorder = history.lock().await;
+        assert!(handoff.as_mut().now_or_never().is_none());
+    }
+    assert!(history.try_lock().is_err());
     for mode in [
         TurnInputMode::StartOrSteer,
         TurnInputMode::Steer {
@@ -103,16 +351,14 @@ async fn steering_does_not_wait_for_realtime_history() {
         .await
         .expect("steering must not wait for the realtime recorder")
         .expect("steering should succeed");
-        assert_eq!(
+        assert_matches!(
             submission,
-            TurnInputSubmission::Steered {
-                root_turn_id: turn_context.sub_id.clone(),
-                turn_id: turn_context.sub_id.clone()
-            }
+            TurnInputSubmission::Steered { turn_id: actual, root_turn_id: root, user_item_uuid: Some(_) }
+            if actual == turn_context.sub_id && root == turn_context.sub_id
         );
     }
-    drop(history);
-    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    drop(handoff.await);
+    session.abort_turn(TurnAbortReason::Interrupted).await;
 }
 
 #[tokio::test]
@@ -160,11 +406,7 @@ async fn accepted_input_applies_thread_settings() {
 async fn start_only_rejects_active_turn_without_injecting() {
     let (session, turn_context, _rx) = make_session_and_context_with_rx().await;
     session
-        .spawn_task(
-            Arc::clone(&turn_context),
-            Vec::new(),
-            NeverEndingTask::regular(),
-        )
+        .spawn_cancellable_turn(Arc::clone(&turn_context))
         .await;
 
     let input = SubmittedTurnInput::ResponseItem(user_message("synthetic idle input"));
@@ -182,10 +424,9 @@ async fn start_only_rejects_active_turn_without_injecting() {
             .input_queue
             .get_pending_input(&session.active_turn)
             .await
-            .0
     );
 
-    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    session.abort_turn(TurnAbortReason::Interrupted).await;
 }
 
 #[tokio::test]
@@ -221,11 +462,7 @@ async fn recovery_rejects_active_turn_without_injecting_or_applying_settings() {
         .approval_policy
         .value();
     session
-        .spawn_task(
-            Arc::clone(&turn_context),
-            Vec::new(),
-            NeverEndingTask::regular(),
-        )
+        .spawn_cancellable_turn(Arc::clone(&turn_context))
         .await;
 
     let submission = handle_recovery(
@@ -259,12 +496,11 @@ async fn recovery_rejects_active_turn_without_injecting_or_applying_settings() {
         session
             .input_queue
             .get_pending_input(&session.active_turn)
-            .await
-            .0,
+            .await,
         Vec::<InputQueueEntry>::new()
     );
 
-    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    session.abort_turn(TurnAbortReason::Interrupted).await;
 }
 
 #[tokio::test]
@@ -340,7 +576,6 @@ async fn start_only_rejects_current_plan_before_validating_settings() {
             .input_queue
             .get_pending_input(&session.active_turn)
             .await
-            .0
     );
 }
 
@@ -453,20 +688,13 @@ async fn ag_require_reentry_confirmation_only_for_the_implementation_turn() -> a
                 .await?
                 .expect("start the requested turn");
         session
-            .spawn_task(
-                turn,
-                Vec::new(),
-                NeverEndingTask {
-                    kind: TaskKind::Regular,
-                    listen_to_cancellation_token: true,
-                },
-            )
+            .start_cancellable_turn(turn, Vec::new(), TurnKind::Regular)
             .await;
         assert_eq!(
             session.plan_reentry_requires_confirmation(turn_id).await,
             confirm
         );
-        session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+        session.abort_turn(TurnAbortReason::Interrupted).await;
     }
     Ok(())
 }
@@ -652,8 +880,7 @@ async fn automatic_admission_rechecks_plan_mode_without_committing_sparse_settin
         session
             .input_queue
             .get_pending_input(&session.active_turn)
-            .await
-            .0,
+            .await,
         Vec::<InputQueueEntry>::new()
     );
 
@@ -745,8 +972,7 @@ async fn admission_revalidates_constraints_before_committing(kind: TurnStartKind
         session
             .input_queue
             .get_pending_input(&session.active_turn)
-            .await
-            .0,
+            .await,
         Vec::<InputQueueEntry>::new()
     );
 }
@@ -781,7 +1007,7 @@ async fn start_only_accepts_user_input_in_plan_mode() {
             .is_empty()
     );
 
-    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    session.abort_turn(TurnAbortReason::Interrupted).await;
 }
 
 #[tokio::test]
@@ -822,20 +1048,17 @@ async fn start_only_rejects_pending_trigger_turn_without_injecting() {
             .collaboration_mode
             .mode = ModeKind::Plan;
     }
-    session
-        .input_queue
-        .enqueue_mailbox_communication(
-            InterAgentCommunication::new(
-                AgentPath::root(),
-                AgentPath::root(),
-                Vec::new(),
-                "pending trigger".to_string(),
-                /*trigger_turn*/ true,
-            )
-            .into(),
-            Default::default(),
+    session.input_queue.enqueue_mailbox_communication(
+        InterAgentCommunication::new(
+            AgentPath::root(),
+            AgentPath::root(),
+            Vec::new(),
+            "pending trigger".to_string(),
+            /*trigger_turn*/ true,
         )
-        .await;
+        .into(),
+        Default::default(),
+    );
 
     let submission = submit_start_only(
         &session,
@@ -850,7 +1073,7 @@ async fn start_only_rejects_pending_trigger_turn_without_injecting() {
         submission
     );
     assert!(session.active_turn.lock().await.is_none());
-    assert!(session.input_queue.has_trigger_turn_mailbox_items().await);
+    assert!(session.input_queue.has_trigger_turn_mailbox_items());
     assert_eq!(session.collaboration_mode().await.mode, ModeKind::Plan);
 }
 
@@ -891,17 +1114,14 @@ async fn suspension_prevents_a_wake_while_joining_the_worker() {
         .enable(Feature::WakeOnAgentMessages)
         .expect("enable agent-message wakes");
     crate::session::tests::attach_thread_persistence(setup).await;
-    session
-        .spawn_task(turn, Vec::new(), NeverEndingTask::regular())
-        .await;
+    session.spawn_cancellable_turn(turn).await;
     let cancel = session
         .active_turn
         .lock()
         .await
         .as_ref()
         .expect("active turn")
-        .task
-        .as_ref()
+        .running()
         .expect("running task")
         .cancellation_token
         .clone();
@@ -944,13 +1164,12 @@ async fn assert_leaves_worker_mail_queued(session: &Arc<Session>) {
     );
     session
         .input_queue
-        .enqueue_mailbox_communication(communication.clone().into(), Default::default())
-        .await;
+        .enqueue_mailbox_communication(communication.clone().into(), Default::default());
 
     assert!(session.reserve_pending_work_turn().await.is_none());
     assert!(session.active_turn.lock().await.is_none());
     assert_eq!(
-        session.input_queue.drain_mailbox_input_items().await.0,
+        session.input_queue.drain_mailbox_input_items(),
         vec![TurnInput::InterAgentCommunication(communication.into())]
     );
 }
@@ -980,17 +1199,13 @@ async fn steer_only_enforces_expected_turn_id() {
         .turn_metadata_state
         .set_turn_trigger("composer".to_string());
     session
-        .spawn_task(
+        .spawn_uncooperative_turn(
             Arc::clone(&turn_context),
             vec![TurnInput::UserInput {
                 metadata: Default::default(),
                 content: vec![ResolvedUserInput::text("hello".to_string())],
                 client_id: None,
             }],
-            NeverEndingTask {
-                kind: TaskKind::Regular,
-                listen_to_cancellation_token: false,
-            },
         )
         .await;
 
@@ -1035,6 +1250,7 @@ async fn steer_only_enforces_expected_turn_id() {
     assert_eq!(
         submission,
         TurnInputSubmission::Steered {
+            user_item_uuid: None,
             root_turn_id: turn_context.sub_id.clone(),
             turn_id: turn_context.sub_id.clone()
         }
@@ -1046,15 +1262,9 @@ async fn steer_only_enforces_expected_turn_id() {
             .as_deref(),
         Some("composer")
     );
-    let turn_state = session
-        .input_queue
-        .turn_state_for_sub_id(&session.active_turn, &turn_context.sub_id)
-        .await
-        .expect("active turn state");
     assert_eq!(
         session
-            .input_queue
-            .subscribe_activity(Some(turn_state.as_ref()))
+            .subscribe_input_activity(|turn| turn.same_execution(&turn_context))
             .await
             .1,
         Some(crate::session::input_queue::InputQueueActivity::Steer)
@@ -1063,9 +1273,9 @@ async fn steer_only_enforces_expected_turn_id() {
 
 #[tokio::test]
 async fn rejects_non_regular_turns() {
-    for (task_kind, turn_kind) in [
-        (TaskKind::Review, NonSteerableTurnKind::Review),
-        (TaskKind::Compact, NonSteerableTurnKind::Compact),
+    for (kind, turn_kind) in [
+        (TurnKind::Review, NonSteerableTurnKind::Review),
+        (TurnKind::Compact, NonSteerableTurnKind::Compact),
     ] {
         let (session, incoming_turn_context, _rx) = make_session_and_context_with_rx().await;
         incoming_turn_context
@@ -1077,18 +1287,16 @@ async fn rejects_non_regular_turns() {
         turn_context
             .turn_metadata_state
             .set_root_turn_id("active-root".to_string());
+        session.prepare_turn_replacement().await;
         session
-            .spawn_task(
+            .start_cancellable_turn(
                 Arc::clone(&turn_context),
                 vec![TurnInput::UserInput {
                     metadata: Default::default(),
                     content: vec![ResolvedUserInput::text("hello".to_string())],
                     client_id: None,
                 }],
-                NeverEndingTask {
-                    kind: task_kind,
-                    listen_to_cancellation_token: true,
-                },
+                kind,
             )
             .await;
 
@@ -1119,7 +1327,7 @@ async fn rejects_non_regular_turns() {
             Some("active-root")
         );
 
-        session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+        session.abort_turn(TurnAbortReason::Interrupted).await;
     }
 }
 
@@ -1136,19 +1344,15 @@ async fn steer_preserves_request_origin(
         .turn_metadata_state
         .set_turn_trigger(active_trigger.to_owned());
     session
-        .spawn_task(
-            Arc::clone(&turn_context),
-            Vec::new(),
-            NeverEndingTask {
-                kind: TaskKind::Regular,
-                listen_to_cancellation_token: false,
-            },
-        )
+        .spawn_uncooperative_turn(Arc::clone(&turn_context), Vec::new())
         .await;
     let content = vec![ResolvedUserInput::text(
         "Create the worktree now.".to_owned(),
     )];
-    handle(
+    let TurnInputSubmission::Steered {
+        user_item_uuid: Some(id),
+        ..
+    } = handle(
         &session,
         TurnInputRequest::user_input(content.clone()).on_start(TurnStartOptions {
             turn_trigger: request_trigger.map(str::to_owned),
@@ -1160,12 +1364,14 @@ async fn steer_preserves_request_origin(
         "steer-submission".to_owned(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    else {
+        panic!("expected a steer with a user item ID");
+    };
     let pending = session
         .input_queue
         .get_pending_input(&session.active_turn)
         .await
-        .0
         .into_iter()
         .map(|entry| entry.input)
         .collect::<Vec<_>>();
@@ -1176,43 +1382,44 @@ async fn steer_preserves_request_origin(
             client_id: None,
             metadata: crate::session::UserInputMetadata {
                 acceptance_order: Some(0),
+                user_item_uuid: Some(id),
                 origin,
                 native_realtime_origin: NativeRealtimeOrigin::Typed,
                 ..Default::default()
             },
         }]
     );
-    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    session.abort_turn(TurnAbortReason::Interrupted).await;
 }
 
 /// Request metadata can never claim someone else's voice session or make an unbound voice handoff typed.
 #[test]
 fn native_realtime_origin_is_derived_from_host_admission() {
-    let mut request = TurnInputRequest::user_input(Vec::new());
-    request.user_input_extension_data.insert(
-        "native_realtime_origin".to_owned(),
-        serde_json::json!({"kind": "voice", "media_call_id": "forged"}),
+    let origin = |trigger: Option<&str>, admission| {
+        let mut request = TurnInputRequest::user_input(Vec::new());
+        request.start.turn_trigger = trigger.map(str::to_owned);
+        request.user_input_extension_data.insert(
+            "native_realtime_origin".to_owned(),
+            serde_json::json!({"kind": "voice", "media_call_id": "forged"}),
+        );
+        take_input_metadata(&thread_context_ids(), &mut request, admission).native_realtime_origin
+    };
+    assert_eq!(
+        origin(/*trigger*/ None, /*admission*/ None),
+        NativeRealtimeOrigin::Typed
     );
     assert_eq!(
-        user_input_metadata(&mut request, /*realtime_admission*/ None).native_realtime_origin,
-        NativeRealtimeOrigin::Typed,
-    );
-    request.start.turn_trigger = Some("realtime".to_owned());
-    assert_eq!(
-        user_input_metadata(&mut request, /*realtime_admission*/ None).native_realtime_origin,
-        NativeRealtimeOrigin::Ambiguous,
+        origin(Some("realtime"), /*admission*/ None),
+        NativeRealtimeOrigin::Ambiguous
     );
     for media_call_id in [Some("invalid/session_a"), None] {
+        let admission = RealtimeAdmission {
+            handoff_id: None,
+            media_call_id,
+        };
         assert_eq!(
-            user_input_metadata(
-                &mut request,
-                Some(RealtimeAdmission {
-                    handoff_id: None,
-                    media_call_id,
-                })
-            )
-            .native_realtime_origin,
-            NativeRealtimeOrigin::Ambiguous,
+            origin(Some("realtime"), Some(admission)),
+            NativeRealtimeOrigin::Ambiguous
         );
     }
 }
@@ -1224,7 +1431,7 @@ fn ag_prompt_hook_context_stays_with_the_live_input() {
         client_context: Some(values.clone()),
         ..Default::default()
     });
-    let metadata = user_input_metadata(&mut request, /*realtime_admission*/ None);
+    let metadata = take_input_metadata(&thread_context_ids(), &mut request, None);
     assert_eq!(metadata.client_context, Some(values));
     assert!(request.start.client_context.is_none());
     let queued = serde_json::to_value(metadata).unwrap();
@@ -1264,7 +1471,12 @@ fn dictation_metadata_is_captured_per_input_and_removed_from_responses() {
             "false".to_owned(),
         )])));
     assert_eq!(
-        user_input_metadata(&mut request, /*realtime_admission*/ None).used_dictation,
+        take_input_metadata(
+            &thread_context_ids(),
+            &mut request,
+            /*realtime_admission*/ None
+        )
+        .used_dictation,
         Some(false)
     );
     assert_eq!(
@@ -1277,29 +1489,35 @@ fn dictation_metadata_is_captured_per_input_and_removed_from_responses() {
     );
 }
 
+#[test]
+fn empty_and_raw_inputs_have_no_user_item_id() {
+    let ids = thread_context_ids();
+    for mut request in [
+        TurnInputRequest::user_input(Vec::new()),
+        TurnInputRequest::new(SubmittedTurnInput::ResponseItem(user_message("hello"))),
+    ] {
+        let metadata = take_input_metadata(&ids, &mut request, /*realtime_admission*/ None);
+        assert_eq!(metadata.user_item_uuid, None);
+    }
+}
+
 #[tokio::test]
 async fn scored_prompt_keeps_its_submission_item_id() {
     let (session, turn, events) = make_session_and_context_with_rx().await;
     session
-        .spawn_task(
-            Arc::clone(&turn),
-            Vec::new(),
-            NeverEndingTask {
-                kind: TaskKind::Regular,
-                listen_to_cancellation_token: false,
-            },
-        )
+        .spawn_uncooperative_turn(Arc::clone(&turn), Vec::new())
         .await;
-    let first = Uuid::new_v4();
-    let second = Uuid::new_v4();
-    // A legacy steer can present the same UI client ID as an admitted steer.
-    for id in [Some(first), None, Some(second)] {
-        let mut request = TurnInputRequest::new(SubmittedTurnInput::UserInput {
+    let mut receipts = Vec::new();
+    // The same text and client ID can be submitted twice in one turn.
+    for _ in 0..2 {
+        let request = TurnInputRequest::new(SubmittedTurnInput::UserInput {
             content: vec![ResolvedUserInput::text("identical input".into())],
             client_id: Some("same-client-id".into()),
         });
-        request.user_item_uuid = id;
-        handle(
+        let TurnInputSubmission::Steered {
+            user_item_uuid: Some(id),
+            ..
+        } = handle(
             &session,
             request,
             TurnInputMode::Steer {
@@ -1308,9 +1526,14 @@ async fn scored_prompt_keeps_its_submission_item_id() {
             Uuid::now_v7().to_string(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        else {
+            panic!("expected a steer with a user item ID");
+        };
+        receipts.push(id);
     }
-    let (pending, _) = session
+    assert_ne!(receipts[0], receipts[1]);
+    let pending = session
         .input_queue
         .get_pending_input(&session.active_turn)
         .await;
@@ -1348,10 +1571,13 @@ async fn scored_prompt_keeps_its_submission_item_id() {
             }
         })
         .collect();
-    assert_eq!(ids.len(), 3);
-    assert_eq!(ids[0], format!("msg_input_{first}"));
-    assert!(!ids[1].starts_with("msg_input_"));
-    assert_eq!(ids[2], format!("msg_input_{second}"));
+    assert_eq!(
+        ids,
+        receipts
+            .iter()
+            .map(|id| format!("msg_input_{id}"))
+            .collect::<Vec<_>>()
+    );
     let ui_ids = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|event| match event.msg {
             codex_protocol::protocol::EventMsg::ItemCompleted(event) => {
@@ -1369,7 +1595,10 @@ async fn scored_prompt_keeps_its_submission_item_id() {
             }
             _ => None,
         })
-        .collect::<std::collections::HashSet<_>>();
-    assert_eq!(ui_ids.len(), 3);
-    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ui_ids,
+        receipts.iter().map(ToString::to_string).collect::<Vec<_>>()
+    );
+    session.abort_turn(TurnAbortReason::Interrupted).await;
 }

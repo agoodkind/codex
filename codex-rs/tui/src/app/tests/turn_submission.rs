@@ -746,7 +746,13 @@ async fn launch_permissions_preserve_server_owned_constrained_profile() -> Resul
         display_label: "Read only".into(),
     };
     let fresh = server
-        .start_thread_in_directory(&app.local_settings, &app.config, Some(&selected), &[])
+        .start_thread_in_directory(
+            &app.local_settings,
+            &app.config,
+            Some(&selected),
+            &[],
+            &Default::default(),
+        )
         .await?;
     let confirmed = fresh.session.confirmed_permissions.unwrap();
     assert_eq!(confirmed.active, Some(ActivePermissionProfile::read_only()));

@@ -776,7 +776,7 @@ async fn status_uses_server_provider_id_and_auth_requirement() {
         &config,
         config.model.clone().unwrap_or_default(),
         /*confirmed_permissions*/ None,
-        /*requires_openai_auth*/ false,
+        /*uses_chatgpt_quota*/ false,
         Some("server-ollama"),
         /*remote_connection*/ None,
         test_status_account_display().as_ref(),
@@ -809,7 +809,7 @@ async fn status_uses_server_provider_id_and_auth_requirement() {
         &config,
         config.model.clone().unwrap_or_default(),
         /*confirmed_permissions*/ None,
-        /*requires_openai_auth*/ true,
+        /*uses_chatgpt_quota*/ true,
         Some("server-openai"),
         /*remote_connection*/ None,
         test_status_account_display().as_ref(),
@@ -1182,26 +1182,40 @@ async fn status_snapshot_includes_enterprise_monthly_credit_limit() {
         /*collaboration_mode*/ None,
         /*reasoning_effort_override*/ None,
     );
-    let mut rendered_lines = render_lines(&composite.display_lines(/*width*/ 92));
-    if cfg!(windows) {
-        for line in &mut rendered_lines {
-            *line = line.replace('\\', "/");
+    // [ag] Keep local version and update information out of the usage snapshots.
+    let usage_report = |width| {
+        let mut lines = render_lines(&composite.display_lines(width));
+        if cfg!(windows) {
+            for line in &mut lines {
+                *line = line.replace('\\', "/");
+            }
         }
-    }
-    let sanitized = sanitize_directory(rendered_lines).join("\n");
+        if let Some(start) = lines.iter().position(|line| line.trim() == "Upstream") {
+            lines.truncate(start);
+        }
+        sanitize_directory(lines)
+            .join("\n")
+            .trim_end()
+            .replace(codex_build_info::runtime_version(), "0.0.0")
+    };
+    let sanitized = usage_report(92);
     assert_snapshot!(sanitized);
 
-    let mut rendered_lines = render_lines(&composite.display_lines(/*width*/ 46));
-    if cfg!(windows) {
-        for line in &mut rendered_lines {
-            *line = line.replace('\\', "/");
-        }
-    }
-    let sanitized = sanitize_directory(rendered_lines).join("\n");
+    let sanitized = usage_report(46);
     assert_snapshot!(
         "status_snapshot_wraps_enterprise_monthly_credit_details_in_narrow_terminal",
         sanitized
     );
+
+    crate::test_support::HIDE_MEMBER_USAGE.sync_scope((), || {
+        let overview = composite.tabs(/*width*/ 92).remove(0);
+        let lines = crate::terminal_hyperlinks::visible_lines(overview.lines);
+        assert_snapshot!(
+            "status_enterprise_member_usage_hidden",
+            render_lines(&lines).join("\n")
+        );
+        assert!(!composite.copy_text().contains("Monthly credit limit"));
+    });
 }
 
 #[tokio::test]
@@ -1291,6 +1305,8 @@ async fn status_renders_unlimited_rounded_or_available_credits() {
         (true, true, None, "Unlimited"),
         (false, true, None, "Unlimited"),
         (true, false, Some("12.5"), "13 credits"),
+        (true, false, Some("0.25"), "<1 credit"),
+        (true, false, Some("0.75"), "<1 credit"),
         (true, false, None, "Available"),
         (true, false, Some(""), "Available"),
         (true, false, Some("0"), "Available"),
@@ -1400,7 +1416,7 @@ async fn status_wraps_long_paths_and_session_ids_without_losing_text() {
         &config,
         config.model.clone().unwrap_or_default(),
         /*confirmed_permissions*/ None,
-        /*requires_openai_auth*/ true,
+        /*uses_chatgpt_quota*/ true,
         /*model_provider_id*/ None,
         /*remote_connection*/ None,
         /*account_display*/ None,
@@ -1669,7 +1685,7 @@ async fn status_snapshot_uses_default_reasoning_when_config_empty() {
             &config,
             config.model.clone().unwrap_or_default(),
             /*confirmed_permissions*/ None,
-            /*requires_openai_auth*/ true,
+            /*uses_chatgpt_quota*/ true,
             /*model_provider_id*/ None,
             remote_connection.as_ref(),
             account_display.as_ref(),
@@ -1809,7 +1825,7 @@ async fn status_snapshot_includes_credits_and_limits() {
         credits: Some(CreditsSnapshot {
             has_credits: true,
             unlimited: false,
-            balance: None,
+            balance: Some("0.25".to_string()),
         }),
         individual_limit: None,
         spend_control_reached: None,

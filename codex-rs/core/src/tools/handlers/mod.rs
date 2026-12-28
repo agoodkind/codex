@@ -6,6 +6,7 @@ mod dynamic;
 mod enter_plan_mode;
 mod environment_info;
 pub(crate) mod extension_tools;
+pub(crate) mod get_additional_context;
 mod get_context_remaining;
 pub(crate) mod get_context_remaining_spec;
 pub(crate) mod list_agent_models;
@@ -54,7 +55,6 @@ use serde::Deserialize;
 use serde_json::Map;
 use serde_json::Value;
 
-use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::function_tool::FunctionCallError;
 use crate::sandboxing::SandboxPermissions;
 use crate::session::step_context::StepContext;
@@ -91,6 +91,7 @@ pub use unified_exec::ExecCommandHandler;
 pub(crate) use unified_exec::ExecCommandHandlerOptions;
 pub use unified_exec::WriteStdinHandler;
 pub use view_image::ViewImageHandler;
+pub(crate) use wait_for_environment::WAIT_FOR_ENVIRONMENT_TOOL_NAME;
 pub(crate) use wait_for_environment::WaitForEnvironmentHandler;
 pub use wait_for_environment::WaitForEnvironmentToolConfig;
 
@@ -203,19 +204,18 @@ fn function_tool_environment<T: serde::de::DeserializeOwned>(
     let environment_id = environment_id(parse_arguments(arguments)?);
     let env = invocation
         .step_context
-        .environments
         .resolve_env(environment_id.as_deref())?;
     Ok(ToolEnvironments::single_executor(env))
 }
 
 pub(crate) fn selected_executor<'a>(
     environments: &'a ToolEnvironments,
-    snapshot: &'a TurnEnvironmentSnapshot,
+    step: &'a StepContext,
 ) -> Result<&'a TurnEnvironment, FunctionCallError> {
     match environments {
         ToolEnvironments::Arguments(args) if let [(_, env)] = args.as_slice() => Ok(env),
         // Direct handler callers may supply only the step context.
-        ToolEnvironments::All => Ok(snapshot.resolve_env(/*target*/ None)?),
+        ToolEnvironments::All => Ok(step.resolve_env(/*target*/ None)?),
         _ => Err(FunctionCallError::Fatal(
             "expected one executor for this call".to_string(),
         )),

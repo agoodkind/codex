@@ -20,6 +20,7 @@ use std::fs;
 use std::fs::File;
 use std::fs::Metadata;
 use std::io;
+use std::os::fd::AsFd;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -68,7 +69,7 @@ pub(crate) const WSL_INTEROP_DIR: &str = "/run/WSL";
 pub(crate) const WSLG_DISTRO_ROOT: &str = "/mnt/wslg/distro";
 
 /// Options that control how bubblewrap is invoked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct BwrapOptions<'a> {
     /// Acquire the registry between glob scanning and mount planning for a real launch.
     pub(crate) register_targets: bool,
@@ -82,6 +83,10 @@ pub(crate) struct BwrapOptions<'a> {
     pub inherit_pid_namespace: bool,
     /// How networking should be configured inside the bubblewrap sandbox.
     pub network_mode: BwrapNetworkMode,
+    /// Reserve the destination for this final read-only mount.
+    pub file_overlay: Option<&'a Mount>,
+    /// Leave descriptor headroom when predicting whether an existing helper can be reused.
+    pub reuse_fd_limit: Option<u64>,
     /// Hide the WSL Windows interop socket from commands with restricted filesystem access.
     pub mask_wsl_interop: bool,
     /// Whether the host exposes WSLg's duplicate distro root, which must be hidden
@@ -105,6 +110,8 @@ impl Default for BwrapOptions<'_> {
             require_command_cwd: false,
             inherit_pid_namespace: false,
             network_mode: BwrapNetworkMode::FullAccess,
+            file_overlay: None,
+            reuse_fd_limit: None,
             mask_wsl_interop: false,
             mask_wslg_distro: false,
             glob_scan_max_depth: None,
@@ -262,13 +269,11 @@ impl SyntheticMountTarget {
     }
 }
 
-/// Wrap a command with bubblewrap so the filesystem is read-only by default,
-/// with explicit writable roots and read-only subpaths layered afterward.
+/// Build a bubblewrap command from the filesystem's ordered mounts and the
+/// namespace and capability flags shared by both filesystem modes.
 ///
-/// When the policy grants full disk write access and full network access, this
-/// returns `command` unchanged so we avoid unnecessary sandboxing overhead.
-/// If network isolation is requested, we still wrap with bubblewrap so network
-/// namespace restrictions apply while preserving full filesystem access.
+/// Return `command` unchanged when both the filesystem and network are
+/// unrestricted. Network isolation alone still needs bubblewrap.
 pub(crate) fn create_bwrap_command_args(
     command: Vec<String>,
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
@@ -278,43 +283,53 @@ pub(crate) fn create_bwrap_command_args(
 ) -> Result<BwrapArgs> {
     // Full disk write normally skips bwrap, but unreadable glob patterns still
     // need concrete bwrap masks for the matches expanded below.
-    if file_system_sandbox_policy.has_full_disk_write_access()
+    let full_filesystem = file_system_sandbox_policy.has_full_disk_write_access()
         && file_system_sandbox_policy
             .get_unreadable_globs_with_cwd(sandbox_policy_cwd)
-            .is_empty()
-    {
-        return if options.network_mode == BwrapNetworkMode::FullAccess {
-            Ok(BwrapArgs {
-                args: command,
-                mounts: Vec::new(),
-                proc_self_fd_access: ProcAccess::Inherited,
-                preserved_files: Vec::new(),
-                registry: None,
-                synthetic_mount_targets: Vec::new(),
-            })
-        } else {
-            Ok(create_bwrap_flags_full_filesystem(command, options))
-        };
+            .is_empty();
+    if full_filesystem && options.network_mode == BwrapNetworkMode::FullAccess {
+        return Ok(BwrapArgs {
+            args: command,
+            mounts: Vec::new(),
+            proc_self_fd_access: ProcAccess::Inherited,
+            preserved_files: Vec::new(),
+            registry: None,
+            synthetic_mount_targets: Vec::new(),
+        });
     }
 
-    create_bwrap_flags(
-        command,
-        file_system_sandbox_policy,
-        sandbox_policy_cwd,
-        command_cwd,
-        options,
-    )
-}
+    let filesystem = if full_filesystem {
+        create_full_filesystem_args(options)
+    } else {
+        if options.mask_wslg_distro {
+            let granted_paths = file_system_sandbox_policy.entries.iter().flat_map(|entry| {
+                FileSystemSandboxPolicy::restricted(vec![entry.clone()])
+                    .get_readable_roots_with_cwd(sandbox_policy_cwd)
+            });
+            let executable = command
+                .first()
+                .filter(|executable| executable.contains('/'))
+                .map(|executable| {
+                    AbsolutePathBuf::resolve_path_against_base(executable, command_cwd)
+                });
+            for path in granted_paths
+                .map(AbsolutePathBuf::into_path_buf)
+                .chain([sandbox_policy_cwd.to_path_buf(), command_cwd.to_path_buf()])
+                .chain(executable.map(AbsolutePathBuf::into_path_buf))
+            {
+                crate::wslg::ensure_supported_path(&path)?;
+            }
+        }
+        create_filesystem_args(file_system_sandbox_policy, sandbox_policy_cwd, options)?
+    };
 
-fn create_bwrap_flags_full_filesystem(
-    command: Vec<String>,
-    options: BwrapOptions<'_>,
-) -> BwrapArgs {
     let mut args = vec![
         "--new-session".to_string(),
         "--die-with-parent".to_string(),
-        // Always enter a fresh user namespace so root inside a container does
-        // not need ambient CAP_SYS_ADMIN to create the remaining namespaces.
+        // Explicitly request a user namespace so even uid 0 in a container
+        // can create the other namespaces without ambient CAP_SYS_ADMIN.
+        // Ptrace checks also block host procfs root/cwd/fd links when we
+        // have to retain the host procfs.
         "--unshare-user".to_string(),
         "--unshare-ipc".to_string(),
     ];
@@ -324,6 +339,32 @@ fn create_bwrap_flags_full_filesystem(
     if options.network_mode.should_unshare_network() {
         args.push("--unshare-net".to_string());
     }
+
+    // Restricted mounts can hide a symlink alias for the command cwd. Enter
+    // the canonical path unless the helper requires the exact cwd it checked.
+    let chdir = if full_filesystem {
+        None
+    } else if options.require_command_cwd {
+        Some(path_to_string(command_cwd))
+    } else {
+        command_cwd
+            .canonicalize()
+            .ok()
+            .filter(|cwd| cwd.as_path() != command_cwd)
+            .map(|cwd| path_to_string(&cwd))
+    };
+    if let Some(cwd) = chdir {
+        args.push("--chdir".to_string());
+        args.push(cwd);
+    }
+    args.push("--cap-drop".to_string());
+    args.push("ALL".to_string());
+    args.push("--".to_string());
+    args.extend(command);
+    Ok(BwrapArgs { args, ..filesystem })
+}
+
+fn create_full_filesystem_args(options: BwrapOptions<'_>) -> BwrapArgs {
     let mut mounts = vec![
         Op::Write(Source::Path("/".into())).at("/"),
         Op::Dev.at("/dev"),
@@ -335,80 +376,14 @@ fn create_bwrap_flags_full_filesystem(
     } else {
         ProcAccess::Inherited
     };
-    args.push("--cap-drop".to_string());
-    args.push("ALL".to_string());
-    args.push("--".to_string());
-    args.extend(command);
     BwrapArgs {
-        args,
+        args: Vec::new(),
         mounts,
         proc_self_fd_access,
         preserved_files: Vec::new(),
         registry: None,
         synthetic_mount_targets: Vec::new(),
     }
-}
-
-/// Build the bubblewrap flags (everything after `argv[0]`).
-fn create_bwrap_flags(
-    command: Vec<String>,
-    file_system_sandbox_policy: &FileSystemSandboxPolicy,
-    sandbox_policy_cwd: &Path,
-    command_cwd: &Path,
-    options: BwrapOptions<'_>,
-) -> Result<BwrapArgs> {
-    if options.mask_wslg_distro {
-        let granted_paths = file_system_sandbox_policy.entries.iter().flat_map(|entry| {
-            FileSystemSandboxPolicy::restricted(vec![entry.clone()])
-                .get_readable_roots_with_cwd(sandbox_policy_cwd)
-        });
-        let executable = command
-            .first()
-            .filter(|executable| executable.contains('/'))
-            .map(|executable| AbsolutePathBuf::resolve_path_against_base(executable, command_cwd));
-        for path in granted_paths
-            .map(AbsolutePathBuf::into_path_buf)
-            .chain([sandbox_policy_cwd.to_path_buf(), command_cwd.to_path_buf()])
-            .chain(executable.map(AbsolutePathBuf::into_path_buf))
-        {
-            crate::wslg::ensure_supported_path(&path)?;
-        }
-    }
-    let filesystem =
-        create_filesystem_args(file_system_sandbox_policy, sandbox_policy_cwd, options)?;
-    let mut args = Vec::new();
-    args.push("--new-session".to_string());
-    args.push("--die-with-parent".to_string());
-    // Request a user namespace explicitly rather than relying on bubblewrap's
-    // auto-enable behavior, which is skipped when the caller runs as uid 0.
-    // This also blocks host procfs root/cwd/fd links through ptrace permission
-    // checks, including when a container requires retaining the host procfs.
-    args.push("--unshare-user".to_string());
-    if !options.inherit_pid_namespace {
-        args.push("--unshare-pid".to_string());
-    }
-    args.push("--unshare-ipc".to_string());
-    if options.network_mode.should_unshare_network() {
-        args.push("--unshare-net".to_string());
-    }
-    let normalized_command_cwd = if options.require_command_cwd {
-        command_cwd.to_path_buf()
-    } else {
-        normalize_command_cwd_for_bwrap(command_cwd)
-    };
-    if options.require_command_cwd || normalized_command_cwd.as_path() != command_cwd {
-        // Bubblewrap otherwise inherits the helper's logical cwd, which can be
-        // a symlink alias that disappears once the sandbox only mounts
-        // canonical roots. Enter the canonical command cwd explicitly so
-        // relative paths stay aligned with the mounted filesystem view.
-        args.push("--chdir".to_string());
-        args.push(path_to_string(normalized_command_cwd.as_path()));
-    }
-    args.push("--cap-drop".to_string());
-    args.push("ALL".to_string());
-    args.push("--".to_string());
-    args.extend(command);
-    Ok(BwrapArgs { args, ..filesystem })
 }
 
 /// Build the bubblewrap filesystem mounts for a given filesystem policy.
@@ -437,7 +412,7 @@ pub(crate) fn create_filesystem_args(
         file_system_sandbox_policy,
         cwd,
         options,
-        /*previous*/ None,
+        MountPlanning::Launch,
     )?
     .args)
 }
@@ -448,12 +423,36 @@ pub(crate) struct FilesystemPlan {
     pub(crate) masks: Arc<DaemonMasks>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MountPlanning<'a> {
+    Launch,
+    Reuse {
+        previous: Option<&'a Arc<DaemonMasks>>,
+        cancelled: &'a (dyn Fn() -> bool + Sync),
+    },
+}
+
+impl MountPlanning<'_> {
+    fn check_cancelled(self) -> Result<()> {
+        if let Self::Reuse { cancelled, .. } = self
+            && cancelled()
+        {
+            return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn create_filesystem_plan(
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
     cwd: &Path,
     options: BwrapOptions<'_>,
-    previous: Option<&Arc<DaemonMasks>>,
+    planning: MountPlanning<'_>,
 ) -> Result<FilesystemPlan> {
+    let previous = match planning {
+        MountPlanning::Launch => None,
+        MountPlanning::Reuse { previous, .. } => previous,
+    };
     let masks = DaemonMasks::inspect(
         options
             .mask_wslg_distro
@@ -517,10 +516,11 @@ pub(crate) fn create_filesystem_plan(
     // to the existing matches we can see before constructing the mount overlay;
     // core tool helpers still evaluate the original patterns directly at read time.
     unreadable_roots.extend(
-        expand_unreadable_globs(
+        expand_globs(
             &resolved.unreadable_globs,
             cwd,
             options.glob_scan_max_depth.or(resolved.glob_scan_max_depth),
+            planning,
         )?
         .into_iter()
         .map(AbsolutePathBuf::into_path_buf),
@@ -575,13 +575,24 @@ pub(crate) fn create_filesystem_plan(
         .collect();
     unreadable_roots.extend(additional);
 
-    let mut sources = MountSources::default();
+    let mut sources = MountSources {
+        fd_ceiling: options.reuse_fd_limit,
+        ..Default::default()
+    };
+    // Legacy verification sees the final mount at each destination.
+    let overlay_dest = options.file_overlay.map(|overlay| overlay.dest.as_path());
     let mask_proc = options.mask_wsl_interop || options.mask_wslg_distro;
+    let replaced = |path: &Path| {
+        Some(path) == overlay_dest
+            || (options.mount_proc || mask_proc) && path.starts_with("/proc")
+            || options.mask_wsl_interop && path.starts_with(WSL_INTEROP_DIR)
+            || options.mask_wslg_distro && path.starts_with(WSLG_DISTRO_ROOT)
+    };
     let mut allowed_write_paths = Vec::with_capacity(writable_roots.len());
     let mut writable_mounts = BTreeMap::<PathBuf, Vec<&WritableRoot>>::new();
     for writable_root in &writable_roots {
         let root = writable_root.root.as_path();
-        let mount_root = fs::canonicalize(root)?;
+        let mount_root = sources.pin(root)?.path.clone();
         validate_mount_source(
             file_system_sandbox_policy,
             cwd,
@@ -617,28 +628,28 @@ pub(crate) fn create_filesystem_plan(
         // roots plus a minimal `/dev`.
         let mut args = vec![Op::Tmpfs(None).at("/"), Op::Dev.at("/dev")];
 
-        let mut readable_roots: BTreeSet<&Path> = resolved
+        let mut readable_roots: BTreeMap<&Path, bool> = resolved
             .readable_roots
             .iter()
-            .map(AbsolutePathBuf::as_path)
+            .map(|root| (root.as_path(), true))
             .collect();
         if resolved.include_platform_defaults {
             for root in LINUX_PLATFORM_DEFAULT_READ_ROOTS.iter().map(Path::new) {
                 if root.exists() {
-                    readable_roots.insert(root);
+                    readable_roots.entry(root).or_insert(false);
                 }
             }
             if options.inherit_pid_namespace {
                 // Reuse the caller's procfs, including its submount masks. Bind it
                 // with the other read roots so explicit deny rules still win.
-                readable_roots.insert(Path::new("/proc"));
+                readable_roots.entry(Path::new("/proc")).or_insert(false);
             }
         }
 
         // A restricted policy can still explicitly request `/`, which is
         // the broad read baseline. Explicit unreadable carveouts are
         // re-applied later.
-        if readable_roots.contains(Path::new("/")) {
+        if readable_roots.contains_key(Path::new("/")) {
             args = vec![
                 Op::Read(Source::Path("/".into())).at("/"),
                 Op::Dev.at("/dev"),
@@ -647,7 +658,8 @@ pub(crate) fn create_filesystem_plan(
             restricted_reads = true;
             proc_self_fd_access = ProcAccess::Hidden;
             synthetic_roots.extend([Path::new("/dev"), Path::new("/")]);
-            for &root in &readable_roots {
+            let mut read_groups = Vec::new();
+            for (&root, &granted) in &readable_roots {
                 if !root.exists() {
                     continue;
                 }
@@ -658,7 +670,12 @@ pub(crate) fn create_filesystem_plan(
                 let writable = writable_roots
                     .iter()
                     .any(|writable_root| root.starts_with(writable_root.root.as_path()));
-                let physical = fs::canonicalize(root)?;
+                let explicit = writable || granted;
+                let physical = if explicit {
+                    sources.pin(root)?.path.clone()
+                } else {
+                    fs::canonicalize(root)?
+                };
                 let source = physical.as_path();
                 let requested = if writable { source } else { root };
                 let destination = sources.read_destination(requested, &args)?;
@@ -675,7 +692,7 @@ pub(crate) fn create_filesystem_plan(
                 if mount_root != requested && root.is_symlink() {
                     // Keep the target's independent grants, especially a grant
                     // of just one child. Do not reopen the whole directory.
-                    if readable_roots.iter().any(|p| {
+                    if readable_roots.keys().any(|p| {
                         (p.starts_with(mount_root) || (*p != source && p.starts_with(source)))
                             && p.exists()
                     }) || sources
@@ -707,13 +724,16 @@ pub(crate) fn create_filesystem_plan(
                         }
                     }
                 }
+                // With legacy bubblewrap the inner helper verifies each pinned bind
+                // at its final destination. Deny masks and a fresh procfs hide it.
                 if unreadable_roots
                     .iter()
                     .any(|deny| mount_root.starts_with(deny))
                 {
                     continue;
                 }
-                // The writable bind already supplies this metadata path.
+                // The writable bind supplies metadata before its final mask. A bootstrap
+                // pin would make legacy verification compare against a replaced inode.
                 if mount_root
                     .ancestors()
                     .any(|p| writable_mounts.contains_key(p))
@@ -723,12 +743,24 @@ pub(crate) fn create_filesystem_plan(
                 {
                     continue;
                 }
+                if replaced(mount_root) {
+                    if Some(mount_root) == overlay_dest {
+                        // Reserve the overlay's mount point before sealing the root.
+                        args.push(Op::Read(Source::Path("/dev/null".into())).at(mount_root));
+                    }
+                    continue;
+                }
                 if mount_root != source {
                     read_aliases.insert(mount_root.to_owned());
                 }
                 synthetic_roots.retain(|path| !path.starts_with(mount_root));
-                let bind = Op::Read(Source::Path(source.to_owned())).at(mount_root);
-                sources.record(&mut args, bind);
+                let bind = if explicit {
+                    Source::Fd(Arc::clone(&sources.grants[root].file))
+                } else {
+                    Source::Path(source.to_owned())
+                };
+                let start = args.len();
+                sources.bind(&mut args, Op::Read(bind).at(mount_root))?;
                 finish_bind(
                     &mut args,
                     &mut proc_self_fd_access,
@@ -736,7 +768,9 @@ pub(crate) fn create_filesystem_plan(
                     mount_root,
                     daemon_directories,
                 )?;
+                read_groups.push(start..args.len());
             }
+            sources.finish_reads(&mut args, read_groups);
         }
 
         args
@@ -775,6 +809,27 @@ pub(crate) fn create_filesystem_plan(
     unreadable_roots.sort();
     unreadable_roots.dedup();
     let unreadable_paths: HashSet<PathBuf> = unreadable_roots.iter().cloned().collect();
+    // Pin the directories between nested writable mounts so a rename cannot
+    // move project metadata away from the path protected on the next launch.
+    let mut ancestors = BTreeMap::<&Path, BTreeSet<&Path>>::new();
+    for nested_root in writable_mounts.keys() {
+        let mut inner_mount = nested_root.as_path();
+        for ancestor in nested_root.ancestors().skip(1) {
+            if writable_mounts.contains_key(ancestor) {
+                ancestors.entry(ancestor).or_default().extend(
+                    inner_mount
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|path| *path != ancestor),
+                );
+                break;
+            }
+            if unreadable_paths.contains(ancestor) {
+                // A replacement mount isolates the subtree below it.
+                inner_mount = ancestor;
+            }
+        }
+    }
     // Schedule masks by bind destination. A logical write alias can also
     // have its own read mount, which needs its own mask in the final pass.
     // Unreadable paths nested under a broader writable root are applied after
@@ -804,6 +859,9 @@ pub(crate) fn create_filesystem_plan(
     let mut applied_read_only = IndexSet::<PathBuf>::new();
     for (mount_root, aliases) in &writable_mounts {
         let mount_root = mount_root.as_path();
+        if replaced(mount_root) {
+            continue;
+        }
         // If a denied ancestor was already masked, recreate any missing mount
         // target parents before binding the narrower writable descendant.
         if let Some(masking_root) = unreadable_roots
@@ -816,9 +874,18 @@ pub(crate) fn create_filesystem_plan(
         }
 
         synthetic_roots.retain(|path| !path.starts_with(mount_root));
-        let bind = Op::Write(Source::Path(mount_root.to_path_buf())).at(mount_root);
-        sources.record(&mut bwrap_args.mounts, bind);
+        let pinned = &sources.grants[aliases[0].root.as_path()];
+        let bind = Op::Write(Source::Fd(Arc::clone(&pinned.file))).at(mount_root);
+        sources.bind(&mut bwrap_args.mounts, bind)?;
+        let mut missing_parents = HashSet::new();
         let mut parents = BTreeSet::new();
+        parents.extend(
+            ancestors
+                .get(mount_root)
+                .into_iter()
+                .flatten()
+                .map(|p| p.to_path_buf()),
+        );
         let mut read_only_mounts = IndexSet::new();
         for writable_root in aliases {
             let root = writable_root.root.as_path();
@@ -837,7 +904,14 @@ pub(crate) fn create_filesystem_plan(
             // that declares the same carveout can mount it after its own writable bind.
             let mut deferred_by_path = IndexMap::new();
             for path in read_only_subpaths {
-                let target = plan_read_only_mount(writable_root, mount_root, path, &mut parents)?;
+                let target = plan_read_only_mount(
+                    writable_root,
+                    mount_root,
+                    path,
+                    |p| sources.file_type(p, &bwrap_args.mounts),
+                    &mut parents,
+                    &mut missing_parents,
+                )?;
                 if unreadable_paths.contains(path.as_path())
                     || missing_auto_metadata_read_only_project_root_subpaths
                         .contains(path.as_path())
@@ -880,7 +954,23 @@ pub(crate) fn create_filesystem_plan(
                 }
             }
         }
+        if mount_root == Path::new("/") {
+            // The root bind shadows the earlier device tree and applies nodev.
+            // Recreate only standard devices before applying explicit deny masks.
+            bwrap_args
+                .mounts
+                .extend([Op::Dev.at("/dev"), Op::SharedMemory.at("/dev/shm")]);
+        }
         for path in parents {
+            // Only the host-backed descendants of /dev/shm need ancestor binds.
+            // Binding /dev here would expose host devices over the synthetic tree.
+            if replaced(&path)
+                || (mount_root == Path::new("/")
+                    && path.starts_with("/dev")
+                    && (!path.starts_with("/dev/shm") || path == Path::new("/dev/shm")))
+            {
+                continue;
+            }
             // A peer sealed this missing parent. Reuse the empty view
             // instead of pinning a directory that the mask would cover.
             if let Some(target) = crate::linux_run_main::active_synthetic_target(&path)
@@ -895,24 +985,12 @@ pub(crate) fn create_filesystem_plan(
                 sources.mask_empty(&mut bwrap_args, target);
                 continue;
             }
-            // Authenticate the open directory. A later rename must never redirect the bind.
-            use rustix::fs::OFlags;
-            let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            let fd = rustix::fs::open(&path, flags, rustix::fs::Mode::empty())
-                .map_err(io::Error::from)?;
-            let fd = crate::proxy_lifecycle::move_fd_above_stdio(fd)?;
-            if fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()))? != path {
+            let source = sources.pin(&path)?;
+            if source.path != path || !source.file.metadata()?.is_dir() {
                 return Err(CodexErr::Fatal(format!("mount ancestor changed: {path:?}")));
             }
-            let bind = Op::Write(Source::Fd(fd.into())).at(path);
-            sources.record(&mut bwrap_args.mounts, bind);
-        }
-        if mount_root == Path::new("/") {
-            // The root bind shadows the earlier device tree and applies nodev.
-            // Recreate only standard devices before applying explicit deny masks.
-            bwrap_args
-                .mounts
-                .extend([Op::Dev.at("/dev"), Op::SharedMemory.at("/dev/shm")]);
+            let bind = Op::Write(Source::Fd(Arc::clone(&source.file))).at(path);
+            sources.bind(&mut bwrap_args.mounts, bind)?;
         }
         finish_bind(
             &mut bwrap_args.mounts,
@@ -934,10 +1012,11 @@ pub(crate) fn create_filesystem_plan(
         for subpath in &read_only_mounts {
             // Keep the carveout for a reopened writable child, where the
             // ancestor denial stops hiding its destination.
-            if subpath
-                .ancestors()
-                .take_while(|ancestor| ancestor.starts_with(mount_root))
-                .any(|ancestor| unreadable_paths.contains(ancestor))
+            if replaced(subpath)
+                || subpath
+                    .ancestors()
+                    .take_while(|ancestor| ancestor.starts_with(mount_root))
+                    .any(|ancestor| unreadable_paths.contains(ancestor))
             {
                 continue;
             }
@@ -976,6 +1055,7 @@ pub(crate) fn create_filesystem_plan(
                 )?;
             }
         }
+        let first_deny = bwrap_args.mounts.len();
         for unreadable_root in unreadable_roots
             .iter()
             .filter(|path| path.starts_with(mount_root))
@@ -998,6 +1078,7 @@ pub(crate) fn create_filesystem_plan(
             }
             mask_denial(&mut sources, &mut bwrap_args, unreadable_root, writes)?;
         }
+        check_mask_ancestors(&missing_parents, &bwrap_args.mounts[first_deny..])?;
     }
 
     let mut rootless_unreadable_roots: Vec<PathBuf> = unreadable_roots
@@ -1118,6 +1199,27 @@ pub(crate) fn create_filesystem_plan(
             }
         }
     }
+    for source in sources.grants.values() {
+        // Ownership and protection lookups by name must still describe the
+        // tree that Bubblewrap will mount through the descriptor.
+        verify_pin(
+            &source.path,
+            source.file.as_ref(),
+            rustix::fs::CWD,
+            &source.path,
+        )?;
+        for restriction in physical_denials.iter().chain(daemon_directories) {
+            check_restriction_case(&source.path, restriction)?;
+        }
+    }
+    for root in writable_mounts.keys() {
+        for restriction in &applied_read_only {
+            check_restriction_case(root, restriction)?;
+        }
+        for restriction in &unassigned_read_only_paths {
+            check_restriction_case(root, restriction)?;
+        }
+    }
     // Never publish a reusable process under a plan different from the one
     // actually handed to Bubblewrap. The executor can still launch it afresh.
     if let Some(expected) = options.expected_helper_mounts
@@ -1136,19 +1238,171 @@ pub(crate) fn create_filesystem_plan(
     })
 }
 
-/// Index live binds and sealed placeholders in mount order.
+/// Compare the pin to a directory entry without following a replacement leaf symlink.
+/// An empty name compares two open descriptors.
+fn verify_pin(label: &Path, pin: impl AsFd, parent: impl AsFd, name: &Path) -> Result<()> {
+    let flags = rustix::fs::AtFlags::EMPTY_PATH | rustix::fs::AtFlags::SYMLINK_NOFOLLOW;
+    let named = rustix::fs::statat(parent, name, flags).map_err(io::Error::from)?;
+    let pinned = rustix::fs::fstat(pin).map_err(io::Error::from)?;
+    if (pinned.st_dev, pinned.st_ino) != (named.st_dev, named.st_ino) {
+        return Err(CodexErr::Fatal(format!("mount source changed: {label:?}")));
+    }
+    Ok(())
+}
+
+fn opened_path(fd: &impl AsRawFd) -> io::Result<PathBuf> {
+    fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()))
+}
+
+/// A synthetic root distinguishes names that a host filesystem may fold
+/// together. Let the kernel compare ambiguous prefixes, including those
+/// whose UTF-8 encodings differ in length.
+fn check_restriction_case(grant: &Path, restriction: &Path) -> Result<()> {
+    if grant.starts_with(restriction) || restriction.starts_with(grant) {
+        return Ok(());
+    }
+    for (a, b) in grant.iter().zip(restriction.iter()) {
+        let (a, b) = (a.as_encoded_bytes(), b.as_encoded_bytes());
+        if a.is_ascii() && b.is_ascii() && !a.eq_ignore_ascii_case(b) {
+            return Ok(());
+        }
+    }
+    let depth = grant.iter().count().min(restriction.iter().count());
+    let prefix = |path: &Path| path.iter().take(depth).collect::<PathBuf>();
+    let (a, b) = (prefix(grant), prefix(restriction));
+    use rustix::fs::AtFlags;
+    use rustix::fs::Mode;
+    use rustix::fs::OFlags;
+    use rustix::fs::StatxFlags;
+    use rustix::io::Errno;
+    let open =
+        |path: &Path| match rustix::fs::open(path, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()) {
+            Ok(fd) => Ok(Some(File::from(fd))),
+            Err(Errno::NOENT | Errno::NOTDIR) => Ok(None),
+            Err(err) => Err(io::Error::from(err)),
+        };
+    let Some(left) = open(&a)? else { return Ok(()) };
+    let Some(right) = open(&b)? else {
+        return Ok(());
+    };
+    let metadata = left.metadata()?;
+    if FileIdentity::from_metadata(&metadata) != FileIdentity::from_metadata(&right.metadata()?) {
+        return Ok(());
+    }
+    // Two directory entries for an ordinary hard-linked file retain their own
+    // policy. Compare mount IDs so a second bind of one entry isn't mistaken for two.
+    if !a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+        && metadata.is_file()
+        && metadata.nlink() > 1
+        && opened_path(&left)? != opened_path(&right)?
+    {
+        let mount = |file: &File| {
+            rustix::fs::statx(file, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)
+                .ok()
+                .filter(|s| s.stx_mask & StatxFlags::MNT_ID.bits() != 0)
+                .map(|s| s.stx_mnt_id)
+        };
+        if let Some(id) = mount(&left)
+            && mount(&right) == Some(id)
+        {
+            return Ok(());
+        }
+    }
+    Err(CodexErr::Fatal(format!(
+        "sandbox restriction uses ambiguous path casing: {restriction:?}"
+    )))
+}
+
+/// Keep the object used to validate a grant alive until bubblewrap verifies the mount.
+struct PinnedMountSource {
+    path: PathBuf,
+    file: Arc<File>,
+}
+
+/// Cache one open object per grant. Only mounts already emitted into the
+/// sandbox contribute to lookups by destination, including nested binds.
 #[derive(Default)]
 struct MountSources {
+    fd_ceiling: Option<u64>,
+    grants: BTreeMap<PathBuf, PinnedMountSource>,
     mounts: BTreeMap<PathBuf, usize>,
 }
 
 impl MountSources {
-    fn covering<'a>(&self, path: &Path, plan: &'a [Mount]) -> Option<&'a Mount> {
+    fn pin(&mut self, root: &Path) -> Result<&PinnedMountSource> {
+        use rustix::fs::Mode;
+        use rustix::fs::OFlags;
+        use std::collections::btree_map::Entry;
+        let entry = match self.grants.entry(root.to_owned()) {
+            Entry::Occupied(entry) => return Ok(entry.into_mut()),
+            Entry::Vacant(entry) => entry,
+        };
+        let path = fs::canonicalize(root)?;
+        let flags = OFlags::PATH | OFlags::CLOEXEC;
+        let fd = rustix::fs::open(&path, flags, Mode::empty()).map_err(io::Error::from)?;
+        let fd = crate::proxy_lifecycle::move_fd_above_stdio(fd)?;
+        if self
+            .fd_ceiling
+            .is_some_and(|limit| fd.as_raw_fd() as u64 >= limit)
+        {
+            return Err(
+                io::Error::other("too many open files to cache this filesystem helper").into(),
+            );
+        }
+        let spelling = opened_path(&fd)?;
+        if spelling != path {
+            // Case-insensitive filesystems can give realpath and procfs different
+            // spellings. Accept the name only if a symlink-free lookup still
+            // reaches the pinned object.
+            let checked = rustix::fs::openat2(
+                rustix::fs::CWD,
+                &path,
+                flags,
+                Mode::empty(),
+                rustix::fs::ResolveFlags::NO_SYMLINKS,
+            )
+            .map_err(io::Error::from)?;
+            verify_pin(root, &fd, &checked, Path::new(""))?;
+            if opened_path(&checked)? != spelling {
+                return Err(CodexErr::Fatal(format!("mount source changed: {root:?}")));
+            }
+        }
+        Ok(entry.insert(PinnedMountSource {
+            path,
+            file: Arc::new(fd.into()),
+        }))
+    }
+
+    // Bootstrap reads have host sources and fully resolved destinations. A later parent
+    // hides the entire earlier bind, including its socket masks. Don't emit that group:
+    // a legacy verifier could never authenticate it in the final view.
+    fn finish_reads(&mut self, plan: &mut Vec<Mount>, groups: Vec<std::ops::Range<usize>>) {
+        let mut retained = BTreeMap::new();
+        let mut groups = groups.into_iter().peekable();
+        let mut reads = std::mem::take(plan).into_iter().enumerate();
+        while let Some((i, mount)) = reads.next() {
+            if let Some(group) = groups.next_if(|g| g.start == i) {
+                if self.last_covering(&mount.dest) != Some(i) {
+                    reads.by_ref().take(group.len() - 1).for_each(drop);
+                    continue;
+                }
+                retained.insert(mount.dest.clone(), plan.len());
+            }
+            plan.push(mount);
+        }
+        self.mounts = retained;
+    }
+
+    fn last_covering(&self, path: &Path) -> Option<usize> {
         // The last covering mount wins, including when a later parent hides a child.
         path.ancestors()
             .filter_map(|p| self.mounts.get(p))
+            .copied()
             .max()
-            .map(|&idx| &plan[idx])
+    }
+
+    fn covering<'a>(&self, path: &Path, plan: &'a [Mount]) -> Option<&'a Mount> {
+        self.last_covering(path).map(|i| &plan[i])
     }
 
     fn file_type(&self, path: &Path, plan: &[Mount]) -> io::Result<Option<rustix::fs::FileType>> {
@@ -1158,7 +1412,7 @@ impl MountSources {
                 op: Op::Read(Source::Fd(file)) | Op::Write(Source::Fd(file)),
             }) => {
                 let suffix = path.strip_prefix(dest).map_err(io::Error::other)?;
-                rustix::fs::statat(file, suffix, rustix::fs::AtFlags::EMPTY_PATH)
+                rustix::fs::statat(file.as_ref(), suffix, rustix::fs::AtFlags::EMPTY_PATH)
             }
             _ => rustix::fs::stat(self.read_source(path, plan).as_deref().unwrap_or(path)),
         };
@@ -1203,6 +1457,22 @@ impl MountSources {
         args.synthetic_mount_targets.push(target);
     }
 
+    fn bind(&mut self, plan: &mut Vec<Mount>, mount: Mount) -> Result<()> {
+        // A carveout and its writable ancestors must refer to objects in
+        // the pinned tree, even if the host replaced the original pathname.
+        if let Some(Mount {
+            dest,
+            op: Op::Write(Source::Fd(parent)),
+        }) = self.covering(&mount.dest, plan)
+            && let Op::Read(Source::Fd(file)) | Op::Write(Source::Fd(file)) = &mount.op
+        {
+            let suffix = mount.dest.strip_prefix(dest).map_err(io::Error::other)?;
+            verify_pin(&mount.dest, file.as_ref(), parent.as_ref(), suffix)?;
+        }
+        self.record(plan, mount);
+        Ok(())
+    }
+
     fn record(&mut self, plan: &mut Vec<Mount>, mount: Mount) {
         self.mounts.insert(mount.dest.clone(), plan.len());
         plan.push(mount);
@@ -1244,10 +1514,15 @@ impl MountSources {
                         if self.covering(&dest, plan).is_some_and(|m| m.dest == dest) {
                             continue;
                         }
-                        let Some(source) = self.read_source(&dest, plan) else {
+                        let link = if let Some(source) = self.read_source(&dest, plan) {
+                            fs::read_link(source)
+                        } else if dest == Path::new("/dev/ptmx") {
+                            // --dev creates this relative symlink in every bootstrap view.
+                            Ok(PathBuf::from("pts/ptmx"))
+                        } else {
                             continue;
                         };
-                        match fs::read_link(source) {
+                        match link {
                             Ok(link) => {
                                 dest.pop();
                                 pending = link.join(parts.as_path());
@@ -1279,7 +1554,7 @@ fn validate_mount_source(
     source: &Path,
     access: FileSystemAccessMode,
 ) -> Result<()> {
-    // Read aliases can have non-UTF-8 physical sources.
+    // A pinned read alias only passes its UTF-8 destination to bubblewrap.
     // Keep rejecting overlap in either direction: an ancestor requires a
     // policy check, and a descendant needs a representable physical mask.
     if source.to_str().is_none()
@@ -1350,6 +1625,15 @@ pub fn expand_unreadable_globs(
     cwd: &Path,
     max_depth: Option<usize>,
 ) -> Result<Vec<AbsolutePathBuf>> {
+    expand_globs(patterns, cwd, max_depth, MountPlanning::Launch)
+}
+
+fn expand_globs(
+    patterns: &[String],
+    cwd: &Path,
+    max_depth: Option<usize>,
+    planning: MountPlanning<'_>,
+) -> Result<Vec<AbsolutePathBuf>> {
     if patterns.is_empty() || max_depth == Some(0) {
         return Ok(Vec::new());
     }
@@ -1359,6 +1643,7 @@ pub fn expand_unreadable_globs(
     // lets one walk handle all patterns under the same root.
     let mut patterns_by_search_root: BTreeMap<AbsolutePathBuf, Vec<String>> = BTreeMap::new();
     for pattern in patterns {
+        planning.check_cancelled()?;
         let Some((search_root, glob)) = split_glob_pattern(pattern, cwd) else {
             return Err(CodexErr::Fatal(format!(
                 "unreadable glob `{pattern}` cannot be safely expanded; use a pattern with a non-root directory prefix"
@@ -1393,8 +1678,9 @@ pub fn expand_unreadable_globs(
     // bypassing an unreadable glob match.
     let mut expanded_paths = BTreeSet::new();
     for (search_root, globs) in patterns_by_search_root {
-        let paths = glob_files(search_root.as_path(), &globs, max_depth)?;
+        let paths = glob_files(search_root.as_path(), &globs, max_depth, planning)?;
         for path in paths {
+            planning.check_cancelled()?;
             if let Some(target) = canonical_target_if_symlinked_path(path.as_path()) {
                 expanded_paths.insert(AbsolutePathBuf::from_absolute_path_checked(target)?);
             }
@@ -1444,6 +1730,7 @@ fn glob_files(
     search_root: &Path,
     globs: &[String],
     max_depth: Option<usize>,
+    planning: MountPlanning<'_>,
 ) -> Result<Vec<AbsolutePathBuf>> {
     let mut builder = OverrideBuilder::new(search_root);
     builder.allow_unclosed_class(/*yes*/ true);
@@ -1468,6 +1755,8 @@ fn glob_files(
     })?;
 
     let paths = Mutex::new(Ok(Vec::new()));
+
+    let rechecking = matches!(planning, MountPlanning::Reuse { .. });
     let threads = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(12);
@@ -1478,18 +1767,28 @@ fn glob_files(
         .standard_filters(/*yes*/ false)
         .follow_links(/*yes*/ false)
         .max_depth(max_depth)
-        .overrides(overrides)
         .threads(threads);
+    // Match after polling cancellation so a directory full of nonmatches
+    // cannot hide the entire walk inside a single iterator step.
+    if !rechecking {
+        walker.overrides(overrides.clone());
+    }
     let visit = |entry: std::result::Result<ignore::DirEntry, ignore::Error>| {
-        let path = match entry {
-            Ok(entry) => {
-                if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+        let path = match (planning.check_cancelled(), entry) {
+            (Err(err), _) => Err(err),
+            (Ok(()), Ok(entry)) => {
+                if !entry.file_type().is_some_and(|kind| kind.is_file())
+                    || (rechecking
+                        && overrides
+                            .matched(entry.path(), /*is_dir*/ false)
+                            .is_ignore())
+                {
                     return WalkState::Continue;
                 }
                 AbsolutePathBuf::from_absolute_path_checked(entry.into_path())
                     .map_err(CodexErr::from)
             }
-            Err(err) => Err(CodexErr::Fatal(format!(
+            (Ok(()), Err(err)) => Err(CodexErr::Fatal(format!(
                 "failed to enumerate unreadable glob paths under {}: {err}",
                 search_root.display()
             ))),
@@ -1499,8 +1798,15 @@ fn glob_files(
         };
         match path {
             Ok(path) => {
-                if let Ok(paths) = &mut *paths {
-                    paths.push(path);
+                if let Ok(matches) = &mut *paths {
+                    if matches.len() == MAX_UNREADABLE_GLOB_MATCHES {
+                        *paths = Err(CodexErr::Fatal(format!(
+                            "unreadable glob expansion for {} matched more than {MAX_UNREADABLE_GLOB_MATCHES} paths",
+                            search_root.display()
+                        )));
+                        return WalkState::Quit;
+                    }
+                    matches.push(path);
                 }
             }
             Err(err) => {
@@ -1568,12 +1874,6 @@ fn canonical_target_if_symlinked_path(path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn normalize_command_cwd_for_bwrap(command_cwd: &Path) -> PathBuf {
-    command_cwd
-        .canonicalize()
-        .unwrap_or_else(|_| command_cwd.to_path_buf())
-}
-
 fn append_mount_target_parent_dir_args(args: &mut Vec<Mount>, mount_target: &Path, anchor: &Path) {
     let mount_target_dir = if mount_target.is_dir() {
         mount_target
@@ -1593,37 +1893,60 @@ fn append_mount_target_parent_dir_args(args: &mut Vec<Mount>, mount_target: &Pat
     }
 }
 
+fn check_mask_ancestors(missing: &HashSet<PathBuf>, masks: &[Mount]) -> Result<()> {
+    if missing.is_empty() {
+        return Ok(());
+    }
+    // A missing parent needs a mask at or above it. A deeper mask means
+    // the directory reappeared after we skipped its bind and is movable.
+    for mask in masks {
+        if matches!(mask.op, Op::FileMask | Op::EmptyFile | Op::Tmpfs(_))
+            && let Some(dir) = mask.dest.ancestors().skip(1).find(|p| missing.contains(*p))
+        {
+            return Err(CodexErr::Fatal(format!("mount ancestor changed: {dir:?}")));
+        }
+    }
+    Ok(())
+}
+
 /// Use the chosen mount source for both the mask and the directories that keep
 /// it in place. A logical root such as TMPDIR may have been retargeted by now.
 fn plan_read_only_mount(
     root: &WritableRoot,
     mount_root: &Path,
     path: &Path,
+    lookup: impl Fn(&Path) -> io::Result<Option<rustix::fs::FileType>>,
     parents: &mut BTreeSet<PathBuf>,
+    missing_parents: &mut HashSet<PathBuf>,
 ) -> Result<PathBuf> {
     let target = match path.strip_prefix(&root.root) {
         Ok(suffix) if !suffix.as_os_str().is_empty() => mount_root.join(suffix),
         Ok(_) => mount_root.to_owned(),
         Err(_) => path.to_owned(),
     };
-    if target.to_str().is_none() {
+    let suffix = target.strip_prefix(mount_root).unwrap_or(&target);
+    if suffix.to_str().is_none() {
         return Err(CodexErr::Fatal(
             "sandbox read-only mount path must be valid UTF-8".into(),
         ));
     }
-    let mask = match target.try_exists() {
-        Ok(true) => target,
-        Ok(false) => find_first_non_existent_component(&target).unwrap_or(target),
-        // A peer denying the parent may already have created a file there.
-        // Pin only its ancestors. The deny mask shares the registered file.
-        Err(err) if err.kind() == io::ErrorKind::NotADirectory => target
-            .ancestors()
-            .skip(1)
-            .find(|p| crate::linux_run_main::active_synthetic_target(p).is_some())
-            .ok_or(err)?
-            .to_owned(),
-        Err(err) => return Err(err.into()),
-    };
+    // Find the first missing entry in the tree Bubblewrap will mount.
+    // A lookup by host name could see a replacement and omit an ancestor bind.
+    let mut mask = target.as_path();
+    for path in target.ancestors() {
+        let Some(kind) = lookup(path)? else {
+            mask = path;
+            continue;
+        };
+        // A concurrent launch can already be masking a missing parent with a file.
+        if path != target && kind != rustix::fs::FileType::Directory {
+            if crate::linux_run_main::active_synthetic_target(path).is_none() {
+                return Err(io::Error::from(rustix::io::Errno::NOTDIR).into());
+            }
+            mask = path;
+        }
+        break;
+    }
     for dir in mask.ancestors().skip(1) {
         let Ok(suffix) = dir.strip_prefix(mount_root) else {
             break;
@@ -1635,7 +1958,11 @@ fn plan_read_only_mount(
             parents.insert(dir.to_owned());
         }
     }
-    Ok(mask)
+    if mask == target {
+        return Ok(target);
+    }
+    missing_parents.insert(mask.to_owned());
+    Ok(mask.to_owned())
 }
 
 /// Append mounts for a read-only path after writable-symlink validation.
@@ -1667,6 +1994,14 @@ fn append_read_only_subpath_args(
     let metadata = if let Ok(metadata) = fs::metadata(subpath) {
         metadata
     } else if let Some(missing) = find_first_non_existent_component(subpath) {
+        if sources
+            .covering(subpath, &bwrap_args.mounts)
+            .is_some_and(|bind| bind.dest.starts_with(&missing))
+        {
+            return Err(CodexErr::Fatal(format!(
+                "read-only mount source moved: {subpath:?}"
+            )));
+        }
         if is_within_allowed_write_paths(&missing, allowed_write_paths) {
             let target = if missing.file_name().is_some_and(is_protected_metadata_name) {
                 SyntheticMountTarget::missing_empty_directory(&missing)
@@ -1692,8 +2027,16 @@ fn append_read_only_subpath_args(
                     subpath, &metadata,
                 ));
         }
-        let bind = Op::Read(Source::Path(subpath.to_path_buf())).at(subpath);
-        sources.record(&mut bwrap_args.mounts, bind);
+        let source = sources.pin(subpath)?;
+        // This carveout was validated beneath the physical writable root. A new
+        // symlink must not turn the read-only bind into a grant to another tree.
+        if source.path != subpath {
+            return Err(CodexErr::Fatal(format!(
+                "read-only mount source changed: {subpath:?}"
+            )));
+        }
+        let bind = Op::Read(Source::Fd(Arc::clone(&source.file))).at(subpath);
+        sources.bind(&mut bwrap_args.mounts, bind)?;
         finish_bind(
             &mut bwrap_args.mounts,
             &mut bwrap_args.proc_self_fd_access,
@@ -1711,11 +2054,16 @@ fn mask_denial(
     unreadable_root: &Path,
     allowed_write_paths: &[PathBuf],
 ) -> Result<()> {
+    use rustix::fs::Access;
+    use rustix::fs::AtFlags;
+    use rustix::io::Errno;
+
     validate_unreadable_root(unreadable_root, allowed_write_paths)?;
     // Missing siblings can share a sealed parent, including an automatic
     // metadata mask. Only synthetic mounts hide future children. Live
     // read-only binds can still gain new children on the host.
-    if let Some(mount) = sources.covering(unreadable_root, &bwrap_args.mounts)
+    let covering = sources.covering(unreadable_root, &bwrap_args.mounts);
+    if let Some(mount) = covering
         && mount.dest != unreadable_root
         && matches!(mount.op, Op::EmptyFile | Op::Tmpfs(_))
     {
@@ -1742,6 +2090,41 @@ fn mask_denial(
                 return Err(CodexErr::Fatal(
                     "missing deny mount path must be valid UTF-8".into(),
                 ));
+            }
+            // An owner could chmod the parent. Even a non-owner could move it
+            // by renaming an unmounted ancestor. Check the pinned directory
+            // itself and distinguish a missing name from a dangling symlink.
+            if let Some(Mount {
+                dest,
+                op: Op::Read(Source::Fd(dir)) | Op::Write(Source::Fd(dir)),
+            }) = covering
+                && missing.parent() == Some(dest.as_path())
+                && let Some(name) = missing.file_name()
+                && dir.metadata()?.uid() != rustix::process::geteuid().as_raw()
+                && matches!(
+                    rustix::fs::statat(dir.as_ref(), name, AtFlags::SYMLINK_NOFOLLOW),
+                    Err(Errno::NOENT)
+                )
+                && matches!(
+                    rustix::fs::accessat(
+                        dir.as_ref(),
+                        ".",
+                        Access::WRITE_OK | Access::EXEC_OK,
+                        AtFlags::EACCESS,
+                    ),
+                    Err(Errno::ACCESS | Errno::ROFS)
+                )
+                // Another bind can be writable or map the owner to the caller.
+                && crate::daemon_mounts::has_single_mount_path(dir, missing).unwrap_or(false)
+                && dest.ancestors().skip(1).all(|path| {
+                    path.parent().is_none()
+                        || sources
+                            .covering(path, &bwrap_args.mounts)
+                            .is_some_and(|mount| mount.dest == path)
+                })
+            {
+                // This live bind can still expose later host creations.
+                return Ok(());
             }
             // A missing ancestor must remain a directory. A file there can
             // make concurrent sandbox setup fail with ENOTDIR while walking

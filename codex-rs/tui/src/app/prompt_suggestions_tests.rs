@@ -167,6 +167,7 @@ async fn ag_idle_prompt_suggests_once_for_the_latest_turn() -> color_eyre::Resul
                     moderation: None,
                     delivery: None,
                     questions: None,
+                    intelligent_ui: None,
                     memory_citation: None,
                 }],
             )

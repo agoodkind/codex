@@ -83,6 +83,7 @@ use codex_exec::TurnFailedEvent;
 use codex_exec::TurnStartedEvent;
 use codex_exec::Usage;
 use codex_exec::WebSearchItem;
+use codex_utils_path_uri::EnvironmentPathUri;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn json_reports_tool_attempts_without_thread_items() -> anyhow::Result<()> {
@@ -373,6 +374,7 @@ fn unsupported_items_do_not_consume_synthetic_ids() {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                intelligent_ui: None,
             },
             /*started_at_ms*/ None,
             /*completed_at_ms*/ 0,
@@ -1053,6 +1055,10 @@ fn collab_spawn_begin_and_end_emit_item_events() {
 
 #[test]
 fn file_change_completion_maps_change_kinds() {
+    let source = EnvironmentPathUri::try_from("env://build/work/c/modified.txt".to_string())
+        .expect("registered change path");
+    let destination = EnvironmentPathUri::try_from("env://build/work/c/moved.txt".to_string())
+        .expect("registered change path");
     let mut processor = EventProcessorWithJsonOutput::new(/*last_message_path*/ None);
 
     let collected = processor.collect_thread_events(ServerNotification::ItemCompleted(
@@ -1063,18 +1069,24 @@ fn file_change_completion_maps_change_kinds() {
                 id: "patch-1".to_string(),
                 changes: vec![
                     ApiFileUpdateChange {
+                        path_uri: None,
                         path: "a/added.txt".to_string(),
                         kind: ApiPatchChangeKind::Add,
                         diff: String::new(),
                     },
                     ApiFileUpdateChange {
+                        path_uri: None,
                         path: "b/deleted.txt".to_string(),
                         kind: ApiPatchChangeKind::Delete,
                         diff: String::new(),
                     },
                     ApiFileUpdateChange {
+                        path_uri: Some(source.clone()),
                         path: "c/modified.txt".to_string(),
-                        kind: ApiPatchChangeKind::Update { move_path: None },
+                        kind: ApiPatchChangeKind::Update {
+                            move_path_uri: Some(destination.clone()),
+                            move_path: Some("c/moved.txt".into()),
+                        },
                         diff: "@@ -1 +1 @@".to_string(),
                     },
                 ],
@@ -1094,14 +1106,20 @@ fn file_change_completion_maps_change_kinds() {
                     details: ThreadItemDetails::FileChange(FileChangeItem {
                         changes: vec![
                             ExecFileUpdateChange {
+                                path_uri: None,
+                                move_path_uri: None,
                                 path: "a/added.txt".to_string(),
                                 kind: PatchChangeKind::Add,
                             },
                             ExecFileUpdateChange {
+                                path_uri: None,
+                                move_path_uri: None,
                                 path: "b/deleted.txt".to_string(),
                                 kind: PatchChangeKind::Delete,
                             },
                             ExecFileUpdateChange {
+                                path_uri: Some(source),
+                                move_path_uri: Some(destination),
                                 path: "c/modified.txt".to_string(),
                                 kind: PatchChangeKind::Update,
                             },
@@ -1126,8 +1144,12 @@ fn file_change_declined_maps_to_failed_status() {
             ThreadItemPayload::FileChange {
                 id: "patch-2".to_string(),
                 changes: vec![ApiFileUpdateChange {
+                    path_uri: None,
                     path: "file.txt".to_string(),
-                    kind: ApiPatchChangeKind::Update { move_path: None },
+                    kind: ApiPatchChangeKind::Update {
+                        move_path: None,
+                        move_path_uri: None,
+                    },
                     diff: "@@ -1 +1 @@".to_string(),
                 }],
                 status: ApiPatchApplyStatus::Declined,
@@ -1145,6 +1167,8 @@ fn file_change_declined_maps_to_failed_status() {
                     id: "item_0".to_string(),
                     details: ThreadItemDetails::FileChange(FileChangeItem {
                         changes: vec![ExecFileUpdateChange {
+                            path_uri: None,
+                            move_path_uri: None,
                             path: "file.txt".to_string(),
                             kind: PatchChangeKind::Update,
                         }],
@@ -1180,6 +1204,7 @@ fn agent_message_item_preserves_phase_and_updates_final_message() {
                     memory_citation: None,
                     delivery: None,
                     questions: None,
+                    intelligent_ui: None,
                 },
                 /*started_at_ms*/ None,
                 /*completed_at_ms*/ 0,
@@ -1216,6 +1241,7 @@ fn agent_message_item_started_is_ignored() {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                intelligent_ui: None,
             },
             /*started_at_ms*/ 0,
         ),
@@ -1606,6 +1632,7 @@ fn turn_completion_recovers_final_message_from_turn_items() {
                     memory_citation: None,
                     delivery: None,
                     questions: None,
+                    intelligent_ui: None,
                 })],
                 status: TurnStatus::Completed,
                 error: None,
@@ -1746,6 +1773,7 @@ fn turn_completion_overwrites_stale_final_message_from_turn_items() {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                intelligent_ui: None,
             },
             /*started_at_ms*/ None,
             /*completed_at_ms*/ 0,
@@ -1769,6 +1797,7 @@ fn turn_completion_overwrites_stale_final_message_from_turn_items() {
                     memory_citation: None,
                     delivery: None,
                     questions: None,
+                    intelligent_ui: None,
                 })],
                 status: TurnStatus::Completed,
                 error: None,
@@ -1815,6 +1844,7 @@ fn check_streamed_final_message(items: Vec<ThreadItem>) {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                intelligent_ui: None,
             },
             /*started_at_ms*/ None,
             /*completed_at_ms*/ 0,
@@ -1868,6 +1898,7 @@ fn failed_turn_clears_stale_final_message() {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                intelligent_ui: None,
             },
             /*started_at_ms*/ None,
             /*completed_at_ms*/ 0,

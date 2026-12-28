@@ -90,11 +90,10 @@ impl App {
     ) -> Option<ThreadSettingsUpdateParams> {
         let thread_id = self.active_thread_id()?;
         let catalog = self.chat_widget.model_catalog();
-        let models = if let Some(provider) = provider {
-            catalog.models_for(&Some(provider.clone()))
-        } else {
-            self.model_catalog.models()
-        };
+        let selected = provider.map(|id| catalog.catalogs.models(&Some(id.clone())));
+        let models = selected
+            .as_deref()
+            .unwrap_or_else(|| self.model_catalog.models());
         let is_cyber_model = models.iter().any(|preset| {
             preset.model == model
                 && preset.model_specialty.as_deref() == Some(MODEL_SPECIALTY_CYBER)

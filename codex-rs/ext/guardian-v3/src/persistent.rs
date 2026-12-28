@@ -1,4 +1,4 @@
-//! Reviews wake the shadow conversation. Subscribed posts use Core's queue-only delivery.
+//! Reviews wake the shadow conversation. Scheduled calls read subscribed posts from the actor's inbox.
 //! Only reviews have waiters. No result here authorizes execution.
 
 use std::collections::HashMap;
@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::PoisonError;
-use std::sync::Weak;
 
+use crate::inbox::InboxPost;
 use crate::retrieval_tools::NAMESPACE;
 use anyhow::Context;
 use codex_analytics::GuardianReviewSessionKind;
@@ -17,14 +17,14 @@ use codex_core::guardian_review::GuardianReviewSession;
 use codex_core::guardian_review::OptionalReviewInputs;
 use codex_core::guardian_review::PreparedAssessment;
 use codex_core::guardian_review::ReviewRetrieval;
+use codex_core::guardian_review::ShadowEvidenceSource;
 use codex_core::guardian_review::ShadowMail;
+use codex_core::guardian_review::ShadowTranscript;
 use codex_extension_api::ExtensionFuture;
 use codex_guardian_reviewer::GuardianReviewResponse;
 use codex_guardian_reviewer::GuardianReviewSessionOutcome as Outcome;
 use codex_guardian_reviewer::SessionDisposition;
 use codex_guardian_reviewer::guardian_output_schema;
-use codex_message_board::AgentMessageBoard;
-use codex_message_board::PostMetadata;
 use codex_protocol::AgentPath;
 use codex_protocol::error::CodexErr;
 use codex_protocol::models::ResponseItem;
@@ -32,7 +32,6 @@ use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InterAgentCommunication;
-use codex_protocol::protocol::Op;
 use codex_protocol::protocol::TruncationPolicy;
 use codex_protocol::turn_input::TurnInput;
 use codex_protocol::turn_input::TurnInputRequest;
@@ -48,7 +47,6 @@ use codex_tools::ToolExecutor;
 use codex_tools::ToolExecutorFuture;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use futures::FutureExt;
 use serde_json::json;
 use serde_json::value::RawValue;
 use tokio::sync::oneshot;
@@ -71,30 +69,16 @@ pub(super) fn retrieval(instructions: Option<&str>) -> ReviewRetrieval {
     ReviewRetrieval::PersistentShadow(format!("{rules}{board}").into())
 }
 
-/// A subscription must not keep a retired Guardian conversation alive.
-#[derive(Clone)]
-pub(super) struct PostRecipient {
-    pub(super) thread: Weak<CodexThread>,
+/// Read local captures and subscribed posts for an already scheduled call.
+pub(super) struct PersistentEvidence {
+    pub(super) replies: Arc<Replies>,
+    pub(super) binding: crate::LiveRetrievalBinding,
     pub(super) policy: TruncationPolicy,
 }
 
-impl PostRecipient {
-    pub(super) async fn send(
-        &self,
-        board: &dyn AgentMessageBoard,
-        actor: codex_protocol::ThreadId,
-        ordinal: u64,
-        post: &PostMetadata,
-    ) -> anyhow::Result<()> {
-        let thread = self.thread.upgrade().context("Guardian thread closed")?;
-        let replies = thread
-            .thread_extension_data()
-            .get::<Replies>()
-            .context("missing Guardian replies")?;
-        // Read as the subscriber, not the housekeeper.
+impl PersistentEvidence {
+    fn render(&self, post: &InboxPost, text: &str) -> anyhow::Result<ResponseItem> {
         let id = post.message_id;
-        let texts = board.read_post_texts_by_id(actor, &[id]).await?;
-        let text = texts.first().context("missing Guardian post")?;
         let channel = serde_json::to_string(&post.channel_name)?;
         let prefix = format!(
             r#"{{"kind":"subscribed_post","channel":{channel},"message_id":"{id}","evidence":"#
@@ -105,8 +89,7 @@ impl PostRecipient {
             .policy
             .byte_budget()
             .min(limit.saturating_sub(prefix.len() + 1));
-        let item =
-            crate::delivery::evidence_item(ordinal, id, text, TruncationPolicy::Bytes(bytes))?;
+        let item = post.evidence(text, TruncationPolicy::Bytes(bytes))?;
         let ResponseItem::FunctionCallOutput { output, .. } = item else {
             anyhow::bail!("expected Guardian evidence");
         };
@@ -115,31 +98,12 @@ impl PostRecipient {
             AgentPath::root()
                 .join("board")
                 .map_err(anyhow::Error::msg)?,
-            replies.recipient.clone(),
+            self.replies.recipient.clone(),
             Vec::new(),
             format!("{prefix}{evidence}}}"),
             /*trigger_turn*/ false,
         );
-        // start_or_steer_turn always requests a wake, even for queue-only mail.
-        // Best-effort posts must not stall the housekeeper if submission would wait.
-        let submission = thread
-            .submit(Op::InterAgentCommunication {
-                communication,
-                start_options: TurnStartOptions::default(),
-            })
-            .now_or_never();
-        let outcome = match &submission {
-            Some(Ok(_)) => "queued",
-            Some(Err(_)) => "error",
-            None => "skipped",
-        };
-        thread.session_telemetry().counter(
-            "codex.guardian_v3.shadow.post_submission",
-            /*inc*/ 1,
-            &[("outcome", outcome)],
-        );
-        submission.context("Guardian post submission would wait")??;
-        Ok(())
+        Ok(communication.to_model_input_item())
     }
 }
 
@@ -164,7 +128,7 @@ impl PreparedAssessment for PersistentSession {
     fn shadow_mail(&self) -> Option<&dyn ShadowMail> {
         Some(self)
     }
-    // Subscribed posts reach Core's agent queue independently of reviews.
+    // Core admits subscribed posts per model call, independently of review requests.
     fn take_optional_inputs(&mut self) -> OptionalReviewInputs {
         OptionalReviewInputs::default()
     }
@@ -174,6 +138,7 @@ impl PreparedAssessment for PersistentSession {
 
 struct Waiter {
     message_id: String,
+    transcript: Option<Arc<ShadowTranscript>>,
     turn_id: Option<String>,
     threshold: Option<u16>,
     reply: oneshot::Sender<Outcome>,
@@ -209,6 +174,7 @@ impl ShadowMail for PersistentSession {
         start: TurnStartOptions,
         deny_threshold_basis_points: Option<u16>,
         action: Vec<ResponseItem>,
+        transcript: Option<Arc<ShadowTranscript>>,
     ) -> ExtensionFuture<'a, Outcome> {
         Box::pin(async move {
             // Encrypted calls require native replay. Ciphertext in JSON is not evidence.
@@ -247,9 +213,12 @@ impl ShadowMail for PersistentSession {
             );
             // Register before submission so even immediate delivery finds its waiter.
             let message_id = self.thread.context_ids().next_item("amsg");
-            let (_pending, rx) =
-                self.replies
-                    .register(review_id, &message_id, deny_threshold_basis_points);
+            let (_pending, rx) = self.replies.register_mail(
+                review_id,
+                &message_id,
+                deny_threshold_basis_points,
+                transcript,
+            );
             mail.id = Some(message_id);
             let input =
                 TurnInputRequest::new(TurnInput::InterAgentCommunication(mail)).on_start(start);
@@ -315,11 +284,12 @@ impl Replies {
         })
     }
 
-    fn register<'a>(
+    fn register_mail<'a>(
         &'a self,
         review_id: &'a str,
         message_id: &str,
         threshold: Option<u16>,
+        transcript: Option<Arc<ShadowTranscript>>,
     ) -> (Pending<'a>, oneshot::Receiver<Outcome>) {
         // The format is part of the session's prompt. The cutoff can vary by review.
         self.spec.get_or_init(|| Self::verdict_spec(threshold));
@@ -331,6 +301,7 @@ impl Replies {
                 review_id.to_owned(),
                 Waiter {
                     message_id: message_id.to_owned(),
+                    transcript,
                     turn_id: None,
                     threshold,
                     reply,
@@ -380,6 +351,7 @@ impl Replies {
             .find(|waiter| waiter.message_id == message_id)
         {
             waiter.turn_id = Some(turn_id);
+            waiter.transcript = None;
         }
     }
 
@@ -470,6 +442,42 @@ fn session_failure(error: &ErrorEvent) -> Outcome {
 }
 
 const REVIEW_AUTHOR: &str = "/root/review";
+
+impl ShadowEvidenceSource for PersistentEvidence {
+    fn transcript(&self, mail: &[&InterAgentCommunication]) -> Option<Arc<ShadowTranscript>> {
+        let pending = self
+            .replies
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        ShadowTranscript::latest_for_mail(
+            mail,
+            REVIEW_AUTHOR,
+            pending.values().filter_map(|waiter| {
+                Some((waiter.message_id.as_str(), waiter.transcript.as_ref()?))
+            }),
+        )
+    }
+
+    fn has_unread(&self, recorded: usize) -> bool {
+        recorded != self.binding.inbox.len()
+    }
+
+    fn unread(
+        &self,
+        recorded: usize,
+        available: usize,
+    ) -> ExtensionFuture<'_, anyhow::Result<OptionalReviewInputs>> {
+        let inbox = &self.binding.inbox;
+        Box::pin(inbox.read_posts(
+            inbox.actor,
+            self.binding.board.as_ref(),
+            recorded..inbox.len(),
+            available,
+            |post, text| self.render(post, text),
+        ))
+    }
+}
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -75,7 +75,7 @@ impl Label {
 #[derive(Default)]
 pub(super) struct Hints {
     labels: Vec<Label>,
-    has_persistent_timer: bool,
+    has_persistent_indicator: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -205,9 +205,9 @@ impl Hints {
         }
         let two = area.height > 1;
         let rows = self.fit(usize::from(area.width), two);
-        // Page Down returns here. Keep separators on the timer row one cell
-        // wide so the next tick updates the same columns as the full paint.
-        let timer_row = (self.has_persistent_timer
+        // Page Down returns here. Keep separators one cell wide so a wide ∞
+        // fits in the spare column and timer ticks stay aligned.
+        let persistent_row = (self.has_persistent_indicator
             && self
                 .labels
                 .iter()
@@ -239,7 +239,7 @@ impl Hints {
                 area.right()
             };
             if *x < end {
-                let separator = if timer_row == Some(row) {
+                let separator = if persistent_row == Some(row) {
                     " | "
                 } else {
                     " · "
@@ -267,7 +267,9 @@ pub(super) fn hint_area(area: Rect) -> Rect {
 impl ChatComposer {
     pub(super) fn passive_hints(&self, options: ComposerRenderOptions<'_>) -> Option<Hints> {
         let mut hints = Hints::default();
-        if self.image_paste_is_current() && !options.footer.is_some_and(|f| f.is_interactive) {
+        if self.image_paste_is_current()
+            && !options.footer.is_some_and(TranscriptFooter::is_interactive)
+        {
             let reminder = self
                 .footer
                 .image_submit_blocked
@@ -302,7 +304,7 @@ impl ChatComposer {
                 .flatten(),
             );
         } else {
-            hints.has_persistent_timer = self.footer.has_persistent_timer();
+            hints.has_persistent_indicator = self.footer.has_persistent_indicator();
             hints.add(
                 Goal,
                 goal_status_indicator_line(self.footer.goal_status_indicator.as_ref()),
@@ -354,7 +356,15 @@ impl ChatComposer {
         if can_navigate && !self.is_in_paste_burst() {
             let empty = mode == FooterMode::ComposerEmpty;
             if empty && let Some(key) = self.agents_navigation_hint() {
-                hints.add(Agents, [shortcut(key.into(), " for agents")]);
+                // A wide ← would consume the spare column needed by ∞.
+                let mut hint = shortcut(key.into(), " for agents");
+                if self.footer.has_infinity_prefix()
+                    && key == key_hint::plain(KeyCode::Left)
+                    && let Some(label) = hint.spans.first_mut()
+                {
+                    label.content = "left".into();
+                }
+                hints.add(Agents, [hint]);
             }
             if empty
                 && can_type
@@ -364,8 +374,7 @@ impl ChatComposer {
             }
             let escape = KeyEvent::from(KeyCode::Esc);
             if let Some(key) = options.stream_interrupt_key
-                && !(matches!(key, key_hint::ShortcutHint::Single(binding) if binding.parts().0 == KeyCode::Esc)
-                    && self.is_agent_command())
+                && self.can_show_interrupt_hint(key)
             {
                 let label = if key.is_press(escape) && self.should_handle_vim_insert_escape(escape)
                 {

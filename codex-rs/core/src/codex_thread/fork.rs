@@ -56,7 +56,7 @@ impl CodexThread {
         expected: &str,
     ) -> Option<codex_protocol::launch_environment::EnvironmentSnapshot> {
         let active = self.session.active_turn.lock().await;
-        let context = &active.as_ref()?.task.as_ref()?.turn_context;
+        let context = &active.as_ref()?.running()?.turn_context;
         (context.sub_id == expected).then(|| context.launch_environment.clone())
     }
 
@@ -94,11 +94,12 @@ impl CodexThread {
             .model_provider(config.model_provider.clone());
         let update = ProviderUpdate {
             id: config.model_provider_id.clone(),
-            client: self
-                .session
-                .services
-                .model_client
-                .for_provider(Arc::clone(&provider), config),
+            client: self.session.services.model_client.for_provider(
+                Arc::clone(&provider),
+                config,
+                self.session.isolation,
+                &catalog,
+            ),
             provider,
             catalog,
             configured_catalog: config.model_catalog.clone(),

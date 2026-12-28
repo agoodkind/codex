@@ -294,6 +294,7 @@ async fn ag_update_notice_allows_approval_for_running_turn() {
         thread_id,
         thread_label: None,
         id: "approval".into(),
+        has_command_row: false,
         environment_id: None,
         command: vec!["pwd".into()],
         reason: None,

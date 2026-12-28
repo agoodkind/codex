@@ -20,6 +20,21 @@ impl PickerProvider {
 }
 
 impl AppServerSession {
+    pub(crate) fn list_provider_models(
+        &self,
+        provider: String,
+    ) -> impl Future<Output = Result<Vec<ModelPreset>, TypedRequestError>> + Send + 'static + use<>
+    {
+        list(
+            self.thread_params_mode,
+            self.request_handle(),
+            RequestId::String(Uuid::new_v4().to_string()),
+            Some(provider),
+            ModelQuery::Refresh,
+            None,
+        )
+    }
+
     // [ag] The regular model request still refreshes the active provider.
     pub(crate) fn fetch_picker_providers(
         &self,
@@ -79,6 +94,8 @@ impl AppServerSession {
                     handle.clone(),
                     RequestId::String(Uuid::new_v4().to_string()),
                     Some(provider.clone()),
+                    ModelQuery::Refresh,
+                    None,
                 );
                 tokio::spawn(async move {
                     let result = match timeout(Duration::from_secs(10), models).await {

@@ -87,7 +87,7 @@ impl CodexThread {
         let active = {
             let turn = session.active_turn.lock().await;
             match turn.as_ref() {
-                Some(turn) => Some(Arc::clone(&turn.task.as_ref()?.turn_context)),
+                Some(turn) => Some(Arc::clone(&turn.running()?.turn_context)),
                 None => None,
             }
         };

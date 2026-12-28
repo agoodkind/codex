@@ -64,8 +64,11 @@ impl App {
             return;
         }
         let catalog = self.chat_widget.model_catalog();
-        if !catalog
-            .models_for(&Some(provider.clone()))
+        let changed = catalog.provider() != Some(provider.as_str());
+        let listed = changed.then(|| catalog.catalogs.models(&Some(provider.clone())));
+        if !listed
+            .as_deref()
+            .unwrap_or_else(|| catalog.models())
             .iter()
             .any(|preset| preset.show_in_picker && preset.model == model)
         {
@@ -73,7 +76,6 @@ impl App {
                 .add_error_message("The model list changed. Reopen /model.".into());
             return;
         }
-        let changed = catalog.provider() != Some(provider.as_str());
         if let Some(message) = self
             .apply_session_choice(
                 app_server,

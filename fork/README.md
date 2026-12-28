@@ -61,7 +61,7 @@ default_mode_request_user_input = true
 | `open` | The picker opens immediately. | Codex continues independent work. |
 | `shortcut` | A question count and the current shortcut appear near the composer. | Codex continues independent work. |
 
-Use **Shift+Left** or **Alt+Up** by default to open pending questions. An unanswered question and its draft remain available across turns and restarts. Press **Enter** to send the answer. After a turn ends, answering starts a new turn in the same chat. Press **Ctrl+]** to skip a question. Codex records the skip for the model without starting another turn.
+Use **Shift+Left** or **Alt+Up** by default to open pending questions. Codex keeps unanswered questions across turns and restarts, even before anyone starts an answer. The question editor keeps each partial answer separate from the main draft. Press **Enter** to send the answer. After a turn ends, answering starts a new turn in the same chat. Press **Ctrl+]** to skip a question. Codex records the skip for the model without starting another turn.
 
 The waiting mode disables separate asynchronous messages. Progress updates remain available. Codex always waits for secret answers.
 
@@ -271,7 +271,7 @@ While Codex works, **Enter** sends a draft for the model to read after the next 
 | --- | --- |
 | Esc with an empty composer and a queued follow-up | Codex restores the last follow-up for editing. Earlier entries stay queued and the turn continues. |
 | Enter with an empty composer and waiting messages | Codex interrupts the current response if necessary and sends the waiting messages together. |
-| Up, with the cursor on the first line | Moves the waiting messages into the composer, ahead of the draft. The turn continues. |
+| Up, with the cursor on the first line | Codex restores waiting messages before the draft and continues the turn. When Codex combines a slash command with other text, it treats the command as plain text. |
 | Ctrl+Enter, or Ctrl+X Ctrl+S | Stops the current response and sends the waiting messages and the draft as one new turn. Background terminals keep running. |
 | Esc with a draft during a turn | Codex stops the turn, sends waiting messages in order, and keeps the draft. |
 | Ctrl+C | Stops the turn and moves the waiting messages into the composer without sending them. |
@@ -479,6 +479,8 @@ The importer records an unmodified source snapshot on `upstream`. [Monitor integ
 
 GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
 
+A manual import from OpenAI’s `main` records the [source revision](https://github.com/openai/codex/commit/8eb11e410dab255ba2cb9ab4545b73e4805a3e1a) separately. Only a stable release changes the snapshot marker and the workspace version. The next scheduled import compares the new release with the previous stable snapshot and treats any intervening edits as fork changes.
+
 When Git reports a conflict, the importer leaves the candidate open for manual resolution. The pull request description lists the files that need a decision and the steps to resolve them. GitHub compares the branch with an older release and reports more conflicts than the import has. The resolved branch must preserve the fork workflows and record the new snapshot ID. Sync requests automatic squash merging for a mergeable integration commit. GitHub enforces merge requirements. Codex uses `gh pr checks --required` to display failed or canceled checks.
 
 To resolve an import, create a worktree with a new branch from `main`:
@@ -551,7 +553,7 @@ Fork Rust tests:
 | Behavior | Tests |
 | --- | --- |
 | Fork settings | `ag_fork_settings_save_and_reopen`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
-| Pending questions | `ag_unanswered_questions_survive_turn_end_and_accept_a_late_answer`, `ag_skip_reports_the_question_without_starting_a_turn` |
+| [Pending questions](../codex-rs/tui/src/chatwidget/tests/question_turn_end_tests/fork.rs) | `ag_unanswered_questions_survive_turn_end_and_accept_a_late_answer`, `ag_skip_reports_the_question_without_starting_a_turn`, `ag_last_skip_does_not_send_or_queue_earlier_drafts` |
 | Provider configuration and navigation | `ag_provider_entries_merge_models_by_id`, `ag_provider_tables_and_lists_load_the_same_accounts`, `ag_provider_entries_reject_duplicates_and_old_models`, `ag_provider_edits_keep_the_format_of_the_file`, `ag_provider_picker_browses_accounts_without_switching_chats`, `ag_provider_picker_skips_single_group_and_selects_exact_account` |
 | Compaction settings and commands | `ag_compact_keep_percent_accepts_zero_through_ninety_nine`, `ag_compact_keep_percent_dispatches_one_override`, `ag_compact_rejects_invalid_percent_before_starting`, `ag_queued_compact_keep_percent_dispatches_after_active_turn` |
 | Recent conversation history | `ag_compact_keeps_parallel_tool_exchanges_together`, `ag_compact_excludes_instructions_and_keeps_whole_messages`, `ag_compact_retries_without_publishing_oversized_summaries`, `ag_compact_background_preserves_recent_history` |
@@ -628,6 +630,7 @@ Fork Rust tests:
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
 | [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_update_interruption_survives_history_reload_and_overlapping_pages` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
+| [Task tools after a CLI restart](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
 | [Terminal restart during a daemon update](../codex-rs/tui/src/app/cli_update/handoff_tests.rs) | `ag_cli_restart_waits_for_daemon_handoff_and_keeps_edits` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
@@ -685,7 +688,7 @@ Fork Rust tests:
 | [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
 | [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
-| [Queue shortcuts](../codex-rs/tui/src/chatwidget/tests/queue_keys.rs) | `ag_up_takes_back_waiting_messages_without_stopping_the_turn`, `ag_steers_stay_listed_unless_the_server_returns_them`, `ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages`, `ag_up_takes_back_a_shell_command_only_when_nothing_else_waits`, `ag_esc_sends_follow_ups_in_order_and_keeps_the_draft`, `ag_ctrl_c_restores_follow_ups_without_sending_them`, `ag_send_now_combines_messages_up_to_the_first_command`, `ag_send_now_includes_the_draft_and_submits_it_when_idle`, `ag_esc_edits_only_the_last_follow_up_without_interrupting`, `ag_queue_keys_wait_for_delivery_confirmation`, `ag_enter_with_a_draft_keeps_queued_follow_ups_separate`, `ag_second_enter_sends_a_waiting_steer_once`, `ag_empty_enter_sends_text_and_image_in_order_after_interrupt`, `ag_explicit_send_drains_an_idle_recovered_queue` |
+| [Queue shortcuts](../codex-rs/tui/src/chatwidget/tests/queue_keys.rs) | `ag_up_takes_back_waiting_messages_without_stopping_the_turn`, `ag_steers_stay_listed_unless_the_server_returns_them`, `ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages`, `ag_up_restores_a_command_and_separate_draft_as_literal_text`, `ag_up_takes_back_a_shell_command_only_when_nothing_else_waits`, `ag_esc_sends_follow_ups_in_order_and_keeps_the_draft`, `ag_ctrl_c_restores_follow_ups_without_sending_them`, `ag_send_now_combines_messages_up_to_the_first_command`, `ag_send_now_includes_the_draft_and_submits_it_when_idle`, `ag_esc_edits_only_the_last_follow_up_without_interrupting`, `ag_queue_keys_wait_for_delivery_confirmation`, `ag_enter_with_a_draft_keeps_queued_follow_ups_separate`, `ag_second_enter_sends_a_waiting_steer_once`, `ag_empty_enter_sends_text_and_image_in_order_after_interrupt`, `ag_explicit_send_drains_an_idle_recovered_queue` |
 | [Queue shortcuts and transcript navigation](../codex-rs/tui/src/app/tests/queue_keys.rs) | `ag_empty_enter_interrupts_the_active_turn_after_resume`, `ag_empty_composer_handles_queue_keys_before_transcript_navigation` |
 | [Taking back a steer](../codex-rs/app-server/tests/suite/v2/turn_steer_withdraw.rs) | `ag_withdrawn_steer_never_reaches_the_model` |
 | [Temporary follow-ups](../codex-rs/tui/src/chatwidget/tests/composer_submission.rs) | `ag_live_temporary_follow_up_waits_in_the_terminal` |

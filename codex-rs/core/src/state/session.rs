@@ -83,6 +83,8 @@ pub(crate) struct SessionState {
     pub(crate) service_tier_acceptance: Option<ServiceTierAcceptance>,
     /// Catalog to carry across compaction, independent of an explicit resume override.
     pub(crate) persisted_dynamic_tools: Arc<[DynamicToolSpec]>,
+    /// A write may still reach history even if its flush failed.
+    pub(crate) dynamic_tools_write_pending: bool,
     /// Plugin selection of the last admitted task; settings updates take effect on the next task.
     pub(crate) active_disabled_plugin_ids: Vec<String>,
     /// Persisted origin of the session base instructions, when known.
@@ -146,6 +148,7 @@ impl SessionState {
         Self {
             active_disabled_plugin_ids: Vec::new(),
             persisted_dynamic_tools: Arc::clone(&session_configuration.dynamic_tools),
+            dynamic_tools_write_pending: false,
             session_configuration,
             guardian_config_snapshots: Vec::new(),
             shared_service_tier_pending: false,
@@ -396,14 +399,6 @@ impl SessionState {
             .advance(self.history.context_ids().next_window())
     }
 
-    pub(crate) fn request_new_context_window(&mut self) {
-        self.auto_compact_window.request_new_context_window();
-    }
-
-    pub(crate) fn take_new_context_window_request(&mut self) -> bool {
-        self.auto_compact_window.take_new_context_window_request()
-    }
-
     pub(crate) fn start_new_context_window(&mut self) -> (u64, AutoCompactWindowIds) {
         let window = self.advance_auto_compact_window();
         self.auto_compact_window.clear_prefill();
@@ -514,6 +509,9 @@ fn merge_rate_limit_fields(
     }
     snapshot
 }
+
+// [ag] See fork.rs.
+mod fork;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]

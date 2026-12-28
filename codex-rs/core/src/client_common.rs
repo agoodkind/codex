@@ -50,6 +50,10 @@ pub struct Prompt {
     /// Bind each request, including retries and compaction, to the saved choice's owner.
     #[serde(skip)]
     pub(crate) saved_program: Option<Arc<SavedProgramResolution>>,
+
+    /// Owned by this live attempt, never included in model context or trace replay.
+    #[serde(skip)]
+    pub(crate) retry_route: Option<Arc<crate::session::cyber_fallback::RetryRoute>>,
 }
 
 impl Default for Prompt {
@@ -64,6 +68,7 @@ impl Default for Prompt {
             prompt_cache_ttl: None,
             cyber_access_program: None,
             saved_program: None,
+            retry_route: None,
         }
     }
 }
@@ -77,6 +82,17 @@ impl Prompt {
         normalize_image_details(&mut input, model_info);
         input
     }
+}
+
+/// Apply the same model and provider restrictions to model requests and MCP calls.
+pub(crate) fn service_tier_for_request(
+    provider: &ModelProviderInfo,
+    model: &ModelInfo,
+    service_tier: Option<String>,
+) -> Option<String> {
+    model
+        .service_tier_for_request(service_tier)
+        .filter(|tier| provider_allows_service_tier(provider, model, tier))
 }
 
 pub(crate) fn provider_allows_service_tier(
@@ -180,7 +196,8 @@ pub(crate) fn sampling_output(event: &ResponseEvent) -> SamplingOutput {
         | ResponseEvent::SafetyBuffering(_)
         | ResponseEvent::ServerReasoningIncluded(_)
         | ResponseEvent::RateLimits(_)
-        | ResponseEvent::ModelsEtag(_) => return SamplingOutput::Status,
+        | ResponseEvent::ModelsEtag(_)
+        | ResponseEvent::ModelEtag(_) => return SamplingOutput::Status,
         ResponseEvent::Created { .. }
         | ResponseEvent::TurnModerationMetadata(_)
         | ResponseEvent::GuardianAssessment(_)

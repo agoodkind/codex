@@ -400,7 +400,6 @@ impl ThreadView {
             | AppEvent::OpenProviderPage { .. }
             | AppEvent::ProviderModelsLoaded { .. }
             | AppEvent::UpdateModel(_)
-            | AppEvent::DisableUnavailableDaybreak { .. }
             | AppEvent::SwitchToDaybreakModel { .. }
             | AppEvent::UpdateReasoningEffort(_)
             | AppEvent::UpdatePlanModeReasoningEffort(_)

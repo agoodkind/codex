@@ -42,9 +42,13 @@ async fn queued_model_choice_expires_when_the_default_provider_changes() -> Resu
     while events.try_recv().is_ok() {}
     // An old row may arrive after a local switch, or after a different chat became active.
     for (origin, switched) in [(thread_id, true), (ThreadId::new(), false)] {
-        *app.model_catalog.provider_write.lock().await = switched;
+        let provider_revision = app.model_catalog.provider_revision();
+        if switched {
+            app.model_catalog.select_default_for_test("alternate");
+        }
         let queued = AppEvent::ScopedModelPicker {
             backend: server.backend_id(),
+            provider_revision,
             thread_id: Some(origin),
             event: Box::new(AppEvent::SelectSessionModel {
                 model: "foreign-only".into(),
@@ -71,6 +75,7 @@ async fn queued_model_choice_expires_when_the_default_provider_changes() -> Resu
 async fn model_picker_refresh_updates_app_catalog_from_app_server() -> Result<()> {
     let (mut app, mut rx, _op_rx) = make_test_app_with_channels().await;
     let mut app_server = start_config_write_test_app_server(&app).await?;
+    app_server.catalogs = app.chat_widget.model_catalog().catalogs.clone();
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let fast = Some(ServiceTier::Fast.request_value());
     let thread_id = ThreadId::new();
@@ -135,6 +140,7 @@ async fn model_picker_refresh_updates_app_catalog_from_app_server() -> Result<()
         model.available_access_programs =
             Some(codex_protocol::openai_models::ModelAccessPrograms {
                 daybreak_availability: Default::default(),
+                has_unknown_cyber_programs: false,
                 cyber: vec![codex_protocol::turn_input::CyberAccessProgram::Standard],
             });
     }
@@ -829,6 +835,7 @@ async fn routing_ready_catalog_enables_reasoning_before_first_prompt() -> Result
         if !routing_first {
             app.configure_test_session(session.clone());
         }
+        let shared = app.model_catalog.default_models();
         while events.try_recv().is_ok() {}
         app.handle_app_server_event(
             &server,
@@ -847,6 +854,7 @@ async fn routing_ready_catalog_enables_reasoning_before_first_prompt() -> Result
                 _ => None,
             })
             .expect("routing update requests the model catalog");
+        assert_eq!(app.model_catalog.default_models(), shared);
 
         if routing_first {
             app.configure_test_session(session);

@@ -295,7 +295,7 @@ fn commit(
                 if !ready {
                     return Ok(None);
                 }
-                let Some(task) = &turn.task else {
+                let Some(task) = turn.running().filter(|task| task.pending_input.is_empty()) else {
                     return Ok(None);
                 };
                 if pause

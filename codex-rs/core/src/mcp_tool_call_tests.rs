@@ -3,7 +3,6 @@ use super::*;
 use crate::config::ConfigBuilder;
 use crate::config::ManagedFeatures;
 use crate::environment_selection::EnvironmentConfigOrigin;
-use crate::environment_selection::TurnEnvironmentState;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
 use crate::session::tests::make_session_and_context_with_rx;
@@ -1584,6 +1583,12 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
         /*metadata*/ None,
         /*is_host_owned_apps*/ false,
     );
+    turn_context
+        .turn_metadata_state
+        .update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
+            patch: Some(HashMap::from([("service_tier".into(), "stale".into())])),
+            ..Default::default()
+        });
     let mut step_b = StepContext::for_test(Arc::clone(&turn_context));
     let settings = Arc::make_mut(&mut Arc::get_mut(&mut step_b).expect("unique step").settings);
     update_selected_settings_for_test(settings, |selected| {
@@ -1593,6 +1598,7 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
             /*developer_instructions*/ None,
         );
     });
+    settings.service_tier = Some("flex".into());
     let model = Arc::make_mut(&mut settings.model_info);
     model.slug = "model-b".to_string();
     model.default_reasoning_level = Some(ReasoningEffortConfig::High);
@@ -1604,6 +1610,7 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
     let mut expected = expected_mcp_turn_metadata(&turn_context);
     expected["model"] = serde_json::json!("model-b");
     expected["reasoning_effort"] = serde_json::json!(expected_effort);
+    expected["service_tier"] = serde_json::json!("flex");
     expected["node_repl_disabled"] = serde_json::json!(true);
     expected["node_repl_auto_review_required"] =
         serde_json::json!(step_b.settings.model_info.node_repl_auto_review_required);
@@ -1718,8 +1725,7 @@ async fn mcp_sandbox_cwd_uses_matching_server_environment_uri() -> anyhow::Resul
         .clone();
     turn_context
         .initial_environments
-        .environments
-        .push(TurnEnvironmentState::Ready(TurnEnvironment::new(
+        .push_ready(TurnEnvironment::new(
             TurnEnvironmentSelection {
                 selected_capability_roots: Default::default(),
                 environment_id: "remote".to_string(),
@@ -1748,7 +1754,7 @@ async fn mcp_sandbox_cwd_uses_matching_server_environment_uri() -> anyhow::Resul
             EnvironmentConfigOrigin::Thread,
             environment,
             /*shell*/ None,
-        )));
+        ));
 
     let step_context = StepContext::for_test(Arc::new(turn_context));
     let sandbox_cwd = sandbox_cwd_for_mcp_server(&step_context, "remote");

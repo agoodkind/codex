@@ -3,7 +3,7 @@
 use crate::TurnContext;
 use crate::TurnStartOptions;
 use crate::session::session::Session;
-use crate::state::TaskKind;
+use crate::state::TurnKind;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use serde_json::Value;
@@ -20,10 +20,10 @@ pub struct Recorder(pub Box<dyn Fn(ActiveTurn) -> Value + Send + Sync>);
 pub(crate) async fn publish(
     session: &Session,
     context: &TurnContext,
-    kind: TaskKind,
+    kind: TurnKind,
     publish: impl Future<Output = ()>,
 ) {
-    if kind == TaskKind::Regular
+    if kind == TurnKind::Regular
         && !context.config.ephemeral
         && !context.session_source.is_non_root_agent()
         && let Some(recorder) = session.services.thread_extension_data.get::<Recorder>()

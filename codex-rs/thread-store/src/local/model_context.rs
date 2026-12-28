@@ -236,19 +236,19 @@ async fn scan_lineage_with_policy<T: Send + 'static>(
                 Some(end) => ReverseJsonlScanner::new_at(file, end.end_byte_offset)?,
                 None => ReverseJsonlScanner::new(file)?,
             };
-            while let Some(outcome) = scanner.scan_next_rollout_line()? {
-                let line = match outcome {
-                    ScanOutcome::Parsed(line) => line,
+            while let Some(outcome) = scanner.scan_next_model_context_item()? {
+                let item = match outcome {
+                    ScanOutcome::Parsed(item) => item,
                     ScanOutcome::Rejected(err) if require_complete => {
                         return Err(io::Error::other(err));
                     }
                     ScanOutcome::Rejected(_) => continue,
                 };
-                if matches!(line.item, RolloutItem::SessionMeta(_)) {
+                if matches!(item, RolloutItem::SessionMeta(_)) {
                     break;
                 }
                 *count += 1;
-                if visit(&mut state, line.item) {
+                if visit(&mut state, item) {
                     break 'segments;
                 }
             }

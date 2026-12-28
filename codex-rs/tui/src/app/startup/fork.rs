@@ -31,15 +31,6 @@ pub(super) fn rejoin(
     }
 }
 
-/// Fork builds check for fork releases instead of OpenAI releases.
-#[cfg(not(debug_assertions))]
-pub(super) fn upgrade_version(config: &Config) -> Option<String> {
-    if crate::uses_fork_updates() {
-        return None;
-    }
-    crate::updates::get_upgrade_version(config)
-}
-
 /// Restore drafts only after replaying the daemon's current conversation.
 pub(super) async fn restore(
     app: &mut App,

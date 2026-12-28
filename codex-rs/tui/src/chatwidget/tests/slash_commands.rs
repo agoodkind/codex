@@ -279,6 +279,7 @@ async fn slash_recap_requests_generation_for_current_thread() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
+    handle_turn_started(&mut chat, "turn-1");
 
     chat.dispatch_command(SlashCommand::Recap);
 
@@ -391,6 +392,53 @@ async fn queued_persistent_command_keeps_draft_images() {
             }
         ))
     );
+}
+
+#[tokio::test]
+async fn queued_review_waits_for_its_picker_before_running_later_commands() {
+    let (mut chat, mut rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "turn");
+    let commands = ["/review", "/compact", "/review check regressions"];
+    for text in commands {
+        chat.insert_str(text);
+        chat.handle_key_event(KeyCode::Enter.into());
+        assert_eq!(chat.bottom_pane.composer_text(), "");
+    }
+    assert_eq!(chat.queued_user_message_texts(), commands);
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|e| !matches!(e, AppEvent::CodexOp(_))));
+    assert_matches!(ops.try_recv(), Err(TryRecvError::Empty));
+
+    // The review picker can open over a new command completion popup.
+    chat.insert_str("/");
+    handle_turn_completed(&mut chat, "turn", /*duration_ms*/ None);
+    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Select a review preset"));
+    assert!(!chat.maybe_send_next_queued_input());
+    chat.handle_key_event(KeyCode::Esc.into());
+    if !chat.no_modal_or_popup_active() {
+        chat.handle_key_event(KeyCode::Esc.into());
+    }
+    let mut compactions = 0;
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            AppEvent::ResumeQueuedInput(hold) => {
+                drop(hold);
+                chat.maybe_send_next_queued_input();
+            }
+            AppEvent::CodexOp(Op::Compact { keep_percent: None }) => compactions += 1,
+            _ => {}
+        }
+    }
+    assert_eq!(compactions, 1);
+    assert_eq!(
+        chat.queued_user_message_texts(),
+        ["/review check regressions"]
+    );
+    handle_turn_started(&mut chat, "compact");
+    handle_turn_completed(&mut chat, "compact", /*duration_ms*/ None);
+    assert_matches!(ops.try_recv(), Ok(Op::Review { target: ReviewTarget::Custom { instructions } })
+        if instructions == "check regressions");
+    assert_eq!(chat.bottom_pane.composer_text(), "/");
 }
 
 #[tokio::test]
@@ -1159,7 +1207,8 @@ async fn blocked_model_selection_keeps_goal_creation() {
         let model = persistent_model(&chat);
         set_test_model_catalog(&mut chat, vec![model]);
         if provider_changed {
-            *chat.model_catalog().provider_write.lock().await = true;
+            *chat.model_catalog().provider_write.lock().await =
+                crate::model_catalog::ProviderChange::Unconfirmed;
             chat.sync_model_commands();
         } else {
             chat.set_model(crate::model_catalog::LUNA_RESERVE_MODEL);
@@ -1915,6 +1964,12 @@ async fn usage_command_on_a_chatgpt_gateway_opens_account_analytics_without_rese
     assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Redeem reset"));
     chat.set_model_provider("gateway");
     assert!(chat.no_modal_or_popup_active());
+    crate::test_support::HIDE_MEMBER_USAGE.sync_scope((), || {
+        submit_composer_text(&mut chat, "/usage");
+        assert!(chat.no_modal_or_popup_active());
+        let cells = drain_insert_history(&mut rx);
+        assert!(lines_to_single_string(&cells[0]).contains("Usage analytics are unavailable."));
+    });
 
     let request_id = chat.start_rate_limit_reset_startup_check();
     chat.finish_rate_limit_reset_hint_refresh(
@@ -1992,9 +2047,15 @@ async fn unrecognized_slash_command_is_not_added_to_local_recall() {
 #[tokio::test]
 async fn unavailable_slash_command_is_available_from_local_recall() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.bottom_pane.set_task_running(/*running*/ true);
-
-    submit_composer_text(&mut chat, "/review");
+    chat.set_reasoning_effort(Some(ReasoningEffortConfig::Persistent));
+    handle_turn_started(&mut chat, "turn");
+    for text in ["/init", "/compact", "/review changes", "/review"] {
+        chat.bottom_pane
+            .set_composer_text(text.into(), Vec::new(), Vec::new());
+        chat.handle_key_event(KeyCode::Enter.into());
+        assert_eq!(chat.bottom_pane.composer_text(), text);
+        assert!(chat.queued_user_message_texts().is_empty());
+    }
 
     let cells = drain_insert_history(&mut rx);
     let rendered = cells
@@ -2079,6 +2140,7 @@ async fn slash_copy_picker_uses_completed_commentary_during_active_turn() {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                intelligent_ui: None,
             },
             /*started_at_ms*/ None,
             /*completed_at_ms*/ 0,
@@ -2640,8 +2702,10 @@ async fn assert_daybreak_catalog_and_account_gates(provider_id: &str) {
     assert!(!chat.daybreak_account_eligible());
     chat.config.model_provider_id = provider_id.into();
     let mut model = crate::test_support::TEST_MODEL_PRESETS[0].clone();
+    model.model = chat.current_model().to_owned();
     model.available_access_programs = Some(codex_protocol::openai_models::ModelAccessPrograms {
         daybreak_availability: Default::default(),
+        has_unknown_cyber_programs: false,
         cyber: vec![codex_protocol::turn_input::CyberAccessProgram::Standard],
     });
     set_test_model_catalog(&mut chat, vec![model.clone()]);
@@ -2797,6 +2861,29 @@ async fn slash_copy_reports_when_no_agent_response_exists() {
 }
 
 #[tokio::test]
+async fn slash_export_during_turn_offers_a_snapshot() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "turn-1");
+    chat.insert_str("/export");
+    chat.handle_key_event(KeyCode::Enter.into());
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
+    assert_chatwidget_snapshot!("slash_export_running", popup);
+    assert!(chat.is_agent_turn_running());
+    complete_turn_with_message(&mut chat, "turn-1", /*message*/ None);
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::ExportTranscript {
+                destination: crate::app_event::TranscriptExportDestination::Clipboard,
+                loaded_only: true,
+            }
+        ))
+    );
+}
+
+#[tokio::test]
 async fn slash_export_opens_destination_picker() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
@@ -2809,7 +2896,7 @@ async fn slash_export_opens_destination_picker() {
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert_chatwidget_snapshot!("slash_export_destination_picker", popup);
-    chat.show_transcript_export_file_prompt();
+    chat.show_transcript_export_file_prompt(/*loaded_only*/ false);
     let popup = render_bottom_popup(&chat, /*width*/ 100);
     assert_chatwidget_snapshot!("slash_export_filename_prompt", popup);
 
@@ -3334,7 +3421,7 @@ async fn slash_clear_requests_ui_clear_when_idle() {
 
 #[tokio::test]
 async fn session_commands_can_leave_a_running_thread_but_preserve_pending_input() {
-    for command in ["/new", "/new named", "/resume named"] {
+    for command in ["/new", "/new named", "/resume named", "/clear", "/fork"] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         chat.thread_id = Some(ThreadId::new());
         chat.input_queue.user_turn_pending_start = true;
@@ -3351,6 +3438,8 @@ async fn session_commands_can_leave_a_running_thread_but_preserve_pending_input(
             ("/new", AppEvent::NewSession { name: None })
                 | ("/new named", AppEvent::NewSession { name: Some(_) })
                 | ("/resume named", AppEvent::ResumeSessionByIdOrName(_))
+                | ("/clear", AppEvent::ClearUi { name: None })
+                | ("/fork", AppEvent::ForkCurrentSession { name: None })
         );
     }
 }
@@ -3376,6 +3465,8 @@ async fn slash_new_with_name_requests_named_session() {
 #[tokio::test]
 async fn slash_clear_with_name_requests_named_session() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "turn-1");
     chat.bottom_pane
         .set_composer_text("/clear   Add User  ".to_string(), Vec::new(), Vec::new());
 
@@ -3401,6 +3492,7 @@ async fn slash_clear_after_ctrl_c_keeps_stashed_draft_recallable() {
 
     submit_composer_text(&mut chat, "ok");
     assert_eq!(next_add_to_history_event(&mut rx), "ok");
+    handle_turn_started(&mut chat, "turn-1");
 
     let stashed_draft = "explain why history recall lost this draft";
 
@@ -3424,24 +3516,81 @@ async fn slash_clear_after_ctrl_c_keeps_stashed_draft_recallable() {
 }
 
 #[tokio::test]
-async fn slash_clear_is_disabled_while_task_running() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.bottom_pane.set_task_running(/*running*/ true);
+async fn bare_plan_and_init_wait_for_a_separate_turn_and_keep_draft_images() {
+    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "turn-1");
+    // [ag] Tab queues a Plan command. Enter changes the running turn.
+    queue_composer_text_with_tab(&mut chat, "/plan");
+    let image = Arc::from("https://example.com/next.png");
+    chat.set_remote_image_urls(vec![Arc::clone(&image)]);
+    chat.insert_str("/init");
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert_eq!(chat.bottom_pane.composer_text(), "");
+    assert_eq!(chat.queued_user_message_texts(), ["/plan", "/init"]);
+    assert_eq!(chat.remote_image_urls(), [image]);
+    assert_no_submit_op(&mut op_rx);
+    handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
+    assert_matches!(next_submit_op(&mut op_rx), Op::UserTurn { items, .. }
+        if matches!(items.as_slice(), [UserInput::Text { text, .. }] if text.contains("AGENTS.md")));
+}
 
-    chat.dispatch_command(SlashCommand::Clear);
-
-    let event = rx.try_recv().expect("expected disabled command error");
-    match event {
-        AppEvent::InsertHistoryCell(cell) => {
-            let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 80));
-            assert!(
-                rendered.contains("'/clear' is disabled while a task is in progress."),
-                "expected /clear task-running error, got {rendered:?}"
-            );
-        }
-        other => panic!("expected InsertHistoryCell error, got {other:?}"),
+#[tokio::test]
+async fn interrupted_commands_keep_the_following_draft_separate() {
+    for command in [
+        "/init",
+        "/plan",
+        "/plan inspect",
+        "/compact",
+        "/review",
+        "/review changes",
+    ] {
+        let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+        chat.thread_id = Some(ThreadId::new());
+        handle_turn_started(&mut chat, "turn-1");
+        chat.insert_str(command);
+        let key = if command.starts_with("/plan") {
+            KeyCode::Tab
+        } else {
+            KeyCode::Enter
+        };
+        chat.handle_key_event(key.into());
+        chat.insert_str("keep this note");
+        handle_turn_interrupted(&mut chat, "turn-1");
+        chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+        assert_eq!(chat.bottom_pane.composer_text(), "keep this note");
+        assert!(!chat.maybe_send_next_queued_input());
+        chat.handle_key_event(KeyCode::Enter.into());
+        assert_matches!(next_submit_op(&mut op_rx), Op::UserTurn { items, .. }
+            if matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == "keep this note"));
+        assert_eq!(chat.queued_user_message_texts(), [command]);
     }
-    assert!(rx.try_recv().is_err(), "expected no follow-up events");
+}
+
+#[tokio::test]
+async fn running_session_actions_require_explicit_confirmation() {
+    for command in [SlashCommand::Delete, SlashCommand::Logout] {
+        let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+        chat.thread_id = Some(ThreadId::new());
+        handle_turn_started(&mut chat, "turn-1");
+        chat.dispatch_command(command);
+        let popup = render_bottom_popup(&chat, /*width*/ 80);
+        assert_chatwidget_snapshot!(format!("slash_{}_running", command.command()), popup);
+        chat.handle_key_event(KeyCode::Enter.into());
+        assert_matches!(rx.try_recv(), Err(TryRecvError::Empty));
+        chat.dispatch_command(command);
+        render_bottom_popup(&chat, /*width*/ 80);
+        chat.handle_key_event(KeyCode::Down.into());
+        chat.handle_key_event(KeyCode::Enter.into());
+        assert_matches!(
+            (command, rx.try_recv()),
+            (SlashCommand::Delete, Ok(AppEvent::DeleteCurrentThread))
+                | (SlashCommand::Logout, Ok(AppEvent::Logout))
+        );
+        assert_matches!(rx.try_recv(), Err(TryRecvError::Empty));
+        assert!(chat.is_agent_turn_running());
+        assert_no_submit_op(&mut op_rx);
+    }
 }
 
 #[tokio::test]
@@ -3948,6 +4097,8 @@ async fn slash_fork_requests_current_fork() {
 #[tokio::test]
 async fn slash_fork_with_name_requests_named_fork() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    handle_turn_started(&mut chat, "turn-1");
     chat.bottom_pane
         .set_composer_text("/fork   Add User  ".to_string(), Vec::new(), Vec::new());
 

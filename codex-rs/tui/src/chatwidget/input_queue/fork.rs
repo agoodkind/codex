@@ -186,6 +186,18 @@ impl ChatWidget {
         let kept = self.split_off_queued_messages(|message| {
             awaits_receipt(message) || (is_shell_command(message) && !takes_back_shell)
         });
+        // Up restores the whole queue for editing. A leading command must not
+        // interpret a separate message or the current draft as its arguments.
+        if self.input_queue.queued_user_messages.len() > 1
+            || !self.input_queue.rejected_steers_queue.is_empty()
+            || !self.composer_is_empty()
+        {
+            for message in &mut self.input_queue.queued_user_messages {
+                if message.action == QueuedInputAction::ParseSlash {
+                    message.action = QueuedInputAction::Literal;
+                }
+            }
+        }
         let restored = self.drain_pending_messages_for_restore();
         self.input_queue.pending_steers = steers;
         self.append_queued_messages(kept);

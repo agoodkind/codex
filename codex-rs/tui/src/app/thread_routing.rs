@@ -230,14 +230,27 @@ impl App {
             pane.cancel_hidden_document_primary(/*visible*/ false);
         }
         let input_state = self.chat_widget.capture_thread_input_state();
-        if self.threads.overview.is_unused_startup(active_id)
-            && (input_state
+        let has_draft = self.chat_widget.has_pending_submission()
+            || input_state
                 .as_ref()
-                .is_some_and(ThreadInputState::has_unsent_input)
+                .is_some_and(ThreadInputState::has_unsent_input);
+        let key = self.thread_view_key(active_id);
+        let overview = &mut self.threads.overview;
+        overview.update_draft(active_id, has_draft);
+        if overview.blank_sessions.contains_key(&active_id)
+            && !(has_draft
                 || self.chat_widget.thread_name().is_some()
-                || self.backend_draft() != Some(active_id))
+                || self.voice_owner_thread_id() == Some(active_id)
+                || self.current_blank_editor() != Some(active_id))
         {
-            self.threads.overview.unused_startup_thread = None;
+            self.threads
+                .overview
+                .pending_blank_releases
+                .entry(key)
+                .or_default();
+        } else {
+            self.threads.overview.clear_unused_startup(active_id);
+            self.threads.overview.pending_blank_releases.remove(&key);
         }
         let recap_progress = self.recap.progress();
         if let Some(channel) = self.threads.thread_event_channels.get_mut(&active_id) {
@@ -417,6 +430,7 @@ impl App {
                     params.proposed_network_policy_amendments.clone();
                 let approval = ExecApprovalRequest {
                     kind: params.kind,
+                    has_command_row: false,
                     thread_id,
                     thread_label,
                     id: params
@@ -445,9 +459,8 @@ impl App {
                     approval,
                 )))
             }
-            ServerRequest::FileChangeRequestApproval { params, .. } => Some(
-                ThreadInteractiveRequest::Approval(ApprovalRequest::ApplyPatch(
-                    ApplyPatchApprovalRequest {
+            ServerRequest::FileChangeRequestApproval { params, .. } => {
+                let approval = ApplyPatchApprovalRequest {
                     thread_id,
                     thread_label,
                     id: params.item_id.clone(),
@@ -455,16 +468,16 @@ impl App {
                     cwd: self
                         .thread_cwd(thread_id)
                         .await
-                        .and_then(|cwd| cwd.to_abs_path().ok())
-                        .unwrap_or_else(|| self.config.cwd.clone()),
+                        .map(|cwd| cwd.to_path_buf()),
                     changes: self
                         .thread_file_change_changes(thread_id, &params.turn_id, &params.item_id)
                         .await
-                        .map(crate::app_server_approval_conversions::file_update_changes_to_display)
                         .unwrap_or_default(),
-                    },
-                )),
-            ),
+                };
+                Some(ThreadInteractiveRequest::Approval(
+                    ApprovalRequest::ApplyPatch(approval),
+                ))
+            }
             ServerRequest::McpServerElicitationRequest { request_id, params } => {
                 if let Some(params) = AppLinkViewParams::from_url_app_server_request(
                     thread_id,
@@ -539,7 +552,9 @@ impl App {
                     request_id.clone(),
                     params.clone(),
                 )?;
-                Some(ThreadInteractiveRequest::Approval(ApprovalRequest::Permissions(request)))
+                Some(ThreadInteractiveRequest::Approval(
+                    ApprovalRequest::Permissions(request),
+                ))
             }
             _ => None,
         })
@@ -582,7 +597,7 @@ impl App {
         self.chat_widget
             .add_to_history(history_cell::new_patch_event(
                 request.changes.clone(),
-                &request.cwd,
+                request.cwd.as_deref().unwrap_or_else(|| Path::new("")),
             ));
     }
 
@@ -764,18 +779,17 @@ impl App {
     /// Fetch one local message history entry for the requesting thread.
     ///
     /// [ag] The response omits text from other threads.
-    pub(super) async fn lookup_message_history_entry(
-        &mut self,
+    pub(super) fn lookup_message_history_entry(
+        &self,
         thread_id: ThreadId,
         offset: usize,
         log_id: u64,
-    ) -> Result<()> {
+    ) {
         let history_config = codex_message_history::HistoryConfig::new(
             self.local_settings.codex_home.clone(),
             &self.local_settings.history,
         );
-        let app_event_tx = self.app_event_tx.clone();
-        tokio::spawn(async move {
+        self.app_event_tx.send_when_ready(async move {
             let entry_opt = tokio::task::spawn_blocking(move || {
                 codex_message_history::lookup(log_id, offset, &history_config)
             })
@@ -785,16 +799,15 @@ impl App {
                 None
             });
 
-            app_event_tx.send(AppEvent::ThreadHistoryEntryResponse {
+            AppEvent::ThreadHistoryEntryResponse {
                 thread_id,
                 event: HistoryLookupResponse::Entry {
                     offset,
                     log_id,
                     entry: thread_entry_text(thread_id, entry_opt),
                 },
-            });
+            }
         });
-        Ok(())
     }
 
     /// [ag] Fetch the local history entries that belong to the requesting thread.
@@ -831,18 +844,17 @@ impl App {
     /// Fetch one bounded local history batch for the requesting thread.
     ///
     /// [ag] Rows from other threads retain their offsets without text.
-    pub(super) async fn lookup_message_history_batch(
-        &mut self,
+    pub(super) fn lookup_message_history_batch(
+        &self,
         thread_id: ThreadId,
         cursor: codex_message_history::HistoryBatchCursor,
         log_id: u64,
-    ) -> Result<()> {
+    ) {
         let history_config = codex_message_history::HistoryConfig::new(
             self.local_settings.codex_home.clone(),
             &self.local_settings.history,
         );
-        let app_event_tx = self.app_event_tx.clone();
-        tokio::spawn(async move {
+        self.app_event_tx.send_when_ready(async move {
             let event = match tokio::task::spawn_blocking(move || {
                 codex_message_history::lookup_batch(log_id, cursor, &history_config)
             })
@@ -874,9 +886,8 @@ impl App {
                 }
             };
 
-            app_event_tx.send(AppEvent::ThreadHistoryEntryResponse { thread_id, event });
+            AppEvent::ThreadHistoryEntryResponse { thread_id, event }
         });
-        Ok(())
     }
 
     pub(super) async fn try_submit_active_thread_op_via_app_server(
@@ -1043,8 +1054,22 @@ impl App {
                             AppServerRequestHandle::Cloud(cloud) => {
                                 crate::realtime_call::CallBackend::Cloud(cloud)
                             }
-                            AppServerRequestHandle::InProcess(_)
-                            | AppServerRequestHandle::Remote(_) => {
+                            AppServerRequestHandle::InProcess(_) => {
+                                let live_call = crate::realtime_call::LiveCall::for_thread(
+                                    &config,
+                                    &server,
+                                    &thread,
+                                    || {
+                                        codex_statsig::Gate::new("codex-cli-voice-vb-enabled")
+                                            .is_enabled()
+                                    },
+                                );
+                                live_call.map_or(
+                                    crate::realtime_call::CallBackend::Local,
+                                    crate::realtime_call::CallBackend::LocalLive,
+                                )
+                            }
+                            AppServerRequestHandle::Remote(_) => {
                                 crate::realtime_call::CallBackend::Local
                             }
                         };
@@ -1895,6 +1920,9 @@ impl App {
             );
             self.queue_sidebar_agent_discovery();
         }
+        if !turns.is_empty() {
+            self.threads.overview.established_tasks.insert(thread_id);
+        }
         self.threads.overview.hidden_threads.remove(&thread_id);
         self.threads.overview.threads.entry(thread_id).or_default();
         self.upsert_agent_picker_thread(
@@ -2203,6 +2231,7 @@ impl App {
         let keep_composer = self.chat_widget.cloud_connection_pending();
         let live = snapshot.events.iter().filter_map(ThreadBufferedEvent::turn);
         let turns = snapshot.turns.iter().chain(live);
+        let mut saved_questions = None;
         if keep_composer {
             let editor = &mut self.chat_widget;
             let id = editor.cloud_input_turn();
@@ -2256,12 +2285,21 @@ impl App {
             editor.reconcile_cloud_input(&confirmed_message_ids);
             editor.restore_interrupted_cloud_queue(turns);
         } else {
+            saved_questions = snapshot
+                .input_state
+                .as_mut()
+                .and_then(|input| input.questions.take());
             let mode = ThreadInputStateRestoreMode {
                 preserve_in_flight_turn: true,
             };
             self.chat_widget
                 .restore_thread_input_state(snapshot.input_state, mode);
         }
+        self.chat_widget.seed_question_owner(
+            saved_questions
+                .as_ref()
+                .or_else(|| recovered_input.as_ref()?.questions.as_ref()),
+        );
         if keep_composer || !snapshot.turns.is_empty() {
             self.thread_views
                 .current_mut()
@@ -2282,6 +2320,7 @@ impl App {
             }
         }
         reasoning_replay.restore(&mut self.chat_widget);
+        self.chat_widget.restore_replayed_questions(saved_questions);
         if should_buffer_replay {
             self.app_event_tx
                 .send(AppEvent::EndInitialHistoryReplayBuffer);
@@ -2395,8 +2434,7 @@ impl App {
 
     pub(super) fn handle_thread_event_now(&mut self, event: ThreadBufferedEvent) {
         // Replay has its own handler; suppress repeated notifications for the current turn.
-        if crate::terminal_size_telemetry::enabled(&self.config)
-            && !self.terminal_size_tags.is_empty()
+        if !self.terminal_size_tags.labels.is_empty()
             && let ThreadBufferedEvent::Notification(notification) = &event
             && let ServerNotification::TurnStarted(started) = notification.as_ref()
             && self
@@ -2406,7 +2444,6 @@ impl App {
         {
             crate::terminal_size_telemetry::record(
                 &self.terminal_size_tags,
-                &self.config,
                 "turn_start",
                 crate::terminal_size_telemetry::read_size(),
             );

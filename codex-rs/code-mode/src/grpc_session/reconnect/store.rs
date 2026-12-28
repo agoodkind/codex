@@ -188,6 +188,7 @@ fn transfer_request(source: String) -> ExecuteRequest {
             input_schema_max_bytes: None,
             output_schema: None,
         }],
+        namespace_instructions: Default::default(),
         source,
         yield_time_ms: Some(TRANSFER_TIMEOUT.as_millis() as u64),
         max_output_tokens: None,

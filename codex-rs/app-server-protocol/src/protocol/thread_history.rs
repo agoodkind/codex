@@ -113,11 +113,11 @@ fn history_items_with_times(
         .into_iter()
         .map(|payload| {
             let times = times.get(payload.id());
-            ThreadItem {
-                started_at_ms: times.and_then(|t| t.started_at_ms),
-                completed_at_ms: times.and_then(|t| t.completed_at_ms),
+            ThreadItem::new(
                 payload,
-            }
+                times.and_then(|t| t.started_at_ms),
+                times.and_then(|t| t.completed_at_ms),
+            )
         })
         .collect()
 }
@@ -593,6 +593,7 @@ impl ThreadHistoryBuilder {
             delivery: payload.delivery,
             questions: payload.questions.clone(),
             file_environment: payload.file_environment.clone(),
+            intelligent_ui: None,
         });
     }
 
@@ -732,6 +733,7 @@ impl ThreadHistoryBuilder {
             codex_protocol::items::TurnItem::Plan(plan) => !plan.text.is_empty(),
             codex_protocol::items::TurnItem::HookPrompt(_)
             | codex_protocol::items::TurnItem::FunctionCallOutput(_)
+            | codex_protocol::items::TurnItem::FileChange(_)
             | codex_protocol::items::TurnItem::CommandExecution(_)
             | codex_protocol::items::TurnItem::DynamicToolCall(_)
             | codex_protocol::items::TurnItem::CollabAgentToolCall(_)
@@ -740,12 +742,11 @@ impl ThreadHistoryBuilder {
             | codex_protocol::items::TurnItem::EnteredReviewMode(_)
             | codex_protocol::items::TurnItem::ExitedReviewMode(_) => true,
             codex_protocol::items::TurnItem::AgentMessage(message) => message.questions.is_some(),
+            codex_protocol::items::TurnItem::ImageView(item) => item.environment_id.is_some(),
             codex_protocol::items::TurnItem::UserMessage(_)
             | codex_protocol::items::TurnItem::Reasoning(_)
             | codex_protocol::items::TurnItem::WebSearch(_)
-            | codex_protocol::items::TurnItem::ImageView(_)
             | codex_protocol::items::TurnItem::ImageGeneration(_)
-            | codex_protocol::items::TurnItem::FileChange(_)
             | codex_protocol::items::TurnItem::McpToolCall(_)
             | codex_protocol::items::TurnItem::ContextCompaction(_) => false,
         };
@@ -992,10 +993,11 @@ impl ThreadHistoryBuilder {
     }
 
     fn handle_view_image_tool_call(&mut self, payload: &ViewImageToolCallEvent) {
-        let item = ThreadItemPayload::ImageView {
-            id: payload.call_id.clone(),
-            path: payload.path.clone().into(),
-        };
+        let item = ThreadItemPayload::image_view(
+            payload.call_id.clone(),
+            &payload.path,
+            payload.environment_id.clone(),
+        );
         self.upsert_item_in_current_turn(item);
     }
 
@@ -1010,6 +1012,8 @@ impl ThreadHistoryBuilder {
             transparent_background: None,
             failure: None,
             saved_path: None,
+            saved_path_display: None,
+            saved_path_uri: None,
             input_images: Vec::new(),
             imagegen_request_id: None,
             generation_id: None,
@@ -1027,6 +1031,8 @@ impl ThreadHistoryBuilder {
             transparent_background: payload.transparent_background,
             failure: payload.failure.clone(),
             saved_path: payload.saved_path.clone(),
+            saved_path_display: None,
+            saved_path_uri: payload.saved_path_uri.clone(),
             input_images: payload.input_images.clone(),
             imagegen_request_id: None,
             generation_id: payload.generation_id.clone(),

@@ -39,6 +39,7 @@ pub use runtime::McpRuntime;
 pub use runtime::McpRuntimeContext;
 pub use runtime::McpRuntimeInput;
 pub use runtime::McpStartupPolicy;
+pub use runtime::McpStatusSelection;
 pub use runtime::McpToolCallResult;
 pub use runtime::McpToolStartup;
 pub use runtime::apply_http_headers_helper;

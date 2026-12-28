@@ -22,10 +22,9 @@
 //! independently (`agent_turn_running` and `mcp_startup_status`) and synchronized via
 //! `update_task_running_state`.
 //!
-//! For preamble-capable models, assistant output may include commentary before
-//! the final answer. During streaming we hide the status row to avoid duplicate
-//! progress indicators; once commentary completes and stream queues drain, we
-//! re-show it so users still see turn-in-progress state between output bursts.
+//! The running turn owns the status row throughout live assistant text, including
+//! the final answer. Message boundaries and stream pacing do not signal completion.
+//! Proposed plans still temporarily replace the row and use the footer for Esc.
 //!
 //! Slash-command parsing lives in the bottom-pane composer, but slash-command acceptance lives
 //! here. That split lets the composer stage a recall entry before clearing input while this module
@@ -44,7 +43,6 @@ use std::time::Instant;
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crate::app_command::AppCommand;
 use crate::app_event::HistoryLookupResponse;
-use crate::app_server_approval_conversions::file_update_changes_to_display;
 use crate::approval_events::ApplyPatchApprovalRequestEvent;
 use crate::approval_events::ExecApprovalRequestEvent;
 use crate::backend_id::BackendId;
@@ -54,7 +52,6 @@ use crate::bottom_pane::StatusSurfacePreviewData;
 use crate::bottom_pane::StatusSurfacePreviewItem;
 use crate::bottom_pane::TerminalTitleItem;
 use crate::bottom_pane::UserInputRequest;
-use crate::diff_model::FileChange;
 use crate::git_action_directives::parse_assistant_markdown;
 use crate::legacy_core::config::Config;
 use crate::legacy_core::config::PermissionProfileSnapshot;
@@ -91,6 +88,7 @@ use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
 use codex_app_server_protocol::CreditsSnapshot;
 use codex_app_server_protocol::ErrorNotification;
 use codex_app_server_protocol::FileChangeRequestApprovalParams;
+use codex_app_server_protocol::FileUpdateChange;
 use codex_app_server_protocol::GuardianApprovalReviewAction;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
@@ -226,7 +224,7 @@ use crate::bottom_pane::SelectionViewParams;
 use crate::bottom_pane::custom_prompt_view::CustomPromptView;
 use crate::bottom_pane::popup_consts::standard_popup_hint_line;
 use crate::collaboration_modes;
-use crate::diff_render::display_path_for;
+use crate::diff_render::compact_change_label;
 use crate::exec_cell::ExecCell;
 use crate::exec_cell::new_active_exec_command;
 use crate::exec_command::split_command_string;
@@ -333,6 +331,7 @@ use self::skills::find_skill_mentions_with_tool_mentions;
 use self::skills::is_app_mentionable;
 mod plugin_catalog;
 mod plugins;
+pub(crate) use self::plugins::PluginChoice;
 use self::plugins::PluginInstallAuthFlowState;
 use self::plugins::PluginListFetchState;
 use self::plugins::PluginsCacheState;
@@ -577,7 +576,7 @@ pub(crate) struct ChatWidget {
     pub(crate) model_welcome: Option<crate::app::ModelWelcome>,
     pub(crate) empty_state_animation:
         std::cell::RefCell<crate::empty_state_animation::EmptyStateAnimation>,
-    /// Saved thread preference. A model that requires Daybreak overrides this for its turns.
+    /// Saved thread preference. The selected model can require or temporarily pause Daybreak.
     pub(crate) daybreak_enabled: bool,
     app_event_tx: AppEventSender,
     codex_op_target: CodexOpTarget,
@@ -725,6 +724,7 @@ pub(crate) struct ChatWidget {
     pub(crate) pending_plugin_mentions_refresh: Option<uuid::Uuid>,
     plugins_cache: PluginsCacheState,
     plugins_fetch_state: PluginListFetchState,
+    pending_plugin_choices: Vec<std::sync::Weak<PluginChoice>>,
     plugin_remote_sections_loading: bool,
     plugin_remote_sections_loaded: bool,
     plugin_remote_section_errors: Vec<crate::app_event::PluginRemoteSectionError>,
@@ -807,6 +807,7 @@ pub(crate) struct ChatWidget {
     chat_keymap: ChatKeymap,
     /// Whether a second host is listening, independent of whether the current draft can switch.
     pub(crate) has_alternate_backend: bool,
+    pub(crate) has_local_app_server: bool,
     new_backend_label: Option<String>,
     cloud_environment_name: Option<String>,
     /// Whether the preset submenu owns the next key.
@@ -1022,7 +1023,7 @@ fn patch_approval_request_from_params(
     ApplyPatchApprovalRequestEvent {
         call_id: params.item_id,
         turn_id: params.turn_id,
-        changes: HashMap::new(),
+        changes: Vec::new(),
         reason: params.reason,
         grant_root: params.grant_root,
     }
@@ -1765,6 +1766,21 @@ impl ChatWidget {
         if !merged_header && let Some(cell) = session_info_cell {
             self.add_boxed_history(cell);
         }
+    }
+
+    /// A command run alongside a turn must not commit the live tool or answer.
+    pub(crate) fn add_command_feedback(&mut self, result: Result<String, String>) {
+        let cell = match result {
+            Ok(message) => history_cell::new_info_event(message, /*hint*/ None),
+            Err(message) => history_cell::new_error_event(message),
+        };
+        if self.is_user_turn_pending_or_running() {
+            self.app_event_tx
+                .send(AppEvent::InsertHistoryCell(Box::new(cell)));
+        } else {
+            self.add_to_history(cell);
+        }
+        self.request_redraw();
     }
 
     pub(crate) fn add_info_message(&mut self, message: String, hint: Option<String>) {

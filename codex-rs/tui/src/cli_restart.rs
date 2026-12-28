@@ -77,6 +77,8 @@ pub(crate) struct Session {
     #[serde(default)]
     pub(crate) task_tool_token: Option<uuid::Uuid>,
     #[serde(default)]
+    pub(crate) task_tool_callers: HashMap<String, ThreadId>,
+    #[serde(default)]
     pub(crate) recovery_turns: HashMap<ThreadId, String>,
     #[serde(default)]
     pub(crate) voice_ended: bool,
@@ -183,11 +185,6 @@ pub(crate) use launcher::take_voice;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use launcher::task_tool_token;
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(crate) fn task_tool_token() -> uuid::Uuid {
-    uuid::Uuid::new_v4()
-}
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use launcher::unfocused;
 

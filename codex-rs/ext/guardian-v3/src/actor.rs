@@ -1,8 +1,11 @@
 //! One reusable conversation per actor. Overlapping reviews inherit pre-action
 //! history and subscriptions by default. Persistent shadows share one thread instead.
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::PoisonError;
 use std::sync::Weak;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use anyhow::Context;
 use codex_analytics::GuardianReviewSessionKind;
@@ -16,9 +19,9 @@ use codex_core::guardian_review::PreparedGuardianContext;
 use codex_core::guardian_review::ReviewPreparationError;
 use codex_core::guardian_review::ReviewRetrieval;
 use codex_core::guardian_review::prepare_review_prewarm;
+use codex_guardian_reviewer::GuardianReviewForkSnapshot;
 use codex_guardian_reviewer::ReviewerTasks;
 use codex_guardian_reviewer::SessionDisposition;
-use codex_history::InitialHistory;
 use codex_message_board::AgentMessageBoard;
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
@@ -41,6 +44,8 @@ pub struct ActorReviewer {
     actor: ThreadId,
     path: AgentPath,
     retrieval: ReviewRetrieval,
+    // Share the inbox counter without locking delivery or retaining the board.
+    post_count: OnceLock<Arc<AtomicU64>>,
     // Release the tree on actor shutdown, even if a pending request still holds this reviewer.
     delivery: std::sync::Mutex<Option<ActorDelivery>>,
     slot: Arc<Mutex<Option<Conversation>>>,
@@ -53,8 +58,7 @@ pub struct ActorReviewer {
 #[derive(Clone)]
 struct ForkPoint {
     runtime: Arc<GuardianReviewSession>,
-    history: Arc<InitialHistory>,
-    has_prior_review_context: bool,
+    snapshot: Option<Arc<GuardianReviewForkSnapshot>>,
     // Number of posts already included in this history.
     delivered: usize,
 }
@@ -125,6 +129,7 @@ impl ActorReviewer {
             actor,
             path,
             retrieval,
+            post_count: OnceLock::new(),
             delivery: std::sync::Mutex::new(Some(ActorDelivery {
                 tree,
                 binding: None,
@@ -181,6 +186,8 @@ impl ActorReviewer {
         let binding =
             LiveRetrievalBinding::new(board, self.actor, self.path.clone(), &published.delivery)
                 .map_err(|_| ReviewPreparationError::EvidenceUnavailable)?;
+        self.post_count
+            .get_or_init(|| Arc::clone(&binding.inbox.post_count));
         Ok(state.binding.insert(binding).clone())
     }
 
@@ -241,9 +248,9 @@ impl ActorReviewer {
             setup,
             self,
             self.binding(worker.reader.clone())?,
-            self.lifetime.cancellation.child_token(),
             worker.shadow,
-            /*fork_history*/ None,
+            GuardianReviewSessionKind::TrunkNew,
+            /*snapshot*/ None,
         )
         .await
         .map_err(|_| ReviewPreparationError::ReviewerUnavailable)
@@ -294,29 +301,29 @@ impl ActorReviewer {
         manager: &Arc<ThreadManager>,
         setup: &PreparedGuardianContext,
         worker: &RootWorker,
-        point: ForkPoint,
+        mut point: ForkPoint,
     ) -> Result<PreparedReviewer, ReviewPreparationError> {
         let (binding, through) = self
             .binding(worker.reader.clone())?
             .for_fork()
             .map_err(|_| ReviewPreparationError::EvidenceUnavailable)?;
         let compatible = setup.matches_session_configuration(&point.runtime);
-        let has_prior_review_context = compatible && point.has_prior_review_context;
-        let (history, delivered) = if compatible {
-            ((*point.history).clone(), point.delivered)
+        let (snapshot, delivered) = if compatible {
+            (point.snapshot.take(), point.delivered)
         } else {
             // A fresh conversation replays the actor's inbox just like a replacement reviewer.
-            (InitialHistory::New, 0)
+            (None, 0)
         };
         drop(point);
+        let has_prior_review_context = snapshot.is_some();
         let mut conversation = Conversation::start(
             manager,
             setup,
             self,
             binding,
-            self.lifetime.cancellation.child_token(),
             worker.shadow,
-            Some(history),
+            GuardianReviewSessionKind::EphemeralForked,
+            snapshot.map(Arc::unwrap_or_clone),
         )
         .await
         .map_err(|_| ReviewPreparationError::ReviewerUnavailable)?;
@@ -370,15 +377,14 @@ impl ActorReviewer {
                 .map_err(|_| ReviewPreparationError::DeliveryFailed)?;
             let has_prior_review_context =
                 matches!(conversation.kind, GuardianReviewSessionKind::TrunkReused);
-            let history = if !has_prior_review_context {
-                InitialHistory::New
+            let snapshot = if has_prior_review_context {
+                Some(Arc::new(conversation.runtime.fork_snapshot().await))
             } else {
-                conversation.runtime.fork_history().await
+                None
             };
             let checkpoint = Arc::new(ForkPoint {
                 runtime: Arc::clone(&conversation.runtime),
-                history: Arc::new(history),
-                has_prior_review_context,
+                snapshot,
                 delivered: conversation.delivered,
             });
             *active = Arc::downgrade(&checkpoint);
@@ -403,6 +409,12 @@ impl ActorReviewer {
 }
 
 impl AttachedReviewer for ActorReviewer {
+    fn subscribed_post_count(&self) -> u64 {
+        self.post_count
+            .get()
+            .map_or(0, |count| count.load(Ordering::Relaxed))
+    }
+
     fn retrieval(&self) -> ReviewRetrieval {
         self.retrieval.clone()
     }

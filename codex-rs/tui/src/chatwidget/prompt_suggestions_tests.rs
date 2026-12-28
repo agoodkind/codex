@@ -60,6 +60,7 @@ async fn ag_prompt_suggestion_follows_completed_and_failed_live_turns_once() {
                     moderation: None,
                     delivery: None,
                     questions: None,
+                    intelligent_ui: None,
                     memory_citation: None,
                 },
                 None,

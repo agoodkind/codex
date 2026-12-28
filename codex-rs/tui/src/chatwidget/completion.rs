@@ -16,8 +16,8 @@ impl ChatWidget {
         let previous = self
             .turn_lifecycle
             .rendered_completion_turn_ids
-            .insert(turn.id.clone(), true);
-        (previous != Some(true)).then_some(notice)
+            .insert(turn.id.clone(), history_cell::CompletionBoundary::Timed);
+        (!matches!(previous, Some(history_cell::CompletionBoundary::Timed))).then_some(notice)
     }
 
     pub(crate) fn completion_cell(
@@ -41,6 +41,5 @@ impl ChatWidget {
             elapsed,
             live.then(Local::now),
         )
-        .filter(|cell| self.local_settings.transcript_mode.is_owned() || cell.has_timing())
     }
 }

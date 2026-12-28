@@ -16,7 +16,7 @@ use crate::sidebar_chooser::ChatTabs;
 use crate::sidebar_chooser::ChooserScroll;
 use crate::sidebar_chooser::Discovery;
 use crate::sidebar_tab_strip::SidebarTab;
-use crate::terminal_hyperlinks::ReaderLink;
+use crate::transcript_view::TranscriptView;
 use crate::tui::Tui;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadItemPayload;
@@ -63,6 +63,7 @@ pub(super) enum CreationState {
 }
 
 pub(super) struct SideCreation {
+    pub(super) saved: Option<tokio::sync::oneshot::Receiver<super::ThreadSessionState>>,
     pub(super) owner: crate::backend_id::BackendId,
     pub(super) state: CreationState,
     pub(super) message: Option<crate::chatwidget::UserMessage>,
@@ -91,6 +92,7 @@ pub(super) struct SidebarInputState {
     pub(super) revision: usize,
     pub(super) selected_tab: Option<SidebarTab>,
     pub(super) choice: ChooserSelection,
+    directory: Option<(usize, ChooserScroll, uuid::Uuid)>,
     scroll: ChooserScroll,
     content: SidebarContent,
     focus: Option<PaneFocus>,
@@ -144,11 +146,11 @@ impl SidebarPane {
             .take_if(|opening| opening.scrollback_origin.is_some());
     }
 
-    pub(super) fn visible_link_at(&self, column: u16, row: u16) -> Option<ReaderLink> {
+    pub(super) fn visible_link_view(&self) -> Option<&TranscriptView> {
         let SidebarContent::Document(id) = self.visible_content()? else {
             return None;
         };
-        self.documents.get(&id)?.link_at(column, row)
+        self.documents.get(&id)?.link_view()
     }
 
     pub(super) fn finish_document_copy(
@@ -442,6 +444,9 @@ impl SidebarPane {
             return "Diff".to_owned();
         }
         let path = document.path.inferred_native_path_string();
+        if path == "/" {
+            return path;
+        }
         let parts: Vec<_> = path.rsplit(['/', '\\']).collect();
         let depth = self
             .documents
@@ -470,7 +475,15 @@ impl SidebarPane {
             let other_parts: Vec<_> = other_path.rsplit(['/', '\\']).take(depth).collect();
             if crate::line_truncation::document_label(&other_parts, width) == label {
                 collision = true;
-                index += usize::from(other_path < path);
+                // Identical paths can be open in two tabs. Number them left to right.
+                let position = |id| {
+                    self.tabs
+                        .iter()
+                        .position(|tab| *tab == SidebarTab::Document(id))
+                };
+                index += usize::from(
+                    other_path < path || (other_path == path && position(other_id) < position(id)),
+                );
             }
         }
         if !collision {
@@ -527,6 +540,18 @@ impl SidebarPane {
             ChooserSelection::New
         };
         SidebarInputState {
+            directory: self.visible_content().and_then(|content| {
+                let SidebarContent::Document(id) = content else {
+                    return None;
+                };
+                let doc = self.documents.get(&id)?;
+                let directory = doc.directory()?;
+                Some((
+                    directory.choice,
+                    directory.scroll,
+                    doc.watch.as_ref()?.request,
+                ))
+            }),
             revision: self.tabs_revision,
             selected_tab: tabs.selected,
             choice,
@@ -538,7 +563,7 @@ impl SidebarPane {
         }
     }
 
-    fn add_tab(&mut self, id: ThreadId) {
+    pub(super) fn add_tab(&mut self, id: ThreadId) {
         if !self.tabs.contains(&SidebarTab::Chat(id)) {
             if self.chat_tabs().choice_index(id).is_none() {
                 let selection = self.input_state().choice;

@@ -8,7 +8,7 @@ use crate::codex_thread::CodexThread;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::state::ActiveTurn;
-use crate::state::TaskKind;
+use crate::state::TurnKind;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::turn_input::SuspendTurnOutcome;
@@ -17,11 +17,7 @@ use codex_thread_store::ThreadStoreResult;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::time::Duration;
 use tokio::sync::oneshot;
-use tokio::task::JoinError;
-use tokio::task::JoinHandle;
-use tokio::time::error::Elapsed;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod command;
@@ -45,10 +41,10 @@ struct CommittedUpdate {
 
 impl UpdatePause {
     fn matches(&self, active: &crate::state::ActiveTurn) -> bool {
-        let Some(task) = active.task.as_ref() else {
+        let Some(task) = active.running() else {
             return false;
         };
-        task.kind == TaskKind::Regular
+        task.kind == TurnKind::Regular
             && task.turn_context.sub_id == self.turn_id
             && !task.cancellation_token.is_cancelled()
             && task
@@ -62,7 +58,6 @@ impl UpdatePause {
                 .extension_data
                 .get::<MissingToolResult>()
                 .is_none()
-            && active.finishing.is_none()
             && !active
                 .sampling_interrupt
                 .as_ref()
@@ -141,7 +136,7 @@ impl CodexThread {
                 .list_processes()
                 .await
                 .is_empty()
-            && self.session.input_queue.can_evict_for_update().await
+            && self.session.input_queue.can_evict_for_update()
     }
 
     /// [ag] Cleanup cannot promise a successor to consume pending results.
@@ -217,14 +212,14 @@ impl CodexThread {
         let owner = Arc::new(());
         let (done, cancelled) = {
             let active = self.session.active_turn.lock().await;
-            let Some(task) = active.as_ref().and_then(|turn| turn.task.as_ref()) else {
+            let Some(task) = active.as_ref().and_then(ActiveTurn::running) else {
                 return Err(SuspendTurnOutcome::NotActive);
             };
             let context = &task.turn_context;
             if context.sub_id != expected_turn_id || task.cancellation_token.is_cancelled() {
                 return Err(SuspendTurnOutcome::NotActive);
             }
-            if task.kind != TaskKind::Regular || context.realtime_active {
+            if task.kind != TurnKind::Regular || context.realtime_active {
                 return Err(SuspendTurnOutcome::UnsupportedTask);
             }
             if !context.extension_data.insert_if(
@@ -241,14 +236,19 @@ impl CodexThread {
                 question::wake(context);
             }
             (
-                Arc::clone(&task.done).notified_owned(),
+                context
+                    .extension_data
+                    .get::<crate::tasks::WorkerCompletion>()
+                    .ok_or(SuspendTurnOutcome::NotActive)?
+                    .0
+                    .clone(),
                 task.cancellation_token.clone(),
             )
         };
         tokio::select! {
             result = paused => result.map_err(|_| SuspendTurnOutcome::NotActive),
             () = cancel.cancelled() => Err(SuspendTurnOutcome::UnsupportedTask),
-            () = done => Err(SuspendTurnOutcome::NotActive),
+            () = done.cancelled() => Err(SuspendTurnOutcome::NotActive),
             () = cancelled.cancelled() => Err(SuspendTurnOutcome::NotActive),
         }
     }
@@ -330,10 +330,6 @@ async fn has_other_work(session: &Session, reviewing_command: bool) -> bool {
 }
 
 // [ag] A turn submitted before this operation wins the race with shutdown.
-#[expect(
-    clippy::await_holding_invalid_type,
-    reason = "[ag] Keep the root idle while checking its mailbox and closing child admission."
-)]
 pub(in crate::session) async fn close_idle_for_update(
     session: &Session,
     target: IdleUpdateTarget,
@@ -357,18 +353,14 @@ pub(in crate::session) async fn close_idle_for_update(
         return Ok(Deferred(IdleUpdateBlocker::ActiveTurn));
     }
     if matches!(target, IdleUpdateTarget::Child) {
-        if session.input_queue.has_pending_mailbox_items().await {
+        if session.input_queue.has_pending_mailbox_items() {
             return Ok(Deferred(IdleUpdateBlocker::PendingMail));
         }
         return Ok(IdleUpdateDecision::Shutdown);
     }
     let runtime = &session.services.local_agent_runtime;
     let transfer = matches!(target, IdleUpdateTarget::Transfer);
-    if let Err(reason) = session
-        .input_queue
-        .close_root_for_update(runtime, transfer)
-        .await
-    {
+    if let Err(reason) = session.input_queue.close_root_for_update(runtime, transfer) {
         return Ok(Deferred(reason));
     }
     if transfer {
@@ -451,7 +443,7 @@ impl<'a> SuspensionWriter<'a> {
     }
 }
 
-fn committed(context: &TurnContext) -> bool {
+pub(super) fn committed(context: &TurnContext) -> bool {
     context.extension_data.get::<CommittedUpdate>().is_some()
 }
 
@@ -461,7 +453,7 @@ pub(super) async fn has_committed_update(session: &Session) -> bool {
         .lock()
         .await
         .as_ref()
-        .and_then(|turn| turn.task.as_ref())
+        .and_then(ActiveTurn::running)
         .is_some_and(|task| committed(&task.turn_context))
 }
 
@@ -489,7 +481,7 @@ pub(super) async fn admit_suspension(
     writer: &SuspensionWriter<'_>,
     update: Option<&UpdatePause>,
 ) -> CodexResult<bool> {
-    let Some(task) = active.task.as_ref() else {
+    let Some(task) = active.running() else {
         return Ok(false);
     };
     let context = &task.turn_context;
@@ -506,22 +498,8 @@ pub(super) async fn admit_suspension(
             == codex_protocol::launch_environment::EnvironmentSnapshot::current().vars()
         && session.approval_publications.is_empty()
         && active.turn_state.lock().await.can_suspend_for_update()
-        && !session.input_queue.has_pending_mailbox_items().await
+        && task.pending_input.is_empty()
+        && !session.input_queue.has_pending_mailbox_items()
         && !*session.subscribe_elicitation_pause_state().borrow()
         && session.services.local_agent_runtime.close_for_root_update())
-}
-
-/// A paused task only needs to flush and exit. Never abort its final writes.
-pub(super) async fn join_task(
-    context: &TurnContext,
-    update: Option<&UpdatePause>,
-    limit: Duration,
-    task: &mut JoinHandle<()>,
-) -> CodexResult<Result<Result<(), JoinError>, Elapsed>> {
-    if update.is_none() && !committed(context) {
-        return Ok(tokio::time::timeout(limit, task).await);
-    }
-    task.await
-        .map_err(|error| CodexErr::Fatal(format!("paused turn task failed to exit: {error}")))?;
-    Ok(Ok(Ok(())))
 }

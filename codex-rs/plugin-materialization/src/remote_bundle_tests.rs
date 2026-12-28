@@ -4,9 +4,11 @@
 use super::*;
 use codex_core_plugin_common::installed::MAX_REMOTE_PLUGIN_ID_BYTES;
 use codex_core_plugin_common::installed::REMOTE_PLUGIN_INSTALL_METADATA_FILE;
+use codex_utils_plugins::AGENT_PLUGIN_SCHEMA_URI;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use pretty_assertions::assert_eq;
+use serde_json::json;
 use tempfile::tempdir;
 
 const BUNDLE_URL: &str = "https://example.com/linear.tar.gz";
@@ -120,11 +122,15 @@ fn install_requires_a_manifest_at_the_bundle_root() {
 
 #[cfg(unix)]
 #[test]
-fn install_rejects_staging_redirected_into_the_cache() {
+fn symlinked_staging_only_blocks_installs_in_its_marketplace() {
     let home = tempdir().unwrap();
-    let plugins = home.path().join("plugins");
-    fs::create_dir_all(plugins.join("cache")).unwrap();
-    std::os::unix::fs::symlink("cache", plugins.join(".remote-plugin-install-staging")).unwrap();
+    let marketplace = home.path().join("plugins/cache/openai-curated-remote");
+    fs::create_dir_all(&marketplace).unwrap();
+    std::os::unix::fs::symlink(
+        &marketplace,
+        marketplace.join(".remote-plugin-install-staging"),
+    )
+    .unwrap();
 
     assert!(matches!(
         install_linear(home.path(), valid_remote_plugin_bundle()),
@@ -132,6 +138,36 @@ fn install_rejects_staging_redirected_into_the_cache() {
             PluginStoreError::Invalid(_)
         ))
     ));
+
+    let mut workspace = valid_remote_plugin_bundle();
+    workspace.scope = RemotePluginScope::Workspace;
+    workspace.plugin_id.marketplace_name = REMOTE_WORKSPACE_MARKETPLACE_NAME.into();
+    install_linear(home.path(), workspace).unwrap();
+}
+
+#[test]
+fn staged_workspace_hooks_respect_manifest_format() {
+    let home = tempdir().unwrap();
+    let store = PluginStore::new(home.path().to_owned());
+    let mut bundle = valid_remote_plugin_bundle();
+    bundle.scope = RemotePluginScope::Workspace;
+    bundle.plugin_id.marketplace_name = REMOTE_WORKSPACE_MARKETPLACE_NAME.into();
+    let agent = json!({"$schema": AGENT_PLUGIN_SCHEMA_URI, "name": "linear"});
+    let mut declared = agent.clone();
+    declared["extensions"] = json!({"com.openai": {"hooks": "./hooks/hooks.json"}});
+
+    for (path, manifest, expected) in [
+        (".codex-plugin/plugin.json", json!({"name": "linear"}), true),
+        ("plugin.json", declared, true),
+        ("plugin.json", agent, false),
+    ] {
+        let bytes = tar_gz_bytes(&[
+            (path, manifest.to_string().as_bytes(), /*mode*/ 0o644),
+            ("hooks/hooks.json", br#"{"hooks":{}}"#, /*mode*/ 0o644),
+        ]);
+        let staged = stage_remote_plugin_bundle(&store, bundle.clone(), bytes).unwrap();
+        assert_eq!(staged.hook_root.is_some(), expected, "{manifest}");
+    }
 }
 
 #[test]
@@ -140,7 +176,9 @@ fn stages_the_bundle_and_receipt_before_upgrade_or_rollback() {
     let store = PluginStore::new(home.path().to_owned());
     let id = valid_remote_plugin_bundle().plugin_id;
     let live = store.plugin_base_root(&id);
-    let staging = home.path().join("plugins/.remote-plugin-install-staging");
+    let staging = home
+        .path()
+        .join("plugins/cache/openai-curated-remote/.remote-plugin-install-staging");
     let marker = live.join("previous-entry");
     for version in ["1", "2", "1"] {
         let mut bundle = valid_remote_plugin_bundle();
@@ -181,19 +219,14 @@ fn concurrent_publication_recognizes_only_the_same_remote_release() {
         |bundle| install_remote_plugin_bundle(&store, bundle, linear_bundle_bytes(), &before);
     let winner = install_linear(home.path(), bundle.clone()).unwrap();
     fs::write(live.join("winner").as_path(), "keep").unwrap();
-    assert!(matches!(
-        install(bundle.clone()),
-        Err(RemotePluginBundleInstallError::SameReleaseInstalled)
-    ));
-    let explicit = bundle.for_explicit_install();
     for different in [
         ValidatedRemotePluginBundle {
             plugin_version: "2.0.0".into(),
-            ..explicit.clone()
+            ..bundle.clone()
         },
         ValidatedRemotePluginBundle {
             remote_plugin_id: "plugins~other".into(),
-            ..explicit.clone()
+            ..bundle.clone()
         },
     ] {
         assert!(matches!(
@@ -201,18 +234,18 @@ fn concurrent_publication_recognizes_only_the_same_remote_release() {
             Err(RemotePluginBundleInstallError::Store(_))
         ));
     }
-    assert_eq!(install(explicit.clone()).unwrap(), winner);
+    assert_eq!(install(bundle.clone()).unwrap(), winner);
     assert_eq!(
         fs::read_to_string(live.join("winner").as_path()).unwrap(),
         "keep"
     );
 
     let manifest = live
-        .join(&explicit.plugin_version)
+        .join(&bundle.plugin_version)
         .join(".codex-plugin/plugin.json");
     let rejected = || {
         matches!(
-            install(explicit.clone()),
+            install(bundle.clone()),
             Err(RemotePluginBundleInstallError::Store(_))
         )
     };

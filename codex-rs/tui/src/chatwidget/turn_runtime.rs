@@ -634,6 +634,9 @@ impl ChatWidget {
         {
             return;
         }
+        if !self.thread_usage.replaying_turn_completion {
+            self.save_questions_at_turn_end();
+        }
         if codex_error_info == Some(AppServerCodexErrorInfo::MisalignmentPolicyViolation) {
             self.on_misalignment_policy_violation();
         } else if codex_error_info

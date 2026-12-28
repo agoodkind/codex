@@ -44,11 +44,8 @@ static NEXT: Mutex<Option<Restart>> = Mutex::new(None);
 // [ag] Only a replacement CLI on the private launcher socket can reuse this identity.
 static TASK_TOOL_TOKEN: OnceLock<uuid::Uuid> = OnceLock::new();
 
-pub(crate) fn task_tool_token() -> uuid::Uuid {
-    if !enabled() {
-        return uuid::Uuid::new_v4();
-    }
-    *TASK_TOOL_TOKEN.get_or_init(uuid::Uuid::new_v4)
+pub(crate) fn task_tool_token() -> Option<uuid::Uuid> {
+    TASK_TOOL_TOKEN.get().copied()
 }
 
 pub(crate) fn original_executable() -> Option<&'static Path> {
@@ -138,7 +135,8 @@ pub fn initialize() -> Result<()> {
         }
         let _ = FAILED.set(path);
     }
-    let session: Session = serde_json::from_slice(&read_frame(&socket)?)?;
+    let mut session: Session = serde_json::from_slice(&read_frame(&socket)?)?;
+    crate::dynamic_tools_mcp::restore_callers(std::mem::take(&mut session.task_tool_callers))?;
     if let Some(token) = session.task_tool_token {
         TASK_TOOL_TOKEN
             .set(token)

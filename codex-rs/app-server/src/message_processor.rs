@@ -1,3 +1,4 @@
+use codex_core_plugins::CompositePluginProvider;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -423,6 +424,7 @@ impl MessageProcessor {
                 config.as_ref(),
                 startup,
                 codex_core::CodexAppsToolsCache::default(),
+                Arc::new(CompositePluginProvider::local_and_remote()),
                 session_source,
                 environment_manager,
                 thread_extensions(
@@ -948,6 +950,8 @@ impl MessageProcessor {
                 ServerNotification::RemoteControlStatusChanged(status),
             )
             .await;
+        // Embedded clients can supply a catalog in memory that a config reload would discard.
+        self.catalog_processor.connection_initialized().await;
         self.connection_initialized(activation.id, activation.request_attestation)
             .await;
         activation.broadcasts.open();
@@ -1963,7 +1967,9 @@ impl MessageProcessor {
                 self.plugin_processor.plugin_uninstall(params).await
             }
             ClientRequest::ModelList { params, .. } => {
-                self.catalog_processor.model_list(params).await
+                self.catalog_processor
+                    .model_list(request_id.clone(), params)
+                    .await
             }
             ClientRequest::ExperimentalFeatureList { params, .. } => {
                 self.catalog_processor
@@ -2043,7 +2049,7 @@ impl MessageProcessor {
             }
             ClientRequest::ThreadRealtimeStart { params, .. } => {
                 self.turn_processor
-                    .thread_realtime_start(&request_id, params)
+                    .thread_realtime_start(&request_id, params, session.origin)
                     .await
             }
             ClientRequest::ThreadRealtimeAppendAudio { params, .. } => {

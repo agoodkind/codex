@@ -1,8 +1,7 @@
 use super::*;
 use crate::session::session::Session;
-use crate::session::tests::HeldStepTask;
 use crate::session::tests::make_session_and_context_with_rx;
-use crate::state::TaskKind;
+use crate::state::TurnKind;
 use crate::tools::context::ToolCallSource;
 use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_protocol::protocol::EventMsg;
@@ -55,14 +54,7 @@ async fn ag_enter_plan_mode_requires_a_choice_only_after_operator_exit(
     Arc::get_mut(&mut turn).unwrap().session_source = SessionSource::Cli;
     let finish = Arc::new(Notify::new());
     session
-        .spawn_task(
-            Arc::clone(&turn),
-            Vec::new(),
-            HeldStepTask {
-                kind: TaskKind::Regular,
-                finish: Arc::clone(&finish),
-            },
-        )
+        .spawn_held_turn(Arc::clone(&turn), TurnKind::Regular, Arc::clone(&finish))
         .await;
     request(&session, &turn, "first")
         .await

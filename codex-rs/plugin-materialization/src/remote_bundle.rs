@@ -1,7 +1,9 @@
 use crate::error_subtype::http_status_sub_error_type;
+use crate::manifest::PluginManifestFormat;
 use crate::plugin_bundle_archive::PluginBundleUnpackError;
 use crate::plugin_bundle_archive::unpack_plugin_bundle_tar_gz;
 use crate::remote::REMOTE_GLOBAL_MARKETPLACE_NAME;
+use crate::remote::REMOTE_WORKSPACE_MARKETPLACE_NAME;
 use crate::remote::RemotePluginScope;
 use crate::remote::RemotePluginServiceConfig;
 use crate::remote::prepare_signing_key_request;
@@ -16,8 +18,8 @@ use crate::store::cleanup_backup;
 use crate::store::error_context_sub_error_type;
 use crate::store::migrate_staged_commands;
 use crate::store::replace_remote_plugin_root;
-use crate::store::validate_install_name;
 use crate::store::validate_plugin_version_segment;
+use crate::store::validated_install_manifest;
 use codex_core_plugin_common::installed::MAX_REMOTE_PLUGIN_ID_BYTES;
 use codex_core_plugin_common::plugin_id::PluginId;
 use codex_core_plugin_common::plugin_id::PluginIdError;
@@ -65,15 +67,9 @@ pub struct ValidatedRemotePluginBundle {
     app_manifest: Option<JsonValue>,
     bundle_download_url: String,
     archive_download: RemotePluginArchiveDownload,
-    explicit_install: bool,
 }
 
 impl ValidatedRemotePluginBundle {
-    pub fn for_explicit_install(mut self) -> Self {
-        self.explicit_install = true;
-        self
-    }
-
     pub fn plugin_id(&self) -> &PluginId {
         &self.plugin_id
     }
@@ -195,9 +191,6 @@ pub enum RemotePluginBundleInstallError {
     #[error("{0}")]
     InvalidBundle(String),
 
-    #[error("another writer installed the requested plugin release")]
-    SameReleaseInstalled,
-
     #[error("{0}")]
     Store(#[from] PluginStoreError),
 }
@@ -227,7 +220,6 @@ impl RemotePluginBundleInstallError {
             | Self::ExtractedBundleTooLarge { .. }
             | Self::Io { .. }
             | Self::InvalidBundle(_)
-            | Self::SameReleaseInstalled
             | Self::Store(_) => None,
         }
     }
@@ -251,7 +243,6 @@ impl RemotePluginBundleInstallError {
             | Self::DownloadTooLarge { .. }
             | Self::UnsupportedBundleDownloadFinalUrl { .. }
             | Self::ExtractedBundleTooLarge { .. }
-            | Self::SameReleaseInstalled
             | Self::InvalidBundle(_) => None,
         }
     }
@@ -328,7 +319,6 @@ pub fn validate_remote_plugin_bundle(
         app_manifest,
         bundle_download_url,
         archive_download: archive_download.clone(),
-        explicit_install: false,
     })
 }
 
@@ -428,35 +418,74 @@ pub async fn download_remote_plugin_bundle(
     auth: Option<&CodexAuth>,
     bundle: ValidatedRemotePluginBundle,
 ) -> Result<DownloadedRemotePluginBundle, RemotePluginBundleInstallError> {
-    let bytes = download_remote_plugin_bundle_with_limit(
-        config,
-        &bundle.bundle_download_url,
-        /*max_bytes*/ REMOTE_PLUGIN_BUNDLE_MAX_DOWNLOAD_BYTES,
-    )
-    .await?;
-    let (bytes, verification) = bundle
-        .archive_download
-        .verify(
-            bytes,
-            bundle.scope.telemetry_label(),
-            &config.chatgpt_base_url,
-            &config.signing_key_cache,
-            |url| prepare_signing_key_request(config, url, auth),
+    bundle
+        .download(config, /*limit*/ None)
+        .await
+        .map_err(|failure| failure.1)?
+        .verify(config, auth)
+        .await
+}
+
+pub(crate) struct UnverifiedBundle {
+    bundle: ValidatedRemotePluginBundle,
+    bytes: Vec<u8>,
+}
+
+impl ValidatedRemotePluginBundle {
+    pub(crate) async fn download(
+        self,
+        config: &RemotePluginServiceConfig,
+        limit: Option<u64>,
+    ) -> Result<UnverifiedBundle, Box<(Self, RemotePluginBundleInstallError)>> {
+        match download_remote_plugin_bundle_with_limit(
+            config,
+            &self.bundle_download_url,
+            limit
+                .unwrap_or(REMOTE_PLUGIN_BUNDLE_MAX_DOWNLOAD_BYTES)
+                .min(REMOTE_PLUGIN_BUNDLE_MAX_DOWNLOAD_BYTES),
         )
         .await
-        .map_err(
-            |source| RemotePluginBundleInstallError::ArchiveVerification {
-                plugin_id: bundle.plugin_id.as_key(),
-                plugin_version: bundle.plugin_version.clone(),
-                plugin_release_id: bundle.archive_download.release_id().cloned(),
-                source,
-            },
-        )?;
-    Ok(DownloadedRemotePluginBundle {
-        bundle,
-        bytes,
-        verification,
-    })
+        {
+            Ok(bytes) => Ok(UnverifiedBundle {
+                bundle: self,
+                bytes,
+            }),
+            Err(err) => Err(Box::new((self, err))),
+        }
+    }
+}
+
+impl UnverifiedBundle {
+    pub(crate) async fn verify(
+        self,
+        config: &RemotePluginServiceConfig,
+        auth: Option<&CodexAuth>,
+    ) -> Result<DownloadedRemotePluginBundle, RemotePluginBundleInstallError> {
+        let Self { bundle, bytes } = self;
+        let (bytes, verification) = bundle
+            .archive_download
+            .verify(
+                bytes,
+                bundle.scope.telemetry_label(),
+                &config.chatgpt_base_url,
+                &config.signing_key_cache,
+                |url| prepare_signing_key_request(config, url, auth),
+            )
+            .await
+            .map_err(
+                |source| RemotePluginBundleInstallError::ArchiveVerification {
+                    plugin_id: bundle.plugin_id.as_key(),
+                    plugin_version: bundle.plugin_version.clone(),
+                    plugin_release_id: bundle.archive_download.release_id().cloned(),
+                    source,
+                },
+            )?;
+        Ok(DownloadedRemotePluginBundle {
+            bundle,
+            bytes,
+            verification,
+        })
+    }
 }
 
 async fn download_remote_plugin_bundle_with_limit(
@@ -577,16 +606,11 @@ fn install_remote_plugin_bundle(
     bundle_bytes: Vec<u8>,
     before: &PluginStoreEntryState,
 ) -> Result<PluginInstallResult, RemotePluginBundleInstallError> {
-    let explicit_install = bundle.explicit_install;
     let staged = stage_remote_plugin_bundle(store, bundle, bundle_bytes)?;
     let live = store.plugin_base_root(&staged.id);
     match replace_remote_plugin_root(live.as_path(), Some(&staged), before)? {
         RemoteReplacement::Applied(Some(backup)) => cleanup_backup(backup),
-        RemoteReplacement::Applied(None) => {}
-        RemoteReplacement::SameReleaseInstalled if !explicit_install => {
-            return Err(RemotePluginBundleInstallError::SameReleaseInstalled);
-        }
-        RemoteReplacement::SameReleaseInstalled => {}
+        RemoteReplacement::Applied(None) | RemoteReplacement::SameReleaseInstalled => {}
     }
     Ok(PluginInstallResult {
         installed_path: store.plugin_root(&staged.id, &staged.version),
@@ -600,21 +624,31 @@ fn stage_remote_plugin_bundle(
     bundle: ValidatedRemotePluginBundle,
     bundle_bytes: Vec<u8>,
 ) -> Result<StagedBundle, RemotePluginBundleInstallError> {
-    let cache = store.root().as_path();
+    let live = store.plugin_base_root(&bundle.plugin_id);
     let directory = tempfile::Builder::new()
         .prefix(".plugin-install-")
-        .tempdir_in(crate::store::staging_dir(cache)?)
+        .tempdir_in(crate::store::staging_dir_for(live.as_path())?)
         .map_err(|e| RemotePluginBundleInstallError::io("failed to stage plugin entry", e))?;
     let entry = directory.path().join("entry");
     let version = entry.join(&bundle.plugin_version);
     extract_plugin_bundle_tar_gz(&bundle_bytes, &version)?;
     let root = find_extracted_plugin_root(&version)?;
     prepare_extracted_remote_plugin_root(&root, &bundle)?;
-    validate_install_name(&root, InstallManifest::OnDisk, &bundle.plugin_id)?;
+    let loaded = validated_install_manifest(&root, InstallManifest::OnDisk, &bundle.plugin_id)?;
     migrate_staged_commands(&root);
+    let has_workspace_hooks = bundle.plugin_id.marketplace_name
+        == REMOTE_WORKSPACE_MARKETPLACE_NAME
+        && (loaded.manifest.paths.hooks.is_some()
+            || (loaded.format == PluginManifestFormat::Legacy
+                && root.join("hooks/hooks.json").is_file()));
     PluginStore::write_remote_plugin_install_metadata(&entry, &bundle.remote_plugin_id)?;
 
+    let hook_root = has_workspace_hooks
+        .then(|| AbsolutePathBuf::from_absolute_path_checked(root))
+        .transpose()
+        .map_err(|err| RemotePluginBundleInstallError::io("invalid staged hook root", err))?;
     Ok(StagedBundle {
+        hook_root,
         directory,
         id: bundle.plugin_id,
         remote_id: bundle.remote_plugin_id,
