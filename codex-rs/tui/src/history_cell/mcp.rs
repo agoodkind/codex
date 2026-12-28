@@ -14,6 +14,9 @@ use codex_utils_cli::sanitize_terminal_text;
 #[path = "mcp_result.rs"]
 mod result;
 
+#[path = "mcp_details.rs"]
+pub(super) mod tool_content; // [ag] Keep tool inputs separate from expanded results.
+
 #[path = "mcp_preview.rs"]
 mod preview;
 
@@ -381,6 +384,17 @@ impl McpToolCallCell {
 }
 
 impl HistoryCell for McpToolCallCell {
+    fn tool_details(&self, index: usize, width: u16, input: bool) -> Option<ToolDetails> {
+        (index == 0).then(|| self.details(width, input))
+    }
+
+    fn tool_images(&self, index: usize) -> Vec<std::sync::Arc<str>> {
+        if index != 0 {
+            return Vec::new();
+        }
+        self.inline_images()
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         let verb = match self.success() {
             Some(true) => "Called",

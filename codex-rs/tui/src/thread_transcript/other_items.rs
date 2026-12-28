@@ -22,16 +22,22 @@ pub(super) fn cells(item: ThreadItemPayload, cwd: &Path) -> TranscriptCells {
             id,
             changes,
             status,
+            stdout,
+            stderr,
         } => match status {
-            PatchApplyStatus::Completed if !changes.is_empty() => {
-                cells.push(Arc::new(
-                    history_cell::new_patch_event(changes, cwd).with_activity_id(id),
-                ));
+            PatchApplyStatus::Completed => {
+                let output = history_cell::patch_output(stdout, stderr);
+                if !changes.is_empty() || !output.is_empty() {
+                    cells.push(Arc::new(
+                        history_cell::new_patch_event(changes, cwd)
+                            .with_activity_id(id)
+                            .with_output(output),
+                    ));
+                }
             }
-            PatchApplyStatus::Completed => {}
             PatchApplyStatus::Failed => {
                 cells.push(Arc::new(history_cell::new_patch_apply_failure(
-                    String::new(),
+                    history_cell::patch_output(stdout, stderr),
                 )));
             }
             PatchApplyStatus::InProgress | PatchApplyStatus::Declined => {
@@ -42,16 +48,19 @@ pub(super) fn cells(item: ThreadItemPayload, cwd: &Path) -> TranscriptCells {
                 };
                 cells.push(Arc::new(history_cell::new_info_event(
                     message.to_string(),
-                    /*hint*/ None,
+                    Some(history_cell::patch_output(stdout, stderr))
+                        .filter(|output| !output.is_empty()),
                 )));
             }
         },
         ThreadItemPayload::WebSearch(item) => {
-            cells.push(Arc::new(history_cell::new_web_search_call(
+            let mut cell = history_cell::new_web_search_call(
                 item.id,
                 item.query,
                 item.action.unwrap_or(WebSearchAction::Other),
-            )))
+            );
+            cell.set_results(item.results);
+            cells.push(Arc::new(cell));
         }
         ThreadItemPayload::ImageView { id, path, path_uri } => cells.push(Arc::new(
             history_cell::new_view_image_tool_call(id, path, path_uri.as_ref()),

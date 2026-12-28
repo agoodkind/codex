@@ -7156,6 +7156,8 @@ async fn inactive_thread_file_change_approval_recovers_buffered_changes() {
             "turn-approval".to_string(),
             ThreadItemPayload::FileChange {
                 id: "patch-approval".to_string(),
+                stdout: None,
+                stderr: None,
                 changes: changes.clone(),
                 status: codex_app_server_protocol::PatchApplyStatus::InProgress,
             },
@@ -7227,6 +7229,8 @@ async fn active_thread_file_change_approval_recovers_buffered_changes() {
             "turn-active-approval".to_string(),
             ThreadItemPayload::FileChange {
                 id: "patch-active-approval".to_string(),
+                stdout: None,
+                stderr: None,
                 changes: vec![added_file_change("visible-target.md", "hello\n")],
                 status: codex_app_server_protocol::PatchApplyStatus::InProgress,
             },
@@ -7312,6 +7316,8 @@ async fn replayed_file_change_approval_recovers_snapshot_changes() {
                 TurnStatus::InProgress,
                 vec![ThreadItemPayload::FileChange {
                     id: "patch-replayed-approval".to_string(),
+                    stdout: None,
+                    stderr: None,
                     changes: vec![added_file_change("visible-target.md", "hello\n")],
                     status: codex_app_server_protocol::PatchApplyStatus::InProgress,
                 }],

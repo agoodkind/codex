@@ -119,6 +119,17 @@ fn error_preview(call: &McpToolCallCell) -> Option<&str> {
 }
 
 impl HistoryCell for ComputerActivityCell {
+    fn tool_details(&self, index: usize, width: u16, input: bool) -> Option<ToolDetails> {
+        Some(self.group.calls.get(index)?.details(width, input))
+    }
+
+    fn tool_images(&self, index: usize) -> Vec<std::sync::Arc<str>> {
+        self.group
+            .calls
+            .get(index)
+            .map_or_else(Vec::new, McpToolCallCell::inline_images)
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         self.group
             .calls

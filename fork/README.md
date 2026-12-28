@@ -350,7 +350,11 @@ The terminal decides whether to run the reported command on restart. The report 
 
 ## Expanded activity details
 
-The full-screen conversation shows a dim vertical bar beside each expanded result. The bar continues through blank lines, wrapped output, diffs, and image previews. Expanding a group of commands adds a bar only to each command that has its output open.
+When `tui.collapse_turn_details` is enabled, click the arrow beside a tool call to read its output or error. Open a group to see its calls, then expand any number of them independently. Select **Input** to inspect the arguments separately. Press **F4** to focus activity, use the arrow keys to select a row, and press **Enter** to toggle it.
+
+Codex shows the available text, structured results, and image previews. A dim vertical bar continues through blank lines, wrapped output, diffs, and image previews for each open result. The terminal does not download linked images or play audio.
+
+The app server includes optional `stdout` and `stderr` fields on completed file changes. An older server can omit patch diagnostics. Reopened conversations show the output that Codex saved, including any truncation notices.
 
 Find and Copy use the original text without the bar or the extra indentation. The full transcript keeps its existing layout.
 
@@ -700,6 +704,9 @@ Fork Rust tests:
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests check command grouping, text selection, link positions, search highlights, diff colors, and image placement after scrolling. |
+| [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests open results and inputs independently and check that concurrent calls keep their controls when they finish. |
+| [Patch output](../codex-rs/tui/src/chatwidget/tests/patch_output_tests.rs) | The tests check that a completed edit updates its original diff and a failed edit shows its diagnostic. |
+| [Tool image previews](../codex-rs/tui/src/transcript_view/image_requests/source_tests.rs) | The test checks that valid images stay with their call when a tool also returns invalid image data. |
 | [Blocked hook reports](../codex-rs/tui/src/transcript_view/blocked_hook_tests.rs) | `ag_blocked_hook_collapses_to_one_red_row_and_expands_in_place`, `ag_only_blocked_hooks_collapse_on_replay` |
 | [Executable version and app-server startup](../codex-rs/cli/tests/app_server.rs) | `ag_updater_reads_the_cli_version_from_the_executable`, `ag_cli_and_startup_oauth_report_the_executable_version` |
 | [Fork revision ordering](../codex-rs/build-info/src/build_info_tests.rs) | `ag_fork_revisions_order_numerically_within_each_release` |

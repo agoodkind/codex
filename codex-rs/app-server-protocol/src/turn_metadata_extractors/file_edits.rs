@@ -25,6 +25,7 @@ impl FilePatch {
             id: item_id,
             changes,
             status: PatchApplyStatus::Completed,
+            ..
         } = item.payload
         else {
             return None;

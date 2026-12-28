@@ -21,8 +21,8 @@ pub(in crate::transcript_view) enum Detail {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Block {
-    depth: Detail,
-    lines: usize,
+    pub(super) depth: Detail,
+    pub(super) lines: usize,
 }
 
 impl Detail {

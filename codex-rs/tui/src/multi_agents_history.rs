@@ -44,7 +44,7 @@ pub(crate) fn tool_call_history_cell(
         })
     });
     Some(CollabHistoryCell {
-        rendered,
+        rendered: rendered.with_source(item, metadata),
         unresolved,
     })
 }
@@ -68,6 +68,15 @@ impl CollabHistoryCell {
 }
 
 impl HistoryCell for CollabHistoryCell {
+    fn tool_details(
+        &self,
+        index: usize,
+        width: u16,
+        input: bool,
+    ) -> Option<crate::history_cell::ToolDetails> {
+        self.rendered.tool_details(index, width, input)
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         self.rendered.tool_call_labels()
     }

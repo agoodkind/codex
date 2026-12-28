@@ -296,6 +296,16 @@ impl TranscriptView {
         self.composer_tip = None;
         self.prompt_header_target = None;
         self.cache.begin_frame(area.height, self.cell_size);
+        // [ag] A running group may already contain completed image calls.
+        if self.mode == HistoryRenderMode::Rich
+            && let Some(protocol) = self.image_protocol
+            && let Some(live) = &self.live
+            && let Some(updated) =
+                live.refresh_live_images(protocol, self.cell_size, &mut self.cache.images)
+        {
+            self.live = Some(updated);
+            self.live_separated = None;
+        }
         self.sync_history_tail(cells);
         self.cell_size = self.cache.cell_size();
         previous_viewport_height
@@ -790,16 +800,10 @@ impl TranscriptView {
     ) -> bool {
         if let Some(row) = summary {
             let bidi_layout = self.bidi_layout;
+            let opened = row.open_controls(&self.disclosure.expanded);
             self.sync_live_layout(width, key, |width| {
                 let lines = bidi::session_lines(auxiliary(width), bidi_layout);
-                Some(row.layout(
-                    width,
-                    expanded,
-                    active,
-                    lines,
-                    bidi_layout,
-                    /*first_open*/ false,
-                ))
+                Some(row.layout(width, expanded, active, lines, bidi_layout, &opened))
             })
         } else {
             let mode = self.mode;

@@ -538,6 +538,8 @@ async fn turn_event_counts_completed_tool_items() {
         sample_command_execution_item(CommandExecutionStatus::Completed, Some(0), Some(1)),
         ThreadItemPayload::FileChange {
             id: "file-change-1".to_string(),
+            stdout: None,
+            stderr: None,
             changes: Vec::new(),
             status: PatchApplyStatus::Completed,
         },

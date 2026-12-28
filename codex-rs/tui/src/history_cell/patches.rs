@@ -16,6 +16,11 @@ use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 
+mod image_details; // [ag] Keep image results and prompts separate.
+mod output; // [ag] Attach patch diagnostics to the original diff.
+pub(crate) use output::PatchOutput;
+pub(crate) use output::patch_output;
+
 #[cfg(test)]
 #[path = "patches_tests.rs"]
 mod tests;
@@ -25,6 +30,7 @@ pub(crate) struct PatchHistoryCell {
     activity_id: String,
     changes: Vec<FileUpdateChange>,
     cwd: PathBuf,
+    output: PatchOutput,
 }
 
 impl PatchHistoryCell {
@@ -35,6 +41,10 @@ impl PatchHistoryCell {
 }
 
 impl HistoryCell for PatchHistoryCell {
+    fn transcript_animation_tick(&self) -> Option<u64> {
+        self.output.pending_tick()
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         let label = match self.changes.as_slice() {
             [change] => {
@@ -71,7 +81,9 @@ impl HistoryCell for PatchHistoryCell {
     }
 
     fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.display_hyperlink_lines(width)
+        let mut lines = self.display_hyperlink_lines(width);
+        lines.extend(self.output.lines(width));
+        lines
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
@@ -90,6 +102,7 @@ pub(crate) fn new_patch_event(changes: Vec<FileUpdateChange>, cwd: &Path) -> Pat
         activity_id: format!("patch:{}", uuid::Uuid::new_v4()),
         changes,
         cwd: cwd.to_path_buf(),
+        output: PatchOutput::default(),
     }
 }
 
@@ -108,6 +121,13 @@ pub(crate) struct PatchFailureCell {
 }
 
 impl HistoryCell for PatchFailureCell {
+    fn tool_details(&self, _index: usize, width: u16, _input: bool) -> Option<super::ToolDetails> {
+        Some(super::ToolDetails {
+            output: self.tool_output(width),
+            input: None,
+        })
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         vec!["Failed to apply patch".into()]
     }
@@ -199,6 +219,10 @@ impl ViewImageHistoryCell {
 }
 
 impl HistoryCell for ViewImageHistoryCell {
+    fn tool_details(&self, _index: usize, width: u16, _input: bool) -> Option<super::ToolDetails> {
+        Some(self.view_details(width))
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         vec![format!("Viewed image {}", self.path_label)]
     }
@@ -310,6 +334,7 @@ pub(crate) fn new_image_generation_call(
     item: ImageGenerationItem,
     server: Option<PathConvention>,
 ) -> ImageGenerationHistoryCell {
+    let details = image_details::GenerationDetails::new(&item);
     let preview = saved_image_preview(&item).filter(|uri| uri.infer_path_convention() == server);
     let label = match (item.saved_path_uri, item.saved_path) {
         (Some(uri), _) => {
@@ -337,6 +362,7 @@ pub(crate) fn new_image_generation_call(
     }
 
     ImageGenerationHistoryCell {
+        details,
         id: item.id,
         lines,
         failed,
@@ -352,6 +378,7 @@ pub(crate) fn new_image_generation_call(
 
 #[derive(Debug)]
 pub(crate) struct ImageGenerationHistoryCell {
+    details: image_details::GenerationDetails,
     pub(crate) id: String,
     failed: bool,
     lines: Vec<Line<'static>>,
@@ -387,6 +414,14 @@ impl PendingGeneratedImages {
 }
 
 impl HistoryCell for ImageGenerationHistoryCell {
+    fn tool_details(&self, _index: usize, width: u16, input: bool) -> Option<super::ToolDetails> {
+        Some(self.details.render(width, input))
+    }
+
+    fn tool_images(&self, _index: usize) -> Vec<std::sync::Arc<str>> {
+        self.details.inline.iter().cloned().collect()
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         if self.is_turn_output() {
             return Vec::new();

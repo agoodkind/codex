@@ -1561,6 +1561,8 @@ async fn live_app_server_file_change_item_started_preserves_changes() {
 
     let item = AppServerThreadItemPayload::FileChange {
         id: "patch-1".to_string(),
+        stdout: None,
+        stderr: None,
         changes: vec![FileUpdateChange {
             path: "foo.txt".to_string(),
             path_uri: None,
@@ -1588,6 +1590,8 @@ async fn live_app_server_file_change_item_started_preserves_changes() {
     chat.replay_thread_item(
         AppServerThreadItemPayload::FileChange {
             id,
+            stdout: None,
+            stderr: None,
             changes,
             status: AppServerPatchApplyStatus::Completed,
         },

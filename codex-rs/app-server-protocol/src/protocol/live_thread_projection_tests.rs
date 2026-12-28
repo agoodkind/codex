@@ -299,6 +299,8 @@ fn snapshots_include_plan_reasoning_and_file_change_updates() {
         },
         ThreadItemPayload::FileChange {
             id: "file-1".to_string(),
+            stdout: None,
+            stderr: None,
             changes: Vec::new(),
             status: PatchApplyStatus::InProgress,
         },
@@ -377,6 +379,8 @@ fn snapshots_include_plan_reasoning_and_file_change_updates() {
             },
             ThreadItemPayload::FileChange {
                 id: "file-1".to_string(),
+                stdout: None,
+                stderr: None,
                 changes,
                 status: PatchApplyStatus::InProgress,
             },

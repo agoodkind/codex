@@ -1067,6 +1067,8 @@ fn file_change_completion_maps_change_kinds() {
             "turn-1".to_string(),
             ThreadItemPayload::FileChange {
                 id: "patch-1".to_string(),
+                stdout: None,
+                stderr: None,
                 changes: vec![
                     ApiFileUpdateChange {
                         path_uri: None,
@@ -1143,6 +1145,8 @@ fn file_change_declined_maps_to_failed_status() {
             "turn-1".to_string(),
             ThreadItemPayload::FileChange {
                 id: "patch-2".to_string(),
+                stdout: None,
+                stderr: None,
                 changes: vec![ApiFileUpdateChange {
                     path_uri: None,
                     path: "file.txt".to_string(),

@@ -19,6 +19,9 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::sync::RwLock;
 
+#[path = "dynamic_details.rs"]
+mod fork; // [ag] Retain inline images and format each call independently.
+
 #[derive(Clone, Debug)]
 pub(crate) struct DynamicToolCallCell {
     call_id: String,
@@ -27,6 +30,7 @@ pub(crate) struct DynamicToolCallCell {
 
 #[derive(Debug)]
 struct DynamicToolCallData {
+    media: fork::DynamicMedia,
     name: String,
     arguments: Value,
     status: DynamicToolCallStatus,
@@ -113,6 +117,7 @@ impl DynamicToolCallData {
                     status
                 },
                 interrupted: false,
+                media: fork::DynamicMedia::new(content_items.as_deref()),
                 output: content_items.map(|items| {
                     items
                         .into_iter()
@@ -173,6 +178,22 @@ impl DynamicToolCallData {
 }
 
 impl HistoryCell for DynamicToolCallCell {
+    fn tool_details(&self, index: usize, width: u16, input: bool) -> Option<super::ToolDetails> {
+        (index == 0).then(|| self.details(width, input))
+    }
+
+    fn tool_images(&self, index: usize) -> Vec<Arc<str>> {
+        if index != 0 {
+            return Vec::new();
+        }
+        self.data
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .media
+            .images
+            .clone()
+    }
+
     fn is_pending_tool(&self) -> bool {
         self.is_active()
     }

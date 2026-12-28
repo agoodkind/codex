@@ -41,6 +41,8 @@ fn changes() -> Vec<FileUpdateChange> {
 fn patch_item() -> ThreadItemPayload {
     ThreadItemPayload::FileChange {
         id: ITEM_ID.to_string(),
+        stdout: None,
+        stderr: None,
         changes: changes(),
         status: PatchApplyStatus::InProgress,
     }

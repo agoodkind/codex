@@ -4,8 +4,10 @@
 //! picker entries, and the fast-switch keyboard shortcuts. Higher-level coordination, such as
 //! deciding which thread becomes active or when a thread closes, stays in [`crate::app::App`].
 
+mod fork; // [ag] Keep full agent replies for the conversation.
 #[path = "multi_agents_history.rs"]
 mod history;
+pub(crate) use fork::AgentMessages;
 pub(crate) use history::CollabHistoryCell;
 pub(crate) use history::tool_call_history_cell;
 

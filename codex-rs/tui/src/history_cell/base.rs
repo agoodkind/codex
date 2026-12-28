@@ -4,6 +4,8 @@
 use super::*;
 use itertools::Itertools;
 
+mod fork; // [ag] Preserve details that compact tool labels omit.
+
 #[derive(Debug)]
 pub(crate) struct PlainHistoryCell {
     pub(super) lines: Vec<Line<'static>>,
@@ -21,7 +23,11 @@ impl PlainHistoryCell {
     }
 
     pub(crate) fn with_tool_label(self, label: String) -> LabeledToolCell {
-        LabeledToolCell { cell: self, label }
+        LabeledToolCell {
+            cell: self,
+            label,
+            source: None,
+        }
     }
 }
 
@@ -39,9 +45,16 @@ impl HistoryCell for PlainHistoryCell {
 pub(crate) struct LabeledToolCell<C = PlainHistoryCell> {
     cell: C,
     label: String,
+    source: Option<Box<fork::ToolSource>>,
 }
 
 impl<C: HistoryCell> HistoryCell for LabeledToolCell<C> {
+    fn tool_details(&self, _index: usize, width: u16, input: bool) -> Option<super::ToolDetails> {
+        self.source
+            .as_ref()
+            .map(|source| source.render(&self.cell, width, input))
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         vec![self.label.clone()]
     }
@@ -90,7 +103,11 @@ impl WebHyperlinkHistoryCell {
     }
 
     pub(crate) fn with_tool_label(self, label: String) -> LabeledToolCell<Self> {
-        LabeledToolCell { cell: self, label }
+        LabeledToolCell {
+            cell: self,
+            label,
+            source: None,
+        }
     }
 }
 

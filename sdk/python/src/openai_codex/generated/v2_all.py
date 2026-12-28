@@ -12066,6 +12066,12 @@ class FileChangeThreadItem(BaseModel):
         ),
     ] = None
     status: PatchApplyStatus
+    stderr: Annotated[
+        str | None, Field(description="[ag] The patch tool reports diagnostics on standard error.")
+    ] = None
+    stdout: Annotated[
+        str | None, Field(description="[ag] The patch tool reports its summary on standard output.")
+    ] = None
     type: Annotated[Literal["fileChange"], Field(title="FileChangeThreadItemType")]
 
 

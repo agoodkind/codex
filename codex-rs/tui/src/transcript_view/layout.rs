@@ -380,6 +380,14 @@ impl TranscriptView {
             let ids = row.ids();
             presentation.expanded = self.disclosure.is_expanded(ids);
             presentation.summarized = true;
+            if presentation.expanded
+                && row
+                    .open_controls(&self.disclosure.expanded)
+                    .iter()
+                    .any(|id| id.starts_with("command:"))
+            {
+                presentation.image_protocol = self.rich_image_protocol(mode);
+            }
             match &row {
                 turn_details::TurnRow::Prompt { label, .. } => {
                     let arrow = if presentation.expanded { "▾" } else { "▸" };
@@ -390,16 +398,13 @@ impl TranscriptView {
                         self.disclosure.expanded.extend(ids.iter().cloned());
                     }
                     return Some(self.cache.get(cell, width, presentation, || {
-                        let first_open = row
-                            .first_command()
-                            .is_some_and(|id| self.disclosure.expanded.contains(id));
                         row.layout(
                             width,
                             presentation.expanded,
                             Some(cell.as_ref()),
                             Vec::new(),
                             presentation.bidi_layout,
-                            first_open,
+                            &self.disclosure.expanded,
                         )
                     }));
                 }
@@ -544,7 +549,10 @@ impl LayoutCache {
             return layout;
         }
         let mut layout = render();
-        if !presentation.summarized
+        if let Some(protocol) = presentation.image_protocol {
+            layout.attach_tool_images(Some(cell), protocol, self.cell_size(), &mut self.images);
+        }
+        if (!presentation.summarized || presentation.expanded)
             && let Some(protocol) = presentation.image_protocol
             && layout.image_width() > 2
             && let Some(path) = cell.image_path()
@@ -559,8 +567,8 @@ impl LayoutCache {
                 PreviewKind::Inspected
             };
             let request = image_requests::Request {
-                reply: source.clone(),
-                path: path.as_path().into(),
+                reply: Some(source.clone()),
+                source: image_requests::Source::File(path.as_path().into()),
                 // Refit the widest useful tool preview across viewport changes.
                 columns: u16::MAX,
                 kind,

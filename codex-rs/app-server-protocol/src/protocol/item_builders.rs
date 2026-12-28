@@ -79,6 +79,8 @@ pub fn build_file_change_approval_request_item(
         id: payload.call_id.clone(),
         changes: convert_patch_changes(&payload.changes, payload.environment_cwd.as_ref()),
         status: PatchApplyStatus::InProgress,
+        stdout: None,
+        stderr: None,
     }
 }
 
@@ -87,6 +89,8 @@ pub fn build_file_change_begin_item(payload: &PatchApplyBeginEvent) -> ThreadIte
         id: payload.call_id.clone(),
         changes: convert_patch_changes(&payload.changes, payload.environment_cwd.as_ref()),
         status: PatchApplyStatus::InProgress,
+        stdout: None,
+        stderr: None,
     }
 }
 
@@ -95,6 +99,8 @@ pub fn build_file_change_end_item(payload: &PatchApplyEndEvent) -> ThreadItemPay
         id: payload.call_id.clone(),
         changes: convert_patch_changes(&payload.changes, payload.environment_cwd.as_ref()),
         status: (&payload.status).into(),
+        stdout: Some(payload.stdout.clone()),
+        stderr: Some(payload.stderr.clone()),
     }
 }
 

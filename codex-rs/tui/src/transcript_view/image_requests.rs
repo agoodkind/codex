@@ -17,10 +17,13 @@ use crate::tui::FrameRequester;
 // preview never causes a redraw loop. A new reply can reuse the same filename.
 const CACHE_SIZE: usize = 32;
 
+mod source; // [ag] Decode inline images without opening a file.
+pub(super) use source::Source;
+
 #[derive(Clone)]
 pub(super) struct Request {
-    pub(super) reply: Weak<dyn HistoryCell>,
-    pub(super) path: Arc<Path>,
+    pub(super) reply: Option<Weak<dyn HistoryCell>>,
+    pub(super) source: Source,
     pub(super) columns: u16,
     pub(super) kind: PreviewKind,
     pub(super) protocol: ImageProtocol,
@@ -29,8 +32,13 @@ pub(super) struct Request {
 
 impl PartialEq for Request {
     fn eq(&self, other: &Self) -> bool {
-        self.reply.ptr_eq(&other.reply)
-            && self.path == other.path
+        let owner_matches = match (&self.reply, &other.reply) {
+            (Some(a), Some(b)) => a.ptr_eq(b),
+            (None, None) => true,
+            _ => false,
+        };
+        owner_matches
+            && self.source == other.source
             && self.columns == other.columns
             && self.kind == other.kind
             && self.protocol == other.protocol
@@ -63,7 +71,7 @@ impl TranscriptImages {
     ) -> Option<Arc<TranscriptImage>> {
         let pixels = self.get(request)?;
         // Check for edits on relayout only after the owning cell has authorized a read.
-        if request.kind != PreviewKind::Inline && pixels.file != ImageFile::at(&request.path) {
+        if request.kind != PreviewKind::Inline && pixels.file != request.source.file() {
             self.cache.retain(|(key, _)| key != request);
             return None;
         }
@@ -84,7 +92,7 @@ impl TranscriptImages {
     /// Return the cell whose cached text layout can now include a preview.
     pub(super) fn poll(&mut self) -> Option<Weak<dyn HistoryCell>> {
         let (request, pixels) = self.loading.poll()?;
-        let updated = pixels.preview.as_ref().map(|_| request.reply.clone());
+        let updated = pixels.preview.as_ref().and_then(|_| request.reply.clone());
         self.cache.push((request, pixels));
         updated
     }
@@ -108,7 +116,7 @@ impl TranscriptImages {
             .collect();
         let Some(&request) = visible
             .iter()
-            .find(|r| (!denied || r.kind == PreviewKind::Generated) && self.get(r).is_none())
+            .find(|r| (!denied || r.independent_of_workspace()) && self.get(r).is_none())
         else {
             return;
         };
@@ -122,13 +130,14 @@ impl TranscriptImages {
             self.cache.remove(index);
         }
         let request = request.clone();
-        let generated = request.kind == PreviewKind::Generated;
+        let generated = request.independent_of_workspace();
         let allowed = async move { generated || local_workspace.await };
         self.loading.start(frames, allowed, move || {
             let file = request
                 .reply
-                .upgrade()
-                .and_then(|_| ImageFile::at(&request.path));
+                .as_ref()
+                .and_then(Weak::upgrade)
+                .and_then(|_| request.source.file());
             let preview = file.as_ref().and_then(|file| {
                 PreparedImage::load_for_cells(
                     file,
@@ -138,6 +147,7 @@ impl TranscriptImages {
                     request.cell_size,
                 )
             });
+            let preview = preview.or_else(|| request.inline_preview());
             (
                 request,
                 Pixels {

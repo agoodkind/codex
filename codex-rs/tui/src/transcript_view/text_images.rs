@@ -9,6 +9,7 @@ use crate::terminal_hyperlinks::source_text_width;
 use crate::transcript_image::PreviewKind;
 use crate::transcript_image::TranscriptImage;
 use crate::transcript_view::image_requests::Request;
+use crate::transcript_view::image_requests::Source;
 use crate::transcript_view::image_requests::TranscriptImages;
 use std::ops::Range;
 use std::sync::Arc;
@@ -27,6 +28,7 @@ pub(in crate::transcript_view) fn retained_bytes(layout: &TextLayout) -> usize {
         .inline_images
         .iter()
         .filter_map(|i| i.image.as_ref())
+        .chain(layout.tool_regions().map(|(_, _, i)| i))
         .map(|i| i.pixels.len())
         .sum()
 }
@@ -48,15 +50,16 @@ pub(in crate::transcript_view) fn attach(
             let label = offset(marker.label.start)..offset(marker.label.end);
             // Fragments of the same multiline label share the original allocation.
             if let Some(last) = images.last_mut()
-                && Arc::ptr_eq(&last.request.path, &marker.path)
+                && let Source::File(path) = &last.request.source
+                && Arc::ptr_eq(path, &marker.path)
             {
                 last.label.end = label.end;
                 continue;
             }
             let columns = available_width(line, layout.width);
             let request = Request {
-                reply: Arc::downgrade(reply),
-                path: Arc::clone(&marker.path),
+                reply: Some(Arc::downgrade(reply)),
+                source: Source::File(Arc::clone(&marker.path)),
                 columns,
                 kind: PreviewKind::Inline,
                 protocol,
@@ -78,7 +81,7 @@ pub(in crate::transcript_view) fn visible_requests(
     layout: &TextLayout,
     rows: Range<usize>,
 ) -> impl Iterator<Item = &Request> {
-    let visible = layout.rows.get(rows).unwrap_or_default();
+    let visible = layout.rows.get(rows.clone()).unwrap_or_default();
     let start = visible.first().map_or(usize::MAX, |r| r.source.start);
     let end = visible
         .last()
@@ -90,6 +93,7 @@ pub(in crate::transcript_view) fn visible_requests(
         .iter()
         .take_while(move |image| image.label.start <= end)
         .map(|image| &image.request)
+        .chain(layout.tool_requests(rows))
         .chain(layout.tool_image.as_deref())
 }
 
@@ -117,6 +121,7 @@ pub(in crate::transcript_view) fn regions(
                     Some((row, *indent, image))
                 }),
         )
+        .chain(layout.tool_regions())
         .chain(trailing)
 }
 

@@ -24,6 +24,20 @@ impl UnifiedExecInteractionCell {
 }
 
 impl HistoryCell for UnifiedExecInteractionCell {
+    fn tool_details(&self, _index: usize, width: u16, input: bool) -> Option<super::ToolDetails> {
+        // [ag] TerminalInteraction reports input. CommandExecution reports the process output.
+        Some(super::ToolDetails {
+            output: super::tool_lines("(interaction output unavailable)", width),
+            input: (!self.stdin.is_empty()).then(|| {
+                if input {
+                    super::tool_lines(&self.stdin, width)
+                } else {
+                    Vec::new()
+                }
+            }),
+        })
+    }
+
     fn tool_call_labels(&self) -> Vec<String> {
         let action = if self.stdin.is_empty() {
             "Waited for terminal"

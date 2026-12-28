@@ -174,11 +174,11 @@ impl TranscriptView {
         let Some(control) = layout.disclosure_row() else {
             return;
         };
-        let first = layout
-            .first_command
-            .as_ref()
-            .is_some_and(|(id, _)| focused.contains(id));
-        if first && row != control + 1 || !first && !ids.iter().any(|id| focused.contains(id)) {
+        let selected = layout.tool_controls().find(|(_, id)| focused.contains(id));
+        let first = selected.is_some();
+        if selected.is_some_and(|(at, _)| at != row)
+            || !first && !ids.iter().any(|id| focused.contains(id))
+        {
             return;
         }
         if row == control || first {
@@ -221,9 +221,7 @@ impl TranscriptView {
         }
         let visible = self.visible_row(point.y)?;
         let control = visible.layout.disclosure_row()?;
-        if visible.row != control
-            && !(visible.row == control + 1 && visible.layout.first_command.is_some())
-        {
+        if visible.row != control && visible.layout.tool_control(visible.row).is_none() {
             return None;
         }
         let columns = visible.layout.disclosure_columns(visible.row);
@@ -247,7 +245,7 @@ impl TranscriptView {
         };
         let ids = if visible.layout.disclosure_row() == Some(visible.row) {
             &visible.activity_ids[..]
-        } else if let Some((id, _)) = &visible.layout.first_command {
+        } else if let Some(id) = visible.layout.tool_control(visible.row) {
             std::slice::from_ref(id)
         } else {
             return false;
@@ -303,23 +301,26 @@ impl TranscriptView {
         };
         // A group can gain members while focused. Keep command focus only while the
         // command has its own control in the displayed layout.
-        let layout = self.layout(cells, focused);
-        let first = layout
-            .as_ref()
-            .and_then(|layout| layout.first_command.as_ref());
+        let layout = self.layout(cells, focused)?;
         let (_, ids) = self.disclosure.focused.as_ref()?;
-        let ids = if let Some((id, _)) = first
-            && ids.contains(id)
+        let selected = layout.tool_controls().find(|(_, id)| ids.contains(id));
+        let ids = selected.map_or_else(
+            || self.activity_ids(cells, focused),
+            |(_, id)| vec![id.clone()],
+        );
+        let current = selected.map_or(layout.disclosure_row()?, |(row, _)| row);
+        if action == ListAction::MoveUp && selected.is_some() {
+            if let Some((row, id)) = layout.tool_controls().rfind(|(row, _)| *row < current) {
+                self.focus_row(cells, focused, &layout, row, vec![id.clone()]);
+            } else {
+                self.focus_activity(cells, focused, false);
+            }
+            return Some(ViewAction::Changed);
+        }
+        if action == ListAction::MoveDown
+            && let Some((row, id)) = layout.tool_controls().find(|(row, _)| *row > current)
         {
-            vec![id.clone()]
-        } else {
-            self.activity_ids(cells, focused)
-        };
-        if matches!(action, ListAction::MoveUp | ListAction::MoveDown)
-            && let Some((id, _)) = first
-            && (action == ListAction::MoveUp) == ids.contains(id)
-        {
-            self.focus_activity(cells, focused, action == ListAction::MoveDown);
+            self.focus_row(cells, focused, &layout, row, vec![id.clone()]);
             return Some(ViewAction::Changed);
         }
         match action {
@@ -395,7 +396,7 @@ impl TranscriptView {
         }
         let matches = |index| {
             self.turn_row(cells, index)
-                .is_some_and(|row| row.first_command().is_some_and(|id| ids.contains(id)))
+                .is_some_and(|row| ids.iter().any(|id| row.owns_control(id)))
                 || self
                     .activity_ids(cells, index)
                     .iter()
@@ -405,11 +406,7 @@ impl TranscriptView {
         if let Some(row) = self.visible.iter().find(|row| {
             row.index <= cells.len()
                 && (row.activity_ids.iter().any(|id| ids.contains(id))
-                    || row
-                        .layout
-                        .first_command
-                        .as_ref()
-                        .is_some_and(|(id, _)| ids.contains(id)))
+                    || row.layout.tool_controls().any(|(_, id)| ids.contains(id)))
                 && cells.get(row.index).map_or(EntryKey::Live, EntryKey::cell) == row.key
                 && matches(row.index)
         }) {
@@ -426,9 +423,9 @@ impl TranscriptView {
             return false;
         };
         let mut ids = self.activity_ids(cells, index);
-        let row = if last && let Some((id, _)) = &layout.first_command {
+        let row = if last && let Some((row, id)) = layout.tool_controls().next_back() {
             ids = vec![id.clone()];
-            control + 1
+            row
         } else if matches!(
             self.turn_row(cells, index),
             Some(turn_details::TurnRow::Prompt { .. })
@@ -437,6 +434,17 @@ impl TranscriptView {
         } else {
             usize::from(layout.separated)
         };
+        self.focus_row(cells, index, &layout, row, ids)
+    }
+
+    fn focus_row(
+        &mut self,
+        cells: &[Arc<dyn HistoryCell>],
+        index: usize,
+        layout: &TextLayout,
+        row: usize,
+        ids: Vec<String>,
+    ) -> bool {
         let visible = self
             .visible
             .iter()
@@ -474,14 +482,19 @@ impl TranscriptView {
         {
             ids = vec![id.clone()];
         }
-        let first = first.is_some_and(|id| ids.contains(id));
+        let first = first.is_some_and(|id| ids.contains(id))
+            || ids.len() == 1
+                && summary
+                    .as_ref()
+                    .is_some_and(|row| row.owns_control(&ids[0]) && row.ids() != ids);
         self.disclosure.anchor_control = None;
         let previous_top = self.visible.first().map(|visible| {
             let offset = visible.layout.position_at(visible.row, /*column*/ 0);
             if !matched
-                && offset == 0
+                && (offset == 0 || first)
                 && let Some(control) = visible.layout.disclosure_row()
-                && (visible.row == control || (first && visible.row == control + 1))
+                && (visible.row == control
+                    || (first && visible.layout.tool_control(visible.row).is_some()))
                 && (visible.key == key || visible.activity_ids.iter().any(|id| ids.contains(id)))
             {
                 self.disclosure.anchor_control = Some((key, visible.row - control));

@@ -39,7 +39,7 @@ impl CommandOutput {
     pub(crate) fn from_execution(
         status: CommandExecutionStatus,
         exit_code: Option<i32>,
-        source: ExecCommandSource,
+        _source: ExecCommandSource,
         output: Option<String>,
     ) -> Self {
         let exit_code = match status {
@@ -49,11 +49,8 @@ impl CommandOutput {
                 Some(exit_code.filter(|code| *code != 0).unwrap_or(1))
             }
         };
-        let output = if source == ExecCommandSource::UnifiedExecInteraction {
-            String::new()
-        } else {
-            output.unwrap_or_default()
-        };
+        // [ag] Preserve interaction output for per-call expansion.
+        let output = output.unwrap_or_default();
         Self {
             exit_code,
             aggregated_output: output,
