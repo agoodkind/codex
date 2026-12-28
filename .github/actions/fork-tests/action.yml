@@ -4,6 +4,9 @@ description: Restore the Rust caches and run the fork Rust unit tests and CLI in
 runs:
   using: composite
   steps:
+    - name: Test upstream integration
+      shell: bash
+      run: python3 -m unittest discover -s fork -p test_sync.py
     - uses: ./.github/actions/fork-rust-cache
     - shell: bash
       run: sudo apt-get update

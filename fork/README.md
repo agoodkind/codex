@@ -487,18 +487,20 @@ On macOS, both updaters check each executable and library against its signing re
 
 The importer records an unmodified source snapshot on `upstream`. [Monitor integration pull request](../.github/actions/fork-integration/action.yml) finds or opens a pull request against `main` for that snapshot. Comments starting with `[ag]` mark fork-specific code sections to assist with conflict resolution.
 
-GitHub squashes each integration into one commit on `main`. The importer records the upstream snapshot ID in [upstream.txt](upstream.txt) in the integration tree. It compares the next release against that exact snapshot. This preserves changes that the fork made after an earlier import.
+The sync bot merges the original OpenAI commits into `main`. GitHub requires people to squash their pull requests. Only the sync app can bypass the linear history and signature rules on a pull request. GitHub still requires the bot to pass fork tests and resolve review threads.
 
-A manual import from OpenAI’s `main` records the [source revision](https://github.com/openai/codex/commit/8eb11e410dab255ba2cb9ab4545b73e4805a3e1a) separately. Only a stable release changes the snapshot marker and the workspace version. The next scheduled import compares the new release with the previous stable snapshot and treats any intervening edits as fork changes.
+The importer records the stable snapshot ID in [upstream.txt](upstream.txt). It compares the next release with that snapshot and keeps the fork workflows. Restoring the history of earlier imports keeps every file unchanged. The separate Command+C import preserves the stable release version and snapshot marker.
 
-When Git reports a conflict, the importer leaves the candidate open for manual resolution. The pull request description lists the files that need a decision and the steps to resolve them. GitHub compares the branch with an older release and reports more conflicts than the import has. The resolved branch must preserve the fork workflows and record the new snapshot ID. Sync requests automatic squash merging for a mergeable integration commit. GitHub enforces merge requirements. Codex uses `gh pr checks --required` to display failed or canceled checks.
+Each sync run verifies the integration branch, its parents and the files it would merge. After the required checks pass, the bot requests a merge for the exact commit it verified. Each merge triggers one release regardless of how many upstream commits it includes.
 
-To resolve an import, create a worktree with a new branch from `main`:
+When Git reports a conflict, the bot keeps the current files and lists the conflicts on the pull request. The repository owner resolves the import in a worktree on the integration branch.
 
 1. Run `python3 fork/resolve.py start`. The command applies the release snapshot, keeps the fork workflows, and records the new snapshot ID. It accepts the upstream version of each generated file and lists the other conflicts.
 2. Resolve and stage the listed files.
 3. Run `python3 fork/resolve.py finish`. The command updates `Cargo.lock` and writes the protocol, configuration, hook, and Python SDK schemas again.
-4. Review and commit the staged changes.
+4. Review the staged changes, sign one resolution commit and push it to the integration branch.
+
+The fork tests use local Git repositories to check history restoration, release imports, conflict handling and retries. They also verify that the bot requests a merge only for the commit that passed the required checks.
 
 The hourly sync does not write generated files because that step compiles upstream code. The sync job has a token that can push to this repository.
 
