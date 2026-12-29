@@ -1033,11 +1033,16 @@ pub fn validate_reserved_model_provider_ids(
     let mut conflicts = model_providers
         .keys()
         .filter(|key| {
+            if model_providers[*key].only_overrides_git_co_author() {
+                // [ag]
+                return false;
+            }
             if key.as_str() == "openai" {
                 let provider = &model_providers[*key];
                 return provider
                     != &ModelProviderInfo {
                         model_catalog_url: provider.model_catalog_url.clone(),
+                        git_co_author: provider.git_co_author.clone(), // [ag]
                         ..Default::default()
                     };
             }
@@ -1065,6 +1070,10 @@ pub fn validate_model_providers(
 ) -> Result<(), String> {
     validate_reserved_model_provider_ids(model_providers)?;
     for (key, provider) in model_providers {
+        if is_reserved_model_provider_id(key) && provider.only_overrides_git_co_author() {
+            // [ag]
+            continue;
+        }
         if matches!(
             key.as_str(),
             AMAZON_BEDROCK_PROVIDER_ID | AMAZON_BEDROCK_RUNTIME_PROVIDER_ID

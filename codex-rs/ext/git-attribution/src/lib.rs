@@ -117,7 +117,11 @@ impl ContextContributor for GitAttributionExtension {
                     break policy.enabled;
                 }
             };
-            vec![git_attribution_world_state_section(enabled)]
+            let author = input.step_store.get::<codex_model_provider::GitCoAuthor>(); // [ag]
+            vec![git_attribution_world_state_section(
+                enabled,
+                author.as_deref(),
+            )]
         })
     }
 }

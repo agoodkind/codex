@@ -1,10 +1,49 @@
-//! [ag] Provider settings that the fork adds: models, reasoning levels, and account labels.
+//! [ag] The fork adds model settings, account labels, and Git attribution.
 
 use super::ModelProviderInfo;
 use codex_protocol::openai_models::ReasoningEffort;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
+
+/// A single Git identity for the commit instructions.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema)]
+#[serde(try_from = "String")]
+#[schemars(transparent)]
+pub struct GitCoAuthor(String);
+
+impl GitCoAuthor {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for GitCoAuthor {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        const INVALID: &str = "Set git_co_author to a single name and email like Gemini <gemini-code-assist@google.com>.";
+        let (name, email) = value
+            .strip_suffix('>')
+            .and_then(|v| v.split_once(" <"))
+            .ok_or(INVALID)?;
+        let (local, domain) = email.split_once('@').ok_or(INVALID)?;
+        if name.trim().is_empty()
+            || name != name.trim()
+            || name.contains(['<', '>'])
+            || value.chars().any(char::is_control)
+            || value.contains(['\u{2028}', '\u{2029}', '`'])
+            || local.is_empty()
+            || domain.is_empty()
+            || domain.contains('@')
+            || email.contains(['<', '>'])
+            || email.contains(char::is_whitespace)
+        {
+            return Err(INVALID);
+        }
+        Ok(Self(value))
+    }
+}
 
 /// One model available on this provider.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema)]
@@ -58,6 +97,15 @@ impl ModelReasoningSettings {
 }
 
 impl ModelProviderInfo {
+    pub fn only_overrides_git_co_author(&self) -> bool {
+        self.git_co_author.is_some()
+            && self
+                == &Self {
+                    git_co_author: self.git_co_author.clone(),
+                    ..Default::default()
+                }
+    }
+
     /// Return the exports that authenticate requests to this provider.
     pub fn credential_variables(&self) -> impl Iterator<Item = &str> {
         let headers = self

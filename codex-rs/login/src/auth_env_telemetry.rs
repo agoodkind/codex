@@ -67,6 +67,7 @@ mod tests {
             models: None,
             group: None,
             account: None,
+            git_co_author: None,
             discover_models: None,
             model_catalog_url: None,
             usage_url: None,
