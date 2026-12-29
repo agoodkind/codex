@@ -64,6 +64,7 @@ pub(crate) fn client_features(bootstrap: &ConfigTomlLoadResult) -> impl Fn(Featu
 
 impl LocalSettings {
     pub(crate) fn adopt_fork(&mut self, source: &Self) {
+        self.tui.reasoning = source.tui.reasoning;
         self.tui.suggestions.clone_from(&source.tui.suggestions);
         self.tui.background.clone_from(&source.tui.background);
         self.tui.chat_titles.clone_from(&source.tui.chat_titles);

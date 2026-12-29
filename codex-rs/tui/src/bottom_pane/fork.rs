@@ -5,10 +5,14 @@ use super::BottomPaneView;
 use super::ComposerDraft;
 use super::mcp_server_elicitation;
 use super::request_user_input;
+use crate::status_indicator_widget::StatusIndicator;
 use codex_app_server_protocol::McpCommand;
+use codex_config::types::ReasoningStatusMode;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
+use ratatui::style::Stylize;
+use ratatui::text::Line;
 
 /// Only the local terminal knows what the user has typed into an open form.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -24,6 +28,46 @@ impl std::fmt::Debug for RestartForm {
 }
 
 impl BottomPane {
+    /// Choose the visible row without changing the interrupt binding or the session status.
+    pub(super) fn reasoning_status_row(
+        &self,
+        mode: ReasoningStatusMode,
+        in_panel: bool,
+    ) -> (Option<StatusIndicator<'_>>, Option<Line<'static>>) {
+        let Some(row) = self.status_widget() else {
+            return (None, None);
+        };
+        let mut status = row.with_timer(&self.status_timer);
+        if in_panel {
+            status = status.without_interrupt_hint();
+        } else {
+            status = status.with_insert_escape(
+                self.composer_should_handle_vim_insert_escape(KeyCode::Esc.into()),
+            );
+            status.interrupt_binding = status
+                .interrupt_binding
+                .filter(|key| self.composer.can_show_interrupt_hint(*key));
+        }
+        match mode {
+            ReasoningStatusMode::Preview => (Some(status), None),
+            ReasoningStatusMode::Working => {
+                status.show_working = true;
+                (Some(status), None)
+            }
+            ReasoningStatusMode::Hint => {
+                let hint = status
+                    .interrupt_shortcut()
+                    .filter(|_| self.pending_input_preview.pending_steers.is_empty())
+                    .map(|mut spans| {
+                        spans.push(" to stop".dim());
+                        Line::from(spans)
+                    });
+                (None, hint)
+            }
+            ReasoningStatusMode::Hidden => (None, None),
+        }
+    }
+
     /// Return whether this Up key would leave the first line of the draft.
     pub(crate) fn moves_above_first_line(&self, key: KeyEvent) -> bool {
         !self.shortcut_overlay_visible() && self.composer.moves_above_first_line(key)

@@ -56,6 +56,11 @@ pub use crate::tui_keymap::TuiVimOperatorKeymap;
 pub use crate::tui_keymap::TuiVimSearchKeymap;
 pub use crate::tui_rendering::TuiRendering;
 
+mod reasoning; // [ag] Configure reasoning in chat and above the composer.
+pub use reasoning::InlineReasoningMode;
+pub use reasoning::ReasoningStatusMode;
+pub use reasoning::TuiReasoning;
+
 pub const DEFAULT_OTEL_ENVIRONMENT: &str = "dev";
 pub const DEFAULT_MEMORIES_MAX_ROLLOUTS_PER_STARTUP: usize = 2;
 pub const DEFAULT_MEMORIES_MAX_ROLLOUT_AGE_DAYS: i64 = 10;
@@ -1043,6 +1048,9 @@ pub struct PromptHooks {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct Tui {
+    #[serde(default)]
+    pub reasoning: TuiReasoning,
+
     #[serde(default)]
     pub prompt_hooks: PromptHooks,
 

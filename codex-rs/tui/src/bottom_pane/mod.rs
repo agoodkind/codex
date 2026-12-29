@@ -2808,24 +2808,19 @@ impl BottomPane {
         {
             banner.visible.set(false);
         }
+        let (status_row, stop_hint) =
+            self.reasoning_status_row(options.reasoning_status, !views.is_empty());
         if let Some(view) = views.last() {
             let panel = if view.presentation() == ViewPresentation::Centered {
                 RenderableItem::Owned(Box::new(view_stack::ViewStack(views)))
             } else {
                 RenderableItem::Borrowed(view.as_ref())
             };
-            if let Some(status) = self.status_widget()
+            if let Some(status) = status_row
                 && view.view_id() == Some(STATUS_VIEW_ID)
             {
                 let mut flex = FlexRenderable::new();
-                flex.push(
-                    /*flex*/ 0,
-                    RenderableItem::Owned(Box::new(
-                        status
-                            .with_timer(&self.status_timer)
-                            .without_interrupt_hint(),
-                    )),
-                );
+                flex.push(/*flex*/ 0, RenderableItem::Owned(Box::new(status)));
                 flex.push(/*flex*/ 1, panel);
                 return RenderableItem::Owned(Box::new(flex));
             }
@@ -2840,20 +2835,18 @@ impl BottomPane {
                 flex.push(/*flex*/ 0, RenderableItem::Borrowed(banner));
             }
             let mut steer_status = None;
-            if let Some(status) = self.status_widget() {
-                let mut status = status.with_timer(&self.status_timer).with_insert_escape(
-                    self.composer_should_handle_vim_insert_escape(KeyCode::Esc.into()),
-                );
-                status.interrupt_binding = status
-                    .interrupt_binding
-                    .filter(|key| self.composer.can_show_interrupt_hint(*key));
+            let has_stop_hint = stop_hint.is_some();
+            if let Some(hint) = stop_hint {
+                flex.push(/*flex*/ 0, RenderableItem::Owned(Box::new(hint)));
+            }
+            if let Some(status) = status_row {
                 if self.pending_input_preview.pending_steers.is_empty() {
                     flex.push(/*flex*/ 0, RenderableItem::Owned(Box::new(status)));
                 } else {
                     steer_status = Some(status);
                 }
             }
-            if self.status.is_none()
+            if status_row.is_none()
                 && let Some(message) = &self.hook_status_message
             {
                 flex.push(
@@ -2866,7 +2859,7 @@ impl BottomPane {
             }
             // Avoid double-surfacing the same summary and avoid adding an extra
             // row while the status line is already visible.
-            if self.status_widget().is_none() && !self.unified_exec_footer.is_empty() {
+            if status_row.is_none() && !self.unified_exec_footer.is_empty() {
                 flex.push(
                     /*flex*/ 0,
                     RenderableItem::Borrowed(&self.unified_exec_footer),
@@ -2883,13 +2876,14 @@ impl BottomPane {
                 || !self.pending_input_preview.rejected_steers.is_empty();
             let needs_question_gap = options.question_preview && options.composer_gap.is_none();
             let has_pending_input = has_outgoing || needs_question_gap;
-            let has_status_or_footer = self.status_widget().is_some()
+            let has_status_or_footer = status_row.is_some()
+                || has_stop_hint
                 || self.hook_status_message.is_some()
                 || !self.unified_exec_footer.is_empty();
             let has_inline_previews =
                 has_pending_thread_approvals || has_outgoing || options.question_preview;
             let working_tip = options.working_tip.filter(|_| {
-                !has_inline_previews && question_editor.is_none() && self.status_widget().is_some()
+                !has_inline_previews && question_editor.is_none() && status_row.is_some()
             });
             if let Some(tip) = working_tip {
                 flex.push(/*flex*/ 1, RenderableItem::Borrowed(tip));

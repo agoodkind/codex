@@ -9,6 +9,8 @@ use crate::inline_visualization::InlineVisualizationContext;
 use crate::inline_visualization::MessageVisualizations;
 use crate::markdown_render::ListSpacing;
 
+mod inline_reasoning; // [ag] Keep overlapping summaries in chronological order.
+
 fn streamed_message_matches_completed(streamed: &str, completed: &str) -> bool {
     streamed == completed || streamed.strip_suffix('\n') == Some(completed)
 }
@@ -417,6 +419,7 @@ impl ChatWidget {
             return;
         }
         self.transcript.reasoning.append(&self.config.cwd, text);
+        self.refresh_inline_reasoning();
         self.bump_active_cell_revision();
         self.request_redraw();
     }
@@ -516,16 +519,22 @@ impl ChatWidget {
             if let Some(id) = &self.status_state.reasoning_item_id {
                 cell.set_source_item_id(id.clone());
             }
+            let position = inline.position;
             cell.finish_inline(inline);
-            let hidden = cell.is_transcript_only();
-            let cell: Box<dyn HistoryCell> = cell;
-            let result = match self.transcript.active_cell.as_mut().filter(|_| hidden) {
-                Some(active) => active.append_reasoning(cell),
-                None => Err(cell),
-            };
-            match result {
-                Ok(()) => self.bump_active_cell_revision(),
-                Err(cell) => self.add_boxed_history(cell),
+            if let Some(position) = position {
+                self.app_event_tx
+                    .send(AppEvent::UpdateInlineReasoning(position, cell));
+            } else {
+                let hidden = cell.is_transcript_only();
+                let cell: Box<dyn HistoryCell> = cell;
+                let result = match self.transcript.active_cell.as_mut().filter(|_| hidden) {
+                    Some(active) => active.append_reasoning(cell),
+                    None => Err(cell),
+                };
+                match result {
+                    Ok(()) => self.bump_active_cell_revision(),
+                    Err(cell) => self.add_boxed_history(cell),
+                }
             }
         }
         self.reasoning_buffer.clear();

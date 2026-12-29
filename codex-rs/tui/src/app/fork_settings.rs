@@ -13,6 +13,8 @@ use crate::legacy_core::config::edit::ConfigEditsBuilder;
 use crate::local_settings::LocalSettings;
 use codex_app_server_protocol::ProviderSettings;
 use codex_config::config_toml::ModelPickerPreference;
+use codex_config::types::InlineReasoningMode;
+use codex_config::types::ReasoningStatusMode;
 use std::time::Duration;
 
 impl App {
@@ -330,10 +332,17 @@ impl App {
             );
         }
         for (key, view) in self.thread_views.iter_mut() {
+            let chat = &mut view.chat_widget;
+            // The terminal uses one display preference across all connected backends.
+            if matches!(page, Page::InlineReasoning | Page::ReasoningStatus) {
+                chat.local_settings.tui.reasoning = resolved.tui.reasoning;
+                chat.config_panel_tui.reasoning = resolved.tui.reasoning;
+                chat.request_redraw();
+                continue;
+            }
             if key.is_some_and(|id| id.backend_id != server.backend_id()) {
                 continue;
             }
-            let chat = &mut view.chat_widget;
             chat.local_settings.adopt_fork(&resolved);
             chat.config_panel_tui.clone_from(&chat.local_settings.tui);
             if !resolved.tui.prompt_suggestions_enabled() {
@@ -373,6 +382,14 @@ fn local_edit(
     let value =
         match page {
             Page::Suggestions => toml_edit::value(text.parse::<bool>()?),
+            Page::InlineReasoning => {
+                serde_json::from_value::<InlineReasoningMode>(serde_json::json!(text))?;
+                toml_edit::value(text)
+            }
+            Page::ReasoningStatus => {
+                serde_json::from_value::<ReasoningStatusMode>(serde_json::json!(text))?;
+                toml_edit::value(text)
+            }
             Page::Hooks => {
                 if !text.bytes().enumerate().all(|(i, c)| {
                     c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
@@ -417,6 +434,8 @@ mod tests {
             (Page::Provider, "work"),
             (Page::SharedModel, "draft"),
             (Page::TitleModel, "title"),
+            (Page::InlineReasoning, "collapse_on_completion"),
+            (Page::ReasoningStatus, "hint"),
         ] {
             app.persist_fork_preference(&mut server, page, Some(value), false)
                 .await?;
@@ -433,8 +452,34 @@ mod tests {
         assert_eq!(reopened.tui.background.provider.as_deref(), Some("work"));
         assert_eq!(reopened.tui.suggestion_model(), Some("draft"));
         assert_eq!(reopened.tui.title_model(), Some("title"));
+        assert_eq!(
+            reopened.tui.reasoning.inline,
+            InlineReasoningMode::CollapseOnCompletion
+        );
+        assert_eq!(reopened.tui.reasoning.status, ReasoningStatusMode::Hint);
+        assert_eq!(
+            app.chat_widget.local_settings.tui.reasoning,
+            reopened.tui.reasoning
+        );
+        for (page, expected) in [
+            (
+                Page::InlineReasoning,
+                "Expanded by default, collapse on completion",
+            ),
+            (Page::ReasoningStatus, "Stop hint only"),
+        ] {
+            let menu = fork::menu(page, &reopened);
+            let current = menu.items.iter().find(|item| item.is_current).unwrap();
+            assert_eq!(menu.items.len(), 4);
+            assert_eq!(current.name, expected);
+        }
         let saved = std::fs::read(path.as_path())?;
-        for (page, value) in [(Page::Compaction, "100"), (Page::Hooks, "NAME=value")] {
+        for (page, value) in [
+            (Page::Compaction, "100"),
+            (Page::Hooks, "NAME=value"),
+            (Page::InlineReasoning, "hint"),
+            (Page::ReasoningStatus, "expanded"),
+        ] {
             assert!(
                 app.persist_fork_preference(&mut server, page, Some(value), false)
                     .await
@@ -442,6 +487,22 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read(path.as_path())?, saved);
+        app.persist_fork_preference(&mut server, Page::InlineReasoning, None, false)
+            .await?;
+        assert_eq!(
+            app.local_settings.tui.reasoning.inline,
+            InlineReasoningMode::Collapsed
+        );
+        assert_eq!(
+            app.local_settings.tui.reasoning.status,
+            ReasoningStatusMode::Hint
+        );
+        app.persist_fork_preference(&mut server, Page::ReasoningStatus, None, false)
+            .await?;
+        assert_eq!(
+            app.local_settings.tui.reasoning.status,
+            ReasoningStatusMode::Preview
+        );
         app.persist_fork_preference(&mut server, Page::Hooks, Some("REX_BLOCK"), true)
             .await?;
         app.persist_fork_preference(&mut server, Page::TitleModel, None, false)

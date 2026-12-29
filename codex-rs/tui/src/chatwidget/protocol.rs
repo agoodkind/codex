@@ -82,6 +82,7 @@ impl ChatWidget {
         {
             return;
         }
+        self.reserve_before_later_item(&notification);
         let was_replaying_turn_completion = self.thread_usage.replaying_turn_completion;
         if replay_kind.is_some()
             || matches!(
@@ -866,6 +867,7 @@ impl ChatWidget {
                         .reasoning
                         .timing(Some(notification.started_at_ms), None);
                     self.replace_reasoning_parts(summary, content);
+                    self.refresh_inline_reasoning();
                 }
             }
             ThreadItemPayload::Sleep(item)

@@ -11,7 +11,7 @@ use std::sync::Weak;
 use super::text::detail::Detail;
 use super::*;
 
-mod fork; // [ag] Draw collapsed hook reports.
+mod fork; // [ag] Draw controls for hook reports and reasoning summaries.
 
 const MIN_ENTRY_LIMIT: usize = 64;
 // Bound the work of the linear lookup even for exceptionally tall viewports.
@@ -128,6 +128,9 @@ fn cell_content_layout(
         return layout;
     }
     if presentation.disclosure {
+        if let Some(layout) = fork::reasoning(cell.as_ref(), width, presentation) {
+            return layout;
+        }
         if let Some(layout) = fork::blocked_hook(cell.as_ref(), width, presentation) {
             return layout;
         }
@@ -217,7 +220,8 @@ impl TranscriptView {
         full_content: bool,
         mode: HistoryRenderMode,
     ) -> CellPresentation {
-        let ids = cell.activity_ids();
+        let ids = self.disclosure.control_ids(cell);
+        self.disclosure.apply_reasoning_default(cell, &ids);
         let disclosure = !self.detailed && mode == HistoryRenderMode::Rich && !ids.is_empty();
         let manually_expanded = self.disclosure.is_expanded(&ids);
         let reveal_image = ids.is_empty() || manually_expanded || self.detailed;

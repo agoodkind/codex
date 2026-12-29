@@ -124,6 +124,7 @@ impl ChatWidget {
         if let Some((summary, content)) = parts {
             self.replace_reasoning_parts(summary, content);
         }
+        self.refresh_inline_reasoning();
     }
 
     /// The first reasoning update after resume can arrive without an item/started event.

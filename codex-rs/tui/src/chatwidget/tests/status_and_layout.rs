@@ -3795,7 +3795,7 @@ async fn status_widget_and_approval_modal_snapshot() {
     use crate::approval_events::ExecApprovalRequestEvent;
 
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    // Begin a running task so the status indicator would be active.
+    chat.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
     handle_turn_started(&mut chat, "turn-1");
     // Provide a deterministic header for the status line.
     handle_agent_reasoning_delta(&mut chat, "**Analyzing**");
@@ -3883,7 +3883,7 @@ async fn status_widget_and_approval_modal_snapshot() {
 #[tokio::test]
 async fn status_widget_active_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    // Activate the status indicator by simulating a task start.
+    chat.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
     handle_turn_started(&mut chat, "turn-1");
     // Provide a deterministic header via a bold reasoning chunk.
     handle_agent_reasoning_delta(&mut chat, "**Analyzing**");
@@ -5847,7 +5847,7 @@ async fn final_reasoning_then_message_without_deltas_are_rendered() {
 async fn deltas_then_same_final_message_are_rendered_snapshot() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
-    // Stream some reasoning deltas first.
+    chat.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
     handle_agent_reasoning_delta(&mut chat, "I will ");
     handle_agent_reasoning_delta(&mut chat, "first analyze the ");
     handle_agent_reasoning_delta(&mut chat, "request.");

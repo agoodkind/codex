@@ -170,7 +170,7 @@ async fn check_reasoning_replay(attached: bool, heading: &str) {
         assert!(!render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("Stale heading"));
         let transcript = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|event| match event {
-                AppEvent::InsertHistoryCell(cell)
+                AppEvent::InsertHistoryCell(cell) | AppEvent::UpdateInlineReasoning(_, cell)
                     if cell
                         .as_any()
                         .is::<crate::history_cell::ReasoningSummaryCell>() =>
@@ -599,7 +599,7 @@ async fn voice_handoff_replay_keeps_public_reasoning_and_hides_private_reasoning
     assert!(!activity.contains("private"), "{activity}");
     let summaries: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|event| match event {
-            AppEvent::InsertHistoryCell(cell)
+            AppEvent::InsertHistoryCell(cell) | AppEvent::UpdateInlineReasoning(_, cell)
                 if cell
                     .as_any()
                     .is::<crate::history_cell::ReasoningSummaryCell>() =>

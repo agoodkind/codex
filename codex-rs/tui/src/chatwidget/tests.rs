@@ -289,6 +289,7 @@ mod provider_weekly_quota;
 mod queue_keys;
 #[path = "tests/rate_limit_recovery_tests.rs"]
 mod rate_limit_recovery_tests;
+mod reasoning_status_modes; // [ag]
 #[path = "tests/reasoning_status_tests.rs"]
 mod reasoning_status_tests;
 #[path = "tests/replay_render_tests.rs"]

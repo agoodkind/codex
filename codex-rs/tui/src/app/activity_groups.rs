@@ -37,6 +37,34 @@ impl App {
 }
 
 impl ThreadView {
+    // [ag] Ignore late updates after the view clears or reloads its history.
+    pub(super) fn update_inline_reasoning(
+        &mut self,
+        output: &mut HistoryOutput<'_>,
+        position: uuid::Uuid,
+        cell: Box<dyn HistoryCell>,
+    ) {
+        let Some(index) = self.transcript_cells.iter().rposition(|entry| {
+            entry
+                .as_any()
+                .downcast_ref::<history_cell::InlineReasoning>()
+                .is_some_and(|summary| summary.position == Some(position))
+        }) else {
+            return;
+        };
+        let replacement: Arc<dyn HistoryCell> = cell.into();
+        let range = index..index + 1;
+        self.native_history
+            .consolidate(&self.transcript_cells[range.clone()], &replacement);
+        self.transcript_view
+            .replace_range(&self.transcript_cells, range.clone(), &replacement);
+        if let Some(Overlay::Transcript(overlay)) = output.overlay.as_deref_mut() {
+            overlay.regroup_cells(range, replacement.clone());
+        }
+        self.transcript_cells[index] = replacement;
+        output.redraw = true;
+    }
+
     pub(super) fn complete_background_command(
         &mut self,
         output: &mut HistoryOutput<'_>,
