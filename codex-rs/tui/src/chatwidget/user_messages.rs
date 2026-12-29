@@ -866,7 +866,7 @@ pub(crate) fn recalled_mentions(items: &[UserInput]) -> (Vec<MentionBinding>, Ve
     // Compare all positions in the wire text. Display text can omit context and shorten links.
     let mut raw_text = String::new();
     let mut text_parts = Vec::new();
-    for item in items {
+    for item in super::mcp_commands::visible_inputs(items) {
         if let UserInput::Text {
             text,
             text_elements,
@@ -1207,7 +1207,7 @@ impl ChatWidget {
         let mut local_images = Vec::new();
         let mut text_elements = Vec::new();
 
-        for item in items {
+        for item in super::mcp_commands::visible_inputs(items) {
             match item {
                 UserInput::Text {
                     text,

@@ -385,8 +385,9 @@ impl ChatWidget {
             });
         }
 
+        let mut mcp_context = String::new();
         if let Some(prepared_images) = prepared_images {
-            items.extend(prepared_images);
+            mcp_commands::split_prepared(prepared_images, &mut items, &mut mcp_context);
         } else {
             // [ag] Prepare explicit MCP commands and images once, before recording the turn.
             let requests = if matches!(
@@ -591,6 +592,7 @@ impl ChatWidget {
             Some("Thread model is unavailable. Wait for the thread to finish syncing or choose a model before sending input.".to_string())
         } else {
             let ide_heading = self.maybe_apply_ide_context(&mut items);
+            let ide_heading = mcp_commands::apply_context(&mut items, ide_heading, &mcp_context);
             selected_cloud_threads =
                 apply_task_references(&mut items, &mention_bindings, self.thread_id, ide_heading);
             // App-server counts the expanded text, including links and context.

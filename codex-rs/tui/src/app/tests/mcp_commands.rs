@@ -22,7 +22,14 @@ async fn ag_mcp_picker_submits_prompt_instructions() -> Result<()> {
                 "mcpServer/command/list" => json!({"commands":[{
                     "server":"tack","name":"tack_getting_started","description":"Orientation",
                     "skillUri":null,"arguments":[]
+                },{
+                    "server":"docs","name":"review","description":"Review",
+                    "skillUri":"skill://review/SKILL.md","arguments":[]
                 }]}),
+                "mcpServer/command/resolve" if params["server"] == "docs" => {
+                    assert_eq!(params["skillUri"], "skill://review/SKILL.md");
+                    json!({"text":"Review instructions"})
+                }
                 "mcpServer/command/resolve" => {
                     assert_eq!(params["server"], "tack");
                     assert_eq!(params["name"], "tack_getting_started");
@@ -65,6 +72,9 @@ async fn ag_mcp_picker_submits_prompt_instructions() -> Result<()> {
             app.chat_widget.composer_text_with_pending().trim(),
             "$tack:tack_getting_started"
         );
+        app.chat_widget
+            .handle_paste(" and $docs:review please".to_owned());
+        let draft = app.chat_widget.composer_text_with_pending().to_string();
         app.chat_widget.handle_key_event(KeyCode::Enter.into());
         loop {
             if let AppEvent::ImagesPrepared(id) = events.recv().await.unwrap() {
@@ -83,8 +93,18 @@ async fn ag_mcp_picker_submits_prompt_instructions() -> Result<()> {
                         _ => None,
                     })
                     .collect();
-                assert!(texts.iter().any(|text| text.contains("Orientation guide")));
-                assert!(texts.contains(&"$tack:tack_getting_started"));
+                let [prompt] = texts.as_slice() else {
+                    panic!("Expected one request with prompt and skill context");
+                };
+                assert!(prompt.contains("Orientation guide"));
+                assert!(prompt.contains("Review instructions"));
+                assert!(prompt.ends_with(&draft));
+                let display =
+                    crate::chatwidget::ChatWidget::user_message_display_from_inputs(&items);
+                assert_eq!(display.message, draft);
+                let (_, elements) = crate::chatwidget::recalled_mentions(&items);
+                assert_eq!(elements, display.text_elements);
+                assert_eq!(elements[0].byte_range.start, 0);
                 return;
             }
         }
