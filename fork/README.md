@@ -503,14 +503,16 @@ The importer records the stable snapshot ID in [upstream.txt](upstream.txt). It 
 
 Each sync run verifies the integration branch, its parents and the files it would merge. After the required checks pass, the bot requests a merge for the exact commit it verified. Each merge triggers one release regardless of how many upstream commits it includes.
 
-When Git reports a conflict, the bot keeps the current files and lists the conflicts on the pull request. The repository owner resolves the import in a worktree on the integration branch.
+The bot compares both sides of a Rust conflict with the previous release. It can combine independent imports, modules, methods and event alternatives. It also recognizes separate fields with matching defaults and resets. It accepts a file only when every conflict qualifies and the result parses as Rust.
 
-1. Run `python3 fork/resolve.py start`. The command applies the release snapshot, keeps the fork workflows, and records the new snapshot ID. It accepts the upstream version of each generated file and lists the other conflicts.
+If any conflict remains, the bot keeps the current files and lists the remaining work on the pull request. The repository owner needs [uv](https://docs.astral.sh/uv/) and a worktree on the integration branch.
+
+1. Run `uv run --project fork --locked python fork/resolve.py start`. The command applies the release snapshot, keeps the fork workflows and records the new snapshot ID. It stages the Rust files that qualify, accepts upstream versions of generated files and lists the remaining conflicts.
 2. Resolve and stage the listed files.
 3. Run `python3 fork/resolve.py finish`. The command updates `Cargo.lock` and writes the protocol, configuration, hook, and Python SDK schemas again.
 4. Review the staged changes, sign one resolution commit and push it to the integration branch.
 
-The fork tests use local Git repositories to check history restoration, release imports, conflict handling and retries. They also verify that the bot requests a merge only for the commit that passed the required checks.
+The fork tests replay three stable imports using the original Git history. They compare automatic resolutions with the files the fork merged and check that 13 conflicts that needed manual edits still require review. The tests also cover history restoration, partial resolutions, retries and the exact commit the bot requests to merge.
 
 The hourly sync does not write generated files because that step compiles upstream code. The sync job has a token that can push to this repository.
 

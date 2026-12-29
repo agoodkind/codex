@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TypedDict
 
 from releases import (
-    conflict_files,
     git,
     import_release,
     is_generated,
@@ -150,6 +149,7 @@ def prepare_branch(
         head = git("rev-parse", "FETCH_HEAD")
         candidate, resolved, base = verify_parents(branch, head, sources)
 
+    pending: list[str] = []
     expected: str | None
     if branch == REPAIR:
         expected = tree(base)
@@ -166,7 +166,7 @@ def prepare_branch(
     else:
         if not records_snapshot(base, git("rev-parse", f"{snapshot}^")):
             raise RuntimeError("Start the import from the previous stable release.")
-        expected = release_tree(snapshot, base, version)
+        expected, pending = release_tree(snapshot, base, version)
         changes = f"This PR integrates Codex {version} and keeps the fork workflows."
 
     blocked = expected is None
@@ -193,6 +193,7 @@ def prepare_branch(
     if branch == REPAIR and git("merge-tree", "--write-tree", MAIN, head) != tree(MAIN):
         raise RuntimeError("The history repair must leave all files unchanged.")
 
+    output("pending", json.dumps(pending))
     output("blocked", str(blocked).lower())
     output("head", head)
     output("title", title)
@@ -218,7 +219,7 @@ def required_checks(url: str) -> str:
 
 
 def report_import_conflicts(url: str, snapshot: str) -> str:
-    conflicts = conflict_files(f"{snapshot}^", "origin/main", snapshot)
+    conflicts: list[str] = json.loads(os.environ["PENDING"])
     files = [file for file in conflicts if not is_generated(file)]
     generated_count = len(conflicts) - len(files)
     file_list = "\n".join(f"- `{file}`" for file in files)

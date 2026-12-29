@@ -4,9 +4,19 @@ description: Restore the Rust caches and run the fork Rust unit tests and CLI in
 runs:
   using: composite
   steps:
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        version: "0.13.5"
+        enable-cache: false
+    - name: Fetch the fork and release snapshots for the conflict tests
+      shell: bash
+      run: >-
+        git fetch --no-tags --depth=90 origin
+        624304a63ec7ec12b868b3cc880fc0e2b640afd5
+        6ba7bf2967f8a4b2d26290d67a1b553c867f20eb
     - name: Test upstream integration
       shell: bash
-      run: python3 -m unittest discover -s fork -p test_sync.py
+      run: uv run --project fork --locked python -m unittest discover -s fork
     - uses: ./.github/actions/fork-rust-cache
     - shell: bash
       run: sudo apt-get update

@@ -1,0 +1,30 @@
+[project]
+name = "codex-fork-sync"
+version = "0.0.0"
+requires-python = ">=3.15"
+dependencies = ["pydantic>=2,<3", "tree-sitter>=0.25,<0.27", "tree-sitter-rust>=0.24,<0.26"]
+
+[dependency-groups]
+dev = ["mypy", "basedpyright", "ruff"]
+
+[tool.uv]
+package = false
+default-groups = []
+
+[tool.ruff]
+line-length = 90
+target-version = "py315"
+
+[tool.mypy]
+python_version = "3.15"
+strict = true
+plugins = ["pydantic.mypy"]
+disallow_any_explicit = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+
+[tool.basedpyright]
+pythonVersion = "3.15"
+typeCheckingMode = "strict"
