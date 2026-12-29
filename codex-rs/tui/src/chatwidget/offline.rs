@@ -160,11 +160,11 @@ impl ChatWidget {
         if self.fork.offline.failed {
             return wait;
         }
-        if !ready || self.fork.offline.store.is_some() || became_ready {
-            if let Err(error) = self.save_offline_input(server, thread).await {
-                self.offline_storage_error(error);
-                return wait;
-            }
+        if (!ready || self.fork.offline.store.is_some() || became_ready)
+            && let Err(error) = self.save_offline_input(server, thread).await
+        {
+            self.offline_storage_error(error);
+            return wait;
         }
         if ready && (became_ready || opening) {
             self.maybe_send_next_queued_input();

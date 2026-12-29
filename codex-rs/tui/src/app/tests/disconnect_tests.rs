@@ -666,8 +666,7 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
                     permissions,
                 )
                 .await
-                .err()
-                .expect("expected the previous writer");
+                .expect_err("expected the previous writer");
             let mut view = thread_open::ThreadOpenState::from_error(
                 &error,
                 id,

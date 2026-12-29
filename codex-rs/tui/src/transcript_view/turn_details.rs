@@ -62,12 +62,12 @@ impl TurnRow {
             _ => return TextLayout::new(auxiliary, width),
         };
         let first_open = self.first_command().is_some_and(|id| opened.contains(id));
-        if let Some(id) = command
+        if command.is_some()
             && let Some(cell) = cell
             && (expanded || group.is_none())
             && tools::uses_details(cell)
         {
-            return self.tool_layout(cell, id, width, expanded, auxiliary, bidi_layout, opened);
+            return self.tool_layout(cell, width, expanded, auxiliary, bidi_layout, opened);
         }
         let mut lines = Vec::new();
         let mut first = None;

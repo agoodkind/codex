@@ -51,7 +51,6 @@ impl TurnRow {
     pub(super) fn tool_layout(
         &self,
         cell: &dyn HistoryCell,
-        id: &str,
         width: u16,
         expanded: bool,
         auxiliary: Vec<HyperlinkLine>,
@@ -85,7 +84,7 @@ impl TurnRow {
             if index != 0 {
                 body.control(key.clone(), label);
             } else if nested {
-                first = Some((id.to_owned(), label));
+                first = Some((key.clone(), label));
             } else if group.is_none() {
                 header = format!("  {label}");
             }
