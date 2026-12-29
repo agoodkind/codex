@@ -379,6 +379,7 @@ impl ChatWidget {
                 Ok(Vec::new())
             };
             if (self.snapshot_local_images && !local_images.is_empty())
+                || image_submission::needs_conversion(&local_images)
                 || !matches!(&requests, Ok(entries) if entries.is_empty())
             {
                 self.prepare_submission(

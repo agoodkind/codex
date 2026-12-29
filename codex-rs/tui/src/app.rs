@@ -269,6 +269,7 @@ pub(crate) use new_session::has_launch_setting;
 mod archived_thread;
 mod clipboard;
 mod footer_selection;
+pub(crate) mod image_previews; // [ag] Handle clicks on draft and sent attachments.
 mod native_history;
 mod owned_transcript;
 mod pending_interactive_replay;
@@ -1012,6 +1013,9 @@ impl App {
             base_command_copy,
             queued_prompt_needs_draw,
         } = incoming;
+        if self.handle_preview_input(tui, app_server, &event) {
+            return Ok(None);
+        }
         if let TuiEvent::Mouse(mouse) = &event
             && (self.key_chord_matcher.is_pending() || self.chat_widget.quick_dial_menu_open())
             && !matches!(
@@ -1835,6 +1839,7 @@ impl App {
         });
         self.chat_widget
             .prepare_composer_images(protocol, cell_size, &tui.frame_requester());
+        self.configure_attachment_previews();
         protocol
     }
 

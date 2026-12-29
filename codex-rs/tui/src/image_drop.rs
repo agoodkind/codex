@@ -3,8 +3,10 @@
 //! URL may stop working as soon as the terminal acknowledges completion.
 
 use crate::clipboard_paste::MAX_PASTED_IMAGE_BYTES;
+use crate::clipboard_paste::PastedImages;
 use crate::clipboard_paste::stage_images;
 use crate::image_decode::decode_oriented;
+use crate::image_decode::heif;
 use anyhow::Context;
 use anyhow::ensure;
 use base64::Engine;
@@ -23,7 +25,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use tempfile::TempPath;
 use url::Url;
 
-pub(crate) const ENABLE: &[u8] = b"\x1b]72;t=a;text/uri-list image/png image/jpeg\x1b\\";
+pub(crate) const ENABLE: &[u8] =
+    b"\x1b]72;t=a;text/uri-list image/png image/jpeg image/heic image/heif image/heiv\x1b\\";
 pub(crate) const DISABLE: &[u8] = b"\x1b]72;t=A\x1b\\";
 const MAX_LIST_BYTES: usize = 1024 * 1024;
 const FILES: &str = "text/uri-list";
@@ -145,14 +148,21 @@ impl DropSession {
         }
         // Moves can omit the list. The release always supplies the final order.
         if released || !types.is_empty() || cell(header).is_none() {
-            self.offered = [FILES, "image/png", "image/jpeg"]
-                .into_iter()
-                .find_map(|mime| {
-                    types
-                        .split_ascii_whitespace()
-                        .position(|t| t == mime)
-                        .map(|index| (index + 1, mime))
-                });
+            self.offered = [
+                FILES,
+                "image/png",
+                "image/jpeg",
+                "image/heic",
+                "image/heif",
+                "image/heiv",
+            ]
+            .into_iter()
+            .find_map(|mime| {
+                types
+                    .split_ascii_whitespace()
+                    .position(|t| t == mime)
+                    .map(|index| (index + 1, mime))
+            });
         }
         let copy =
             can_accept && cell(header).is_some() && matches!(field(header, "o"), Some("1" | "3"));
@@ -236,6 +246,9 @@ impl Transfer {
             self.file.read_to_string(&mut list)?;
             return stage_files(&list).map(Outcome::Images);
         }
+        if matches!(self.mime, "image/heic" | "image/heif" | "image/heiv") {
+            return Ok(Outcome::Images(vec![stage_heif(&mut self.file)?]));
+        }
         let format = ImageFormat::from_mime_type(self.mime).context("unsupported image format")?;
         let reader = ImageReader::with_format(BufReader::new(&self.file), format);
         Ok(Outcome::Images(vec![stage(reader)?]))
@@ -281,18 +294,22 @@ fn stage_files(list: &str) -> anyhow::Result<Vec<TempPath>> {
             .to_file_path()
             .map_err(|()| anyhow::anyhow!("expected a local file URL"))?;
         ensure!(path.is_file(), "expected a regular image file");
-        let file = File::options()
+        let mut file = File::options()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
-            .open(path)?;
+            .open(&path)?;
         let meta = file.metadata()?;
         ensure!(meta.is_file(), "expected a regular image file");
         ensure!(
             meta.len() <= remaining,
             "images exceed the 1 GiB input limit"
         );
-        let reader = ImageReader::new(BufReader::new(file)).with_guessed_format()?;
-        let image = stage(reader)?;
+        let image = if heif::has_extension(&path) {
+            stage_heif(&mut file)?
+        } else {
+            let reader = ImageReader::new(BufReader::new(file)).with_guessed_format()?;
+            stage(reader)?
+        };
         remaining = remaining
             .checked_sub(meta.len().max(image.metadata()?.len()))
             .context("images exceed the 1 GiB input limit")?;
@@ -300,6 +317,11 @@ fn stage_files(list: &str) -> anyhow::Result<Vec<TempPath>> {
     }
     ensure!(!images.is_empty(), "the drop did not contain an image");
     Ok(images)
+}
+
+fn stage_heif(file: &mut File) -> io::Result<TempPath> {
+    heif::check_file(file)?;
+    PastedImages::stage(file, ".heic", Ok)
 }
 
 fn stage(reader: ImageReader<impl io::BufRead + Seek>) -> anyhow::Result<TempPath> {

@@ -1044,6 +1044,26 @@ pub struct PromptHooks {
     pub share_env: Vec<String>,
 }
 
+// [ag] Attachment thumbnails use the preferred height when the pane has room.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ImagePreviewSize {
+    #[default]
+    Small,
+    Medium,
+    Large,
+}
+
+impl ImagePreviewSize {
+    pub fn rows(self) -> u16 {
+        match self {
+            Self::Small => 3,
+            Self::Medium => 6,
+            Self::Large => 9,
+        }
+    }
+}
+
 /// Collection of settings that are specific to the TUI.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -1104,6 +1124,10 @@ pub struct Tui {
     pub background: BackgroundModels,
     #[serde(default)]
     pub chat_titles: ChatTitles,
+
+    /// Preferred attachment thumbnail size in drafts and sent messages.
+    #[serde(default)]
+    pub image_preview_size: ImagePreviewSize,
 
     /// The 2026 recap has been watched or explicitly dismissed on this device.
     #[serde(default)]

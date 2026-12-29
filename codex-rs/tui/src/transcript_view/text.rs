@@ -56,6 +56,7 @@ use ratatui::text::Line;
 /// One cell's logical text and its width-dependent display rows.
 pub(crate) struct TextLayout {
     tools: Vec<tools::ToolRow>, // [ag] Controls and images within grouped calls.
+    pub(super) attachments: Option<Box<attachments::Strip>>, // [ag] Sent image previews.
     blocks: std::sync::OnceLock<blocks::BlockIndex>,
     pub(super) image: Option<std::sync::Arc<crate::transcript_image::TranscriptImage>>,
     pub(super) tool_image: Option<Box<super::image_requests::Request>>,
@@ -81,6 +82,7 @@ pub(crate) struct TextLayout {
     disclosure_control: Option<DisclosureControl>,
 }
 
+pub(super) mod attachments; // [ag] Keep attachment tiles outside selectable prompt text.
 pub(super) mod tools; // [ag] Keep per-call controls outside the source text.
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1342,6 +1344,7 @@ impl TextLayout {
         Self {
             blocks: Default::default(),
             tools: Vec::new(),
+            attachments: None, // [ag] Only user prompts can add attachment rows.
             image: None,
             tool_image: None,
             image_left_aligned: false,

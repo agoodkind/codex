@@ -92,7 +92,12 @@ impl TranscriptImages {
     /// Return the cell whose cached text layout can now include a preview.
     pub(super) fn poll(&mut self) -> Option<Weak<dyn HistoryCell>> {
         let (request, pixels) = self.loading.poll()?;
-        let updated = pixels.preview.as_ref().and_then(|_| request.reply.clone());
+        // [ag] A user thumbnail arrives at its final size.
+        let updated = if pixels.preview.is_some() || pixels.fitted.is_some() {
+            request.reply.clone()
+        } else {
+            None
+        };
         self.cache.push((request, pixels));
         updated
     }
@@ -133,6 +138,10 @@ impl TranscriptImages {
         let generated = request.independent_of_workspace();
         let allowed = async move { generated || local_workspace.await };
         self.loading.start(frames, allowed, move || {
+            if let Some(pixels) = request.user_pixels() {
+                // [ag] Reuse this view's authorized loader.
+                return (request, pixels);
+            }
             let file = request
                 .reply
                 .as_ref()

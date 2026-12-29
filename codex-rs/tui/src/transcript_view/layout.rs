@@ -167,6 +167,7 @@ fn is_rich_user_prompt(cell: &dyn HistoryCell, mode: HistoryRenderMode) -> bool 
 #[derive(Default)]
 pub(super) struct LayoutCache {
     pub(super) images: image_requests::TranscriptImages,
+    pub(super) previews: text::attachments::Settings, // [ag] Size and expansion in this view.
     entries: Vec<CachedLayout>,
     viewport_height: u16,
     document_resize_preview: bool,
@@ -310,6 +311,7 @@ impl TranscriptView {
             .and_then(|snapshot| snapshot.pinned.get(&key))
             // Inline markdown images still refresh after selection releases.
             .filter(|layout| self.selection.is_some() || !layout.has_markdown_images)
+            .filter(|layout| self.selection.is_some() || layout.attachments.is_none()) // [ag] Refresh thumbnail rows during scroll.
             .cloned()
         {
             if layout.tool_image.is_some() {
@@ -492,6 +494,10 @@ impl LayoutCache {
     }
 
     pub(super) fn begin_frame(&mut self, viewport_height: u16, cell_size: Option<(u32, u32)>) {
+        if self.viewport_height != viewport_height {
+            // [ag] Fit user thumbnails to the available height.
+            self.refresh_previews();
+        }
         self.viewport_height = viewport_height;
         self.trim_to_viewport();
         self.frame = self.frame.wrapping_add(/*rhs*/ 1);
@@ -532,7 +538,8 @@ impl LayoutCache {
         let source = Arc::downgrade(cell);
         let animation_tick = cell.transcript_animation_tick();
         if let Some(index) = self.entries.iter().position(|entry| {
-            (entry.width == width || self.document_resize_preview)
+            (entry.width == width
+                || (self.document_resize_preview && entry.layout.attachments.is_none()))
                 && entry.presentation == presentation
                 && entry.source.ptr_eq(&source)
                 && (entry.rendered_frame == self.frame
@@ -555,6 +562,15 @@ impl LayoutCache {
         let mut layout = render();
         if let Some(protocol) = presentation.image_protocol {
             layout.attach_tool_images(Some(cell), protocol, self.cell_size(), &mut self.images);
+            // [ag] Keep sent previews independent of the prompt text.
+            layout.attach_user_images(
+                cell,
+                protocol,
+                self.cell_size(),
+                self.viewport_height,
+                &self.previews,
+                &mut self.images,
+            );
         }
         if (!presentation.summarized || presentation.expanded)
             && let Some(protocol) = presentation.image_protocol
@@ -640,6 +656,12 @@ impl LayoutCache {
             return visible;
         }
         self.get(cell, width, presentation, render).row_count() > 0
+    }
+
+    pub(super) fn refresh_previews(&mut self) {
+        // [ag] Reuse unrelated transcript entries.
+        self.entries
+            .retain(|entry| entry.layout.attachments.is_none());
     }
 
     pub(super) fn clear_summaries(&mut self) {

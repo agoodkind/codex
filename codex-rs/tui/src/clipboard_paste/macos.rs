@@ -35,6 +35,19 @@ fn first_image(items: &NSArray<NSPasteboardItem>) -> Option<DynamicImage> {
             return Some(image);
         }
 
+        // [ag] A pasteboard owner can offer a HEIF still without a TIFF copy.
+        for ty in [
+            ns_string!("public.heic"),
+            ns_string!("public.heif"),
+            ns_string!("public.heiv"),
+        ] {
+            if types.containsObject(ty)
+                && let Some(data) = item.dataForType(ty)
+                && let Ok(image) = crate::image_decode::heif::decode(&data.to_vec())
+            {
+                return Some(image);
+            }
+        }
         // For JPEG and TIFF, respect the owner's order. arboard reads the first TIFF.
         for ty in types {
             if *ty == *ns_string!("public.tiff") {

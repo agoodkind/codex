@@ -3247,6 +3247,14 @@
       },
       "type": "object"
     },
+    "ImagePreviewSize": {
+      "enum": [
+        "small",
+        "medium",
+        "large"
+      ],
+      "type": "string"
+    },
     "InlineReasoningMode": {
       "enum": [
         "collapsed",
@@ -6222,6 +6230,15 @@
           "default": true,
           "description": "Own the fullscreen transcript, including scrolling, selection, and search. Defaults to `true`; alternate-screen restrictions take precedence.",
           "type": "boolean"
+        },
+        "image_preview_size": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ImagePreviewSize"
+            }
+          ],
+          "default": "small",
+          "description": "Preferred attachment thumbnail size in drafts and sent messages."
         },
         "keymap": {
           "allOf": [

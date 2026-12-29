@@ -93,6 +93,7 @@ pub(in crate::transcript_view) fn visible_requests(
         .iter()
         .take_while(move |image| image.label.start <= end)
         .map(|image| &image.request)
+        .chain(layout.attachment_requests(rows.clone())) // [ag] Only decode visible prompts.
         .chain(layout.tool_requests(rows))
         .chain(layout.tool_image.as_deref())
 }
