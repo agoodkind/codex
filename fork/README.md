@@ -322,7 +322,13 @@ Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Cod
 | `medium` | 12 | 6 |
 | `large` | 18 | 9 |
 
-In fullscreen mode, click a thumbnail to expand it in place. Click the expanded image to collapse it. Select **Fullscreen** to fit the image to the terminal or **Open externally** to open it in the desktop viewer. Press **Esc** to return from fullscreen or collapse the expanded image.
+In fullscreen mode, Codex reserves one column on each side of the image for controls. Hover over a thumbnail, expanded image, or lightbox to show its controls. The terminal uses its own font and keeps the surrounding background. Moving the pointer away hides the controls without changing the image size.
+
+Click **×** in the upper-left corner of a draft image to remove it. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
+
+Click the body of a thumbnail to expand it in place. Click the expanded image to collapse it. The lower-right ⤢ arrow opens the image in a lightbox over the conversation. Click the upper-right ↗ arrow on a thumbnail, expanded image, or lightbox to open the attachment in the system viewer.
+
+Press **Esc** or click elsewhere in the lightbox to return to the previous view. Press **Esc** again to collapse an expanded image.
 
 Codex reads large PNG screenshots one row at a time for previews. For HEIF photos with a `.heic`, `.heiv`, or `.heif` extension, Codex converts the primary image to PNG for the model and leaves the original file intact.
 
@@ -655,7 +661,7 @@ Fork Rust tests:
 | Recent conversation history | `ag_compact_keeps_parallel_tool_exchanges_together`, `ag_compact_excludes_instructions_and_keeps_whole_messages`, `ag_compact_retries_without_publishing_oversized_summaries`, `ag_compact_background_preserves_recent_history` |
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
 | Image drops in split chats | `ag_image_drop_focuses_the_chat_under_the_pointer`, `ag_only_a_terminal_reply_enables_image_drops`, `ag_fragmented_drop_reports_preserve_keyboard_input_and_paste`, `ag_drop_copies_local_files_before_acknowledging_the_release`, `ag_drop_cancels_invalid_releases_and_ignores_late_data`, `ag_drop_rejects_remote_urls_and_corrupt_images` |
-| Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. |
+| Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
 | Side chat forks | `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |

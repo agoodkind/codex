@@ -19,6 +19,7 @@ pub(crate) enum SidebarTab {
 
 /// Adjacent tabs have one unpainted, noninteractive terminal column between them.
 const TAB_GAP: u16 = 1;
+pub(crate) const CLOSE_GLYPH: &str = "×";
 const CLOSE_WIDTH: u16 = 3;
 const MIN_TAB_WIDTH: u16 = 12;
 const MAX_TAB_WIDTH: u16 = 22;
@@ -156,7 +157,10 @@ impl<'a, Id: Copy + Eq> TabStrip<'a, Id> {
             match target {
                 TabTarget::Tab(id) => paint(id, rect, tab_style(id), buf),
                 TabTarget::Close(id) => {
-                    Line::from(" × ").style(tab_style(id)).render(rect, buf);
+                    Line::from(CLOSE_GLYPH)
+                        .centered()
+                        .style(tab_style(id))
+                        .render(rect, buf);
                 }
                 TabTarget::Overflow { glyph, .. } => {
                     let arrow = if hovered {

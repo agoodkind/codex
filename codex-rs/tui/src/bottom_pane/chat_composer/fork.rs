@@ -60,6 +60,43 @@ impl ForkState {
 }
 
 impl ChatComposer {
+    /// Remove the attached element, leaving typed text that resembles its label intact.
+    pub(in crate::bottom_pane) fn remove_draft_image(
+        &mut self,
+        image: &crate::bottom_pane::LocalImageAttachment,
+    ) -> bool {
+        self.flush_pending_paste_burst();
+        if !self.attachments.local_images.contains(image) {
+            return false;
+        }
+        let textarea = &self.draft.textarea;
+        let Some(mut range) = textarea
+            .text_element_ranges()
+            .find(|range| textarea.text()[(*range).clone()] == image.placeholder)
+            .cloned()
+        else {
+            return false;
+        };
+        // Drop the space added by path paste unless it separates two words.
+        let left = &textarea.text()[..range.start];
+        let right = &textarea.text()[range.end..];
+        if right.starts_with(' ')
+            && (left.is_empty() || left.ends_with(char::is_whitespace) || right == " ")
+        {
+            range.end += 1;
+        }
+        let started = self.begin_direct_edit();
+        let before = self.draft.textarea.element_payloads();
+        self.draft.textarea.replace_range(range, "");
+        self.reconcile_deleted_elements(before);
+        self.draft.textarea_state.get_mut().follow_cursor();
+        self.sync_popups();
+        if started {
+            self.finish_edit();
+        }
+        true
+    }
+
     pub(super) fn new_chat_query(&self, query: &str) -> bool {
         !matches!(self.popups.active, ActivePopup::MentionV2(_))
             || self.popups.current_file_query.as_deref() != Some(query)

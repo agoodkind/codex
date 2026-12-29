@@ -1,23 +1,35 @@
 //! [ag] Size and render attachments from the original pixels for either chat surface.
+mod corners;
 use super::TranscriptImage;
 use super::local::ImageFile;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::image_decode::Preview;
 use crate::pets::ImageProtocol;
 use base64::Engine;
+pub(crate) use corners::Corners;
 use ratatui::layout::Rect;
 use std::path::Path;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Attachment {
+    // Multiple placeholders can refer to the same file.
+    Draft(Arc<LocalImageAttachment>),
     File(Arc<Path>),
     Data(Arc<str>),
 }
 
 impl Attachment {
+    pub(crate) fn viewer_source(self) -> Self {
+        match self {
+            Self::Draft(image) => Self::File(image.path.as_path().into()),
+            source => source,
+        }
+    }
+
     pub(crate) fn preview(&self) -> Option<Preview> {
         match self {
+            Self::Draft(image) => ImageFile::at(&image.path)?.read_attachment(),
             Self::File(path) => ImageFile::at(path)?.read_attachment(),
             Self::Data(_) => crate::image_decode::preview_bytes(&self.embedded_bytes()?).ok(),
         }
@@ -37,6 +49,7 @@ impl Attachment {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
+    Remove,
     Toggle,
     Fullscreen,
     External,
@@ -48,6 +61,29 @@ pub(crate) struct Hit {
     pub(crate) area: Rect,
     pub(crate) attachment: Attachment,
     pub(crate) action: Action,
+    pub(crate) hover: Rect,
+    pub(crate) label: &'static str,
+}
+
+impl Hit {
+    pub(crate) fn paint(
+        &self,
+        point: ratatui::layout::Position,
+        buffer: &mut ratatui::buffer::Buffer,
+    ) {
+        if !self.hover.contains(point)
+            || self.label.is_empty()
+            || !buffer.area.contains(self.area.as_position())
+        {
+            return;
+        }
+        let style = if self.area.width == 1 {
+            ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::BOLD)
+        } else {
+            crate::style::secondary_text_style().add_modifier(ratatui::style::Modifier::UNDERLINED)
+        };
+        buffer.set_string(self.area.x, self.area.y, self.label, style);
+    }
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +211,13 @@ impl Layout {
         )
     }
 
+    pub(crate) fn hover_area(&self, tile: Rect) -> Rect {
+        Rect {
+            height: tile.height.saturating_add(u16::from(self.expanded)),
+            ..tile
+        }
+    }
+
     pub(crate) fn controls(&self, area: Rect) -> Vec<(Rect, &'static str, Action)> {
         if !self.expanded {
             return Vec::new();
@@ -210,6 +253,7 @@ pub(crate) fn render_attachment(
 
 #[derive(Default)]
 pub(crate) struct Draft {
+    pub(crate) interactive: bool,
     pub(crate) preferred: u16,
     pub(crate) expanded: Option<Attachment>,
     pub(crate) hits: std::cell::RefCell<Vec<Hit>>,
@@ -224,7 +268,9 @@ impl Draft {
     ) -> Layout {
         let count = images.len();
         let expanded = match &self.expanded {
-            Some(Attachment::File(path)) => images.position(|image| image.path == path.as_ref()),
+            Some(Attachment::Draft(selected)) => {
+                images.position(|image| image == selected.as_ref())
+            }
             _ => None,
         };
         Layout::new(width, height, count, self.preferred.max(3), expanded)

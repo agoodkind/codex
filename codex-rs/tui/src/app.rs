@@ -1839,7 +1839,7 @@ impl App {
         });
         self.chat_widget
             .prepare_composer_images(protocol, cell_size, &tui.frame_requester());
-        self.configure_attachment_previews();
+        self.configure_attachment_previews(tui.is_owned_screen());
         protocol
     }
 

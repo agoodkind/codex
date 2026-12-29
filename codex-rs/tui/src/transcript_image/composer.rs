@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::attachments::Action;
 use super::attachments::Attachment;
+use super::attachments::Corners;
 use super::attachments::Hit;
 use image::Rgba;
 use image::RgbaImage;
@@ -129,7 +130,13 @@ impl ComposerImages {
             .draft
             .layout(area.width, area.height, ordered.iter().copied())
             .fit_terminal(self.style.protocol, Some(self.style.cell_size));
-        let extent = (layout.columns, layout.rows);
+        let corners = if self.draft.interactive {
+            Corners::Draft
+        } else {
+            Corners::Hidden
+        };
+        let inner = corners.image_area(layout.tile(area, layout.start));
+        let extent = (inner.width, inner.height);
         let current = TileStyle {
             extent,
             ..self.style
@@ -173,22 +180,20 @@ impl ComposerImages {
             });
             let mut tile = Rect::new(x, area.y, layout.columns, layout.rows);
             if let Some(image) = image {
-                let source = Attachment::File(attachment.path.as_path().into());
+                let source = Attachment::Draft(Arc::new(attachment.clone()));
+                let hover = layout.hover_area(tile);
                 hits.push(Hit {
                     owner: None,
-                    area: tile,
+                    hover,
+                    label: "",
+                    area: corners.image_area(tile),
                     attachment: source.clone(),
                     action: Action::Toggle,
                 });
-                for (rect, text, action) in layout.controls(area) {
-                    buf.set_string(
-                        rect.x,
-                        rect.y,
-                        text,
-                        crate::style::secondary_text_style()
-                            .add_modifier(ratatui::style::Modifier::UNDERLINED),
-                    );
+                for (rect, text, action) in corners.buttons(tile).chain(layout.controls(area)) {
                     hits.push(Hit {
+                        hover,
+                        label: text,
                         owner: None,
                         area: rect,
                         attachment: source.clone(),
@@ -197,18 +202,32 @@ impl ComposerImages {
                 }
                 placements.push(ImagePlacement {
                     image,
-                    area: tile,
+                    area: corners.image_area(tile),
                     first_row: 0,
                     file: None,
                     terminal_id: None,
                 });
             } else if failed {
-                missing.push(layout.missing_label(area, &mut tile, slot, &attachment.placeholder));
+                let label = layout.missing_label(area, &mut tile, slot, &attachment.placeholder);
+                missing.push((label, tile, attachment));
             }
             x = tile.right().saturating_add(1);
         }
         if !placements.is_empty() {
-            for (column, label) in missing {
+            for ((column, label), tile, attachment) in missing {
+                if let Some((button, glyph, action)) = corners
+                    .buttons(tile)
+                    .find(|(_, _, action)| *action == Action::Remove)
+                {
+                    hits.push(Hit {
+                        hover: tile,
+                        label: glyph,
+                        owner: None,
+                        area: button,
+                        action,
+                        attachment: Attachment::Draft(Arc::new(attachment.clone())),
+                    });
+                }
                 buf.set_string(column, area.y + layout.rows / 2, label, style);
             }
         }
