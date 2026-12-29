@@ -67,6 +67,7 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         models: None,
         group: None,
         account: None,
+        git_co_author: None,
         discover_models: None,
         usage_url: None,
         env_key: None,

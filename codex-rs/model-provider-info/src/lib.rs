@@ -39,6 +39,7 @@ use std::time::Duration;
 // [ag] Configured models, reasoning settings, and account labels.
 mod fork;
 pub use fork::ConfiguredModel;
+pub use fork::GitCoAuthor;
 pub use fork::ModelReasoningSettings;
 mod capabilities;
 mod gateway_oauth;
@@ -185,6 +186,9 @@ pub struct ModelProviderInfo {
     /// [ag] Account label under the group heading. The model picker still uses name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// [ag] Use this Git co-author when workspace attribution is enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_co_author: Option<GitCoAuthor>,
     /// Also list models from the provider's catalog. Defaults to true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discover_models: Option<bool>,
@@ -357,6 +361,7 @@ impl ModelProviderInfo {
     /// Call this on the override before merging it with the built-in provider.
     pub fn validate_bedrock_override(&self) -> Result<(), String> {
         let unsupported_fields = Self {
+            git_co_author: None, // [ag]
             base_url: None,
             auth: None,
             aws: None,
@@ -856,9 +861,17 @@ pub fn merge_configured_model_providers(
     configured_model_providers: HashMap<String, ModelProviderInfo>,
 ) -> Result<HashMap<String, ModelProviderInfo>, String> {
     for (key, mut provider) in configured_model_providers {
+        // [ag] Keep the built-in connection settings for attribution-only entries.
+        if let Some(built_in) = model_providers.get_mut(&key)
+            && let Some(author) = provider.git_co_author.take()
+        {
+            built_in.git_co_author = Some(author);
+            if provider == ModelProviderInfo::default() {
+                continue;
+            }
+        }
         if key == "openai" {
             // Keep the built-in identity, inference routing, and authentication.
-            // Only catalog routing is configurable through this provider entry.
             if let Some(catalog_url) = provider.model_catalog_url.take()
                 && let Some(built_in_provider) = model_providers.get_mut(&key)
             {
@@ -920,6 +933,7 @@ pub fn merge_gcp_provider_overrides(
         .and_then(|()| overrides.validate())
         .map_err(|message| format!("model_providers.{GCP_PROVIDER_ID} {message}"))?;
     let base_url = overrides.base_url.take();
+    let git_co_author = overrides.git_co_author.take(); // [ag]
     let auth = overrides.auth.take();
     let credential_file = overrides.credential_file.take();
     let http_headers = overrides.http_headers.take();
@@ -933,6 +947,9 @@ pub fn merge_gcp_provider_overrides(
     }
 
     if let Some(provider) = built_in {
+        if git_co_author.is_some() {
+            provider.git_co_author = git_co_author;
+        }
         provider.project_id = project_id;
         provider.location = location;
         provider.credential_file = credential_file;

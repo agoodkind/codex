@@ -137,6 +137,14 @@ default = "medium"
 supports_summary = true
 ```
 
+When the workspace enables Git attribution, Codex asks the active provider to include its configured co-author in commit messages. To credit Gemini, add this line to the existing `[model_providers.gemini]` table.
+
+```toml
+git_co_author = "Gemini <gemini-code-assist@google.com>"
+```
+
+Use one name and email address on a single line. Codex supplies the `Co-authored-by:` prefix. Providers that omit this setting use `Codex <noreply@openai.com>`. Switching providers changes the commit instructions on the next turn. This setting does not enable attribution or change the pull request credit.
+
 OpenAI’s CLI and the ChatGPT app read the same `~/.codex/config.toml` file and require this table format. Codex also accepts the `[[model_providers]]` list from version 0.179.0+ag.38 and keeps that format when it saves changes.
 
 Codex uses the explicit list for Work and requests the Personal catalog from the provider’s models endpoint. A provider can also specify `model_catalog_url` for a Codex catalog. A standard model list supplies IDs only. Codex filters known incompatible model families and treats unfamiliar models as text models. By default, Codex combines discovered models and configured models by ID. Explicit settings override matching catalog entries. Set `discover_models = false` to use only configured entries.
@@ -686,6 +694,7 @@ Fork Rust tests:
 | Side chat forks | `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | Model preferences and loading | `ag_fork_settings_save_and_clear_provider_preference`, `ag_fork_model_search_matches_name_id_and_automatic`, `ag_model_picker_highlights_preferences_without_switching_until_acceptance`, `ag_picker_preserves_chat_choices_and_ignores_other_accounts_and_missing_models`, `ag_pending_provider_shows_loading_until_discovery_fails` |
+| Git co-authors by provider | `ag_git_co_author_preserves_builtin_provider_settings`, `ag_git_co_author_rejects_invalid_identities`, `ag_git_attribution_follows_the_selected_provider`, `ag_git_attribution_refreshes_retained_instructions_after_compaction` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
 | [Provider history after a restart](../codex-rs/core/src/client/provider_replay_tests.rs) | `ag_provider_replay_restores_legacy_paginated_fork_input`, `ag_provider_replay_keeps_only_child_outputs_across_compaction_and_switch_back` |
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |

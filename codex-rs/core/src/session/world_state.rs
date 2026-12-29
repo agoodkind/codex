@@ -600,6 +600,10 @@ impl Session {
         }
         let environments = step_context.environments.all_selections();
         let previous_world_state = self.state.lock().await.history.world_state_checkpoint();
+        // [ag] Use the provider that runs this turn, including after a provider switch.
+        if let Some(author) = &turn_context.provider.info().git_co_author {
+            step_context.extension_data.insert(author.clone());
+        }
         for contributor in self.services.extensions.context_contributors() {
             let started = std::time::Instant::now();
             let sections = contributor

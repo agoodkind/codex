@@ -1,6 +1,9 @@
 //! [ag] Fork settings in `config.toml`, and the formats that earlier fork releases wrote.
 
 use super::is_reserved_model_provider_id;
+
+#[cfg(test)]
+mod git_co_author_tests; // [ag]
 use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::openai_models::ReasoningEffort;
 use schemars::JsonSchema;

@@ -3833,6 +3833,10 @@
           ],
           "description": "OAuth settings, a table of named OAuth sign-ins, or a credential export command. Named sign-ins send distinct headers for model discovery and inference. When usage_url is configured, name the gateway's own sign-in gateway_sso."
         },
+        "git_co_author": {
+          "description": "[ag] Use this Git co-author when workspace attribution is enabled.",
+          "type": "string"
+        },
         "group": {
           "description": "[ag] Group heading in the Providers tab. Set this together with account.",
           "type": "string"
