@@ -17,7 +17,10 @@ pub(crate) use codex_utils_cli::sanitize_terminal_text as sanitize_user_text;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-#[derive(Debug)]
+// [ag] A reaction decorates the edge of the submitted prompt.
+pub(crate) mod reactions;
+
+#[derive(Clone, Debug)]
 pub(crate) struct UserHistoryCell {
     pub message: String,
     pub text_elements: Vec<TextElement>,
@@ -26,13 +29,14 @@ pub(crate) struct UserHistoryCell {
     pub(crate) presentation: UserMessagePresentation,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct UserMessagePresentation {
     kind: UserMessageKind,
     cloud_prompt_id: Option<String>,
+    reaction: Option<&'static str>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 enum UserMessageKind {
     #[default]
     Typed,
@@ -188,7 +192,13 @@ impl HistoryCell for UserHistoryCell {
     }
 
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        let lines = self.transcript_hyperlink_lines(width);
+        let mut lines = self.transcript_hyperlink_lines(width);
+        // [ag] Terminal scrollback paints the edge without the full-screen renderer.
+        if let Some(edge) = self.reaction_edge(width)
+            && let Some(bottom) = lines.last_mut()
+        {
+            *bottom = HyperlinkLine::new(edge);
+        }
         if self.is_spoken() || !self.text_elements.is_empty() {
             // Native history applies line styles over spans. Keep the prompt fill on the line
             // while resolving its foreground onto the text, marker, and inline elements.

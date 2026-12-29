@@ -459,6 +459,8 @@ mod reconnect;
 pub(crate) use reconnect::DisconnectedCommandState;
 pub(crate) use reconnect::RestrictedInputMode;
 mod edit_history;
+// [ag] Complete emoji names in the chat draft.
+mod emoji;
 // [ag] Suggestions, stashed drafts, and MCP mentions.
 mod fork;
 mod mcp_picker;
@@ -2173,6 +2175,7 @@ impl ChatComposer {
                 slash_input::SlashPopupInputMode::Normal,
             ),
             ActivePopup::Argument(_) => self.handle_slash_argument_key(key_event),
+            ActivePopup::Emoji(_) => self.handle_emoji_key(key_event),
             ActivePopup::File(_) => self.handle_key_event_with_file_popup(key_event),
             ActivePopup::Skill(_) => self.handle_key_event_with_skill_popup(key_event),
             ActivePopup::MentionV2(_) => self.handle_key_event_with_mentions_v2_popup(key_event),
@@ -4264,6 +4267,7 @@ impl ChatComposer {
         ) {
             self.popups.active = ActivePopup::None;
         }
+        self.sync_emoji_popup();
     }
 
     /// Synchronize `self.command_popup` with the current text in the
@@ -4796,7 +4800,10 @@ impl ChatComposer {
                 // Command and unified mention menus can render in a single row.
                 let height = if matches!(
                     self.popups.active,
-                    ActivePopup::Command(_) | ActivePopup::Argument(_) | ActivePopup::MentionV2(_)
+                    ActivePopup::Command(_)
+                        | ActivePopup::Argument(_)
+                        | ActivePopup::MentionV2(_)
+                        | ActivePopup::Emoji(_)
                 ) || height > 2
                 {
                     height
@@ -4812,12 +4819,14 @@ impl ChatComposer {
             } else {
                 popup_rect
             };
+            let popup_rect = self.emoji_popup_rect(popup_rect, textarea_rect);
             // Overlay rows must erase both glyphs and styles from the transcript underneath.
             ratatui::widgets::Clear.render(popup_rect, buf);
             match &self.popups.active {
                 ActivePopup::Command(popup) => popup.render_ref(popup_rect, buf),
                 ActivePopup::Argument(popup) => popup.render_ref(popup_rect, buf),
                 ActivePopup::MentionV2(popup) => popup.render_ref(popup_rect, buf),
+                ActivePopup::Emoji(popup) => popup.render(popup_rect, buf),
                 ActivePopup::File(popup) => popup.render_ref(popup_rect, buf),
                 ActivePopup::Skill(popup) => popup.render_ref(popup_rect, buf),
                 ActivePopup::None => {

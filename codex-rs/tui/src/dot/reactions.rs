@@ -57,7 +57,7 @@ impl Renderable for Rc<Target> {
     }
 }
 
-const CHOICES: &[(&str, &str, &str)] = &[
+pub(crate) const CHOICES: &[(&str, &str, &str)] = &[
     ("👍", "Thumbs up", "like yes approve"),
     ("❤️", "Heart", "love"),
     ("🙌", "Raised hands", "hooray yay celebrate"),

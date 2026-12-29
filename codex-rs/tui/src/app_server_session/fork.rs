@@ -11,6 +11,7 @@ pub(crate) struct SessionForkState {
     pub(crate) recovery_turns: HashMap<ThreadId, String>,
     // Only the submitting terminal can identify its own environment.
     pub(crate) hook_context: Option<HashMap<String, String>>,
+    pub(crate) agent_reactions: bool,
     // Request-only views need the same server assignment as their owner.
     pub(crate) request_status: crate::app_event_sender::RequestStatus,
     // The daemon may exit before the locked view finishes reading history.
@@ -29,6 +30,15 @@ pub(crate) fn resume_blocked_by_update(error: &TypedRequestError) -> bool {
 }
 
 impl AppServerSession {
+    pub(super) fn reaction_metadata(&self) -> Option<HashMap<String, String>> {
+        self.fork.agent_reactions.then(|| {
+            HashMap::from([(
+                codex_protocol::reaction::METADATA_KEY.into(),
+                true.to_string(),
+            )])
+        })
+    }
+
     pub(crate) fn with_local_config(mut self, config: &Config) -> Self {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.thread_params_mode() == ThreadParamsMode::Embedded

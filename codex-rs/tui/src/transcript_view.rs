@@ -566,6 +566,13 @@ impl TranscriptView {
         for (row_area, visible) in self.rows_area.rows().zip(&self.visible) {
             let (index, row, layout) = (visible.index, visible.row, &visible.layout);
             layout.render(row_area, buf, row);
+            // [ag] Reactions occupy the bottom padding of rich prompts.
+            if self.mode == HistoryRenderMode::Rich
+                && row + 1 == layout.row_count()
+                && let Some(cell) = cells.get(index)
+            {
+                crate::history_cell::reactions::render_edge(cell.as_ref(), row_area, buf);
+            }
             if self.agent_links.is_some() {
                 layout.underline_agent_links(row_area, buf, row);
             }

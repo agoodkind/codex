@@ -24,6 +24,7 @@ pub(crate) const LOADING: &str = "fork-model-loading";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Questions,
+    AgentReactions,
     InlineReasoning,
     ReasoningStatus,
     Suggestions,
@@ -46,6 +47,11 @@ const TAB: &[(Page, &str, &str)] = &[
         Questions,
         "Choose when questions open and whether Codex waits for an answer",
         "picker blocking wait shortcut",
+    ),
+    (
+        AgentReactions,
+        "Allow the agent to react to the latest message with an emoji",
+        "emoji reply tui.agent_reactions",
     ),
     (
         InlineReasoning,
@@ -119,6 +125,7 @@ impl Page {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Questions => "Questions",
+            AgentReactions => "Agent reactions",
             InlineReasoning => "Inline reasoning",
             ReasoningStatus => "Reasoning status",
             Suggestions => "Prompt suggestions",
@@ -138,6 +145,7 @@ impl Page {
     pub(crate) fn path(self) -> &'static str {
         match self {
             Questions => "tools.experimental_request_user_input.mode",
+            AgentReactions => "tui.agent_reactions",
             InlineReasoning => "tui.reasoning.inline",
             ReasoningStatus => "tui.reasoning.status",
             Suggestions => "tui.suggestions.automatic",
@@ -174,6 +182,7 @@ impl Page {
     pub(super) fn value(self, tui: &Tui, status: ConfigPanelStatus) -> String {
         match self {
             Questions => question_label(status.question_mode).into(),
+            AgentReactions => if tui.agent_reactions { "On" } else { "Off" }.into(),
             InlineReasoning => inline_label(tui.reasoning.inline).into(),
             ReasoningStatus => status_label(tui.reasoning.status).into(),
             Suggestions => if tui.prompt_suggestions_enabled() {
@@ -295,6 +304,10 @@ fn view(page: Page, items: Vec<SelectionItem>) -> SelectionViewParams {
 pub(crate) fn menu(page: Page, settings: &LocalSettings) -> SelectionViewParams {
     let tui = &settings.tui;
     let items = match page {
+        AgentReactions => vec![
+            choice(page, "On", "true", tui.agent_reactions),
+            choice(page, "Off", "false", !tui.agent_reactions),
+        ],
         InlineReasoning => [
             (InlineReasoningMode::Collapsed, "collapsed"),
             (
@@ -414,6 +427,7 @@ pub(crate) fn menu(page: Page, settings: &LocalSettings) -> SelectionViewParams 
     };
     let mut params = view(page, items);
     params.subtitle = match page {
+        AgentReactions => Some("Turning reactions off keeps past reactions and the emoji picker."),
         InlineReasoning => {
             Some("Select a heading to toggle its summary. Always expanded removes the toggle.")
         }

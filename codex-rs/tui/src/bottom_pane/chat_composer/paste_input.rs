@@ -183,7 +183,9 @@ impl ChatComposer {
         }
         self.finish_edit();
         self.note_sparkle_paste(&pasted);
-        self.apply_paste(pasted)
+        let redraw = self.apply_paste(pasted);
+        self.dismiss_emoji_popup();
+        redraw
     }
 
     pub(crate) fn flush_pending_paste_burst(&mut self) {

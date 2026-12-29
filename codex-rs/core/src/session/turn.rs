@@ -405,6 +405,7 @@ pub(crate) async fn run_turn(
         return Ok(None);
     }
 
+    super::reaction::select_target(&turn_context, input.iter()); // [ag]
     let user_input = input_for_extensions(&input);
     let allow_plugin_mentions = sess.isolation != SessionIsolation::Explicit
         && !crate::guardian::is_basic_session_source(&turn_context.session_source);
@@ -638,6 +639,12 @@ pub(crate) async fn run_turn(
         } else {
             Vec::new()
         };
+
+        // [ag] Select the latest input before constructing its tool catalog.
+        super::reaction::select_target(
+            &turn_context,
+            pending_input.iter().map(|entry| &entry.input),
+        );
 
         // A tool continuation may have unread subscribed posts even without review mail.
         // A compaction retry keeps its original inputs and leaves new posts unread.
@@ -3505,6 +3512,7 @@ async fn try_run_sampling_request(
     // Sending the request starts the first item, even before the first stream event arrives.
     let mut between_items = false;
     let mut stopping_tools = false;
+    let mut reaction = super::reaction::Response::default(); // [ag]
     let mut pending_question = None;
     let mut completed_tools = Vec::new();
     let outcome: CodexResult<SamplingRequestResult> = loop {
@@ -3692,6 +3700,7 @@ async fn try_run_sampling_request(
                 }
             }
             ResponseEvent::OutputItemDone(item) => {
+                reaction.observe(&item); // [ag]
                 *saw_output |= responses_metadata.sampling_request_id.is_some();
                 between_items = true;
                 // Serving emits one final value immediately before this item's completion.
@@ -4349,7 +4358,9 @@ async fn try_run_sampling_request(
                 && in_flight.len() == 1
                 && completed_tools.is_empty()
         });
-        let mut outputs = futures::stream::iter(completed_tools).chain(in_flight);
+        let mut outputs = futures::stream::iter(completed_tools)
+            .chain(in_flight)
+            .inspect(|result| reaction.observe_result(result.as_ref().ok())); // [ag]
         let drain = drain_in_flight(
             &mut outputs,
             Arc::clone(&sess),
@@ -4381,6 +4392,14 @@ async fn try_run_sampling_request(
 
     response_work.finish(&sess.services.budget_policy)?;
     let mut output = outcome?;
+    // [ag] A reaction replaces only its own tool continuation.
+    if response_completed
+        && output.completed_for_update
+        && !output.mailbox_preempted
+        && reaction.publish(&sess, &step_context).await
+    {
+        output.needs_follow_up = false;
+    }
     if let Some(stop) = &step_context.worker_self_stop {
         output.worker_self_stop =
             stop.requested.get().is_some() && stop.send_failed.get().is_none();

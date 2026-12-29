@@ -67,12 +67,13 @@ impl ThreadView {
     pub(super) fn insert_older_page(
         &mut self,
         mut overlay: Option<&mut Overlay>,
-        cells: TranscriptCells,
+        mut cells: TranscriptCells,
         split_images: TranscriptCells,
         split_insertion: Option<usize>,
         turns: &[Turn],
         has_older: bool,
     ) -> (Range<usize>, bool) {
+        Self::restore_page_reactions(&mut cells, turns);
         let images = split_insertion.and_then(|index| {
             if split_images.is_empty() {
                 return None;

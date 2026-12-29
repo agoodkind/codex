@@ -843,7 +843,9 @@ impl ChatWidget {
                     self.refresh_pending_input_preview();
                     self.request_redraw();
                 }
-                self.transcript.cloud_prompt_id = Some(client_id.clone().unwrap_or(id));
+                self.transcript.cloud_prompt_id = client_id
+                    .clone()
+                    .or_else(|| self.transcript.replayed_cloud_text.is_some().then_some(id));
                 self.on_committed_user_message(
                     &content,
                     client_id.as_deref(),
@@ -988,7 +990,11 @@ impl ChatWidget {
                 self.on_context_compaction_completed(&id, from_replay);
             }
             ThreadItemPayload::FunctionCallOutput { .. } => {
-                if let Some(cell) = history_cell::DeliveredPromptCell::from_tool_output(&item) {
+                if let Some(reaction) = history_cell::reactions::Reaction::from_item(&item) {
+                    self.app_event_tx.send(AppEvent::ReactToPrompt(reaction));
+                } else if let Some(cell) =
+                    history_cell::DeliveredPromptCell::from_tool_output(&item)
+                {
                     self.add_to_history(cell);
                 }
             }

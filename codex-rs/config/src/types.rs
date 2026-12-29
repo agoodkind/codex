@@ -1118,6 +1118,11 @@ pub struct Tui {
     #[serde(default = "default_true")]
     pub auto_recap: bool,
 
+    // [ag] The emoji picker works independently of this setting.
+    /// Allow the agent to react to the latest user message with an emoji.
+    #[serde(default = "default_true")]
+    pub agent_reactions: bool,
+
     #[serde(default)]
     pub suggestions: PromptSuggestions,
     #[serde(default)]

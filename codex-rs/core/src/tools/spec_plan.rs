@@ -1671,6 +1671,11 @@ fn add_core_utility_tools(
         ));
     }
 
+    // [ag] A reaction ends the turn and cannot run inside a Code Mode cell.
+    if let Some(handler) = crate::session::reaction::Handler::for_turn(turn_context) {
+        registry.add_with_exposure(handler, ToolExposure::DirectModelOnly);
+    }
+
     // [ag] Present the picker directly even when Code Mode defers other tools.
     let blocking_only = turn_context.config.request_user_input_blocking_only;
     if turn_context.config.experimental_request_user_input_enabled

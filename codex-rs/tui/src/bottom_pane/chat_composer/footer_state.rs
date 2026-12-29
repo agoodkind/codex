@@ -265,6 +265,7 @@ impl super::ChatComposer {
             ActivePopup::None => composer,
             ActivePopup::Command(_)
             | ActivePopup::Argument(_)
+            | ActivePopup::Emoji(_)
             | ActivePopup::File(_)
             | ActivePopup::Skill(_)
             | ActivePopup::MentionV2(_) => None,

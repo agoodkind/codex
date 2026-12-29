@@ -80,6 +80,8 @@ mod projectless_tests;
 mod queue_keys;
 #[path = "tests/quick_dials_tests.rs"]
 mod quick_dials_tests;
+#[path = "tests/reaction_tests.rs"]
+mod reaction_tests; // [ag] Check sent prompt reactions across live and saved chats.
 #[path = "tests/request_failure_tests.rs"]
 mod request_failure_tests;
 #[path = "tests/unavailable_commands_tests.rs"]

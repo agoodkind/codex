@@ -237,6 +237,7 @@ impl App {
                     | AppEvent::InsertRecoveredHistoryCell { .. }
                     | AppEvent::CompleteBackgroundCommand(_)
                     | AppEvent::UpdateInlineReasoning(..)
+                    | AppEvent::ReactToPrompt(_)
                     | AppEvent::CommitRealtimeTranscriptHistory
                     | AppEvent::SideCreated { .. }
                     | AppEvent::SideChatRemovalFinished { .. }
@@ -817,6 +818,7 @@ impl App {
                 tui.frame_requester().schedule_frame();
             }
             event @ (AppEvent::ConsolidateAgentMessage { .. }
+                | AppEvent::ReactToPrompt(_)
                 | AppEvent::DiscardCloudFragment { .. }
                 | AppEvent::CorrectFlushedAgentMessage { .. }
                 | AppEvent::ConsolidateProposedPlan(_)) => self.apply_stream_event(tui, event)?,
