@@ -456,6 +456,18 @@ impl ChatWidget {
         &'a self,
         mut options: crate::bottom_pane::ComposerRenderOptions<'a>,
     ) -> RenderableItem<'a> {
+        // [ag] A retry can restore the summary as plain text.
+        if self.status_state.terminal_title_status_kind == TerminalTitleStatusKind::Thinking
+            && self.status_state.retry_status_header.is_none()
+            && self.status_state.current_status.details.is_none()
+            && let Some(heading) = &self.reasoning_header
+            && self
+                .bottom_pane
+                .status_widget()
+                .is_some_and(|row| row.header() == heading.text)
+        {
+            options.reasoning_status = self.local_settings.tui.reasoning.status;
+        }
         if self.fork_in_progress
             && (self.thread_params_mode != crate::ThreadParamsMode::Cloud
                 || self.is_read_only_view())
@@ -579,7 +591,7 @@ impl ChatWidget {
             .iter()
             .chain(self.realtime_conversation.live_transcript_cells())
             .map(AsRef::as_ref)
-            .chain(self.transcript.reasoning.live())
+            .chain(self.transcript.reasoning.uncommitted())
             .chain(hints)
     }
 

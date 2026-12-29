@@ -3247,6 +3247,15 @@
       },
       "type": "object"
     },
+    "InlineReasoningMode": {
+      "enum": [
+        "collapsed",
+        "collapse_on_completion",
+        "expanded",
+        "always_expanded"
+      ],
+      "type": "string"
+    },
     "KeybindingsSpec": {
       "anyOf": [
         {
@@ -5312,6 +5321,15 @@
       "minLength": 1,
       "type": "string"
     },
+    "ReasoningStatusMode": {
+      "enum": [
+        "preview",
+        "working",
+        "hint",
+        "hidden"
+      ],
+      "type": "string"
+    },
     "ReasoningSummary": {
       "description": "A summary of the reasoning performed by the model. This can be useful for debugging and understanding the model's reasoning process. See https://platform.openai.com/docs/guides/reasoning?api-mode=responses#reasoning-summaries",
       "oneOf": [
@@ -6523,6 +6541,17 @@
           "default": false,
           "description": "Start the TUI in raw scrollback mode for copy-friendly transcript output. Defaults to `false`.",
           "type": "boolean"
+        },
+        "reasoning": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TuiReasoning"
+            }
+          ],
+          "default": {
+            "inline": "collapsed",
+            "status": "preview"
+          }
         },
         "recap_2026_seen": {
           "default": false,
@@ -8049,6 +8078,30 @@
         "right"
       ],
       "type": "string"
+    },
+    "TuiReasoning": {
+      "additionalProperties": false,
+      "properties": {
+        "inline": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/InlineReasoningMode"
+            }
+          ],
+          "default": "collapsed",
+          "description": "Choose when the full-screen chat expands a reasoning summary."
+        },
+        "status": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReasoningStatusMode"
+            }
+          ],
+          "default": "preview",
+          "description": "Choose what the row above the composer shows during reasoning."
+        }
+      },
+      "type": "object"
     },
     "TuiRendering": {
       "additionalProperties": false,

@@ -11,6 +11,8 @@ use crate::chatwidget::ChatWidget;
 use crate::local_settings::LocalSettings;
 use codex_config::config_toml::ModelPickerPreference;
 use codex_config::config_toml::QuestionMode;
+use codex_config::types::InlineReasoningMode;
+use codex_config::types::ReasoningStatusMode;
 use codex_config::types::Tui;
 use codex_config::types::TuiPromptSuggestionKey;
 use codex_protocol::openai_models::ModelPreset;
@@ -22,6 +24,8 @@ pub(crate) const LOADING: &str = "fork-model-loading";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Questions,
+    InlineReasoning,
+    ReasoningStatus,
     Suggestions,
     Background,
     TitleModel,
@@ -42,6 +46,16 @@ const TAB: &[(Page, &str, &str)] = &[
         Questions,
         "Choose when questions open and whether Codex waits for an answer",
         "picker blocking wait shortcut",
+    ),
+    (
+        InlineReasoning,
+        "Choose when to expand reasoning summaries in full-screen chat",
+        "thinking thought collapsed expanded inline tui.reasoning.inline",
+    ),
+    (
+        ReasoningStatus,
+        "Choose what appears above the composer during reasoning",
+        "thinking preview bottom working stop interrupt hidden tui.reasoning.status",
     ),
     (
         Suggestions,
@@ -105,6 +119,8 @@ impl Page {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Questions => "Questions",
+            InlineReasoning => "Inline reasoning",
+            ReasoningStatus => "Reasoning status",
             Suggestions => "Prompt suggestions",
             Background => "Background models",
             TitleModel => "Chat title model",
@@ -122,6 +138,8 @@ impl Page {
     pub(crate) fn path(self) -> &'static str {
         match self {
             Questions => "tools.experimental_request_user_input.mode",
+            InlineReasoning => "tui.reasoning.inline",
+            ReasoningStatus => "tui.reasoning.status",
             Suggestions => "tui.suggestions.automatic",
             AcceptKey => "tui.suggestions.accept_key",
             SuggestionModel => "tui.suggestions.model",
@@ -156,6 +174,8 @@ impl Page {
     pub(super) fn value(self, tui: &Tui, status: ConfigPanelStatus) -> String {
         match self {
             Questions => question_label(status.question_mode).into(),
+            InlineReasoning => inline_label(tui.reasoning.inline).into(),
+            ReasoningStatus => status_label(tui.reasoning.status).into(),
             Suggestions => if tui.prompt_suggestions_enabled() {
                 "On"
             } else {
@@ -175,6 +195,24 @@ impl Page {
             ModelPicker => "By provider".into(),
             _ => unreachable!("child setting"),
         }
+    }
+}
+
+fn inline_label(mode: InlineReasoningMode) -> &'static str {
+    match mode {
+        InlineReasoningMode::Collapsed => "Collapsed by default",
+        InlineReasoningMode::CollapseOnCompletion => "Expanded by default, collapse on completion",
+        InlineReasoningMode::Expanded => "Expanded by default",
+        InlineReasoningMode::AlwaysExpanded => "Always expanded",
+    }
+}
+
+fn status_label(mode: ReasoningStatusMode) -> &'static str {
+    match mode {
+        ReasoningStatusMode::Preview => "Live preview",
+        ReasoningStatusMode::Working => "Working",
+        ReasoningStatusMode::Hint => "Stop hint only",
+        ReasoningStatusMode::Hidden => "Hidden",
     }
 }
 
@@ -257,6 +295,27 @@ fn view(page: Page, items: Vec<SelectionItem>) -> SelectionViewParams {
 pub(crate) fn menu(page: Page, settings: &LocalSettings) -> SelectionViewParams {
     let tui = &settings.tui;
     let items = match page {
+        InlineReasoning => [
+            (InlineReasoningMode::Collapsed, "collapsed"),
+            (
+                InlineReasoningMode::CollapseOnCompletion,
+                "collapse_on_completion",
+            ),
+            (InlineReasoningMode::Expanded, "expanded"),
+            (InlineReasoningMode::AlwaysExpanded, "always_expanded"),
+        ]
+        .into_iter()
+        .map(|(mode, key)| choice(page, inline_label(mode), key, mode == tui.reasoning.inline))
+        .collect(),
+        ReasoningStatus => [
+            (ReasoningStatusMode::Preview, "preview"),
+            (ReasoningStatusMode::Working, "working"),
+            (ReasoningStatusMode::Hint, "hint"),
+            (ReasoningStatusMode::Hidden, "hidden"),
+        ]
+        .into_iter()
+        .map(|(mode, key)| choice(page, status_label(mode), key, mode == tui.reasoning.status))
+        .collect(),
         Questions => [
             (QuestionMode::Wait, "wait"),
             (QuestionMode::Open, "open"),
@@ -355,6 +414,10 @@ pub(crate) fn menu(page: Page, settings: &LocalSettings) -> SelectionViewParams 
     };
     let mut params = view(page, items);
     params.subtitle = match page {
+        InlineReasoning => {
+            Some("Select a heading to toggle its summary. Always expanded removes the toggle.")
+        }
+        ReasoningStatus => Some("The interrupt shortcut still works when Codex hides the row."),
         Questions => Some("Unanswered questions stay available until answered or skipped."),
         Compaction => {
             Some("Choose a percentage from 0 to 99. Codex keeps whole messages and tool exchanges.")

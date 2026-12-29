@@ -2,13 +2,15 @@
 
 use super::*;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct InlineReasoning {
     parts: Vec<String>,
     cwd: PathBuf,
     started_at_ms: Option<i64>,
     completed_at_ms: Option<i64>,
     finished: bool,
+    pub(crate) position: Option<uuid::Uuid>,
+    source_item_id: Option<String>,
 }
 
 impl InlineReasoning {
@@ -44,7 +46,20 @@ impl InlineReasoning {
         (!self.parts.is_empty()).then_some(self)
     }
 
-    fn heading(&self) -> String {
+    pub(crate) fn uncommitted(&self) -> Option<&dyn HistoryCell> {
+        self.live().filter(|_| self.position.is_none())
+    }
+
+    pub(crate) fn reserve(&mut self, item_id: &str) -> bool {
+        if self.position.is_some() || self.parts.is_empty() || self.body().trim().is_empty() {
+            return false;
+        }
+        self.position = Some(uuid::Uuid::new_v4());
+        self.source_item_id = Some(item_id.to_owned());
+        true
+    }
+
+    pub(crate) fn heading(&self) -> String {
         if !self.finished {
             return "Thinking".into();
         }
@@ -64,25 +79,35 @@ impl InlineReasoning {
     fn body(&self) -> String {
         split_reasoning_summary_parts(&self.parts).1
     }
+
+    pub(crate) fn body_lines(&self, width: u16) -> Vec<HyperlinkLine> {
+        let body = self.body();
+        if body.trim().is_empty() {
+            return Vec::new();
+        }
+        ReasoningSummaryCell::render_body(body.trim(), &self.cwd, width, Style::default().dim())
+    }
 }
 
 impl HistoryCell for InlineReasoning {
+    fn activity_ids(&self) -> Vec<String> {
+        self.source_item_id
+            .iter()
+            .map(|id| format!("reasoning:{id}"))
+            .collect()
+    }
+
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
         visible_lines(self.display_hyperlink_lines(width))
     }
 
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        let body = self.body();
-        if body.trim().is_empty() {
+        let body = self.body_lines(width);
+        if body.is_empty() {
             return Vec::new();
         }
         let mut lines = vec![HyperlinkLine::from(Line::from(self.heading()).dim())];
-        lines.extend(ReasoningSummaryCell::render_body(
-            body.trim(),
-            &self.cwd,
-            width,
-            Style::default().dim(),
-        ));
+        lines.extend(body);
         crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
             &lines,
             RtOptions::new(width as usize)
@@ -101,6 +126,19 @@ impl HistoryCell for InlineReasoning {
 }
 
 impl ReasoningSummaryCell {
+    pub(crate) fn inline_reasoning(&self) -> Option<&InlineReasoning> {
+        self.inline.as_ref()
+    }
+
+    pub(super) fn reasoning_ids(&self) -> Vec<String> {
+        self.inline
+            .as_ref()
+            .and(self.source_item_id())
+            .map(|id| format!("reasoning:{id}"))
+            .into_iter()
+            .collect()
+    }
+
     pub(crate) fn finish_inline(&mut self, mut inline: InlineReasoning) {
         if !inline.body().trim().is_empty() {
             inline.finished = true;

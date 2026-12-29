@@ -10,6 +10,7 @@ mod mcp_login_tests;
 
 #[path = "tests/math_interruption_tests.rs"]
 mod math_interruption_tests;
+mod reasoning_order_tests; // [ag] Check overlapping output.
 #[path = "tests/security_setup_tests.rs"]
 mod security_setup_tests;
 

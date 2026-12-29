@@ -17,9 +17,11 @@ use ratatui::style::Style;
 use super::*;
 
 mod detail_click; // [ag]
+mod reasoning; // [ag] Apply summary preferences until the user toggles a row.
 
 pub(super) struct Disclosure {
     detail_click: Option<detail_click::DetailClick>,
+    reasoning: reasoning::ReasoningDisclosure,
     pub(super) expanded: HashSet<String>,
     pub(super) focused: Option<(EntryKey, Vec<String>)>,
     pub(super) resume_after_approval: Option<(ThreadId, String)>,
@@ -33,6 +35,7 @@ impl Default for Disclosure {
     fn default() -> Self {
         Self {
             detail_click: None,
+            reasoning: reasoning::ReasoningDisclosure::default(),
             expanded: HashSet::new(),
             focused: None,
             resume_after_approval: None,
@@ -143,7 +146,7 @@ impl TranscriptView {
                 {
                     row.ids().to_vec()
                 }
-                _ => cell.activity_ids(),
+                _ => self.disclosure.control_ids(cell.as_ref()),
             },
         )
     }
@@ -553,6 +556,7 @@ impl TranscriptView {
                 row_bias: 0,
             });
         let collapsing = matched || self.disclosure.is_expanded(&ids);
+        self.reasoning_toggle(&ids);
         if !collapsing && summary.is_none() && anchor.key == key {
             // [ag] The expanded control precedes the first selectable character.
             self.disclosure.anchor_control = Some((key, 0));

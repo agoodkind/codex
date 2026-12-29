@@ -261,7 +261,7 @@ impl AppEvent {
 }
 
 impl ThreadView {
-    fn apply_background_event(&mut self, tui: &tui::Tui, event: AppEvent) {
+    pub(super) fn apply_background_event(&mut self, tui: &tui::Tui, event: AppEvent) {
         let mut output = HistoryOutput::for_view(tui, self);
         match event {
             AppEvent::InsertHistoryCell(cell) => self.insert_history_cell(&mut output, cell),
@@ -272,6 +272,9 @@ impl ThreadView {
             }
             AppEvent::InsertRecoveredHistoryCell { cell, order } => {
                 self.insert_recovered_history_cell(&mut output, cell, &order);
+            }
+            AppEvent::UpdateInlineReasoning(position, cell) => {
+                self.update_inline_reasoning(&mut output, position, cell);
             }
             AppEvent::CompleteBackgroundCommand(cell) => {
                 self.complete_background_command(&mut output, cell);

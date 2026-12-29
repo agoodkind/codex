@@ -13,6 +13,7 @@ fn reasoning(summary: &str) -> AppServerThreadItemPayload {
 async fn ag_inline_reasoning_streams_once_and_retains_item_time() {
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(None).await;
     drain_insert_history(&mut rx);
+    chat.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
     chat.config.show_raw_agent_reasoning = true;
     chat.handle_server_notification(
         ServerNotification::ItemStarted(ItemStartedNotification::new(

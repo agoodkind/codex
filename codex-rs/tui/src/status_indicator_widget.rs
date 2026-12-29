@@ -257,6 +257,7 @@ impl StatusIndicatorWidget {
             timer,
             interrupt_binding: self.interrupt_binding.filter(|_| self.show_interrupt_hint),
             escape_leaves_insert_mode: false,
+            show_working: false,
         }
     }
 
@@ -292,6 +293,7 @@ impl StatusIndicatorWidget {
 pub(crate) struct StatusIndicator<'a> {
     pub(crate) interrupt_binding: Option<ShortcutHint>,
     escape_leaves_insert_mode: bool,
+    pub(crate) show_working: bool, // [ag]
     row: &'a StatusIndicatorWidget,
     timer: &'a StatusTimer,
 }
@@ -305,6 +307,15 @@ impl StatusIndicator<'_> {
     pub(crate) fn without_interrupt_hint(mut self) -> Self {
         self.interrupt_binding = None;
         self
+    }
+
+    pub(crate) fn interrupt_shortcut(&self) -> Option<Vec<Span<'static>>> {
+        let binding = self.interrupt_binding?;
+        let mut shortcut = binding.spans();
+        if self.escape_leaves_insert_mode && binding.is_press(KeyCode::Esc.into()) {
+            shortcut.push(" twice".dim());
+        }
+        Some(shortcut)
     }
 
     // Share width decisions between height measurement and rendering, including
@@ -327,12 +338,18 @@ impl StatusIndicator<'_> {
             spans.push(indicator);
             spans.push(" ".into());
         }
-        spans.extend(row.header_spans(now, label_columns));
-        if let Some(interrupt_binding) = self.interrupt_binding {
-            let mut shortcut = interrupt_binding.spans();
-            if self.escape_leaves_insert_mode && interrupt_binding.is_press(KeyCode::Esc.into()) {
-                shortcut.push(" twice".dim());
-            }
+        if self.show_working {
+            spans.extend(summary_shimmer(
+                "Working",
+                elapsed_duration,
+                row.shimmer_motion(),
+                label_columns,
+                None,
+            ));
+        } else {
+            spans.extend(row.header_spans(now, label_columns));
+        }
+        if let Some(shortcut) = self.interrupt_shortcut() {
             // Drop the timer first. When the compact shortcut fits, reserve it before
             // trimming the heading, including when Vim insert mode adds "twice".
             let width = usize::from(width);

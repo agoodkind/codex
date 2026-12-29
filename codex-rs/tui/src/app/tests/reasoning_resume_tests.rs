@@ -167,7 +167,7 @@ async fn resumed_trailing_reasoning_is_kept_when_no_more_reasoning_arrives() {
 fn reasoning_transcript(events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> String {
     std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|event| match event {
-            AppEvent::InsertHistoryCell(cell)
+            AppEvent::InsertHistoryCell(cell) | AppEvent::UpdateInlineReasoning(_, cell)
                 if cell
                     .as_any()
                     .is::<crate::history_cell::ReasoningSummaryCell>() =>

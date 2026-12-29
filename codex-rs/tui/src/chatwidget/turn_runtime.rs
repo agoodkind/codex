@@ -101,6 +101,9 @@ impl ChatWidget {
     // Raw reasoning uses the same flow as summarized reasoning
 
     pub(super) fn on_task_started(&mut self) {
+        if self.transcript.reasoning.position.is_some() {
+            self.on_agent_reasoning_final();
+        }
         self.retire_year_recap();
         self.status_state.program_status_after_turn =
             crate::terminal_program_status::ProgramStatus::Idle;

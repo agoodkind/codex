@@ -1653,6 +1653,8 @@ pub(crate) enum AppEvent {
     },
     /// Finish a command whose running cell has already been committed to history.
     CompleteBackgroundCommand(Box<crate::exec_cell::ExecCell>),
+    // [ag] Replace a live summary at its original transcript position.
+    UpdateInlineReasoning(uuid::Uuid, Box<dyn HistoryCell>),
     /// FIFO barrier after the completed turn's history insertions.
     TurnTipReady {
         thread_id: ThreadId,

@@ -24,15 +24,23 @@ pub(super) struct NativeHistory {
     pub(super) streamed_width: Option<u16>,
 }
 
+// [ag] Keep unfinished summaries and later output in the editable viewport.
+fn pending(cell: &dyn HistoryCell) -> bool {
+    cell.is_pending_tool() || cell.as_any().is::<history_cell::InlineReasoning>()
+}
+
 impl NativeHistory {
     /// Keep displaced MCP rows in the editable viewport until their final output
     /// can be printed to scrollback in order.
     pub(super) fn live_mcp_rows(&self) -> impl Iterator<Item = &dyn HistoryCell> {
+        let mut after_summary = false;
         self.pending
             .iter()
             .map(|entry| entry.source.as_ref())
-            .filter(|cell| {
-                cell.as_any().is::<history_cell::ActiveMcpCalls>()
+            .filter(move |cell| {
+                after_summary |= cell.as_any().is::<history_cell::InlineReasoning>();
+                after_summary
+                    || cell.as_any().is::<history_cell::ActiveMcpCalls>()
                     || cell.as_any().is::<history_cell::McpToolCallCell>()
             })
     }
@@ -65,7 +73,7 @@ impl NativeHistory {
     }
 
     pub(super) fn insert(&mut self, cell: &Arc<dyn HistoryCell>) -> bool {
-        if cell.is_pending_tool() || !self.pending.is_empty() {
+        if pending(cell.as_ref()) || !self.pending.is_empty() {
             self.defer(cell);
             true
         } else {
@@ -157,7 +165,7 @@ impl NativeHistory {
         let end = self
             .pending
             .iter()
-            .find(|entry| entry.owner.strong_count() > 0 && entry.source.is_pending_tool())
+            .find(|entry| entry.owner.strong_count() > 0 && pending(entry.source.as_ref()))
             .and_then(|entry| {
                 cells
                     .iter()
@@ -172,7 +180,7 @@ impl NativeHistory {
         self.streamed_width = None;
         let mut blocked = false;
         self.pending.retain(|entry| {
-            blocked |= entry.source.is_pending_tool();
+            blocked |= pending(entry.source.as_ref());
             // Printed launches precede the blocker and replay with their results in place.
             blocked && !entry.appended_result
         });
@@ -190,7 +198,7 @@ impl App {
                 self.native_history.pending.pop_front();
                 continue;
             }
-            if ready.len() == CELLS_PER_FRAME || entry.source.is_pending_tool() {
+            if ready.len() == CELLS_PER_FRAME || pending(entry.source.as_ref()) {
                 break;
             }
             ready.push(Arc::clone(&entry.source));
@@ -203,7 +211,7 @@ impl App {
             .native_history
             .pending
             .front()
-            .is_some_and(|entry| !entry.source.is_pending_tool())
+            .is_some_and(|entry| !pending(entry.source.as_ref()))
         {
             tui.frame_requester().schedule_frame();
         }

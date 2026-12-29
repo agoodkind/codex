@@ -194,6 +194,7 @@ impl ThreadView {
         view.copy_on_select_clear_selection = settings.tui.copy_on_select_clear_selection;
         view.set_keymap_bindings(keymap);
         view.set_presentation(view.is_detailed(), chat_widget.history_render_mode());
+        view.set_inline_reasoning_mode(settings.tui.reasoning.inline);
         let active = chat_widget.active_activity_cell();
         let summary = view.sync_live_tool_summary(
             &self.transcript_cells,

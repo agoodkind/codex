@@ -373,7 +373,10 @@ async fn completed_reasoning_stays_in_expanded_transcript_for_live_and_replay() 
         let mut compact = Vec::new();
         let mut expanded = Vec::new();
         while let Ok(event) = rx.try_recv() {
-            if let AppEvent::InsertHistoryCell(cell) = event {
+            if let AppEvent::InsertHistoryCell(cell) | AppEvent::UpdateInlineReasoning(_, cell) =
+                event
+                && !cell.as_any().is::<history_cell::InlineReasoning>()
+            {
                 compact.extend(cell.display_lines(/*width*/ 80));
                 expanded.extend(cell.transcript_lines(/*width*/ 80));
                 assert!(!lines_to_single_string(&cell.raw_lines()).contains("private reasoning"));

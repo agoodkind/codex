@@ -236,6 +236,7 @@ impl App {
                     | AppEvent::CloudFeedbackReady(..)
                     | AppEvent::InsertRecoveredHistoryCell { .. }
                     | AppEvent::CompleteBackgroundCommand(_)
+                    | AppEvent::UpdateInlineReasoning(..)
                     | AppEvent::CommitRealtimeTranscriptHistory
                     | AppEvent::SideCreated { .. }
                     | AppEvent::SideChatRemovalFinished { .. }
@@ -808,6 +809,9 @@ impl App {
                 self.insert_recovered_history_cell(tui, cell, &order);
             }
             AppEvent::CompleteBackgroundCommand(cell) => self.complete_background_command(tui, cell),
+            AppEvent::UpdateInlineReasoning(position, cell) => {
+                self.update_history(tui, |view, output| view.update_inline_reasoning(output, position, cell));
+            }
             AppEvent::TurnTipReady { thread_id, turn_id } => {
                 self.threads.turn_tips.ready(thread_id, &turn_id, self.thread_views.current_mut().transcript_cells.last());
                 tui.frame_requester().schedule_frame();

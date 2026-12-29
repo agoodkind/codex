@@ -1824,13 +1824,17 @@ async fn live_reasoning_summary_drops_empty_parts_without_losing_content() {
         /*replay_kind*/ None,
     );
 
-    let rendered = match rx.try_recv() {
-        Ok(AppEvent::InsertHistoryCell(cell)) => {
-            lines_to_single_string(&cell.transcript_lines(/*width*/ 80))
-        }
-        other => panic!("expected InsertHistoryCell, got {other:?}"),
-    };
-    assert_eq!(rendered, "• done\n");
+    let rendered = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::UpdateInlineReasoning(_, cell)
+                if cell.as_any().is::<history_cell::ReasoningSummaryCell>() =>
+            {
+                Some(lines_to_single_string(&cell.transcript_lines(80)))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rendered, ["• done\n"]);
 }
 
 #[tokio::test]
