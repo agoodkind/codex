@@ -357,7 +357,7 @@ pub(super) async fn run_main_inner(
     // A provider configured with env_key still needs that variable on the next turn.
     // [ag] Recheck terminal support and the replacement executable on a verified local reconnect.
     let restarting_local = crate::cli_restart::resuming() && explicit_local_daemon_socket.is_some();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if restarting_local {
         cli.configure_terminal_resume(crate::cli_restart::take_resume_token());
     }

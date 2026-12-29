@@ -3,7 +3,7 @@
 use super::*;
 
 // [ag] A reused PID must never select a previous writer's unfinished turns.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub async fn recovery_key(pid: u32) -> Result<String> {
     let (zombie, instance) = identity::read_process_details(pid).await?;
     anyhow::ensure!(!zombie, "The daemon has already exited");
@@ -12,7 +12,7 @@ pub async fn recovery_key(pid: u32) -> Result<String> {
 }
 
 // [ag] A scheduled update must still own the same server when it confirms the restart.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) struct UpdatePermit<'a> {
     pub(super) backend: &'a PidBackend,
     pub(super) record: PidRecord,
@@ -20,7 +20,7 @@ pub(crate) struct UpdatePermit<'a> {
 }
 
 // [ag] A lost control connection does not prove that the successor released its writers.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub struct SuccessorProcess {
     pub(super) pid: u32,
     pub(super) identity: identity::ProcessIdentity,
@@ -42,6 +42,7 @@ impl UpdatePermit<'_> {
         // Once the daemon commits to shutdown, it must finish saving threads
         // before the updater can start its replacement.
         while backend.record_is_active(&record).await? {
+            #[cfg(unix)]
             if let Ok(pid) = libc::pid_t::try_from(record.pid)
                 && pid > 0
             {
@@ -55,7 +56,7 @@ impl UpdatePermit<'_> {
 
 impl PidBackend {
     // [ag] Each request must address the process that owns the PID file.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(super) async fn active_record(&self) -> Result<PidRecord> {
         let record = self
             .wait_for_pid_start()
@@ -68,12 +69,12 @@ impl PidBackend {
         Ok(record)
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) async fn active_pid(&self) -> Result<u32> {
         Ok(self.active_record().await?.pid)
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) async fn prepare_update(
         &self,
         socket_path: &Path,
@@ -88,7 +89,7 @@ impl PidBackend {
     }
 
     // [ag] Never follow a replacement PID file when retiring a verified writer.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) async fn retire_writer(&self, expected: u32) -> Result<()> {
         let PidFileState::Running(record) = self.read_pid_file_state().await? else {
             anyhow::ensure!(

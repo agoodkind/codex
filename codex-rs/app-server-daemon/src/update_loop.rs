@@ -41,10 +41,10 @@ use crate::managed_install::resolved_managed_codex_bin;
 use crate::settings::DaemonSettings;
 use crate::settings::UpdaterSettings;
 
-// [ag] Compile the fork installer on macOS and Linux.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+// [ag] Compile the fork installer on macOS, Linux, and Windows.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) mod check;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) mod fork;
 #[path = "manual_update.rs"]
 mod manual_update;
@@ -230,11 +230,11 @@ async fn request_background_update_check_for(
 }
 
 const INITIAL_UPDATE_DELAY: Duration = Duration::from_secs(5 * 60);
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 const RECOVERY_INTERVAL: Duration = Duration::from_secs(5);
 
 // [ag] Persistent failures must not repeatedly trigger full package verification.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn recovery_delay(attempt: u32) -> Duration {
     (RECOVERY_INTERVAL * (1_u32 << attempt.min(4))).min(Duration::from_secs(60))
 }
@@ -338,7 +338,7 @@ async fn run_with_http(
         } else {
             Duration::from_secs(15)
         };
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let mut checks = if crate::FORK_UPDATES {
         let schedule = check::Schedule::load(daemon).await;
         // [ag] A startup request must respect the previous updater's retry deadline.
@@ -353,19 +353,19 @@ async fn run_with_http(
     let mut manual_handoff_pending = needs_managed_handoff;
     // [ag] Recover interrupted foreground updates even when the next scheduled
     // update is hours away. The same reservation excludes a still-running CLI.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let mut recovery_check = Instant::now();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let mut recovery_failures = 0_u32;
     loop {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if crate::FORK_UPDATES && recovery_check <= Instant::now() {
             recovery_check = Instant::now() + RECOVERY_INTERVAL;
             if fork::pending(daemon)? {
                 let (root, _, _) = selected_release(daemon)?;
                 if let Ok(_claim) = fork::claim_update(&root) {
                     let started = std::time::Instant::now();
-                    match fork::recover(daemon, &root, &mut terminate).await {
+                    match fork::recover(daemon, &root, terminate.recv()).await {
                         Ok(true) => {
                             recovery_failures = 0;
                             manual_handoff_pending = true;
@@ -387,13 +387,13 @@ async fn run_with_http(
                 recovery_failures = 0;
             }
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         let wake = if crate::FORK_UPDATES {
             next_check.min(recovery_check)
         } else {
             next_check
         };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         let wake = next_check;
         tokio::select! {
             biased;
@@ -432,7 +432,7 @@ async fn run_with_http(
                     continue;
                 }
                 initial_delay = false;
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
                 if let manual_update::RequestDisposition::Checked(mut attempt, result) = disposition {
                     let Some(interval) = next_update_delay(daemon).await else {return Ok(());};
                     let updated = result.as_ref().is_ok_and(|output| output.status == crate::UpdateStatus::Updated);
@@ -452,7 +452,7 @@ async fn run_with_http(
                 if Instant::now() < next_check {
                     continue;
                 }
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
                 if crate::FORK_UPDATES && fork::pending(daemon)? {
                     next_check = recovery_check;
                     continue;
@@ -512,11 +512,11 @@ async fn run_with_http(
                     continue;
                 }
                 let started = std::time::Instant::now();
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
                 let mut attempt = None;
                 let result = run_update(
                     http, daemon, running_updater_identity, terminate.recv(), UpdateTrigger::Scheduled,
-                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
                     &mut attempt,
                 ).await;
                 if matches!(result, Ok((UpdateLoopControl::Stop, _))) {
@@ -528,11 +528,11 @@ async fn run_with_http(
                 };
                 // [ag] run_update releases the installation reservation before the
                 // retry timer starts. Manual requests still use this same select loop.
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
                 let scheduled = if let Some(attempt) = attempt {
                     Some(checks.record(daemon, attempt, result.as_ref().err(), updated, interval).await)
                 } else { None };
-                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+                #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
                 let scheduled: Option<Duration> = None;
                 if scheduled.is_none() && let Err(error) = result {
                     let _ = crate::diagnostics::result::<()>("scheduled_update", started, Err(error));
@@ -664,7 +664,7 @@ async fn update_once(
         running_updater_identity,
         cancellation,
         trigger,
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         &mut None,
     )
     .await
@@ -676,7 +676,7 @@ async fn run_update(
     running_updater_identity: &ExecutableIdentity,
     cancellation: impl Future<Output = Option<()>>,
     trigger: UpdateTrigger<'_>,
-    #[cfg(any(target_os = "macos", target_os = "linux"))] attempt: &mut Option<check::Attempt>,
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))] attempt: &mut Option<check::Attempt>,
 ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
     ensure_allowed(daemon, trigger).await?;
     if trigger == UpdateTrigger::Scheduled
@@ -693,8 +693,8 @@ async fn run_update(
     }
     let mut cancellation = std::pin::pin!(cancellation);
     let (package_root, previous, previous_release) = selected_release(daemon)?;
-    // [ag] Keep Linux installations of official releases on the upstream installer.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    // [ag] Keep non-fork installations of official releases on the upstream installer.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if crate::APPLE_SILICON
         || (crate::FORK_UPDATES
             && previous_release
@@ -753,7 +753,7 @@ async fn run_update(
         )
         .await;
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let _ = previous;
     let codex_home = package_root
         .parent()
@@ -1218,7 +1218,7 @@ enum InstallerResponse {
 /// Implementations must issue a GET for the supplied URL, return exact response bytes for a
 /// successful status, and report a non-success status without buffering its response body.
 trait InstallerHttp: Send + Sync {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     fn manifest(&self, manual: bool) -> impl std::future::Future<Output = Result<Vec<u8>>> + Send {
         async move {
             tokio::task::spawn_blocking(move || {

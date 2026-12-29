@@ -52,7 +52,7 @@ const DESKTOP_UPDATE_URL: &str =
 /// support context but should not mask more direct install/config failures.
 pub(super) async fn updates_check(config: &Config) -> DoctorCheck {
     // [ag] Report the release that the installed CLI can select.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if codex_tui::uses_fork_updates() {
         return fork_updates_check(config).await;
     }
@@ -98,7 +98,7 @@ pub(super) async fn updates_check(config: &Config) -> DoctorCheck {
     DoctorCheck::new("updates.status", "updates", status, summary).details(details)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 async fn fork_updates_check(config: &Config) -> DoctorCheck {
     use codex_app_server_daemon::fork_release::MANIFEST_URL;
     use codex_app_server_daemon::fork_release::Manifest;
@@ -151,7 +151,7 @@ async fn fork_updates_check(config: &Config) -> DoctorCheck {
     DoctorCheck::new("updates.status", "updates", status, "fork release check").details(details)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn fork_update_status(latest: &str, running: &str) -> Option<bool> {
     let target = codex_build_info::fork_version(latest)?;
     let current = codex_build_info::release_version(running)?;

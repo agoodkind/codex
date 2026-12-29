@@ -97,11 +97,11 @@ impl Countdown {
 }
 
 pub(super) struct Updates {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     _monitor: Option<crate::fork_update::Monitor>,
     receiver: mpsc::UnboundedReceiver<PathBuf>,
     countdown: Option<Countdown>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     last_save: Option<(codex_protocol::ThreadId, Instant)>,
     temporary: HashMap<codex_protocol::ThreadId, (uuid::Uuid, Instant)>,
     reservation:
@@ -112,7 +112,7 @@ pub(super) struct Updates {
 impl Updates {
     pub(super) fn new(app: &App) -> Self {
         let (tx, receiver) = mpsc::unbounded_channel::<PathBuf>();
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         let monitor = if crate::uses_fork_updates() && app.config.check_for_update_on_startup {
             let sender = app.app_event_tx.clone();
             let redraw = move || sender.send(crate::app_event::AppEvent::ForkStatusChanged);
@@ -145,14 +145,14 @@ impl Updates {
         } else {
             None
         };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         let _ = (tx, app);
         Self {
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             _monitor: monitor,
             receiver,
             countdown: None,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             last_save: None,
             temporary: HashMap::new(),
             reservation: None,
@@ -222,7 +222,7 @@ impl Updates {
         if app.reconnect.offline {
             self.temporary.clear();
             self.reservation = None;
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             {
                 self.last_save = None;
             }
@@ -245,11 +245,11 @@ impl Updates {
         self.temporary.retain(|_, (_, until)| now < *until);
         // A new thread can have an ID before the daemon writes its history.
         // Keep the editor usable if an older server cannot save it yet.
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         let waiting = temporary_threads(app)
             .find(|id| !self.temporary.contains_key(id))
             .or_else(|| needs_persistence(app));
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if !countdown.postponed
             && let Some(id) = waiting
         {
@@ -327,7 +327,7 @@ impl Updates {
 }
 
 fn notice(app: &mut App, text: Option<String>) {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if crate::fork_update::set_restart_notice(text.clone()) {
         app.app_event_tx
             .send(crate::app_event::AppEvent::ForkStatusChanged);
@@ -335,7 +335,7 @@ fn notice(app: &mut App, text: Option<String>) {
             app.chat_widget.show_restart_notice(text);
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let _ = (app, text);
 }
 
@@ -353,7 +353,7 @@ fn temporary_threads(app: &App) -> impl Iterator<Item = codex_protocol::ThreadId
 }
 
 // [ag] Dropping the last subscriber can discard a blank chat even after switching away.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn needs_persistence(app: &App) -> Option<codex_protocol::ThreadId> {
     let active = app.current_displayed_thread_id()?;
     if !temporary_threads(app).any(|id| id == active)
@@ -632,9 +632,9 @@ fn snapshot(
     };
     let session = Session {
         recovery_turns,
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         task_tool_token: crate::cli_restart::task_tool_token(),
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         task_tool_callers: crate::dynamic_tools_mcp::saved_callers(),
         chooser,
         voice_ended: app.voice_owner_thread_id().is_some(),
@@ -654,7 +654,7 @@ fn snapshot(
     Ok(Some(Restart::new(path, session)?))
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(super) async fn restore(
     app: &mut App,
     tui: &mut crate::tui::Tui,
@@ -807,7 +807,7 @@ pub(super) async fn restore(
 }
 
 // Temporary history belongs to the terminal. The server replies with its live turn.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn restore_temporary(
     store: &mut super::thread_events::ThreadEventStore,
     mut memory: crate::cli_restart::Temporary,
@@ -903,7 +903,7 @@ mod tests {
                             .update(&mut app, false, true, focused, None)
                             .is_none()
                     );
-                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
                     assert_eq!(
                         crate::fork_update::restart_notice().as_deref(),
                         Some("Update in 5s · F6 to postpone")
@@ -1070,7 +1070,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[tokio::test]
     async fn ag_restart_prepares_a_parked_blank_chat_before_disconnecting() -> anyhow::Result<()> {
         use crate::app::tests::make_test_app_with_channels;

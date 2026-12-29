@@ -1,8 +1,8 @@
 //! [ag] History-based daemon update recovery and minimal control replies.
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod offline;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use offline::TurnRecovery;
 
 use crate::message_processor::MessageProcessor;
@@ -25,7 +25,7 @@ pub(crate) fn question_id(thread: ThreadId, question: Uuid) -> RequestId {
 }
 
 // [ag] Register pending history recoveries before accepting public connections.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String> {
     let owners: HashSet<String> = processor
         .thread_processor
@@ -35,7 +35,7 @@ pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String
         .iter()
         .map(ThreadId::to_string)
         .collect();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let inspect = processor
         .thread_processor
         .thread_state_manager
@@ -43,7 +43,7 @@ pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String
         .get()
         .map(|recovery| recovery.prepare(&owners))
         .unwrap_or_default();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let inspect = Vec::new();
     let pending: BTreeSet<String> = inspect.iter().cloned().collect();
     processor
@@ -53,7 +53,7 @@ pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String
     inspect
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) async fn restore_recovery(processor: &MessageProcessor, inspect: Vec<String>) {
     futures::future::join_all(inspect.into_iter().map(|id| {
         let threads = &processor.thread_processor;
@@ -93,7 +93,7 @@ pub(crate) async fn control(
     standby: bool,
     command: &str,
 ) -> String {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if !standby && command.starts_with("transfer:retire:") {
         processor.turn_admission.begin_drain();
         let manager = &processor.thread_processor.thread_manager;
@@ -113,10 +113,10 @@ pub(crate) async fn control(
         "transfer:recovery" => "live/v2".into(),
         "transfer:diagnostics" => json!({
             "launchEnvironment": cfg!(unix),
-            "pullRecovery": cfg!(any(target_os = "macos", target_os = "linux")),
+            "pullRecovery": cfg!(any(target_os = "macos", target_os = "linux", target_os = "windows")),
         })
         .to_string(),
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         "transfer:counts" if standby => "[0,null]".into(),
         _ => "failed".into(),
     }

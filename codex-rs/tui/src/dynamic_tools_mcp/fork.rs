@@ -4,13 +4,13 @@ use super::Callers;
 use super::HashMap;
 use super::ThreadId;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 static LAUNCHER: std::sync::OnceLock<Callers> = std::sync::OnceLock::new();
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 static RESTORED: std::sync::Mutex<Option<HashMap<String, ThreadId>>> = std::sync::Mutex::new(None);
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn restore_callers(saved: HashMap<String, ThreadId>) -> anyhow::Result<()> {
     anyhow::ensure!(LAUNCHER.get().is_none(), "CLI task tools already started");
     *RESTORED
@@ -21,7 +21,7 @@ pub(crate) fn restore_callers(saved: HashMap<String, ThreadId>) -> anyhow::Resul
 
 pub(super) fn callers() -> Callers {
     let callers = Callers::default();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if crate::cli_restart::enabled() && LAUNCHER.set(callers.clone()).is_ok() {
         let saved = RESTORED
             .lock()
@@ -36,7 +36,7 @@ pub(super) fn callers() -> Callers {
     callers
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn restore(callers: &Callers, saved: HashMap<String, ThreadId>, legacy: Option<uuid::Uuid>) {
     let mut registered = callers
         .write()
@@ -47,12 +47,12 @@ fn restore(callers: &Callers, saved: HashMap<String, ThreadId>, legacy: Option<u
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn saved_callers() -> HashMap<String, ThreadId> {
     LAUNCHER.get().map(snapshot).unwrap_or_default()
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn snapshot(callers: &Callers) -> HashMap<String, ThreadId> {
     callers
         .read()
@@ -68,7 +68,7 @@ pub(super) fn bind_or_resume(
     token: String,
 ) -> String {
     // An older launcher shared one credential. It cannot identify a Cloud caller.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if thread.is_some()
         && !callers.contains_key(&token)
         && let Some(legacy) = crate::cli_restart::task_tool_token().map(|id| format!("Bearer {id}"))
@@ -80,5 +80,5 @@ pub(super) fn bind_or_resume(
     token
 }
 
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod tests;

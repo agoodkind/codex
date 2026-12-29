@@ -141,7 +141,7 @@ fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String 
 
 impl ThreadRequestProcessor {
     async fn saved_turn(&self, id: &str, expected: Option<&str>) -> Option<VerifiedTurn> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(recovery) = self.thread_state_manager.recovery.get() {
             match recovery
                 .interrupted(id, expected, self.state_db.as_deref())

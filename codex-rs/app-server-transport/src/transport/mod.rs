@@ -47,7 +47,7 @@ pub use unix_socket::DaemonSocketFileGuard;
 pub use unix_socket::acquire_app_server_startup_lock;
 pub use unix_socket::bind_private_daemon_socket;
 // [ag] A blank chat needs a saved session before the last client disconnects.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use unix_socket::prepare_client_restart;
 pub use unix_socket::start_control_socket_acceptor;
 pub use unix_socket::verified_local_daemon_socket;

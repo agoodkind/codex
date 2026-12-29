@@ -32,7 +32,7 @@ impl StatusView {
         }
         self.tab = index;
         self.viewport.get_mut().reset();
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if titles[self.tab] == "Updates" {
             let tx = self.tx.clone();
             if let Err(error) =

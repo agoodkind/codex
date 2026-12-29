@@ -8,6 +8,21 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
+#[cfg(target_os = "windows")]
+pub(super) fn in_use(path: &Path) -> Result<bool> {
+    match fs::OpenOptions::new().write(true).open(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::PermissionDenied
+                || error.raw_os_error() == Some(32) =>
+        {
+            Ok(true)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn in_use(path: &Path) -> Result<bool> {
     use std::ffi::CString;

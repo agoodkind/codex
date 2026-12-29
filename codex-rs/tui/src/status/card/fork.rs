@@ -50,7 +50,7 @@ impl StatusReport {
     }
 
     // [ag] Follow a handoff while the status panel stays open.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) fn watch_versions(
         self: &std::sync::Arc<Self>,
         home: PathBuf,
@@ -95,7 +95,7 @@ impl StatusReport {
         if width == 0 {
             return Self::show_updates().then(StatusTab::default);
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if Self::show_updates() {
             let status = crate::fork_update::banner();
             let status = status

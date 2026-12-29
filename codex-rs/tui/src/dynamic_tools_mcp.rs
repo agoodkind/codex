@@ -53,9 +53,9 @@ use uuid::Uuid;
 
 // [ag] Keep task tools connected during CLI replacement.
 mod fork;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use fork::restore_callers;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use fork::saved_callers;
 
 #[derive(Clone)]

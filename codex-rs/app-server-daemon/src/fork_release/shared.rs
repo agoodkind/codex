@@ -9,6 +9,7 @@ use anyhow::ensure;
 use serde::Deserialize;
 use serde::Serialize;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -163,13 +164,7 @@ fn shared(
     {
         return Ok(body);
     }
-    let lock = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(root.join("metadata.lock"))?;
+    let lock = open_lock_file(&root.join("metadata.lock"))?;
     lock.lock()?;
     // Read after locking. A competing process may have completed the request.
     let mut record = Record::load(&path)?;
@@ -231,3 +226,20 @@ fn shared(
 
 #[cfg(test)]
 mod tests;
+pub(crate) fn open_lock_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    #[cfg(windows)]
+    if path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Refusing to follow lock symlink",
+        ));
+    }
+    options.open(path)
+}

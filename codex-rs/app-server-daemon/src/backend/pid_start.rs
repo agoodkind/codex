@@ -24,7 +24,7 @@ impl PidBackend {
     }
 
     // [ag] The current server continues to accept connections on the public socket.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) async fn start_successor(&self, socket: &std::path::Path) -> Result<u32> {
         anyhow::ensure!(
             matches!(self.command_kind, super::PidCommandKind::AppServer { .. }),
@@ -182,11 +182,11 @@ impl PidBackend {
             matches!(self.command_kind, super::PidCommandKind::AppServer { .. });
         // [ag] Fork releases require managed mode for update notices and thread recovery.
         // A slow help command must not disable either feature.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         let fork_server = managed_app_server
             && crate::fork_release::executable_version(&codex_bin)
                 .is_ok_and(|version| codex_build_info::fork_version(&version).is_some());
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         let fork_server = false;
         if successor.is_some() {
             command.env("CODEX_HANDOFF_SUCCESSOR", "1");
@@ -312,9 +312,9 @@ impl PidBackend {
         let started = std::time::Instant::now();
         let record = async {
             let start_time = read_process_start_time(pid).await;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let details = super::identity::read_process_details(pid).await.ok();
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             let details = None;
             // BusyBox ps may reject our arguments. Only a live /proc identity
             // can substitute for the legacy timestamp, which ps never returns empty.

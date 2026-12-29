@@ -404,6 +404,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update() -> Result<()> {
         let home = tempfile::tempdir()?;
@@ -411,7 +412,7 @@ mod tests {
         fs::write(path(&daemon), b"{")?;
         let mut terminate =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        let failure = super::super::recover(&daemon, home.path(), &mut terminate)
+        let failure = super::super::recover(&daemon, home.path(), terminate.recv())
             .await
             .unwrap_err();
         assert_eq!(failure.to_string(), "Invalid daemon handoff journal");

@@ -30,11 +30,11 @@ use tokio::time::sleep;
 use crate::settings::DEFAULT_SHUTDOWN_GRACE_SECONDS;
 
 // [ag] See fork.rs.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod fork;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use fork::SuccessorProcess;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use fork::recovery_key;
 
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -469,11 +469,13 @@ impl PidBackend {
         }
     }
 
-    #[cfg(not(windows))]
     fn force_terminate_process(&self, pid: u32) -> Result<()> {
         match self.command_kind {
             PidCommandKind::AppServer { .. } => force_terminate_process(pid),
+            #[cfg(unix)]
             PidCommandKind::UpdateLoop { .. } => force_terminate_process_group(pid),
+            #[cfg(not(unix))]
+            PidCommandKind::UpdateLoop { .. } => force_terminate_process(pid),
         }
     }
 
@@ -553,6 +555,27 @@ fn process_exists(pid: u32) -> bool {
     };
     let result = unsafe { libc::kill(pid, 0) };
     result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn process_exists(pid: u32) -> bool {
+    use std::os::windows::io::FromRawHandle;
+    use std::os::windows::io::OwnedHandle;
+    use windows_sys::Win32::Foundation::STILL_ACTIVE;
+    use windows_sys::Win32::System::Threading::GetExitCodeProcess;
+    use windows_sys::Win32::System::Threading::OpenProcess;
+    use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
+
+    if pid == 0 {
+        return false;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    let _owned = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut exit_code = 0u32;
+    unsafe { GetExitCodeProcess(handle, &mut exit_code) != 0 && exit_code == STILL_ACTIVE as u32 }
 }
 
 #[cfg(unix)]

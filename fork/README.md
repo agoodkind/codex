@@ -488,7 +488,7 @@ To copy a saved or temporary side chat’s ID, open the **Session** tab and sele
 
 ## Updates
 
-Windows builds support starting, restarting, and stopping an installed daemon. Only macOS and Linux support replacing the daemon while preserving active turns.
+Windows x64 and ARM64 builds support automatic CLI and daemon updates, terminal restarts, and live daemon replacement with turn preservation alongside macOS and Linux.
 
 At startup, Codex displays the running CLI version and update progress in the header. The header, `codex --version`, and the updater use the fork revision from the executable. During a build, **update** links to the release runs for pushes to `main`. If GitHub reports a failure or a delay of six hours, **update** links to the specific workflow run when Codex knows its ID. A linked version opens the integration pull request. Codex hides the build message while the conversation changes servers.
 
@@ -498,7 +498,7 @@ The **Updates** tab in `/status` shows the CLI’s upstream base. **This session
 
 The **Updates** tab also reports the last daemon update. It shows the original and target versions, outcome, and elapsed time. When the daemon recorded a forced stop or conversation counts, the tab includes those details.
 
-On Apple silicon Macs and Linux x86-64 and ARM64 systems, open terminals that use the managed server check GitHub every minute. Terminals and the daemon share a file lock and the last attempt time for each source. Startup, opening **Updates**, and changes to local versions respect the same one-minute limit. Manual update commands can check sooner. All processes honor GitHub’s `Retry-After` response.
+On Apple silicon Macs, Linux x86-64 and ARM64 systems, and Windows x64 and ARM64 systems, open terminals that use the managed server check GitHub every minute. Terminals and the daemon share a file lock and the last attempt time for each source. Startup, opening **Updates**, and changes to local versions respect the same one-minute limit. Manual update commands can check sooner. All processes honor GitHub’s `Retry-After` response.
 
 The release manifest determines which version Codex can install. The header and **Updates** ignore build notices for versions that GitHub already published. If a local version exceeds the published version, Codex hides the older release link. A failed check shows the reason and retains the last successful check time. Codex reuses unchanged responses when GitHub confirms their `ETag` and looks up publication times when the release changes.
 
@@ -560,7 +560,7 @@ During a transfer, the daemon buffers up to 128 requests and 16 MiB across all c
 
 Codex stops an ownership check after four unsuccessful attempts. The updater increases the delay between failed recovery attempts and counts repeated failures in the journal. It reuses an executable digest within one update attempt only while the file and process identities still match.
 
-On Linux, the CLI and daemon check the archive against the SHA-256 checksum for the machine’s architecture in the public release manifest. They verify the package metadata and read the version from the executable before selecting it. These checks do not require GitHub credentials.
+On Linux and Windows, the CLI and daemon check the archive against the SHA-256 checksum for the machine’s architecture in the public release manifest. They verify the package metadata and read the version from the executable before selecting it. These checks do not require GitHub credentials.
 
 During cleanup, Linux may deny access to a process’s executable. Codex continues checking other processes and keeps older packages if it cannot confirm that they are idle.
 

@@ -57,7 +57,7 @@ pub use transport::app_server_startup_lock_path;
 pub use transport::bind_private_daemon_socket;
 pub use transport::daemon_recovery_file_path;
 // [ag] Preserve the session ID of a new chat across a CLI update.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use transport::prepare_client_restart;
 pub use transport::start_control_socket_acceptor;
 pub use transport::start_remote_control;

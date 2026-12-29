@@ -824,11 +824,13 @@ async fn stale_creation_time_never_stops_reused_pid() {
             | ProcessIdentity::MacOsUnique {
                 start_microseconds, ..
             } => *start_microseconds += 1,
+            ProcessIdentity::Windows { creation_time } => *creation_time += 1,
         }
         match &mut stale_epoch {
             ProcessIdentity::Linux { boot_id, .. } => boot_id.push_str("-previous"),
             ProcessIdentity::MacOs { start_seconds, .. } => *start_seconds += 1,
             ProcessIdentity::MacOsUnique { unique_id, .. } => *unique_id += 1,
+            ProcessIdentity::Windows { creation_time } => *creation_time += 1,
         }
         [Some(stale_time), Some(stale_epoch)]
     };

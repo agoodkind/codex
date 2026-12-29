@@ -40,10 +40,11 @@ macro_rules! initialize {
             None => $crate::UPSTREAM_VERSION,
         };
         // [ag] Released updaters read this section before launching a candidate.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         #[used]
         #[cfg_attr(target_os = "macos", unsafe(link_section = "__TEXT,__codex_version"))]
         #[cfg_attr(target_os = "linux", unsafe(link_section = ".codex_version"))]
+        #[cfg_attr(target_os = "windows", unsafe(link_section = ".cdxver"))]
         static VERSION_BYTES: [u8; VERSION.len()] = {
             let mut bytes = [0; VERSION.len()];
             bytes.copy_from_slice(VERSION.as_bytes());

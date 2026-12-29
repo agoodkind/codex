@@ -11,7 +11,7 @@ use backend::windows::try_lock_file;
 mod client;
 mod diagnostics;
 // [ag] Share package verification with the CLI updater.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod fork_release;
 mod install_lock;
 mod launch;
@@ -24,13 +24,17 @@ mod login_environment;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use login_environment::login_environment;
 mod managed_install;
-// [ag] Linux packages use musl on both architectures.
+// [ag] Linux packages use musl and Windows packages use MSVC on both architectures.
 pub const FORK_TARGET: &str = if APPLE_SILICON {
     "aarch64-apple-darwin"
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     "x86_64-unknown-linux-musl"
 } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
     "aarch64-unknown-linux-musl"
+} else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    "x86_64-pc-windows-msvc"
+} else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+    "aarch64-pc-windows-msvc"
 } else {
     ""
 };
@@ -47,7 +51,7 @@ pub mod telemetry;
 mod thread_recovery;
 mod update_loop;
 pub use update_loop::CliUpdate;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use update_loop::fork::recovery_source;
 pub use update_loop::request_background_update_check;
 mod update_policy;
@@ -63,9 +67,9 @@ use anyhow::Result;
 use anyhow::anyhow;
 pub use backend::BackendKind;
 use backend::BackendPaths;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use backend::SuccessorProcess;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use backend::recovery_key;
 use codex_app_server_protocol::RemoteControlConnectionStatus;
 use codex_app_server_protocol::RemoteControlPairingStartResponse;
@@ -85,9 +89,9 @@ const START_POLL_INTERVAL: Duration = Duration::from_millis(50);
 // An older updater can pass background policy to a replacement daemon, so retain
 // the longer readiness allowance during upgrades on macOS. On Linux, a cold
 // start from a rotational disk can take more than ten seconds.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 const START_TIMEOUT: Duration = Duration::from_secs(30);
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 // Leave room for the longest graceful stop, forced-exit check, and restart.
 const OPERATION_LOCK_TIMEOUT: Duration =
@@ -787,9 +791,9 @@ impl Daemon {
 
     async fn version(&self) -> Result<LifecycleOutput> {
         let settings = self.load_settings().await?;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         let handoff = update_loop::fork::diagnostics(self).await?;
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         let handoff = None;
         let (status, version) = match client::probe(&self.socket_path).await {
             Ok(info) => (LifecycleStatus::Running, Some(info.app_server_version)),
@@ -805,7 +809,7 @@ impl Daemon {
             )
             .await;
         output.handoff = handoff;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if FORK_UPDATES {
             output.update_check =
                 update_loop::check::diagnostics(self, settings.auto_update_enabled).await?;

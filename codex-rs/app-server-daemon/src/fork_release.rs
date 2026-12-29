@@ -13,6 +13,7 @@ pub use config_check::record_rejection;
 pub use config_check::recorded_rejection;
 pub use shared::INTERVAL;
 pub use shared::metadata;
+pub(crate) use shared::open_lock_file;
 pub use shared::package_root;
 
 use anyhow::Context;
@@ -29,7 +30,9 @@ use std::fs;
 use std::fs::File;
 use std::io;
 use std::io::Seek;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::Component;
 use std::path::Path;
@@ -61,6 +64,8 @@ struct PublishedManifest {
     sha256: String,
     #[serde(default)]
     linux: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    windows: std::collections::BTreeMap<String, String>,
 }
 
 impl PublishedManifest {
@@ -70,6 +75,7 @@ impl PublishedManifest {
         } else {
             self.linux
                 .remove(target)
+                .or_else(|| self.windows.remove(target))
                 .with_context(|| format!("Missing checksum for {target}"))?
         };
         let manifest = Manifest {
@@ -163,6 +169,8 @@ pub fn last_upgrade(home: &Path) -> Result<Option<String>> {
             .strip_suffix("-aarch64-apple-darwin")
             .or_else(|| name.strip_suffix("-x86_64-unknown-linux-musl"))
             .or_else(|| name.strip_suffix("-aarch64-unknown-linux-musl"))
+            .or_else(|| name.strip_suffix("-x86_64-pc-windows-msvc"))
+            .or_else(|| name.strip_suffix("-aarch64-pc-windows-msvc"))
             .unwrap_or(name);
         crate::managed_install::release_version(version)
             .context("Invalid daemon release version")?;
@@ -294,17 +302,41 @@ pub fn download(url: &str) -> Result<File> {
     Ok(archive)
 }
 
+#[cfg(windows)]
+pub const ENTRYPOINT: &str = "bin/codex.exe";
+#[cfg(not(windows))]
+pub const ENTRYPOINT: &str = "bin/codex";
+#[cfg(windows)]
+pub const ARCHIVE_EXT: &str = "zip";
+#[cfg(not(windows))]
+pub const ARCHIVE_EXT: &str = "tar.gz";
+#[cfg(windows)]
+const EXECUTOR: &str = "bin/codex-exec-server.exe";
+#[cfg(not(windows))]
 const EXECUTOR: &str = "bin/codex-exec-server";
+#[cfg(windows)]
+const VOICE_HOST: &str = "codex-resources/voice/bin/codex-voice-host.exe";
+#[cfg(not(windows))]
 const VOICE_HOST: &str = "codex-resources/voice/bin/codex-voice-host";
 
 pub const REQUIRED: &[&str] = &[
-    "bin/codex",
+    ENTRYPOINT,
     EXECUTOR,
+    #[cfg(windows)]
+    "bin/codex-code-mode-host.exe",
+    #[cfg(not(windows))]
     "bin/codex-code-mode-host",
+    #[cfg(windows)]
+    "codex-path/rg.exe",
+    #[cfg(not(windows))]
     "codex-path/rg",
     VOICE_HOST,
     #[cfg(target_os = "linux")]
     "codex-resources/bwrap",
+    #[cfg(windows)]
+    "codex-resources/codex-command-runner.exe",
+    #[cfg(windows)]
+    "codex-resources/codex-windows-sandbox-setup.exe",
 ];
 
 pub enum Signer {
@@ -391,9 +423,16 @@ pub fn executable_version(path: &Path) -> Result<String> {
         object::read::elf::ElfFile64::<object::LittleEndian, _>::parse(&data)?,
         ".codex_version",
     );
+    #[cfg(target_os = "windows")]
+    let (binary, name) = (
+        object::read::pe::PeFile64::parse(&data)?,
+        ".cdxver",
+    );
     let expected = match crate::FORK_TARGET {
-        "aarch64-apple-darwin" | "aarch64-unknown-linux-musl" => object::Architecture::Aarch64,
-        "x86_64-unknown-linux-musl" => object::Architecture::X86_64,
+        "aarch64-apple-darwin"
+        | "aarch64-unknown-linux-musl"
+        | "aarch64-pc-windows-msvc" => object::Architecture::Aarch64,
+        "x86_64-unknown-linux-musl" | "x86_64-pc-windows-msvc" => object::Architecture::X86_64,
         _ => anyhow::bail!("Unsupported fork target"),
     };
     ensure!(
@@ -505,7 +544,7 @@ pub fn verify(check: Check<'_>) -> Result<()> {
     };
     ensure!(
         executable_version(path)? == expected,
-        "Wrong Linux CLI version"
+        "Wrong CLI version"
     );
     Ok(())
 }
@@ -544,11 +583,24 @@ pub fn install_for_update(
         .prefix("package-")
         .tempdir_in(root)?;
     let package = container.path().join(&manifest.tag);
-    let selection = stage.path().join("current");
-    symlink(package.strip_prefix(root)?, &selection)?;
     fs::rename(&payload, &package).context("Cannot install release directory")?;
-    fs::rename(selection, root.join("current")).context("Cannot select the new package")?;
+    select_release(root, &package)?;
     let _ = container.keep();
+    Ok(())
+}
+
+// [ag] Share atomic package selection across Unix symlinks and Windows junctions.
+pub fn select_release(root: &Path, package: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let stage = tempfile::tempdir_in(root)?;
+        let selection = stage.path().join("current");
+        symlink(package.strip_prefix(root)?, &selection)?;
+        fs::rename(selection, root.join("current")).context("Cannot select the new package")?;
+    }
+    #[cfg(windows)]
+    crate::prepare_install::windows::select_release(root, package)
+        .context("Cannot select the new package")?;
     Ok(())
 }
 
@@ -584,6 +636,20 @@ pub(crate) fn unpack(
     );
     archive.rewind()?;
     fs::create_dir(payload)?;
+    extract_archive(payload, archive, &verify_file)?;
+    let expected = manifest.version();
+    verify_package(payload, expected)?;
+    let cli = payload.join(ENTRYPOINT);
+    verify_file(Check::Version(&cli, expected))?;
+    verify_file(Check::Config(&cli, expected))
+}
+
+#[cfg(not(windows))]
+fn extract_archive(
+    payload: &Path,
+    archive: File,
+    verify_file: &impl Fn(Check<'_>) -> Result<()>,
+) -> Result<()> {
     let mut tar = Archive::new(GzDecoder::new(archive));
     let mut remaining = 1024 * 1024 * 1024_u64;
     for entry in tar.entries()? {
@@ -616,11 +682,34 @@ pub(crate) fn unpack(
                 .context(VerificationFailure::Signature)?;
         }
     }
-    let expected = manifest.version();
-    verify_package(payload, expected)?;
-    let cli = payload.join("bin/codex");
-    verify_file(Check::Version(&cli, expected))?;
-    verify_file(Check::Config(&cli, expected))
+    Ok(())
+}
+
+#[cfg(windows)]
+fn extract_archive(
+    payload: &Path,
+    archive: File,
+    _verify_file: &impl Fn(Check<'_>) -> Result<()>,
+) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(archive)?;
+    let mut remaining = 1024 * 1024 * 1024_u64;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index)?;
+        let path = entry.enclosed_name().context("Unsafe archive path")?;
+        let destination = payload.join(&path);
+        if entry.is_dir() {
+            fs::create_dir_all(&destination)?;
+            continue;
+        }
+        ensure!(!entry.is_symlink(), "Archive contains a link or special file");
+        remaining = remaining
+            .checked_sub(entry.size())
+            .context("Archive exceeds 1 GiB")?;
+        fs::create_dir_all(destination.parent().context("Missing parent directory")?)?;
+        let mut file = File::create_new(&destination)?;
+        io::copy(&mut entry, &mut file)?;
+    }
+    Ok(())
 }
 
 // [ag] Apply the same checks before installation, restart, and rollback.
@@ -629,12 +718,15 @@ pub fn verify_package(payload: &Path, expected: &str) -> Result<()> {
     for required in [EXECUTOR, VOICE_HOST] {
         let metadata = fs::symlink_metadata(payload.join(required))
             .with_context(|| format!("Missing {required}"))?;
+        #[cfg(unix)]
         ensure!(
             metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
             "Invalid executable {required}"
         );
+        #[cfg(not(unix))]
+        ensure!(metadata.is_file(), "Invalid executable {required}");
     }
-    crate::prepare_install::validate_package(payload, "bin/codex")?;
+    crate::prepare_install::validate_package(payload, ENTRYPOINT)?;
     for path in REQUIRED {
         ensure!(
             !payload.join(path).is_symlink(),
@@ -646,7 +738,7 @@ pub fn verify_package(payload: &Path, expected: &str) -> Result<()> {
     ensure!(
         metadata["target"] == crate::FORK_TARGET
             && metadata["version"] == expected
-            && metadata["entrypoint"] == "bin/codex",
+            && metadata["entrypoint"] == ENTRYPOINT,
         "Invalid fork package metadata"
     );
     Ok(())
@@ -680,6 +772,19 @@ mod tests {
         assert_eq!(
             select(&metadata, "aarch64-unknown-linux-musl")?.sha256,
             "c".repeat(64)
+        );
+        assert!(select(&metadata, "x86_64-pc-windows-msvc").is_err());
+        metadata["windows"] = serde_json::json!({
+            "x86_64-pc-windows-msvc":"d".repeat(64),
+            "aarch64-pc-windows-msvc":"e".repeat(64)
+        });
+        assert_eq!(
+            select(&metadata, "x86_64-pc-windows-msvc")?.sha256,
+            "d".repeat(64)
+        );
+        assert_eq!(
+            select(&metadata, "aarch64-pc-windows-msvc")?.sha256,
+            "e".repeat(64)
         );
         Ok(())
     }

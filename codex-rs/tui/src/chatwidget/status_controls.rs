@@ -294,7 +294,7 @@ impl ChatWidget {
         self.active_status = Arc::downgrade(&report);
         self.start_provider_status();
         // [ag] The server serving this conversation can change while the tab is open.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if crate::uses_fork_updates() {
             report.watch_versions(
                 self.config.codex_home.to_path_buf(),

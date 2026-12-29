@@ -672,7 +672,7 @@ pub(crate) struct ConnectionCapabilities {
 #[derive(Clone, Default)]
 pub(crate) struct ThreadStateManager {
     // [ag] Only managed daemons register turns for recovery after a forced exit.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) recovery: Arc<std::sync::OnceLock<crate::handoff::TurnRecovery>>,
     state: Arc<Mutex<ThreadStateManagerInner>>,
     // Extension event sinks are synchronous, so they need an await-free way to
@@ -703,7 +703,7 @@ impl ThreadLifecycleContributor<Config> for ThreadStateManager {
     ) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
             let thread_id = ThreadId::from_string(input.thread_store.level_id()).ok();
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             if let Some(recovery) = self.recovery.get() {
                 recovery.register(&input);
             }

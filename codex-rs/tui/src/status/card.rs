@@ -159,7 +159,7 @@ pub(crate) struct StatusReport {
     model_provider: Option<String>,
     remote_connection: Option<RemoteConnectionStatus>,
     // [ag] Keep disk access outside rendering and copy operations.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     versions: RwLock<super::updates::Versions>,
     uses_chatgpt_quota: bool,
     thread_name: Option<String>,
@@ -394,7 +394,7 @@ impl StatusReport {
             collaboration_mode: collaboration_mode.map(ToString::to_string),
             model_provider,
             remote_connection: remote_connection.cloned(),
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             versions: RwLock::new(super::updates::Versions::read(
                 config.codex_home.as_path(),
                 remote_connection.cloned(),
@@ -867,14 +867,14 @@ impl StatusReport {
         let value_width = formatter.value_width(available_width);
 
         let mut server = Vec::new();
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         let remote_connection = self
             .versions
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .connection
             .clone();
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         let remote_connection = self.remote_connection.clone();
         if let Some(remote_connection) = remote_connection.as_ref() {
             let value = if remote_connection.is_local_daemon {

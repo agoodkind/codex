@@ -15,7 +15,7 @@ mod rate_limits;
 pub(crate) mod remote_connection;
 mod thread_usage;
 // [ag] Load the Updates tab alongside the fork updater.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod updates;
 
 pub(crate) use account::StatusAccountDisplay;

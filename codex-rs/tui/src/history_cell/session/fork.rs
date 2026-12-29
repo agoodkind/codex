@@ -168,7 +168,7 @@ impl SessionHeaderHistoryCell {
         }
         let status = self.fork_status.as_ref()?;
         // [ag] A pending CLI restart takes precedence over the build links.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(notice) = crate::fork_update::restart_notice() {
             return Some(HyperlinkLine::new(notice.dim().into()));
         }
