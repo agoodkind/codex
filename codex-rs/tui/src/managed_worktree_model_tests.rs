@@ -21,9 +21,18 @@ async fn model_call(
     let call = if tool == "exec_command" {
         responses::ev_function_call(tool, tool, &arguments.to_string())
     } else {
+        // [ag] Chat tools are hosted by daemon-owned `codex_threads`; worktree tools stay in `codex_tui`.
+        let namespace = if matches!(
+            tool,
+            "create_worktree" | "get_worktree_creation_status" | "list_worktrees"
+        ) {
+            "mcp__codex_tui"
+        } else {
+            "mcp__codex_threads"
+        };
         responses::ev_function_call_with_namespace(
             tool,
-            "mcp__codex_tui",
+            namespace,
             tool,
             &arguments.to_string(),
         )

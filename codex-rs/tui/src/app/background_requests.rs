@@ -136,7 +136,8 @@ impl App {
                     .filter(|row| {
                         !tui_tools
                             || row.environment_id.is_some()
-                            || row.name != crate::dynamic_tools::NAMESPACE
+                            || (row.name != crate::dynamic_tools::NAMESPACE
+                                && row.name != crate::dynamic_tools::DAEMON_NAMESPACE)
                     })
                     .map(|row| row.name)
                     .filter(|name| !name.trim().is_empty() && !name.contains(char::is_control))

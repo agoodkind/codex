@@ -250,9 +250,15 @@ Use `/persistent` to toggle Persistent mode. If the current model lacks support,
 
 ## Mention another chat
 
+The Codex daemon provides nine local chat tools through `codex_threads`. Local chats can use them on start, resume, fork and recovery. Remote Control sessions without a local client, subagents and isolated tasks do not receive these tools.
+
+The terminal uses `codex_tui` for worktrees, sidebar previews and Cloud reads. It also supplies local chat tools when an older daemon lacks them.
+
 Type `@` and press the left arrow to browse recent conversations in **Chats**. Type part of a title in **Chats** or **All Results**, then press Enter or Tab to insert a reference. Codex reads the selected chat when it needs the conversation.
 
-If the terminal loses its connection to the chat tools, the picker shows **Chat mentions unavailable**. Keep the picker open to retry automatically. Other results remain available.
+If Codex cannot read other chats, the picker shows **Chat mentions unavailable**. Keep the picker open to retry automatically. Other results remain available.
+
+By default, `send_message_to_thread` adds a message to the active turn. With `queueWhenBusy` set to `true`, the daemon queues the message until that turn finishes. An idle chat starts a new turn immediately.
 
 ## Send a message from a side chat
 
@@ -383,7 +389,7 @@ When a new side chat opens with an empty composer, Codex immediately requests a 
 
 The empty composer shows **Generating suggestion…** during generation, even while tool servers start. A new turn cancels the previous turn’s pending request. A timeout or failure during automatic generation restores the usual placeholder.
 
-For a saved conversation with a latest turn ID, Codex uses `thread/sample` to request a suggestion with the conversation’s history. The server preserves tool definitions for prompt cache reuse and prevents tool execution. Temporary side chats and conversations that inherit history without a turn ID use an isolated read-only fork.
+For a saved conversation with a latest turn ID, Codex uses `thread/sample` to request a suggestion with the conversation’s history. The server omits local chat tools and prevents tool execution. If the chat server was the only tool server, the request also omits the resource helpers. Temporary side chats and conversations that inherit history without a turn ID use an isolated read-only fork.
 
 Codex requests low reasoning effort for suggestions when the provider and model support it. For third-party models that list Low, Codex sets the effort on the suggestion request itself. A chat set to High still uses High for its next reply.
 
@@ -544,7 +550,7 @@ During a managed update, each local CLI remembers the active turn ID for each op
 
 After the replacement daemon takes over the public socket, it checks that the previous daemon wrote each unfinished turn and that the local environment, workspace, and permissions still match. Open CLIs reconnect or restart after the update completes and ask the replacement to check their active turns. The replacement sends a private instruction to check the state of unfinished work and continue. A cancellation, a completed turn, or a newer instruction prevents automatic continuation.
 
-For saved chats with terminal tools, Codex records a one-way fingerprint of the terminal credential in the turn's recovery metadata. Before the first model request, the recovered chat waits up to five seconds for the original terminal to restore the tools. If the terminal does not reconnect in time, the chat continues without waiting further. Only the original terminal can restore the tools later. If an older release saved the turn without a fingerprint, close the chat after the turn finishes and reopen it to reconnect the tools.
+Local chat tools work as soon as the daemon restores a chat. If an update interrupts a chat tool that still needs approval, the daemon restores the unanswered prompt. A reconnecting terminal can request recovery again without starting a new model turn. Codex waits for a decision before continuing.
 
 When work resumes after an update interruption, the terminal renders the notice in accent blue once, for example, “Conversation interrupted for 4 seconds while Codex installed an update.” If an update interrupts a saved turn without a measured duration or recovery cannot submit a continuation, the terminal renders “Conversation interrupted while Codex installed an update.” in accent blue instead of the manual-interruption line. Saved non-ephemeral side chats also record recovery metadata and resume automatically. Reopening the chat preserves that notice. When Codex recovers a saved turn, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
 
@@ -742,12 +748,14 @@ Fork Rust tests:
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
 | [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_update_interruption_survives_history_reload_and_overlapping_pages` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
-| [Task tools after a CLI restart](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers` |
+| [Task tools after a CLI restart and daemon deduplication](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers`, `ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cloud_read_thread` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
 | [Chat picker](../codex-rs/tui/src/bottom_pane/mentions_v2/popup/fork/tests.rs) | `ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference`, `ag_chat_mentions_warning_keeps_other_results_selectable` |
 | [Chat search retry](../codex-rs/tui/src/task_mentions/fork/tests.rs) | `ag_chat_mentions_retry_until_readable` |
-| [Terminal ownership after recovery](../codex-rs/app-server/src/mcp_refresh/tests/recovery.rs) | `ag_history_recovery_restores_only_the_original_terminal_tools` |
-| [First model request after recovery](../codex-rs/core/src/session/config_refresh/fork/tests.rs) | `ag_only_recovery_waits_for_the_original_terminal` |
+| [In-process MCP transport](../codex-rs/codex-mcp/src/in_process_tests.rs) | `ag_in_process_transport_survives_materialization_for_matching_transport` |
+| [Delegated turn queue](../codex-rs/ext/queue/src/service/fork_tests.rs) | `ag_delegated_turn_input_validation_and_payload_roundtrip` |
+| [Daemon chat tools eligibility and approval persistence](../codex-rs/app-server/src/daemon_threads/tests.rs) | `ag_daemon_threads_eligibility_checks_exclusions_and_promotion`, `ag_pending_chat_approval_extraction_and_decisions`, `ag_pending_approvals_file_rejects_mismatched_writer_and_consumes_once` |
+| [Daemon chat tools end-to-end](../codex-rs/app-server/tests/suite/v2/ag_daemon_chat_tools.rs) | `ag_daemon_exposes_codex_threads_without_terminal_mcp_and_runs_read_tools`, `ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy`, `ag_daemon_chat_tools_create_fork_rename_archive_list_and_wait` |
 | [Terminal restart during a daemon update](../codex-rs/tui/src/app/cli_update/handoff_tests.rs) | `ag_cli_restart_waits_for_daemon_handoff_and_keeps_edits` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |

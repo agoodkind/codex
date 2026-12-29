@@ -56,12 +56,23 @@ mod tests;
 // [ag] A loaded thread can ignore resume overrides. Check its own connection
 // before offering references that require the model to call read_thread.
 pub(crate) async fn can_read_tasks(handle: &AppServerRequestHandle, thread_id: ThreadId) -> bool {
+    if server_has_read_thread(handle, thread_id, crate::dynamic_tools::DAEMON_NAMESPACE).await {
+        return true;
+    }
+    server_has_read_thread(handle, thread_id, crate::dynamic_tools::NAMESPACE).await
+}
+
+async fn server_has_read_thread(
+    handle: &AppServerRequestHandle,
+    thread_id: ThreadId,
+    server_name: &str,
+) -> bool {
     let request =
         handle.request_typed::<ListMcpServerStatusResponse>(ClientRequest::McpServerStatusList {
             request_id: RequestId::String(format!("task-tools-{}", Uuid::new_v4())),
             params: ListMcpServerStatusParams {
                 thread_id: Some(thread_id.to_string()),
-                server_name: Some(crate::dynamic_tools::NAMESPACE.to_string()),
+                server_name: Some(server_name.to_string()),
                 detail: Some(McpServerStatusDetail::ToolsAndAuthOnly),
                 connector_id: None,
                 environment_id: None,
@@ -74,7 +85,7 @@ pub(crate) async fn can_read_tasks(handle: &AppServerRequestHandle, thread_id: T
         return false;
     };
     response.data.iter().any(|server| {
-        server.name == crate::dynamic_tools::NAMESPACE
+        server.name == server_name
             && server.environment_id.is_none()
             && server.runtime_status == Some(McpServerConnectionStatus::Connected)
             && server.tools.contains_key("read_thread")

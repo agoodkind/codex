@@ -1,5 +1,7 @@
 pub use auth::McpRequestAuth;
 pub use auth::McpRequestAuthProvider;
+// [ag] Expose in-process MCP transport provider for built-in daemon servers.
+pub use in_process::McpInProcessTransportProvider;
 pub use binding::McpBinding;
 pub use binding::McpPermissionSource;
 pub use binding::PreparedMcpCall;
@@ -143,6 +145,8 @@ mod ema_auth;
 mod ema_token_source;
 pub use ema_account::EmaState;
 mod event_stream;
+// [ag] In-process MCP transport provider.
+mod in_process;
 mod executor_environment_http_client;
 pub(crate) mod mcp;
 mod openai_docs_source_attribution;

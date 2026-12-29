@@ -45,6 +45,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::PoisonError;
 use std::sync::RwLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::sync::broadcast;
@@ -53,6 +55,7 @@ use uuid::Uuid;
 
 // [ag] Keep task tools connected during CLI replacement.
 mod fork;
+pub(crate) use fork::probe_daemon_chat_tools;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use fork::restore_callers;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -174,6 +177,8 @@ type ToolConnection = Arc<RwLock<Option<(AppServerRequestHandle, AppEventSender)
 pub(crate) struct DynamicToolMcpServer {
     connection: ToolConnection,
     config: McpConfig,
+    // [ag] True when the connected daemon exposes `codex_threads` directly.
+    daemon_chat_tools: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
@@ -190,6 +195,11 @@ impl DynamicToolMcpServer {
             .connection
             .write()
             .unwrap_or_else(PoisonError::into_inner) = Some((handle, events));
+    }
+
+    // [ag] Update whether `codex_tui` should omit the nine daemon-owned chat tools.
+    pub(crate) fn set_daemon_chat_tools(&self, available: bool) {
+        self.daemon_chat_tools.store(available, Ordering::Relaxed);
     }
 
     pub(crate) async fn start(
@@ -222,6 +232,7 @@ impl DynamicToolMcpServer {
             server,
             callers: Arc::clone(&callers),
         };
+        let daemon_chat_tools = Arc::new(AtomicBool::new(false));
         let handler = DynamicToolMcpHandler {
             connection: Arc::clone(&connection),
             thread_start_params,
@@ -231,6 +242,7 @@ impl DynamicToolMcpServer {
             worktrees,
             sidebar_backend,
             sidebar_pending_slots: Arc::new(Semaphore::new(open_in_codex::MAX_PENDING_DOCUMENTS)),
+            daemon_chat_tools: Arc::clone(&daemon_chat_tools),
         };
         let service = StreamableHttpService::new(
             move || Ok(handler.clone()),
@@ -252,6 +264,7 @@ impl DynamicToolMcpServer {
         Ok(Self {
             connection,
             config: server_config,
+            daemon_chat_tools,
             task,
         })
     }
@@ -296,6 +309,7 @@ struct DynamicToolMcpHandler {
     worktrees: Option<crate::managed_worktree_tools::ManagedWorktreeTools>,
     sidebar_backend: Option<crate::backend_id::BackendId>,
     sidebar_pending_slots: Arc<Semaphore>,
+    daemon_chat_tools: Arc<AtomicBool>,
 }
 
 impl ServerHandler for DynamicToolMcpHandler {
@@ -312,7 +326,38 @@ impl ServerHandler for DynamicToolMcpHandler {
         if self.sidebar_backend.is_some() {
             tools.push(open_in_codex::tool());
         }
-        let mut specs = dynamic_tools::tool_specs();
+        let daemon_chat_tools = self.daemon_chat_tools.load(Ordering::Relaxed);
+        let cloud_task_routing = self
+            .connection
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|(_, sender)| sender.cloud_task_routing.load(Ordering::Relaxed));
+        let mut specs = dynamic_tools::tool_specs()
+            .into_iter()
+            .filter_map(|spec| match spec {
+                DynamicToolSpec::Function(function) => {
+                    fork::should_include_chat_tool(
+                        &function.name,
+                        daemon_chat_tools,
+                        cloud_task_routing,
+                    )
+                    .then_some(DynamicToolSpec::Function(function))
+                }
+                DynamicToolSpec::Namespace(mut namespace) => {
+                    namespace.tools.retain(|tool| match tool {
+                        DynamicToolNamespaceTool::Function(function) => {
+                            fork::should_include_chat_tool(
+                                &function.name,
+                                daemon_chat_tools,
+                                cloud_task_routing,
+                            )
+                        }
+                    });
+                    (!namespace.tools.is_empty()).then_some(DynamicToolSpec::Namespace(namespace))
+                }
+            })
+            .collect::<Vec<_>>();
         if self.worktrees.is_some() {
             specs.extend(crate::managed_worktree_tool_specs::specs());
         }

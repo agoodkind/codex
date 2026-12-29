@@ -453,6 +453,7 @@ fn disabled_winner_remains_a_veto_when_the_catalog_is_extended() {
             protocol_mode: None,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         })
     );
 }
@@ -511,6 +512,7 @@ fn disabled_discovered_plugin_remains_a_veto_for_runtime_overlays() {
             protocol_mode: None,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         })
     );
 }
@@ -594,6 +596,7 @@ fn selected_plugins_override_discovered_plugins_but_not_config() {
             protocol_mode: None,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         })
     );
     assert_eq!(
@@ -625,6 +628,7 @@ fn selected_plugins_override_discovered_plugins_but_not_config() {
             protocol_mode: None,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         })
     );
 
@@ -646,6 +650,7 @@ fn selected_plugins_override_discovered_plugins_but_not_config() {
             protocol_mode: None,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         })
     );
 
@@ -770,6 +775,7 @@ fn disabled_selected_plugin_does_not_veto_runtime_overlays() {
             protocol_mode: None,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         })
     );
 }
@@ -800,6 +806,7 @@ fn equal_precedence_uses_insertion_order_not_source_identity() {
             protocol_mode: None,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         })
     );
     let mut builder = catalog.to_builder();
@@ -875,6 +882,7 @@ fn extension_protocol_mode_follows_the_winner_through_materialization() {
             protocol_mode: Some(McpProtocolMode::Legacy),
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         })
     );
 }

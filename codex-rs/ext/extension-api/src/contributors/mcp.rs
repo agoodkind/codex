@@ -274,6 +274,12 @@ pub enum McpServerContribution {
         auth_provider: Option<crate::McpRequestAuthProvider>,
         request_hook: Option<crate::McpRequestHookProvider>,
     },
+    /// [ag] Registers a daemon-owned in-process MCP server.
+    InProcess {
+        name: String,
+        config: Box<McpServerConfig>,
+        transport: crate::McpInProcessTransportProvider,
+    },
     /// Registers the controller-owned Apps server under its reserved name.
     HostedApps {
         config: Box<McpServerConfig>,

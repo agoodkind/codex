@@ -1049,6 +1049,10 @@ impl AppServerSession {
         ThreadToolTransport::Mcp(Arc::clone(&server))
             .check_namespace(&self.request_handle, &config.cwd)
             .await?;
+        // [ag] Omit duplicate chat tools from `codex_tui` when the daemon provides `codex_threads`.
+        let daemon_chat_tools =
+            crate::dynamic_tools_mcp::probe_daemon_chat_tools(&self.request_handle).await;
+        server.set_daemon_chat_tools(daemon_chat_tools);
         self.dynamic_tool_mcp = Some(server);
         Ok(())
     }

@@ -288,6 +288,7 @@ impl ConnectionSessionState {
         Some(ConnectionActivation {
             id,
             request_attestation: self.request_attestation(),
+            remote_control: self.origin == crate::transport::ConnectionOrigin::RemoteControl,
             broadcasts: self.routing.publish(policy)?,
         })
     }
@@ -297,6 +298,7 @@ impl ConnectionSessionState {
 pub(crate) struct ConnectionActivation {
     id: ConnectionId,
     request_attestation: bool,
+    remote_control: bool,
     broadcasts: OpenBroadcasts,
 }
 
@@ -622,6 +624,17 @@ impl MessageProcessor {
             config_warnings.clone(),
             sample_responses,
         );
+        // [ag] Bind live daemon processors to the in-process `codex_threads` MCP runtime.
+        thread_state_manager
+            .daemon_threads
+            .bind(crate::daemon_threads::DaemonThreadsHandles {
+                thread_manager: Arc::clone(&thread_manager),
+                thread_processor: thread_processor.clone(),
+                thread_watch_manager: thread_watch_manager.clone(),
+                outgoing: outgoing.clone(),
+                queue_service: thread_queue_processor.service.clone(),
+                turn_admission: turn_admission.clone(),
+            });
         let turn_processor = TurnRequestProcessor::new(
             Arc::clone(&thread_manager),
             Arc::clone(&thread_store),
@@ -826,7 +839,11 @@ impl MessageProcessor {
                 };
                 // Embedded startup may broadcast during registration.
                 activation.broadcasts.open();
-                self.connection_initialized(activation.id, activation.request_attestation)
+                self.connection_initialized_with_origin(
+                    activation.id,
+                    activation.request_attestation,
+                    activation.remote_control,
+                )
                     .await;
                 true
             })
@@ -896,8 +913,17 @@ impl MessageProcessor {
 
     pub(crate) async fn restore_daemon_threads(
         &self,
-        snapshot: codex_app_server_transport::daemon_recovery::RecoverySnapshot,
+        mut snapshot: codex_app_server_transport::daemon_recovery::RecoverySnapshot,
     ) {
+        // [ag] Load any unexecuted pending chat-tool approvals saved before shutdown.
+        let approval_threads = self
+            .thread_processor
+            .thread_state_manager
+            .daemon_threads
+            .load_and_consume_pending_approvals(&self.thread_processor.config.codex_home, None);
+        for thread_id in approval_threads {
+            snapshot.loaded.insert(thread_id);
+        }
         self.restore_cutover_threads(snapshot, HashMap::new(), HashMap::new(), None)
             .await;
     }
@@ -955,12 +981,32 @@ impl MessageProcessor {
             .await;
         // Embedded clients can supply a catalog in memory that a config reload would discard.
         self.catalog_processor.connection_initialized().await;
-        self.connection_initialized(activation.id, activation.request_attestation)
+        self.connection_initialized_with_origin(
+            activation.id,
+            activation.request_attestation,
+            activation.remote_control,
+        )
             .await;
         activation.broadcasts.open();
     }
 
+    #[cfg(test)]
     async fn connection_initialized(&self, connection_id: ConnectionId, request_attestation: bool) {
+        self.connection_initialized_with_origin(
+            connection_id,
+            request_attestation,
+            /*remote_control*/ false,
+        )
+        .await;
+    }
+
+    // [ag] Record connection origin alongside attestation capability on initialization.
+    async fn connection_initialized_with_origin(
+        &self,
+        connection_id: ConnectionId,
+        request_attestation: bool,
+        remote_control: bool,
+    ) {
         self.outgoing.connection_initialized(connection_id).await;
         self.account_processor
             .notify_workspace_routing_to_connection(connection_id);
@@ -972,6 +1018,12 @@ impl MessageProcessor {
                 },
             )
             .await;
+        if remote_control {
+            self.thread_processor
+                .thread_state_manager
+                .mark_remote_control_connection(connection_id)
+                .await;
+        }
     }
 
     pub(crate) async fn try_attach_thread_listener(
@@ -2381,6 +2433,16 @@ impl MessageProcessor {
             }
         }
         Ok(())
+    }
+}
+
+// [ag] Break the ThreadStateManager -> DaemonThreadsRuntime -> ThreadRequestProcessor cycle on drop.
+impl Drop for MessageProcessor {
+    fn drop(&mut self) {
+        self.thread_processor
+            .thread_state_manager
+            .daemon_threads
+            .unbind();
     }
 }
 

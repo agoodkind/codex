@@ -4,7 +4,6 @@ use super::VerifiedTurn;
 use codex_app_server_transport::daemon_recovery::InterruptedTurn;
 use codex_app_server_transport::daemon_recovery::UpgradeContext;
 use codex_core::active_turn_record::Recorder;
-use codex_core::active_turn_record::TerminalOwner;
 use codex_core::config::Config;
 use codex_extension_api::ThreadStartInput;
 use codex_protocol::ThreadId;
@@ -22,8 +21,6 @@ struct Saved {
     thread_id: ThreadId,
     turn_id: String,
     turn: InterruptedTurn,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    terminal_owner: Option<TerminalOwner>,
 }
 
 pub(crate) struct TurnRecovery {
@@ -40,6 +37,14 @@ struct Predecessor {
 }
 
 impl TurnRecovery {
+    pub(crate) fn writer(&self) -> &str {
+        &self.writer
+    }
+
+    pub(crate) fn predecessor_writer(&self) -> Option<&str> {
+        self.predecessor.get().map(|source| source.writer.as_str())
+    }
+
     pub(crate) async fn new(home: &Path) -> io::Result<Self> {
         Ok(Self {
             home: home.to_owned(),
@@ -67,7 +72,6 @@ impl TurnRecovery {
                 writer: writer.clone(),
                 thread_id: active.thread_id,
                 turn_id: active.turn_id.clone(),
-                terminal_owner: active.terminal_owner,
                 turn: InterruptedTurn {
                     turn_id: active.turn_id,
                     client_turn_id: active.options.client_turn_id,
@@ -156,7 +160,6 @@ impl Saved {
         Some(VerifiedTurn {
             turn,
             exited_ms: source.exited_ms,
-            terminal_owner: self.terminal_owner,
         })
     }
 }

@@ -20,7 +20,7 @@ pub(super) fn can_accept_direct_input(
         )
 }
 
-pub(super) async fn ensure_direct_input_allowed(
+pub(crate) async fn ensure_direct_input_allowed(
     thread: &CodexThread,
 ) -> Result<(), JSONRPCErrorError> {
     let config_snapshot = thread.configured_snapshot().await;

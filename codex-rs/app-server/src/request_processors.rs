@@ -593,6 +593,7 @@ pub(crate) use projects::ProjectRequestProcessor;
 pub(crate) use remote_control_processor::RemoteControlRequestProcessor;
 pub(crate) use search::SearchRequestProcessor;
 pub(crate) use thread_goal_processor::ThreadGoalRequestProcessor;
+pub(crate) use thread_input::ensure_direct_input_allowed as ensure_direct_input_allowed_for_daemon;
 pub(crate) use thread_processor::ThreadRequestProcessor;
 pub(crate) use thread_processor::ThreadResumeTarget;
 pub(crate) use thread_processor::ThreadSearchDelivery;

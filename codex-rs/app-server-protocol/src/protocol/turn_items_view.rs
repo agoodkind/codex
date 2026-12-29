@@ -68,7 +68,10 @@ impl TurnItemsView {
                 .is_some_and(|(_, rest)| rest.contains(close))
         };
         match (namespace.as_str(), name.as_str()) {
-            ("codex_app" | "codex_tui", "create_thread" | "send_message_to_thread")
+            (
+                "codex_app" | "codex_tui" | "codex_threads",
+                "create_thread" | "send_message_to_thread",
+            )
             | ("codex_app", "handoff_thread")
             | ("cloud_threads", "send_message") => {
                 let text = text.trim();

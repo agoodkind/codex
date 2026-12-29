@@ -487,7 +487,8 @@ pub(crate) fn effective_mcp_server(
             .with_parent_socket(config.parent_bindings.for_registration(registration))
             .with_agent_plugin(registration.source().is_agent_plugin())
             .with_request_auth_provider(request_auth_provider.cloned())
-            .with_request_hook(registration.request_hook().cloned()),
+            .with_request_hook(registration.request_hook().cloned())
+            .with_in_process_transport(registration.in_process_transport().cloned()),
     )
 }
 

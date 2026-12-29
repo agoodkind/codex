@@ -32,6 +32,8 @@ pub use catalog_refresh::CatalogRefreshBackoff;
 pub use codex_context_fragments::ContextualUserFragment;
 pub use codex_core_plugin_common::PluginIdentity;
 pub use codex_history::HistoryInitialization;
+// [ag] Expose in-process MCP transport provider to extensions.
+pub use codex_mcp::McpInProcessTransportProvider;
 pub use codex_mcp::McpProtocolMode;
 pub use codex_mcp::McpRequestAuth;
 pub use codex_mcp::McpRequestAuthProvider;

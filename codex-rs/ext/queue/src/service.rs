@@ -41,6 +41,9 @@ use tokio::sync::OwnedMutexGuard;
 use tokio::sync::broadcast::error::TryRecvError;
 use uuid::Uuid;
 
+// [ag] Delegated cross-chat queueing helpers.
+mod fork;
+
 /// Input and caller options for adding a user message to the queue.
 #[derive(Debug)]
 pub struct EnqueueRequest {
@@ -85,6 +88,8 @@ pub struct QueuedItem {
     /// Opaque client ID for the turn this item starts.
     pub client_turn_id: Option<String>,
     daybreak: Option<QueuedDaybreak>,
+    // [ag] Fork metadata for queued cross-chat delegations.
+    fork: fork::QueuedItemFork,
 }
 
 impl QueuedItem {
@@ -100,6 +105,7 @@ impl QueuedItem {
                 turn_trigger: Some("queue".to_string()),
                 ..Default::default()
             });
+        let request = fork::apply_request_overrides(request, &self.fork);
         QueuedDaybreak::attach(request, self.daybreak)
     }
 }
@@ -530,7 +536,9 @@ impl QueuedItemService {
                 ),
             })?;
         let queued_item_id = item.id.clone();
-        if !matches!(item.input, TurnInput::UserInput { .. }) {
+        if !matches!(item.input, TurnInput::UserInput { .. })
+            && !fork::is_delegated_turn_input(&item.input)
+        {
             return Err(QueueServiceError::InvalidInput);
         }
         let submission = thread.start_turn_if_idle(item.into_request(trace)).await?;
@@ -569,7 +577,9 @@ impl QueuedItemService {
                     continue;
                 }
             };
-            if !matches!(item.input, TurnInput::UserInput { .. }) {
+            if !matches!(item.input, TurnInput::UserInput { .. })
+                && !fork::is_delegated_turn_input(&item.input)
+            {
                 tracing::warn!(%queued_item_id, "discarding non-user queued input");
                 self.delete_locked(thread_id, queued_item_id).await?;
                 continue;
@@ -752,24 +762,30 @@ impl TryFrom<QueuedUserSubmissionRecord> for QueuedItem {
 
     fn try_from(record: QueuedUserSubmissionRecord) -> Result<Self, Self::Error> {
         let mut payload: serde_json::Value = serde_json::from_str(&record.payload)?;
-        let (metadata, client_turn_id, daybreak) = if let Some(input) = payload
+        let (metadata, client_turn_id, daybreak, fork) = if let Some(input) = payload
             .get_mut("UserInput")
             .and_then(serde_json::Value::as_object_mut)
         {
             (
                 input.remove("responsesapi_client_metadata"),
                 input.remove("client_turn_id"),
-                input.remove("daybreak"),
+                input
+                    .remove("daybreak")
+                    .map(serde_json::from_value)
+                    .transpose()?,
+                fork::QueuedItemFork::default(),
             )
         } else {
-            (None, None, None)
+            let (fork, daybreak) = fork::extract_delegated_fields(&mut payload)?;
+            (None, None, daybreak, fork)
         };
         Ok(QueuedItem {
             id: record.id,
             input: serde_json::from_value(payload)?,
             responsesapi_client_metadata: metadata.map(serde_json::from_value).transpose()?,
             client_turn_id: client_turn_id.map(serde_json::from_value).transpose()?,
-            daybreak: daybreak.map(serde_json::from_value).transpose()?,
+            daybreak,
+            fork,
         })
     }
 }

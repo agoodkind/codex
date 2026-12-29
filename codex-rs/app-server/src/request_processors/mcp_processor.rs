@@ -585,13 +585,23 @@ impl McpRequestProcessor {
                 None => HashMap::new(),
             };
             let mut servers = codex_mcp::effective_mcp_servers(&mcp_config, auth.as_ref());
+            // [ag] Hide built-in daemon chat tools from bulk listings unless queried by name.
+            let omit_daemon_threads =
+                params.server_name.as_deref() != Some(crate::daemon_threads::NAMESPACE);
+            if omit_daemon_threads {
+                servers.retain(|key, _| key.name() != crate::daemon_threads::NAMESPACE);
+            }
             let selected = params.server_name.as_deref().map(|name| {
                 mcp_config
                     .mcp_server_catalog
                     .resolve_server_key(name, params.environment_id.as_deref())
             });
             (keys, next_cursor) = status_page(
-                servers.keys().chain(page_statuses.keys()),
+                servers.keys().chain(
+                    page_statuses
+                        .keys()
+                        .filter(|key| !omit_daemon_threads || key.name() != crate::daemon_threads::NAMESPACE),
+                ),
                 selected.as_ref(),
                 &params,
             )?;

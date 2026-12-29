@@ -466,6 +466,21 @@ impl McpManager {
                         }
                         overlays.push(OrderedMcpOverlay::Set(Box::new(registration)));
                     }
+                    // [ag] Register a daemon-owned in-process MCP server.
+                    McpServerContribution::InProcess {
+                        name,
+                        config,
+                        transport,
+                    } => {
+                        let registration = McpServerRegistration::from_extension(
+                            name,
+                            contributor.id(),
+                            contribution_order,
+                            *config,
+                        )
+                        .with_in_process_transport(transport);
+                        overlays.push(OrderedMcpOverlay::Set(Box::new(registration)));
+                    }
                     McpServerContribution::HostedApps {
                         config,
                         protocol_mode,

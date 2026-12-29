@@ -14,7 +14,10 @@ pub fn delivered_prompt_preview(output: &FunctionCallOutputItem) -> Option<Strin
     ) {
         return Some(instructions.to_owned());
     }
-    let legacy_delegation = matches!(output.namespace.as_deref(), Some("codex_app" | "codex_tui"))
+    let legacy_delegation = matches!(
+        output.namespace.as_deref(),
+        Some("codex_app" | "codex_tui" | "codex_threads")
+    )
         && matches!(
             output.name.as_str(),
             "create_thread" | "send_message_to_thread"

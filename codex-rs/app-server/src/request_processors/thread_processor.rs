@@ -10,6 +10,8 @@ mod realtime_history;
 
 // [ag] Apply local history checks before opening or saving offline chats.
 mod offline_history;
+// [ag] Daemon-internal thread helpers for the in-process `codex_threads` MCP server.
+mod daemon_tools;
 mod pending_recovery; // [ag]
 mod resume_permit;
 mod workspace_switching;
@@ -580,7 +582,7 @@ pub(crate) struct ThreadRequestProcessor {
     pub(crate) thread_manager: Arc<ThreadManager>,
     pub(crate) outgoing: Arc<OutgoingMessageSender>,
     pub(super) arg0_paths: Arg0DispatchPaths,
-    pub(super) config: Arc<Config>,
+    pub(crate) config: Arc<Config>,
     pub(super) config_manager: ConfigManager,
     pub(crate) thread_store: Arc<dyn ThreadStore>,
     pub(crate) pending_thread_unloads: PendingThreadUnloads,
@@ -1843,6 +1845,8 @@ impl ThreadRequestProcessor {
         let plugin_scan = Arc::default();
         config.config_layer_stack.startup_plugin_scan = Arc::downgrade(&plugin_scan);
         let mut start_options = offline_history::start_options(config, offline_history);
+        // [ag] Keep temporary structured requests isolated from daemon tools.
+        crate::daemon_threads::isolate_structured_request(&mut start_options, thread_source.as_ref());
         if let Some(instructions) = explicit_instructions {
             start_options.set_explicit_isolation(instructions);
             start_options.thread_extension_init.insert(ToolPolicy {
@@ -1859,6 +1863,16 @@ impl ThreadRequestProcessor {
             start_options
                 .thread_extension_init
                 .insert(selected_capability_roots);
+        }
+        // [ag] Exclude remote-only connections from daemon-owned `codex_threads`.
+        if listener_task_context
+            .thread_state_manager
+            .is_remote_control_connection(request_id.connection_id)
+            .await
+        {
+            start_options
+                .thread_extension_init
+                .insert(crate::daemon_threads::RemoteOnlyThread);
         }
         let reserved_thread_id = if start_options.config.ephemeral {
             None
@@ -4838,6 +4852,18 @@ impl ThreadRequestProcessor {
             (None, None)
         };
 
+        let mut resume_options = offline_history::start_options(config, self.offline_history);
+        // [ag] Exclude remote-only connections from daemon-owned `codex_threads` on cold resume.
+        if let ThreadResumeTarget::Client(request_id) = target
+            && self
+                .thread_state_manager
+                .is_remote_control_connection(request_id.connection_id)
+                .await
+        {
+            resume_options
+                .thread_extension_init
+                .insert(crate::daemon_threads::RemoteOnlyThread);
+        }
         match self
             .thread_manager
             .start_thread(StartThreadOptions {
@@ -4851,7 +4877,7 @@ impl ThreadRequestProcessor {
                     ThreadResumeTarget::DaemonRecovery(..) | ThreadResumeTarget::Update(..) => None,
                 },
                 client_mcp_extensions,
-                ..offline_history::start_options(config, self.offline_history)
+                ..resume_options
             })
             .await
         {
@@ -5339,6 +5365,21 @@ impl ThreadRequestProcessor {
                     .reconnect_tui_tools(&tools)
                     .await
                     .map_err(|_| internal_error("Could not reconnect terminal task tools"))?;
+            }
+            // [ag] Promote a previously remote-only thread once a local client joins it.
+            if !self
+                .thread_state_manager
+                .is_remote_control_connection(request_id.connection_id)
+                .await
+                && existing_thread
+                    .thread_extension_data()
+                    .get::<crate::daemon_threads::LocalClientPromoted>()
+                    .is_none()
+            {
+                existing_thread
+                    .thread_extension_data()
+                    .insert(crate::daemon_threads::LocalClientPromoted);
+                existing_thread.refresh_mcp_for_extension_change();
             }
             let redact_resume_payloads =
                 should_redact_thread_resume_payloads(app_server_client_name.as_deref());
@@ -6414,13 +6455,26 @@ impl ThreadRequestProcessor {
             .await?
         };
 
-        let fork_options = StartThreadOptions {
+        let mut fork_options = StartThreadOptions {
             attached_thread: attach_to_source,
             thread_source,
             parent_trace,
             reserved_thread_id,
             ..options
         };
+        // [ag] Temporary suggestions can also fork an existing chat.
+        let source = fork_options.thread_source.clone();
+        crate::daemon_threads::isolate_structured_request(&mut fork_options, source.as_ref());
+        // [ag] Exclude remote-only connections from daemon-owned `codex_threads` on fork.
+        if self
+            .thread_state_manager
+            .is_remote_control_connection(request_id.connection_id)
+            .await
+        {
+            fork_options
+                .thread_extension_init
+                .insert(crate::daemon_threads::RemoteOnlyThread);
+        }
         let new_thread = if let Some(prepared_fork) = prepared_fork {
             self.thread_manager
                 .fork_prepared_thread(

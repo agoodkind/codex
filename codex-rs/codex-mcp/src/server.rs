@@ -4,6 +4,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+// [ag] In-process MCP transport support.
+use crate::McpInProcessTransportProvider;
 use crate::McpRequestAuthProvider;
 use crate::McpServerKey;
 use crate::auth::McpAuthProvider;
@@ -51,6 +53,8 @@ pub struct EffectiveMcpServer {
     config: McpServerConfig,
     request_auth_provider: Option<McpRequestAuthSession>,
     request_hook: Option<crate::McpRequestHookProvider>,
+    // [ag] Optional in-process transport for daemon-owned servers.
+    in_process_transport: Option<McpInProcessTransportProvider>,
     credential_policy: McpCredentialPolicy,
     agent_plugin: bool,
     requires_read_only_mcp_tools: bool,
@@ -70,6 +74,7 @@ impl EffectiveMcpServer {
             config,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
             credential_policy,
             parent_socket: None,
             agent_plugin: false,
@@ -92,12 +97,24 @@ impl EffectiveMcpServer {
         self.request_auth_provider = request_auth_provider.map(McpRequestAuthProvider::bind);
         self
     }
+    // [ag] Attach an in-process transport provider.
+    pub(crate) fn with_in_process_transport(
+        mut self,
+        in_process_transport: Option<McpInProcessTransportProvider>,
+    ) -> Self {
+        self.in_process_transport = in_process_transport;
+        self
+    }
 
     pub(crate) fn request_hook(&self) -> Option<&crate::McpRequestHookProvider> {
         self.request_hook.as_ref()
     }
     pub(crate) fn request_auth_provider(&self) -> Option<&McpRequestAuthSession> {
         self.request_auth_provider.as_ref()
+    }
+    // [ag] Return the in-process transport provider if configured.
+    pub(crate) fn in_process_transport(&self) -> Option<&McpInProcessTransportProvider> {
+        self.in_process_transport.as_ref()
     }
 
     pub fn with_agent_plugin(mut self, agent_plugin: bool) -> Self {
@@ -128,6 +145,7 @@ impl EffectiveMcpServer {
         runtime_auth_provider: Option<&McpAuthProvider>,
     ) -> bool {
         server_name != CODEX_APPS_MCP_SERVER_NAME
+            && self.in_process_transport.is_none()
             && self.config.is_local_environment()
             && runtime_auth_provider.is_none()
             && !matches!(self.config.auth, McpServerAuth::EmaAuth)
@@ -223,6 +241,8 @@ pub(crate) struct McpServerConnectionIdentity {
     runtime_auth_token: Option<String>,
     request_auth_provider: Option<McpRequestAuthSession>,
     request_hook: Option<crate::McpRequestHookProvider>,
+    // [ag] Track in-process transport identity so connections reuse across steps.
+    in_process_transport: Option<McpInProcessTransportProvider>,
     runtime_auth_mode: Option<codex_features::RuntimeAuthMode>,
     codex_apps_cache_identity: Option<(PathBuf, ConnectorRuntimeContextKey)>,
     client_elicitation_capability: ElicitationCapability,
@@ -256,7 +276,8 @@ impl McpServerConnectionIdentity {
                 .bytes()
                 .all(|byte| byte == b'\t' || (byte >= b' ' && byte != 0x7f))
         };
-        let stored_oauth_url = if runtime_auth_provider.is_none()
+        let stored_oauth_url = if server.in_process_transport().is_none()
+            && runtime_auth_provider.is_none()
             && !matches!(config.auth, McpServerAuth::EmaAuth)
             && (!matches!(config.auth, McpServerAuth::ChatGpt) || config.is_local_environment())
         {
@@ -320,7 +341,8 @@ impl McpServerConnectionIdentity {
                 error.to_string()
             })
         });
-        let local_stdio_fallback_cwd = (config.is_local_environment()
+        let local_stdio_fallback_cwd = (server.in_process_transport().is_none()
+            && config.is_local_environment()
             && matches!(
                 config.transport,
                 McpServerTransportConfig::Stdio { cwd: None, .. }
@@ -330,11 +352,15 @@ impl McpServerConnectionIdentity {
                     }
             ))
         .then(|| runtime_context.local_process_cwd());
-        let referenced_environment_variables = match server.credential_policy() {
-            McpCredentialPolicy::HostFallbackAllowed => {
-                launch_inputs(config, &runtime_context.launch_environment)
+        let referenced_environment_variables = if server.in_process_transport().is_some() {
+            Vec::new()
+        } else {
+            match server.credential_policy() {
+                McpCredentialPolicy::HostFallbackAllowed => {
+                    launch_inputs(config, &runtime_context.launch_environment)
+                }
+                McpCredentialPolicy::ExecutorOnly => Vec::new(),
             }
-            McpCredentialPolicy::ExecutorOnly => Vec::new(),
         };
         let runtime_auth = if server.request_auth_provider().is_none() {
             runtime_auth_provider.and(auth).cloned()
@@ -371,6 +397,7 @@ impl McpServerConnectionIdentity {
             runtime_auth_token,
             request_auth_provider: server.request_auth_provider().cloned(),
             request_hook: server.request_hook().cloned(),
+            in_process_transport: server.in_process_transport().cloned(),
             runtime_auth_mode,
             codex_apps_cache_identity,
             client_elicitation_capability,
@@ -421,6 +448,7 @@ impl McpServerConnectionIdentity {
             && self.runtime_auth_token == other.runtime_auth_token
             && self.request_auth_provider == other.request_auth_provider
  && self.request_hook == other.request_hook
+            && self.in_process_transport == other.in_process_transport
             && self.runtime_auth_mode == other.runtime_auth_mode
             && self.codex_apps_cache_identity == other.codex_apps_cache_identity
             && self.client_elicitation_capability == other.client_elicitation_capability
@@ -443,6 +471,7 @@ impl McpServerConnectionIdentity {
     pub(crate) fn has_fixed_credentials_for_config(&self) -> bool {
         if self.request_hook.is_some()
             || self.request_auth_provider.is_some()
+            || self.in_process_transport.is_some()
             || self.runtime_auth.is_some()
             || self
                 .oauth_store
