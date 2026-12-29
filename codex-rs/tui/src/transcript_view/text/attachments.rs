@@ -7,6 +7,7 @@ use crate::pets::ImageProtocol;
 use crate::transcript_image::PreviewKind;
 use crate::transcript_image::attachments::Action;
 use crate::transcript_image::attachments::Attachment;
+use crate::transcript_image::attachments::Corners;
 use crate::transcript_image::attachments::Hit;
 use crate::transcript_image::attachments::Layout;
 use crate::transcript_view::EntryKey;
@@ -36,7 +37,15 @@ pub(in crate::transcript_view) struct Strip {
     // Adding a separator above the prompt leaves this distance unchanged.
     from_bottom: usize,
     height: usize,
-    targets: Vec<(usize, Rect, Action)>,
+    targets: Vec<Target>,
+}
+
+struct Target {
+    slot: usize,
+    tile: Rect,
+    area: Rect,
+    label: &'static str,
+    action: Action,
 }
 
 impl UserHistoryCell {
@@ -157,26 +166,33 @@ impl TranscriptView {
                 continue;
             };
             let start = first.layout.text_row_count() - strip.from_bottom;
-            for &(index, tile, action) in &strip.targets {
-                let top = (start + usize::from(tile.top())).max(first.row);
-                let end = (start + usize::from(tile.bottom())).min(first.row + rows.len());
-                if top < end
-                    && let Some(attachment) = strip.requests[index].attachment()
-                {
-                    let area = Rect::new(
-                        self.area.x + tile.x,
+            let clip = |rect: Rect| {
+                let top = (start + usize::from(rect.top())).max(first.row);
+                let end = (start + usize::from(rect.bottom())).min(first.row + rows.len());
+                (top < end).then(|| {
+                    Rect::new(
+                        self.area.x + rect.x,
                         origin + (top - first.row) as u16,
-                        tile.width,
+                        rect.width,
                         (end - top) as u16,
-                    );
+                    )
+                })
+            };
+            for target in &strip.targets {
+                if let Some(area) = clip(target.area)
+                    && let Some(hover) = clip(target.tile)
+                    && let Some(attachment) = strip.requests[target.slot].attachment()
+                {
                     hits.push(Hit {
                         area,
+                        hover,
+                        label: target.label,
                         attachment,
                         owner: match first.key {
                             EntryKey::Cell(id) => Some(id),
                             EntryKey::Live => None,
                         },
-                        action,
+                        action: target.action,
                     });
                 }
             }
@@ -252,34 +268,37 @@ impl TextLayout {
         {
             let mut tile = layout.tile(area, position);
             tile.x = indent;
+            let inner = Corners::Preview.image_area(tile);
             let request = Request {
                 reply: Some(Arc::downgrade(cell)),
                 source: Source::User {
                     index: *index,
                     rows: tile.height,
                 },
-                columns: tile.width,
+                columns: inner.width,
                 kind: PreviewKind::Inline,
                 protocol,
                 cell_size,
             };
             let slot = strip.requests.len();
-            if let Some(image) = cache.fitted(&request, tile.width) {
+            if let Some(image) = cache.fitted(&request, inner.width) {
                 self.embedded_images.push((
                     strip.from_bottom + lines.len() - usize::from(tile.y),
-                    tile.x,
+                    inner.x,
                     image,
                 ));
-                strip.targets.push((slot, tile, Action::Toggle));
-                if layout.expanded {
-                    for (button, label, action) in layout.controls(area) {
-                        let line = &mut lines[usize::from(button.y)];
-                        line.push_str(
-                            &" ".repeat(usize::from(button.x).saturating_sub(line.len())),
-                        );
-                        line.push_str(label);
-                        strip.targets.push((slot, button, action));
-                    }
+                for (rect, label, action) in Corners::Preview
+                    .buttons(tile)
+                    .chain([(inner, "", Action::Toggle)])
+                    .chain(layout.controls(area))
+                {
+                    strip.targets.push(Target {
+                        slot,
+                        tile: layout.hover_area(tile),
+                        area: rect,
+                        label,
+                        action,
+                    });
                 }
             } else if cache.failed_attachment(&request) {
                 let label = local_image_label_text(*index + 1);

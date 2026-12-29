@@ -5,6 +5,37 @@ use crate::bottom_pane::chat_composer::test_support::new_test_composer;
 use crate::bottom_pane::chat_composer::tests::test_skill_binding;
 
 #[test]
+fn ag_remove_draft_image_preserves_caption_and_undo_restores_the_attachment() {
+    let (mut composer, _events) = new_test_composer();
+    composer.config.undo_enabled = true;
+    let repeated = PathBuf::from("photo.png");
+    let third = PathBuf::from("other.png");
+    composer.insert_str("Literal [Image #2]: ");
+    composer.attach_image(repeated.clone());
+    composer.insert_str(" before ");
+    composer.attach_image(repeated.clone());
+    composer.insert_str(" after ");
+    composer.attach_image(third.clone());
+    let second = composer.local_images()[1].clone();
+    let original = composer.draft_snapshot();
+    assert!(composer.remove_draft_image(&second));
+    assert_eq!(
+        composer.current_text(),
+        "Literal [Image #2]: [Image #1] before after [Image #2]"
+    );
+    assert!(!composer.remove_draft_image(&second));
+    composer.handle_key_event(KeyCode::F(7).into());
+    assert_eq!(composer.draft_snapshot(), original);
+    assert!(composer.remove_draft_image(&second));
+    let (result, _) = composer.handle_key_event(KeyCode::Enter.into());
+    assert!(matches!(result, InputResult::Submitted { .. }));
+    assert_eq!(
+        composer.take_recent_submission_images(),
+        vec![repeated, third]
+    );
+}
+
+#[test]
 fn ag_chat_mentions_browse_and_filter_the_same_chat() {
     for query in ["", "resume-engi"] {
         let (mut composer, mut events) = new_test_composer();

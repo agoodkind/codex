@@ -28,6 +28,14 @@ impl std::fmt::Debug for RestartForm {
 }
 
 impl BottomPane {
+    pub(crate) fn remove_draft_image(&mut self, image: &super::LocalImageAttachment) -> bool {
+        if !self.composer.remove_draft_image(image) {
+            return false;
+        }
+        self.record_composer_activity_at(std::time::Instant::now());
+        true
+    }
+
     pub(crate) fn chat_search_open(&self, query: &str) -> bool {
         self.composer.chat_search_open(query)
     }

@@ -3,6 +3,19 @@
 use super::*;
 
 impl ChatWidget {
+    pub(crate) fn remove_draft_image(
+        &mut self,
+        image: &crate::bottom_pane::LocalImageAttachment,
+        mouse: crossterm::event::MouseEvent,
+    ) -> bool {
+        if !self.prepare_composer_mouse(mouse) || !self.bottom_pane.remove_draft_image(image) {
+            return false;
+        }
+        self.refresh_startup_recovery();
+        self.request_redraw();
+        true
+    }
+
     pub(crate) fn chat_search_open(&self, query: &str) -> bool {
         self.bottom_pane.chat_search_open(query)
     }

@@ -40,7 +40,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let image = dir.path().join("sample.png");
     image::RgbaImage::from_pixel(80, 120, image::Rgba([32, 128, 192, 255])).save(&image)?;
     app.chat_widget.attach_images(
-        [dir.path().join("missing.png"), image],
+        [dir.path().join("missing.png"), image.clone()],
         ClipboardPasteContext::Composer,
     );
     let mut frames = crate::tui::test_support::record_frame_requests(&mut tui);
@@ -56,6 +56,18 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     assert_eq!(mixed.matches("[Image #2]").count(), 1);
     let tile = tui.retained_images[0].area;
     assert_eq!(tile.height, 9);
+    assert!(!mixed.contains('×') && !mixed.contains('↗') && !mixed.contains('⤢'));
+    app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, tile.x, tile.y));
+    app.render_owned_transcript(&mut tui, size)?;
+    assert_eq!(tui.retained_images[0].area, tile);
+    let buffer = last_rendered_buffer(&tui.terminal);
+    assert_eq!(buffer[(tile.x - 1, tile.y)].symbol(), "×");
+    assert_eq!(buffer[(tile.right(), tile.y)].symbol(), "↗");
+    assert_eq!(buffer[(tile.right(), tile.bottom() - 1)].symbol(), "⤢");
+    assert_eq!(buffer_text(buffer).matches('×').count(), 1);
+    app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, 0, 0));
+    app.render_owned_transcript(&mut tui, size)?;
+    assert_eq!(buffer_text(last_rendered_buffer(&tui.terminal)), mixed);
     let cursor = tui.terminal.last_known_cursor_pos;
     let click = |app: &mut App, tui: &Tui, rect: Rect| {
         for kind in [
@@ -69,40 +81,84 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
             );
         }
     };
-    click(&mut app, &tui, tile);
+    let external = |app: &mut App, tui: &Tui, area: Rect| {
+        let mut opened = Vec::new();
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            assert!(
+                app.preview_input(tui, &mouse(kind, area.right(), area.y), |_, source| {
+                    opened.push(source)
+                })
+            );
+        }
+        assert_eq!(opened, [Attachment::File(image.as_path().into())]);
+    };
+    let zoom = |area: Rect| Rect::new(area.right(), area.bottom() - 1, 1, 1);
+    external(&mut app, &tui, tile);
+    click(&mut app, &tui, zoom(tile));
+    app.render_owned_transcript(&mut tui, size)?;
+    while tui.retained_images.is_empty() {
+        frames.recv().await.unwrap();
+        app.render_owned_transcript(&mut tui, size)?;
+    }
+    let modal = tui.retained_images[0].area;
+    assert!(modal.height > tile.height);
+    assert!(!buffer_text(last_rendered_buffer(&tui.terminal)).contains('↗'));
+    app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, modal.x, modal.y));
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = last_rendered_buffer(&tui.terminal);
+    assert_eq!(buffer[(modal.x - 1, modal.y)].symbol(), "×");
+    assert_eq!(buffer[(modal.right(), modal.y)].symbol(), "↗");
+    app.observe_pointer(&mut tui, &TuiEvent::FocusLost);
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!(!buffer_text(last_rendered_buffer(&tui.terminal)).contains('↗'));
+    external(&mut app, &tui, modal);
+    app.render_owned_transcript(&mut tui, size)?;
+    assert_eq!(tui.retained_images[0].area, modal);
+    click(&mut app, &tui, Rect::new(0, 0, 1, 1));
+    app.render_owned_transcript(&mut tui, size)?;
+    assert_eq!(tui.retained_images[0].area, tile);
+    let body = Rect::new(tile.x + tile.width / 2, tile.y + tile.height / 2, 1, 1);
+    click(&mut app, &tui, body);
     app.render_owned_transcript(&mut tui, size)?;
     while tui.retained_images.is_empty() {
         frames.recv().await.unwrap();
         app.render_owned_transcript(&mut tui, size)?;
     }
     assert!(tui.retained_images[0].area.height > tile.height);
-    let controls = app
-        .chat_widget
-        .composer_images
-        .as_ref()
-        .unwrap()
-        .draft
-        .hits
-        .borrow()
-        .clone();
-    let button = controls
-        .iter()
-        .find(|hit| hit.action == Action::Fullscreen)
-        .unwrap();
-    click(&mut app, &tui, button.area);
+    let wide = tui.retained_images[0].area;
+    external(&mut app, &tui, wide);
+    click(&mut app, &tui, zoom(wide));
     app.render_owned_transcript(&mut tui, size)?;
     while tui.retained_images.is_empty() {
         frames.recv().await.unwrap();
         app.render_owned_transcript(&mut tui, size)?;
     }
-    assert_eq!(tui.retained_images[0].area.height, size.height - 1);
+    assert_eq!(tui.retained_images[0].area, modal);
     let esc = TuiEvent::Key(KeyCode::Esc.into());
     for _ in 0..2 {
         assert!(app.preview_input(&tui, &esc, |_, _| panic!("unexpected desktop request")));
     }
     app.render_owned_transcript(&mut tui, size)?;
     assert_eq!(tui.terminal.last_known_cursor_pos, cursor);
-    assert_eq!(buffer_text(last_rendered_buffer(&tui.terminal)), text);
+    while tui.retained_images.is_empty() {
+        frames.recv().await.unwrap();
+        app.render_owned_transcript(&mut tui, size)?;
+    }
+    assert_eq!(buffer_text(last_rendered_buffer(&tui.terminal)), mixed);
+    click(&mut app, &tui, zoom(tile));
+    app.render_owned_transcript(&mut tui, size)?;
+    while tui.retained_images.is_empty() {
+        frames.recv().await.unwrap();
+        app.render_owned_transcript(&mut tui, size)?;
+    }
+    click(&mut app, &tui, Rect::new(modal.x - 1, modal.y, 1, 1));
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!(tui.retained_images.is_empty());
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "[Image #1]");
+    assert!(image.is_file());
     tui.set_owned_screen(false)?;
     Ok(())
 }
