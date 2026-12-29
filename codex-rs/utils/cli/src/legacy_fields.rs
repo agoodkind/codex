@@ -317,7 +317,7 @@ pub(super) fn fields(path: &str) -> &'static str {
         "tui.prompt_hooks" => "share_env",
         "tui" => "agents_overview_grouping alternate_screen animations auto_recap collapse_turn_details copy_on_select
             copy_on_select_clear_selection default_hosts disable_paste_burst effects fullscreen_transcript
-            keymap model_availability_nux mouse_scroll_speed notification_condition notification_method
+            image_preview_size keymap model_availability_nux mouse_scroll_speed notification_condition notification_method
             notifications pet pet_anchor presets suggestions background chat_titles prompt_hooks question_esc_back raw_output_mode rendering resume_cwd
             right_click_paste screen_reader_detection_done session_picker_view show_server_version_notice
             show_tooltips sidebar_width_percent status_line status_line_provider status_line_use_colors

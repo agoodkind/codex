@@ -3,6 +3,7 @@
 //! Preparation is serialized so canceled decodes cannot pile up across retries or thread switches.
 
 use super::*;
+use crate::image_decode::heif;
 use codex_app_server_protocol::ThreadServerChangedNotification;
 use codex_protocol::models::ImageDetail;
 use codex_protocol::models::ImageReference;
@@ -51,11 +52,11 @@ impl ChatWidget {
                 let requests = requests?;
                 let mut inputs = if images.is_empty() {
                     Vec::new()
-                } else if snapshot {
+                } else if snapshot || needs_conversion(&images) {
                     let permit = IMAGE_PREPARATION.lock().await;
                     tokio::task::spawn_blocking(move || {
                         let _permit = permit;
-                        prepare_images(images, remote_bytes)
+                        prepare_images(images, remote_bytes, snapshot)
                     })
                     .await
                     .map_err(|error| format!("Failed to prepare images: {error}"))??
@@ -210,9 +211,14 @@ impl ChatWidget {
     }
 }
 
+pub(super) fn needs_conversion(images: &[LocalImageAttachment]) -> bool {
+    images.iter().any(|image| heif::has_extension(&image.path))
+}
+
 fn prepare_images(
     images: Vec<LocalImageAttachment>,
     remote_bytes: usize,
+    snapshot: bool,
 ) -> Result<Vec<UserInput>, String> {
     // Leave headroom below the WebSocket server's 64 MiB message limit.
     const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
@@ -220,6 +226,13 @@ fn prepare_images(
     images
         .into_iter()
         .map(|image| {
+            let convert = heif::has_extension(&image.path);
+            if !snapshot && !convert {
+                return Ok(UserInput::LocalImage {
+                    path: image.path,
+                    detail: None,
+                });
+            }
             let mut input = CoreUserInput::LocalImage {
                 path: image.path.clone(),
                 // Preserve source pixels; core applies the model-specific resize policy.
@@ -231,7 +244,16 @@ fn prepare_images(
                 if std::fs::metadata(&image.path)?.len() > (remaining_image_bytes / 4 * 3) as u64 {
                     return Err(too_large());
                 }
-                snapshot_local_user_input(&mut input)?;
+                if convert {
+                    input = CoreUserInput::Image {
+                        image: ImageReference::Inline {
+                            image_url: heif::png_data_url(&image.path)?.into(),
+                        },
+                        detail: None,
+                    };
+                } else {
+                    snapshot_local_user_input(&mut input)?;
+                }
                 if let CoreUserInput::Image {
                     image: ImageReference::Inline { image_url },
                     ..

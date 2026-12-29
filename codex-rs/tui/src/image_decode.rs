@@ -1,6 +1,9 @@
 //! Decode image pixels in their display orientation within the caller's allocation limits.
 
+pub(crate) mod heif; // [ag] Decode HEIF attachments before submission or display.
 mod jpeg;
+mod scaled_png; // [ag] Decode large screenshots within the preview budget.
+pub(crate) use heif::preview_bytes;
 
 #[cfg(test)]
 pub(crate) use jpeg::decode_scaled as scaled_jpeg;

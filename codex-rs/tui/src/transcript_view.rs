@@ -367,6 +367,7 @@ impl TranscriptView {
                 && self.snapshot().is_some_and(|s| s.aligned_y.is_some());
         }
         self.reanchor_dot_file(cells, /*pending*/ None);
+        self.reveal_expanded_image(cells); // [ag] Keep the selected preview controls visible.
         self.visible.clear();
         let previous = snapshot.clone().or(self.aligned_cells.take());
         if area.is_empty() {

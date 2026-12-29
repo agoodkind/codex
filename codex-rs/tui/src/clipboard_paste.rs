@@ -57,7 +57,7 @@ impl PastedImages {
     }
 
     // Hand off the cleanup guard before the possibly long write. A cancelled job drops it immediately.
-    fn stage<T>(
+    pub(crate) fn stage<T>(
         source: impl std::io::Read,
         suffix: &str,
         own: impl FnOnce(tempfile::TempPath) -> std::io::Result<T>,
@@ -79,7 +79,15 @@ impl PastedImages {
     pub(crate) fn register_clipboard(&self, files: Vec<tempfile::TempPath>) -> Vec<PathBuf> {
         files
             .into_iter()
-            .map(|file| self.register(file, Path::new("image.png")))
+            .map(|file| {
+                // [ag] File drops may contain a HEIF copy awaiting conversion.
+                let name = if crate::image_decode::heif::has_extension(&file) {
+                    "image.heic"
+                } else {
+                    "image.png"
+                };
+                self.register(file, Path::new(name))
+            })
             .collect()
     }
 
@@ -243,6 +251,10 @@ fn clipboard_images(
     let mut images = files.into_iter().filter_map(|path| {
         if !path.is_file() {
             return None;
+        }
+        // [ag] Decode file-list images before considering a clipboard bitmap.
+        if crate::image_decode::heif::has_extension(&path) {
+            return crate::image_decode::heif::read(std::fs::File::open(path).ok()?).ok();
         }
         let reader = image::ImageReader::open(path).ok()?;
         crate::image_decode::decode_oriented(reader, image::Limits::default()).ok()
@@ -561,6 +573,9 @@ pub fn pasted_image_format(path: &Path) -> EncodedImageFormat {
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "clipboard_paste_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_os = "android")))]
+mod heif_tests; // [ag] Cover clipboard file lists and terminal drops.
 
 #[cfg(test)]
 mod pasted_search_query_tests {

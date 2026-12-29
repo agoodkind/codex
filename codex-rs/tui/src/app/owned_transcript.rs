@@ -899,6 +899,7 @@ impl App {
                     );
                 }
             }
+            self.paint_fullscreen_attachment(frame, &frames);
             self.paint_centered_dialog(frame);
             if virtual_pet
                 && let Some(pet) = self

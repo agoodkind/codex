@@ -328,7 +328,11 @@ impl ChatComposer {
         let above_input = above_input.min(available.saturating_sub(basic));
         available -= above_input;
         let mut thumbnails = options.image_previews.map_or(0, |previews| {
-            previews.height(inner_width, self.attachments.local_images.len())
+            previews.height(
+                inner_width,
+                available.saturating_sub(basic),
+                &self.attachments.local_images,
+            )
         });
         if thumbnails <= available.saturating_sub(basic) {
             available -= thumbnails;

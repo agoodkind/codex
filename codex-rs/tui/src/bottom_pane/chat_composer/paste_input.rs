@@ -55,6 +55,15 @@ impl ChatComposer {
                 .copy(file, &path_buf)
                 .map(Some);
         }
+        // [ag] Keep the original bytes until the preview or submission worker needs pixels.
+        if crate::image_decode::heif::has_extension(&path_buf) {
+            crate::image_decode::heif::check_file(&mut file)?;
+            return self
+                .app_event_tx
+                .pasted_images
+                .copy(file, &path_buf)
+                .map(Some);
+        }
         let Ok(image_format) = image::ImageFormat::from_path(&path_buf) else {
             return Ok(None);
         };

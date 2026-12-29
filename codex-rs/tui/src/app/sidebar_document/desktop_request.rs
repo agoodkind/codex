@@ -15,6 +15,9 @@ use std::time::Instant;
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 
+mod attachment; // [ag] Keep the desktop checks active while a pasted image is prepared.
+pub(in crate::app) use attachment::DesktopContext;
+
 type Outcome<T = ()> = Result<T, &'static str>;
 
 pub(super) struct DesktopPreview {
@@ -47,6 +50,24 @@ impl DesktopRequest {
         desktop_preview: Option<DesktopPreview>,
         action: Action,
     ) -> Self {
+        Self::start_with_context(
+            DesktopContext::new(tui, server),
+            thread,
+            original,
+            path,
+            desktop_preview,
+            action,
+        )
+    }
+
+    fn start_with_context(
+        context: DesktopContext,
+        thread: ThreadId,
+        original: AppServerPath,
+        path: PathUri,
+        desktop_preview: Option<DesktopPreview>,
+        action: Action,
+    ) -> Self {
         let preview = desktop_preview.as_ref().map(|p| p.file);
         #[cfg(target_os = "macos")]
         let selected_entry = desktop_preview.and_then(|p| p.selected_entry);
@@ -60,9 +81,7 @@ impl DesktopRequest {
             deadline
         };
         let (mut tx, result) = oneshot::channel();
-        let worker = tui.desktop_worker.clone();
-        let frames = tui.frame_requester();
-        let fs = server.file_system();
+        let DesktopContext { worker, frames, fs } = context;
         tokio::spawn(async move {
             let verify = async {
                 if let Some(file) = preview

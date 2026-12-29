@@ -33,7 +33,12 @@ impl ImageFile {
             && metadata.modified().ok() == self.modified
     }
 
-    pub(super) fn read(&self) -> Option<Preview> {
+    // [ag] Attachment previews support HEIF and large PNGs independently of tool images.
+    pub(super) fn read_attachment(&self) -> Option<Preview> {
+        image_decode::preview_bytes(&self.bytes()?).ok()
+    }
+
+    fn bytes(&self) -> Option<Vec<u8>> {
         let mut options = File::options();
         options.read(true);
         #[cfg(unix)]
@@ -49,6 +54,11 @@ impl ImageFile {
         // Bound the read even if the file grows after checking the open handle.
         let mut bytes = vec![0; self.len as usize];
         file.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    pub(super) fn read(&self) -> Option<Preview> {
+        let bytes = self.bytes()?;
         let format = image::guess_format(&bytes)
             .or_else(|_| image::ImageFormat::from_path(&self.path))
             .ok()?;

@@ -2,6 +2,7 @@
 //! separate from the link history used to restore the sidebar when a tab closes.
 
 mod desktop_request;
+pub(super) use desktop_request::DesktopContext; // [ag] Open a previewed attachment on the desktop.
 mod diff;
 pub(super) mod footer;
 mod image_actions;
@@ -981,7 +982,7 @@ impl App {
         );
     }
 
-    fn can_open_on_desktop(&self, server: &AppServerSession, source: ThreadId) -> bool {
+    pub(super) fn can_open_on_desktop(&self, server: &AppServerSession, source: ThreadId) -> bool {
         !self.reconnect.offline
             && self.pending_thread_switch_resets == 0
             && !self.app_server_target.uses_remote_workspace()

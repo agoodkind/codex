@@ -5,13 +5,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::attachments::Action;
+use super::attachments::Attachment;
+use super::attachments::Hit;
 use image::Rgba;
 use image::RgbaImage;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::widgets::Paragraph;
-use ratatui::widgets::Widget;
-use ratatui::widgets::Wrap;
 
 use super::ImagePlacement;
 use super::TranscriptImage;
@@ -28,7 +28,8 @@ const WIDTH: u16 = 6;
 const HEIGHT: u16 = 3;
 
 #[derive(Clone, Copy, PartialEq)]
-struct TileStyle {
+pub(super) struct TileStyle {
+    extent: (u16, u16),
     protocol: ImageProtocol,
     cell_size: (u32, u32),
     background: (u8, u8, u8),
@@ -38,6 +39,8 @@ type Tile = Option<Arc<TranscriptImage>>;
 
 pub(crate) struct ComposerImages {
     style: TileStyle,
+    pub(crate) draft: super::attachments::Draft,
+    extent: std::cell::Cell<(u16, u16)>,
     frames: FrameRequester,
     loading: RefCell<ImageLoader<(ImageFile, TileStyle, Tile)>>,
     cache: RefCell<HashMap<ImageFile, Tile>>,
@@ -58,6 +61,7 @@ impl ComposerImages {
             .map(crate::style::user_message_bg_rgb)
             .unwrap_or((48, 48, 48));
         let style = TileStyle {
+            extent: (WIDTH, HEIGHT),
             protocol,
             cell_size,
             background,
@@ -68,6 +72,8 @@ impl ComposerImages {
         Some(Self {
             style,
             frames: frames.clone(),
+            draft: Default::default(),
+            extent: Default::default(),
             loading: previous.map(|old| old.loading).unwrap_or_default(),
             cache: RefCell::default(),
             placements: RefCell::default(),
@@ -75,15 +81,16 @@ impl ComposerImages {
     }
 
     /// Reserve a blank row between any visible strip and the draft.
-    pub(crate) fn height(&self, width: u16, count: usize) -> u16 {
-        let (visible, hidden) = visible_thumbnails(width, count);
-        if visible > 0 {
-            HEIGHT + 1
-        } else if hidden > 0 && u32::from(width) >= 2 + hidden.ilog10() {
-            2
-        } else {
-            0
-        }
+    pub(crate) fn height(
+        &self,
+        width: u16,
+        available: u16,
+        images: &[LocalImageAttachment],
+    ) -> u16 {
+        self.draft
+            .layout(width, available, images.iter())
+            .fit_terminal(self.style.protocol, Some(self.style.cell_size))
+            .height
     }
 
     pub(crate) fn render(
@@ -93,15 +100,11 @@ impl ComposerImages {
         attachments: &[LocalImageAttachment],
         textarea: &TextArea,
     ) {
-        let (visible, hidden) = visible_thumbnails(area.width, attachments.len());
         let mut cache = self.cache.borrow_mut();
-        let mut previous = std::mem::take(&mut *cache);
+        let mut hits = self.draft.hits.borrow_mut();
+        hits.clear();
         let mut loading = self.loading.borrow_mut();
-        if let Some((file, style, tile)) = loading.poll()
-            && style == self.style
-        {
-            previous.insert(file, tile);
-        }
+
         let mut placements = self.placements.borrow_mut();
         placements.clear();
         let style = crate::style::secondary_text_style();
@@ -122,8 +125,26 @@ impl ComposerImages {
                     .unwrap_or(usize::MAX)
             });
         }
-        let size = self.style.tile_size();
-        for attachment in ordered.into_iter().take(visible) {
+        let layout = self
+            .draft
+            .layout(area.width, area.height, ordered.iter().copied())
+            .fit_terminal(self.style.protocol, Some(self.style.cell_size));
+        let extent = (layout.columns, layout.rows);
+        let current = TileStyle {
+            extent,
+            ..self.style
+        };
+        let mut previous = std::mem::take(&mut *cache);
+        if self.extent.replace(extent) != extent {
+            previous.clear();
+        }
+        if let Some((file, loaded, tile)) = loading.poll()
+            && loaded == current
+        {
+            previous.insert(file, tile);
+        }
+        let size = current.tile_size();
+        for attachment in ordered.into_iter().skip(layout.start).take(layout.visible) {
             let image = ImageFile::at(&attachment.path).and_then(|file| {
                 if let Some(tile) = previous.remove(&file) {
                     cache.insert(file.clone(), tile);
@@ -132,17 +153,39 @@ impl ComposerImages {
                     return tile.clone();
                 }
                 let size = size?;
-                let style = self.style;
+                let style = current;
                 loading.start(&self.frames, async { true }, move || {
                     let tile = file
-                        .read()
+                        .read_attachment()
                         .map(|preview| Arc::new(style.make_tile(&preview, size)));
                     (file, style, tile)
                 });
                 None
             });
-            let tile = Rect::new(x, area.y, WIDTH, HEIGHT);
+            let tile = Rect::new(x, area.y, layout.columns, layout.rows);
             if let Some(image) = image {
+                let source = Attachment::File(attachment.path.as_path().into());
+                hits.push(Hit {
+                    owner: None,
+                    area: tile,
+                    attachment: source.clone(),
+                    action: Action::Toggle,
+                });
+                for (rect, text, action) in layout.controls(area) {
+                    buf.set_string(
+                        rect.x,
+                        rect.y,
+                        text,
+                        crate::style::secondary_text_style()
+                            .add_modifier(ratatui::style::Modifier::UNDERLINED),
+                    );
+                    hits.push(Hit {
+                        owner: None,
+                        area: rect,
+                        attachment: source.clone(),
+                        action,
+                    });
+                }
                 placements.push(ImagePlacement {
                     image,
                     area: tile,
@@ -150,16 +193,11 @@ impl ComposerImages {
                     file: None,
                     terminal_id: None,
                 });
-            } else {
-                Paragraph::new(attachment.placeholder.as_str())
-                    .style(style)
-                    .wrap(Wrap { trim: false })
-                    .render(tile, buf);
             }
-            x = x.saturating_add(WIDTH + 1);
+            x = x.saturating_add(layout.columns + 1);
         }
-        if hidden > 0 {
-            buf.set_string(x, area.y, format!("+{hidden}"), style);
+        if layout.hidden > 0 {
+            buf.set_string(x, area.y, format!("+{}", layout.hidden), style);
         }
     }
 }
@@ -167,9 +205,12 @@ impl ComposerImages {
 impl TileStyle {
     fn tile_size(&self) -> Option<(u32, u32)> {
         let (cell_width, cell_height) = self.cell_size;
-        let width = u32::from(WIDTH) * cell_width;
-        let height = u32::from(HEIGHT) * cell_height;
-        let scale = width.div_ceil(384).max(height.div_ceil(160));
+        let width = u32::from(self.extent.0).checked_mul(cell_width)?;
+        let height = u32::from(self.extent.1).checked_mul(cell_height)?;
+        let scale = width
+            .max(height)
+            .div_ceil(crate::image_decode::MAX_PREVIEW_EDGE)
+            .max(1);
         // Kitty scales the raster to the tile. Sixel must paint at the physical cell size.
         if scale > 1 && self.protocol == ImageProtocol::Sixel {
             return None;
@@ -208,8 +249,8 @@ impl TileStyle {
         TranscriptImage {
             protocol: self.protocol,
             survives_history_insertion: self.protocol.survives_history_insertion(),
-            columns: WIDTH,
-            rows: HEIGHT,
+            columns: self.extent.0,
+            rows: self.extent.1,
             pixels: tile,
             cell_width,
             cell_height,
@@ -217,14 +258,21 @@ impl TileStyle {
     }
 }
 
-fn visible_thumbnails(width: u16, count: usize) -> (usize, usize) {
-    let mut visible = ((usize::from(width) + 1) / usize::from(WIDTH + 1)).min(count);
-    while visible > 0 && visible < count {
-        let badge = 2 + (count - visible).ilog10() as usize;
-        if visible * usize::from(WIDTH + 1) + badge <= usize::from(width) {
-            break;
-        }
-        visible -= 1;
+impl TileStyle {
+    pub(super) fn render(
+        preview: &Preview,
+        protocol: ImageProtocol,
+        cell_size: (u32, u32),
+        area: Rect,
+    ) -> Option<Arc<TranscriptImage>> {
+        let style = Self {
+            protocol,
+            cell_size,
+            extent: (area.width, area.height),
+            background: crate::terminal_palette::default_bg()
+                .map(crate::style::user_message_bg_rgb)
+                .unwrap_or((48, 48, 48)),
+        };
+        Some(Arc::new(style.make_tile(preview, style.tile_size()?)))
     }
-    (visible, count - visible)
 }

@@ -4,6 +4,7 @@
 //! their reserved rows belong to layout. The terminal retains visible placements and any local
 //! transport files until those placements change.
 
+pub(crate) mod attachments; // [ag] Shared draft and transcript previews.
 pub(crate) mod background;
 pub(crate) mod composer;
 pub(crate) mod local;
