@@ -377,9 +377,7 @@ pub(super) fn queue_error(error: QueueServiceError) -> JSONRPCErrorError {
 
 fn api_queued_submission(value: QueuedItem) -> Result<QueuedSubmission, JSONRPCErrorError> {
     let TurnInput::UserInput { content, client_id } = value.input else {
-        return Err(internal_error(
-            "queued submission does not contain user input",
-        ));
+        return fork::delegated_queued_submission(value);
     };
     Ok(QueuedSubmission {
         id: value.id,
