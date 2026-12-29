@@ -32,11 +32,11 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
-use tokio::signal::unix::Signal;
 use tokio::time::Instant;
 use tokio::time::timeout;
 use tokio::time::timeout_at;
@@ -96,11 +96,19 @@ pub(super) struct Handoff<'a> {
 #[derive(PartialEq, Eq)]
 struct FileStamp {
     path: PathBuf,
+    #[cfg(unix)]
     device: u64,
+    #[cfg(unix)]
     inode: u64,
     size: u64,
+    #[cfg(unix)]
     modified: (i64, i64),
+    #[cfg(unix)]
     changed: (i64, i64),
+    #[cfg(not(unix))]
+    modified: Option<std::time::SystemTime>,
+    #[cfg(not(unix))]
+    created: Option<std::time::SystemTime>,
 }
 
 impl FileStamp {
@@ -109,11 +117,19 @@ impl FileStamp {
         let file = tokio::fs::metadata(&path).await?;
         Ok(Self {
             path,
+            #[cfg(unix)]
             device: file.dev(),
+            #[cfg(unix)]
             inode: file.ino(),
             size: file.len(),
+            #[cfg(unix)]
             modified: (file.mtime(), file.mtime_nsec()),
+            #[cfg(unix)]
             changed: (file.ctime(), file.ctime_nsec()),
+            #[cfg(not(unix))]
+            modified: file.modified().ok(),
+            #[cfg(not(unix))]
+            created: file.created().ok(),
         })
     }
 }
@@ -164,7 +180,9 @@ impl Handoff<'_> {
         self.check_policy().await?;
         ensure!(
             server.running_executable_identity().await?.as_ref() == Some(&self.identity)
-                && executable_identity(&self.previous.join("bin/codex")).await? == self.identity,
+                && executable_identity(&self.previous.join(crate::fork_release::ENTRYPOINT))
+                    .await?
+                    == self.identity,
             "The daemon executables changed during the handoff"
         );
         let verified = VerifiedExecutable::read(candidate, &self.target).await?;
@@ -175,7 +193,11 @@ impl Handoff<'_> {
         Daemon {
             socket_path: self.daemon.socket_path.with_file_name("successor.sock"),
             pid_file: self.daemon.pid_file.with_file_name("daemon-successor.pid"),
-            managed_codex_bin: self.root.join("releases").join(self.name).join("bin/codex"),
+            managed_codex_bin: self
+                .root
+                .join("releases")
+                .join(self.name)
+                .join(crate::fork_release::ENTRYPOINT),
             ..self.daemon.clone()
         }
     }
@@ -194,7 +216,7 @@ impl Handoff<'_> {
             let existing = self.source.existing_package();
             let candidate = if existing { &release } else { &payload };
             let _locks = self
-                .lock_and_verify(&server, &candidate.join("bin/codex"))
+                .lock_and_verify(&server, &candidate.join(crate::fork_release::ENTRYPOINT))
                 .await?;
             ensure!(
                 !pending(self.daemon)? && !worker.is_starting_or_running().await?,
@@ -321,7 +343,7 @@ impl Handoff<'_> {
                 }
                 if journal.phase == Phase::Routing {
                     operation = "verify_predecessor";
-                    let previous_path = self.previous.join("bin/codex");
+                    let previous_path = self.previous.join(crate::fork_release::ENTRYPOINT);
                     let previous = VerifiedExecutable::read(&previous_path, &self.identity).await?;
                     let same_path = previous.identity == self.identity;
                     #[cfg(target_os = "macos")]
@@ -538,7 +560,10 @@ impl Handoff<'_> {
         )?;
         if !server.is_starting_or_running().await? {
             self.daemon
-                .launch_replacement(&self.settings, &self.previous.join("bin/codex"))
+                .launch_replacement(
+                    &self.settings,
+                    &self.previous.join(crate::fork_release::ENTRYPOINT),
+                )
                 .await?;
         }
         let release = self.root.join("releases").join(self.name);
@@ -559,7 +584,11 @@ impl Handoff<'_> {
 
 // [ag] A returning updater acquires the update reservation before reading this record.
 // Validate package names and executable identities before reusing a detached process.
-pub(crate) async fn recover(daemon: &Daemon, root: &Path, terminate: &mut Signal) -> Result<bool> {
+pub(crate) async fn recover(
+    daemon: &Daemon,
+    root: &Path,
+    terminate: impl std::future::Future<Output = Option<()>>,
+) -> Result<bool> {
     let Some(journal) = Journal::read(daemon)? else {
         return Ok(false);
     };
@@ -622,7 +651,7 @@ pub(crate) async fn recover(daemon: &Daemon, root: &Path, terminate: &mut Signal
         current == previous,
         "The selected release no longer matches the interrupted update"
     );
-    let (control, _) = plan.drive(terminate.recv(), journal).await?;
+    let (control, _) = plan.drive(terminate, journal).await?;
     ensure!(
         matches!(control, UpdateLoopControl::Continue),
         "Interrupted daemon recovery"
@@ -656,6 +685,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn ag_handoff_rejects_a_retargeted_previous_path_before_confirmation()
     -> anyhow::Result<()> {

@@ -23,13 +23,13 @@ use tokio_tungstenite::client_async;
 use tokio_tungstenite::tungstenite::Message;
 
 // [ag] See fork.rs.
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", all(test, unix)))]
 mod fork;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use fork::UpdateRequest;
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", all(test, unix)))]
 pub(crate) use fork::request_idle_shutdown;
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub(crate) use fork::wait_for_update;
 
 pub(crate) const CONTROL_SOCKET_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);

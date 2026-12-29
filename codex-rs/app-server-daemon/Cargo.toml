@@ -44,6 +44,14 @@ tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
+# [ag] Verify and extract fork releases on macOS, Linux, and Windows.
+object = { version = "0.37", default-features = false, features = ["elf", "macho", "pe", "read_core", "std"] }
+flate2 = { workspace = true }
+httpdate = { workspace = true }
+rand = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
 
 # [ag] Find lock tools and verify fork releases with Rust libraries.
 [target.'cfg(unix)'.dependencies]
@@ -54,15 +62,8 @@ core-foundation = "0.10"
 security-framework = "3"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-object = { version = "0.37", default-features = false, features = ["elf", "macho", "read_core", "std"] }
-flate2 = { workspace = true }
-httpdate = { workspace = true }
-rand = { workspace = true }
 # [ag] Look up account details and login shells by user ID.
 nix = { version = "0.28", features = ["user"] }
-sha2 = { workspace = true }
-tar = { workspace = true }
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
 
 [dev-dependencies]
 codex-utils-cargo-bin = { workspace = true }
@@ -76,3 +77,4 @@ rayon-core = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+zip = { workspace = true }

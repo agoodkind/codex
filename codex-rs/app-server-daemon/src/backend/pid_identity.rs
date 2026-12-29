@@ -1,9 +1,9 @@
 //! Native process identities and zombie state, independent of locale and timezone.
 //! Boot IDs prevent records surviving reboot from matching reused process identifiers.
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
 use anyhow::Context;
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
 use anyhow::Result;
 use serde::Deserialize;
 use serde::Serialize;
@@ -26,12 +26,16 @@ pub(super) enum ProcessIdentity {
         start_seconds: u64,
         start_microseconds: u64,
     },
+    Windows {
+        creation_time: u64,
+    },
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl ProcessIdentity {
     pub(super) async fn matches_process(&self, pid: u32) -> Result<(bool, bool)> {
         // A different boot proves staleness even when the reused PID is inaccessible.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Self::Linux { boot_id, .. } | Self::MacOsUnique { boot_id, .. } = self
             && *boot_id != read_boot_id().await?
         {
@@ -65,7 +69,7 @@ impl ProcessIdentity {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl super::PidBackend {
     pub(crate) async fn promote_legacy_identity(&self) -> Result<()> {
         let _reservation = self.acquire_reservation_lock().await?;
@@ -76,7 +80,11 @@ impl super::PidBackend {
         };
         if matches!(
             record.process_identity,
-            Some(ProcessIdentity::Linux { .. } | ProcessIdentity::MacOsUnique { .. })
+            Some(
+                ProcessIdentity::Linux { .. }
+                    | ProcessIdentity::MacOsUnique { .. }
+                    | ProcessIdentity::Windows { .. }
+            )
         ) {
             return Ok(());
         }
@@ -235,6 +243,47 @@ fn parse_stat(stat: &[u8]) -> Result<(String, u64)> {
         .parse()
         .context("process stat start time is invalid")?;
     Ok((state.to_string(), start_ticks))
+}
+
+#[cfg(target_os = "windows")]
+pub(super) async fn read_process_details(pid: u32) -> Result<(bool, ProcessIdentity)> {
+    use std::os::windows::io::FromRawHandle;
+    use std::os::windows::io::OwnedHandle;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::Foundation::STILL_ACTIVE;
+    use windows_sys::Win32::System::Threading::GetExitCodeProcess;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    use windows_sys::Win32::System::Threading::OpenProcess;
+    use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
+
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return Err(std::io::Error::last_os_error())
+            .context("failed to open Windows daemon process");
+    }
+    let _owned = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut exit_code = 0u32;
+    if unsafe { GetExitCodeProcess(handle, &mut exit_code) } == 0 {
+        return Err(std::io::Error::last_os_error())
+            .context("failed to read Windows daemon exit status");
+    }
+    let mut creation = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut exit = creation;
+    let mut kernel = creation;
+    let mut user = creation;
+    if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+        return Err(std::io::Error::last_os_error())
+            .context("failed to read Windows daemon creation time");
+    }
+    let creation_time =
+        (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
+    Ok((
+        exit_code != STILL_ACTIVE as u32,
+        ProcessIdentity::Windows { creation_time },
+    ))
 }
 
 #[cfg(test)]

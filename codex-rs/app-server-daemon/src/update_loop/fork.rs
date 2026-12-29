@@ -17,7 +17,7 @@ use anyhow::Result;
 use anyhow::ensure;
 use codex_app_server_transport::daemon_recovery;
 use std::fs;
-use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::path::PathBuf;
@@ -50,13 +50,7 @@ pub(crate) use rolling::replacement;
 // [ag] Exclude competing updates across CLI and updater processes without
 // blocking ordinary daemon operations while a turn finishes.
 pub(crate) fn claim_update(root: &Path) -> Result<fs::File> {
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(root.join("fork-update.lock"))?;
+    let file = crate::fork_release::open_lock_file(&root.join("fork-update.lock"))?;
     file.try_lock()
         .context("Cannot reserve the daemon update. Retry after the current update finishes.")?;
     Ok(file)
@@ -135,21 +129,26 @@ pub(crate) async fn handoff_cli(
     if let Some(package) = staged_package {
         fs::rename(package, stage.path().join("payload"))?;
     }
+    #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    #[cfg(unix)]
+    let cancel = terminate.recv();
+    #[cfg(not(unix))]
+    let cancel = std::future::pending::<Option<()>>();
     let (control, _) = rolling::Handoff {
         daemon,
         root,
         previous,
         stage: stage.path(),
         name,
-        identity: executable_identity(&previous.join("bin/codex")).await?,
+        identity: executable_identity(&previous.join(fork_release::ENTRYPOINT)).await?,
         target,
         settings: settings.clone(),
         source: Source::Cli {
             existing: staged_package.is_none(),
         },
     }
-    .run(terminate.recv())
+    .run(cancel)
     .await?;
     if matches!(control, UpdateLoopControl::Stop) {
         return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
@@ -188,8 +187,9 @@ fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>>
 
 fn stage(root: &Path, version: &str, manifest: &Manifest) -> Result<(tempfile::TempDir, String)> {
     let archive = fork_release::download(&format!(
-        "{RELEASES}/download/{}/codex-{TARGET}.tar.gz",
-        manifest.tag
+        "{RELEASES}/download/{}/codex-{TARGET}.{}",
+        manifest.tag,
+        fork_release::ARCHIVE_EXT
     ))
     .context(Operation::Archive)?;
     let stage = tempfile::tempdir_in(root)?;
@@ -202,6 +202,7 @@ fn stage(root: &Path, version: &str, manifest: &Manifest) -> Result<(tempfile::T
         fork_release::record_rejection(root, home.as_path(), rejected, SystemTime::now())?;
     }
     unpacked.context(Operation::Verify)?;
+    #[cfg(unix)]
     symlink("bin/codex", payload.join("codex"))?;
     Ok((stage, format!("{version}-{TARGET}")))
 }
@@ -275,9 +276,11 @@ fn publish(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()>
 // [ag] The successor already runs from its final directory during a handoff.
 fn select(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> {
     let release = root.join("releases").join(name);
+    fs::write(stage.join("auto-update-version"), name)?;
+    #[cfg(unix)]
+    {
     symlink(previous, stage.join("previous"))?;
     symlink(&release, stage.join("current"))?;
-    fs::write(stage.join("auto-update-version"), name)?;
     if let Err(error) = fs::rename(stage.join("current"), root.join("current")) {
         return Err(error).context("Cannot select the new daemon release");
     }
@@ -287,6 +290,19 @@ fn select(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> 
     ) {
         fs::rename(stage.join("previous"), root.join("current"))?;
         return Err(error).context("Cannot publish the automatic daemon update marker");
+    }
+    }
+    #[cfg(windows)]
+    {
+        crate::prepare_install::windows::select_release(root, &release)
+            .context("Cannot select the new daemon release")?;
+        if let Err(error) = fs::rename(
+            stage.join("auto-update-version"),
+            root.join("auto-update-version"),
+        ) {
+            crate::prepare_install::windows::select_release(root, previous)?;
+            return Err(error).context("Cannot publish the automatic daemon update marker");
+        }
     }
     if let Err(error) = crate::release_pruning::record_selection(root, Some(previous)) {
         tracing::warn!(%error, "Cannot record the previous daemon release for cleanup");
@@ -316,9 +332,12 @@ pub(crate) async fn install_shared(
     let name = format!("{version}-{TARGET}");
     if installed == name {
         ensure!(
-            executable_identity(&previous.join("bin/codex"))
+            executable_identity(&previous.join(fork_release::ENTRYPOINT))
                 .await?
-                .same_contents(&executable_identity(&stage.join("payload/bin/codex")).await?),
+                .same_contents(
+                    &executable_identity(&stage.join("payload").join(fork_release::ENTRYPOINT))
+                        .await?,
+                ),
             "This version differs from the installed daemon"
         );
         // A running legacy daemon recorded its versioned path at startup.
@@ -338,6 +357,7 @@ pub(crate) async fn install_shared(
         release_version(current) < release_version(version),
         "The daemon already has a newer release"
     );
+    #[cfg(unix)]
     symlink("bin/codex", stage.join("payload/codex"))?;
     let source = if manual {
         Source::Manual
@@ -387,8 +407,8 @@ pub(super) async fn apply_download(
     }
     crate::update_policy::ensure_allowed(daemon).await?;
     let backend = crate::backend::pid_backend(daemon.backend_paths(&settings));
-    let previous_bin = previous.join("bin/codex");
-    let candidate = stage.join("payload/bin/codex");
+    let previous_bin = previous.join(fork_release::ENTRYPOINT);
+    let candidate = stage.join("payload").join(fork_release::ENTRYPOINT);
     let identity = executable_identity(&previous_bin).await?;
     let target = executable_identity(&candidate).await?;
     let release = root.join("releases").join(name);
@@ -486,7 +506,7 @@ pub(super) async fn apply_download(
                 if backend.is_starting_or_running().await? {
                     let mut expected = target.clone();
                     expected.path_digest = Some(crate::managed_install::path_digest(
-                        &release.join("bin/codex").canonicalize()?,
+                        &release.join(fork_release::ENTRYPOINT).canonicalize()?,
                     ));
                     ensure!(
                         backend.running_executable_identity().await? == Some(expected),
@@ -549,7 +569,7 @@ where
         )?;
         publish(root, previous, stage, name)?;
         snapshot = Some(saved);
-        launch(release.join("bin/codex")).await
+        launch(release.join(fork_release::ENTRYPOINT)).await
     }
     .await;
     let Err(error) = update else {
@@ -574,7 +594,7 @@ where
             }
             daemon_recovery::write_snapshot(recovery, &snapshot)?;
         }
-        launch(previous.join("bin/codex")).await
+        launch(previous.join(fork_release::ENTRYPOINT)).await
     }
     .await;
     crate::diagnostics::result("daemon_rollback", started, rollback)
@@ -624,6 +644,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn ag_reverts_daemon_selection_if_marker_publication_fails() -> Result<()> {
         let home = tempfile::tempdir()?;
@@ -641,6 +662,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn ag_restores_previous_daemon_and_threads_after_failed_update() -> Result<()> {
         let home = tempfile::tempdir()?;

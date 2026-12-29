@@ -72,6 +72,12 @@ impl UnixStream {
         Ok(())
     }
 
+    // [ag] Verify peer ownership before exchanging private launch data.
+    #[cfg(windows)]
+    pub fn ensure_same_user(&self) -> IoResult<()> {
+        self.inner.ensure_same_user()
+    }
+
     /// Requires the Windows peer to belong to the current user, with neither
     /// process elevated. Call before sending any application data.
     #[cfg(windows)]
@@ -88,6 +94,12 @@ impl UnixStream {
             .and_then(|pid| u32::try_from(pid).ok())
             .filter(|pid| *pid > 0)
             .ok_or_else(|| std::io::Error::other("The control socket did not report a peer PID"))
+    }
+
+    // [ag] Identify the process on this connection before a socket path can change.
+    #[cfg(windows)]
+    pub fn peer_pid(&self) -> IoResult<u32> {
+        self.inner.peer_pid()
     }
 
     /// Connects to `socket_path`.
@@ -237,6 +249,14 @@ mod platform {
             crate::windows_peer::ensure_non_elevated_peer(
                 self.0.get_ref().get_ref().as_raw_socket(),
             )
+        }
+
+        pub(super) fn ensure_same_user(&self) -> IoResult<()> {
+            crate::windows_peer::ensure_same_user(self.0.get_ref().get_ref().as_raw_socket())
+        }
+
+        pub(super) fn peer_pid(&self) -> IoResult<u32> {
+            crate::windows_peer::peer_pid(self.0.get_ref().get_ref().as_raw_socket())
         }
     }
 

@@ -211,14 +211,14 @@ pub(super) async fn handle_request(
     let trigger = restoration
         .as_deref()
         .map_or(UpdateTrigger::Manual, UpdateTrigger::RestoreProduction);
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let mut attempt = None;
     let result = run_observed(
         http,
         daemon,
         terminate.recv(),
         trigger,
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         &mut attempt,
     )
     .await;
@@ -235,7 +235,7 @@ pub(super) async fn handle_request(
         return Ok(RequestDisposition::Stop);
     }
     sent?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if let Some(attempt) = attempt {
         return Ok(RequestDisposition::Checked(attempt, result));
     }
@@ -251,7 +251,7 @@ pub(super) enum RequestDisposition {
     Check,
     #[cfg(target_os = "macos")]
     Release,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     Checked(super::check::Attempt, Result<UpdateOutput>),
     Continue,
     Unchanged,
@@ -269,7 +269,7 @@ pub(super) async fn run(
         daemon,
         cancellation,
         trigger,
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         &mut None,
     )
     .await
@@ -280,7 +280,7 @@ async fn run_observed(
     daemon: &Daemon,
     cancellation: impl Future<Output = Option<()>>,
     trigger: UpdateTrigger<'_>,
-    #[cfg(any(target_os = "macos", target_os = "linux"))] attempt: &mut Option<
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))] attempt: &mut Option<
         super::check::Attempt,
     >,
 ) -> Result<UpdateOutput> {
@@ -302,7 +302,7 @@ async fn run_observed(
         &previous_identity,
         cancellation,
         trigger,
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         attempt,
     )
     .await?;
@@ -320,7 +320,7 @@ async fn run_observed(
         .ok()
         .map(|info| info.app_server_version);
     let message = match restart {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         Some(RestartIfRunningOutcome::Restarted)
             if crate::FORK_UPDATES
                 && trigger == UpdateTrigger::Manual

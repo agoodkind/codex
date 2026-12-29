@@ -49,7 +49,7 @@ pub(super) async fn publish_release(stage: &Path, release: &Path) -> Result<()> 
     }
 }
 
-pub(super) fn select_release(root: &Path, release: &Path) -> Result<()> {
+pub(crate) fn select_release(root: &Path, release: &Path) -> Result<()> {
     select_release_with(root, release, retarget_junction)
 }
 

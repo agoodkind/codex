@@ -40,7 +40,7 @@ impl AppServerSession {
     }
 
     pub(crate) fn with_local_config(mut self, config: &Config) -> Self {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if self.thread_params_mode() == ThreadParamsMode::Embedded
             && !self.uses_embedded_app_server()
         {

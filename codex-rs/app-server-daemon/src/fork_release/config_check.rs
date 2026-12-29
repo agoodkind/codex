@@ -154,6 +154,6 @@ fn reason(output: &str) -> String {
     text.chars().take(MAX_REASON).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "config_check_tests.rs"]
 mod tests;

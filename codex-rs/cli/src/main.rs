@@ -768,7 +768,7 @@ fn handle_app_exit(
     cli_executable: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
     // [ag] Skip exit summaries between two clients in the same terminal.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if let Some(restart) = exit_info.cli_restart {
         codex_tui::cli_restart::request(restart)?;
         return Ok(());
@@ -887,8 +887,8 @@ fn resolve_windows_update_command_from_path(
 }
 
 async fn run_update_command(root_config_overrides: &CliConfigOverrides) -> anyhow::Result<()> {
-    // [ag] Keep upstream update commands available for unmodified Linux builds.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    // [ag] Keep upstream update commands available for unmodified builds.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if codex_tui::uses_fork_updates() {
         println!("{}", codex_tui::fork_update::update()?);
         return Ok(());
@@ -1101,7 +1101,7 @@ fn main() -> anyhow::Result<()> {
     // [ag] Compile the version and commit in a crate that is cheap to optimize again.
     codex_release_stamp::initialize();
     // [ag] A launcher needs the new executable's version before supervising the next update.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     codex_tui::cli_restart::initialize()?;
     // arg0_dispatch strips the credential before any helpers or threads start.
     let resume_token = std::env::var(codex_arg0::TERMINAL_RESUME_TOKEN_ENV).ok();
@@ -1126,7 +1126,7 @@ fn main() -> anyhow::Result<()> {
         Ok(())
     })?;
     // [ag] Release the runtime and terminal before starting the replacement client.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     codex_tui::cli_restart::finish()?;
     Ok(())
 }

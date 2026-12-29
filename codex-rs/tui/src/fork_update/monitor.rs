@@ -1,6 +1,7 @@
 //! [ag] Share release checks between clients, then watch the selected package locally.
 
 use super::*;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc;
 use std::time::Duration as Wait;
@@ -119,7 +120,7 @@ fn package_version(root: &Path, executable: &Path) -> Result<String> {
         .and_then(Path::parent)
         .context("Invalid fork executable path")?;
     ensure!(
-        package.join("bin/codex") == executable,
+        package.join(install::ENTRYPOINT) == executable,
         "Invalid fork entrypoint"
     );
     let container = package.parent().context("Missing package container")?;
@@ -143,7 +144,7 @@ fn package_version(root: &Path, executable: &Path) -> Result<String> {
 }
 
 fn selected(root: &Path) -> Result<PathBuf> {
-    Ok(root.join("current").canonicalize()?.join("bin/codex"))
+    Ok(root.join("current").canonicalize()?.join(install::ENTRYPOINT))
 }
 
 fn managed_executable(root: &Path, executable: &Path, running: &str) -> bool {
@@ -179,12 +180,13 @@ pub(super) fn verify_package(
         let library = file
             .extension()
             .is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"dylib"));
-        if cfg!(target_os = "macos")
-            && (library || entry.metadata()?.permissions().mode() & 0o111 != 0)
-        {
+        #[cfg(target_os = "macos")]
+        if library || entry.metadata()?.permissions().mode() & 0o111 != 0 {
             let signer = install::Signer::for_path(file.strip_prefix(package)?)?;
             verify(install::Check::Signature(file, signer))?;
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (library, file);
     }
     verify(install::Check::Version(cli, expected))
 }
@@ -200,10 +202,13 @@ fn verify_selected(
         "The selected CLI changed"
     );
     let metadata = fs::metadata(candidate)?;
+    #[cfg(unix)]
     ensure!(
         metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
         "The selected CLI is not executable"
     );
+    #[cfg(not(unix))]
+    ensure!(metadata.is_file(), "The selected CLI is not executable");
     #[cfg(target_os = "macos")]
     let stamp = fixed::Stamp::from_metadata(&metadata);
     let expected = package_version(root, candidate)?;
@@ -230,7 +235,7 @@ pub(super) fn failed_release(root: &Path, tag: &str) -> Result<bool> {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn rollback(previous: &Path, candidate: &Path) -> Result<()> {
     let root = location()?.canonicalize()?;
     restore_selection(&root, previous, candidate, |cli, expected| {
@@ -260,10 +265,9 @@ fn restore_selection(
         .and_then(Path::parent)
         .context("Missing previous CLI package")?;
     let stage = tempfile::tempdir_in(root)?;
-    std::os::unix::fs::symlink(package.strip_prefix(root)?, stage.path().join("current"))?;
     fs::write(stage.path().join(FAILED_RELEASE), format!("v{failed}"))?;
     fs::rename(stage.path().join(FAILED_RELEASE), root.join(FAILED_RELEASE))?;
-    fs::rename(stage.path().join("current"), root.join("current"))?;
+    install::select_release(root, package)?;
     Ok(())
 }
 
@@ -491,11 +495,11 @@ pub(crate) fn monitor(
     let (stop, stopped) = mpsc::channel();
     let guard = Monitor { _stop: stop };
     let root = location()?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let executable = crate::cli_restart::original_executable()
         .context("The CLI has not initialized")?
         .to_path_buf();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let executable = std::env::current_exe()?.canonicalize()?;
     let running_version = codex_build_info::runtime_version();
     if !root.is_dir()

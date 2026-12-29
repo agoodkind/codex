@@ -5,6 +5,7 @@ use chrono::DateTime;
 use chrono::Local;
 use chrono::Utc;
 use regex_lite::Regex;
+#[cfg(unix)]
 use std::mem::MaybeUninit;
 
 pub(super) fn published_at(html: &[u8]) -> Result<DateTime<Utc>> {
@@ -32,6 +33,7 @@ pub(super) fn local_time(timestamp: DateTime<Utc>) -> String {
     format!("{} {zone}", local.format("%b %-d, %Y at %-I:%M %p"))
 }
 
+#[cfg(unix)]
 fn abbreviation(timestamp: DateTime<Utc>) -> Option<String> {
     let seconds = timestamp.timestamp();
     #[cfg(target_pointer_width = "32")]
@@ -50,4 +52,9 @@ fn abbreviation(timestamp: DateTime<Utc>) -> Option<String> {
         return None;
     }
     Some(std::str::from_utf8(&zone[..len]).ok()?.to_owned())
+}
+
+#[cfg(not(unix))]
+fn abbreviation(_timestamp: DateTime<Utc>) -> Option<String> {
+    None
 }

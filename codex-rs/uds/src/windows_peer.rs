@@ -3,6 +3,7 @@
 
 use std::io;
 use std::os::windows::io::AsHandle;
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::io::FromRawHandle;
 use std::os::windows::io::OwnedHandle;
 use std::os::windows::io::RawSocket;
@@ -22,7 +23,8 @@ use windows_sys::Win32::System::Threading::OpenProcess;
 use windows_sys::Win32::System::Threading::OpenProcessToken;
 use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
 
-pub(super) fn ensure_non_elevated_peer(socket: RawSocket) -> io::Result<()> {
+// [ag] Share kernel peer PID and user verification across Windows callers.
+pub(super) fn peer_pid(socket: RawSocket) -> io::Result<u32> {
     let mut pid = 0u32;
     let mut returned = 0;
     if unsafe {
@@ -48,6 +50,11 @@ pub(super) fn ensure_non_elevated_peer(socket: RawSocket) -> io::Result<()> {
             "socket peer PID unavailable",
         ));
     }
+    Ok(pid)
+}
+
+fn open_peer_tokens(socket: RawSocket) -> io::Result<(OwnedHandle, OwnedHandle)> {
+    let pid = peer_pid(socket)?;
     let process = unsafe {
         OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION,
@@ -69,14 +76,35 @@ pub(super) fn ensure_non_elevated_peer(socket: RawSocket) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     let current_token_handle = unsafe { OwnedHandle::from_raw_handle(current_token) };
+    Ok((current_token_handle, token_handle))
+}
+
+// [ag] Verify peer ownership before exchanging private launch data on Windows.
+pub(super) fn ensure_same_user(socket: RawSocket) -> io::Result<()> {
+    let (current_token_handle, token_handle) = open_peer_tokens(socket)?;
+    if !tokens_have_same_user(current_token_handle.as_handle(), token_handle.as_handle())? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Another user owns this socket connection.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_non_elevated_peer(socket: RawSocket) -> io::Result<()> {
+    let (current_token_handle, token_handle) = open_peer_tokens(socket)?;
     let same_user =
         tokens_have_same_user(current_token_handle.as_handle(), token_handle.as_handle())?;
     // Implicit reuse must not change either side's elevation context.
-    for token in [current_token, token] {
+    let mut returned = 0;
+    for token in [
+        current_token_handle.as_handle(),
+        token_handle.as_handle(),
+    ] {
         let mut elevation: TOKEN_ELEVATION = unsafe { std::mem::zeroed() };
         if unsafe {
             GetTokenInformation(
-                token,
+                token.as_raw_handle(),
                 TokenElevation,
                 ptr::addr_of_mut!(elevation).cast(),
                 std::mem::size_of_val(&elevation) as u32,

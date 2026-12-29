@@ -119,7 +119,7 @@ pub(crate) async fn supports_daemon_update_loop(codex_bin: &Path) -> bool {
 /// Probe an internal daemon command without running a long-lived process.
 pub(crate) async fn supports_daemon_command(codex_bin: &Path, args: &[&str]) -> bool {
     // [ag] Recognize fork update commands from the embedded version.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if matches!(args, ["pid-update-loop" | "update", "--help"])
         && crate::fork_release::executable_version(codex_bin).is_ok()
     {
@@ -154,7 +154,7 @@ pub(crate) async fn resolved_managed_codex_bin(codex_bin: &Path) -> Result<PathB
 
 pub(crate) async fn managed_codex_version(codex_bin: &Path) -> Result<String> {
     // [ag] Read the full fork version directly from the executable.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if let Ok(version) = crate::fork_release::executable_version(codex_bin) {
         return Ok(version);
     }

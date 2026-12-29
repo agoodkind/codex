@@ -160,14 +160,14 @@ uuid = { workspace = true }
 
 codex-windows-sandbox = { workspace = true }
 tokio-util = { workspace = true, features = ["time"] }
+# [ag] Check files in older fork packages before removing them.
+walkdir = { workspace = true }
 
 # Keep the CLI independent of the Linux ALSA runtime.
 [target.'cfg(any(target_os = "macos", all(windows, target_env = "msvc")))'.dependencies]
 cpal = "=0.18.2"
 
 [target.'cfg(unix)'.dependencies]
-# [ag] Check files in older fork packages before removing them.
-walkdir = { workspace = true }
 libc = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

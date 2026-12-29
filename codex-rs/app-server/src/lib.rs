@@ -1086,7 +1086,7 @@ pub async fn run_main_with_transport_options(
 
     let recovery_file = daemon_recovery_file_path(&config.codex_home);
     // [ag] Register the verified process before accepting any managed chats.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let turn_recovery = if managed_daemon {
         Some(handoff::TurnRecovery::new(&config.codex_home).await?)
     } else {
@@ -1136,7 +1136,7 @@ pub async fn run_main_with_transport_options(
             .then_some(plugin_startup_config),
         });
         processor.remote_control_processor.daemon_settings_file = daemon_settings_file;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(recovery) = turn_recovery {
             processor
                 .thread_processor
@@ -1338,12 +1338,12 @@ pub async fn run_main_with_transport_options(
                                 if command.starts_with("promote:") {
                                     if !standby {continue;}
                                     let Some(events) = control_events.upgrade() else {continue};
-                                    #[cfg(unix)]
+                                    #[cfg(any(unix, windows))]
                                     let inspect = handoff::prepare_recovery(&processor).await;
                                     match start_control_socket_acceptor(public_socket.clone(), events, transport_shutdown_token.clone(), DaemonShutdownAccess::IdleOnly, websocket_compression).await {
                                         Ok(listener) => {
                                             drop(listener);
-                                            #[cfg(unix)]
+                                            #[cfg(any(unix, windows))]
                                             {
                                                 let processor = Arc::clone(&processor);
                                                 thread_listener_tasks.spawn(async move {

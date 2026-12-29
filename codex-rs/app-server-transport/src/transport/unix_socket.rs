@@ -32,7 +32,7 @@ use tracing::warn;
 
 // [ag] See fork.rs.
 mod fork;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use fork::prepare_client_restart;
 
 #[cfg(unix)]

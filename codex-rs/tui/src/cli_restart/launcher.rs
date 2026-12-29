@@ -11,12 +11,22 @@ use anyhow::Result;
 use anyhow::ensure;
 use std::io::Read;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::fd::FromRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
+#[cfg(windows)]
+use std::net::TcpListener;
+#[cfg(windows)]
+use std::net::TcpStream;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
@@ -26,13 +36,24 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+#[cfg(unix)]
+type Channel = UnixStream;
+#[cfg(windows)]
+type Channel = TcpStream;
+
+#[cfg(unix)]
 const CHANNEL: &str = "CODEX_CLI_RESTART_FD";
+#[cfg(unix)]
 const SUPERVISOR: &str = "CODEX_CLI_SUPERVISOR_CHILD";
+#[cfg(windows)]
+const CHANNEL_ADDR: &str = "CODEX_CLI_RESTART_ADDR";
+#[cfg(windows)]
+const CHANNEL_TOKEN: &str = "CODEX_CLI_RESTART_TOKEN";
 const READY: u8 = 1;
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 // Resolve the launch symlink before an installer can select the next release.
 static EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
-static PARENT: OnceLock<UnixStream> = OnceLock::new();
+static PARENT: OnceLock<Channel> = OnceLock::new();
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static TICKETS: Mutex<Option<std::collections::HashMap<codex_protocol::ThreadId, uuid::Uuid>>> =
     Mutex::new(None);
@@ -69,14 +90,14 @@ pub(crate) fn failed_candidate() -> Option<&'static Path> {
     Some(path.as_path())
 }
 
-fn write_frame(mut socket: &UnixStream, data: &[u8]) -> Result<()> {
+fn write_frame(mut socket: &Channel, data: &[u8]) -> Result<()> {
     ensure!(data.len() <= MAX_TRANSFER, "CLI restart data is too large");
     socket.write_all(&(data.len() as u64).to_be_bytes())?;
     socket.write_all(data)?;
     Ok(())
 }
 
-fn read_frame(mut socket: &UnixStream) -> Result<Vec<u8>> {
+fn read_frame(mut socket: &Channel) -> Result<Vec<u8>> {
     let mut bytes = [0u8; 8];
     socket.read_exact(&mut bytes)?;
     let size = usize::try_from(u64::from_be_bytes(bytes))?;
@@ -89,32 +110,10 @@ fn read_frame(mut socket: &UnixStream) -> Result<Vec<u8>> {
 /// Call once at the start of the interactive executable before starting threads.
 pub fn initialize() -> Result<()> {
     let _ = EXECUTABLE.set(std::env::current_exe()?.canonicalize()?);
-    let Some(value) = std::env::var_os(CHANNEL) else {
+    let Some(socket) = open_inherited_channel()? else {
         return Ok(());
     };
-    // SAFETY: main initializes the channel before spawning threads or helpers.
-    unsafe {
-        std::env::remove_var(CHANNEL);
-    }
-    let fd: i32 = value
-        .to_str()
-        .context("Invalid CLI restart descriptor")?
-        .parse()?;
-    ensure!(fd > 2, "Invalid CLI restart descriptor");
-    // SAFETY: fcntl checks the descriptor and returns a fresh owned copy on success.
-    let owned = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
-    if owned < 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    // SAFETY: the duplicate belongs exclusively to this stream.
-    let socket = unsafe { UnixStream::from_raw_fd(owned) };
-    socket
-        .peer_addr()
-        .context("Expected a local CLI restart socket")?;
-    // SAFETY: the launcher passes a dedicated endpoint for this process.
-    unsafe {
-        libc::close(fd);
-    }
+    #[cfg(unix)]
     if let Some(child) = std::env::var_os(SUPERVISOR) {
         // SAFETY: the launcher has not started any threads.
         unsafe { std::env::remove_var(SUPERVISOR) };
@@ -241,7 +240,7 @@ fn launch(
     executable: &Path,
     restart: &Restart,
     failed: Option<&Path>,
-) -> Result<(Child, UnixStream)> {
+) -> Result<(Child, Channel)> {
     let alias = codex_app_server_client::app_server_control_socket_path(&restart.home)?;
     retry_after_socket_change(alias.as_path(), || {
         launch_once(executable, restart, failed, alias.as_path())
@@ -250,7 +249,13 @@ fn launch(
 
 // A failed client has already exited before we try the new server with the original draft.
 fn retry_after_socket_change<T>(alias: &Path, mut start: impl FnMut() -> Result<T>) -> Result<T> {
+    #[cfg(unix)]
     let identity = || std::fs::metadata(alias).map(|info| (info.dev(), info.ino()));
+    #[cfg(not(unix))]
+    let identity = || {
+        std::fs::metadata(alias)
+            .map(|info| (info.len(), info.modified().ok(), info.created().ok()))
+    };
     let before = identity()?;
     match start() {
         Err(error) if identity().is_ok_and(|after| after != before) => {
@@ -266,34 +271,17 @@ fn launch_once(
     restart: &Restart,
     failed: Option<&Path>,
     alias: &Path,
-) -> Result<(Child, UnixStream)> {
-    let (mut socket, endpoint) = UnixStream::pair()?;
-    socket.set_read_timeout(Some(START_TIMEOUT))?;
-    socket.set_write_timeout(Some(START_TIMEOUT))?;
-    let fd = endpoint.as_raw_fd();
+) -> Result<(Child, Channel)> {
     let mut command = Command::new(executable);
     command
         .current_dir(&restart.cwd)
-        .env(CHANNEL, fd.to_string())
         .arg("--remote")
         .arg(format!("unix://{}", alias.display()));
     if restart.inline {
         command.arg("--no-alt-screen");
     }
     command.arg("resume").arg(restart.thread.to_string());
-    // SAFETY: only the child inherits the dedicated socket. fcntl is async-signal-safe.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = command
-        .spawn()
-        .context("Cannot start the replacement CLI")?;
-    drop(endpoint);
+    let (mut child, mut socket) = spawn_with_channel(command)?;
     let started = (|| -> Result<()> {
         write_frame(&socket, &serde_json::to_vec(&failed)?)?;
         write_frame(&socket, restart.input.as_bytes())?;
@@ -318,6 +306,69 @@ fn launch_once(
     Ok((child, socket))
 }
 
+#[cfg(unix)]
+fn spawn_with_channel(mut command: Command) -> Result<(Child, Channel)> {
+    let (socket, endpoint) = UnixStream::pair()?;
+    socket.set_read_timeout(Some(START_TIMEOUT))?;
+    socket.set_write_timeout(Some(START_TIMEOUT))?;
+    let fd = endpoint.as_raw_fd();
+    command.env(CHANNEL, fd.to_string());
+    // SAFETY: only the child inherits the dedicated socket. fcntl is async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = command
+        .spawn()
+        .context("Cannot start the replacement CLI")?;
+    drop(endpoint);
+    Ok((child, socket))
+}
+
+#[cfg(windows)]
+fn spawn_with_channel(mut command: Command) -> Result<(Child, Channel)> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let token = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    command
+        .env(CHANNEL_ADDR, addr.to_string())
+        .env(CHANNEL_TOKEN, &token);
+    let mut child = command
+        .spawn()
+        .context("Cannot start the replacement CLI")?;
+    let accept = (|| -> Result<TcpStream> {
+        let (mut socket, peer) = listener.accept()?;
+        ensure!(peer.ip().is_loopback(), "Unexpected CLI restart peer");
+        socket.set_read_timeout(Some(START_TIMEOUT))?;
+        socket.set_write_timeout(Some(START_TIMEOUT))?;
+        let mut received = vec![0u8; token.len()];
+        socket.read_exact(&mut received)?;
+        ensure!(
+            received.as_slice() == token.as_bytes(),
+            "Invalid CLI restart token"
+        );
+        Ok(socket)
+    })();
+    match accept {
+        Ok(socket) => Ok((child, socket)),
+        Err(error) => {
+            if child.try_wait()?.is_none() {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+            Err(error)
+        }
+    }
+}
+
 /// Run after the old client releases its terminal and app-server connection.
 pub fn finish() -> Result<()> {
     let Some(first) = NEXT
@@ -333,6 +384,7 @@ pub fn finish() -> Result<()> {
     supervise(first)
 }
 
+#[cfg(unix)]
 fn wait_for_child(pid: libc::pid_t) -> std::io::Result<ExitStatus> {
     let mut status = 0;
     loop {
@@ -355,7 +407,7 @@ fn next_request(incoming: Result<Vec<u8>>, exit: ExitStatus) -> Result<Restart> 
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[test]
 fn ag_background_restart_retries_failed_start_only_on_socket_change() -> Result<()> {
     use std::os::unix::net::UnixListener;
@@ -385,6 +437,7 @@ fn ag_background_restart_retries_failed_start_only_on_socket_change() -> Result<
 
 // [ag] Keep the terminal's foreground process and its live child, but release
 // the superseded executable. Only a client that restored its draft can signal ready.
+#[cfg(unix)]
 fn replace_launcher(executable: &Path, child: &Child, socket: &UnixStream) -> std::io::Error {
     let fd = socket.as_raw_fd();
     let mut command = Command::new(executable);
@@ -529,9 +582,12 @@ fn supervise(first: Restart) -> Result<()> {
         );
         let (mut child, socket) = match started {
             Ok(Reopened::Candidate((new_version, started))) => {
+                #[cfg(unix)]
+                {
                 let error = replace_launcher(&next.candidate, &started.0, &started.1);
                 // Do not kill the working terminal if exec fails.
                 tracing::error!(%error, "The launcher could not replace its executable");
+                }
                 previous = next.candidate.clone();
                 version = new_version;
                 started
@@ -570,4 +626,54 @@ fn supervise(first: Restart) -> Result<()> {
         let incoming = read_frame(&socket);
         next = next_request(incoming, child.wait()?)?;
     }
+}
+
+#[cfg(unix)]
+fn open_inherited_channel() -> Result<Option<Channel>> {
+    let Some(value) = std::env::var_os(CHANNEL) else {
+        return Ok(None);
+    };
+    // SAFETY: main initializes the channel before spawning threads or helpers.
+    unsafe {
+        std::env::remove_var(CHANNEL);
+    }
+    let fd: i32 = value
+        .to_str()
+        .context("Invalid CLI restart descriptor")?
+        .parse()?;
+    ensure!(fd > 2, "Invalid CLI restart descriptor");
+    // SAFETY: fcntl checks the descriptor and returns a fresh owned copy on success.
+    let owned = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+    if owned < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    // SAFETY: the duplicate belongs exclusively to this stream.
+    let socket = unsafe { UnixStream::from_raw_fd(owned) };
+    socket
+        .peer_addr()
+        .context("Expected a local CLI restart socket")?;
+    // SAFETY: the launcher passes a dedicated endpoint for this process.
+    unsafe {
+        libc::close(fd);
+    }
+    Ok(Some(socket))
+}
+
+#[cfg(windows)]
+fn open_inherited_channel() -> Result<Option<Channel>> {
+    let Some(addr) = std::env::var_os(CHANNEL_ADDR) else {
+        return Ok(None);
+    };
+    let token = std::env::var_os(CHANNEL_TOKEN).context("Missing CLI restart token")?;
+    // SAFETY: main initializes the channel before spawning threads or helpers.
+    unsafe {
+        std::env::remove_var(CHANNEL_ADDR);
+        std::env::remove_var(CHANNEL_TOKEN);
+    }
+    let addr = addr.to_str().context("Invalid CLI restart address")?;
+    let token = token.to_str().context("Invalid CLI restart token")?;
+    let mut socket = TcpStream::connect(addr).context("Cannot connect to the CLI launcher")?;
+    socket.set_write_timeout(Some(START_TIMEOUT))?;
+    socket.write_all(token.as_bytes())?;
+    Ok(Some(socket))
 }

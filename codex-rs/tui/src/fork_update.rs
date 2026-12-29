@@ -32,7 +32,7 @@ pub(crate) use monitor::Monitor;
 pub(crate) use monitor::monitor;
 pub use monitor::revalidate;
 pub use monitor::revalidate_for;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use monitor::rollback;
 mod prune;
 mod publication;
@@ -397,7 +397,9 @@ fn check_locked(
             if selected.as_ref() > Some(&target) {
                 anyhow::bail!("The selected CLI is newer than the published release");
             }
-            if selected.as_ref() != Some(&target) || !root.join("current/bin/codex").is_file() {
+            if selected.as_ref() != Some(&target)
+                || !root.join("current").join(install::ENTRYPOINT).is_file()
+            {
                 if mode == Mode::Startup && monitor::failed_release(root, tag)? {
                     return Err(InstallFailed(tag.clone()).into());
                 }
@@ -426,8 +428,9 @@ fn check_locked(
                     return finish_check(root, health, &redirect, &fetch);
                 }
                 let url = format!(
-                    "{RELEASES}/download/{tag}/codex-{}.tar.gz",
-                    codex_app_server_daemon::FORK_TARGET
+                    "{RELEASES}/download/{tag}/codex-{}.{}",
+                    codex_app_server_daemon::FORK_TARGET,
+                    install::ARCHIVE_EXT
                 );
                 let installed = archive(&url).and_then(|file| {
                     install::install_for_update(
@@ -487,9 +490,9 @@ fn finish_check(
     Ok(health)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn installed_cli_version() -> Result<String> {
-    install::executable_version(&location()?.join("current/bin/codex"))
+    install::executable_version(&location()?.join("current").join(install::ENTRYPOINT))
 }
 
 fn location() -> Result<PathBuf> {
@@ -552,7 +555,7 @@ fn selected_version(root: &Path) -> Result<Option<(semver::Version, u64)>> {
 }
 
 fn startup_mode(root: &Path, executable: &Path) -> Result<Mode> {
-    let selected = root.join("current/bin/codex");
+    let selected = root.join("current").join(install::ENTRYPOINT);
     if selected.is_file() && selected.canonicalize()? == executable.canonicalize()? {
         #[cfg(target_os = "macos")]
         if fixed::active(root)
@@ -634,7 +637,7 @@ pub(crate) fn startup(redraw: impl FnOnce() + Send + 'static) -> Result<()> {
 }
 
 // [ag] Viewing Updates checks metadata without installing a package.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn inspect(redraw: impl FnOnce() + Send + 'static) -> Result<()> {
     refresh_banner(location()?, Mode::Inspect, redraw)
 }

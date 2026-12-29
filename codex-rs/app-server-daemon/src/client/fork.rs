@@ -3,10 +3,10 @@
 use super::*;
 
 // [ag] Dropping the connection before confirmation cancels the update pause.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) struct UpdateRequest(WebSocketStream<UnixStream>);
 
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub(crate) async fn wait_for_update(socket_path: &Path, pid: u32) -> Result<UpdateRequest> {
     let mut socket = timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
         let mut socket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
@@ -29,7 +29,7 @@ pub(crate) async fn wait_for_update(socket_path: &Path, pid: u32) -> Result<Upda
 }
 
 // [ag] A predecessor can finish rollback if the updater exits during migration.
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", all(test, unix)))]
 pub(crate) async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Result<bool> {
     timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
         let mut websocket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
@@ -53,7 +53,7 @@ pub(crate) async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Resul
     .context("The daemon did not answer the idle restart request")?
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 impl UpdateRequest {
     // [ag] The first reply acknowledges a control request. Active turns can
     // take any amount of time after the daemon starts routing new work.

@@ -37,9 +37,9 @@ pub(super) async fn restore(
     tui: &mut tui::Tui,
     server: &mut AppServerSession,
 ) -> Result<()> {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     crate::app::cli_update::restore(app, tui, server).await?;
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let _ = (app, tui, server);
     Ok(())
 }
@@ -54,7 +54,7 @@ impl RestartLoop {
     /// Confirm startup before any queued follow-up runs.
     pub(super) fn start(app: &mut App) -> Result<Self> {
         let updates = Updates::new(app);
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if crate::cli_restart::resuming() {
             crate::cli_restart::acknowledge()
                 .map_err(|error| color_eyre::eyre::eyre!("{error}"))?;
@@ -157,7 +157,7 @@ impl App {
     pub(super) fn prepare_startup_replay(&mut self, thread_id: ThreadId) {
         // Resume and fork can finish replay while the composer still accepts mode keys.
         self.chat_widget.defer_prompt_for_startup_mode();
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
             && let Some(voice) =
                 crate::cli_restart::take_voice(thread_id, self.config.codex_home.as_path())
@@ -166,7 +166,7 @@ impl App {
             self.threads.pending_realtime_speech_replay = voice.speech;
             self.threads.realtime_replay_order = voice.order;
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         let _ = thread_id;
     }
 

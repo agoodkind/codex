@@ -460,7 +460,7 @@ impl AppServerSession {
                         .as_ref()
                         .is_some_and(|thread| thread.history_mode == ThreadHistoryMode::Legacy)));
         // [ag] The local daemon validates the temporary chat reservation before reattachment.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if metadata.as_ref().is_some_and(|thread| thread.ephemeral)
             && let Some(ticket) = crate::cli_restart::restart_ticket(thread_id)
         {

@@ -152,18 +152,23 @@ async fn prepare_from_package(
         managed_install::package_root(home) == previous_root,
         "daemon package location changed; retry the command"
     );
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if mode == InstallMode::Replace
         && crate::FORK_UPDATES
         && crate::update_loop::fork::pending(daemon)?
     {
         let _claim = crate::update_loop::fork::claim_update(&root)?;
+        #[cfg(unix)]
         let mut terminate =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        #[cfg(unix)]
+        let cancel = terminate.recv();
+        #[cfg(not(unix))]
+        let cancel = std::future::pending::<Option<()>>();
         Box::pin(crate::update_loop::fork::recover(
             daemon,
             &root,
-            &mut terminate,
+            cancel,
         ))
         .await?;
     }
@@ -242,7 +247,7 @@ async fn prepare_from_package(
         if backend.is_none() {
             return Ok(DaemonInstallAction::Stopped);
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if mode == InstallMode::Replace
             && crate::FORK_UPDATES
             && automatic
@@ -284,11 +289,11 @@ async fn prepare_from_package(
         ));
     }
     // [ag] Serialize explicit selection with the updater while allowing ordinary lifecycle commands.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let _update = (mode == InstallMode::Replace && crate::FORK_UPDATES)
         .then(|| crate::update_loop::fork::claim_update(&root))
         .transpose()?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if _update.is_some() {
         anyhow::ensure!(
             !crate::update_loop::fork::pending(daemon)?,
@@ -475,7 +480,7 @@ async fn prepare_from_package(
         install_action(&name)? == action,
         "Daemon update mode changed during confirmation. Retry the command."
     );
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if matches!(
         action,
         DaemonInstallAction::Handoff | DaemonInstallAction::VerifyCurrent
@@ -779,7 +784,7 @@ fn platform_target() -> Result<&'static str> {
 
 #[cfg(windows)]
 #[path = "prepare_install_windows.rs"]
-mod windows;
+pub(crate) mod windows;
 
 #[cfg(test)]
 #[path = "prepare_install_tests.rs"]

@@ -358,11 +358,11 @@ impl SessionHeaderHistoryCell {
         Self {
             update_status: None,
             // [ag] Attach the live update check for fork releases.
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             fork_status: (crate::uses_fork_updates()
                 && version == codex_build_info::runtime_version())
             .then(crate::fork_update::banner),
-            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
             fork_status: None,
             version,
             model,

@@ -181,7 +181,7 @@ use app::terminal_resume;
 pub use insert_history::insert_history_lines;
 mod footer_hint;
 // [ag] Linux builds select the updater from the running executable's version.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod fork_update;
 
 pub fn uses_fork_updates() -> bool {

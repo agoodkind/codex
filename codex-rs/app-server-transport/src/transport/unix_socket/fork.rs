@@ -3,7 +3,7 @@
 use super::*;
 
 // [ag] Only the local daemon can save a session before its first prompt.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub async fn prepare_client_restart(
     home: &Path,
     id: codex_protocol::ThreadId,
