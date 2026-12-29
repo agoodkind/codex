@@ -14,14 +14,15 @@ impl AsyncQuestions {
         let Some(question) = self.current_answer() else {
             return;
         };
-        let reply = AnsweredQuestion::new(
+        let Some(reply) = AnsweredQuestion::new(
             &question.question_id,
             &question.question.title,
             "The user skipped this question without selecting an option.",
         )
         .render()
-        .into_text()
-        .expect("question replies contain text");
+        .into_text() else {
+            unreachable!("AnsweredQuestion always renders text");
+        };
         let turn_id = question.turn_id.clone();
         self.resolve_answers(&[question.question_id.clone()]);
         self.skipped = Some((turn_id, reply));

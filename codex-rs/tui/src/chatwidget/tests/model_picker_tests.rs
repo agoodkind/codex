@@ -266,7 +266,7 @@ async fn ag_provider_picker_browses_accounts_without_switching_chats() {
             account("work", "Work"),
         ],
     );
-    chat.on_picker_models(request, "personal".into(), Ok(vec![preset.clone()]));
+    chat.on_picker_models(request, "personal".into(), Ok(vec![preset]));
     let root = render_bottom_popup(&chat, 120);
     assert_eq!(root.matches("Gemini").count(), 1, "{root}");
     assert!(!root.contains("Personal"), "{root}");

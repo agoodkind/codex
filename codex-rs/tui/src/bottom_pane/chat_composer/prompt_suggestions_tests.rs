@@ -111,7 +111,7 @@ async fn ag_manual_suggestion_owns_escape_during_a_turn() {
         buffer
             .content
             .iter()
-            .map(|cell| cell.symbol())
+            .map(ratatui::buffer::Cell::symbol)
             .collect::<String>()
             .contains("Generating suggestion…")
     );
@@ -302,7 +302,7 @@ fn ag_progress_never_becomes_a_draft() {
         buffer
             .content
             .iter()
-            .map(|cell| cell.symbol())
+            .map(ratatui::buffer::Cell::symbol)
             .collect::<String>()
             .contains("Generating suggestion…")
     );

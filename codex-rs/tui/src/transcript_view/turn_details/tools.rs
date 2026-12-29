@@ -15,7 +15,7 @@ pub(super) fn uses_details(cell: &dyn HistoryCell) -> bool {
         exec.is_exploring_cell()
             || exec
                 .iter_calls()
-                .any(|call| call.is_unified_exec_interaction())
+                .any(crate::exec_cell::ExecCall::is_unified_exec_interaction)
     })
 }
 

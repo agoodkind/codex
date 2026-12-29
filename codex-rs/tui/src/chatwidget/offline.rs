@@ -196,7 +196,7 @@ impl ChatWidget {
                 let confirmed = history
                     .turns
                     .iter()
-                    .flat_map(|turn| turn.item_payloads())
+                    .flat_map(codex_app_server_protocol::Turn::item_payloads)
                     .filter_map(|item| match item {
                         ThreadItemPayload::UserMessage { client_id, .. } => client_id.clone(),
                         _ => None,
@@ -275,7 +275,7 @@ impl ChatWidget {
         local
             .store
             .as_mut()
-            .expect("opened input store")
+            .ok_or_else(|| io::Error::other("Missing offline input store"))?
             .save(input)?;
         if queued && !local.persisted {
             let handle = server.request_handle();

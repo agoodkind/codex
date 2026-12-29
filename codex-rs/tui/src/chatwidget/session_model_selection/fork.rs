@@ -2,6 +2,7 @@
 
 use super::*;
 
+use codex_protocol::openai_models::ModelAccessPrograms;
 impl ChatWidget {
     // [ag] Apply the side chat policy to each provider's choices without editing the catalog.
     pub(in crate::chatwidget) fn model_for_selection(
@@ -14,7 +15,7 @@ impl ChatWidget {
         if preset
             .available_access_programs
             .as_ref()
-            .is_some_and(|programs| programs.requires_daybreak())
+            .is_some_and(ModelAccessPrograms::requires_daybreak)
         {
             return None;
         }

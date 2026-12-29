@@ -844,36 +844,30 @@ impl App {
             if started.blocks_direct_input {
                 self.agents_mut().mark_parent_owned(id);
             }
-            let mut channel = ThreadEventChannel::new(THREAD_EVENT_CHANNEL_CAPACITY);
-            channel.backend_id = Some(app_server.backend_id());
+            let mut store = ThreadEventStore::new(THREAD_EVENT_CHANNEL_CAPACITY);
+            // [ag] Temporary conversations only have a live transcript.
+            if self.threads.side_threads.get(&id).is_some_and(|side| {
+                side.storage == crate::app_server_session::SideChatStorage::Temporary
+            }) && let Some(previous) = self.threads.thread_event_channels.get(&id)
             {
-                let mut store = channel.store.lock().await;
-                // [ag] Temporary conversations only have a live transcript.
-                if self.threads.side_threads.get(&id).is_some_and(|side| {
-                    side.storage == crate::app_server_session::SideChatStorage::Temporary
-                }) && let Some(previous) = self.threads.thread_event_channels.get(&id)
+                std::mem::swap(&mut store, &mut *previous.store.lock().await);
+                store.session = Some(started.session);
+                if let Some(active) = started
+                    .turns
+                    .into_iter()
+                    .find(|turn| turn.status == TurnStatus::InProgress)
                 {
-                    let mut cached = previous.store.lock().await;
-                    *store = std::mem::replace(
-                        &mut *cached,
-                        ThreadEventStore::new(THREAD_EVENT_CHANNEL_CAPACITY),
-                    );
-                    store.session = Some(started.session);
-                    if let Some(active) = started
-                        .turns
-                        .into_iter()
-                        .find(|turn| turn.status == TurnStatus::InProgress)
-                    {
-                        store.active_turn_id = Some(active.id.clone());
-                        if !store.turns.iter().any(|turn| turn.id == active.id) {
-                            store.evicted_active_turn = Some(Box::new(active));
-                        }
+                    store.active_turn_id = Some(active.id.clone());
+                    if !store.turns.iter().any(|turn| turn.id == active.id) {
+                        store.evicted_active_turn = Some(Box::new(active));
                     }
-                } else {
-                    store.set_session(started.session, started.turns);
                 }
-                store.input_state = input.clone();
+            } else {
+                store.set_session(started.session, started.turns);
             }
+            store.input_state = input.clone();
+            let mut channel = ThreadEventChannel::with_store(Arc::new(Mutex::new(store)));
+            channel.backend_id = Some(app_server.backend_id());
             if provider_view.is_some() {
                 channel.mark_replay_only();
             }

@@ -431,10 +431,12 @@ impl TurnDetails {
             let additional = |(member, id): (usize, usize)| {
                 let count = cells
                     .get(member)
-                    .map_or_else(|| self.live.0.len(), |cell| cell.tool_call_labels().len());
+                    .map_or(self.live.0.len(), |cell| cell.tool_call_labels().len());
                 tools::additional_ids(&group.ids, id, count)
             };
-            let anchor = members.pop().expect("a tool group has an anchor");
+            let Some(anchor) = members.pop() else {
+                unreachable!("Each tool group starts with an anchor");
+            };
             group.command = command_id(anchor);
             group.additional = additional(anchor);
             if group.call_count == 1 {

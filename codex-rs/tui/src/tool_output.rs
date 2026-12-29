@@ -83,7 +83,7 @@ impl ToolOutputPreview {
             let text = &span.content[..span.content.floor_char_boundary(bytes)];
             let (prefix, rest, used) = take_prefix_by_width(text, columns);
             bytes -= prefix.len();
-            bounded.push_span(Span::styled(prefix.to_owned(), span.style));
+            bounded.push_span(Span::styled(prefix, span.style));
             columns = columns.saturating_sub(used);
             if !rest.is_empty() || text.len() < span.content.len() {
                 truncated = true;

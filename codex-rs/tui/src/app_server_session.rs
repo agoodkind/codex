@@ -3146,10 +3146,10 @@ impl AppServerSession {
     pub(crate) fn next_request_id(&mut self) -> RequestId {
         let request_id = self.next_request_id;
         self.next_request_id += 1;
-        self.request_id_namespace.map_or_else(
-            || RequestId::Integer(request_id),
-            |namespace| RequestId::String(format!("picker-{namespace}-{request_id}")),
-        )
+        self.request_id_namespace
+            .map_or(RequestId::Integer(request_id), |namespace| {
+                RequestId::String(format!("picker-{namespace}-{request_id}"))
+            })
     }
 }
 

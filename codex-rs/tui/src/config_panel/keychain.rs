@@ -59,8 +59,10 @@ pub(crate) async fn offer_at_startup(home: &Path, mode: OAuthCredentialsStoreMod
     if !uses_keychain(mode) || CHECKED.swap(true, Ordering::Relaxed) {
         return;
     }
-    if let Some(notice) = check_access(home.to_path_buf(), None).await {
-        eprintln!("{notice}");
+    if let Some(notice) = check_access(home.to_path_buf(), None).await
+        && let Err(error) = writeln!(io::stderr().lock(), "{notice}")
+    {
+        tracing::warn!(%error, "Could not display the Keychain notice");
     }
 }
 

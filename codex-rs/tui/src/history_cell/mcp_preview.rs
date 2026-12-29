@@ -69,7 +69,7 @@ impl McpToolCallCell {
                 // Bound selected rows before allocating; retained output may be megabytes.
                 let bounded = &line[..line.floor_char_boundary(16 * 1024)];
                 let (prefix, rest, _) = take_prefix_by_width(bounded, usize::from(width) + 1);
-                let mut detail = prefix.to_owned();
+                let mut detail = prefix;
                 if !rest.is_empty() || bounded.len() < line.len() {
                     detail.push('…');
                 }

@@ -112,18 +112,22 @@ impl TurnSuggestion {
     }
 }
 
-pub(in crate::app) async fn write_cache(path: PathBuf, value: &impl Serialize) -> io::Result<()> {
+async fn write_cache(path: PathBuf, value: &impl Serialize) -> io::Result<()> {
     let bytes = serde_json::to_vec(value)?;
-    tokio::task::spawn_blocking(move || -> io::Result<()> {
-        let dir = path.parent().expect("suggestion cache directory");
-        std::fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        std::io::Write::write_all(&mut file, &bytes)?;
-        file.persist(path)?;
-        Ok(())
-    })
-    .await
-    .map_err(io::Error::other)?
+    tokio::task::spawn_blocking(move || write_cache_bytes(&path, &bytes))
+        .await
+        .map_err(io::Error::other)?
+}
+
+pub(in crate::app) fn write_cache_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Missing cache directory"))?;
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.persist(path)?;
+    Ok(())
 }
 
 impl App {

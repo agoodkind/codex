@@ -76,7 +76,7 @@ impl Renderer<'_> {
             let label_x = x
                 .saturating_sub(label_width / 2)
                 .clamp(axis_width, width - label_width);
-            let occupied = label_x.saturating_sub(/*rhs*/ 1).max(axis_width)
+            let mut occupied = label_x.saturating_sub(/*rhs*/ 1).max(axis_width)
                 ..(label_x + label_width + 1).min(width);
             let below = total < 0.0;
             let band = if below {
@@ -112,10 +112,7 @@ impl Renderer<'_> {
                     break;
                 }
             }
-            if occupied
-                .clone()
-                .any(|col| buf[(col as u16, label_y as u16)].symbol() != " ")
-            {
+            if occupied.any(|col| buf[(col as u16, label_y as u16)].symbol() != " ") {
                 continue;
             }
             // Use white on dark backgrounds and the terminal foreground on light backgrounds.

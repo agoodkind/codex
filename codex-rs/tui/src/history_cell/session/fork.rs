@@ -162,7 +162,7 @@ impl SessionHeaderHistoryCell {
         if self
             .update_status
             .as_ref()
-            .is_some_and(|status| status.in_progress())
+            .is_some_and(crate::app_event_sender::HeaderUpdateStatus::in_progress)
         {
             return None;
         }

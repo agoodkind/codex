@@ -3,7 +3,7 @@
 use super::App;
 use super::prompt_suggestions::Sample;
 use super::prompt_suggestions::cache::namespace;
-use super::prompt_suggestions::cache::write_cache;
+use super::prompt_suggestions::cache::write_cache_bytes;
 use super::prompt_suggestions::sample_suggestion;
 use super::thread_title::parse_thread_title;
 use super::thread_views::ParkedView;
@@ -21,7 +21,6 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 const REVIEW_INTERVAL: u64 = 5;
@@ -35,16 +34,25 @@ struct Progress {
     review_due: bool,
 }
 
+impl Progress {
+    fn take_review(&mut self, waiting_for_title: bool) -> Option<(String, String)> {
+        if waiting_for_title || !std::mem::take(&mut self.review_due) {
+            return None;
+        }
+        Some((self.last_turn.clone()?, self.generated_title.clone()?))
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct TitleHistory {
     path: Option<PathBuf>,
-    progress: Arc<OnceCell<Mutex<Progress>>>,
+    progress: Arc<Mutex<Option<Progress>>>,
 }
 
 impl TitleHistory {
-    async fn load(&self) -> Progress {
+    fn load(&self) -> Progress {
         if let Some(path) = &self.path {
-            match tokio::fs::read(path).await {
+            match std::fs::read(path) {
                 Ok(bytes) => match serde_json::from_slice(&bytes) {
                     Ok(progress) => return progress,
                     Err(error) => tracing::warn!(%error, "invalid thread title history"),
@@ -56,29 +64,46 @@ impl TitleHistory {
         Progress::default()
     }
 
-    async fn progress(&self) -> tokio::sync::MutexGuard<'_, Progress> {
-        self.progress
-            .get_or_init(|| async { Mutex::new(self.load().await) })
-            .await
-            .lock()
-            .await
+    // Serialize each change and its disk write without blocking the UI thread.
+    async fn update<T: Send + 'static>(
+        &self,
+        edit: impl FnOnce(&Self, &mut Progress) -> T + Send + 'static,
+    ) -> Option<T> {
+        let mut state = Arc::clone(&self.progress).lock_owned().await;
+        if self.path.is_none() {
+            return Some(edit(self, state.get_or_insert_default()));
+        }
+        let history = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let progress = state.get_or_insert_with(|| history.load());
+            edit(&history, progress)
+        })
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "could not update thread title history"))
+        .ok()
     }
 
-    async fn persist(&self, progress: &Progress) {
-        if let Some(path) = &self.path
-            && let Err(error) = write_cache(path.clone(), progress).await
-        {
+    fn persist(&self, progress: &Progress) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let result = serde_json::to_vec(progress)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| write_cache_bytes(path, &bytes));
+        if let Err(error) = result {
             tracing::warn!(%error, "could not save thread title history");
         }
     }
 
     pub(super) async fn saved(&self, generated_title: Option<String>) {
-        let mut progress = self.progress().await;
-        if generated_title.is_none() {
-            progress.review_due = false;
-        }
-        progress.generated_title = generated_title;
-        self.persist(&progress).await;
+        self.update(move |history, progress| {
+            if generated_title.is_none() {
+                progress.review_due = false;
+            }
+            progress.generated_title = generated_title;
+            history.persist(progress);
+        })
+        .await;
     }
 
     pub(super) async fn save_automatic(
@@ -98,11 +123,12 @@ impl TitleHistory {
         turn: Option<(String, bool)>,
         waiting_for_title: bool,
     ) -> Option<(String, String)> {
-        let mut progress = match turn {
-            Some(_) => self.progress().await,
-            None => self.progress.get()?.lock().await,
+        let Some((turn_id, proposed_plan)) = turn else {
+            // Title delivery only consumes a pending review. It must not schedule disk work.
+            let mut state = self.progress.lock().await;
+            return state.as_mut()?.take_review(waiting_for_title);
         };
-        if let Some((turn_id, proposed_plan)) = turn {
+        self.update(move |history, progress| {
             if progress.last_turn.as_ref() == Some(&turn_id) {
                 return None;
             }
@@ -113,15 +139,11 @@ impl TitleHistory {
             progress.completed += 1;
             progress.review_due =
                 proposed_plan || progress.completed.is_multiple_of(REVIEW_INTERVAL);
-            self.persist(&progress).await;
-        }
-        if waiting_for_title || !std::mem::take(&mut progress.review_due) {
-            return None;
-        }
-        Some((
-            progress.last_turn.clone()?,
-            progress.generated_title.clone()?,
-        ))
+            history.persist(progress);
+            progress.take_review(waiting_for_title)
+        })
+        .await
+        .flatten()
     }
 }
 
