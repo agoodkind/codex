@@ -713,6 +713,7 @@ Fork Rust tests:
 | [Workspace checks during startup](../codex-rs/app-server/src/request_processors/account_processor/workspace_routing/ag_network_tests.rs) | Codex shares retry deadlines, separates workspaces and credentials, and resets the delay after recovery. |
 | [Background verification](../codex-rs/tui/src/startup_draft/workspace_retry/tests.rs) | Codex opens a local chat before verification finishes and rejects unexpected identities and invalid retry delays. |
 | [Offline input](../codex-rs/tui/src/chatwidget/offline/tests.rs) | Codex restores the draft and queue, checks ownership, and reconciles delivery after a restart. |
+| [Offline queue ownership](../codex-rs/tui/src/chatwidget/offline/store_tests.rs) | On Unix, another terminal can open the queue after the owner closes it, even if a child process still has a duplicate file descriptor. |
 | [Offline settings](../codex-rs/tui/src/chatwidget/slash_dispatch/workspace/tests.rs) | Codex allows local preferences and defers commands that require a verified workspace. |
 | [Local history at startup](../codex-rs/app-server/tests/suite/v2/ag_local_startup.rs) | Codex checks ownership and indexes new chats before their first turn. |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | Reports the saved chat ID and folder from project and home directories and checks executable locations. |

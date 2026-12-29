@@ -14,9 +14,18 @@ use std::path::Path;
 use std::path::PathBuf;
 
 pub(super) struct Store {
-    _lock: File,
+    lock: File,
     path: PathBuf,
     saved: Option<RestartInput>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // A child process can still have a duplicate descriptor when the chat closes.
+        if let Err(error) = self.lock.unlock() {
+            tracing::warn!(%error, "Could not unlock the offline queue");
+        }
+    }
 }
 
 pub(super) fn path(home: &Path, owner: &WorkspaceCheck, thread: ThreadId) -> PathBuf {
@@ -53,11 +62,7 @@ impl Store {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        Ok(Self {
-            _lock: lock,
-            path,
-            saved,
-        })
+        Ok(Self { lock, path, saved })
     }
 
     pub(super) fn input(&self) -> Option<RestartInput> {
@@ -101,3 +106,7 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "store_tests.rs"]
+mod tests;
