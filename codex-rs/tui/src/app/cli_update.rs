@@ -634,7 +634,9 @@ fn snapshot(
     };
     let session = Session {
         recovery_turns,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         task_tool_token: crate::cli_restart::task_tool_token(),
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         task_tool_callers: crate::dynamic_tools_mcp::saved_callers(),
         chooser,
         voice_ended: app.voice_owner_thread_id().is_some(),

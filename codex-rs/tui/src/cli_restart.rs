@@ -74,8 +74,10 @@ pub(crate) struct Find {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Session {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[serde(default)]
     pub(crate) task_tool_token: Option<uuid::Uuid>,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[serde(default)]
     pub(crate) task_tool_callers: HashMap<String, ThreadId>,
     #[serde(default)]
