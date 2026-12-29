@@ -10387,7 +10387,13 @@ async fn change_directory_scenario() -> Result<()> {
     assert_eq!(params["threadId"], serde_json::json!(original.to_string()));
     assert_eq!(params["cwd"], serde_json::json!(trusted));
     assert_eq!(params["approvalsReviewer"].as_str(), Some("auto_review"));
-    assert_eq!(params["developerInstructions"], "destination policy");
+    assert_eq!(
+        params["developerInstructions"],
+        format!(
+            "destination policy\n\n{}",
+            crate::terminal_visualization_instructions::IMAGE_INSTRUCTIONS
+        )
+    );
     assert_eq!(params["deferGoalContinuation"], serde_json::json!(true));
     assert_eq!(&params["runtimeWorkspaceRoots"], &json!([trusted]));
     assert_eq!(rec(&requests, "hooks/list")[0]["cwds"], json!([trusted]));

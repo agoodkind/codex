@@ -6187,8 +6187,11 @@ mod tests {
 
         assert_eq!(params.base_instructions.as_deref(), Some("Base override."));
         assert_eq!(
-            params.developer_instructions.as_deref(),
-            Some("Developer override.")
+            params.developer_instructions,
+            Some(format!(
+                "Developer override.\n\n{}",
+                crate::terminal_visualization_instructions::IMAGE_INSTRUCTIONS
+            ))
         );
 
         config.base_instructions_provenance = Some(BaseInstructionsProvenance::Model {
@@ -6347,12 +6350,11 @@ mod tests {
             /*remote_cwd_override*/ None,
         );
 
-        assert_eq!(control_start.developer_instructions, None);
-        assert_eq!(control_resume.developer_instructions, None);
-        assert_eq!(
-            control_fork.developer_instructions.as_deref(),
-            Some("Developer override.")
-        );
+        let images = crate::terminal_visualization_instructions::IMAGE_INSTRUCTIONS;
+        let expected = Some(format!("Developer override.\n\n{images}"));
+        assert_eq!(control_start.developer_instructions, expected);
+        assert_eq!(control_resume.developer_instructions, expected);
+        assert_eq!(control_fork.developer_instructions, expected);
 
         let _ = config
             .features
@@ -6384,7 +6386,7 @@ mod tests {
             /*remote_cwd_override*/ None,
         );
         let expected = format!(
-            "Developer override.\n\n{}",
+            "Developer override.\n\n{}\n\n{images}",
             crate::terminal_visualization_instructions::TERMINAL_VISUALIZATION_INSTRUCTIONS
         );
 
