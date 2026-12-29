@@ -9,6 +9,7 @@ use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::reaction;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::text::Span;
@@ -72,18 +73,24 @@ impl UserHistoryCell {
 
     pub(super) fn reaction_edge(&self, width: u16) -> Option<Line<'static>> {
         let emoji = self.presentation.reaction?;
-        let glyph = Span::styled(emoji, Style::reset());
-        let space = usize::from(width).checked_sub(glyph.width())?;
-        if space < 3 {
-            return None;
-        }
-        let right = (space - 1).min(3);
-        let background = history_prompt_style().bg;
-        let edge = |count| match background {
-            Some(color) => Span::styled("▀".repeat(count), Style::reset().fg(color)),
-            None => Span::styled(" ".repeat(count), Style::reset()),
+        let prompt = history_prompt_style();
+        let glyph = Span::styled(emoji, prompt);
+        // Reserve two corners and one column between the badge and the right edge.
+        let left = usize::from(width).checked_sub(glyph.width() + 3)?;
+        let (before, after, edge) = match prompt.bg {
+            None | Some(Color::Reset) => (" ".repeat(left + 1), "  ", Style::reset()),
+            // Both corners fill the upper half and extend toward the emoji below it.
+            Some(fill) => (
+                format!("{}▜", "▀".repeat(left)),
+                "▛▀",
+                Style::reset().fg(fill),
+            ),
         };
-        Some(Line::from(vec![edge(space - right), glyph, edge(right)]))
+        Some(Line::from(vec![
+            Span::styled(before, edge),
+            glyph,
+            Span::styled(after, edge),
+        ]))
     }
 }
 
