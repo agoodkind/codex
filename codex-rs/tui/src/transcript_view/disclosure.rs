@@ -146,6 +146,11 @@ impl TranscriptView {
                 {
                     row.ids().to_vec()
                 }
+                _ if crate::history_cell::InlineReasoning::from_cell(cell.as_ref()).is_some()
+                    && self.continues_thoughts(cells, index) =>
+                {
+                    Vec::new()
+                }
                 _ => self.disclosure.control_ids(cell.as_ref()),
             },
         )

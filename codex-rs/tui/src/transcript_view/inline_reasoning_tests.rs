@@ -11,6 +11,139 @@ fn toggle(view: &mut TranscriptView, cells: &[Arc<dyn HistoryCell>], label: &str
     assert!(view.toggle_disclosure_at(cells, 4, row as u16), "{screen}");
 }
 
+fn thought(id: &str, start: i64, end: Option<i64>) -> Arc<dyn HistoryCell> {
+    let cwd = std::path::Path::new(".");
+    let body = vec![format!("Reviewing {id}.")];
+    let mut inline = crate::history_cell::InlineReasoning::default();
+    inline.replace(cwd, &body);
+    inline.timing(Some(start), end);
+    assert!(inline.reserve(id));
+    if end.is_none() {
+        return Arc::new(inline);
+    }
+    let mut summary = crate::history_cell::new_reasoning_summary_block(body, cwd);
+    summary.set_source_item_id(id.into());
+    summary.finish_inline(inline);
+    Arc::new(*summary)
+}
+
+#[test]
+fn ag_adjacent_thoughts_sum_durations_and_stop_at_visible_output() {
+    let cells = vec![
+        thought("files", 1000, Some(2500)),
+        thought("tests", 4000, Some(10500)),
+        thought("results", 11000, Some(20000)),
+        cell("Approval required"),
+        thought("permissions", 22000, Some(27000)),
+    ];
+    let mut view = TranscriptView::default();
+    let screen = turn_screen(&mut view, &cells);
+    assert_eq!(screen.matches("▸ Thought").count(), 2, "{screen}");
+    assert!(screen.contains("▸ Thought for 17s"), "{screen}");
+    assert!(screen.contains("▸ Thought for 5s"), "{screen}");
+    toggle(&mut view, &cells, "17s");
+    let screen = turn_screen(&mut view, &cells);
+    let visible = screen
+        .lines()
+        .filter(|line| line.contains("Reviewing"))
+        .collect::<Vec<_>>();
+    assert_eq!(visible.len(), 3, "{screen}");
+    assert!(visible[0].contains("files"));
+    assert!(visible[1].contains("tests"));
+    assert!(visible[2].contains("results"));
+    toggle(&mut view, &cells, "17s");
+    view.begin_search();
+    view.paste_search("results");
+    while view.advance_search(&cells) {}
+    assert!(turn_screen(&mut view, &cells).contains("Reviewing results."));
+}
+
+#[test]
+fn ag_adjacent_thoughts_need_complete_timing_for_a_total() {
+    let mut view = TranscriptView::default();
+    let mut cells = vec![
+        thought("first", 1000, Some(1350)),
+        thought("second", 4000, Some(4500)),
+    ];
+    assert!(turn_screen(&mut view, &cells).contains("Thought for <1s"));
+    cells.push(thought("untimed", 0, Some(9000)));
+    let screen = turn_screen(&mut view, &cells);
+    assert_eq!(screen.trim(), "▸ Thought");
+}
+
+#[test]
+fn ag_adjacent_thoughts_follow_streaming_and_completion() {
+    for mode in [
+        Mode::Collapsed,
+        Mode::CollapseOnCompletion,
+        Mode::Expanded,
+        Mode::AlwaysExpanded,
+    ] {
+        let mut view = TranscriptView::default();
+        view.set_inline_reasoning_mode(mode);
+        let mut cells = vec![thought("files", 1000, Some(2000))];
+        assert!(turn_screen(&mut view, &cells).contains("Thought for 1s"));
+        cells.push(thought("tests", 3000, None));
+        let active = turn_screen(&mut view, &cells);
+        assert!(active.contains("Thinking"), "{active}");
+        assert!(!active.contains("Thought"), "{active}");
+        assert_eq!(active.contains("Reviewing tests."), mode != Mode::Collapsed);
+        if mode == Mode::Collapsed {
+            toggle(&mut view, &cells, "Thinking");
+        }
+        let finished = thought("tests", 3000, Some(9000));
+        view.replace_range(&cells, 1..2, &finished);
+        cells[1] = finished;
+        let done = turn_screen(&mut view, &cells);
+        assert!(done.contains("Thought for 7s"), "{done}");
+        assert_eq!(done.matches("Thought").count(), 1);
+        assert_eq!(
+            done.contains("Reviewing tests."),
+            mode != Mode::CollapseOnCompletion
+        );
+    }
+}
+
+#[test]
+fn ag_adjacent_thoughts_split_when_intervening_work_opens() {
+    let mut command = crate::exec_cell::new_active_exec_command(
+        "check".into(),
+        vec!["just".into(), "check".into()],
+        Vec::new(),
+        codex_app_server_protocol::CommandExecutionSource::Agent,
+        None,
+        false,
+    );
+    command.complete_call(
+        "check",
+        crate::exec_cell::CommandOutput::new(0, "done".into()),
+        std::time::Duration::ZERO,
+    );
+    let cells = vec![
+        prompt("Check the files"),
+        thought("files", 1000, Some(2000)),
+        Arc::new(command),
+        thought("results", 3000, Some(9000)),
+        assistant_message(
+            "Done.",
+            Some(codex_protocol::models::MessagePhase::FinalAnswer),
+        ),
+        Arc::new(crate::history_cell::FinalMessageSeparator::new(
+            Some(10),
+            None,
+        )),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    let closed = turn_screen(&mut view, &cells);
+    assert!(closed.contains("▸ Thought for 7s"), "{closed}");
+    toggle(&mut view, &cells, "Worked for");
+    let opened = turn_screen(&mut view, &cells);
+    assert!(opened.contains("▸ Thought for 1s"), "{opened}");
+    assert!(opened.contains("▸ Thought for 6s"), "{opened}");
+    assert!(!opened.contains("Thought for 7s"), "{opened}");
+}
+
 #[test]
 fn ag_inline_reasoning_modes_follow_the_summary_through_completion() {
     let cwd = std::path::Path::new(".");

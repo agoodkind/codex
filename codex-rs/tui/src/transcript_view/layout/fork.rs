@@ -5,34 +5,27 @@ use super::TextLayout;
 use super::bidi;
 use crate::history_cell::HookCell;
 use crate::history_cell::InlineReasoning;
-use crate::history_cell::ReasoningSummaryCell;
 use ratatui::style::Color;
 
 pub(super) fn reasoning(
-    cell: &dyn HistoryCell,
+    summaries: &[&InlineReasoning],
     width: u16,
     presentation: CellPresentation,
-) -> Option<TextLayout> {
-    let summary = cell
-        .as_any()
-        .downcast_ref::<InlineReasoning>()
-        .or_else(|| {
-            cell.as_any()
-                .downcast_ref::<ReasoningSummaryCell>()?
-                .inline_reasoning()
-        })?;
+) -> TextLayout {
+    if !presentation.disclosure {
+        let lines = InlineReasoning::display_group(summaries, width);
+        return TextLayout::new(bidi::session_lines(lines, presentation.bidi_layout), width);
+    }
     let (arrow, lines) = if presentation.expanded {
-        let body = summary.body_lines(Detail::Result.body_width(width));
+        let body = InlineReasoning::body_lines(summaries, Detail::Result.body_width(width));
         ("▾", bidi::session_lines(body, presentation.bidi_layout))
     } else {
         ("▸", Vec::new())
     };
-    let label = format!("{arrow} {}", summary.heading());
-    Some(
-        Detail::Result
-            .layout(lines, Vec::new(), width)
-            .with_disclosure_control_at(label, 0),
-    )
+    let label = format!("{arrow} {}", InlineReasoning::heading(summaries));
+    Detail::Result
+        .layout(lines, Vec::new(), width)
+        .with_disclosure_control_at(label, 0)
 }
 
 pub(super) fn blocked_hook(

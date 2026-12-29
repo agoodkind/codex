@@ -59,33 +59,72 @@ impl InlineReasoning {
         true
     }
 
-    pub(crate) fn heading(&self) -> String {
-        if !self.finished {
+    pub(crate) fn from_cell(cell: &dyn HistoryCell) -> Option<&Self> {
+        cell.as_any().downcast_ref::<Self>().or_else(|| {
+            cell.as_any()
+                .downcast_ref::<ReasoningSummaryCell>()?
+                .inline_reasoning()
+        })
+    }
+
+    pub(crate) fn heading(summaries: &[&Self]) -> String {
+        if summaries.iter().any(|summary| !summary.finished) {
             return "Thinking".into();
         }
-        if let (Some(start), Some(end)) = (self.started_at_ms, self.completed_at_ms)
-            && end >= start
-        {
-            let seconds = (end - start) / 1_000;
-            return if seconds == 0 {
-                "Thought for <1s".into()
-            } else {
-                format!("Thought for {seconds}s")
-            };
+        let elapsed = summaries.iter().try_fold(0_i64, |total, summary| {
+            let duration = summary
+                .completed_at_ms?
+                .checked_sub(summary.started_at_ms?)?;
+            total.checked_add(duration).filter(|_| duration >= 0)
+        });
+        match elapsed {
+            Some(ms) if ms < 1_000 => "Thought for <1s".into(),
+            Some(ms) => format!("Thought for {}s", ms / 1_000),
+            None => "Thought".into(),
         }
-        "Thought".into()
     }
 
     fn body(&self) -> String {
         split_reasoning_summary_parts(&self.parts).1
     }
 
-    pub(crate) fn body_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        let body = self.body();
-        if body.trim().is_empty() {
+    pub(crate) fn body_lines(summaries: &[&Self], width: u16) -> Vec<HyperlinkLine> {
+        let mut lines = Vec::new();
+        for summary in summaries {
+            let body = summary.body();
+            if body.trim().is_empty() {
+                continue;
+            }
+            if !lines.is_empty() {
+                lines.push(HyperlinkLine::from(""));
+            }
+            lines.extend(ReasoningSummaryCell::render_body(
+                body.trim(),
+                &summary.cwd,
+                width,
+                Style::default().dim(),
+            ));
+        }
+        lines
+    }
+
+    pub(crate) fn display_group(summaries: &[&Self], width: u16) -> Vec<HyperlinkLine> {
+        let body = Self::body_lines(summaries, width);
+        if body.is_empty() {
             return Vec::new();
         }
-        ReasoningSummaryCell::render_body(body.trim(), &self.cwd, width, Style::default().dim())
+        let mut lines = vec![HyperlinkLine::from(
+            Line::from(Self::heading(summaries)).dim(),
+        )];
+        lines.extend(body);
+        let indent =
+            Line::from(" ".repeat(usize::from(activity_preview::disclosure_indent(width))));
+        crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
+            &lines,
+            RtOptions::new(width as usize)
+                .initial_indent(indent.clone())
+                .subsequent_indent(indent),
+        )
     }
 }
 
@@ -102,20 +141,7 @@ impl HistoryCell for InlineReasoning {
     }
 
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        let body = self.body_lines(width);
-        if body.is_empty() {
-            return Vec::new();
-        }
-        let mut lines = vec![HyperlinkLine::from(Line::from(self.heading()).dim())];
-        lines.extend(body);
-        let indent =
-            Line::from(" ".repeat(usize::from(activity_preview::disclosure_indent(width))));
-        crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
-            &lines,
-            RtOptions::new(width as usize)
-                .initial_indent(indent.clone())
-                .subsequent_indent(indent),
-        )
+        Self::display_group(&[self], width)
     }
 
     fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
