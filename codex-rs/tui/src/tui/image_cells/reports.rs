@@ -13,7 +13,7 @@ pub(in crate::tui) fn request() {
     use std::io::Write;
 
     if !crate::tui::framed_paste_enabled()
-        || crate::pets::detect_pet_image_support().protocol()
+        || crate::terminal_capabilities::images::detect_pet_image_support().protocol()
             != Some(crate::pets::ImageProtocol::Sixel)
     {
         return;
