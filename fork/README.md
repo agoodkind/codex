@@ -366,6 +366,8 @@ The terminal decides whether to run the reported command on restart. The report 
 
 When `tui.collapse_turn_details` is enabled, click the arrow beside a tool call to read its output or error. Open a group to see its calls, then expand any number of them independently. Select **Input** to inspect the arguments separately. Press **F4** to focus activity, use the arrow keys to select a row, and press **Enter** to toggle it.
 
+Click anywhere inside an expanded result, including its vertical bar or blank space, to collapse just that result even when its header is offscreen. Codex waits 400 ms for another click so double and triple clicks can select text. The arrow collapses the result immediately. Links, controls, and dragging to select text keep the result open.
+
 Codex shows the available text, structured results, and image previews. A dim vertical bar continues through blank lines, wrapped output, diffs, and image previews for each open result. The terminal does not download linked images or play audio.
 
 When a tool returns JSON, Codex highlights the syntax and fits short records on one line. It indents longer records to fit the terminal. Codex also decodes objects and arrays inside JSON strings and recognizes complete JSON blocks between lines of plain text. If a block contains invalid JSON or exceeds the formatting limits, Codex shows the original text.
@@ -729,7 +731,7 @@ Fork Rust tests:
 | [Inline reasoning](../codex-rs/tui/src/chatwidget/tests/inline_reasoning_tests.rs) | The tests check streaming, elapsed time, replay, and hidden summaries. |
 | [Reasoning between tool calls](../codex-rs/tui/src/transcript_view/inline_reasoning_tests.rs) | The test checks visibility, selection, and Find after the turn ends. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
-| [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests check command grouping, text selection, link positions, search highlights, diff colors, and image placement after scrolling. |
+| [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |
 | [Patch output](../codex-rs/tui/src/chatwidget/tests/patch_output_tests.rs) | The tests check that a completed edit updates its original diff and a failed edit shows its diagnostic. |

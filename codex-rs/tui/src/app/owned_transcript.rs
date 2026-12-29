@@ -1455,6 +1455,12 @@ impl App {
         event: &TuiEvent,
     ) -> Result<bool> {
         let has_modal = self.chat_widget.has_active_modal();
+        if has_modal
+            || self.overlay.is_some()
+            || !matches!(event, TuiEvent::Draw | TuiEvent::Mouse(_))
+        {
+            self.transcript_view.cancel_detail_click();
+        }
         let is_vertical_wheel = matches!(event, TuiEvent::Mouse(mouse)
             if matches!(mouse.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown));
         let modal_transcript_mouse = has_modal
@@ -1502,6 +1508,13 @@ impl App {
             };
         }
         if matches!(event, TuiEvent::Draw) {
+            let view = self.thread_views.current_mut();
+            if let Some(delay) = view
+                .transcript_view
+                .advance_detail_click(&view.transcript_cells, Instant::now())
+            {
+                tui.frame_requester().schedule_frame_in(delay);
+            }
             // Input refreshes layout before hit testing. Advance only on scheduled draws.
             let advance = |view: &mut ThreadView| {
                 view.transcript_view
