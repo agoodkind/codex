@@ -146,7 +146,9 @@ If a provider accepts summary requests but its catalog omits that capability, se
 
 ### Choose how Codex displays reasoning
 
-Codex keeps each reasoning summary where it first appeared, even when a message, tool call, or proposed plan starts before the summary ends. **Thinking** changes to **Thought for 12s** after 12 seconds of reasoning. Without timing information, Codex shows **Thought**. Reopening a chat restores the summaries. Codex keeps encrypted reasoning private.
+Codex keeps each reasoning summary where it first appeared, even when a message, tool call, or proposed plan starts before the summary ends. Reopening a chat restores the summaries. Codex keeps encrypted reasoning private.
+
+In full-screen chat, adjacent summaries share one **Thinking** heading. When they finish, Codex adds their durations and shows the total, such as **Thought for 16s**. If any summary lacks timing information, Codex shows **Thought**. Expanding a turn separates summaries wherever a tool call or message appears between them.
 
 Open **Fork** in `/config` to set **Inline reasoning** and **Reasoning status** independently. The following options correspond to keys under `[tui.reasoning]`.
 
@@ -766,7 +768,7 @@ Fork Rust tests:
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |
 | [Inline reasoning](../codex-rs/tui/src/chatwidget/tests/inline_reasoning_tests.rs) | The tests check streaming, elapsed time, replay, and hidden summaries. |
-| [Reasoning between tool calls](../codex-rs/tui/src/transcript_view/inline_reasoning_tests.rs) | The tests check all four display modes, indentation after wrapping, clicks, selection, and Find. |
+| [Reasoning between tool calls](../codex-rs/tui/src/transcript_view/inline_reasoning_tests.rs) | The tests check grouping, total duration, all four display modes, indentation after wrapping, clicks, selection, and Find. |
 | [Overlapping reasoning](../codex-rs/tui/src/app/tests/reasoning_order_tests.rs) | The test checks summary order during messages, plans, and interruptions. |
 | [Reasoning status](../codex-rs/tui/src/chatwidget/tests/reasoning_status_modes.rs) | The test checks all four status options, reconnects, and the interrupt shortcut. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |

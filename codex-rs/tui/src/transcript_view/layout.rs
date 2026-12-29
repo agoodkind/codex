@@ -4,6 +4,7 @@
 //! Stable cells also invalidate when animation ticks, syntax themes, or terminal colors change.
 
 use crate::history_cell::ActivityDisclosure;
+use crate::history_cell::InlineReasoning;
 use crate::history_cell::activity_preview::disclosure_indent;
 use crate::key_hint::ShortcutHint;
 use crate::keymap::KeymapContext;
@@ -13,6 +14,7 @@ use super::text::detail::Detail;
 use super::*;
 
 mod fork; // [ag] Draw controls for hook reports and reasoning summaries.
+mod reasoning; // [ag] Group adjacent summaries in full-screen chat.
 
 const MIN_ENTRY_LIMIT: usize = 64;
 // Bound the work of the linear lookup even for exceptionally tall viewports.
@@ -129,8 +131,8 @@ fn cell_content_layout(
         return layout;
     }
     if presentation.disclosure {
-        if let Some(layout) = fork::reasoning(cell.as_ref(), width, presentation) {
-            return layout;
+        if let Some(summary) = InlineReasoning::from_cell(cell.as_ref()) {
+            return fork::reasoning(&[summary], width, presentation);
         }
         if let Some(layout) = fork::blocked_hook(cell.as_ref(), width, presentation) {
             return layout;
@@ -189,6 +191,7 @@ struct RenderState {
 }
 
 struct CachedLayout {
+    members: Vec<Weak<dyn HistoryCell>>,
     source: Weak<dyn HistoryCell>,
     width: u16,
     presentation: CellPresentation,
@@ -222,8 +225,17 @@ impl TranscriptView {
         full_content: bool,
         mode: HistoryRenderMode,
     ) -> CellPresentation {
-        let ids = self.disclosure.control_ids(cell);
-        self.disclosure.apply_reasoning_default(cell, &ids);
+        self.activity_presentation(self.disclosure.control_ids(cell), cell, full_content, mode)
+    }
+
+    fn activity_presentation(
+        &mut self,
+        ids: Vec<String>,
+        last: &dyn HistoryCell,
+        full_content: bool,
+        mode: HistoryRenderMode,
+    ) -> CellPresentation {
+        self.disclosure.apply_reasoning_default(last, &ids);
         let disclosure = !self.detailed && mode == HistoryRenderMode::Rich && !ids.is_empty();
         let manually_expanded = self.disclosure.is_expanded(&ids);
         let reveal_image = ids.is_empty() || manually_expanded || self.detailed;
@@ -380,6 +392,9 @@ impl TranscriptView {
         {
             return Some(Arc::new(TextLayout::new(Vec::new(), width)));
         }
+        if let Some(layout) = self.reasoning_layout(cells, index, width, full_content) {
+            return Some(layout);
+        }
         let mode = self.mode;
         let mut presentation = self.content_presentation(cell.as_ref(), full_content, mode);
         let mut turn_header = None;
@@ -531,6 +546,17 @@ impl LayoutCache {
         presentation: CellPresentation,
         render: impl FnOnce() -> TextLayout,
     ) -> Arc<TextLayout> {
+        self.get_with_members(cell, &[], width, presentation, render)
+    }
+
+    fn get_with_members(
+        &mut self,
+        cell: &Arc<dyn HistoryCell>,
+        members: &[Arc<dyn HistoryCell>],
+        width: u16,
+        presentation: CellPresentation,
+        render: impl FnOnce() -> TextLayout,
+    ) -> Arc<TextLayout> {
         // Transcript-only reasoning takes no rows in compact mode. A run of
         // these entries should not displace layouts for the surrounding text.
         if !presentation.detailed && crate::thread_transcript::is_hidden_activity_detail(cell) {
@@ -543,6 +569,12 @@ impl LayoutCache {
                 || (self.document_resize_preview && entry.layout.attachments.is_none()))
                 && entry.presentation == presentation
                 && entry.source.ptr_eq(&source)
+                && entry.members.len() == members.len()
+                && entry
+                    .members
+                    .iter()
+                    .zip(members)
+                    .all(|(cached, member)| cached.ptr_eq(&Arc::downgrade(member)))
                 && (entry.rendered_frame == self.frame
                     || (cell.has_stable_transcript_height()
                         && entry.animation_tick == animation_tick))
@@ -618,6 +650,7 @@ impl LayoutCache {
         });
         self.entries.retain(|entry| !entry.source.ptr_eq(&source));
         self.entries.push(CachedLayout {
+            members: members.iter().map(Arc::downgrade).collect(),
             source,
             width,
             presentation,
