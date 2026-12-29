@@ -184,15 +184,26 @@ export function createModel({
       const paused =
         prompt === "probe-pause" || prompt.startsWith("probe-active-");
       const mention = prompt.startsWith("probe-mention-");
+      const daemonChatNamespace = payload.tools.find(
+        (tool) => tool.name === "mcp__codex_threads",
+      );
+      const tuiNamespace = payload.tools.find(
+        (tool) => tool.name === "mcp__codex_tui",
+      );
+      const chatNamespace = daemonChatNamespace ?? tuiNamespace;
       if (paused || mention || prompt.startsWith("probe-message-")) {
-        const namespace = payload.tools.find(
-          (tool) => tool.name === "mcp__codex_tui",
-        );
         for (const name of ["read_thread", "send_message_to_thread"])
           assert(
-            namespace?.tools.some((tool) => tool.name === name),
+            chatNamespace?.tools.some((tool) => tool.name === name),
             prompt + " request " + index + " did not advertise " + name,
           );
+        if (daemonChatNamespace && tuiNamespace) {
+          for (const name of ["read_thread", "send_message_to_thread"])
+            assert(
+              !tuiNamespace.tools.some((tool) => tool.name === name),
+              "codex_tui duplicated daemon chat tool " + name,
+            );
+        }
       }
       if (title) reply(JSON.stringify({ title: "test-daemon-updates" }));
       else if (recovery && prompt !== "probe-store") {
@@ -225,7 +236,7 @@ export function createModel({
           call(
             "send_message_to_thread",
             { threadId: parent, prompt: "probe-received-recovery" },
-            "mcp__codex_tui",
+            chatNamespace.name,
           );
         } else {
           reply();
@@ -238,7 +249,7 @@ export function createModel({
         const threadId = latest.match(/thread:\/\/([a-f0-9-]+)/)?.[1];
         assert(threadId, "Missing destination ID");
         if (index === 0) {
-          call("read_thread", { threadId }, "mcp__codex_tui");
+          call("read_thread", { threadId }, chatNamespace.name);
         } else {
           const output = lastOutput(
             payload.input,
@@ -263,7 +274,7 @@ export function createModel({
                 threadId,
                 prompt: prompt.replace("message", "received"),
               },
-              "mcp__codex_tui",
+              chatNamespace.name,
             );
           } else {
             assert.equal(index, 2, "Repeated message request");

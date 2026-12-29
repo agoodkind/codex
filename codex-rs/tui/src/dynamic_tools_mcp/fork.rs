@@ -3,6 +3,58 @@
 use super::Callers;
 use super::HashMap;
 use super::ThreadId;
+use codex_app_server_client::AppServerRequestHandle;
+use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::ListMcpServerStatusParams;
+use codex_app_server_protocol::ListMcpServerStatusResponse;
+use codex_app_server_protocol::McpServerStatusDetail;
+use codex_app_server_protocol::RequestId;
+use std::time::Duration;
+use uuid::Uuid;
+
+const DAEMON_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+// [ag] Detect whether the connected daemon provides the built-in `codex_threads` MCP server.
+pub(crate) async fn probe_daemon_chat_tools(handle: &AppServerRequestHandle) -> bool {
+    if matches!(handle, AppServerRequestHandle::Cloud(_)) {
+        return false;
+    }
+    let request = handle.request_typed::<ListMcpServerStatusResponse>(
+        ClientRequest::McpServerStatusList {
+            request_id: RequestId::String(format!("daemon-chat-tools-{}", Uuid::new_v4())),
+            params: ListMcpServerStatusParams {
+                thread_id: None,
+                server_name: Some(crate::dynamic_tools::DAEMON_NAMESPACE.to_string()),
+                detail: Some(McpServerStatusDetail::ToolsAndAuthOnly),
+                connector_id: None,
+                environment_id: None,
+                cursor: None,
+                limit: None,
+            },
+        },
+    );
+    let Ok(Ok(response)) = tokio::time::timeout(DAEMON_PROBE_TIMEOUT, request).await else {
+        return false;
+    };
+    response.data.iter().any(|server| {
+        server.name == crate::dynamic_tools::DAEMON_NAMESPACE
+            && server.environment_id.is_none()
+            && server.tools.contains_key("read_thread")
+    })
+}
+
+// [ag] Omit the nine local chat tools from `codex_tui` when the daemon provides `codex_threads`,
+// while keeping `read_thread` when Cloud task routing is active.
+pub(super) fn should_include_chat_tool(
+    tool_name: &str,
+    daemon_chat_tools: bool,
+    cloud_task_routing: bool,
+) -> bool {
+    if !daemon_chat_tools {
+        return true;
+    }
+    tool_name == "read_thread" && cloud_task_routing
+}
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 static LAUNCHER: std::sync::OnceLock<Callers> = std::sync::OnceLock::new();

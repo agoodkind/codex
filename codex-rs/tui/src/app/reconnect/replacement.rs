@@ -187,10 +187,13 @@ impl App {
         // Only accept fresh task-tool calls once this connection and its event queue are adopted.
         let sender = self.backend_completion_sender(app_server.backend_id());
         if let ThreadToolTransport::Mcp(server) = app_server.thread_tool_transport() {
-            server.reconnect(
-                app_server.request_handle(),
-                app_server.task_tool_sender(sender),
-            );
+            let handle = app_server.request_handle();
+            server.reconnect(handle.clone(), app_server.task_tool_sender(sender));
+            // [ag] Refresh daemon chat-tool detection after reconnecting to a replacement daemon.
+            tokio::spawn(async move {
+                let available = crate::dynamic_tools_mcp::probe_daemon_chat_tools(&handle).await;
+                server.set_daemon_chat_tools(available);
+            });
         }
     }
 }

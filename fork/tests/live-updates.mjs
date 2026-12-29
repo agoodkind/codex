@@ -311,14 +311,23 @@ async function selectChat({ client, panel }, prompt, query, name, browse = false
 const destinationName = "resume-engine-ci-cutover";
 
 async function checkChatTools(threadId) {
-  const { data } = await observer.rpc("mcpServerStatus/list", {
+  const { data: daemonData } = await observer.rpc("mcpServerStatus/list", {
+    threadId,
+    serverName: "codex_threads",
+    detail: "toolsAndAuthOnly",
+  });
+  const tools = daemonData.find((server) => server.name === "codex_threads");
+  assert.equal(tools?.runtimeStatus, "connected");
+  assert(tools.tools.read_thread && tools.tools.send_message_to_thread);
+  const { data: tuiData } = await observer.rpc("mcpServerStatus/list", {
     threadId,
     serverName: "codex_tui",
     detail: "toolsAndAuthOnly",
   });
-  const tools = data.find((server) => server.name === "codex_tui");
-  assert.equal(tools?.runtimeStatus, "connected");
-  assert(tools.tools.read_thread && tools.tools.send_message_to_thread);
+  const tuiTools = tuiData.find((server) => server.name === "codex_tui");
+  if (tuiTools) {
+    assert(!tuiTools.tools.read_thread && !tuiTools.tools.send_message_to_thread);
+  }
 }
 
 async function checkMention(phase, recovering) {
@@ -367,7 +376,7 @@ async function checkMessaging(phase) {
   await observer.finish(turns[1].id);
   const [sent] = turns[1].items;
   assert.equal(sent.name, "send_message_to_thread");
-  assert.equal(sent.namespace, "codex_tui");
+  assert.equal(sent.namespace, "codex_threads");
   assert(
     sent.output.includes(
       "<source_thread_id>" + messenger.side + "</source_thread_id>",

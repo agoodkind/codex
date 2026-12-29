@@ -84,6 +84,8 @@ use uuid::Uuid;
 mod response;
 
 pub(crate) const NAMESPACE: &str = "codex_tui";
+// [ag] Daemon-owned in-process MCP server namespace for cross-chat tools.
+pub(crate) const DAEMON_NAMESPACE: &str = "codex_threads";
 pub(crate) const DELEGATION_TOOLS: [&str; 3] =
     ["create_thread", "send_message_to_thread", "fork_thread"];
 const DEFAULT_LIST_LIMIT: u32 = 10;
@@ -1353,7 +1355,10 @@ pub(crate) fn parse_delegated_tool_output(item: &ThreadItemPayload) -> Option<(S
     else {
         return None;
     };
-    if !matches!(namespace.as_deref(), Some(NAMESPACE | "codex_app"))
+    if !matches!(
+        namespace.as_deref(),
+        Some(NAMESPACE | DAEMON_NAMESPACE | "codex_app")
+    )
         || !matches!(name.as_str(), "create_thread" | "send_message_to_thread")
     {
         return None;

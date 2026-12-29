@@ -6716,11 +6716,12 @@ async fn ag_task_mentions_check_the_current_thread_after_reattaching() -> Result
         let Some(AppEvent::TaskSearchResult { matches, .. }) = event else {
             panic!("expected task search results");
         };
-        assert_eq!(
+        // [ag] Daemon-owned `codex_threads` grants chat mentions to both previously loaded
+        // and newly resumed local chats without waiting for terminal-owned `codex_tui`.
+        assert!(
             matches
                 .iter()
-                .any(|task| task.thread_id == target.to_string()),
-            id == saved
+                .any(|task| task.thread_id == target.to_string())
         );
     }
     server.shutdown().await?;
@@ -6794,11 +6795,34 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
             },
         })
         .await?;
-    let tools = &inventory
+    let tui_tools = &inventory
         .data
         .iter()
         .find(|server| server.name == "codex_tui")
         .expect("local daemon must connect to the TUI MCP server")
+        .tools;
+    // [ag] `codex_tui` omits the nine local chat tools when the daemon provides `codex_threads`.
+    assert!(tui_tools.is_empty());
+    let daemon_inventory: codex_app_server_protocol::ListMcpServerStatusResponse = app_server
+        .request_handle()
+        .request_typed(ClientRequest::McpServerStatusList {
+            request_id: AppServerRequestId::String("daemon-tool-inventory".to_string()),
+            params: codex_app_server_protocol::ListMcpServerStatusParams {
+                connector_id: None,
+                environment_id: None,
+                server_name: Some(crate::dynamic_tools::DAEMON_NAMESPACE.to_string()),
+                cursor: None,
+                limit: None,
+                detail: Some(codex_app_server_protocol::McpServerStatusDetail::ToolsAndAuthOnly),
+                thread_id: Some(thread_id.to_string()),
+            },
+        })
+        .await?;
+    let tools = &daemon_inventory
+        .data
+        .iter()
+        .find(|server| server.name == crate::dynamic_tools::DAEMON_NAMESPACE)
+        .expect("local daemon must connect to built-in codex_threads MCP server")
         .tools;
     assert_eq!(tools.len(), 9);
     for tool in crate::dynamic_tools::DELEGATION_TOOLS {

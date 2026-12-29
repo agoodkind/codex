@@ -409,6 +409,10 @@ async fn ag_rename_samples_and_saves_title() -> color_eyre::Result<()> {
 }
 
 async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
+    crate::boxed_future!(run_suggestion(scenario)).await
+}
+
+async fn run_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     let rename = scenario == Scenario::Rename;
     let blank = scenario == Scenario::Blank;
     let scenario = if rename || blank {
@@ -475,7 +479,8 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     };
 
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    let mut app_server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let mut app_server =
+        crate::boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     app.bind_test_backend(app_server.backend_id());
     let uses_sample = !blank && matches!(scenario, Scenario::Success | Scenario::SavedSide);
     let storage = if scenario == Scenario::SavedSide {
@@ -732,7 +737,20 @@ async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     }
     assert!(parent["tools"].to_string().contains("spawn_agent"));
     if uses_sample {
-        assert_eq!(fork["tools"], parent["tools"]);
+        // [ag] Samples inherit the parent catalog except for local chat access.
+        let mut expected = parent["tools"].clone();
+        let tools = expected.as_array_mut().expect("parent tool catalog");
+        // This parent uses only the chat server. Its resource helpers also disappear.
+        for name in [
+            "mcp__codex_threads",
+            "list_mcp_resources",
+            "list_mcp_resource_templates",
+            "read_mcp_resource",
+        ] {
+            let index = tools.iter().position(|tool| tool["name"] == name).expect(name);
+            tools.remove(index);
+        }
+        assert_eq!(fork["tools"], expected);
         assert_eq!(fork["instructions"], parent["instructions"]);
         assert_eq!(fork["prompt_cache_key"], parent["prompt_cache_key"]);
     } else {
