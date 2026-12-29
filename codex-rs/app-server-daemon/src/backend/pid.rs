@@ -30,6 +30,7 @@ use tokio::time::sleep;
 use crate::settings::DEFAULT_SHUTDOWN_GRACE_SECONDS;
 
 // [ag] See fork.rs.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod fork;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use fork::SuccessorProcess;
@@ -102,8 +103,6 @@ enum PidCommandKind {
     AppServer { remote_control_enabled: bool },
     UpdateLoop { restore_release: Option<String> },
 }
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 
 impl PidBackend {
     pub(crate) async fn running_executable_identity(&self) -> Result<Option<ExecutableIdentity>> {
@@ -482,8 +481,6 @@ impl PidBackend {
         process_matches_record(record).await
     }
 }
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 
 /// Wait for a published process to exit without modifying its PID reservation.
 pub(crate) async fn wait_for_process_exit(pid_file: &Path) {
