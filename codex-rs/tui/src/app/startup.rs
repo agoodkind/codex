@@ -29,6 +29,8 @@ use color_eyre::eyre::ContextCompat;
 
 // [ag] CLI restarts, server updates, and suggestions in the event loop.
 mod fork;
+// [ag] Reconcile uncertain submissions off the input loop.
+mod queue_recovery;
 
 fn spawn_startup_thread_start(
     app_server: &AppServerSession,
@@ -1659,6 +1661,7 @@ See the Codex keymap documentation for supported actions and examples."
             return shutdown_on_startup_error(app_server, &mut other_backends, err).await;
         }
         let mut restart = fork::RestartLoop::start(&mut app)?;
+        let mut recovery = queue_recovery::Recovery::default();
         let mut tui_events = tui.input_stream();
         tracing::info!(
             duration_ms = %(startup_elapsed_before_app + startup_started_at.elapsed()).as_millis(),
@@ -2063,9 +2066,14 @@ See the Codex keymap documentation for supported actions and examples."
                 let can_read_terminal =
                     app.can_read_terminal_after_thread_switch(tui, &app_event_rx);
                 let current_root = app.task_root;
+                recovery.sync(&app, backends.session_at(displayed_session));
                 let thread_view = app.thread_views.current_mut();
                 let control = wait::select! {
                     () = workspace_changed(workspace_wait) => {
+                        AppRunControl::Continue
+                    }
+                    Some(receipts) = task(&mut recovery.task) => {
+                        recovery.finish(&mut app, receipts);
                         AppRunControl::Continue
                     }
                     () = restart_tick(&mut restart) => {

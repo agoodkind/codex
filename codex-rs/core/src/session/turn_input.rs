@@ -399,6 +399,11 @@ pub(super) async fn admit(
                 SubmittedTurnInput::ResponseItem(_)
                 | SubmittedTurnInput::AnnotatedResponseItem(_) => {
                     request.request.start.client_turn_id = None;
+                    // [ag] Identify the exact interrupted turn when recovering a local steer.
+                    if request.request.start.turn_trigger.as_deref() == Some("daemon_recovery") {
+                        request.request.start.client_turn_id =
+                            Some(format!("daemon_recovery:{expected_previous_turn_id}"));
+                    }
                 }
                 SubmittedTurnInput::UserInput { content, .. } if content.is_empty() => {
                     request.request.start = session.agent_message_wake_options().await;

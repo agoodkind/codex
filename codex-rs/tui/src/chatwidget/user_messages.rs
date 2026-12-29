@@ -98,6 +98,17 @@ pub(super) enum MessageDelivery {
     #[serde(skip)]
     AwaitingDispatch(DispatchReceipt),
     Unconfirmed(Option<String>),
+    // [ag] The local server checked its queue and history before releasing this ID.
+    VerifiedMissing(UpdateRetry),
+    // [ag] Incomplete legacy receipts permit editing but never automatic sends.
+    ReviewRequired(Option<String>),
+}
+
+// [ag] Only the successor of a specific interrupted turn can receive its steer.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct UpdateRetry {
+    pub(super) client_id: String,
+    pub(super) continuation: Option<String>,
 }
 
 /// Shared with snapshots taken while the command is in the app mailbox. Dispatch
@@ -141,6 +152,7 @@ impl QueuedUserMessage {
         matches!(
             self.delivery,
             MessageDelivery::Unconfirmed(_)
+                | MessageDelivery::ReviewRequired(_)
                 | MessageDelivery::AwaitingDispatch(_)
                 | MessageDelivery::HeldSteer { .. }
                 | MessageDelivery::RetrySteer { ready: false, .. }
@@ -149,7 +161,8 @@ impl QueuedUserMessage {
 
     pub(super) fn unconfirmed_user_message_id(&self) -> Option<&str> {
         match &self.delivery {
-            MessageDelivery::Unconfirmed(id) => id.as_deref(),
+            MessageDelivery::Unconfirmed(id) | MessageDelivery::ReviewRequired(id) => id.as_deref(),
+            MessageDelivery::VerifiedMissing(retry) => Some(&retry.client_id),
             MessageDelivery::AwaitingDispatch(receipt) => receipt.get()?.as_deref(),
             MessageDelivery::HeldSteer { client_id, .. }
             | MessageDelivery::RetrySteer { client_id, .. } => Some(client_id),

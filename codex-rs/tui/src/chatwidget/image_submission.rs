@@ -22,6 +22,8 @@ pub(super) struct PendingImageSubmission {
     id: uuid::Uuid,
     pub(super) message: UserMessage,
     pub(super) has_commands: bool,
+    // [ag] Preserve a recovered submission ID while preparing attachments.
+    pub(super) retry: Option<super::user_messages::UpdateRetry>,
     history_record: UserMessageHistoryRecord,
     source: UserMessageSource,
     // [ag] A transfer can start or finish while the terminal prepares a steer.
@@ -89,6 +91,7 @@ impl ChatWidget {
             id,
             message,
             has_commands,
+            retry: None,
             history_record,
             source,
             expected_turn: if matches!(
@@ -132,12 +135,13 @@ impl ChatWidget {
             .unwrap_or_else(|error| Err(format!("Failed to prepare images: {error}")))
         {
             Ok(images) => {
-                let (accepted, _) = self.submit_user_message_with_prepared_images(
+                let (accepted, _) = self.submit_with_receipt(
                     pending.message,
                     pending.history_record,
                     ShellEscapePolicy::Disallow,
                     pending.source,
                     Some(images),
+                    pending.retry,
                 );
                 if !accepted {
                     self.input_queue.recovered_queue |=
@@ -175,6 +179,7 @@ impl ChatWidget {
                 .queued_user_messages
                 .push_front(QueuedUserMessage {
                     source: pending.source,
+                    delivery: MessageDelivery::from_retry(pending.retry),
                     prepared_images: if self.thread_stream_disconnected {
                         pending.result.try_recv().ok().and_then(Result::ok)
                     } else {

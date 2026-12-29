@@ -268,6 +268,10 @@ impl ChatWidget {
     }
 
     pub(crate) fn warn_unconfirmed_input(&mut self, reconnect_pending: bool) {
+        if reconnect_pending && self.queue_needs_review() {
+            self.show_update_review_notice();
+            return;
+        }
         if reconnect_pending
             && !self.cloud_connection_pending()
             && let Some(message) = self
@@ -287,8 +291,16 @@ impl ChatWidget {
             } else {
                 crate::text_formatting::truncate_text(&preview, /*max_graphemes*/ 80)
             };
-            let notice =
-                format!("Couldn't confirm whether “{preview}” was sent. It hasn't been resent.");
+            let notice = if self
+                .remote_connection
+                .as_ref()
+                .is_some_and(|server| server.is_local_daemon)
+                && !self.local_update_pending().is_empty()
+            {
+                format!("Codex is checking whether the server received “{preview}”.")
+            } else {
+                format!("Couldn't confirm whether “{preview}” was sent. It hasn't been resent.")
+            };
             self.add_info_message(notice, /*hint*/ None);
         }
     }

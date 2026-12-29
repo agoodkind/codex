@@ -214,7 +214,10 @@ use uuid::Uuid;
 
 // [ag] See fork.rs.
 mod fork;
+// [ag] Local daemon updates reconcile submitted messages against saved receipts.
+mod update_receipts;
 pub(crate) use fork::resume_blocked_by_update;
+pub(crate) use update_receipts::LocalUpdateReceipts;
 
 pub(crate) const JSONRPC_INVALID_REQUEST: i64 = -32600;
 const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;

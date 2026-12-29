@@ -1094,10 +1094,11 @@ impl ChatWidget {
             queued_user_message_history_records: queue.queued_user_message_history_records,
             recovered_queue: queue.recovered_queue,
             recovered_answers: queue.recovered_answers,
-            reconnect_pending: matches!(
-                self.pending_cloud_status,
-                Some(PendingCloudStatus::RecoveryFailed)
-            ),
+            reconnect_pending: !queue.fork.recovery_ids.is_empty()
+                || matches!(
+                    self.pending_cloud_status,
+                    Some(PendingCloudStatus::RecoveryFailed)
+                ),
             user_turn_pending_start: queue.user_turn_pending_start,
             pending_user_message_client_id: queue.pending_user_message_client_id,
             submit_pending_steers_after_interrupt: queue.submit_pending_steers_after_interrupt,
@@ -1210,7 +1211,19 @@ impl ChatWidget {
                     queued_user_messages.push_front(QueuedUserMessage {
                         source: pending.source,
                         delivery: if pending.needs_confirmation {
-                            MessageDelivery::Unconfirmed(Some(pending.client_id))
+                            // [ag] The original local turn can settle before the replacement.
+                            match pending.admitted_turn_id {
+                                Some(turn_id)
+                                    if self.thread_params_mode
+                                        != crate::ThreadParamsMode::Cloud =>
+                                {
+                                    MessageDelivery::HeldSteer {
+                                        client_id: pending.client_id,
+                                        turn_id,
+                                    }
+                                }
+                                _ => MessageDelivery::Unconfirmed(Some(pending.client_id)),
+                            }
                         } else if pending.retry_on_interrupt
                             && let Some(turn_id) = pending.admitted_turn_id
                         {
@@ -1258,6 +1271,13 @@ impl ChatWidget {
                 self.input_queue.queued_user_messages.len(),
                 UserMessageHistoryRecord::UserMessageText,
             );
+            // [ag] Only attachment recovery can release an unconfirmed message.
+            self.input_queue.fork.recovery_ids.clear();
+            if input_state.reconnect_pending
+                && self.thread_params_mode == crate::ThreadParamsMode::Embedded
+            {
+                self.mark_update_receipts();
+            }
         } else {
             self.turn_lifecycle
                 .restore_running(/*running*/ false, Instant::now());
