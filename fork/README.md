@@ -317,27 +317,33 @@ When the main chat and a side chat appear side by side, drop an image over eithe
 
 This requires a local macOS or Linux terminal that reports the release position with the [kitty drag and drop protocol](https://sw.kovidgoyal.net/kitty/dnd-protocol/). Codex accepts local image files and PNG, JPEG, or HEIF data. If the terminal pastes only a file path, click the intended chat first. Keyboard pastes always use the focused chat.
 
-## Preview image attachments
+## Preview images in chat
 
-In a terminal that supports graphics, Codex shows thumbnails above the draft and above sent messages in the fullscreen transcript. When only some thumbnails load, Codex shows a single-line label in each failed slot. In a narrow pane, it shortens the label to the image number. If every preview fails, only the message text shows the numbered references. When reopening a conversation, Codex can display available local files and embedded images. It does not download remote images.
+In a terminal that supports graphics, the fullscreen transcript shows thumbnails for draft and sent attachments, images in assistant replies, generated images, and images in tool results. Expand a tool result to see its images.
 
-Windows Terminal must support Sixel graphics and report the pixel dimensions of each character cell. Codex uses those dimensions to fit each image to its allotted space.
+Codex asks the model to show existing local images inline with Markdown and to avoid generating images just to illustrate a reply. The optional `terminal_visualization_instructions` feature limits text diagrams to ASCII characters. It does not restrict inline images.
+
+When only some attachments load, Codex shows a single-line label in each failed slot. In a narrow pane, it shortens the label to the image number. If every preview fails, only the message text shows the numbered references. When reopening a conversation, Codex can display available local files and embedded images. It does not download remote images.
+
+Codex fits each preview to the available screen pixels and preserves the image’s proportions. Small images keep their original size. If a preview would exceed 8 million pixels, Codex trims unused margins before reducing the image. Large files can show less detail when the decoder needs to limit memory use.
+
+The lightbox reuses the preview until the terminal changes its size, graphics protocol, or character dimensions. Windows Terminal must support Sixel graphics and report the pixel dimensions of each character cell.
 
 Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Codex uses smaller thumbnails when space runs out and restores the preferred size when space allows. A count shows how many more images the draft contains when the smallest thumbnails cannot all fit.
 
-| Setting | Columns | Rows |
+| Setting | Maximum columns | Maximum rows |
 | --- | ---: | ---: |
 | `small` (default) | 6 | 3 |
 | `medium` | 12 | 6 |
 | `large` | 18 | 9 |
 
-In fullscreen mode, Codex reserves one column on each side of the image for controls. Hover over a thumbnail, expanded image, or lightbox to show its controls. The terminal uses its own font and keeps the surrounding background. Moving the pointer away hides the controls without changing the image size.
+In fullscreen mode, hover over a thumbnail or an expanded image to show controls in its corners. Moving the pointer away hides the controls without changing the image size.
 
-Click **×** in the upper-left corner of a draft image to remove it. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
+Click **×** in the upper-left corner of a draft image to remove it. In the lightbox, click the trash icon in the lower-left corner to remove a draft image. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
 
-Click the body of a thumbnail to expand it in place. Click the expanded image to collapse it. The lower-right ⤢ arrow opens the image in a lightbox over the conversation. Click the upper-right ↗ arrow on a thumbnail, expanded image, or lightbox to open the attachment in the system viewer.
+Click a thumbnail to expand it in place. Click the expanded image to collapse it. Click the four corners icon to open the lightbox. Click the diagonal arrow to open the image in the system viewer.
 
-Press **Esc** or click elsewhere in the lightbox to return to the previous view. Press **Esc** again to collapse an expanded image.
+The lightbox centers the image on a black background. Click **×** in the upper-left corner to return to the conversation. Click the upper-right arrow to open the image in the system viewer. Press **Esc** to close the lightbox and **Esc** again to collapse an expanded image.
 
 Codex reads large PNG screenshots one row at a time for previews. For HEIF photos with a `.heic`, `.heiv`, or `.heif` extension, Codex converts the primary image to PNG for the model and leaves the original file intact.
 
@@ -672,7 +678,9 @@ Fork Rust tests:
 | Recent conversation history | `ag_compact_keeps_parallel_tool_exchanges_together`, `ag_compact_excludes_instructions_and_keeps_whole_messages`, `ag_compact_retries_without_publishing_oversized_summaries`, `ag_compact_background_preserves_recent_history` |
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
 | Image drops in split chats | `ag_image_drop_focuses_the_chat_under_the_pointer`, `ag_only_a_terminal_reply_enables_image_drops`, `ag_fragmented_drop_reports_preserve_keyboard_input_and_paste`, `ag_drop_copies_local_files_before_acknowledging_the_release`, `ag_drop_cancels_invalid_releases_and_ignores_late_data`, `ag_drop_rejects_remote_urls_and_corrupt_images` |
-| Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. |
+| Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, display resolution, cache reuse, and the pixel limit for Kitty and Sixel. |
+| Chat image previews | The tests check that each control appears once inside the image and that hovering preserves the image bounds. They cover portrait and landscape images, repeated files, split chats, the lightbox, and desktop controls. |
+| Terminal image instructions | The tests check that the terminal preserves custom instructions and includes image guidance once with the visualization feature on or off. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
 | Side chat forks | `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |

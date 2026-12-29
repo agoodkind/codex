@@ -57,6 +57,7 @@ impl PartialEq for ImagePlacement {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct TranscriptImage {
     pub(crate) protocol: ImageProtocol,
     /// The terminal determines placement stability even when we override the upload protocol.

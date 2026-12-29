@@ -170,7 +170,6 @@ fn is_rich_user_prompt(cell: &dyn HistoryCell, mode: HistoryRenderMode) -> bool 
 #[derive(Default)]
 pub(super) struct LayoutCache {
     pub(super) images: image_requests::TranscriptImages,
-    pub(super) previews: text::attachments::Settings, // [ag] Size and expansion in this view.
     entries: Vec<CachedLayout>,
     viewport_height: u16,
     document_resize_preview: bool,
@@ -284,7 +283,9 @@ impl TranscriptView {
         };
         request.cell_size = self.cache.cell_size();
         let image = if held.image_width() > 2 {
-            self.cache.images.fitted(&request, held.image_width() - 2)
+            let width = held.image_width() - 2;
+            let columns = self.cache.images.size_preview(&mut request, 0, width);
+            self.cache.images.fitted(&request, columns)
         } else {
             None
         };
@@ -513,6 +514,7 @@ impl LayoutCache {
             self.refresh_previews();
         }
         self.viewport_height = viewport_height;
+        self.images.previews.viewport = viewport_height;
         self.trim_to_viewport();
         self.frame = self.frame.wrapping_add(/*rhs*/ 1);
         let state = RenderState {
@@ -563,8 +565,7 @@ impl LayoutCache {
         let source = Arc::downgrade(cell);
         let animation_tick = cell.transcript_animation_tick();
         if let Some(index) = self.entries.iter().position(|entry| {
-            (entry.width == width
-                || (self.document_resize_preview && entry.layout.attachments.is_none()))
+            (entry.width == width || (self.document_resize_preview && !entry.layout.has_previews()))
                 && entry.presentation == presentation
                 && entry.source.ptr_eq(&source)
                 && entry.members.len() == members.len()
@@ -599,7 +600,6 @@ impl LayoutCache {
                 protocol,
                 self.cell_size(),
                 self.viewport_height,
-                &self.previews,
                 &mut self.images,
             );
         }
@@ -617,7 +617,8 @@ impl LayoutCache {
             } else {
                 PreviewKind::Inspected
             };
-            let request = image_requests::Request {
+            let mut request = image_requests::Request {
+                tile: None,
                 reply: Some(source.clone()),
                 source: image_requests::Source::File(path.as_path().into()),
                 // Refit the widest useful tool preview across viewport changes.
@@ -626,7 +627,10 @@ impl LayoutCache {
                 protocol,
                 cell_size: self.cell_size(),
             };
-            layout.image = self.images.fitted(&request, layout.image_width() - 2);
+            let columns = self
+                .images
+                .size_preview(&mut request, 0, layout.image_width() - 2);
+            layout.image = self.images.fitted(&request, columns);
             layout.tool_image = Some(Box::new(request));
             layout.image_left_aligned = kind == PreviewKind::Generated;
         }
@@ -692,8 +696,7 @@ impl LayoutCache {
 
     pub(super) fn refresh_previews(&mut self) {
         // [ag] Reuse unrelated transcript entries.
-        self.entries
-            .retain(|entry| entry.layout.attachments.is_none());
+        self.entries.retain(|entry| !entry.layout.has_previews());
     }
 
     pub(super) fn clear_summaries(&mut self) {

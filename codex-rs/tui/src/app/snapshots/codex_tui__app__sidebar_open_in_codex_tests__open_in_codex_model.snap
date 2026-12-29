@@ -24,9 +24,10 @@ Scenario: The model opens a workspace file and receives a queued result while th
     - Do not use python scripts to attempt to output larger chunks of a file.
 
 
-01:message/developer[2]:
-    [01] <SKILLS_INSTRUCTIONS>
-    [02] <PERMISSIONS_INSTRUCTIONS>
+01:message/developer[3]:
+    [01] When presenting an existing local image, prefer showing it inline using Markdown, for example `![Screens...o not repeat images that Codex has already displayed. [hash=45d3a233ff00d75d]
+    [02] <SKILLS_INSTRUCTIONS>
+    [03] <PERMISSIONS_INSTRUCTIONS>
 02:message/user:
     <ENVIRONMENT_CONTEXT>
 03:message/user:

@@ -1,10 +1,20 @@
 use super::*;
 use crate::history_cell::new_user_prompt;
 use crate::tui::FrameRequester;
+use base64::Engine;
 use codex_protocol::user_input::TextElement;
 use ratatui::buffer::Buffer;
+use std::io::Cursor;
+use std::sync::LazyLock;
 
-const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+static PNG: LazyLock<Arc<str>> = LazyLock::new(|| {
+    let mut bytes = Cursor::new(Vec::new());
+    image::GrayImage::new(320, 320)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
+    format!("data:image/png;base64,{data}").into()
+});
 
 async fn draw_next(
     view: &mut TranscriptView,
@@ -29,17 +39,19 @@ fn image_hits(view: &TranscriptView) -> Vec<Hit> {
         .filter(|hit| hit.action == Action::Toggle)
         .cloned()
         .collect();
+    let placements = view.image_placements();
+    assert_eq!(placements.len(), images.len());
+    assert_eq!(hits.len(), 3 * images.len());
     for image in &images {
-        let x = image.area.right();
-        for (y, action) in [
-            (image.area.y, Action::External),
-            (image.area.bottom() - 1, Action::Fullscreen),
-        ] {
-            let target = hits
+        assert!(
+            placements
                 .iter()
-                .find(|hit| hit.area.contains((x, y).into()))
-                .unwrap();
-            assert_eq!(target.action, action);
+                .any(|placement| placement.area == image.hover)
+        );
+        let controls: Vec<_> = hits.iter().filter(|hit| hit.hover == image.hover).collect();
+        for action in [Action::External, Action::Fullscreen, Action::Toggle] {
+            let target = controls.iter().find(|hit| hit.action == action).unwrap();
+            assert_eq!(target.area.intersection(image.hover), target.area);
             assert_eq!(target.attachment, image.attachment);
             assert_eq!(target.owner, image.owner);
         }
@@ -51,7 +63,7 @@ fn image_hits(view: &TranscriptView) -> Vec<Hit> {
 async fn ag_sent_images_follow_prompt_order_and_resize_without_changing_text() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("local.png");
-    image::RgbImage::new(4, 4).save(&path).unwrap();
+    image::RgbImage::new(320, 320).save(&path).unwrap();
     let cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(new_user_prompt(
         "[Image #2] then [Image #1]".into(),
         vec![
@@ -59,7 +71,7 @@ async fn ag_sent_images_follow_prompt_order_and_resize_without_changing_text() {
             TextElement::new((16..26).into(), None),
         ],
         vec![path.clone()],
-        vec![PNG.into()],
+        vec![Arc::clone(&PNG)],
     ))];
     let area = Rect::new(8, 2, 64, 30);
     let mut view = TranscriptView {
@@ -76,21 +88,10 @@ async fn ag_sent_images_follow_prompt_order_and_resize_without_changing_text() {
     let hits = image_hits(&view);
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].attachment, Attachment::File(path.into()));
-    assert_eq!(hits[1].attachment, Attachment::Data(PNG.into()));
+    assert_eq!(hits[1].attachment, Attachment::Data(Arc::clone(&PNG)));
     assert_eq!(hits[0].area.height, 9);
     assert!(hits[0].area.right() < hits[1].area.x);
     assert_eq!(view.image_placements()[1].area, hits[1].area);
-    let mut buffer = Buffer::empty(area);
-    view.render(area, &mut buffer, &cells);
-    let first = hits[0].area;
-    let other = hits[1].area;
-    assert_eq!(buffer[(first.right(), first.y)].symbol(), " ");
-    for hit in view.preview_hits() {
-        hit.paint((first.x, first.y).into(), &mut buffer);
-    }
-    assert_eq!(buffer[(first.right(), first.y)].symbol(), "↗");
-    assert_eq!(buffer[(first.right(), first.bottom() - 1)].symbol(), "⤢");
-    assert_eq!(buffer[(other.right(), other.y)].symbol(), " ");
     assert_eq!(view.layout(&cells, 0).unwrap().text(), original.text());
     let short = Rect { height: 12, ..area };
     view.render(short, &mut Buffer::empty(short), &cells);
@@ -113,16 +114,6 @@ async fn ag_sent_images_follow_prompt_order_and_resize_without_changing_text() {
     assert!(
         controls
             .iter()
-            .any(|hit| hit.action == Action::Fullscreen && hit.area.y >= wide[0].area.bottom())
-    );
-    assert!(
-        controls
-            .iter()
-            .any(|hit| hit.action == Action::External && hit.area.y >= wide[0].area.bottom())
-    );
-    assert!(
-        controls
-            .iter()
             .all(|hit| hit.attachment == hits[1].attachment)
     );
     assert!(wide[0].area.height > hits[1].area.height);
@@ -138,7 +129,7 @@ async fn ag_sent_images_expand_only_the_clicked_prompt() {
                 message.into(),
                 Vec::new(),
                 Vec::new(),
-                vec![PNG.into()],
+                vec![Arc::clone(&PNG)],
             )) as Arc<dyn HistoryCell>
         })
         .collect();
@@ -164,14 +155,62 @@ async fn ag_sent_images_expand_only_the_clicked_prompt() {
     let expanded = placements.last().unwrap();
     assert!(expanded.area.height > 3);
     let controls = view.preview_hits();
-    let external = controls.last().unwrap();
-    assert_eq!(external.action, Action::External);
-    assert_eq!(external.owner, clicked.owner);
+    let external = controls
+        .iter()
+        .find(|hit| hit.action == Action::External && hit.owner == clicked.owner)
+        .unwrap();
+    assert_eq!(external.hover, expanded.area);
     assert!(external.area.bottom() <= area.bottom());
     view.configure_previews(3, None);
     view.render(area, &mut Buffer::empty(area), &cells);
     assert_eq!(image_hits(&view)[0].area, hits[0].area);
     assert_eq!(image_hits(&view)[1].area, clicked.area);
+}
+
+#[tokio::test]
+async fn ag_reply_previews_expand_only_the_clicked_occurrence_after_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("screen.png");
+    image::RgbImage::new(320, 320).save(&path).unwrap();
+    let replay = || -> Arc<dyn HistoryCell> {
+        Arc::new(crate::history_cell::AgentMarkdownCell::new(
+            "![Before](screen.png)\n\nCaption\n\n![After](screen.png)".into(),
+            dir.path(),
+        ))
+    };
+    let area = Rect::new(4, 2, 70, 40);
+    let mut view = TranscriptView {
+        image_protocol: Some(ImageProtocol::Kitty),
+        ..Default::default()
+    };
+    view.configure_previews(6, None);
+    let cells = [replay()];
+    view.render(area, &mut Buffer::empty(area), &cells);
+    let original = view.layout(&cells, 0).unwrap();
+    draw_next(&mut view, area, &cells, true).await;
+    let thumbnails = image_hits(&view);
+    assert_eq!(thumbnails.len(), 2);
+    assert_ne!(thumbnails[0].owner, thumbnails[1].owner);
+    assert_eq!(thumbnails[0].area.height, 6);
+    let clicked = &thumbnails[1];
+    view.configure_previews(
+        6,
+        Some((clicked.owner.unwrap(), clicked.attachment.clone())),
+    );
+    view.render(area, &mut Buffer::empty(area), &cells);
+    draw_next(&mut view, area, &cells, true).await;
+    let expanded = image_hits(&view);
+    assert_eq!(expanded[0].area.height, 6);
+    assert!(expanded[1].area.height > 6);
+    assert_eq!(view.layout(&cells, 0).unwrap().text(), original.text());
+    let restored = [replay()];
+    view.render(area, &mut Buffer::empty(area), &restored);
+    draw_next(&mut view, area, &restored, true).await;
+    assert_eq!(image_hits(&view)[1].area.height, 6);
+    let short = Rect { height: 12, ..area };
+    view.render(short, &mut Buffer::empty(short), &restored);
+    draw_next(&mut view, short, &restored, true).await;
+    assert_eq!(image_hits(&view)[0].area.height, 3);
 }
 
 #[tokio::test]
@@ -186,7 +225,7 @@ async fn ag_sent_images_skip_remote_files_and_unreadable_data() {
         vec![
             "https://example.com/image.png".into(),
             "data:image/png;base64,invalid".into(),
-            PNG.into(),
+            Arc::clone(&PNG),
         ],
     ))];
     let area = Rect::new(0, 0, 64, 20);
@@ -200,7 +239,7 @@ async fn ag_sent_images_skip_remote_files_and_unreadable_data() {
     }
     let hits = image_hits(&view);
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].attachment, Attachment::Data(PNG.into()));
+    assert_eq!(hits[0].attachment, Attachment::Data(Arc::clone(&PNG)));
     let mut buffer = Buffer::empty(area);
     view.render(area, &mut buffer, &cells);
     let y = hits[0].area.y + hits[0].area.height / 2;

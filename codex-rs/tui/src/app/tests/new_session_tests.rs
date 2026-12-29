@@ -1306,8 +1306,9 @@ async fn replacement_uses_server_defaults_and_preserves_explicit_launch_settings
             assert_eq!(
                 starts[0]["developerInstructions"],
                 format!(
-                    "server instructions\n\n{}",
-                    crate::terminal_visualization_instructions::TERMINAL_VISUALIZATION_INSTRUCTIONS
+                    "server instructions\n\n{}\n\n{}",
+                    crate::terminal_visualization_instructions::TERMINAL_VISUALIZATION_INSTRUCTIONS,
+                    crate::terminal_visualization_instructions::IMAGE_INSTRUCTIONS
                 )
             );
             let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 140)

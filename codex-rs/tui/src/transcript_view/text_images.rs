@@ -28,7 +28,7 @@ pub(in crate::transcript_view) fn retained_bytes(layout: &TextLayout) -> usize {
         .inline_images
         .iter()
         .filter_map(|i| i.image.as_ref())
-        .chain(layout.tool_regions().map(|(_, _, i)| i))
+        .chain(layout.tool_regions().map(|(_, _, i, _)| i))
         .map(|i| i.pixels.len())
         .sum()
 }
@@ -57,7 +57,8 @@ pub(in crate::transcript_view) fn attach(
                 continue;
             }
             let columns = available_width(line, layout.width);
-            let request = Request {
+            let mut request = Request {
+                tile: None,
                 reply: Some(Arc::downgrade(reply)),
                 source: Source::File(Arc::clone(&marker.path)),
                 columns,
@@ -65,6 +66,7 @@ pub(in crate::transcript_view) fn attach(
                 protocol,
                 cell_size,
             };
+            let columns = cache.size_preview(&mut request, images.len(), columns);
             images.push(InlineImage {
                 label,
                 image: cache.fitted(&request, columns),
@@ -101,18 +103,8 @@ pub(in crate::transcript_view) fn visible_requests(
 pub(in crate::transcript_view) fn regions(
     layout: &TextLayout,
 ) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>)> {
-    let trailing = layout.visible_image().map(|image| {
-        let indent = layout.image_indent(image.columns);
-        (layout.rows.len(), indent, image)
-    });
-    layout
-        .inline_images
-        .iter()
-        .filter_map(|inline| {
-            let (distance, indent) = inline.region?;
-            let row = layout.rows.len().checked_sub(distance)?;
-            Some((row, indent, inline.image.as_ref()?))
-        })
+    regions_with_requests(layout)
+        .map(|(row, column, image, _)| (row, column, image))
         .chain(
             layout
                 .embedded_images
@@ -122,7 +114,33 @@ pub(in crate::transcript_view) fn regions(
                     Some((row, *indent, image))
                 }),
         )
+}
+
+pub(super) fn chat_regions(
+    layout: &TextLayout,
+) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>, &Request)> {
+    regions_with_requests(layout)
+        .filter_map(|(row, column, image, request)| Some((row, column, image, request?)))
+}
+
+fn regions_with_requests(
+    layout: &TextLayout,
+) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>, Option<&Request>)> {
+    let trailing = layout.visible_image().map(|image| {
+        let request = layout.tool_image.as_deref();
+        let indent = layout.image_indent(image.columns);
+        (layout.rows.len(), indent, image, request)
+    });
+    layout
+        .inline_images
+        .iter()
+        .filter_map(|inline| {
+            let (distance, indent) = inline.region?;
+            let row = layout.rows.len().checked_sub(distance)?;
+            Some((row, indent, inline.image.as_ref()?, &inline.request))
+        })
         .chain(layout.tool_regions())
+        .map(|(row, column, image, request)| (row, column, image, Some(request)))
         .chain(trailing)
 }
 
