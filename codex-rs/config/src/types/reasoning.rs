@@ -21,6 +21,7 @@ pub enum InlineReasoningMode {
     #[default]
     Collapsed,
     CollapseOnCompletion,
+    LatestExpanded,
     Expanded,
     AlwaysExpanded,
 }
