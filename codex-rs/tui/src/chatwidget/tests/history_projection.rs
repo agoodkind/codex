@@ -8,6 +8,9 @@ use codex_app_server_protocol::McpToolCallStatus;
 use codex_app_server_protocol::ThreadItem;
 use pretty_assertions::assert_eq;
 
+#[path = "inline_reasoning_tests.rs"]
+mod inline_reasoning_tests; // [ag] Verify inline summaries during streaming and replay.
+
 #[path = "patch_output_tests.rs"]
 mod patch_output_tests; // [ag] Check patch output during approval and replay.
 
@@ -319,21 +322,19 @@ async fn snapshot_formatter_reasoning_matches_compact_and_detailed_replay() {
         chat.replay_thread_item(item.clone(), "turn".to_string(), ReplayKind::ThreadSnapshot);
         let replayed = take_history_cells(&mut rx);
         assert_eq!((projected.len(), replayed.len()), (1, 1));
-        assert!(
-            projected[0]
-                .display_hyperlink_lines(/*width*/ 80)
-                .is_empty()
-        );
-        assert!(replayed[0].display_hyperlink_lines(/*width*/ 80).is_empty());
         for width in [28, 80] {
+            assert_eq!(
+                projected[0].display_hyperlink_lines(width),
+                replayed[0].display_hyperlink_lines(width)
+            );
             assert_eq!(
                 projected[0].transcript_hyperlink_lines(width),
                 replayed[0].transcript_hyperlink_lines(width)
             );
         }
         snapshots.push(format!(
-            "{visibility:?}\ncompact: {:?}\ndetailed:\n{}",
-            projected[0].display_lines(/*width*/ 80),
+            "{visibility:?}\ncompact:\n{}\ndetailed:\n{}",
+            lines_to_single_string(&projected[0].display_lines(/*width*/ 80)),
             lines_to_single_string(&projected[0].transcript_lines(/*width*/ 80)),
         ));
         chat.replay_thread_turns(

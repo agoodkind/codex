@@ -8,7 +8,7 @@ use crate::legacy_core::config::Config;
 use crate::pager_overlay::TranscriptOverlay;
 use crate::resume_picker::SessionTarget;
 use crate::thread_transcript::RawReasoningVisibility;
-use crate::thread_transcript::thread_items_to_transcript_cells;
+use crate::thread_transcript::thread_entries_to_transcript_cells;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
 use codex_app_server_protocol::ThreadItem;
@@ -75,10 +75,10 @@ impl CloudOpen {
         }
 
         let cells = snapshot.as_ref().map_or_else(Vec::new, |items| {
-            thread_items_to_transcript_cells(
+            thread_entries_to_transcript_cells(
                 Some(self.target.thread_id),
                 self.target.cwd.as_deref().unwrap_or(config.cwd.as_path()),
-                items.iter().map(|item| item.payload.clone()),
+                items.iter().cloned(),
                 if config.show_raw_agent_reasoning {
                     RawReasoningVisibility::Visible
                 } else {

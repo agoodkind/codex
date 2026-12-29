@@ -3,6 +3,9 @@ source: tui/src/chatwidget/tests/status_and_layout.rs
 expression: normalized_backend_snapshot(terminal.backend())
 ---
 "                                                                                                    "
+"  Thinking                                                                                          "
+"  Analyzing                                                                                         "
+"                                                                                                    "
 "                                                                                                    "
 "  Would you like to run the following command?                                                      "
 "                                                                                                    "

@@ -4,6 +4,8 @@
 mod blocked_hook_tests; // [ag] Exercise blocked hooks in the conversation and transcript.
 #[path = "transcript_view/detail_tests.rs"]
 mod detail_tests;
+#[path = "transcript_view/inline_reasoning_tests.rs"]
+mod inline_reasoning_tests; // [ag] Keep summaries visible after the turn ends.
 #[path = "transcript_view/tool_output_tests.rs"]
 mod tool_output_tests; // [ag] Verify nested tool input and output. // [ag] Check expanded results in the conversation.
 

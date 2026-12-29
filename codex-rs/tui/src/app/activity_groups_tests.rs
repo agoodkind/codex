@@ -74,6 +74,7 @@ fn project(
 async fn older_page_hydration_keeps_pending_computer_and_exploration_completion() {
     for kind in [ActivityKind::Computer, ActivityKind::Exploration] {
         let mut app = make_test_app().await;
+        app.config.hide_agent_reasoning = true;
         match kind {
             ActivityKind::Computer => {
                 app.chat_widget.handle_mcp_tool_call_completed_now(call(
@@ -148,6 +149,7 @@ async fn older_page_hydration_keeps_pending_computer_and_exploration_completion(
 async fn trailing_reasoning_identity_rejects_identical_text_from_another_turn() {
     for kind in [ActivityKind::Computer, ActivityKind::Exploration] {
         let mut app = make_test_app().await;
+        app.config.hide_agent_reasoning = true;
         let mut same_turn = reasoning("same-turn-detail");
         let mut next_turn = reasoning("next-turn-detail");
         for item in [&mut same_turn, &mut next_turn] {
@@ -194,6 +196,7 @@ async fn every_page_split_folds_reasoning_before_answer_and_completion_boundarie
     for kind in [ActivityKind::Computer, ActivityKind::Exploration] {
         for answer in [None, Some("The answer")] {
             let mut app = make_test_app().await;
+            app.config.hide_agent_reasoning = true;
             let mut items = vec![call("call", kind, "completed"), reasoning("detail")];
             if let Some(text) = answer {
                 items.push(ThreadItemPayload::AgentMessage {
@@ -252,8 +255,43 @@ async fn every_page_split_folds_reasoning_before_answer_and_completion_boundarie
 }
 
 #[tokio::test]
+async fn ag_inline_reasoning_separates_tool_groups_across_pages() {
+    for kind in [ActivityKind::Computer, ActivityKind::Exploration] {
+        let mut app = make_test_app().await;
+        let current = turn(vec![
+            call("first", kind, "completed"),
+            reasoning("middle"),
+            call("second", kind, "completed"),
+        ]);
+        let expected = project(&app, &current.items);
+        assert_eq!(expected.len(), 3);
+        assert!(
+            expected[1]
+                .display_lines(80)
+                .iter()
+                .any(|line| { line.to_string().contains("Retained reasoning for middle.") })
+        );
+        for split in 1..current.items.len() {
+            let older = project(&app, &current.items[..split]);
+            let boundary = older.len();
+            app.transcript_cells = older
+                .into_iter()
+                .chain(project(&app, &current.items[split..]))
+                .collect();
+            app.join_older_activity_group(boundary, std::slice::from_ref(&current));
+            assert_eq!(app.transcript_cells.len(), 3);
+            assert_eq!(
+                app.transcript_cells[1].display_lines(80),
+                expected[1].display_lines(80)
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn failed_exploration_retains_following_reasoning_at_every_page_split() {
     let mut app = make_test_app().await;
+    app.config.hide_agent_reasoning = true;
     let mut failed = call("failed", ActivityKind::Exploration, "failed");
     if let ThreadItemPayload::CommandExecution { exit_code, .. } = &mut failed {
         *exit_code = Some(1);

@@ -296,6 +296,7 @@ impl ChatWidget {
                 ) && self.status_state.reasoning_item_id.as_deref()
                     == Some(&notification.item_id)
                 {
+                    self.stream_summary(&notification.delta);
                     self.on_agent_reasoning_delta(notification.delta);
                 }
             }
@@ -317,6 +318,7 @@ impl ChatWidget {
                 ) && self.status_state.reasoning_item_id.as_deref()
                     == Some(&notification.item_id)
                 {
+                    self.transcript.reasoning.section();
                     self.on_reasoning_section_break();
                 }
             }
@@ -860,6 +862,9 @@ impl ChatWidget {
                     && self.status_state.reasoning_item_id.as_ref() != Some(&id)
                 {
                     self.on_reasoning_item_started(id);
+                    self.transcript
+                        .reasoning
+                        .timing(Some(notification.started_at_ms), None);
                     self.replace_reasoning_parts(summary, content);
                 }
             }
@@ -962,6 +967,15 @@ impl ChatWidget {
             && self.status_state.reasoning_item_id.as_ref() != Some(id)
         {
             return;
+        }
+        if matches!(
+            notification.item.payload,
+            ThreadItemPayload::Reasoning { .. }
+        ) {
+            self.transcript.reasoning.timing(
+                notification.item.started_at_ms,
+                Some(notification.completed_at_ms),
+            );
         }
         let was_finished =
             std::mem::replace(&mut self.transcript.recording_finished_cloud_text, true);

@@ -1,15 +1,20 @@
 ---
 source: tui/src/chatwidget/tests/history_projection.rs
-assertion_line: 176
 expression: "snapshots.join(\"\\n\")"
 ---
 Hidden
-compact: []
+compact:
+  Thought
+  Read src/main.rs (src/main.rs:3).
+
 detailed:
 • Read src/main.rs (src/main.rs:3).
 
 Visible
-compact: []
+compact:
+  Thought
+  Read src/main.rs (src/main.rs:3).
+
 detailed:
 • Read src/main.rs (src/main.rs:3).
   

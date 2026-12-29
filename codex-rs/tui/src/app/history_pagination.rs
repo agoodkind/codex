@@ -12,6 +12,7 @@ use crate::motion::MotionMode;
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::thread_transcript::RawReasoningVisibility;
 use crate::thread_transcript::TranscriptCells;
+use crate::thread_transcript::thread_entries_to_transcript_cells;
 use crate::thread_transcript::thread_items_to_transcript_cells;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::ThreadItemsListResponse;
@@ -331,11 +332,29 @@ impl App {
         }
         let mut cells = Vec::new();
         let mut split_images = Vec::new();
+        // [ag] Page payloads omit the timing metadata retained on turn entries.
+        let times = turns
+            .iter()
+            .flat_map(|turn| {
+                turn.items.iter().filter_map(move |entry| {
+                    matches!(entry.payload, ThreadItemPayload::Reasoning { .. }).then_some((
+                        (turn.id.as_str(), entry.id()),
+                        (entry.started_at_ms, entry.completed_at_ms),
+                    ))
+                })
+            })
+            .collect::<std::collections::HashMap<_, _>>();
         let project = |items: &[(String, ThreadItemPayload)], config: &Config| {
-            thread_items_to_transcript_cells(
+            thread_entries_to_transcript_cells(
                 Some(thread_id),
                 cwd,
-                items.iter().map(|(_, item)| item.clone()),
+                items.iter().map(|(turn, item)| {
+                    let (start, end) = times
+                        .get(&(turn.as_str(), item.id()))
+                        .copied()
+                        .unwrap_or_default();
+                    codex_app_server_protocol::ThreadItem::new(item.clone(), start, end)
+                }),
                 visibility,
                 Some(config),
             )

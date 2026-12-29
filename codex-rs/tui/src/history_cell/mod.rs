@@ -110,6 +110,9 @@ mod exec;
 mod hook_cell;
 mod markdown_render_cache;
 mod mcp;
+// [ag] Stream summaries in the conversation.
+mod inline_reasoning;
+pub(crate) use inline_reasoning::InlineReasoning;
 mod messages;
 mod notices;
 mod patches;
