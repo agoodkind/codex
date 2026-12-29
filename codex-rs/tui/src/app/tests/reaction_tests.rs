@@ -27,9 +27,13 @@ fn prompt(id: &str) -> ThreadItemPayload {
 }
 
 fn reaction_item(id: &str) -> ThreadItemPayload {
+    reaction_item_with_emoji(id, EMOJI)
+}
+
+fn reaction_item_with_emoji(id: &str, emoji: &str) -> ThreadItemPayload {
     let reaction = reaction::Reaction {
         client_id: id.to_owned(),
-        emoji: EMOJI.to_owned(),
+        emoji: emoji.to_owned(),
     };
     ThreadItemPayload::FunctionCallOutput {
         id: format!("{}call", reaction::ITEM_PREFIX),
@@ -43,15 +47,25 @@ fn reaction_item(id: &str) -> ThreadItemPayload {
 
 #[test]
 fn ag_replayed_reaction_uses_the_bottom_edge_after_wrapping_and_resize() {
+    for emoji in ["🎉", EMOJI, "👩‍💻"] {
+        for (fg, bg) in [
+            ((224, 224, 224), (20, 20, 20)),
+            ((20, 20, 20), (250, 250, 250)),
+        ] {
+            let colors = crate::terminal_probe::DefaultColors { fg, bg };
+            crate::terminal_palette::with_test_default_colors(Some(colors), || {
+                assert_reaction_badge(emoji);
+            });
+        }
+    }
+}
+
+fn assert_reaction_badge(emoji: &str) {
+    let reaction = reaction_item_with_emoji("last", emoji);
     let cells = thread_items_to_transcript_cells(
         None,
         std::path::Path::new("."),
-        [
-            prompt("first"),
-            prompt("last"),
-            reaction_item("last"),
-            reaction_item("last"),
-        ],
+        [prompt("first"), prompt("last"), reaction.clone(), reaction],
         RawReasoningVisibility::Hidden,
         None,
     );
@@ -61,27 +75,34 @@ fn ag_replayed_reaction_uses_the_bottom_edge_after_wrapping_and_resize() {
     for width in [60, 14, 42] {
         let area = Rect::new(0, 0, width, 24);
         let mut buffer = Buffer::empty(area);
-        let colors = crate::terminal_probe::DefaultColors {
-            fg: (224, 224, 224),
-            bg: (20, 20, 20),
-        };
-        crate::terminal_palette::with_test_default_colors(Some(colors), || {
-            view.render(area, &mut buffer, &cells);
-        });
+        view.render(area, &mut buffer, &cells);
         let rows: Vec<_> = (0..area.height)
-            .filter(|&y| (0..width).any(|x| buffer[(x, y)].symbol() == EMOJI))
+            .filter(|&y| (0..width).any(|x| buffer[(x, y)].symbol() == emoji))
             .collect();
         assert_eq!(rows.len(), 1, "{buffer:?}");
         let bottom = rows[0];
-        assert_eq!(buffer[(width - 5, bottom)].symbol(), EMOJI, "{buffer:?}");
         let fill = buffer[(0, bottom - 1)].bg;
-        for x in 0..width {
+        assert_ne!(fill, ratatui::style::Color::Reset);
+        let glyph = &buffer[(width - 4, bottom)];
+        assert_eq!(glyph.symbol(), emoji, "{buffer:?}");
+        assert_eq!(glyph.bg, fill);
+        for x in (0..width - 4).chain(width - 2..width) {
             let cell = &buffer[(x, bottom)];
+            let symbol = match width - x {
+                5 => "▜",
+                2 => "▛",
+                _ => "▀",
+            };
+            assert_eq!(cell.symbol(), symbol);
+            assert_eq!(cell.fg, fill);
             assert_eq!(cell.bg, ratatui::style::Color::Reset);
-            if !(width - 5..width - 3).contains(&x) {
-                assert_eq!(cell.symbol(), "▀");
-                assert_eq!(cell.fg, fill);
-            }
+        }
+        let lines = cells[1].display_lines(width);
+        assert_eq!(lines.len(), cells[0].display_lines(width).len());
+        let mut scrollback = Buffer::empty(Rect::new(0, bottom, width, 1));
+        scrollback.set_line(0, bottom, lines.last().unwrap(), width);
+        for x in 0..width {
+            assert_eq!(scrollback[(x, bottom)], buffer[(x, bottom)]);
         }
         assert!(
             (0..width).any(|x| buffer[(x, bottom - 1)].symbol() == "?"),
@@ -90,7 +111,7 @@ fn ag_replayed_reaction_uses_the_bottom_edge_after_wrapping_and_resize() {
     }
     for width in 0..5 {
         let rows = cells[1].display_lines(width);
-        assert!(!rows.last().unwrap().to_string().contains(EMOJI));
+        assert!(!rows.last().unwrap().to_string().contains(emoji));
     }
 }
 
@@ -212,4 +233,29 @@ fn ag_unrelated_tool_outputs_cannot_react_to_prompts() {
             .to_string()
             .contains(EMOJI)
     );
+}
+
+#[test]
+fn ag_reaction_without_a_prompt_fill_uses_spaces_for_the_edge() {
+    use crate::terminal_palette::DefaultColors;
+    use crate::terminal_palette::StdoutColorLevel;
+    use crate::terminal_palette::with_test_palette_for_level;
+
+    let cells = thread_items_to_transcript_cells(
+        None,
+        std::path::Path::new("."),
+        [prompt("sent"), reaction_item("sent")],
+        RawReasoningVisibility::Hidden,
+        None,
+    );
+    let colors = DefaultColors {
+        fg: None,
+        bg: (20, 20, 20),
+    };
+    for palette in [None, Some(colors)] {
+        with_test_palette_for_level(palette, StdoutColorLevel::Ansi16, || {
+            let lines = cells[0].display_lines(5);
+            assert_eq!(lines.last().unwrap().to_string(), " 👍  ");
+        });
+    }
 }
