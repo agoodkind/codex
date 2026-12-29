@@ -4169,6 +4169,7 @@ impl ChatComposer {
             return;
         }
         if !self.popups_enabled() || self.draft.textarea.mouse_selection_range().is_some() {
+            self.cancel_chat_search();
             self.popups.active = ActivePopup::None;
             return;
         }
@@ -4438,16 +4439,14 @@ impl ChatComposer {
         }
 
         self.popups.active_plugin_query = Some('@');
-        if (query.is_empty() || !matches!(self.popups.active, ActivePopup::MentionV2(_)))
+        if self.new_chat_query(&query)
             && let Some(tasks) = &mut self.task_mentions
         {
             tasks.clear();
             self.refresh_mentions_v2_popup_candidates();
         }
         if query.is_empty() {
-            self.app_event_tx
-                .send(AppEvent::StartFileSearch(String::new()));
-            self.popups.current_file_query = None;
+            self.start_recent_chat_search();
         } else {
             let new_popup = !matches!(self.popups.active, ActivePopup::MentionV2(_));
             if new_popup {
@@ -4617,6 +4616,7 @@ impl ChatComposer {
 
         // Avoid leaving interactive popups open while input is blocked.
         if !enabled && self.popups.active() {
+            self.cancel_chat_search();
             self.popups.active = ActivePopup::None;
         }
     }

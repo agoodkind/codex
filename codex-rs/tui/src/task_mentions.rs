@@ -31,7 +31,7 @@ pub(crate) const CLOUD_THREAD_PREFIX: &str = "thread://cloud/";
 
 // [ag] See fork.rs.
 mod fork;
-use fork::can_read_tasks;
+use fork::wait_for_task_tools;
 
 const MAX_SEARCH_RESULTS: u32 = 50;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(/*millis*/ 100);
@@ -122,9 +122,6 @@ impl TaskSearch {
         app_event_tx: AppEventSender,
     ) {
         self.cancel();
-        if query.trim().is_empty() {
-            return;
-        }
         let Some(caller) = sources.first().cloned() else {
             return;
         };
@@ -133,6 +130,13 @@ impl TaskSearch {
         #[cfg(test)]
         let verify_login = self.verify_login.unwrap_or(verify_login);
         let current = current_thread_id.to_string();
+        let access = wait_for_task_tools(
+            transport,
+            caller.clone(),
+            current_thread_id,
+            query.clone(),
+            app_event_tx.clone(),
+        );
         // Publish each source independently. A slow Cloud login or request must
         // never hold up the local picker, including when a query is replaced.
         let search = async move |handle: AppServerRequestHandle| {
@@ -152,12 +156,10 @@ impl TaskSearch {
                     cloud_epoch: cloud.map(|_| cloud_epoch.clone()),
                     query: query.clone(),
                     matches,
+                    unavailable: false,
                 })
             };
-            if (matches!(transport, ThreadToolTransport::Mcp(_))
-                && !can_read_tasks(&caller, current_thread_id).await)
-                || !login_current().await
-            {
+            if !login_current().await {
                 return publish(Vec::new());
             }
             let label_style = ThreadLabelStyle::from_is_cloud(cloud.is_some());
@@ -197,7 +199,7 @@ impl TaskSearch {
             };
             let (recent, filtered) = tokio::join!(list(params.clone()), async {
                 // Cloud supports a recent page, but no title filter. Keep the query local.
-                if cloud.is_some() {
+                if cloud.is_some() || query.trim().is_empty() {
                     return None;
                 }
                 list(ThreadListParams {
@@ -223,6 +225,7 @@ impl TaskSearch {
         };
         self.pending = Some(AbortOnDropHandle::new(tokio::spawn(async move {
             tokio::time::sleep(SEARCH_DEBOUNCE).await;
+            access.await;
             futures::future::join_all(sources.into_iter().map(|handle| search(handle))).await;
         })));
     }

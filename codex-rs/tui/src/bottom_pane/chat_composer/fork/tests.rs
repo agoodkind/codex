@@ -1,8 +1,44 @@
-//! [ag] Draft stashing tests.
+//! [ag] Composer tests for chat mentions and stashed drafts.
 
 use super::*;
 use crate::bottom_pane::chat_composer::test_support::new_test_composer;
 use crate::bottom_pane::chat_composer::tests::test_skill_binding;
+
+#[test]
+fn ag_chat_mentions_browse_and_filter_the_same_chat() {
+    for query in ["", "resume-engi"] {
+        let (mut composer, mut events) = new_test_composer();
+        composer.set_mentions_v2_enabled(true);
+        composer.set_task_mentions_enabled(true);
+        composer.insert_str(&format!("Read @{query}"));
+        assert!(composer.chat_search_open(query));
+        assert!(
+            std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
+                matches!(event, AppEvent::StartFileSearch(value) if value == query)
+            })
+        );
+        if query.is_empty() {
+            composer.handle_key_event(KeyCode::Left.into());
+        }
+        composer.on_task_search_result(
+            Some(query),
+            false,
+            vec![crate::task_mentions::TaskMention {
+                thread_id: "destination".into(),
+                title: "resume-engine-ci-cutover".into(),
+                label_style: crate::thread_label::ThreadLabelStyle::Plain,
+                cwd: "/project".into(),
+            }],
+        );
+        composer.handle_key_event(KeyCode::Enter.into());
+        assert!(matches!(
+            composer.mention_bindings().as_slice(),
+            [MentionBinding { mention, path, .. }]
+                if mention == "resume-engine-ci-cutover" && path == "thread://destination"
+        ));
+        assert!(!composer.chat_search_open(query));
+    }
+}
 
 #[test]
 fn ag_stash_restores_a_rich_draft_after_sending_another_message() {

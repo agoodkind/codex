@@ -1354,11 +1354,13 @@ impl App {
                 cloud_epoch,
                 query,
                 matches,
+                unavailable,
             } => {
                 if self.active_thread_id() == Some(thread_id)
-                    && self.chat_widget.task_mentions_enabled()
+                    && self.chat_widget.chat_search_open(&query)
                     && cloud_epoch.as_ref().is_none_or(|epoch| epoch.strong_count() > 0)
                 {
+                    self.chat_widget.set_chat_unavailable(unavailable);
                     self.chat_widget.on_task_search_result(Some(&query), cloud_epoch.is_some(), matches);
                 }
             }

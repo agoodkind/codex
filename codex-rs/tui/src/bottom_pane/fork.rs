@@ -28,6 +28,14 @@ impl std::fmt::Debug for RestartForm {
 }
 
 impl BottomPane {
+    pub(crate) fn chat_search_open(&self, query: &str) -> bool {
+        self.composer.chat_search_open(query)
+    }
+
+    pub(crate) fn set_chat_unavailable(&mut self, unavailable: bool) {
+        self.composer.set_chat_unavailable(unavailable);
+    }
+
     /// Choose the visible row without changing the interrupt binding or the session status.
     pub(super) fn reasoning_status_row(
         &self,

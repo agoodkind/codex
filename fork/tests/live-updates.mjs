@@ -232,6 +232,8 @@ async function verifyRestart(terminal, next) {
     assert.equal(counts.get("probe-question"), 1);
   } else if (mode === "messaging") {
     await until("restored side chat", () => panel().includes(terminal.side));
+  } else if (mode === "mentions") {
+    await until("restored main chat", () => panel().includes(terminal.thread));
   } else {
     const preserved = terminal.draft;
     await until(
@@ -264,32 +266,94 @@ const fixture = createModel({
 });
 const { model, counts, sessions } = fixture;
 let foreground, background, inFlight, codeThread;
-let messenger;
+let messenger, mentions;
 
-async function checkMessaging(phase) {
-  const { client, panel } = messenger;
+async function startDestination(phase, name) {
   const { thread: target } = await observer.rpc("thread/start", { cwd });
-  const prompt = "probe-message-" + phase;
-  const receipt = "probe-received-" + phase;
   assert.notEqual(target.id, messenger.thread);
   assert.notEqual(target.id, messenger.side);
   const first = await observer.start(target.id, "probe-target-" + phase);
   await observer.finish(first);
-  const query = "handoff" + phase;
-  const name = query + "-destination";
   await observer.rpc("thread/name/set", { threadId: target.id, name });
-  client.write(prompt + " @" + query);
+  return { target, first };
+}
+
+async function selectChat({ client, panel }, prompt, query, name, browse = false) {
+  if (browse) {
+    client.write(prompt + " @");
+    await until("Chats tab", () => panel().includes("Chats"), 15000);
+    client.write("\x1b[D");
+    await until(
+      "recent chat " + name,
+      () => panel().split("All Results").at(1)?.includes(name),
+      15000,
+    );
+    client.write(query);
+  } else {
+    client.write(prompt + " @" + query);
+  }
   await until(
     "chat picker result " + name,
-    () => panel().includes(name),
+    () => {
+      const picker = panel().split("All Results").at(1);
+      return picker?.includes(name) && picker.includes(prompt + " @" + query);
+    },
     15000,
   );
   client.write("\r");
   await until(
     "selected chat " + name,
-    () => panel().includes("@" + name),
+    () => panel().includes(prompt + " @" + name),
     15000,
   );
+}
+
+const destinationName = "resume-engine-ci-cutover";
+
+async function checkChatTools(threadId) {
+  const { data } = await observer.rpc("mcpServerStatus/list", {
+    threadId,
+    serverName: "codex_tui",
+    detail: "toolsAndAuthOnly",
+  });
+  const tools = data.find((server) => server.name === "codex_tui");
+  assert.equal(tools?.runtimeStatus, "connected");
+  assert(tools.tools.read_thread && tools.tools.send_message_to_thread);
+}
+
+async function checkMention(phase, recovering) {
+  const { client, panel } = mentions;
+  const prompt = "probe-mention-" + phase;
+  await selectChat(mentions, prompt, "resume-engi", destinationName, !recovering);
+  await checkChatTools(mentions.thread);
+  if (recovering) {
+    const turn = (await observer.turns(mentions.thread)).at(-1);
+    assert.equal(turn.status, "inProgress");
+    assert.notEqual(turn.id, mentions.interrupted);
+    fixture.confirmInterruption(messenger.thread);
+    await until("restored main turn", () =>
+      panel().includes("reply-" + recovering),
+    );
+  }
+  client.write("\r");
+  await until("main chat read " + phase, () =>
+    panel().includes("reply-" + prompt),
+  );
+  assert.equal(counts.get(prompt), 2);
+  trace("main chat read the selected conversation", {
+    phase,
+    source: mentions.thread,
+  });
+}
+
+async function checkMessaging(phase) {
+  const { client, panel } = messenger;
+  const prompt = "probe-message-" + phase;
+  const receipt = "probe-received-" + phase;
+  const query = "handoff" + phase;
+  const name = query + "-destination";
+  const { target, first } = await startDestination(phase, name);
+  await selectChat(messenger, prompt, query, name);
   client.write("\r");
   await until("send approval", () => panel().includes("1. Allow"));
   client.write("\r");
@@ -312,16 +376,22 @@ async function checkMessaging(phase) {
   assert(sent.output.includes("<input>" + receipt + "</input>"));
   assert.equal(counts.get(receipt), 1);
   const parent = await observer.turns(messenger.thread);
-  assert.equal(parent.length, 1);
+  assert.equal(parent.length, phase === "before" ? 1 : 2);
   assert.equal(parent[0].id, messenger.parentTurn);
-  const { data } = await observer.rpc("mcpServerStatus/list", {
-    threadId: messenger.thread,
-    serverName: "codex_tui",
-    detail: "toolsAndAuthOnly",
-  });
-  const tools = data.find((server) => server.name === "codex_tui");
-  assert.equal(tools?.runtimeStatus, "connected");
-  assert(tools.tools.read_thread && tools.tools.send_message_to_thread);
+  if (phase !== "before") {
+    assert.equal(counts.get("probe-received-recovery"), 1);
+    const [received] = parent[1].items;
+    assert.equal(received.name, "send_message_to_thread");
+    assert(received.output.includes("<input>probe-received-recovery</input>"));
+    assert(
+      received.output.includes(
+        "<source_thread_id>" + messenger.side + "</source_thread_id>",
+      ),
+    );
+  }
+  // History recovery reopens unfinished chats. The idle parent can remain unloaded.
+  await checkChatTools(messenger.side);
+  if (phase === "before") await checkChatTools(messenger.thread);
   trace("side chat message received", {
     phase,
     source: messenger.side,
@@ -609,6 +679,12 @@ async function upgrade(index, exits) {
   await Promise.all(workerExits.map((wait) => wait()));
   observer = await connect();
   if (messenger) {
+    const active = "probe-active-" + index;
+    await until("main chat recovery", () => counts.get(active) === 2);
+    await observer.rpc("thread/resume", {
+      threadId: mentions.thread,
+      excludeTurns: true,
+    });
     if (index === 1) {
       // Keep the recovered chat open. An idle resume can rebuild it with fresh tools.
       await until("side chat recovery", () => counts.get("probe-pause") === 2);
@@ -616,17 +692,31 @@ async function upgrade(index, exits) {
         threadId: messenger.side,
         excludeTurns: true,
       });
-      fixture.confirmInterruption();
+    }
+    await checkMention("daemon" + index, active);
+    if (index === 1) {
+      await until("approval from the recovered side chat", () =>
+        messenger.panel().includes("1. Allow"),
+      );
+      messenger.client.write("\r");
       await until(
         "restored side turn",
-        () => messenger.panel().includes("reply-probe-pause"),
+        () =>
+          messenger.panel().includes("reply-probe-pause") &&
+          counts.has("probe-received-recovery"),
         30000,
       );
     }
     await checkMessaging("daemon" + index);
     if (!daemonOnly) {
-      await verifyRestart(messenger, next);
-      await checkMessaging("cli" + index);
+      await Promise.all([
+        verifyRestart(messenger, next),
+        verifyRestart(mentions, next),
+      ]);
+      await Promise.all([
+        checkMessaging("cli" + index),
+        checkMention("cli" + index),
+      ]);
     }
     return;
   }
@@ -712,8 +802,15 @@ async function main() {
           ?.find((id) => id !== messenger.thread),
     );
     await checkMessaging("before");
+    mentions = await launch("mentions");
+    await startDestination("engine", destinationName);
+    await checkMention("before");
     for (let index = 1; index < builds.length; index++) {
       fixture.begin(index);
+      const active = "probe-active-" + index;
+      mentions.client.write(active + "\r");
+      await until("open main response", () => fixture.pending(active));
+      mentions.interrupted = (await observer.turns(mentions.thread)).at(-1).id;
       if (index === 1) {
         messenger.client.write("probe-pause\r");
         await until("open side response", () => fixture.pending("probe-pause"));

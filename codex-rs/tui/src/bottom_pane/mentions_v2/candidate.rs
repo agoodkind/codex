@@ -49,7 +49,7 @@ impl MentionType {
         match self {
             Self::Plugin => "Plugin",
             Self::Skill => "Skill",
-            Self::Task => "Task",
+            Self::Task => "Chat",
             Self::File => "File",
             Self::Directory => "Dir",
         }

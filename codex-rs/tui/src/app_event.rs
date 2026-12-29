@@ -1092,6 +1092,8 @@ pub(crate) enum AppEvent {
         cloud_epoch: Option<std::sync::Weak<()>>,
         query: String,
         matches: Vec<crate::task_mentions::TaskMention>,
+        // [ag] The terminal is reconnecting its chat tools.
+        unavailable: bool,
     },
 
     /// Refresh account rate limits in the background.
