@@ -214,6 +214,16 @@ pub(crate) async fn apply_bespoke_event_handling(
             .await;
         }
         EventMsg::McpStartupUpdate(update) => {
+            // [ag] Suppress routine startup flicker for the built-in in-process `codex_threads` server.
+            if update.server == crate::daemon_threads::NAMESPACE
+                && matches!(
+                    update.status,
+                    codex_protocol::protocol::McpStartupStatus::Starting
+                        | codex_protocol::protocol::McpStartupStatus::Ready
+                )
+            {
+                return;
+            }
             let (status, error, failure_reason) = match update.status {
                 codex_protocol::protocol::McpStartupStatus::Starting => {
                     (McpServerStartupState::Starting, None, None)
@@ -860,11 +870,25 @@ pub(crate) async fn apply_bespoke_event_handling(
                 environment_id: request.environment_id.clone(),
                 request: request_body,
             };
+            // [ag] Capture unexecuted `codex_threads` approval prompts so daemon updates can restore them.
+            let daemon_approval = crate::daemon_threads::approvals::approval_from_elicitation(
+                conversation_id,
+                crate::daemon_threads::approvals::extract_call_id(&request.id),
+                &params,
+            );
             let (pending_request_id, rx) = outgoing
                 .send_request(ServerRequestPayload::McpServerElicitationRequest(params))
                 .await;
+            let daemon_threads = conversation
+                .thread_extension_data()
+                .get::<Arc<crate::daemon_threads::DaemonThreadsRuntime>>()
+                .map(|runtime| Arc::clone(runtime.as_ref()));
+            if let (Some(runtime), Some(approval)) = (daemon_threads.as_ref(), daemon_approval) {
+                runtime.note_pending_approval(pending_request_id.clone(), approval);
+            }
             let responses = thread_state.lock().await.response_tasks.clone();
             responses.spawn(async move {
+                let tracked_request_id = pending_request_id.clone();
                 on_mcp_server_elicitation_response(
                     request.server_name,
                     request.id,
@@ -879,6 +903,9 @@ pub(crate) async fn apply_bespoke_event_handling(
                     permission_guard,
                 )
                 .await;
+                if let Some(runtime) = daemon_threads {
+                    runtime.clear_pending_approval(&tracked_request_id);
+                }
             });
         }
         EventMsg::RequestPermissions(request) => {

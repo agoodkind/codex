@@ -22,7 +22,6 @@ fn ag_pull_recovery_requires_matching_writer_chat_and_turn()
         writer: "old".into(),
         thread_id: id,
         turn_id: "active".into(),
-        terminal_owner: Some(TerminalOwner([1; 32])),
         turn: InterruptedTurn {
             turn_id: "active".into(),
             client_turn_id: None,
@@ -46,17 +45,6 @@ fn ag_pull_recovery_requires_matching_writer_chat_and_turn()
         .expect("matching turn");
     assert_eq!(verified.exited_ms, 123);
     assert_eq!(verified.turn.upgrade.unwrap().thread_id, id.to_string());
-    assert!(verified.terminal_owner == saved().terminal_owner);
-    let mut legacy = serde_json::to_value(saved())?;
-    legacy.as_object_mut().unwrap().remove("terminal_owner");
-    let legacy: Saved = serde_json::from_value(legacy)?;
-    assert!(
-        legacy
-            .for_writer(&source, id, None)
-            .unwrap()
-            .terminal_owner
-            .is_none()
-    );
     assert!(saved().for_writer(&source, id, None).is_some());
     source.writer = "unrelated".into();
     assert!(saved().for_writer(&source, id, Some("active")).is_none());

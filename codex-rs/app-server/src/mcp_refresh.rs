@@ -197,9 +197,6 @@ mod tests {
     use std::sync::atomic::Ordering;
     use tempfile::TempDir;
 
-    // [ag] Verify terminal ownership after history recovery.
-    mod recovery;
-
     #[tokio::test]
     async fn stale_refresh_stops_after_bounded_attempts() -> anyhow::Result<()> {
         let (_temp_dir, thread_manager, config_manager, loader) = refresh_test_state().await?;

@@ -17,7 +17,6 @@ use uuid::Uuid;
 pub(crate) struct VerifiedTurn {
     pub(crate) turn: codex_app_server_transport::daemon_recovery::InterruptedTurn,
     pub(crate) exited_ms: u64,
-    pub(crate) terminal_owner: Option<codex_core::active_turn_record::TerminalOwner>,
 }
 
 pub(crate) fn question_id(thread: ThreadId, question: Uuid) -> RequestId {
@@ -36,7 +35,7 @@ pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String
         .map(ThreadId::to_string)
         .collect();
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-    let inspect = processor
+    let mut inspect = processor
         .thread_processor
         .thread_state_manager
         .recovery
@@ -44,7 +43,29 @@ pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String
         .map(|recovery| recovery.prepare(&owners))
         .unwrap_or_default();
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    let inspect = Vec::new();
+    let mut inspect = Vec::new();
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    let predecessor_writer = processor
+        .thread_processor
+        .thread_state_manager
+        .recovery
+        .get()
+        .and_then(|recovery| recovery.predecessor_writer());
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let predecessor_writer: Option<&str> = None;
+    let pending_approval_threads = processor
+        .thread_processor
+        .thread_state_manager
+        .daemon_threads
+        .load_and_consume_pending_approvals(
+            &processor.thread_processor.config.codex_home,
+            predecessor_writer,
+        );
+    for id in pending_approval_threads {
+        if !owners.contains(&id) && !inspect.contains(&id) {
+            inspect.push(id);
+        }
+    }
     let pending: BTreeSet<String> = inspect.iter().cloned().collect();
     processor
         .thread_processor
@@ -96,6 +117,24 @@ pub(crate) async fn control(
     #[cfg(any(unix, windows))]
     if !standby && command.starts_with("transfer:retire:") {
         processor.turn_admission.begin_drain();
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        let writer = processor
+            .thread_processor
+            .thread_state_manager
+            .recovery
+            .get()
+            .map(|recovery| recovery.writer().to_owned());
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        let writer = None;
+        if let Err(error) = processor
+            .thread_processor
+            .thread_state_manager
+            .daemon_threads
+            .save_pending_approvals(&processor.thread_processor.config.codex_home, writer)
+            .await
+        {
+            tracing::warn!(%error, "Could not save pending chat-tool approvals before retirement");
+        }
         let manager = &processor.thread_processor.thread_manager;
         futures::future::join_all(manager.list_thread_ids().await.into_iter().map(
             |id| async move {

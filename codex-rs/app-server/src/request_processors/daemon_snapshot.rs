@@ -75,6 +75,14 @@ impl ThreadRequestProcessor {
     }
 
     pub(crate) async fn daemon_recovery_snapshot(&self) -> RecoverySnapshot {
+        if let Err(err) = self
+            .thread_state_manager
+            .daemon_threads
+            .save_pending_approvals(&self.config.codex_home, None)
+            .await
+        {
+            warn!(%err, "Could not save pending chat-tool approvals during daemon snapshot");
+        }
         let mut snapshot = RecoverySnapshot::default();
         for id in self.thread_manager.list_thread_ids().await {
             if let Err(err) = self.capture_root(id, &mut snapshot, None).await {

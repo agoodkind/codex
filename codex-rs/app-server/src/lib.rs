@@ -118,6 +118,8 @@ mod config_manager_service;
 mod connection_cleanup;
 mod connection_rpc_gate;
 mod daemon_thread_recovery;
+// [ag] Daemon-owned in-process MCP server for cross-chat tools.
+mod daemon_threads;
 // [ag] Hand off each chat independently during a managed update.
 mod daemon_update;
 mod dynamic_tools;

@@ -110,6 +110,10 @@ codex-utils-path-uri = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 futures = { workspace = true }
+rmcp = { workspace = true, default-features = false, features = [
+    "server",
+    "transport-async-rw",
+] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

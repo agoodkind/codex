@@ -201,6 +201,8 @@ mod web_search;
 mod windows_sandbox_setup;
 // [ag] Check offline startup through the terminal protocol.
 mod ag_local_startup;
+// [ag] End-to-end daemon-owned `codex_threads` MCP server tests.
+mod ag_daemon_chat_tools;
 mod workspace_routing;
 
 mod user_verification;

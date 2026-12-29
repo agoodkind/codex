@@ -632,6 +632,8 @@ struct ThreadStateManagerInner {
     live_connections: HashMap<ConnectionId, ConnectionCapabilities>,
     threads: HashMap<ThreadId, ThreadEntry>,
     thread_ids_by_connection: HashMap<ConnectionId, HashSet<ThreadId>>,
+    // [ag] Connections originating from remote-control relays.
+    remote_control_connections: HashSet<ConnectionId>,
 }
 
 impl ThreadStateManagerInner {
@@ -674,6 +676,8 @@ pub(crate) struct ThreadStateManager {
     // [ag] Only managed daemons register turns for recovery after a forced exit.
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) recovery: Arc<std::sync::OnceLock<crate::handoff::TurnRecovery>>,
+    // [ag] Shared runtime for daemon-owned `codex_threads` MCP server and pending approval tracking.
+    pub(crate) daemon_threads: Arc<crate::daemon_threads::DaemonThreadsRuntime>,
     state: Arc<Mutex<ThreadStateManagerInner>>,
     // Extension event sinks are synchronous, so they need an await-free way to
     // enqueue work on the active per-thread listener.
@@ -707,6 +711,8 @@ impl ThreadLifecycleContributor<Config> for ThreadStateManager {
             if let Some(recovery) = self.recovery.get() {
                 recovery.register(&input);
             }
+            // [ag] Make the daemon chat-tools runtime reachable from thread event handlers.
+            input.thread_store.insert(Arc::clone(&self.daemon_threads));
             let parent_id = input.session_source.parent_thread_id();
             for id in [thread_id, parent_id].into_iter().flatten() {
                 if self.raw_events_enabled(id).await {
@@ -755,6 +761,23 @@ impl ThreadStateManager {
             .await
             .live_connections
             .insert(connection_id, capabilities);
+    }
+
+    // [ag] Distinguish remote-control relay connections from local client connections.
+    pub(crate) async fn mark_remote_control_connection(&self, connection_id: ConnectionId) {
+        self.state
+            .lock()
+            .await
+            .remote_control_connections
+            .insert(connection_id);
+    }
+
+    pub(crate) async fn is_remote_control_connection(&self, connection_id: ConnectionId) -> bool {
+        self.state
+            .lock()
+            .await
+            .remote_control_connections
+            .contains(&connection_id)
     }
 
     pub(crate) async fn first_attestation_capable_connection_for_thread(
@@ -1013,6 +1036,7 @@ impl ThreadStateManager {
             live_connections,
             threads,
             thread_ids_by_connection,
+            ..
         } = &mut *state;
         // A parent listener can attach after its children. Resolve all explicitly
         // opened ancestors directly, under the same lock as subscription changes.
@@ -1089,6 +1113,7 @@ impl ThreadStateManager {
         {
             let mut state = self.state.lock().await;
             state.live_connections.remove(&connection_id);
+            state.remote_control_connections.remove(&connection_id);
             let thread_ids = state
                 .thread_ids_by_connection
                 .remove(&connection_id)

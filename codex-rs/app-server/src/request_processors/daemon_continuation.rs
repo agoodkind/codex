@@ -3,6 +3,7 @@
 
 use super::ThreadRequestProcessor;
 use super::daemon_snapshot::evidence;
+use crate::daemon_threads::approvals::ApprovalRecovery;
 use crate::error_code::INTERNAL_ERROR_CODE;
 use crate::error_code::OVERLOADED_ERROR_CODE;
 use crate::handoff::VerifiedTurn;
@@ -15,7 +16,6 @@ use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
 use codex_core::TurnStartOptions;
-use codex_core::active_turn_record::TerminalOwner;
 use codex_core::context::ContextualUserFragment;
 use codex_core::context::InternalContextSource;
 use codex_core::context::InternalModelContextFragment;
@@ -38,7 +38,16 @@ pub(crate) struct DaemonRecovery {
     turn: Option<InterruptedTurn>,
     checkpoint: Option<Vec<u8>>,
     interrupted_at_ms: Option<u64>,
-    terminal_owner: Option<TerminalOwner>,
+}
+
+impl DaemonRecovery {
+    pub(crate) fn load_only() -> Self {
+        Self {
+            turn: None,
+            checkpoint: None,
+            interrupted_at_ms: None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -162,7 +171,6 @@ impl ThreadRequestProcessor {
                 turn: Some(saved.turn),
                 checkpoint: None,
                 interrupted_at_ms: Some(saved.exited_ms),
-                terminal_owner: saved.terminal_owner,
             };
             Box::pin(self.resume_daemon_thread(id.to_owned(), recovery, None, None)).await;
         }
@@ -183,14 +191,12 @@ impl ThreadRequestProcessor {
             turn: saved,
             checkpoint,
             interrupted_at_ms,
-            terminal_owner: None,
         };
         let mut review = review;
         if interrupted_at_ms.is_none()
             && let Some(latest) = self.saved_turn(&thread_id, None).await
         {
             recovery.interrupted_at_ms = Some(latest.exited_ms);
-            recovery.terminal_owner = latest.terminal_owner;
             if recovery
                 .turn
                 .as_ref()
@@ -274,22 +280,54 @@ impl ThreadRequestProcessor {
         let Some(saved) = saved else {
             return Ok(());
         };
-        // The first history write of the continuation needs the original terminal identity.
-        // The resume permit keeps clients out until this attempt finishes.
-        if cold && let Some(owner) = recovery.terminal_owner {
-            thread.thread_extension_data().insert(owner);
+        match self
+            .thread_state_manager
+            .daemon_threads
+            .claim_approval_recovery(thread_id, &saved.turn_id)
+        {
+            ApprovalRecovery::Claimed => {
+                tracing::info!(%thread_id, turn_id = %saved.turn_id, "Chat approval already owns this recovery");
+                return Ok(());
+            }
+            ApprovalRecovery::Restore(approvals) => {
+                if Box::pin(self.restore_pending_chat_approvals(
+                    thread,
+                    saved.clone(),
+                    recovery.interrupted_at_ms,
+                    approvals,
+                ))
+                .await
+                {
+                    return Ok(());
+                }
+            }
+            ApprovalRecovery::Continue => {}
         }
+        self.finish_daemon_turn_continuation(thread, &saved, recovery.interrupted_at_ms, None)
+            .await;
+        Ok(())
+    }
+
+    async fn finish_daemon_turn_continuation(
+        &self,
+        thread: &CodexThread,
+        saved: &InterruptedTurn,
+        interrupted_at_ms: Option<u64>,
+        approval_notes: Option<String>,
+    ) {
+        let thread_id = thread.startup_metadata().thread_id;
         let outcome = retry_recovery(
-            || Self::continue_daemon_turn(thread, &saved, recovery.interrupted_at_ms),
+            || {
+                Self::continue_daemon_turn(
+                    thread,
+                    saved,
+                    interrupted_at_ms,
+                    approval_notes.as_deref(),
+                )
+            },
             |outcome| *outcome == RecoveryOutcome::RetryableFailure,
         )
         .await;
-        if cold
-            && recovery.terminal_owner.is_some()
-            && !matches!(outcome, RecoveryOutcome::Started { .. })
-        {
-            thread.thread_extension_data().remove::<TerminalOwner>();
-        }
         match outcome {
             RecoveryOutcome::Started { turn_id } => {
                 tracing::info!(%thread_id, %turn_id, original_turn_id = %saved.turn_id,
@@ -298,8 +336,8 @@ impl ThreadRequestProcessor {
             }
             RecoveryOutcome::RetryableFailure | RecoveryOutcome::PermanentFailure => {
                 tracing::warn!(%thread_id, ?outcome, "Could not resume the interrupted turn");
-                if should_record_declined_interruption(&outcome, &saved) {
-                    let event = interruption_event(&saved, recovery.interrupted_at_ms);
+                if should_record_declined_interruption(&outcome, saved) {
+                    let event = interruption_event(saved, interrupted_at_ms);
                     if let Err(err) = thread.append_rollout_items(&[event]).await {
                         tracing::warn!(%thread_id, %err, "Could not record the update interruption");
                     }
@@ -314,8 +352,8 @@ impl ThreadRequestProcessor {
                 .await;
             }
             _ => {
-                if should_record_declined_interruption(&outcome, &saved) {
-                    let event = interruption_event(&saved, recovery.interrupted_at_ms);
+                if should_record_declined_interruption(&outcome, saved) {
+                    let event = interruption_event(saved, interrupted_at_ms);
                     if let Err(err) = thread.append_rollout_items(&[event]).await {
                         tracing::warn!(%thread_id, %err, "Could not record the update interruption");
                     }
@@ -323,7 +361,146 @@ impl ThreadRequestProcessor {
                 tracing::debug!(%thread_id, ?outcome, "Skipped recovery continuation");
             }
         }
-        Ok(())
+    }
+
+    /// Re-registers unexecuted pending `codex_threads` approvals in `outgoing` and waits
+    /// for a client response before continuing the interrupted turn.
+    async fn restore_pending_chat_approvals(
+        &self,
+        thread: &CodexThread,
+        saved: InterruptedTurn,
+        interrupted_at_ms: Option<u64>,
+        approvals: Vec<crate::daemon_threads::approvals::PendingChatToolApproval>,
+    ) -> bool {
+        let thread_id = thread.startup_metadata().thread_id;
+        let Some(path) = thread.rollout_path() else {
+            return false;
+        };
+        let Ok((history, _, _)) = codex_rollout::RolloutRecorder::load_rollout_items(&path).await
+        else {
+            return false;
+        };
+        let Ok(start) = unfinished_turn(&history, &saved.turn_id) else {
+            return false;
+        };
+        let completed_calls: std::collections::HashSet<&str> = history[start..]
+            .iter()
+            .filter_map(|item| match item {
+                RolloutItem::ResponseItem(envelope) => match &envelope.item {
+                    ResponseItem::FunctionCallOutput {
+                        call_id: Some(id), ..
+                    } => Some(id.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let daemon_threads = Arc::clone(&self.thread_state_manager.daemon_threads);
+        let valid: Vec<_> = approvals
+            .into_iter()
+            .filter(|approval| {
+                approval.thread_id == thread_id
+                    && approval
+                        .turn_id
+                        .as_deref()
+                        .is_none_or(|turn_id| turn_id == saved.turn_id)
+                    && !completed_calls.contains(approval.call_id.as_str())
+                    && !daemon_threads.is_call_started(thread_id, &approval.call_id)
+            })
+            .collect();
+        if valid.is_empty() {
+            return false;
+        }
+        let Ok(thread_handle) = self.thread_manager.get_thread(thread_id).await else {
+            return false;
+        };
+        let thread_state = self.thread_state_manager.thread_state(thread_id).await;
+        let subscribed = self
+            .thread_state_manager
+            .subscribed_connection_ids(thread_id)
+            .await;
+        let scoped_outgoing = crate::outgoing_message::ThreadScopedOutgoingMessageSender::new(
+            Arc::clone(&self.outgoing),
+            subscribed,
+            thread_id,
+        );
+        // Register all pending approvals before returning so a reconnecting client sees them immediately.
+        let mut pending_rx = Vec::with_capacity(valid.len());
+        for approval in valid {
+            let permission_guard = self
+                .thread_watch_manager
+                .note_permission_requested(&thread_id.to_string())
+                .await;
+            let (request_id, rx) = scoped_outgoing
+                .send_request(
+                    codex_app_server_protocol::ServerRequestPayload::McpServerElicitationRequest(
+                        approval.elicitation.clone(),
+                    ),
+                )
+                .await;
+            daemon_threads.note_pending_approval(request_id.clone(), approval.clone());
+            pending_rx.push((approval, request_id, rx, permission_guard));
+        }
+        let processor = self.clone();
+        let responses = thread_state.lock().await.response_tasks.clone();
+        responses.spawn(async move {
+            let mut notes = Vec::new();
+            for (approval, request_id, rx, permission_guard) in pending_rx {
+                let parsed_response = match rx.await {
+                    Ok(Ok(value)) => serde_json::from_value::<
+                        codex_app_server_protocol::McpServerElicitationRequestResponse,
+                    >(value)
+                    .ok(),
+                    _ => None,
+                };
+                daemon_threads.clear_pending_approval(&request_id);
+                drop(permission_guard);
+                match crate::daemon_threads::approvals::parse_restored_approval_decision(
+                    parsed_response,
+                ) {
+                    crate::daemon_threads::approvals::RestoredApprovalDecision::Approved => {
+                        match daemon_threads.execute_approved_tool(&approval).await {
+                            Ok(output) => {
+                                let status = if output.success { "succeeded" } else { "failed" };
+                                notes.push(format!(
+                                    "The user approved interrupted codex_threads::{} (call_id: {}) after the server restarted. Codex executed it once and it {status} with result: {}. Do not repeat this tool call for the same request.",
+                                    approval.tool_name, approval.call_id, output.text
+                                ));
+                            }
+                            Err(err) => {
+                                notes.push(format!(
+                                    "The user approved interrupted codex_threads::{} (call_id: {}) after the server restarted, but execution failed: {err}.",
+                                    approval.tool_name, approval.call_id
+                                ));
+                            }
+                        }
+                    }
+                    crate::daemon_threads::approvals::RestoredApprovalDecision::Declined => {
+                        notes.push(format!(
+                            "The user declined interrupted codex_threads::{} (call_id: {}) after the server restarted. Do not execute or repeat this action.",
+                            approval.tool_name, approval.call_id
+                        ));
+                    }
+                    crate::daemon_threads::approvals::RestoredApprovalDecision::Cancelled => {
+                        let event = interruption_event(&saved, interrupted_at_ms);
+                        if let Err(err) = thread_handle.append_rollout_items(&[event]).await {
+                            tracing::warn!(%thread_id, %err, "Could not record cancelled approval interruption");
+                        }
+                        return;
+                    }
+                }
+            }
+            let summary = (!notes.is_empty()).then(|| notes.join("\n"));
+            processor
+                .finish_daemon_turn_continuation(
+                    thread_handle.as_ref(),
+                    &saved,
+                    interrupted_at_ms,
+                    summary,
+                )
+                .await;
+        });
+        true
     }
 
     // [ag] A completed parent receives context for review without starting another turn.
@@ -356,6 +533,7 @@ impl ThreadRequestProcessor {
         thread: &CodexThread,
         saved: &InterruptedTurn,
         interrupted_at_ms: Option<u64>,
+        approval_notes: Option<&str>,
     ) -> RecoveryOutcome {
         let thread_id = thread.startup_metadata().thread_id;
         let Some(path) = thread.rollout_path() else {
@@ -406,9 +584,14 @@ impl ThreadRequestProcessor {
         if thread.has_active_turn().await {
             return RecoveryOutcome::AlreadyRunning;
         }
+        let mut prompt = recovery_context(saved, &history[start..]);
+        if let Some(notes) = approval_notes {
+            prompt.push('\n');
+            prompt.push_str(notes);
+        }
         let continuation = ContextualUserFragment::into(InternalModelContextFragment::new(
             InternalContextSource::from_static("daemon_recovery"),
-            recovery_context(saved, &history[start..]),
+            prompt,
         ));
         let request = TurnInputRequest::new(TurnInput::ResponseItem(continuation)).on_start(
             TurnStartOptions {

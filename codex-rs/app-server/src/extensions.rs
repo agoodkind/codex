@@ -76,6 +76,12 @@ pub(crate) fn thread_extensions(
     } = dependencies;
     let mut builder = ExtensionRegistryBuilder::<Config>::with_event_sink(Arc::clone(&event_sink));
     builder.context_only_input_source("automation_run");
+    // [ag] Contribute daemon-owned `codex_threads` in-process MCP server for eligible local chats.
+    builder.mcp_server_contributor(Arc::new(
+        crate::daemon_threads::DaemonThreadsContributor::new(Arc::clone(
+            &thread_state_manager.daemon_threads,
+        )),
+    ));
     builder.thread_lifecycle_contributor(Arc::new(thread_state_manager));
     // A thread can override the server's feature defaults in either direction.
     builder.thread_lifecycle_contributor(Arc::new(audio_transcripts::LocalAudioTranscripts));
