@@ -2,6 +2,9 @@
 
 type Pixels = (u32, u32);
 
+#[cfg(any(windows, test))]
+pub(super) mod reports; // [ag] Read cell sizes from Windows Terminal.
+
 // Bound preview raster work even if a malformed report advertises enormous cells.
 fn checked_pixels(width: u16, height: u16) -> Option<Pixels> {
     let pixels = (u32::from(width), u32::from(height));
@@ -11,6 +14,10 @@ fn checked_pixels(width: u16, height: u16) -> Option<Pixels> {
 // Windows supplies only the grid via size(). A Unix PTY (including WSL)
 // may supply a grid with a zero pixel width or height.
 pub(crate) fn terminal_cell_size() -> Option<Pixels> {
+    #[cfg(windows)]
+    if let Some(size) = reports::CURRENT.pixels() {
+        return Some(size);
+    }
     let size = crossterm::terminal::window_size().ok()?;
     checked_pixels(
         size.width.checked_div(size.columns)?,

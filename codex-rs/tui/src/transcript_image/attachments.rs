@@ -140,6 +140,32 @@ impl Layout {
         self
     }
 
+    /// Use spare columns for a single-line label without displacing a visible thumbnail.
+    pub(crate) fn missing_label(
+        &self,
+        area: Rect,
+        tile: &mut Rect,
+        index: usize,
+        label: &str,
+    ) -> (u16, String) {
+        let remaining = self.visible.saturating_sub(index + 1);
+        let badge = if self.hidden > 0 {
+            3 + self.hidden.ilog10() as usize
+        } else {
+            0
+        };
+        let reserved = remaining * usize::from(self.columns + 1) + badge;
+        let room = usize::from(area.right().saturating_sub(tile.x)).saturating_sub(reserved);
+        let text = if label.len() <= room {
+            label.to_owned()
+        } else {
+            label.replace("Image ", "")
+        };
+        let len = text.len() as u16;
+        tile.width = tile.width.max(len.min(room as u16));
+        (tile.x + tile.width.saturating_sub(len) / 2, text)
+    }
+
     pub(crate) fn tile(&self, area: Rect, index: usize) -> Rect {
         Rect::new(
             area.x + (index - self.start) as u16 * (self.columns + 1),

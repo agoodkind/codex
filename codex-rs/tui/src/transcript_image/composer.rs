@@ -144,12 +144,21 @@ impl ComposerImages {
             previous.insert(file, tile);
         }
         let size = current.tile_size();
-        for attachment in ordered.into_iter().skip(layout.start).take(layout.visible) {
-            let image = ImageFile::at(&attachment.path).and_then(|file| {
+        let mut missing = Vec::new();
+        for (slot, attachment) in ordered
+            .into_iter()
+            .skip(layout.start)
+            .take(layout.visible)
+            .enumerate()
+        {
+            let file = ImageFile::at(&attachment.path);
+            let mut failed = file.is_none();
+            let image = file.and_then(|file| {
                 if let Some(tile) = previous.remove(&file) {
                     cache.insert(file.clone(), tile);
                 }
                 if let Some(tile) = cache.get(&file) {
+                    failed = tile.is_none();
                     return tile.clone();
                 }
                 let size = size?;
@@ -162,7 +171,7 @@ impl ComposerImages {
                 });
                 None
             });
-            let tile = Rect::new(x, area.y, layout.columns, layout.rows);
+            let mut tile = Rect::new(x, area.y, layout.columns, layout.rows);
             if let Some(image) = image {
                 let source = Attachment::File(attachment.path.as_path().into());
                 hits.push(Hit {
@@ -193,8 +202,15 @@ impl ComposerImages {
                     file: None,
                     terminal_id: None,
                 });
+            } else if failed {
+                missing.push(layout.missing_label(area, &mut tile, slot, &attachment.placeholder));
             }
-            x = x.saturating_add(layout.columns + 1);
+            x = tile.right().saturating_add(1);
+        }
+        if !placements.is_empty() {
+            for (column, label) in missing {
+                buf.set_string(column, area.y + layout.rows / 2, label, style);
+            }
         }
         if layout.hidden > 0 {
             buf.set_string(x, area.y, format!("+{}", layout.hidden), style);

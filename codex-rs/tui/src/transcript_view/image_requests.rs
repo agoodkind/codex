@@ -64,6 +64,11 @@ impl TranscriptImages {
         Some(image)
     }
 
+    pub(super) fn failed_attachment(&self, request: &Request) -> bool {
+        self.get(request)
+            .is_some_and(|pixels| pixels.fitted.is_none())
+    }
+
     pub(super) fn fitted(
         &mut self,
         request: &Request,
@@ -93,7 +98,10 @@ impl TranscriptImages {
     pub(super) fn poll(&mut self) -> Option<Weak<dyn HistoryCell>> {
         let (request, pixels) = self.loading.poll()?;
         // [ag] A user thumbnail arrives at its final size.
-        let updated = if pixels.preview.is_some() || pixels.fitted.is_some() {
+        let updated = if pixels.preview.is_some()
+            || pixels.fitted.is_some()
+            || matches!(request.source, Source::User { .. })
+        {
             request.reply.clone()
         } else {
             None

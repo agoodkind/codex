@@ -243,13 +243,15 @@ impl TextLayout {
         };
         let mut lines = vec![String::new(); usize::from(layout.height)];
         let mut indent = area.x;
+        let mut missing = Vec::new();
         for (position, (index, _)) in attachments
             .iter()
             .enumerate()
             .skip(layout.start)
             .take(layout.visible)
         {
-            let tile = layout.tile(area, position);
+            let mut tile = layout.tile(area, position);
+            tile.x = indent;
             let request = Request {
                 reply: Some(Arc::downgrade(cell)),
                 source: Source::User {
@@ -279,9 +281,19 @@ impl TextLayout {
                         strip.targets.push((slot, button, action));
                     }
                 }
+            } else if cache.failed_attachment(&request) {
+                let label = local_image_label_text(*index + 1);
+                missing.push(layout.missing_label(area, &mut tile, slot, &label));
             }
             strip.requests.push(request);
             indent = tile.right().saturating_add(1);
+        }
+        if !strip.targets.is_empty() {
+            let row = &mut lines[usize::from(layout.rows / 2)];
+            for (column, label) in missing {
+                row.push_str(&" ".repeat(usize::from(column).saturating_sub(row.len())));
+                row.push_str(&label);
+            }
         }
         if layout.hidden > 0
             && !layout.expanded

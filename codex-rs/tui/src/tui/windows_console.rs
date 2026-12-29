@@ -141,6 +141,7 @@ pub(super) fn negotiate_framed_paste() {
     if let Err(err) = result {
         tracing::debug!(%err, "failed to enable framed paste");
     }
+    super::image_cells::reports::request(); // [ag] Only the framed reader understands terminal replies.
 }
 
 // With VT input alone Shift+Enter can arrive as a plain carriage return.
