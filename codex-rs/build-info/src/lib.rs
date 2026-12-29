@@ -115,17 +115,24 @@ impl BuildInfo {
         let build = BUILD_INFO.get_or_init(|| {
             let mut info = Self::resolve(InstallContext::current(), build_commit);
             if let Some(release) = release {
-                let (base, revision) = release_version(release).expect("Invalid CODEX_RELEASE_VERSION");
-                assert!(revision > 0, "CODEX_RELEASE_VERSION must include a fork revision");
+                let Some((base, revision)) = release_version(release) else {
+                    panic!("Invalid CODEX_RELEASE_VERSION");
+                };
+                assert!(
+                    revision > 0,
+                    "CODEX_RELEASE_VERSION must include a fork revision"
+                );
                 assert_eq!(
                     base.to_string(),
                     UPSTREAM_VERSION,
                     "Fork release base differs from the workspace version"
                 );
-                info.version = Version::parse(release).expect("Invalid executable version");
+                info.version = Version::parse(release)
+                    .unwrap_or_else(|err| panic!("Invalid executable version: {err:?}"));
             } else if fork_version(&info.version.to_string()).is_some() {
                 // [ag] Fork packages include upstream helper executables.
-                info.version = Version::parse(UPSTREAM_VERSION).expect("Invalid workspace version");
+                info.version = Version::parse(UPSTREAM_VERSION)
+                    .unwrap_or_else(|err| panic!("Invalid workspace version: {err:?}"));
             }
             RuntimeBuild { info, version }
         });

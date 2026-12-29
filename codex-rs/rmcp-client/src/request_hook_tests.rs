@@ -275,7 +275,7 @@ fn preserves_protocol_metadata_and_core_turn_fields() {
                     path: path.clone(),
                     value: json!("one"),
                 },
-                MetadataEdit::Remove { path: path.clone() },
+                MetadataEdit::Remove { path },
             ] {
                 edits.meta = vec![edit];
                 assert!(edits.apply_meta(&mut meta).is_err());
