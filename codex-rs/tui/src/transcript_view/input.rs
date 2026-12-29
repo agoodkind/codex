@@ -427,6 +427,14 @@ impl TranscriptView {
             event.kind,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
         );
+        if is_wheel
+            || matches!(
+                event.kind,
+                MouseEventKind::Down(_) | MouseEventKind::Drag(_)
+            )
+        {
+            self.cancel_detail_click();
+        }
         // A wheel report can arrive before the draw that cancels a lost drag.
         if is_wheel && crate::tui::mouse_capture_disabled() {
             self.end_drag();
@@ -538,6 +546,11 @@ impl TranscriptView {
                 let link = link.filter(|destination| {
                     self.reader_link_at(event.column, event.row).as_ref() == Some(destination)
                 });
+                if mode == MouseMode::Interactive && link.is_none() && event.modifiers.is_empty() {
+                    self.release_detail(point);
+                } else {
+                    self.cancel_detail_click();
+                }
                 self.end_drag();
                 let selected = self.selected_text(cells);
                 if selected.is_none() {
@@ -687,9 +700,12 @@ impl TranscriptView {
                 return None;
             }
         }
-        let link = (mode == MouseMode::Interactive && clicks == 1 && event.modifiers.is_empty())
-            .then(|| self.reader_link_at(event.column, event.row))
-            .flatten();
+        let link = if mode == MouseMode::Interactive && clicks == 1 && event.modifiers.is_empty() {
+            self.press_detail(ScreenPosition::new(event.column, event.row));
+            self.reader_link_at(event.column, event.row)
+        } else {
+            None
+        };
         self.begin_selection(cells, event.column, event.row, clicks);
         if let Some(selection) = &mut self.selection {
             selection.pressed_link = link;

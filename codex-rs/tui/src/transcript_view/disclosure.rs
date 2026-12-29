@@ -16,7 +16,10 @@ use ratatui::style::Style;
 
 use super::*;
 
+mod detail_click; // [ag]
+
 pub(super) struct Disclosure {
+    detail_click: Option<detail_click::DetailClick>,
     pub(super) expanded: HashSet<String>,
     pub(super) focused: Option<(EntryKey, Vec<String>)>,
     pub(super) resume_after_approval: Option<(ThreadId, String)>,
@@ -29,6 +32,7 @@ pub(super) struct Disclosure {
 impl Default for Disclosure {
     fn default() -> Self {
         Self {
+            detail_click: None,
             expanded: HashSet::new(),
             focused: None,
             resume_after_approval: None,
@@ -467,6 +471,7 @@ impl TranscriptView {
         index: usize,
         mut ids: Vec<String>,
     ) {
+        self.cancel_detail_click();
         if ids.is_empty() {
             return;
         }

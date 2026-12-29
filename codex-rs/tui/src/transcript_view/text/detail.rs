@@ -88,6 +88,15 @@ impl Block {
 }
 
 impl TextLayout {
+    pub(in crate::transcript_view) fn inside_detail(&self, row: usize, column: u16) -> bool {
+        let inset = match self.rows.get(row) {
+            Some(row) => row.detail_inset,
+            None if row < self.row_count() => self.detail.depth.inset(self.width),
+            None => return false,
+        };
+        inset > 0 && column >= inset.saturating_sub(2) && column < self.width
+    }
+
     pub(in crate::transcript_view) fn image_width(&self) -> u16 {
         self.detail.depth.body_width(self.width)
     }

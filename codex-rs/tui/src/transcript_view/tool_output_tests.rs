@@ -166,4 +166,15 @@ fn ag_each_call_in_one_cell_has_independent_controls() {
         screen.contains("\"two\"") && !screen.contains("\"one\""),
         "{screen}"
     );
+    let row = screen
+        .lines()
+        .position(|line| line.contains("second answer"))
+        .unwrap() as u16;
+    detail_tests::click(&mut view, &cells, 12, row);
+    detail_tests::expire_click(&mut view, &cells);
+    let screen = turn_screen(&mut view, &cells);
+    assert!(
+        screen.contains("first answer") && !screen.contains("second answer"),
+        "{screen}"
+    );
 }

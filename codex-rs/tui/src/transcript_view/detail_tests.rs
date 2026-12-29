@@ -5,6 +5,7 @@ use crate::transcript_image::TranscriptImage;
 use codex_app_server_protocol::CommandExecutionSource;
 use pretty_assertions::assert_eq;
 use ratatui::style::Modifier;
+use std::time::Duration;
 
 fn command(name: &str, output: &str) -> Arc<dyn HistoryCell> {
     let mut cell = new_active_exec_command(
@@ -21,6 +22,112 @@ fn command(name: &str, output: &str) -> Arc<dyn HistoryCell> {
         std::time::Duration::ZERO,
     );
     Arc::new(cell)
+}
+
+fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+pub(super) fn click(
+    view: &mut TranscriptView,
+    cells: &[Arc<dyn HistoryCell>],
+    x: u16,
+    y: u16,
+) -> Option<ViewAction> {
+    view.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y), cells);
+    view.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), x, y), cells)
+}
+
+pub(super) fn expire_click(view: &mut TranscriptView, cells: &[Arc<dyn HistoryCell>]) {
+    let deadline = view.last_click.unwrap().0 + crate::text_selection::MULTI_CLICK_INTERVAL;
+    view.advance_detail_click(cells, deadline);
+}
+
+#[test]
+fn ag_click_collapses_output_with_header_offscreen() {
+    let cells = vec![
+        command(
+            "cargo",
+            &"one long line of command output that wraps\n\n".repeat(30),
+        ),
+        cell("Next message"),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    let frame = |view: &mut TranscriptView| text(&render(view, &cells, 32, 7));
+    let collapsed = frame(&mut view);
+    assert!(collapsed.contains("▸ Ran cargo"), "{collapsed}");
+    for column in [4, 10, 31] {
+        click(&mut view, &cells, 4, 0);
+        let expanded = frame(&mut view);
+        assert!(expanded.contains("▾ Ran cargo"), "{expanded}");
+        view.scroll(&cells, 14);
+        let scrolled = frame(&mut view);
+        assert!(!scrolled.contains("Ran cargo"), "{scrolled}");
+        let row = scrolled
+            .lines()
+            .position(|line| {
+                if column == 31 {
+                    line.trim() == "│"
+                } else {
+                    line.contains("wraps")
+                }
+            })
+            .unwrap() as u16;
+        click(&mut view, &cells, column, row);
+        let pressed = view.last_click.unwrap().0;
+        assert_eq!(
+            view.advance_detail_click(&cells, pressed),
+            Some(crate::text_selection::MULTI_CLICK_INTERVAL)
+        );
+        assert_eq!(frame(&mut view), scrolled);
+        expire_click(&mut view, &cells);
+        assert_eq!(frame(&mut view), collapsed);
+    }
+}
+
+#[test]
+fn ag_output_click_preserves_text_selection_and_scrolling() {
+    let cells = vec![command("cargo", "First answer\nSecond answer")];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    turn_screen(&mut view, &cells);
+    click(&mut view, &cells, 4, 0);
+    let screen = turn_screen(&mut view, &cells);
+    let row = screen
+        .lines()
+        .position(|line| line.contains("First"))
+        .unwrap() as u16;
+    click(&mut view, &cells, 7, row);
+    click(&mut view, &cells, 7, row);
+    expire_click(&mut view, &cells);
+    assert_eq!(view.selected_text(&cells).as_deref(), Some("First"));
+    click(&mut view, &cells, 7, row);
+    expire_click(&mut view, &cells);
+    assert!(view.selected_text(&cells).unwrap().contains("First answer"));
+    view.handle_mouse(
+        mouse(MouseEventKind::Down(MouseButton::Left), 6, row),
+        &cells,
+    );
+    view.handle_mouse(
+        mouse(MouseEventKind::Drag(MouseButton::Left), 11, row),
+        &cells,
+    );
+    view.handle_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), 11, row),
+        &cells,
+    );
+    assert_eq!(view.selected_text(&cells).as_deref(), Some("First"));
+    click(&mut view, &cells, 9, row);
+    let now = view.last_click.unwrap().0;
+    view.handle_mouse(mouse(MouseEventKind::ScrollDown, 9, row), &cells);
+    view.advance_detail_click(&cells, now + Duration::from_secs(1));
+    assert!(turn_screen(&mut view, &cells).contains("First answer"));
 }
 
 #[test]
@@ -113,6 +220,18 @@ fn ag_live_details_keep_link_positions_and_exclude_auxiliary_text() {
         }
         assert!(layout.raw_link_at(1, layout.column_for_offset(0)).is_some());
     }
+    let mut view = TranscriptView::default();
+    view.disclosure.expanded.insert("live".into());
+    view.sync_live_activity(&[], vec!["live".into()]);
+    view.sync_live_layout(40, None, |_| Some(layout));
+    render(&mut view, &[], 40, 8);
+    assert!(
+        matches!(click(&mut view, &[], 7, 1), Some(ViewAction::OpenLink(url)) if url == "https://example.org")
+    );
+    expire_click(&mut view, &[]);
+    click(&mut view, &[], 8, 2);
+    expire_click(&mut view, &[]);
+    assert!(view.sync_live_activity(&[], vec!["live".into()]));
 }
 
 #[test]
@@ -172,4 +291,7 @@ fn ag_expanded_diff_keeps_color_inside_the_bar() {
             .text()
             .ends_with("+let value = 42;")
     );
+    click(&mut view, &cells, 19, row);
+    expire_click(&mut view, &cells);
+    assert!(turn_screen(&mut view, &cells).contains("Show details"));
 }
