@@ -28,6 +28,11 @@ use crate::tui::FrameRequester;
 const WIDTH: u16 = 6;
 const HEIGHT: u16 = 3;
 
+const MAX_ATTACHMENT_PIXELS: u32 = 8_000_000;
+
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct TileStyle {
     extent: (u16, u16),
@@ -88,10 +93,7 @@ impl ComposerImages {
         available: u16,
         images: &[LocalImageAttachment],
     ) -> u16 {
-        self.draft
-            .layout(width, available, images.iter())
-            .fit_terminal(self.style.protocol, Some(self.style.cell_size))
-            .height
+        self.draft.layout(width, available, images.iter()).height
     }
 
     pub(crate) fn render(
@@ -128,8 +130,7 @@ impl ComposerImages {
         }
         let layout = self
             .draft
-            .layout(area.width, area.height, ordered.iter().copied())
-            .fit_terminal(self.style.protocol, Some(self.style.cell_size));
+            .layout(area.width, area.height, ordered.iter().copied());
         let corners = if self.draft.interactive {
             Corners::Draft
         } else {
@@ -150,7 +151,6 @@ impl ComposerImages {
         {
             previous.insert(file, tile);
         }
-        let size = current.tile_size();
         let mut missing = Vec::new();
         for (slot, attachment) in ordered
             .into_iter()
@@ -168,12 +168,11 @@ impl ComposerImages {
                     failed = tile.is_none();
                     return tile.clone();
                 }
-                let size = size?;
                 let style = current;
                 loading.start(&self.frames, async { true }, move || {
                     let tile = file
                         .read_attachment()
-                        .map(|preview| Arc::new(style.make_tile(&preview, size)));
+                        .and_then(|preview| style.make_tile(&preview));
                     (file, style, tile)
                 });
                 None
@@ -201,8 +200,8 @@ impl ComposerImages {
                     });
                 }
                 placements.push(ImagePlacement {
+                    area: image.centered_in(corners.image_area(tile)),
                     image,
-                    area: corners.image_area(tile),
                     first_row: 0,
                     file: None,
                     terminal_id: None,
@@ -238,24 +237,55 @@ impl ComposerImages {
 }
 
 impl TileStyle {
-    fn tile_size(&self) -> Option<(u32, u32)> {
-        let (cell_width, cell_height) = self.cell_size;
-        let width = u32::from(self.extent.0).checked_mul(cell_width)?;
-        let height = u32::from(self.extent.1).checked_mul(cell_height)?;
-        let scale = width
-            .max(height)
-            .div_ceil(crate::image_decode::MAX_PREVIEW_EDGE)
-            .max(1);
-        // Kitty scales the raster to the tile. Sixel must paint at the physical cell size.
-        if scale > 1 && self.protocol == ImageProtocol::Sixel {
-            return None;
-        }
-        Some(((width / scale).max(3), (height / scale).max(3)))
+    fn native_size(&self) -> Option<(u32, u32)> {
+        let width = u32::from(self.extent.0).checked_mul(self.cell_size.0)?;
+        let height = u32::from(self.extent.1).checked_mul(self.cell_size.1)?;
+        (width >= 3 && height >= 3).then_some((width, height))
     }
 
-    fn make_tile(&self, preview: &Preview, (width, height): (u32, u32)) -> TranscriptImage {
+    // Use the original dimensions even when the decoder sampled a large file.
+    fn content_size((w, h): (u32, u32), width: u32, height: u32) -> (u32, u32) {
+        let scale = (f64::from(width - 2) / f64::from(w))
+            .min(f64::from(height - 2) / f64::from(h))
+            .min(1.0);
+        let fit = |axis: u32| ((f64::from(axis) * scale).round() as u32).max(1);
+        (fit(w), fit(h))
+    }
+
+    fn fit_tile(&mut self, source: (u32, u32)) -> Option<(u32, u32)> {
+        let (width, height) = self.native_size()?;
+        let budget = u64::from(MAX_ATTACHMENT_PIXELS);
+        if u64::from(width) * u64::from(height) <= budget {
+            return Some((width, height));
+        }
+
+        // Discard unused margins before sacrificing image detail.
+        let (w, h) = Self::content_size(source, width, height);
+        let cells = |pixels: u32, cell: u32| (pixels + 2).div_ceil(cell) as u16;
         let (cell_width, cell_height) = self.cell_size;
-        let pixels = preview.thumbnail(width - 2, height - 2).into_rgba8();
+        self.extent = (cells(w, cell_width), cells(h, cell_height));
+        let (width, height) = self.native_size()?;
+        let count = u64::from(width) * u64::from(height);
+        if count <= budget {
+            return Some((width, height));
+        }
+
+        let ratio = (f64::from(MAX_ATTACHMENT_PIXELS) / count as f64).sqrt();
+        let width = ((f64::from(width) * ratio) as u32).clamp(3, MAX_ATTACHMENT_PIXELS / 3);
+        let height = ((f64::from(height) * ratio) as u32).clamp(3, MAX_ATTACHMENT_PIXELS / width);
+        // Kitty scales a placement. Sixel needs an exact number of cells.
+        if self.protocol == ImageProtocol::Sixel {
+            self.extent = ((width / cell_width) as u16, (height / cell_height) as u16);
+            return self.native_size();
+        }
+        Some((width, height))
+    }
+
+    fn make_tile(mut self, preview: &Preview) -> Tile {
+        let (width, height) = self.fit_tile(preview.size)?;
+        let (cell_width, cell_height) = self.cell_size;
+        let (w, h) = Self::content_size(preview.size, width, height);
+        let pixels = preview.image.thumbnail_exact(w, h).into_rgba8();
         let (r, g, b) = self.background;
         let contrast = if crate::color::is_light(self.background) {
             0
@@ -281,7 +311,7 @@ impl TileStyle {
             i64::from((width - pixels.width()) / 2),
             i64::from((height - pixels.height()) / 2),
         );
-        TranscriptImage {
+        Some(Arc::new(TranscriptImage {
             protocol: self.protocol,
             survives_history_insertion: self.protocol.survives_history_insertion(),
             columns: self.extent.0,
@@ -289,7 +319,7 @@ impl TileStyle {
             pixels: tile,
             cell_width,
             cell_height,
-        }
+        }))
     }
 }
 
@@ -308,6 +338,6 @@ impl TileStyle {
                 .map(crate::style::user_message_bg_rgb)
                 .unwrap_or((48, 48, 48)),
         };
-        Some(Arc::new(style.make_tile(preview, style.tile_size()?)))
+        style.make_tile(preview)
     }
 }

@@ -38,7 +38,11 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     app.chat_widget.local_settings.tui.image_preview_size = ImagePreviewSize::Large;
     let dir = tempfile::tempdir()?;
     let image = dir.path().join("sample.png");
-    image::RgbaImage::from_pixel(80, 120, image::Rgba([32, 128, 192, 255])).save(&image)?;
+    // A thumbnail loses the alternating columns. The lightbox can show each one.
+    image::RgbaImage::from_fn(240, 200, |x, _| {
+        image::Rgba([if x % 2 == 0 { 0 } else { 255 }, 128, 192, 255])
+    })
+    .save(&image)?;
     app.chat_widget.attach_images(
         [dir.path().join("missing.png"), image.clone()],
         ClipboardPasteContext::Composer,
@@ -105,9 +109,15 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     }
     let modal = tui.retained_images[0].area;
     assert!(modal.height > tile.height);
+    let full = Arc::clone(&tui.retained_images[0].image);
+    let (width, height) = full.pixels.dimensions();
+    let x = (width - 240) / 2;
+    assert_eq!(full.pixels.get_pixel(x, height / 2)[0], 0);
+    assert_eq!(full.pixels.get_pixel(x + 1, height / 2)[0], 255);
     assert!(!buffer_text(last_rendered_buffer(&tui.terminal)).contains('↗'));
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, modal.x, modal.y));
     app.render_owned_transcript(&mut tui, size)?;
+    assert!(Arc::ptr_eq(&full, &tui.retained_images[0].image));
     let buffer = last_rendered_buffer(&tui.terminal);
     assert_eq!(buffer[(modal.x - 1, modal.y)].symbol(), "×");
     assert_eq!(buffer[(modal.right(), modal.y)].symbol(), "↗");

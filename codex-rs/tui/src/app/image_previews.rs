@@ -34,12 +34,19 @@ pub(crate) struct Viewer {
     pressed: Option<Hit>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct FullscreenSize {
+    area: Rect,
+    protocol: ImageProtocol,
+    cell_size: Option<(u32, u32)>,
+}
+
 struct Fullscreen {
     source: Attachment,
     image_area: Option<Rect>,
     pressed: Option<Action>,
-    loading: ImageLoader<(Rect, Option<Arc<TranscriptImage>>)>,
-    ready: Option<(Rect, Option<Arc<TranscriptImage>>)>,
+    loading: ImageLoader<(FullscreenSize, Option<Arc<TranscriptImage>>)>,
+    ready: Option<(FullscreenSize, Option<Arc<TranscriptImage>>)>,
 }
 
 impl App {
@@ -292,13 +299,11 @@ impl Fullscreen {
         if area.width >= 20 && area.height >= 8 {
             area = area.inner(ratatui::layout::Margin::new(2, 1));
         }
-        if let (ImageProtocol::Sixel, Some((w, h))) = (protocol, cell_size) {
-            let edge = crate::image_decode::MAX_PREVIEW_EDGE;
-            area.width = area.width.min((edge / w.max(1)) as u16);
-            area.height = area.height.min((edge / h.max(1)) as u16);
-            area.x = viewport.x + (viewport.width - area.width) / 2;
-            area.y = viewport.y + (viewport.height.saturating_sub(1) - area.height) / 2;
-        }
+        let requested = FullscreenSize {
+            area,
+            protocol,
+            cell_size,
+        };
         if viewport.is_empty() {
             return;
         }
@@ -316,7 +321,7 @@ impl Fullscreen {
         }
         let mut hint = "Loading image   Esc to return";
         if let Some((size, image)) = &self.ready
-            && *size == area
+            && *size == requested
         {
             if let Some(image) = image {
                 let corners = self.corners();
@@ -334,7 +339,7 @@ impl Fullscreen {
                 }
                 frame.image_placements.push(ImagePlacement {
                     image: Arc::clone(image),
-                    area: corners.image_area(area),
+                    area: image.centered_in(corners.image_area(area)),
                     first_row: 0,
                     file: None,
                     terminal_id: None,
@@ -359,7 +364,7 @@ impl Fullscreen {
                         &preview, protocol, cell_size, inner,
                     )
                 });
-                (area, image)
+                (requested, image)
             });
         }
         frame.buffer.set_stringn(

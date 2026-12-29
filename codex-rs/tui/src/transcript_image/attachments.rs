@@ -159,23 +159,6 @@ impl Layout {
         layout
     }
 
-    pub(crate) fn fit_terminal(
-        mut self,
-        protocol: ImageProtocol,
-        cell_size: Option<(u32, u32)>,
-    ) -> Self {
-        if self.expanded
-            && protocol == ImageProtocol::Sixel
-            && let Some((w, h)) = cell_size
-        {
-            let edge = crate::image_decode::MAX_PREVIEW_EDGE;
-            self.columns = self.columns.min((edge / w.max(1)) as u16);
-            self.rows = self.rows.min((edge / h.max(1)) as u16);
-            self.height = self.rows + 1;
-        }
-        self
-    }
-
     /// Use spare columns for a single-line label without displacing a visible thumbnail.
     pub(crate) fn missing_label(
         &self,
@@ -237,6 +220,17 @@ impl Layout {
                 (rect, text, action)
             })
             .collect()
+    }
+}
+
+impl TranscriptImage {
+    pub(crate) fn centered_in(&self, area: Rect) -> Rect {
+        Rect::new(
+            area.x + (area.width - self.columns) / 2,
+            area.y + (area.height - self.rows) / 2,
+            self.columns,
+            self.rows,
+        )
     }
 }
 

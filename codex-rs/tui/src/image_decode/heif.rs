@@ -1,6 +1,5 @@
 //! [ag] Decode a HEIF primary image on the client that owns the attachment.
 
-use super::MAX_PREVIEW_EDGE;
 use super::Preview;
 use image::DynamicImage;
 use image::ImageBuffer;
@@ -64,11 +63,6 @@ pub(crate) fn preview_bytes(bytes: &[u8]) -> ImageResult<Preview> {
     }
     let image = decode(bytes)?;
     let size = (image.width(), image.height());
-    let image = if size.0.max(size.1) > MAX_PREVIEW_EDGE {
-        image.thumbnail(MAX_PREVIEW_EDGE, MAX_PREVIEW_EDGE)
-    } else {
-        image
-    };
     Ok(Preview { image, size })
 }
 

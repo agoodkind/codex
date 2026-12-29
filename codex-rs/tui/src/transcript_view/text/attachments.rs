@@ -247,8 +247,7 @@ impl TextLayout {
             attachments.len(),
             settings.rows.max(3),
             expanded,
-        )
-        .fit_terminal(protocol, cell_size);
+        );
         let area = Rect::new(2, 0, width, layout.height);
         let first = usize::from(!self.leading_blank_hidden && self.rows.len() > 1);
         let mut strip = Strip {
@@ -282,9 +281,10 @@ impl TextLayout {
             };
             let slot = strip.requests.len();
             if let Some(image) = cache.fitted(&request, inner.width) {
+                let placement = image.centered_in(inner);
                 self.embedded_images.push((
-                    strip.from_bottom + lines.len() - usize::from(tile.y),
-                    inner.x,
+                    strip.from_bottom + lines.len() - usize::from(placement.y),
+                    placement.x,
                     image,
                 ));
                 for (rect, label, action) in Corners::Preview
