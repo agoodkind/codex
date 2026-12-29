@@ -633,7 +633,7 @@ Before CLI compilation on Linux, Cargo builds and strips `bwrap`, the sandbox he
 
 Before packaging, each Linux job runs `codex --version` on the executable that it built. The release stops without publishing if that command fails.
 
-Windows x64 and ARM64 builds use native runners. Each Windows `.zip` archive includes `bin/codex.exe`, the command runner, sandbox setup, and the other runtime files from the matching OpenAI package. The workflow verifies the archive’s Sigstore bundle, extracts the archive on the matching Windows architecture, and checks the CLI version before publication.
+Windows x64 and ARM64 builds use native runners. Before the package builder checks the downloaded CLI, the Linux packaging job restores execute permission on that file. Each Windows `.zip` archive includes `bin/codex.exe`, the command runner, sandbox setup, and the other runtime files from the matching OpenAI package. The workflow verifies the archive’s Sigstore bundle, extracts the archive on the matching Windows architecture, and checks the CLI version before publication.
 
 Sigstore signs each Windows archive. The workflow updates the voice manifest with the checksum of the built executable.
 
