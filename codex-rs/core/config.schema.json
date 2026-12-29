@@ -3259,6 +3259,7 @@
       "enum": [
         "collapsed",
         "collapse_on_completion",
+        "latest_expanded",
         "expanded",
         "always_expanded"
       ],

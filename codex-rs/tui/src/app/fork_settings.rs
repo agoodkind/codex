@@ -469,18 +469,36 @@ mod tests {
             app.chat_widget.local_settings.tui.reasoning,
             reopened.tui.reasoning
         );
-        for (page, expected) in [
+        for (page, count, expected) in [
             (
                 Page::InlineReasoning,
+                5,
                 "Expanded by default, collapse on completion",
             ),
-            (Page::ReasoningStatus, "Stop hint only"),
+            (Page::ReasoningStatus, 4, "Stop hint only"),
         ] {
             let menu = fork::menu(page, &reopened);
             let current = menu.items.iter().find(|item| item.is_current).unwrap();
-            assert_eq!(menu.items.len(), 4);
+            assert_eq!(menu.items.len(), count);
             assert_eq!(current.name, expected);
         }
+        let menu = fork::menu(Page::InlineReasoning, &reopened);
+        let latest = menu
+            .items
+            .iter()
+            .find(|item| item.name == "Latest thought expanded")
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        latest.actions[0](&crate::app_event_sender::AppEventSender::new(tx));
+        let AppEvent::ForkSetting(event) = rx.try_recv()? else {
+            panic!("Expected a fork setting event");
+        };
+        app.handle_fork_setting(&mut server, event).await;
+        let (reopened, _) = app.load_local_settings().await?;
+        assert_eq!(
+            reopened.tui.reasoning.inline,
+            InlineReasoningMode::LatestExpanded
+        );
         let saved = std::fs::read(path.as_path())?;
         for (page, value) in [
             (Page::Compaction, "100"),

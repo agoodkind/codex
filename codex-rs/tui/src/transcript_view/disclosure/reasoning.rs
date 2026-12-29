@@ -27,7 +27,8 @@ impl Disclosure {
 
     pub(in crate::transcript_view) fn apply_reasoning_default(
         &mut self,
-        cell: &dyn HistoryCell,
+        cells: &[Arc<dyn HistoryCell>],
+        last: usize,
         ids: &[String],
     ) {
         let Some(id) = reasoning_id(ids) else {
@@ -38,7 +39,12 @@ impl Disclosure {
         }
         let open = match self.reasoning.mode {
             InlineReasoningMode::Collapsed => false,
-            InlineReasoningMode::CollapseOnCompletion => cell.as_any().is::<InlineReasoning>(),
+            InlineReasoningMode::CollapseOnCompletion => {
+                cells[last].as_any().is::<InlineReasoning>()
+            }
+            InlineReasoningMode::LatestExpanded => !cells[last + 1..]
+                .iter()
+                .any(|cell| InlineReasoning::from_cell(cell.as_ref()).is_some()),
             InlineReasoningMode::Expanded | InlineReasoningMode::AlwaysExpanded => true,
         };
         if open {

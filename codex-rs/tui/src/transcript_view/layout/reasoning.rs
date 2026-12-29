@@ -48,17 +48,14 @@ impl TranscriptView {
                 break;
             }
         }
+        // The first summary owns the toggle. The last summary determines the group's default.
+        let ids = self.disclosure.control_ids(first.as_ref());
+        self.disclosure.apply_reasoning_default(cells, last, &ids);
         if last == index {
             return None;
         }
 
-        // The first item owns the toggle. The last item determines whether the group is live.
-        let mut presentation = self.activity_presentation(
-            self.disclosure.control_ids(first.as_ref()),
-            cells[last].as_ref(),
-            full_content,
-            self.mode,
-        );
+        let mut presentation = self.activity_presentation(ids, full_content, self.mode);
         presentation.separated = index > 0;
         Some(self.cache.get_with_members(
             first,

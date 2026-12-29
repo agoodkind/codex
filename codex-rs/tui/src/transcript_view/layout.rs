@@ -225,17 +225,15 @@ impl TranscriptView {
         full_content: bool,
         mode: HistoryRenderMode,
     ) -> CellPresentation {
-        self.activity_presentation(self.disclosure.control_ids(cell), cell, full_content, mode)
+        self.activity_presentation(self.disclosure.control_ids(cell), full_content, mode)
     }
 
     fn activity_presentation(
         &mut self,
         ids: Vec<String>,
-        last: &dyn HistoryCell,
         full_content: bool,
         mode: HistoryRenderMode,
     ) -> CellPresentation {
-        self.disclosure.apply_reasoning_default(last, &ids);
         let disclosure = !self.detailed && mode == HistoryRenderMode::Rich && !ids.is_empty();
         let manually_expanded = self.disclosure.is_expanded(&ids);
         let reveal_image = ids.is_empty() || manually_expanded || self.detailed;

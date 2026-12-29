@@ -76,6 +76,7 @@ fn ag_adjacent_thoughts_follow_streaming_and_completion() {
     for mode in [
         Mode::Collapsed,
         Mode::CollapseOnCompletion,
+        Mode::LatestExpanded,
         Mode::Expanded,
         Mode::AlwaysExpanded,
     ] {
@@ -142,6 +143,67 @@ fn ag_adjacent_thoughts_split_when_intervening_work_opens() {
     assert!(opened.contains("▸ Thought for 1s"), "{opened}");
     assert!(opened.contains("▸ Thought for 6s"), "{opened}");
     assert!(!opened.contains("Thought for 7s"), "{opened}");
+
+    view.set_inline_reasoning_mode(Mode::LatestExpanded);
+    let split = turn_screen(&mut view, &cells);
+    assert!(!split.contains("Reviewing files."), "{split}");
+    assert!(split.contains("Reviewing results."), "{split}");
+    toggle(&mut view, &cells, "Worked for");
+    let grouped = turn_screen(&mut view, &cells);
+    assert!(grouped.contains("▾ Thought for 7s"), "{grouped}");
+    assert!(grouped.contains("Reviewing files."), "{grouped}");
+    assert!(grouped.contains("Reviewing results."), "{grouped}");
+}
+
+#[test]
+fn ag_latest_thought_stays_open_until_the_next_thought() {
+    let mut view = TranscriptView::default();
+    view.set_inline_reasoning_mode(Mode::LatestExpanded);
+    let mut cells = vec![
+        prompt("Check the files"),
+        thought("files", 1000, Some(2000)),
+    ];
+    for id in ["first", "second"] {
+        cells.push(Arc::new(crate::history_cell::new_web_search_call(
+            id.into(),
+            id.into(),
+            codex_app_server_protocol::WebSearchAction::Other,
+        )));
+        view.sync_turn_details(&cells, true, None);
+        let screen = turn_screen(&mut view, &cells);
+        assert!(screen.contains("Reviewing files."), "{screen}");
+    }
+    cells.push(assistant_message(
+        "Done.",
+        Some(codex_protocol::models::MessagePhase::FinalAnswer),
+    ));
+    cells.push(Arc::new(crate::history_cell::FinalMessageSeparator::new(
+        Some(10),
+        None,
+    )));
+    cells.push(prompt("Check the tests"));
+    view.sync_turn_details(&cells, true, None);
+    let screen = turn_screen(&mut view, &cells);
+    assert!(screen.contains("Reviewing files."), "{screen}");
+
+    cells.push(thought("tests", 3000, None));
+    view.sync_turn_details(&cells, true, None);
+    let screen = turn_screen(&mut view, &cells);
+    assert!(screen.contains("▸ Thought for 1s"), "{screen}");
+    assert!(!screen.contains("Reviewing files."), "{screen}");
+    assert!(screen.contains("Reviewing tests."), "{screen}");
+    toggle(&mut view, &cells, "Thought for 1s");
+    toggle(&mut view, &cells, "Thinking");
+    let screen = turn_screen(&mut view, &cells);
+    assert!(screen.contains("Reviewing files."), "{screen}");
+    assert!(!screen.contains("Reviewing tests."), "{screen}");
+
+    let mut reopened = TranscriptView::default();
+    reopened.set_inline_reasoning_mode(Mode::LatestExpanded);
+    reopened.sync_turn_details(&cells, true, None);
+    let screen = turn_screen(&mut reopened, &cells);
+    assert!(!screen.contains("Reviewing files."), "{screen}");
+    assert!(screen.contains("Reviewing tests."), "{screen}");
 }
 
 #[test]
@@ -162,6 +224,8 @@ fn ag_inline_reasoning_modes_follow_the_summary_through_completion() {
         (Mode::Collapsed, "▸ Thinking", "▸ Thought", false),
         (Mode::Collapsed, "▸ Thinking", "▾ Thought", true),
         (Mode::CollapseOnCompletion, "▾ Thinking", "▸ Thought", false),
+        (Mode::LatestExpanded, "▾ Thinking", "▾ Thought", false),
+        (Mode::LatestExpanded, "▾ Thinking", "▸ Thought", true),
         (Mode::Expanded, "▾ Thinking", "▾ Thought", false),
         (Mode::Expanded, "▾ Thinking", "▸ Thought", true),
         (Mode::AlwaysExpanded, "Thinking", "Thought", false),

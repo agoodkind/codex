@@ -56,7 +56,7 @@ const TAB: &[(Page, &str, &str)] = &[
     (
         InlineReasoning,
         "Choose when to expand reasoning summaries in full-screen chat",
-        "thinking thought collapsed expanded inline tui.reasoning.inline",
+        "thinking latest thought collapsed expanded inline tui.reasoning.inline",
     ),
     (
         ReasoningStatus,
@@ -211,6 +211,7 @@ fn inline_label(mode: InlineReasoningMode) -> &'static str {
     match mode {
         InlineReasoningMode::Collapsed => "Collapsed by default",
         InlineReasoningMode::CollapseOnCompletion => "Expanded by default, collapse on completion",
+        InlineReasoningMode::LatestExpanded => "Latest thought expanded",
         InlineReasoningMode::Expanded => "Expanded by default",
         InlineReasoningMode::AlwaysExpanded => "Always expanded",
     }
@@ -314,6 +315,7 @@ pub(crate) fn menu(page: Page, settings: &LocalSettings) -> SelectionViewParams 
                 InlineReasoningMode::CollapseOnCompletion,
                 "collapse_on_completion",
             ),
+            (InlineReasoningMode::LatestExpanded, "latest_expanded"),
             (InlineReasoningMode::Expanded, "expanded"),
             (InlineReasoningMode::AlwaysExpanded, "always_expanded"),
         ]
