@@ -170,7 +170,7 @@ impl TextLayout {
         cell_size: Option<(u32, u32)>,
         cache: &mut TranscriptImages,
     ) -> Option<Arc<Self>> {
-        let needs_update = self.tools.iter().any(|tool| {
+        let needs_update = self.tools.iter().enumerate().any(|(slot, tool)| {
             let Content::Image {
                 request, preview, ..
             } = &tool.content
@@ -178,9 +178,12 @@ impl TextLayout {
                 return false;
             };
             request.as_ref().is_none_or(|req| {
+                let mut updated = req.as_ref().clone();
+                let columns = cache.size_preview(&mut updated, slot, self.image_width());
                 req.protocol != protocol
                     || req.cell_size != cell_size
-                    || (preview.is_none() && cache.fitted(req, self.image_width()).is_some())
+                    || req.tile != updated.tile
+                    || (preview.is_none() && cache.fitted(req, columns).is_some())
             })
         });
         if !needs_update {
@@ -200,7 +203,7 @@ impl TextLayout {
     ) {
         let columns = self.image_width();
         let mut changed = false;
-        for tool in &mut self.tools {
+        for (slot, tool) in self.tools.iter_mut().enumerate() {
             let Content::Image {
                 data,
                 request,
@@ -209,7 +212,8 @@ impl TextLayout {
             else {
                 continue;
             };
-            let req = Request {
+            let mut req = Request {
+                tile: None,
                 reply: cell.map(Arc::downgrade),
                 source: Source::Data(Arc::downgrade(data)),
                 columns,
@@ -218,7 +222,8 @@ impl TextLayout {
                 cell_size,
             };
             changed |= preview.is_some();
-            *preview = cache.fitted(&req, columns);
+            let width = cache.size_preview(&mut req, slot, columns);
+            *preview = cache.fitted(&req, width);
             changed |= preview.is_some();
             *request = Some(Box::new(req));
             self.has_markdown_images = true;
@@ -242,18 +247,22 @@ impl TextLayout {
             })
     }
 
-    pub(super) fn tool_regions(&self) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>)> {
+    pub(super) fn tool_regions(
+        &self,
+    ) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>, &Request)> {
         let header = self.disclosure_row().unwrap_or_default();
         self.tools
             .iter()
             .filter_map(move |tool| match &tool.content {
                 Content::Image {
                     preview: Some(image),
+                    request: Some(request),
                     ..
                 } if image.columns <= self.image_width() => Some((
                     header + tool.relative,
                     self.width - self.image_width(),
                     image,
+                    request.as_ref(),
                 )),
                 _ => None,
             })

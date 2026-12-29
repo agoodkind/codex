@@ -120,6 +120,7 @@ ratatui = { workspace = true, features = [
 ] }
 ratatui-macros = { workspace = true }
 regex-lite = { workspace = true }
+resvg = { workspace = true }
 rmcp = { workspace = true, features = ["server", "transport-streamable-http-server"] }
 semver = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

@@ -19,11 +19,14 @@ const CACHE_SIZE: usize = 32;
 
 mod source; // [ag] Decode inline images without opening a file.
 pub(super) use source::Source;
+mod tiles; // [ag] Use the composer layout for interactive transcript images.
+use tiles::Tile;
 
 #[derive(Clone)]
 pub(super) struct Request {
     pub(super) reply: Option<Weak<dyn HistoryCell>>,
     pub(super) source: Source,
+    pub(super) tile: Option<Tile>,
     pub(super) columns: u16,
     pub(super) kind: PreviewKind,
     pub(super) protocol: ImageProtocol,
@@ -39,6 +42,7 @@ impl PartialEq for Request {
         };
         owner_matches
             && self.source == other.source
+            && self.tile.map(|tile| tile.layout) == other.tile.map(|tile| tile.layout)
             && self.columns == other.columns
             && self.kind == other.kind
             && self.protocol == other.protocol
@@ -54,6 +58,7 @@ struct Pixels {
 
 #[derive(Default)]
 pub(super) struct TranscriptImages {
+    pub(super) previews: super::text::attachments::Settings,
     cache: Vec<(Request, Pixels)>,
     loading: ImageLoader<(Request, Pixels)>,
 }
@@ -125,6 +130,7 @@ impl TranscriptImages {
         // A held layout records its missing size so it can refresh when
         // dimensions arrive. Only start decoding once the raster can fit.
         let visible: Vec<_> = visible
+            .filter(|r| r.tile.is_none_or(|tile| tile.layout.visible > 0))
             .filter(|r| r.protocol != ImageProtocol::Sixel || r.cell_size.is_some())
             .collect();
         let Some(&request) = visible
@@ -146,8 +152,8 @@ impl TranscriptImages {
         let generated = request.independent_of_workspace();
         let allowed = async move { generated || local_workspace.await };
         self.loading.start(frames, allowed, move || {
-            if let Some(pixels) = request.user_pixels() {
-                // [ag] Reuse this view's authorized loader.
+            if let Some(pixels) = request.tile_pixels() {
+                // [ag] Decode tiles only after the workspace check.
                 return (request, pixels);
             }
             let file = request

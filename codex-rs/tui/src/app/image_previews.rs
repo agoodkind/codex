@@ -4,11 +4,13 @@ use crate::app_server_session::AppServerSession;
 use crate::custom_terminal::Frame;
 use crate::pets::ImageProtocol;
 use crate::transcript_image::ImagePlacement;
-use crate::transcript_image::TranscriptImage;
 use crate::transcript_image::attachments::Action;
 use crate::transcript_image::attachments::Attachment;
 use crate::transcript_image::attachments::Corners;
 use crate::transcript_image::attachments::Hit;
+use crate::transcript_image::attachments::Overlay;
+use crate::transcript_image::attachments::Owner;
+use crate::transcript_image::attachments::Surface;
 use crate::transcript_image::background::ImageLoader;
 use crate::tui::FrameRequester;
 use crate::tui::Tui;
@@ -21,6 +23,7 @@ use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::widgets::Clear;
 use ratatui::widgets::Widget;
+#[cfg(test)]
 use std::sync::Arc;
 
 mod external;
@@ -29,17 +32,34 @@ mod tests;
 
 #[derive(Default)]
 pub(crate) struct Viewer {
+    overlay: Overlay,
     selection: Option<Hit>,
     fullscreen: Option<Fullscreen>,
     pressed: Option<Hit>,
 }
 
+impl Viewer {
+    pub(super) fn selected_image(&self) -> Option<(Owner, Attachment)> {
+        let hit = self.selection.as_ref()?;
+        Some((hit.owner?, hit.attachment.clone()))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct FullscreenSize {
+    area: Rect,
+    protocol: ImageProtocol,
+    cell_size: Option<(u32, u32)>,
+}
+
+type FullscreenFrame = (FullscreenSize, Option<(Rect, Vec<ImagePlacement>)>);
+
 struct Fullscreen {
     source: Attachment,
     image_area: Option<Rect>,
     pressed: Option<Action>,
-    loading: ImageLoader<(Rect, Option<Arc<TranscriptImage>>)>,
-    ready: Option<(Rect, Option<Arc<TranscriptImage>>)>,
+    loading: ImageLoader<FullscreenFrame>,
+    ready: Option<FullscreenFrame>,
 }
 
 impl App {
@@ -48,7 +68,7 @@ impl App {
         let rows = chat.local_settings.tui.image_preview_size.rows();
         let viewer = &mut chat.fork.previews;
         let selected = viewer.selection.as_ref();
-        let sent = selected.and_then(|hit| Some((hit.owner?, hit.attachment.clone())));
+        let sent = viewer.selected_image();
         if let Some(images) = &mut chat.composer_images {
             images.draft.preferred = rows;
             images.draft.interactive = interactive;
@@ -240,16 +260,36 @@ impl App {
         };
         let cell_size = self.transcript_view.cell_size;
         let point = mouse.map(|mouse| Position::new(mouse.column, mouse.row));
-        if let Some(view) = &mut self.chat_widget.fork.previews.fullscreen {
-            view.paint(frame, frames, protocol, cell_size, point);
-        } else if let Some(point) = point {
-            if let Some(images) = &self.chat_widget.composer_images {
-                for hit in images.draft.hits.borrow().iter() {
-                    hit.paint(point, frame.buffer);
-                }
-            }
-            for hit in self.transcript_view.preview_hits() {
-                hit.paint(point, frame.buffer);
+        let viewer = &mut self.chat_widget.fork.previews;
+        if let Some(view) = &mut viewer.fullscreen {
+            view.paint(frame, frames, protocol, cell_size);
+        } else if let Some(point) = point
+            && let Some(hit) = self.attachment_hit(point.x, point.y)
+        {
+            if let Some(placement) = frame
+                .image_placements
+                .iter_mut()
+                .find(|placement| placement.area == hit.hover)
+            {
+                let corners = if hit.owner.is_none() {
+                    Corners::Draft
+                } else {
+                    Corners::Preview
+                };
+                placement.image = self
+                    .chat_widget
+                    .fork
+                    .previews
+                    .overlay
+                    .show(&placement.image, corners);
+            } else if hit.action == Action::Remove {
+                // A failed draft attachment has a text label and no image.
+                frame.buffer.set_string(
+                    hit.area.x,
+                    hit.area.y,
+                    crate::sidebar_tab_strip::CLOSE_GLYPH,
+                    crate::style::secondary_text_style(),
+                );
             }
         }
     }
@@ -269,8 +309,8 @@ impl Fullscreen {
             .and_then(|area| {
                 self.corners()
                     .buttons(area)
-                    .find(|(rect, _, _)| rect.contains((x, y).into()))
-                    .map(|(_, _, action)| action)
+                    .find(|(rect, _)| rect.contains((x, y).into()))
+                    .map(|(_, action)| action)
             })
             .unwrap_or(Action::Toggle)
     }
@@ -281,85 +321,59 @@ impl Fullscreen {
         frames: &FrameRequester,
         protocol: ImageProtocol,
         cell_size: Option<(u32, u32)>,
-        point: Option<Position>,
     ) {
         let viewport = frame.area();
         self.image_area = None;
-        let mut area = Rect {
-            height: viewport.height.saturating_sub(1),
-            ..viewport
+        let requested = FullscreenSize {
+            area: viewport,
+            protocol,
+            cell_size,
         };
-        if area.width >= 20 && area.height >= 8 {
-            area = area.inner(ratatui::layout::Margin::new(2, 1));
-        }
-        if let (ImageProtocol::Sixel, Some((w, h))) = (protocol, cell_size) {
-            let edge = crate::image_decode::MAX_PREVIEW_EDGE;
-            area.width = area.width.min((edge / w.max(1)) as u16);
-            area.height = area.height.min((edge / h.max(1)) as u16);
-            area.x = viewport.x + (viewport.width - area.width) / 2;
-            area.y = viewport.y + (viewport.height.saturating_sub(1) - area.height) / 2;
-        }
         if viewport.is_empty() {
             return;
         }
         frame.image_placements.clear();
         frame.cursor_position = None;
+        Clear.render(viewport, frame.buffer);
         frame.buffer.set_style(
             viewport,
-            ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM),
+            ratatui::style::Style::default()
+                .bg(ratatui::style::Color::Rgb(0, 0, 0))
+                .fg(ratatui::style::Color::White),
         );
-        Clear.render(area, frame.buffer);
-        let footer = Rect::new(viewport.x, viewport.bottom() - 1, viewport.width, 1);
-        Clear.render(footer, frame.buffer);
         if let Some(result) = self.loading.poll() {
             self.ready = Some(result);
         }
         let mut hint = "Loading image   Esc to return";
-        if let Some((size, image)) = &self.ready
-            && *size == area
+        if let Some((size, loaded)) = &self.ready
+            && *size == requested
         {
-            if let Some(image) = image {
-                let corners = self.corners();
-                let hovered = point.is_some_and(|point| area.contains(point));
-                if hovered {
-                    for (button, glyph, _) in corners.buttons(area) {
-                        frame.buffer.set_string(
-                            button.x,
-                            button.y,
-                            glyph,
-                            ratatui::style::Style::default()
-                                .add_modifier(ratatui::style::Modifier::BOLD),
-                        );
-                    }
-                }
-                frame.image_placements.push(ImagePlacement {
-                    image: Arc::clone(image),
-                    area: corners.image_area(area),
-                    first_row: 0,
-                    file: None,
-                    terminal_id: None,
-                });
-                self.image_area = Some(area);
-                hint = if !hovered {
-                    "Esc to return"
-                } else if matches!(self.source, Attachment::Draft(_)) {
-                    "× Remove attachment   ↗ Open externally   Esc to return"
-                } else {
-                    "↗ Open externally   Click elsewhere or press Esc to return"
-                };
+            if let Some((area, placements)) = loaded {
+                frame
+                    .image_placements
+                    .extend(placements.iter().map(ImagePlacement::registration));
+                self.image_area = Some(*area);
+                return;
             } else {
                 hint = "Cannot load image   Esc to return";
             }
-        } else if !area.is_empty() && !self.loading.is_loading() {
+        } else if !self.loading.is_loading() {
+            let corners = self.corners();
             let source = self.source.clone();
-            let inner = self.corners().image_area(area);
             self.loading.start(frames, async { true }, move || {
                 let image = source.preview().and_then(|preview| {
                     crate::transcript_image::attachments::render_attachment(
-                        &preview, protocol, cell_size, inner,
+                        &preview,
+                        protocol,
+                        cell_size,
+                        viewport,
+                        Surface::Lightbox,
                     )
                 });
-                (area, image)
+                (
+                    requested,
+                    image.map(|image| corners.lightbox(image, viewport)),
+                )
             });
         }
         frame.buffer.set_stringn(

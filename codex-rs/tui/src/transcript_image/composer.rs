@@ -9,6 +9,7 @@ use super::attachments::Action;
 use super::attachments::Attachment;
 use super::attachments::Corners;
 use super::attachments::Hit;
+use super::attachments::Surface;
 use image::Rgba;
 use image::RgbaImage;
 use ratatui::buffer::Buffer;
@@ -27,6 +28,10 @@ use crate::tui::FrameRequester;
 // Six columns by three rows is square with typical 8 × 16 pixel cells.
 const WIDTH: u16 = 6;
 const HEIGHT: u16 = 3;
+const MAX_ATTACHMENT_PIXELS: u32 = 8_000_000;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct TileStyle {
@@ -42,6 +47,7 @@ pub(crate) struct ComposerImages {
     style: TileStyle,
     pub(crate) draft: super::attachments::Draft,
     extent: std::cell::Cell<(u16, u16)>,
+    available: std::cell::Cell<u16>,
     frames: FrameRequester,
     loading: RefCell<ImageLoader<(ImageFile, TileStyle, Tile)>>,
     cache: RefCell<HashMap<ImageFile, Tile>>,
@@ -75,6 +81,7 @@ impl ComposerImages {
             frames: frames.clone(),
             draft: Default::default(),
             extent: Default::default(),
+            available: Default::default(),
             loading: previous.map(|old| old.loading).unwrap_or_default(),
             cache: RefCell::default(),
             placements: RefCell::default(),
@@ -88,10 +95,16 @@ impl ComposerImages {
         available: u16,
         images: &[LocalImageAttachment],
     ) -> u16 {
-        self.draft
-            .layout(width, available, images.iter())
-            .fit_terminal(self.style.protocol, Some(self.style.cell_size))
-            .height
+        let layout = self.draft.layout(width, available, images.iter());
+        self.available.set(available);
+        if self.extent.get() == (layout.columns, layout.rows) && !self.loading.borrow().is_loading()
+        {
+            let cache = self.cache.borrow();
+            if let Some(rows) = cache.values().flatten().map(|image| image.rows).max() {
+                return layout.height.min(rows + 1);
+            }
+        }
+        layout.height
     }
 
     pub(crate) fn render(
@@ -128,15 +141,13 @@ impl ComposerImages {
         }
         let layout = self
             .draft
-            .layout(area.width, area.height, ordered.iter().copied())
-            .fit_terminal(self.style.protocol, Some(self.style.cell_size));
+            .layout(area.width, self.available.get(), ordered.iter().copied());
         let corners = if self.draft.interactive {
             Corners::Draft
         } else {
             Corners::Hidden
         };
-        let inner = corners.image_area(layout.tile(area, layout.start));
-        let extent = (inner.width, inner.height);
+        let extent = (layout.columns, layout.rows);
         let current = TileStyle {
             extent,
             ..self.style
@@ -150,7 +161,6 @@ impl ComposerImages {
         {
             previous.insert(file, tile);
         }
-        let size = current.tile_size();
         let mut missing = Vec::new();
         for (slot, attachment) in ordered
             .into_iter()
@@ -168,12 +178,11 @@ impl ComposerImages {
                     failed = tile.is_none();
                     return tile.clone();
                 }
-                let size = size?;
                 let style = current;
                 loading.start(&self.frames, async { true }, move || {
                     let tile = file
                         .read_attachment()
-                        .map(|preview| Arc::new(style.make_tile(&preview, size)));
+                        .and_then(|preview| style.make_tile(&preview, Surface::Inline));
                     (file, style, tile)
                 });
                 None
@@ -181,19 +190,15 @@ impl ComposerImages {
             let mut tile = Rect::new(x, area.y, layout.columns, layout.rows);
             if let Some(image) = image {
                 let source = Attachment::Draft(Arc::new(attachment.clone()));
-                let hover = layout.hover_area(tile);
-                hits.push(Hit {
-                    owner: None,
-                    hover,
-                    label: "",
-                    area: corners.image_area(tile),
-                    attachment: source.clone(),
-                    action: Action::Toggle,
-                });
-                for (rect, text, action) in corners.buttons(tile).chain(layout.controls(area)) {
+                tile.width = image.columns;
+                tile.height = image.rows;
+                if tile.bottom() > area.bottom() {
+                    self.frames.schedule_frame();
+                    return;
+                }
+                for (rect, action) in corners.targets(tile) {
                     hits.push(Hit {
-                        hover,
-                        label: text,
+                        hover: tile,
                         owner: None,
                         area: rect,
                         attachment: source.clone(),
@@ -202,7 +207,7 @@ impl ComposerImages {
                 }
                 placements.push(ImagePlacement {
                     image,
-                    area: corners.image_area(tile),
+                    area: tile,
                     first_row: 0,
                     file: None,
                     terminal_id: None,
@@ -213,22 +218,30 @@ impl ComposerImages {
             }
             x = tile.right().saturating_add(1);
         }
+        if let Some(rows) = placements.iter().map(|image| image.area.height).max()
+            && rows + 1 != area.height
+            && !loading.is_loading()
+        {
+            self.frames.schedule_frame();
+        }
         if !placements.is_empty() {
             for ((column, label), tile, attachment) in missing {
-                if let Some((button, glyph, action)) = corners
-                    .buttons(tile)
-                    .find(|(_, _, action)| *action == Action::Remove)
-                {
+                if corners == Corners::Draft && tile.width > 0 {
+                    let button = Rect::new(tile.x, tile.y, 1, 1);
                     hits.push(Hit {
                         hover: tile,
-                        label: glyph,
                         owner: None,
                         area: button,
-                        action,
+                        action: Action::Remove,
                         attachment: Attachment::Draft(Arc::new(attachment.clone())),
                     });
                 }
-                buf.set_string(column, area.y + layout.rows / 2, label, style);
+                buf.set_string(
+                    column,
+                    area.y + area.height.min(layout.rows) / 2,
+                    label,
+                    style,
+                );
             }
         }
         if layout.hidden > 0 {
@@ -238,50 +251,95 @@ impl ComposerImages {
 }
 
 impl TileStyle {
-    fn tile_size(&self) -> Option<(u32, u32)> {
-        let (cell_width, cell_height) = self.cell_size;
-        let width = u32::from(self.extent.0).checked_mul(cell_width)?;
-        let height = u32::from(self.extent.1).checked_mul(cell_height)?;
-        let scale = width
-            .max(height)
-            .div_ceil(crate::image_decode::MAX_PREVIEW_EDGE)
-            .max(1);
-        // Kitty scales the raster to the tile. Sixel must paint at the physical cell size.
-        if scale > 1 && self.protocol == ImageProtocol::Sixel {
-            return None;
-        }
-        Some(((width / scale).max(3), (height / scale).max(3)))
+    fn native_size(&self) -> Option<(u32, u32)> {
+        let width = u32::from(self.extent.0).checked_mul(self.cell_size.0)?;
+        let height = u32::from(self.extent.1).checked_mul(self.cell_size.1)?;
+        (width >= 3 && height >= 3).then_some((width, height))
     }
 
-    fn make_tile(&self, preview: &Preview, (width, height): (u32, u32)) -> TranscriptImage {
+    // Use the original dimensions even when the decoder sampled a large file.
+    fn content_size((w, h): (u32, u32), width: u32, height: u32) -> (u32, u32) {
+        let scale = (f64::from(width - 2) / f64::from(w))
+            .min(f64::from(height - 2) / f64::from(h))
+            .min(1.0);
+        let fit = |axis: u32| ((f64::from(axis) * scale).round() as u32).max(1);
+        (fit(w), fit(h))
+    }
+
+    fn fit_tile(&mut self, source: (u32, u32), surface: Surface) -> Option<(u32, u32)> {
+        let (width, height) = self.native_size()?;
+        let budget = u64::from(MAX_ATTACHMENT_PIXELS);
+        if surface == Surface::Lightbox && u64::from(width) * u64::from(height) <= budget {
+            return Some((width, height));
+        }
+
+        // Discard unused margins before sacrificing image detail.
+        let (w, h) = Self::content_size(source, width, height);
+        let cells = |pixels: u32, cell: u32| (pixels + 2).div_ceil(cell) as u16;
         let (cell_width, cell_height) = self.cell_size;
-        let pixels = preview.thumbnail(width - 2, height - 2).into_rgba8();
-        let (r, g, b) = self.background;
-        let contrast = if crate::color::is_light(self.background) {
-            0
+        let mut extent = (cells(w, cell_width), cells(h, cell_height));
+        if surface == Surface::Inline {
+            // Keep the controls usable even when the source is smaller than one cell.
+            extent.0 = extent.0.max(WIDTH.min(self.extent.0));
+            extent.1 = extent.1.max(2.min(self.extent.1));
+        }
+        self.extent = extent;
+        let (width, height) = self.native_size()?;
+        let count = u64::from(width) * u64::from(height);
+        if count <= budget {
+            return Some((width, height));
+        }
+
+        let ratio = (f64::from(MAX_ATTACHMENT_PIXELS) / count as f64).sqrt();
+        let width = ((f64::from(width) * ratio) as u32).clamp(3, MAX_ATTACHMENT_PIXELS / 3);
+        let height = ((f64::from(height) * ratio) as u32).clamp(3, MAX_ATTACHMENT_PIXELS / width);
+        // Kitty scales a placement. Sixel needs an exact number of cells.
+        if self.protocol == ImageProtocol::Sixel {
+            self.extent = ((width / cell_width) as u16, (height / cell_height) as u16);
+            return self.native_size();
+        }
+        Some((width, height))
+    }
+
+    fn make_tile(mut self, preview: &Preview, surface: Surface) -> Tile {
+        let (width, height) = self.fit_tile(preview.size, surface)?;
+        let (cell_width, cell_height) = self.cell_size;
+        let (w, h) = Self::content_size(preview.size, width, height);
+        let pixels = preview.image.thumbnail_exact(w, h).into_rgba8();
+        let mut tile = if surface == Surface::Lightbox {
+            RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 255]))
         } else {
-            255
+            RgbaImage::new(width, height)
         };
-        let (red, green, blue) = crate::color::blend(
-            (contrast, contrast, contrast),
-            self.background,
-            /*alpha*/ 0.45,
-        );
-        let edge = Rgba([red, green, blue, 255]);
-        let mut tile = RgbaImage::from_fn(width, height, |x, y| {
-            if x == 0 || y == 0 || x == width - 1 || y == height - 1 {
-                edge
+        let left = (width - pixels.width()) / 2;
+        let top = (height - pixels.height()) / 2;
+        if surface == Surface::Inline {
+            // Fill the control area for tiny originals without enlarging their pixels.
+            let (r, g, b) = self.background;
+            let contrast = if crate::color::is_light(self.background) {
+                0
             } else {
-                Rgba([r, g, b, 255])
+                255
+            };
+            let (red, green, blue) =
+                crate::color::blend((contrast, contrast, contrast), self.background, 0.45);
+            let edge = Rgba([red, green, blue, 255]);
+            let inset_x = if self.extent.0 <= WIDTH { 0 } else { left - 1 };
+            let inset_y = if self.extent.1 <= 2 { 0 } else { top - 1 };
+            let right = width - 1 - inset_x;
+            let bottom = height - 1 - inset_y;
+            for y in inset_y..=bottom {
+                for x in inset_x..=right {
+                    tile[(x, y)] = if x == inset_x || x == right || y == inset_y || y == bottom {
+                        edge
+                    } else {
+                        Rgba([r, g, b, 255])
+                    };
+                }
             }
-        });
-        image::imageops::overlay(
-            &mut tile,
-            &pixels,
-            i64::from((width - pixels.width()) / 2),
-            i64::from((height - pixels.height()) / 2),
-        );
-        TranscriptImage {
+        }
+        image::imageops::overlay(&mut tile, &pixels, i64::from(left), i64::from(top));
+        Some(Arc::new(TranscriptImage {
             protocol: self.protocol,
             survives_history_insertion: self.protocol.survives_history_insertion(),
             columns: self.extent.0,
@@ -289,7 +347,7 @@ impl TileStyle {
             pixels: tile,
             cell_width,
             cell_height,
-        }
+        }))
     }
 }
 
@@ -299,6 +357,7 @@ impl TileStyle {
         protocol: ImageProtocol,
         cell_size: (u32, u32),
         area: Rect,
+        surface: Surface,
     ) -> Option<Arc<TranscriptImage>> {
         let style = Self {
             protocol,
@@ -308,6 +367,6 @@ impl TileStyle {
                 .map(crate::style::user_message_bg_rgb)
                 .unwrap_or((48, 48, 48)),
         };
-        Some(Arc::new(style.make_tile(preview, style.tile_size()?)))
+        style.make_tile(preview, surface)
     }
 }

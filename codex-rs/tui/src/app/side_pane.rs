@@ -548,6 +548,10 @@ impl SidePaneLayout {
         peer.sync_owned_transcript(area.width, settings, keymap);
         let widget = &peer.chat_widget;
         let view = &mut peer.transcript_view;
+        view.configure_previews(
+            settings.tui.image_preview_size.rows(),
+            widget.fork.previews.selected_image(),
+        );
         // Keep the live composer's bottom hint row blank on the inactive side.
         let hint_rows = 1;
         let composer_height = if watch_only {

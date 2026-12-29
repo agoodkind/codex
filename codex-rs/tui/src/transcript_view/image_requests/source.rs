@@ -2,8 +2,8 @@
 use super::*;
 use crate::history_cell::UserHistoryCell;
 use crate::transcript_image::attachments::Attachment;
+use crate::transcript_image::attachments::Surface;
 use crate::transcript_image::attachments::render_attachment;
-use base64::Engine;
 use ratatui::layout::Rect;
 
 #[cfg(test)]
@@ -52,47 +52,46 @@ impl Request {
     }
 
     pub(in crate::transcript_view) fn attachment(&self) -> Option<Attachment> {
-        let Source::User { index, .. } = self.source else {
-            return None;
-        };
-        let cell = self.reply.as_ref()?.upgrade()?;
-        let user = cell.as_any().downcast_ref::<UserHistoryCell>()?;
-        user.attachment_at(index)
+        match &self.source {
+            Source::User { index, .. } => {
+                let cell = self.reply.as_ref()?.upgrade()?;
+                let user = cell.as_any().downcast_ref::<UserHistoryCell>()?;
+                user.attachment_at(*index)
+            }
+            Source::File(path) => Some(Attachment::File(Arc::clone(path))),
+            Source::Data(data) => Some(Attachment::Data(data.upgrade()?)),
+        }
     }
 
-    pub(super) fn user_pixels(&self) -> Option<Pixels> {
-        let Source::User { rows, .. } = self.source else {
-            return None;
+    pub(super) fn tile_pixels(&self) -> Option<Pixels> {
+        let rows = match self.source {
+            Source::User { rows, .. } => rows,
+            _ => self.tile?.layout.rows,
         };
+        let file = self.source.file();
         let tile = Rect::new(0, 0, self.columns, rows);
         let fitted = self
             .attachment()
             .and_then(|attachment| attachment.preview())
-            .and_then(|preview| render_attachment(&preview, self.protocol, self.cell_size, tile))
+            .and_then(|preview| {
+                render_attachment(
+                    &preview,
+                    self.protocol,
+                    self.cell_size,
+                    tile,
+                    Surface::Inline,
+                )
+            })
             .map(|image| (self.columns, image));
         Some(Pixels {
-            file: None,
+            file,
             preview: None,
             fitted,
         })
     }
 
     pub(super) fn inline_preview(&self) -> Option<PreparedImage> {
-        let Source::Data(data) = &self.source else {
-            return None;
-        };
-        let data = data.upgrade()?;
-        let bytes = if data.starts_with("data:image/") {
-            data.split_once(";base64,")?.1
-        } else {
-            data.as_ref()
-        };
-        if bytes.len() > base64::encoded_len(32 * 1024 * 1024, true)? {
-            return None;
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(bytes)
-            .ok()?;
+        let bytes = self.attachment()?.embedded_bytes()?;
         let preview =
             crate::image_decode::decode_preview(&bytes, image::guess_format(&bytes).ok()?).ok()?;
         PreparedImage::fit_for_cells(
