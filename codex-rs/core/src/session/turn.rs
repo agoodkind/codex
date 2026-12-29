@@ -440,6 +440,9 @@ pub(crate) async fn run_turn(
     required_servers.dedup();
 
     // run_turn owns the step used to seed context and make the first sampling request.
+    // [ag] Include the original terminal's chat tools in the first recovery request.
+    sess.wait_for_recovered_terminal(&turn_context, &cancellation_token)
+        .await;
     let first_step_context = match sess
         .capture_step_context_with_required_mcp_servers(
             Arc::clone(&turn_context),

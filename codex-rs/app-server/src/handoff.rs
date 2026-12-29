@@ -14,6 +14,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use uuid::Uuid;
 
+pub(crate) struct VerifiedTurn {
+    pub(crate) turn: codex_app_server_transport::daemon_recovery::InterruptedTurn,
+    pub(crate) exited_ms: u64,
+    pub(crate) terminal_owner: Option<codex_core::active_turn_record::TerminalOwner>,
+}
+
 pub(crate) fn question_id(thread: ThreadId, question: Uuid) -> RequestId {
     RequestId::String(format!("question:{thread}:{question}"))
 }

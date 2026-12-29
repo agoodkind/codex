@@ -1,8 +1,10 @@
 //! [ag] Verify a saved turn against the writer that the updater just retired.
 
+use super::VerifiedTurn;
 use codex_app_server_transport::daemon_recovery::InterruptedTurn;
 use codex_app_server_transport::daemon_recovery::UpgradeContext;
 use codex_core::active_turn_record::Recorder;
+use codex_core::active_turn_record::TerminalOwner;
 use codex_core::config::Config;
 use codex_extension_api::ThreadStartInput;
 use codex_protocol::ThreadId;
@@ -20,6 +22,8 @@ struct Saved {
     thread_id: ThreadId,
     turn_id: String,
     turn: InterruptedTurn,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal_owner: Option<TerminalOwner>,
 }
 
 pub(crate) struct TurnRecovery {
@@ -63,6 +67,7 @@ impl TurnRecovery {
                 writer: writer.clone(),
                 thread_id: active.thread_id,
                 turn_id: active.turn_id.clone(),
+                terminal_owner: active.terminal_owner,
                 turn: InterruptedTurn {
                     turn_id: active.turn_id,
                     client_turn_id: active.options.client_turn_id,
@@ -105,7 +110,7 @@ impl TurnRecovery {
         id: &str,
         expected: Option<&str>,
         state: Option<&codex_state::StateRuntime>,
-    ) -> anyhow::Result<Option<(InterruptedTurn, u64)>> {
+    ) -> anyhow::Result<Option<VerifiedTurn>> {
         let Some(source) = self.predecessor.get() else {
             return Ok(None);
         };
@@ -131,7 +136,7 @@ impl Saved {
         source: &Predecessor,
         id: ThreadId,
         expected: Option<&str>,
-    ) -> Option<(InterruptedTurn, u64)> {
+    ) -> Option<VerifiedTurn> {
         if self.writer != source.writer
             || self.thread_id != id
             || self.turn_id != self.turn.turn_id
@@ -148,7 +153,11 @@ impl Saved {
             operations: Vec::new(),
             children: Vec::new(),
         });
-        Some((turn, source.exited_ms))
+        Some(VerifiedTurn {
+            turn,
+            exited_ms: source.exited_ms,
+            terminal_owner: self.terminal_owner,
+        })
     }
 }
 
