@@ -1,6 +1,6 @@
 """[ag] Resolve an upstream import in a local worktree.
 
-Run `start` on a new branch from main. Resolve the files that it lists, then run `finish`.
+Run `start` on the integration branch. Resolve the files that it lists, then run `finish`.
 """
 
 from __future__ import annotations
@@ -10,7 +10,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from releases import MARKER, WORKFLOWS, git, is_generated, records_snapshot
+from releases import (
+    DIFF3,
+    MARKER,
+    WORKFLOWS,
+    git,
+    is_generated,
+    records_snapshot,
+    resolve_files,
+)
 
 ROOT = Path(git("rev-parse", "--show-toplevel"))
 RUST = ROOT / "codex-rs"
@@ -46,13 +54,19 @@ def start(snapshot_ref: str) -> None:
     previous = git("rev-parse", f"{snapshot}^")
     if not records_snapshot("HEAD", previous):
         raise SystemExit(f"{MARKER} must contain {previous}. Start from the latest main.")
-    # Conflicts make this command fail. The list below reports them.
-    subprocess.run(
-        ["git", "cherry-pick", "--no-commit", snapshot],
+    pick = subprocess.run(
+        ["git", "-c", DIFF3, "cherry-pick", "--no-commit", snapshot],
         cwd=ROOT,
         capture_output=True,
         check=False,
     )
+    stages = git("ls-files", "--unmerged", "-z")
+    if pick.returncode and (pick.returncode != 1 or not stages):
+        raise SystemExit(pick.stderr.decode().strip())
+    resolved, _ = resolve_files(stages, "HEAD", snapshot)
+    for path, content in resolved.items():
+        (ROOT / path).write_bytes(content)
+        git("--literal-pathspecs", "add", "--", path)
     git("restore", "--source=HEAD", "--staged", "--worktree", "--", WORKFLOWS)
     (ROOT / MARKER).write_text(f"{snapshot}\n", encoding="utf-8")
     git("add", "--", MARKER)
