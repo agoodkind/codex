@@ -58,6 +58,27 @@ impl ModelReasoningSettings {
 }
 
 impl ModelProviderInfo {
+    /// Return the exports that authenticate requests to this provider.
+    pub fn credential_variables(&self) -> impl Iterator<Item = &str> {
+        let headers = self
+            .env_http_headers
+            .iter()
+            .flatten()
+            .filter_map(|(header, name)| {
+                matches!(
+                    header.to_ascii_lowercase().as_str(),
+                    "authorization"
+                        | "proxy-authorization"
+                        | "cookie"
+                        | "x-api-key"
+                        | "api-key"
+                        | "x-auth-token"
+                )
+                .then_some(name.as_str())
+            });
+        self.env_key.as_deref().into_iter().chain(headers)
+    }
+
     /// Display labels for a single account in the Providers tab.
     pub fn account_group(&self) -> Option<(&str, &str)> {
         Some((

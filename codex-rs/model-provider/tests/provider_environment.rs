@@ -10,6 +10,7 @@ use codex_model_provider_info::create_oss_provider_with_base_url;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::launch_environment::EnvironmentSnapshot;
+use codex_protocol::launch_environment::protect_credentials;
 use codex_protocol::launch_environment::publish;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -25,18 +26,27 @@ async fn ag_provider_uses_launch_credentials_for_models_and_inference() {
     let server = MockServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let mut info = create_oss_provider_with_base_url(&server.uri(), WireApi::Responses);
-    // PATH also exists in the test process. Removing it must not restore that value.
+    // The initial snapshot must not read the test process PATH.
     assert!(std::env::var_os("PATH").is_some());
     info.env_key = Some("PATH".into());
-    info.env_http_headers = Some(HashMap::from([("x-project".into(), "PROJECT".into())]));
+    info.env_http_headers = Some(HashMap::from([
+        ("x-project".into(), "PROJECT".into()),
+        ("X-Api-Key".into(), "GATEWAY".into()),
+    ]));
     let login =
         AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing());
     publish(HashMap::new());
+    protect_credentials(info.credential_variables());
     let provider = create_model_provider(info, Some(login));
     let models = provider.models_manager(home.path().into(), None);
     models.set_api_key_model_discovery_enabled(true);
     let factory = HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault);
     let request = || resolve_request(provider.as_ref(), None, None, factory.clone());
+    let error = request().await.err().expect("an absent key must fail");
+    assert!(matches!(error.details(), CodexErrorDetails::EnvVar(missing) if missing.var == "PATH"));
+    assert!(provider.auth_manager().is_none());
+    assert!(provider.info().build_header_map().unwrap().is_empty());
+
     let mut first = None;
     for value in ["first", "second"] {
         Mock::given(path("/models"))
@@ -50,6 +60,7 @@ async fn ag_provider_uses_launch_credentials_for_models_and_inference() {
             .await;
         publish(HashMap::from([
             ("PATH".into(), value.into()),
+            ("GATEWAY".into(), value.into()),
             ("PROJECT".into(), value.into()),
         ]));
         let catalog = models
@@ -72,11 +83,41 @@ async fn ag_provider_uses_launch_credentials_for_models_and_inference() {
         }
     }
 
-    publish(HashMap::new());
-    let error = request().await.err().expect("removed key must fail");
-    assert!(matches!(error.details(), CodexErrorDetails::EnvVar(missing) if missing.var == "PATH"));
-    assert!(provider.auth_manager().is_none());
-    assert!(provider.info().build_header_map().unwrap().is_empty());
+    for launch in [
+        HashMap::new(),
+        HashMap::from([
+            ("PATH".into(), String::new()),
+            ("GATEWAY".into(), "  ".into()),
+        ]),
+    ] {
+        publish(launch);
+        let setup = request().await.unwrap();
+        assert_eq!(
+            setup.api_auth.to_auth_headers().unwrap()["authorization"],
+            "Bearer second"
+        );
+        assert_eq!(setup.api_provider.headers["x-api-key"], "second");
+        let cached = models
+            .try_model_catalog_with_origins(RefreshStrategy::Offline, factory.clone())
+            .await
+            .unwrap();
+        assert_eq!(cached[0].slug.as_str(), "second");
+    }
+    // Changing a routing header must not reuse the previous project's catalog.
+    publish(HashMap::from([("PROJECT".into(), String::new())]));
+    let other_project = models
+        .try_model_catalog_with_origins(RefreshStrategy::Offline, factory.clone())
+        .await
+        .unwrap();
+    assert!(other_project.is_empty());
+    assert_eq!(EnvironmentSnapshot::current().vars()["PROJECT"], "");
+    assert!(
+        !provider
+            .info()
+            .build_header_map()
+            .unwrap()
+            .contains_key("x-project")
+    );
 
     let (turn, owner) = first.unwrap();
     // The second key must not overwrite the first key's disk cache.
