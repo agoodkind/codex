@@ -38,6 +38,8 @@ pub(super) struct PendingMcpCall {
 
 #[derive(Default)]
 pub(super) struct TranscriptState {
+    // [ag] Keep the streaming summary separate from active tools.
+    pub(super) reasoning: crate::history_cell::InlineReasoning,
     pub(super) active_cell: Option<Box<dyn HistoryCell>>,
     /// Background command rows awaiting an exit, even after turn cleanup or /stop.
     pub(super) pending_command_rows: std::collections::HashSet<String>,

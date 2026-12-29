@@ -35,7 +35,8 @@ impl ChatWidget {
     }
 
     pub(super) fn on_reasoning_item_started(&mut self, id: String) {
-        if self.status_state.reasoning_resume_turn_id.take().is_some()
+        if (self.status_state.reasoning_resume_turn_id.take().is_some()
+            || self.transcript.reasoning.live().is_some())
             && self.status_state.reasoning_item_id.as_ref() != Some(&id)
         {
             self.on_agent_reasoning_final();
@@ -410,11 +411,27 @@ impl ChatWidget {
         }
     }
 
+    // [ag] Only summary events update the inline preview.
+    pub(super) fn stream_summary(&mut self, text: &str) {
+        if self.config.hide_agent_reasoning || text.is_empty() {
+            return;
+        }
+        self.transcript.reasoning.append(&self.config.cwd, text);
+        self.bump_active_cell_revision();
+        self.request_redraw();
+    }
+
     pub(super) fn replace_reasoning_parts(
         &mut self,
         mut summary: Vec<String>,
         content: Vec<String>,
     ) {
+        if !self.config.hide_agent_reasoning {
+            self.transcript
+                .reasoning
+                .replace(&self.config.cwd, &summary);
+            self.bump_active_cell_revision();
+        }
         if self.config.show_raw_agent_reasoning {
             summary.extend(content);
         }
@@ -476,7 +493,10 @@ impl ChatWidget {
     }
 
     pub(super) fn on_agent_reasoning_final(&mut self) {
-        // At the end of a reasoning block, record transcript-only content.
+        let inline = std::mem::take(&mut self.transcript.reasoning);
+        if inline.live().is_some() {
+            self.bump_active_cell_revision();
+        }
         if !self.reasoning_buffer.is_empty() {
             self.reasoning_summary_parts
                 .push(std::mem::take(&mut self.reasoning_buffer));
@@ -496,8 +516,10 @@ impl ChatWidget {
             if let Some(id) = &self.status_state.reasoning_item_id {
                 cell.set_source_item_id(id.clone());
             }
+            cell.finish_inline(inline);
+            let hidden = cell.is_transcript_only();
             let cell: Box<dyn HistoryCell> = cell;
-            let result = match self.transcript.active_cell.as_mut() {
+            let result = match self.transcript.active_cell.as_mut().filter(|_| hidden) {
                 Some(active) => active.append_reasoning(cell),
                 None => Err(cell),
             };

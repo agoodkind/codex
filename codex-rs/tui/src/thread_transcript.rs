@@ -17,6 +17,7 @@ use crate::history_cell::split_reasoning_summary_parts;
 use crate::inline_visualization::MessageVisualizations;
 use crate::legacy_core::config::Config;
 use codex_app_server_protocol::Thread;
+use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::UserInput;
 use codex_protocol::ThreadId;
@@ -141,10 +142,10 @@ pub(crate) fn thread_to_transcript_cells(
         .turns
         .into_iter()
         .flat_map(|turn| {
-            let mut cells = thread_items_to_transcript_cells(
+            let mut cells = thread_entries_to_transcript_cells(
                 thread_id,
                 cwd.as_path(),
-                turn.items.into_iter().map(|entry| entry.payload),
+                turn.items,
                 raw_reasoning_visibility,
                 config,
             );
@@ -171,14 +172,48 @@ pub(crate) fn thread_items_to_transcript_cells(
     raw_reasoning_visibility: RawReasoningVisibility,
     config: Option<&Config>,
 ) -> TranscriptCells {
+    thread_entries_to_transcript_cells(
+        thread_id,
+        cwd,
+        items.into_iter().map(ThreadItem::untimed),
+        raw_reasoning_visibility,
+        config,
+    )
+}
+
+// [ag] Retain item timestamps when displaying saved summaries.
+pub(crate) fn thread_entries_to_transcript_cells(
+    thread_id: Option<ThreadId>,
+    cwd: &Path,
+    items: impl IntoIterator<Item = ThreadItem>,
+    raw_reasoning_visibility: RawReasoningVisibility,
+    config: Option<&Config>,
+) -> TranscriptCells {
     let visualizations = MessageVisualizations::new(config, thread_id);
     let mut cells: TranscriptCells = Vec::new();
     let mut pending = None;
-    for item in items {
-        if matches!(item, ThreadItemPayload::Reasoning { .. })
-            && let Some(group) = &mut pending
-        {
-            for cell in item_to_cells(item, cwd, raw_reasoning_visibility, &visualizations) {
+    for entry in items {
+        let item = entry.payload;
+        if let ThreadItemPayload::Reasoning { summary, .. } = &item {
+            let mut inline = crate::history_cell::InlineReasoning::default();
+            if config.is_some_and(|config| !config.hide_agent_reasoning) {
+                inline.replace(cwd, summary);
+                inline.timing(entry.started_at_ms, entry.completed_at_ms);
+            }
+            for cell in item_to_cells(
+                item,
+                cwd,
+                raw_reasoning_visibility,
+                &visualizations,
+                Some(inline),
+            ) {
+                if !is_hidden_activity_detail(&cell) {
+                    PendingActivity::flush(&mut pending, &mut cells);
+                }
+                let Some(group) = &mut pending else {
+                    cells.push(cell);
+                    continue;
+                };
                 match group {
                     PendingActivity::Computer(group) => group.group.push_detail(cell),
                     PendingActivity::Exploration(group) => group.group.push_detail(cell),
@@ -237,7 +272,8 @@ pub(crate) fn thread_items_to_transcript_cells(
                 }
             }
             item => {
-                let projected = item_to_cells(item, cwd, raw_reasoning_visibility, &visualizations);
+                let projected =
+                    item_to_cells(item, cwd, raw_reasoning_visibility, &visualizations, None);
                 if !projected.is_empty() {
                     PendingActivity::flush(&mut pending, &mut cells);
                     cells.extend(projected);
@@ -255,6 +291,7 @@ fn item_to_cells(
     cwd: &Path,
     raw_reasoning_visibility: RawReasoningVisibility,
     visualizations: &MessageVisualizations<'_>,
+    inline: Option<crate::history_cell::InlineReasoning>,
 ) -> TranscriptCells {
     let mut cells: TranscriptCells = Vec::new();
     match item {
@@ -356,6 +393,9 @@ fn item_to_cells(
                 let mut cell =
                     ReasoningSummaryCell::new(header, text, cwd, /*transcript_only*/ true);
                 cell.set_source_item_id(id);
+                if let Some(inline) = inline {
+                    cell.finish_inline(inline);
+                }
                 cells.push(Arc::new(cell));
             }
         }

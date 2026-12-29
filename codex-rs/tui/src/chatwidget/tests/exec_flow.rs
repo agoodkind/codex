@@ -298,6 +298,7 @@ async fn adjacent_exploration_groups_across_reasoning_live_and_replayed() {
     let mut renders = Vec::new();
     for replay in [false, true] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+        chat.config.hide_agent_reasoning = true;
         chat.on_task_started();
         for (id, script, exit_code) in [
             ("list", "ls missing", 1),

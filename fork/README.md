@@ -144,7 +144,9 @@ Highlight a model in `/model` to inspect its supported reasoning levels, preset,
 
 If a provider accepts summary requests but its catalog omits that capability, set `supports_summary = true` for that model. Include its supported effort levels and default in the same table. Set `model_reasoning_summary` at the top level to choose the level of detail.
 
-Codex uses readable summaries for live status updates and the expanded transcript. Some providers send the whole summary at once. Codex displays each part once and keeps encrypted reasoning private.
+Codex shows reasoning summaries in dim text between messages and tool calls. **Thinking** changes to **Thought for 12s** when a summary takes 12 seconds. If the provider sends the whole summary at once, Codex displays it once. If the chat lacks timing information, Codex shows **Thought**.
+
+Summaries stay visible when the turn ends and when the chat reopens. Set `hide_agent_reasoning = true` to hide them in chat. The status line and expanded transcript keep their existing behavior. Codex keeps encrypted reasoning private.
 
 In Plan mode, a reply can include an explanation followed by a proposed plan. Collapsing the work section keeps both visible even when the provider omits the message phase.
 
@@ -724,6 +726,8 @@ Fork Rust tests:
 | [Startup mode selection](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_startup_shift_tab_applies_to_first_turn_in_restored_mode`, `ag_failed_live_startup_switch_keeps_cli_prompt_and_pending_draft` |
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |
+| [Inline reasoning](../codex-rs/tui/src/chatwidget/tests/inline_reasoning_tests.rs) | The tests check streaming, elapsed time, replay, and hidden summaries. |
+| [Reasoning between tool calls](../codex-rs/tui/src/transcript_view/inline_reasoning_tests.rs) | The test checks visibility, selection, and Find after the turn ends. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests check command grouping, text selection, link positions, search highlights, diff colors, and image placement after scrolling. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |

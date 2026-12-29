@@ -117,6 +117,9 @@ impl ChatWidget {
         };
         self.remember_typed_reasoning_item(turn_id, &id);
         self.on_reasoning_item_started(id);
+        self.transcript
+            .reasoning
+            .timing(Some(started.started_at_ms), None);
         self.replace_reasoning_parts(summary, content);
         if let Some((summary, content)) = parts {
             self.replace_reasoning_parts(summary, content);
@@ -655,7 +658,13 @@ impl ChatWidget {
                     // A live prompt receipt can arrive before its turn's start event.
                     continue;
                 }
-                if trailing_reasoning_id.as_deref() == Some(item.id())
+                if matches!(item, ThreadItemPayload::Reasoning { .. }) {
+                    self.transcript
+                        .reasoning
+                        .timing(entry.started_at_ms, entry.completed_at_ms);
+                }
+                if !finished
+                    && trailing_reasoning_id.as_deref() == Some(item.id())
                     && let ThreadItemPayload::Reasoning {
                         id,
                         summary,
@@ -671,7 +680,7 @@ impl ChatWidget {
                                 summary: Vec::new(),
                                 content: Vec::new(),
                             },
-                            /*started_at_ms*/ 0,
+                            entry.started_at_ms.unwrap_or_default(),
                         ),
                         Some((summary, content)),
                     );

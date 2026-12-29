@@ -376,7 +376,7 @@ async fn completed_reasoning_stays_in_expanded_transcript_for_live_and_replay() 
             if let AppEvent::InsertHistoryCell(cell) = event {
                 compact.extend(cell.display_lines(/*width*/ 80));
                 expanded.extend(cell.transcript_lines(/*width*/ 80));
-                assert!(cell.raw_lines().is_empty());
+                assert!(!lines_to_single_string(&cell.raw_lines()).contains("private reasoning"));
             }
         }
         let rendered = format!(
@@ -390,7 +390,12 @@ async fn completed_reasoning_stays_in_expanded_transcript_for_live_and_replay() 
     assert_eq!(renders[0], renders[1]);
     insta::assert_snapshot!(renders[0], @r"
         Compact history:
-
+          Thought
+          Inspecting repository structure
+          Thought
+          Mapping the app structure
+          Thought
+          The playback clock preserves elapsed time.
         Live status:
         The playback clock preserves elapsed time.
         Expanded transcript:

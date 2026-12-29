@@ -143,6 +143,7 @@ impl ChatWidget {
         if self.mcp_startup_status.is_none() || !self.status_header_is_mcp_startup_owned() {
             self.set_status_header(String::from("Working"));
         }
+        self.transcript.reasoning = Default::default();
         self.reasoning_summary_parts.clear();
         self.reasoning_buffer.clear();
         self.reasoning_header = None;
@@ -171,7 +172,9 @@ impl ChatWidget {
         completion: Option<history_cell::FinalMessageSeparator>,
         from_replay: bool,
     ) {
-        if self.status_state.reasoning_resume_turn_id.is_some() {
+        if self.status_state.reasoning_resume_turn_id.is_some()
+            || self.transcript.reasoning.live().is_some()
+        {
             self.on_agent_reasoning_final();
         }
         self.input_queue.submit_pending_steers_after_interrupt = false;
@@ -385,7 +388,9 @@ impl ChatWidget {
         self.flush_answer_and_plan_streams();
         self.flush_interrupt_activity();
         self.finish_pending_tools();
-        if self.status_state.reasoning_resume_turn_id.is_some() {
+        if self.status_state.reasoning_resume_turn_id.is_some()
+            || self.transcript.reasoning.live().is_some()
+        {
             self.on_agent_reasoning_final();
         }
         self.status_state.reasoning_item_id = None;

@@ -1,5 +1,5 @@
 //! User, assistant, reasoning, and streaming message history cells.
-//! Completed reasoning is retained in the expanded transcript, not compact scrollback.
+//! The expanded transcript can include additional reasoning details.
 
 use super::markdown_render_cache::MarkdownRenderCache;
 use super::*;
@@ -363,6 +363,7 @@ fn wrap_user_message(
 
 #[derive(Debug)]
 pub(crate) struct ReasoningSummaryCell {
+    pub(super) inline: Option<InlineReasoning>,
     _header: String,
     content: String,
     /// Session cwd used to render local file links inside the reasoning body.
@@ -386,13 +387,14 @@ impl ReasoningSummaryCell {
     }
 
     pub(crate) fn is_transcript_only(&self) -> bool {
-        self.transcript_only
+        self.transcript_only && self.inline.is_none()
     }
 
     /// Create a reasoning summary cell that will render local file links relative to the session
     /// cwd active when the summary was recorded.
     pub(crate) fn new(header: String, content: String, cwd: &Path, transcript_only: bool) -> Self {
         Self {
+            inline: None,
             _header: header,
             content,
             cwd: cwd.to_path_buf(),
@@ -401,14 +403,18 @@ impl ReasoningSummaryCell {
         }
     }
 
-    fn lines(&self, width: u16) -> Vec<HyperlinkLine> {
+    pub(super) fn render_body(
+        content: &str,
+        cwd: &Path,
+        width: u16,
+        summary_style: Style,
+    ) -> Vec<HyperlinkLine> {
         let lines = crate::markdown_render::render_markdown_lines_with_width_and_cwd(
-            &self.content,
+            content,
             crate::width::usable_content_width_u16(width, /*reserved_cols*/ 2),
-            Some(self.cwd.as_path()),
+            Some(cwd),
         );
-        let summary_style = Style::default().dim().italic();
-        let summary_lines = lines
+        lines
             .into_iter()
             .map(|mut line| {
                 line.line.spans = line
@@ -422,8 +428,16 @@ impl ReasoningSummaryCell {
                 }
                 line
             })
-            .collect::<Vec<_>>();
+            .collect()
+    }
 
+    fn lines(&self, width: u16) -> Vec<HyperlinkLine> {
+        let summary_lines = Self::render_body(
+            &self.content,
+            &self.cwd,
+            width,
+            Style::default().dim().italic(),
+        );
         crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
             &summary_lines,
             RtOptions::new(width as usize)
@@ -439,7 +453,9 @@ impl HistoryCell for ReasoningSummaryCell {
     }
 
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        if self.transcript_only {
+        if let Some(inline) = &self.inline {
+            inline.display_hyperlink_lines(width)
+        } else if self.transcript_only {
             Vec::new()
         } else {
             self.lines(width)
@@ -455,7 +471,9 @@ impl HistoryCell for ReasoningSummaryCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        if self.transcript_only {
+        if let Some(inline) = &self.inline {
+            inline.raw_lines()
+        } else if self.transcript_only {
             Vec::new()
         } else {
             raw_lines_from_source(self.markdown_source().trim())

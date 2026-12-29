@@ -7,7 +7,6 @@ use crate::exec_cell::ExecCell;
 use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::AgentMessageCell;
 use crate::history_cell::FinalMessageSeparator;
-use crate::history_cell::ReasoningSummaryCell;
 use crate::history_cell::UserHistoryCell;
 use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
@@ -349,10 +348,7 @@ impl TurnDetails {
                 fold |= self.preview || separator.is_some();
             } else if fold
                 && phase != Some(&MessagePhase::PartialAnswer)
-                && (!calls.is_empty()
-                    || markdown.is_some()
-                    || any.is::<AgentMessageCell>()
-                    || any.is::<ReasoningSummaryCell>())
+                && (!calls.is_empty() || markdown.is_some() || any.is::<AgentMessageCell>())
             {
                 if self.preview {
                     rows[index].row = Some(TurnRow::Hidden);

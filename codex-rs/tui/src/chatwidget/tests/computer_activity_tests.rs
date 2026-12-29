@@ -69,6 +69,7 @@ async fn computer_activity_keeps_reasoning_in_order_live_and_replayed() {
     let mut outputs = Vec::new();
     for replay in [false, true] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+        chat.config.hide_agent_reasoning = true;
         for id in ["1", "2"] {
             let item = computer_item(id, McpToolCallStatus::Completed);
             if replay {
