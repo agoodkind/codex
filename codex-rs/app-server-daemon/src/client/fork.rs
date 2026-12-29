@@ -53,6 +53,7 @@ pub(crate) async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Resul
     .context("The daemon did not answer the idle restart request")?
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl UpdateRequest {
     // [ag] The first reply acknowledges a control request. Active turns can
     // take any amount of time after the daemon starts routing new work.

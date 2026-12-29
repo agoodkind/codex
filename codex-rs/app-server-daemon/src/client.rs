@@ -23,6 +23,7 @@ use tokio_tungstenite::client_async;
 use tokio_tungstenite::tungstenite::Message;
 
 // [ag] See fork.rs.
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 mod fork;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use fork::UpdateRequest;
@@ -83,7 +84,6 @@ async fn connect_at(socket_path: &Path, url: &str) -> Result<WebSocketStream<Uni
     Ok(websocket)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[cfg(windows)]
 pub(crate) async fn request_shutdown(socket_path: &Path, pid: u32) -> Result<()> {
     timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {

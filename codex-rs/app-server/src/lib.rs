@@ -229,7 +229,7 @@ enum ShutdownAction {
 #[derive(Clone, Copy)]
 enum ShutdownSignal {
     Forceable,
-    #[cfg(unix)]
+    // [ag] Daemon control requests also use graceful shutdown on Windows.
     GracefulOnly,
 }
 
