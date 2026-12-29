@@ -27,7 +27,7 @@ pub(super) struct Block {
 
 impl Detail {
     fn inset(self, width: u16) -> u16 {
-        let indent = (width / 4).min(4);
+        let indent = crate::history_cell::activity_preview::disclosure_indent(width);
         let columns = match self {
             Self::Plain => 0,
             Self::Result => indent + 2,

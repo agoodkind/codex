@@ -4,6 +4,7 @@
 //! Stable cells also invalidate when animation ticks, syntax themes, or terminal colors change.
 
 use crate::history_cell::ActivityDisclosure;
+use crate::history_cell::activity_preview::disclosure_indent;
 use crate::key_hint::ShortcutHint;
 use crate::keymap::KeymapContext;
 use std::sync::Weak;
@@ -98,7 +99,7 @@ pub(super) fn activity_layout(
             let mut label = format!("+ {count} {noun}");
             if let Some(shortcut) = shortcut {
                 let hint = format!(" ({} to expand)", shortcut.display_label());
-                let indent = usize::from(width / 4).min(/*other*/ 4);
+                let indent = usize::from(disclosure_indent(width));
                 if Line::from(format!("{label}{hint}")).width() + indent <= usize::from(width) {
                     label.push_str(&hint);
                 }

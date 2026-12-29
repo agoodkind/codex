@@ -4,16 +4,16 @@ expression: "snapshots.join(\"\\n\")"
 ---
 Hidden
 compact:
-  Thought
-  Read src/main.rs (src/main.rs:3).
+    Thought
+    Read src/main.rs (src/main.rs:3).
 
 detailed:
 • Read src/main.rs (src/main.rs:3).
 
 Visible
 compact:
-  Thought
-  Read src/main.rs (src/main.rs:3).
+    Thought
+    Read src/main.rs (src/main.rs:3).
 
 detailed:
 • Read src/main.rs (src/main.rs:3).

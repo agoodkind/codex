@@ -68,6 +68,50 @@ fn ag_inline_reasoning_modes_follow_the_summary_through_completion() {
 }
 
 #[test]
+fn ag_inline_reasoning_aligns_with_tool_arrows_when_wrapped() {
+    let cwd = std::path::Path::new(".");
+    let summary = vec!["Checking sources before running tests.".to_string()];
+    let mut inline = crate::history_cell::InlineReasoning::default();
+    inline.replace(cwd, &summary);
+    assert!(inline.reserve("summary"));
+    let mut completed = crate::history_cell::new_reasoning_summary_block(summary, cwd);
+    completed.set_source_item_id("summary".into());
+    completed.finish_inline(inline.clone());
+    let tool = Arc::new(crate::exec_cell::new_active_exec_command(
+        "test".into(),
+        vec!["just".into(), "test".into()],
+        Vec::new(),
+        codex_app_server_protocol::CommandExecutionSource::Agent,
+        None,
+        false,
+    ));
+    let live: Arc<dyn HistoryCell> = Arc::new(inline);
+    for (heading, thought) in [("Thinking", live), ("Thought", Arc::new(*completed))] {
+        let cells = vec![thought, tool.clone()];
+        let mut view = TranscriptView::default();
+        view.set_inline_reasoning_mode(Mode::AlwaysExpanded);
+        view.sync_turn_details(&cells, true, None);
+        for width in [32, 12] {
+            let screen = text(&render(&mut view, &cells, width, 24));
+            let arrow = screen
+                .lines()
+                .find_map(|line| line.find('▸'))
+                .expect("tool arrow");
+            let mut lines = screen.lines().filter(|line| !line.trim().is_empty());
+            let title = lines.next().expect("reasoning heading");
+            assert_eq!(title.find(heading), Some(arrow), "{screen}");
+            let body = lines
+                .take_while(|line| !line.contains('▸'))
+                .collect::<Vec<_>>();
+            assert!(body.len() > 1, "{screen}");
+            for line in body {
+                assert_eq!(line.len() - line.trim_start().len(), arrow, "{screen}");
+            }
+        }
+    }
+}
+
+#[test]
 fn ag_inline_reasoning_stays_visible_between_calls_and_after_completion() {
     let cwd = std::path::Path::new(".");
     let summary = vec!["Checking sources.".to_string()];
