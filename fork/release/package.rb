@@ -86,16 +86,20 @@ module Package
   # [ag] OpenAI's builder validates the standard layout before we add voice resources.
   def build_package(target, entrypoint, *resources)
     version = Release.build_version
+    suffix = File.extname(entrypoint)
+    cli = "#{CLI}#{suffix}"
     Release.run({ "CODEX_REPO_ROOT" => ROOT }, "python3", "#{ROOT}/scripts/build_codex_package.py",
       "--target", target, "--package-version", version, "--package-dir", "package",
       "--entrypoint-bin", entrypoint, "--strip", "none",
-      "--code-mode-host-bin", "upstream/bin/codex-code-mode-host",
-      "--exec-server-bin", "upstream/bin/codex-exec-server",
-      "--rg-bin", "upstream/codex-path/rg", *resources)
+      "--code-mode-host-bin", "upstream/bin/codex-code-mode-host#{suffix}",
+      "--exec-server-bin", "upstream/bin/codex-exec-server#{suffix}",
+      "--rg-bin", "upstream/codex-path/rg#{suffix}", *resources)
     FileUtils.cp_r("upstream/#{VOICE}", "package/#{VOICE}", preserve: true)
     Dir.chdir("package") do
       manifest = JSON.parse(File.read(MANIFEST))
-      manifest.fetch("sha256")[CLI] = Digest::SHA256.file(CLI).hexdigest
+      hashes = manifest.fetch("sha256")
+      hashes.fetch(cli)
+      hashes[cli] = Digest::SHA256.file(cli).hexdigest
       File.write(MANIFEST, JSON.pretty_generate(manifest) + "\n")
     end
   end
@@ -115,6 +119,8 @@ end
 
 if $PROGRAM_NAME == __FILE__
   case ARGV.fetch(0)
+  when "extract" then Package.prepare_package(ENV.fetch("TARGET"))
+  when "build" then Package.build_package(ENV.fetch("TARGET"), *ARGV.drop(1))
   when "prepare" then Package.prepare
   when "sign" then Package.sign
   when "assemble" then Package.assemble

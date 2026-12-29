@@ -488,7 +488,7 @@ To copy a saved or temporary side chat’s ID, open the **Session** tab and sele
 
 ## Updates
 
-Windows builds support starting, restarting, and stopping an installed daemon. The fork publishes releases for macOS and Linux. Only those platforms support replacing the daemon while preserving active turns.
+Windows builds support starting, restarting, and stopping an installed daemon. Only macOS and Linux support replacing the daemon while preserving active turns.
 
 At startup, Codex displays the running CLI version and update progress in the header. The header, `codex --version`, and the updater use the fork revision from the executable. During a build, **update** links to the release runs for pushes to `main`. If GitHub reports a failure or a delay of six hours, **update** links to the specific workflow run when Codex knows its ID. A linked version opens the integration pull request. Codex hides the build message while the conversation changes servers.
 
@@ -593,7 +593,7 @@ The hourly sync does not write generated files because that step compiles upstre
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Each job limits its `sccache` folder to 2 GiB, and `sccache` removes the least recently used results first. All four caches fit within GitHub’s 10 GB repository limit.
+Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs reserve less space per compiler cache than the test job so all five builds can reuse results within the repository’s 10 GB cache budget. GitHub evicts older entries first.
 
 [Linux toolchain setup](../.github/actions/fork-linux/action.yml) enables `use-tool-cache` to install Zig at a consistent path. With a stable compiler path, `sccache` can reuse C, C++, and assembly results across runs.
 
@@ -605,13 +605,13 @@ On pull requests, **Fork edit count** prints the number of upstream Rust files t
 
 Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
-The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. Mac and Linux packages and update metadata all use that version.
+The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. All five packages and the update metadata use that version.
 
 For each target, [Release Downloader](https://github.com/robinraju/release-downloader) downloads the OpenAI package for the workspace version. For Mac builds, [Install GitHub Release](https://github.com/jaxxstorm/action-install-gh-release) verifies the pinned SHA-256 digest before installing `rcodesign` on Linux ARM64.
 
-[Create Archive](https://github.com/ksm2/archive-action) packages the signed Mac CLI for notarization and creates release archives for all three targets. Each build calculates a SHA-256 checksum for its compressed archive.
+[Create Archive](https://github.com/ksm2/archive-action) packages the signed Mac CLI for notarization and creates release archives for all five targets. Each build calculates a SHA-256 checksum for its compressed archive.
 
-[Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
+[Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux and Windows signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 
 **Import release**, **Prepare version**, and **Update release status** share the `fork-status` concurrency group. GitHub Actions runs one of these jobs at a time. Each job can finish reading and updating `status.json` through [Record Codex status](../.github/actions/fork-status/action.yml) before the next job starts. GitHub rejects a write if the file has changed since the job read it.
 
@@ -621,23 +621,25 @@ OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the bi
 
 Cargo uses upstream release optimizations and skips debug line tables to reduce memory use. Fork packages omit those tables.
 
-Apple silicon, Linux x86-64, and Linux ARM64 releases share one **Build CLI** step. For each target, a single Cargo command uses four parallel jobs to compile dependencies and link `codex`.
+All five targets share one **Build CLI** step. For each target, a single Cargo command uses four parallel jobs to compile dependencies and link `codex`.
 
 Before CLI compilation on Linux, Cargo builds and strips `bwrap`, the sandbox helper. GitHub Actions calculates its checksum and stops if the checksum is empty. Codex embeds that checksum. Each Linux package includes both executables, plus other helpers and voice resources from OpenAI’s release. Each Linux archive has a Sigstore signature bundle.
 
 Before packaging, each Linux job runs `codex --version` on the executable that it built. The release stops without publishing if that command fails.
 
-Both Linux targets link with LLD.
+Windows x64 and ARM64 builds use native runners. Each Windows `.zip` archive includes `bin/codex.exe`, the command runner, sandbox setup, and the other runtime files from the matching OpenAI package. The workflow verifies the archive’s Sigstore bundle, extracts the archive on the matching Windows architecture, and checks the CLI version before publication.
 
-LLD runs ThinLTO for macOS and Linux releases. It caches each optimized module, and the next release reuses the modules that did not change. The `codex-release-stamp` crate compiles the version and commit ID into `codex`. In the executable crate, those values would make LLD optimize its four large modules again in every Linux release. The `codex-allocator` crate selects the memory allocator because LLD copies allocator functions into most modules.
+Sigstore signs each Windows archive. The workflow updates the voice manifest with the checksum of the built executable.
+
+LLD runs ThinLTO for all five release targets. It caches each optimized module, and the next release reuses the modules that did not change. The `codex-release-stamp` crate compiles the version and commit ID into `codex`. In the executable crate, those values would make LLD optimize its four large modules again in every Linux release. The `codex-allocator` crate selects the memory allocator because LLD copies allocator functions into most modules.
 
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
 An ARM64 call instruction can jump at most 128 MB, and the macOS executable contains more code than that. LLD adds small jumps called thunks for the longer calls. The release workflow sets `--slop_scale` to reserve more room for thunks. With LLD's default, the link can fail with `thunk range overrun`.
 
-For ARM64, the release workflow also passes `--no-dynamic-linker`. Without that option, LLD records the musl loader in the static executable, and the executable cannot start.
+For Linux ARM64, the release workflow also passes `--no-dynamic-linker`. Without that option, LLD records the musl loader in the static executable, and the executable cannot start.
 
-GitHub Actions reports elapsed time, CPU use, and peak memory for each complete CLI build. A Linux control group measures each build and its `sccache` server together. Peak memory includes file cache. Each fully occupied CPU counts as 100% usage.
+GitHub Actions reports elapsed time, CPU use, and peak memory for macOS and Linux CLI builds. A Linux control group measures each build and its `sccache` server together. Peak memory includes file cache. Each fully occupied CPU counts as 100% usage.
 
 Peak process RSS shows how much physical memory a single process under Cargo used at its peak. This measurement excludes the separate cache server.
 

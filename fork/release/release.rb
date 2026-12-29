@@ -11,6 +11,10 @@ module Release
     x86_64-unknown-linux-musl
     aarch64-unknown-linux-musl
   ].freeze
+  WINDOWS = %w[
+    x86_64-pc-windows-msvc
+    aarch64-pc-windows-msvc
+  ].freeze
   REVISION_SEPARATOR = "+ag."
   WORKSPACE = "codex-rs/Cargo.toml"
 
@@ -49,22 +53,30 @@ module Release
 
   def checksum
     target = ENV.fetch("TARGET")
+    ext = ENV.fetch("ARCHIVE_EXT", "tar.gz")
     architecture = target.split("-").first
-    output(architecture, Digest::SHA256.file("codex-#{target}.tar.gz").hexdigest)
+    output(architecture, Digest::SHA256.file("codex-#{target}.#{ext}").hexdigest)
+  end
+
+  def checksums(targets, prefix)
+    targets.to_h do |target|
+      architecture = target.split("-").first.upcase
+      [target, ENV.fetch("#{prefix}_#{architecture}")]
+    end
   end
 
   def manifest
     version = build_version
     base, revision = version.split(REVISION_SEPARATOR, 2)
     digest = ENV.fetch("VERIFIED_SHA")
+    linux = checksums(LINUX, "VERIFIED_SHA")
+    windows = checksums(WINDOWS, "WINDOWS_SHA")
     sums = ["#{digest}  #{ARCHIVE}"]
-
-    linux = LINUX.to_h do |target|
-      archive = "codex-#{target}.tar.gz"
-      architecture = target.split("-").first.upcase
-      sha = ENV.fetch("VERIFIED_SHA_#{architecture}")
-      sums << "#{sha}  #{archive}"
-      [target, sha]
+    linux.each do |target, sha|
+      sums << "#{sha}  codex-#{target}.tar.gz"
+    end
+    windows.each do |target, sha|
+      sums << "#{sha}  codex-#{target}.zip"
     end
 
     metadata = {
@@ -72,7 +84,8 @@ module Release
       revision: Integer(revision),
       tag: "v#{version}",
       sha256: digest,
-      linux: linux
+      linux: linux,
+      windows: windows
     }
     File.write("manifest.json", JSON.pretty_generate(metadata) + "\n")
     File.write("SHA256SUMS", sums.join("\n") + "\n")
