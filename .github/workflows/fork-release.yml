@@ -298,7 +298,6 @@ jobs:
     timeout-minutes: 180
     env:
       TARGET: ${{ matrix.target }}
-      ARCHIVE_EXT: zip
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       CARGO_TOOL: cargo
       STABLE_GIT_COMMIT: ${{ github.sha }}
@@ -344,6 +343,7 @@ jobs:
       aarch64: ${{ steps.checksum.outputs.aarch64 }}
     env:
       TARGET: ${{ matrix.target }}
+      ARCHIVE_EXT: zip
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - *checkout
@@ -354,6 +354,8 @@ jobs:
           path: cli
       - name: Extract upstream package
         run: ruby fork/release/package.rb extract
+      - name: Restore execute permission on the downloaded Windows CLI
+        run: chmod 755 cli/codex.exe
       - name: Assemble Windows package
         run: >-
           ruby fork/release/package.rb build cli/codex.exe
