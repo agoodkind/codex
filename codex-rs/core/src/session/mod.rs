@@ -316,6 +316,8 @@ pub(crate) use sampling_interrupt::SamplingInterrupt;
 pub(crate) mod command_approval;
 #[allow(clippy::module_inception)]
 pub(crate) mod session;
+// [ag] A terminal reaction can complete a model turn.
+pub(crate) mod reaction;
 // [ag] Preserve side chat history for standalone forks.
 pub(crate) mod side_chat;
 pub(crate) mod startup_prewarm;
@@ -7215,6 +7217,7 @@ impl Session {
         }
         // Existing clients use this accepted input item to identify delegated turns.
         // The realtime receipt adds provenance without changing that live contract.
+        reaction::confirm_target(turn_context, user_message_item.client_id.as_deref()); // [ag]
         let turn_item = TurnItem::UserMessage(user_message_item);
         self.emit_turn_item_started(turn_context, &turn_item).await;
         self.emit_turn_item_completed_with_metadata(

@@ -194,6 +194,14 @@ pub(crate) fn thread_entries_to_transcript_cells(
     let mut pending = None;
     for entry in items {
         let item = entry.payload;
+        if let Some(reaction) = crate::history_cell::reactions::Reaction::from_item(&item) {
+            if let Some((index, prompt)) = reaction.target(&cells)
+                && let Some(updated) = prompt.with_reaction(reaction.emoji)
+            {
+                cells[index] = updated;
+            }
+            continue;
+        }
         if let ThreadItemPayload::Reasoning { summary, .. } = &item {
             let mut inline = crate::history_cell::InlineReasoning::default();
             if config.is_some_and(|config| !config.hide_agent_reasoning) {

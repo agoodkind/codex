@@ -262,7 +262,7 @@ impl AppServerSession {
                             thread_id: thread_id.to_string(),
                             input: items.clone(),
                             client_user_message_id: client_user_message_id.clone(),
-                            responsesapi_client_metadata: None,
+                            responsesapi_client_metadata: self.reaction_metadata(), // [ag]
                         },
                     };
                     let response = self

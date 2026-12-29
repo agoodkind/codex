@@ -6,7 +6,7 @@ expression: "render(&panel, 140)"
   Configuration
   Changes save automatically
 
-   Appearance   Notifications   Input   Sessions   Text selection
+   Appearance   Notifications   Input   Sessions   Text selection   Fork
 
 › Automatic recaps           [ ] Off              Prepare recaps while the terminal is unfocused
   Session picker layout      Dense ›              Choose tighter rows or a roomier list when resuming and forking conversations
@@ -15,5 +15,10 @@ expression: "render(&panel, 140)"
   Reasoning summary          Auto (default) ›     Choose the reasoning summary style for new chats on the connected server
   Collapse turn details      [ ] Off              Summarize tool calls in the conversation
   Auto-close Command Center  [ ] Off              Close the sidebar after you switch chats in /agents
+
+
+
+
+
 
   left/right group · / search · enter toggle · esc clear search/close

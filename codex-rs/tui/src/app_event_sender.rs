@@ -239,6 +239,7 @@ impl AppEventSender {
                         | AppEvent::CommitRealtimeTranscriptHistory
                         | AppEvent::CompleteBackgroundCommand(_)
                         | AppEvent::UpdateInlineReasoning(..)
+                        | AppEvent::ReactToPrompt(_)
                         | AppEvent::ConsolidateAgentMessage { .. }
                         | AppEvent::ConsolidateProposedPlan(_)
                         | AppEvent::DiscardCloudFragment { .. }

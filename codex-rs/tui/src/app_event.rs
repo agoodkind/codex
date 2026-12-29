@@ -1655,6 +1655,8 @@ pub(crate) enum AppEvent {
     CompleteBackgroundCommand(Box<crate::exec_cell::ExecCell>),
     // [ag] Replace a live summary at its original transcript position.
     UpdateInlineReasoning(uuid::Uuid, Box<dyn HistoryCell>),
+    // [ag] Update the original sent prompt in the submitting view.
+    ReactToPrompt(crate::history_cell::reactions::Reaction),
     /// FIFO barrier after the completed turn's history insertions.
     TurnTipReady {
         thread_id: ThreadId,

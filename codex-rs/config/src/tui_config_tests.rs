@@ -183,6 +183,7 @@ fn empty_tui_table_uses_config_defaults() {
             show_tooltips: true,
             show_server_version_notice: true,
             auto_recap: true,
+            agent_reactions: true,
             question_esc_back: true,
             fullscreen_transcript: true,
             collapse_turn_details: true,

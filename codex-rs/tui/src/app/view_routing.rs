@@ -287,6 +287,7 @@ impl ThreadView {
                     .on_mcp_server_names(request_id, /*names*/ None);
             }
             AppEvent::ConsolidateAgentMessage { .. }
+            | AppEvent::ReactToPrompt(_)
             | AppEvent::ConsolidateProposedPlan(_)
             | AppEvent::DiscardCloudFragment { .. }
             | AppEvent::CorrectFlushedAgentMessage { .. } => {

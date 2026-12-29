@@ -39,6 +39,9 @@ mod fork;
 /// Host capture metadata belonging to one input, including steers within another turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserInputMetadata {
+    // [ag] Each submission opts in independently, including queued messages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_reactions: bool,
     // [ag] A restored queue cannot identify the original live client.
     #[serde(skip)]
     pub client_context: Option<std::collections::HashMap<String, String>>,

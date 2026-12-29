@@ -2679,6 +2679,7 @@ impl AppServerSession {
     ) -> Result<TurnStartResponse> {
         let mut params = TurnStartParams {
             client_context: self.fork.hook_context.clone(),
+            responsesapi_client_metadata_patch: self.reaction_metadata(), // [ag]
             thread_id: thread_id.to_string(),
             turn_trigger: Some(turn_trigger.to_string()),
             client_user_message_id: Some(client_user_message_id),
@@ -2756,7 +2757,7 @@ impl AppServerSession {
                     client_user_message_id: Some(client_user_message_id),
                     input: items,
                     responsesapi_client_metadata: None,
-                    responsesapi_client_metadata_patch: None,
+                    responsesapi_client_metadata_patch: self.reaction_metadata(), // [ag]
                     additional_context: None,
                     expected_turn_id: turn_id,
                 },

@@ -6,6 +6,9 @@ use crate::app_event::ConsolidationScrollbackReflow;
 use crate::history_cell::AgentMarkdownCell;
 use crate::terminal_hyperlinks::HyperlinkLine;
 
+// [ag] Apply reaction events to retained prompts.
+mod reactions;
+
 #[derive(Default)]
 pub(super) struct HistoryOutput<'a> {
     pub(super) overlay: Option<&'a mut Overlay>,
@@ -169,6 +172,7 @@ impl ThreadView {
         cwd: &Path,
     ) -> StreamOutcome {
         let reflow = match event {
+            AppEvent::ReactToPrompt(reaction) => return self.react_to_prompt(output, reaction),
             AppEvent::ConsolidateAgentMessage {
                 emitted_cells,
                 phase,

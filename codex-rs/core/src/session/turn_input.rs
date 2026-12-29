@@ -513,6 +513,7 @@ fn take_input_metadata(
     };
     UserInputMetadata {
         native_realtime_origin,
+        agent_reactions: super::reaction::take_preference(metadata), // [ag]
         // [ag] Keep the prompt hook context with its input, even during a steer.
         client_context: request.start.client_context.take(),
         used_dictation: patch.or(replacement).and_then(|value| value.parse().ok()),

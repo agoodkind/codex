@@ -59,6 +59,8 @@ pub mod plan_tool;
 pub mod protocol;
 pub mod realtime;
 pub mod request_permissions;
+// [ag] Terminal chat reactions.
+pub mod reaction;
 pub mod request_user_input;
 pub mod review_format;
 pub mod sandbox;

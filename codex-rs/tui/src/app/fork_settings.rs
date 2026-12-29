@@ -333,6 +333,11 @@ impl App {
         }
         for (key, view) in self.thread_views.iter_mut() {
             let chat = &mut view.chat_widget;
+            if page == Page::AgentReactions {
+                chat.local_settings.tui.agent_reactions = resolved.tui.agent_reactions;
+                chat.config_panel_tui.agent_reactions = resolved.tui.agent_reactions;
+                continue;
+            }
             // The terminal uses one display preference across all connected backends.
             if matches!(page, Page::InlineReasoning | Page::ReasoningStatus) {
                 chat.local_settings.tui.reasoning = resolved.tui.reasoning;
@@ -381,7 +386,7 @@ fn local_edit(
     }
     let value =
         match page {
-            Page::Suggestions => toml_edit::value(text.parse::<bool>()?),
+            Page::AgentReactions | Page::Suggestions => toml_edit::value(text.parse::<bool>()?),
             Page::InlineReasoning => {
                 serde_json::from_value::<InlineReasoningMode>(serde_json::json!(text))?;
                 toml_edit::value(text)
@@ -408,6 +413,9 @@ fn local_edit(
         };
     Ok(ConfigEdit::SetPath { segments, value })
 }
+
+#[cfg(test)]
+mod agent_reactions_tests;
 
 #[cfg(test)]
 mod model_preference_tests;

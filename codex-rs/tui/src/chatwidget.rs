@@ -1602,8 +1602,8 @@ impl ChatWidget {
     fn on_user_message_display(&mut self, display: UserMessageDisplay) {
         self.last_rendered_user_message_display = Some(display.clone());
         self.last_rendered_user_message_client_id = None;
-        let cloud = self.transcript.replayed_cloud_text.is_some();
-        let cloud_prompt_id = self.transcript.cloud_prompt_id.take().filter(|_| cloud);
+        // [ag] Local prompts also need the submission ID for reactions.
+        let cloud_prompt_id = self.transcript.cloud_prompt_id.take();
         if !display.message.trim().is_empty()
             || !display.text_elements.is_empty()
             || !display.local_images.is_empty()

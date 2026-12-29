@@ -71,6 +71,10 @@ pub(super) async fn try_submit_user_turn(
     };
     let settings_supported = app_server.thread_settings_update_supported;
     let start_settings = || turn_start_settings(app, thread_id, op, settings_supported);
+    // [ag] Only ordinary terminal prompts can display an agent reaction.
+    app_server.fork.agent_reactions = is_user_prompt
+        && app.local_settings.tui.agent_reactions
+        && app_server.thread_params_mode() != crate::ThreadParamsMode::Cloud;
     let result = app_server
         .submit_user_message(
             thread_id,

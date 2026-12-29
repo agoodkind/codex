@@ -3208,6 +3208,7 @@ dependencies = [
  "ctor 0.6.3",
  "dirs",
  "dunce",
+ "emojis",
  "eventsource-stream",
  "futures",
  "http 1.4.0",

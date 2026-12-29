@@ -100,6 +100,7 @@ codex-utils-stream-parser = { workspace = true }
 codex-windows-sandbox = { package = "codex-windows-sandbox", path = "../windows-sandbox-rs" }
 dirs = { workspace = true }
 dunce = { workspace = true }
+emojis = "0.9.1"
 eventsource-stream = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }

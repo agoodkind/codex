@@ -42,6 +42,19 @@ The fork closes the tool host when the conversation releases its connection. If 
 
 Open `/config` and choose **Fork**. Search with **/** to find a setting across tabs. The tab includes questions, suggestions, background models, chat titles, compaction, prompt hooks, provider accounts, and the stash shortcut. Local macOS sessions can also manage Keychain access here when Codex uses Keychain for MCP credentials.
 
+### Emoji and agent reactions
+
+Type `:` at the start of a draft or after a space or newline. The picker shows common emoji above the draft. Type part of a name or shortcode to narrow the list. Use Up and Down to select an emoji. Enter or Tab inserts it without sending the message. Escape keeps the typed text.
+
+When the terminal and server support reactions, the agent can use `react_to_message` to end a turn with one emoji. The terminal shows the reaction on the bottom edge of the latest sent user message near the right corner. Reopening a saved chat restores the reaction. Codex displays an ordinary reply containing only an emoji as a separate message.
+
+**Agent reactions** defaults to On. Turn it off to prevent new reactions. The picker and saved reactions remain visible.
+
+```toml
+[tui]
+agent_reactions = false
+```
+
 ### Questions
 
 Choose how Codex asks for a decision. These settings enable questions in both Plan and Default modes.
@@ -612,7 +625,10 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
-| Fork settings | `ag_fork_settings_save_and_reopen`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
+| Fork settings | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
+| [Emoji picker](../codex-rs/tui/src/bottom_pane/chat_composer/emoji_tests.rs) | The tests check search, selection, literal colons, and placement above the draft. |
+| [Reaction display](../codex-rs/tui/src/app/tests/reaction_tests.rs) | The tests check live updates, duplicate events, history, and terminal resizing. |
+| [Agent reactions](../codex-rs/app-server/tests/suite/v2/turn_reactions.rs) | The tests check whether each message permits reactions and whether a reaction ends the turn without a reply. |
 | [Pending questions](../codex-rs/tui/src/chatwidget/tests/question_turn_end_tests/fork.rs) | `ag_unanswered_questions_survive_turn_end_and_accept_a_late_answer`, `ag_skip_reports_the_question_without_starting_a_turn`, `ag_last_skip_does_not_send_or_queue_earlier_drafts` |
 | Provider configuration and navigation | `ag_provider_entries_merge_models_by_id`, `ag_provider_tables_and_lists_load_the_same_accounts`, `ag_provider_entries_reject_duplicates_and_old_models`, `ag_provider_edits_keep_the_format_of_the_file`, `ag_provider_picker_browses_accounts_without_switching_chats`, `ag_provider_picker_skips_single_group_and_selects_exact_account` |
 | Compaction settings and commands | `ag_compact_keep_percent_accepts_zero_through_ninety_nine`, `ag_compact_keep_percent_dispatches_one_override`, `ag_compact_rejects_invalid_percent_before_starting`, `ag_queued_compact_keep_percent_dispatches_after_active_turn` |

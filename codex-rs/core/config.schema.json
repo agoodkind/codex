@@ -6111,6 +6111,11 @@
       "additionalProperties": false,
       "description": "Collection of settings that are specific to the TUI.",
       "properties": {
+        "agent_reactions": {
+          "default": true,
+          "description": "Allow the agent to react to the latest user message with an emoji.",
+          "type": "boolean"
+        },
         "agents_overview_grouping": {
           "allOf": [
             {
