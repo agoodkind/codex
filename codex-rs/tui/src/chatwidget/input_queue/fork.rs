@@ -25,6 +25,8 @@ const FLASH_DURATION: Duration = Duration::from_secs(3);
 pub(in crate::chatwidget) struct QueueForkState {
     /// Combine waiting messages when the interrupt that sends them completes.
     combine_after_interrupt: bool,
+    /// Only recovered inputs can participate in automatic receipt checks.
+    pub(in crate::chatwidget) recovery_ids: HashSet<String>,
 }
 
 /// A steer can leave the server only before the model reads it.
@@ -44,7 +46,9 @@ fn is_shell_command(message: &QueuedUserMessage) -> bool {
 
 /// The server may already have these messages. Only a receipt can settle them.
 fn awaits_receipt(message: &QueuedUserMessage) -> bool {
-    message.is_unconfirmed() || matches!(message.delivery, MessageDelivery::AwaitingAttachment(_))
+    !matches!(message.delivery, MessageDelivery::ReviewRequired(_))
+        && (message.is_unconfirmed()
+            || matches!(message.delivery, MessageDelivery::AwaitingAttachment(_)))
 }
 
 /// Commands and answers must stay separate from ordinary messages.
@@ -310,7 +314,13 @@ impl ChatWidget {
             return;
         }
         if self.input_queue.has_unconfirmed_messages() {
-            self.show_queue_notice("Wait for Codex to confirm delivery before sending again.");
+            if self.queue_needs_review() {
+                self.show_queue_notice(
+                    "Press Esc to edit the last message or Up to review the queue.",
+                );
+            } else {
+                self.show_queue_notice("Wait for Codex to confirm delivery before sending again.");
+            }
             return;
         }
         if !running {

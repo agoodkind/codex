@@ -368,7 +368,7 @@ impl ChatWidget {
         }
         // Temporary chats queue prompts in the terminal and never in the shared database.
         if self.queues_locally() || !self.server_retiring() {
-            return !self.is_user_turn_pending_or_running();
+            return !self.is_user_turn_pending_or_running() || self.can_retry_update_steer();
         }
         self.pending_image_submission.is_none()
             && !self.input_queue.user_turn_pending_start
@@ -451,6 +451,14 @@ impl ChatWidget {
                 submitted_follow_up = true;
                 break;
             }
+            // [ag] A recovered prompt already passed slash and shell command parsing.
+            let retry = match queued_message.delivery {
+                MessageDelivery::VerifiedMissing(ref retry) => {
+                    queued_message.action = QueuedInputAction::Literal;
+                    Some(retry.clone())
+                }
+                _ => None,
+            };
             queued_message.source = match queued_message.source {
                 UserMessageSource::DirectEnter => UserMessageSource::Prompt,
                 source => source,
@@ -500,12 +508,13 @@ impl ChatWidget {
                             );
                     }
                     submitted_follow_up = self
-                        .submit_user_message_with_prepared_images(
+                        .submit_with_receipt(
                             user_message,
                             history_record,
                             ShellEscapePolicy::Disallow,
                             source,
                             prepared_images,
+                            retry,
                         )
                         .0;
                     if !submitted_follow_up {

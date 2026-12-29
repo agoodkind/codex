@@ -1,8 +1,10 @@
-//! [ag] Replace child environments without changing daemon process variables.
+//! [ag] Merge terminal exports without changing daemon process variables.
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::RwLock;
 
@@ -38,7 +40,7 @@ pub fn is_non_inheritable_env_var(name: &str) -> bool {
 
 type Variables = HashMap<String, String>;
 static LAUNCH: Mutex<Option<std::io::Result<Variables>>> = Mutex::new(None);
-static CURRENT: RwLock<Option<EnvironmentSnapshot>> = RwLock::new(None);
+static CURRENT: LazyLock<RwLock<ManagedEnvironment>> = LazyLock::new(RwLock::default);
 
 // [ag] Each operation keeps its launch environment until it finishes.
 tokio::task_local! {
@@ -172,12 +174,20 @@ impl EnvironmentSnapshot {
     }
 
     pub fn managed() -> bool {
-        CURRENT.read().expect("daemon environment lock").is_some()
+        CURRENT
+            .read()
+            .expect("daemon environment lock")
+            .current
+            .is_some()
     }
 
     // [ag] A successor may only inherit exports that a managed launch published.
     pub fn managed_current() -> Option<Self> {
-        CURRENT.read().expect("daemon environment lock").clone()
+        CURRENT
+            .read()
+            .expect("daemon environment lock")
+            .current
+            .clone()
     }
 
     pub fn current() -> Self {
@@ -212,45 +222,57 @@ impl EnvironmentSnapshot {
     }
 }
 
-fn replace(current: &mut Option<EnvironmentSnapshot>, vars: Variables) -> u64 {
-    let mut next = EnvironmentSnapshot::from_vars(vars);
-    if let Some(previous) = current {
-        if previous.variables == next.variables {
-            return previous.revision;
-        }
-        next.revision = previous.revision + 1;
-    }
-    let revision = next.revision;
-    *current = Some(next);
-    revision
+#[derive(Default)]
+struct ManagedEnvironment {
+    current: Option<EnvironmentSnapshot>,
+    credentials: HashSet<String>,
 }
 
+impl ManagedEnvironment {
+    fn merge(&mut self, mut vars: Variables) -> u64 {
+        scrub(&mut vars);
+        let Some(previous) = &self.current else {
+            self.current = Some(EnvironmentSnapshot::from_vars(vars));
+            return 1;
+        };
+        vars.retain(|name, value| {
+            let old = previous.vars().get(name);
+            old != Some(value)
+                && !(value.trim().is_empty()
+                    && self.credentials.contains(name)
+                    && old.is_some_and(|old| !old.trim().is_empty()))
+        });
+        if vars.is_empty() {
+            return previous.revision;
+        }
+
+        // Active turns keep their snapshot, including its cache identity.
+        let mut merged = previous.vars().clone();
+        merged.extend(vars);
+        let revision = previous.revision + 1;
+        self.current = Some(EnvironmentSnapshot {
+            revision,
+            variables: Arc::new(merged),
+        });
+        revision
+    }
+}
+
+/// Protect credentials used by any loaded provider until the daemon exits.
+pub fn protect_credentials<'a>(names: impl Iterator<Item = &'a str>) {
+    let mut state = CURRENT.write().expect("daemon environment lock");
+    if state.current.is_some() {
+        state.credentials.extend(names.map(str::to_owned));
+    }
+}
+
+/// Merge a verified terminal launch into the shared environment for future operations.
 pub fn publish(vars: Variables) -> u64 {
-    replace(&mut CURRENT.write().expect("daemon environment lock"), vars)
+    CURRENT
+        .write()
+        .expect("daemon environment lock")
+        .merge(vars)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn ag_active_tasks_keep_their_environment_across_launches() {
-        publish(Variables::from([("PROJECT".into(), "first".into())]));
-        let original = snapshot().unwrap();
-        let task = scope(async {
-            let read = capture_blocking(|| var("PROJECT").unwrap());
-            tokio::task::spawn_blocking(read).await.unwrap()
-        });
-        publish(Variables::from([("PROJECT".into(), "second".into())]));
-        assert_eq!(tokio::spawn(task).await.unwrap(), "first");
-        assert_eq!(var("PROJECT").unwrap(), "second");
-        assert_eq!(
-            publish(snapshot().unwrap().vars().clone()),
-            original.revision() + 1
-        );
-        publish(Variables::new());
-        assert!(var_os("PROJECT").is_none());
-        assert!(var_os("PATH").is_none());
-        assert!(!format!("{original:?}").contains("first"));
-    }
-}
+mod tests;

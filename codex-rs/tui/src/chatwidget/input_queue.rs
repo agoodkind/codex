@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 
 // [ag] See fork.rs.
 mod fork;
+// [ag] Check delivery before retrying input after an update.
+mod update;
 
 use super::MessageDelivery;
 use super::PendingSteer;

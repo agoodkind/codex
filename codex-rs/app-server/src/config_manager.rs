@@ -1079,6 +1079,7 @@ impl ConfigManager {
     }
 
     fn apply_process_settings(&self, config: &mut Config, generation: u64) {
+        crate::provider_exports::protect(config); // [ag] Include newly loaded providers.
         config.config_layer_stack.user_config_generation = generation;
         config.codex_self_exe = self.arg0_paths.codex_self_exe.clone();
         config.codex_linux_sandbox_exe = self.arg0_paths.codex_linux_sandbox_exe.clone();

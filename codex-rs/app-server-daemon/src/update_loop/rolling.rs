@@ -377,6 +377,8 @@ impl Handoff<'_> {
                         journal.writer_ids =
                             offline::candidates(self.daemon, Instant::now() + Duration::from_secs(2)).await;
                     }
+                    operation = "synchronize_environment";
+                    let _mirror = offline::mirror_environment(&self.daemon.socket_path, journal.source_pid).await?;
                     journal.advance(self.daemon, Phase::Restarting)?;
                     operation = "retire_writer";
                     journal.persist(self.daemon)?;

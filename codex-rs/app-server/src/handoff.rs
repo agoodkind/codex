@@ -67,6 +67,27 @@ pub(crate) async fn restore_recovery(processor: &MessageProcessor, inspect: Vec<
     .await;
 }
 
+// The updater keeps its control connection open until the source exits.
+// A disconnect before retirement cancels the mirror without changing admission.
+#[cfg(unix)]
+pub(crate) async fn mirror_environment(
+    socket: std::path::PathBuf,
+    started: tokio::sync::oneshot::Sender<()>,
+    ready: tokio::sync::oneshot::Sender<()>,
+    confirm: tokio::sync::oneshot::Receiver<()>,
+) {
+    let _mirror = match codex_app_server_transport::mirror_launch_environment(&socket).await {
+        Ok(mirror) => mirror,
+        Err(error) => {
+            tracing::warn!(kind = ?error.kind(), "Cannot synchronize the successor environment");
+            return;
+        }
+    };
+    if started.send(()).is_ok() && ready.send(()).is_ok() {
+        let _ = confirm.await;
+    }
+}
+
 pub(crate) async fn control(
     processor: &Arc<MessageProcessor>,
     standby: bool,
@@ -91,6 +112,7 @@ pub(crate) async fn control(
         "transfer:identity" => std::process::id().to_string(),
         "transfer:recovery" => "live/v2".into(),
         "transfer:diagnostics" => json!({
+            "launchEnvironment": cfg!(unix),
             "pullRecovery": cfg!(any(target_os = "macos", target_os = "linux")),
         })
         .to_string(),

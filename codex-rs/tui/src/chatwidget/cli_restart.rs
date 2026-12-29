@@ -251,12 +251,17 @@ impl ChatWidget {
         }
         // A startup confirmation still owns the visible draft. Leave it editable on restart.
         state.startup_submission = None;
-        // [ag] Reconcile uncertain sends by ID against the resumed history. Never send
-        // an interrupted steer or a slash-prefixed prompt as a new command.
+        // [ag] Keep the original turn for receipt checks and preserve literal input.
         for steer in state.pending_steers.drain(..).rev() {
             state.queued_user_messages.push_front(QueuedUserMessage {
                 source: steer.source,
-                delivery: MessageDelivery::Unconfirmed(Some(steer.client_id)),
+                delivery: match steer.admitted_turn_id {
+                    Some(turn_id) => MessageDelivery::HeldSteer {
+                        turn_id,
+                        client_id: steer.client_id,
+                    },
+                    None => MessageDelivery::Unconfirmed(Some(steer.client_id)),
+                },
                 ..QueuedUserMessage::new(steer.user_message, QueuedInputAction::Literal)
             });
             state
@@ -331,6 +336,7 @@ impl ChatWidget {
         }
         input.restore_images(&self.app_event_tx.pasted_images)?;
         input.state.restart_forms = input.forms;
+        input.state.reconnect_pending |= input.state.has_unconfirmed_messages();
         Ok(input.state)
     }
 
@@ -386,6 +392,7 @@ impl ChatWidget {
         queue.rejected_steer_history_records = saved.rejected_steer_history_records;
         queue.recovered_queue |= saved.recovered_queue;
         queue.recovered_answers |= saved.recovered_answers;
+        self.mark_update_receipts();
         self.warn_unconfirmed_input(true);
         self.refresh_pending_input_preview();
         self.request_redraw();

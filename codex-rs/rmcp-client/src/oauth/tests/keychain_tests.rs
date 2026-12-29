@@ -62,9 +62,13 @@ fn ag_keychain_refresh_stays_with_the_original_login_and_logout_preserves_openai
             .token_response
             .0
             .set_refresh_token(Some(RefreshToken::new("rotated".into())));
-        login
-            .store
-            .save_with_refresh_telemetry(&store, name, Some(&login.tokens), &refreshed)?;
+        login.store.save_with_refresh_telemetry(
+            &store,
+            name,
+            Some(&login.tokens),
+            &refreshed,
+            /*refresh_task*/ None,
+        )?;
         assert_tokens_match_without_expiry(&shared()?.unwrap(), &refreshed);
 
         save_oauth_tokens_auto(&store, kind, name, &original)?;
@@ -154,7 +158,13 @@ fn ag_logout_stops_existing_clients_from_renewing_file_credentials_in_auto_mode(
     assert!(
         login
             .store
-            .save_with_refresh_telemetry(&store, name, Some(&tokens), &tokens)
+            .save_with_refresh_telemetry(
+                &store,
+                name,
+                Some(&tokens),
+                &tokens,
+                /*refresh_task*/ None
+            )
             .is_err()
     );
     assert!(resolve()?.is_none());

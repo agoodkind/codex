@@ -262,6 +262,8 @@ mod history_projection;
 mod history_replay;
 #[path = "tests/home_cleanup_tests.rs"]
 mod home_cleanup_tests;
+// [ag] Reconcile local inputs after a CLI or daemon update.
+mod local_update;
 #[path = "tests/luna_reserve_usage_tests.rs"]
 mod luna_reserve_usage_tests;
 // [ag] Cover MCP command submission and recovery.

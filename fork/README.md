@@ -460,11 +460,13 @@ On macOS and Linux, Codex starts each managed background server with exports fro
 
 On macOS, the login job requests the `Interactive` process type. Each managed app server requests User Interactive priority for its runtime thread and Tokio workers, including when an update starts a replacement.
 
-Each new interactive launch captures terminal exports before Codex reads its private environment file or modifies `PATH`. Codex replaces shared variables in memory only after verifying a local socket connection under one user account. Older servers trigger an update warning. Reconnecting a client does not restore earlier values.
+Each new interactive launch captures terminal exports before Codex reads its private environment file or modifies `PATH`. Codex merges those exports into the shared environment after verifying a local socket connection under one user account. Older servers trigger an update warning. Reconnecting a client does not restore earlier values.
 
-Every conversation on that server uses updated variables on its next turn, including conversations in Remote Control. For example, if a terminal removes an export before launching Codex, new turns omit that variable. Active turns finish with their original values. Each conversation retains its own working directory.
+Each launch adds new variables and updates existing ones. Codex continues to use the previous value when a launch omits a variable. An empty export clears an ordinary setting. Codex ignores blank replacements for a provider’s `env_key` and variables that supply authentication headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `X-Api-Key`, `Api-Key`, or `X-Auth-Token`). For example, starting Codex without `WORK_API_KEY` leaves the key available to other chats. If Codex never received the key, the provider still reports it missing.
 
-Each independent request also uses the environment in effect when it starts. For example, after a new launch changes `WORK_API_KEY`, the model picker uses the new key’s catalog. If a launch removes the key, Codex reports the missing variable even if the server started with a value.
+Every conversation on that server uses the merged environment on its next turn, including Remote Control conversations. Active turns and independent requests finish with their original values. Each conversation retains its own working directory. After a launch changes `WORK_API_KEY`, the model picker uses the new key’s catalog.
+
+When both daemons support environment transfer, the running daemon sends its exports directly to the replacement before retiring. If the previous daemon predates this feature or cannot answer the update probe, the replacement uses its login or startup environment. A full stop and fresh start also rebuilds the environment.
 
 Provider login commands can read any export. When exports change, Codex runs each command the next time it needs that credential. If the command returns the same credential, Codex can reuse the model list. Changing only `PATH` also updates how Codex finds Git.
 
@@ -506,7 +508,11 @@ When a terminal loses focus, the CLI skips the countdown for this update and lat
 
 On macOS, the CLI waits for the local daemon to finish transferring chats before restarting. The composer stays available during the transfer. Codex saves the latest draft when the terminal restarts.
 
-The daemon continues the active turn while the replacement CLI reopens the parent and side chats. The terminal restores drafts, cursor positions, pasted images, queued messages, pending approvals, and partial answers. It reserves temporary chats on the local daemon and copies their visible history in memory. The CLI restores form edits only when the daemon reopens the matching request. Codex checks which submissions the server accepted before it restores unconfirmed input. The CLI waits for an external editor or paste to finish. It restores the side chat chooser and the active transcript’s reading position and Find query when it can match the entries after replay.
+The daemon continues the active turn while the replacement CLI reopens the parent and side chats. The terminal restores drafts, cursor positions, pasted images, queued messages, pending approvals, and partial answers. It reserves temporary chats on the local daemon and copies their visible history in memory. The CLI restores form edits only when the daemon reopens the matching request. The CLI waits for an external editor or paste to finish. It restores the side chat chooser and the active transcript’s reading position and Find query when it can match the entries after replay.
+
+After a local update, Codex checks each pending message ID against the server queue and conversation history. It removes local copies of messages the server already accepted. If a check fails temporarily, Codex retries the check in the background.
+
+When the server missed a message sent with **Enter**, Codex sends it to the continuation of the interrupted turn or waits for the chat to become idle. **Tab** follow-ups still wait for the current turn to finish. If older history lacks the IDs needed to verify delivery, Codex asks for review. **Up** recalls the waiting messages and **Esc** edits the last one.
 
 A CLI restart ends the voice call. The new CLI restores completed captions and tells the user that the call ended. It keeps unsent side chat messages and partial answers available for review.
 
@@ -749,7 +755,8 @@ Fork Rust tests:
 | [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Provider credentials](../codex-rs/model-provider/tests/provider_environment.rs) | `ag_provider_uses_launch_credentials_for_models_and_inference` |
-| [Turn isolation](../codex-rs/launch-environment/src/lib.rs) | `ag_active_tasks_keep_their_environment_across_launches`, `ag_new_launch_replaces_exports_only_for_future_turns` |
+| [Turn isolation](../codex-rs/launch-environment/src/tests.rs) | `ag_active_tasks_keep_their_environment_across_launches`, `ag_launch_merges_exports_and_protects_only_credentials`, `ag_new_launch_replaces_exports_only_for_future_turns` |
+| [Environment transfer](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_update_requires_confirmation_when_source_can_mirror_exports` |
 | Provider login commands | `ag_command_auth_tracks_launch_output_and_keeps_active_turns` |
 | Cloud providers | `ag_container_credentials_follow_each_turn`, `ag_aws_sdk_uses_launch_keys_and_resolves_profiles_after_removal`, `ag_bedrock_selects_the_turn_bearer_and_region`, `ag_export_keeps_each_turn_aws_session`, `ag_vertex_routes_with_the_turn_project_and_location` |
 | Codex Apps and message boards | `ag_apps_detects_new_changed_and_removed_tokens`, `ag_remote_board_uses_each_turn_token` |
@@ -789,6 +796,8 @@ Fork Rust tests:
 | [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
 | [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
+| [Delivery checks](../codex-rs/tui/src/app_server_session/update_receipts_tests.rs) | `ag_local_update_scans_queue_and_settled_turns_by_id`, `ag_local_update_does_not_steer_an_unrelated_turn`, `ag_local_update_start_requires_idle_and_complete_history` |
+| [Queue recovery](../codex-rs/tui/src/chatwidget/tests/local_update.rs) | Codex verifies delivery before retrying, preserves the original submission ID, and allows editing when it cannot confirm delivery. |
 | [Queue shortcuts](../codex-rs/tui/src/chatwidget/tests/queue_keys.rs) | `ag_up_takes_back_waiting_messages_without_stopping_the_turn`, `ag_steers_stay_listed_unless_the_server_returns_them`, `ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages`, `ag_up_restores_a_command_and_separate_draft_as_literal_text`, `ag_up_takes_back_a_shell_command_only_when_nothing_else_waits`, `ag_esc_sends_follow_ups_in_order_and_keeps_the_draft`, `ag_ctrl_c_restores_follow_ups_without_sending_them`, `ag_send_now_combines_messages_up_to_the_first_command`, `ag_send_now_includes_the_draft_and_submits_it_when_idle`, `ag_esc_edits_only_the_last_follow_up_without_interrupting`, `ag_queue_keys_wait_for_delivery_confirmation`, `ag_enter_with_a_draft_keeps_queued_follow_ups_separate`, `ag_second_enter_sends_a_waiting_steer_once`, `ag_empty_enter_sends_text_and_image_in_order_after_interrupt`, `ag_explicit_send_drains_an_idle_recovered_queue` |
 | [Queue shortcuts and transcript navigation](../codex-rs/tui/src/app/tests/queue_keys.rs) | `ag_empty_enter_interrupts_the_active_turn_after_resume`, `ag_empty_composer_handles_queue_keys_before_transcript_navigation` |
 | [Taking back a steer](../codex-rs/app-server/tests/suite/v2/turn_steer_withdraw.rs) | `ag_withdrawn_steer_never_reaches_the_model` |

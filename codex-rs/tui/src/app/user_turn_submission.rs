@@ -100,6 +100,20 @@ pub(super) async fn try_submit_user_turn(
             }
         }
     }
+    // [ag] A transport loss can hide the steer reply but not the requested target.
+    let interrupted_steer = if matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
+        && matches!(
+            &result,
+            Err(UserMessageSubmissionFailure::Unconfirmed { .. })
+        ) {
+        match handoff {
+            Some(crate::app_command::HandoffInput::Steer(id)) => Some(id.clone()),
+            Some(crate::app_command::HandoffInput::Queue) => None,
+            None => active.clone(),
+        }
+    } else {
+        None
+    };
     let has_selection = is_user_prompt
         && !selected_cloud_threads.is_empty()
         && app_server.thread_params_mode() == crate::ThreadParamsMode::Embedded;
@@ -264,8 +278,13 @@ pub(super) async fn try_submit_user_turn(
                 .restore_rejected_user_message(client_user_message_id, format!("{error:#}"));
         }
         Err(UserMessageSubmissionFailure::Unconfirmed { error, reconnect }) => {
-            app.chat_widget
-                .hold_unconfirmed_user_message(client_user_message_id);
+            if let Some(turn_id) = interrupted_steer {
+                app.chat_widget
+                    .hold_update_steer(client_user_message_id, turn_id);
+            } else {
+                app.chat_widget
+                    .hold_unconfirmed_user_message(client_user_message_id);
+            }
             if !reconnect || !app.recover_transport_error(&error) {
                 let label = if reconnect {
                     "Submission"

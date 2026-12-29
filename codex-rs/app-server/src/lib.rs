@@ -146,6 +146,7 @@ mod otel_config;
 mod otel_reloader;
 mod outgoing_message;
 mod plugin_config_reload;
+mod provider_exports; // [ag] Preserve configured provider credentials.
 mod request_processors;
 mod request_serialization;
 mod server_request_error;
@@ -623,6 +624,7 @@ pub async fn run_main_with_transport_options(
                 .ok_or_else(|| std::io::Error::other("Missing managed daemon launch environment"))?
         };
         codex_protocol::launch_environment::publish(vars);
+        provider_exports::protect(&config);
     }
     let auth_manager =
         AuthManager::shared_from_config(&config, /*enable_codex_api_key_env*/ false)
@@ -1322,10 +1324,15 @@ pub async fn run_main_with_transport_options(
                                     }));
                                 }
                             }
-                            TransportEvent::Handoff { .. } => {
-                                // Live transfer is removed; dropping the channels lets older
-                                // pull-recovery updaters proceed directly to retirement.
+                            // [ag] Synchronize exports without transferring active chats.
+                            #[cfg(unix)]
+                            TransportEvent::Handoff { version, started, ready, confirm }
+                                if managed_daemon && !standby && version == "environment/v1" => {
+                                thread_listener_tasks.spawn(handoff::mirror_environment(
+                                    private_socket.clone(), started, ready, confirm,
+                                ));
                             }
+                            TransportEvent::Handoff { .. } => {}
                             TransportEvent::Successor { command, reply } => {
                                 if !managed_daemon {continue;}
                                 if command.starts_with("promote:") {

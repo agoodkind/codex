@@ -125,6 +125,17 @@ impl ChatWidget {
         )
     }
 
+    // [ag] The next daemon must check this turn before retrying the steer.
+    pub(crate) fn hold_update_steer(&mut self, client_id: &str, turn_id: String) {
+        self.queue_submitted_message(
+            client_id,
+            MessageDelivery::HeldSteer {
+                client_id: client_id.to_owned(),
+                turn_id,
+            },
+        );
+    }
+
     pub(crate) fn hold_unconfirmed_user_message(&mut self, client_id: &str) {
         // A later echo confirms the prompt but cannot rule out a missed interruption.
         let queue = &mut self.input_queue;

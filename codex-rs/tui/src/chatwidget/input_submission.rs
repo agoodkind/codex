@@ -186,6 +186,26 @@ impl ChatWidget {
         source: UserMessageSource,
         prepared_images: Option<Vec<UserInput>>,
     ) -> (bool, Option<AppCommand>) {
+        self.submit_with_receipt(
+            user_message,
+            history_record,
+            shell_escape_policy,
+            source,
+            prepared_images,
+            /*retry*/ None,
+        )
+    }
+
+    // [ag] A retry after a local update retains the ID checked against history.
+    pub(super) fn submit_with_receipt(
+        &mut self,
+        user_message: UserMessage,
+        history_record: UserMessageHistoryRecord,
+        shell_escape_policy: ShellEscapePolicy,
+        source: UserMessageSource,
+        prepared_images: Option<Vec<UserInput>>,
+        retry: Option<super::user_messages::UpdateRetry>,
+    ) -> (bool, Option<AppCommand>) {
         self.bottom_pane.dismiss_composer_sparkle();
         if self.has_misalignment_policy_violation() {
             return (false, None);
@@ -193,7 +213,13 @@ impl ChatWidget {
         self.dismiss_turn_welcome(/*replay_kind*/ None);
         // [ag] Retain pending submissions, including images prepared during an update.
         use crate::app_command::HandoffInput;
-        let handoff = if self.server_retiring() {
+        let handoff = if let Some(target) =
+            retry.as_ref().and_then(|retry| retry.continuation.as_ref())
+            && self.is_user_turn_pending_or_running()
+        {
+            // [ag] The server rejects a stale target instead of steering a different turn.
+            Some(HandoffInput::Steer(target.clone()))
+        } else if self.server_retiring() {
             match source {
                 // [ag] The current server accepts new messages until the transfer starts.
                 UserMessageSource::DirectEnter if !self.turn_lifecycle.is_running_or_admitted() => {
@@ -246,6 +272,7 @@ impl ChatWidget {
                 QueuedUserMessage {
                     source,
                     prepared_images,
+                    delivery: MessageDelivery::from_retry(retry),
                     ..QueuedUserMessage::new(
                         user_message,
                         match shell_escape_policy {
@@ -267,6 +294,7 @@ impl ChatWidget {
                 .queued_user_messages
                 .push_front(QueuedUserMessage {
                     source,
+                    delivery: MessageDelivery::from_retry(retry),
                     ..QueuedUserMessage::from(user_message)
                 });
             self.input_queue
@@ -394,6 +422,9 @@ impl ChatWidget {
                     source,
                     requests,
                 );
+                if let Some(pending) = self.pending_image_submission.as_mut() {
+                    pending.retry = retry;
+                }
                 return (true, None);
             }
             items.extend(local_images.iter().map(|image| UserInput::LocalImage {
@@ -609,7 +640,9 @@ impl ChatWidget {
         };
         let submitted_image_display = (render_in_history && !local_images.is_empty())
             .then(|| Self::user_message_display_from_inputs(&items));
-        let client_user_message_id = self.fork.offline.message_id();
+        let client_user_message_id = retry
+            .map(|retry| retry.client_id)
+            .unwrap_or_else(|| self.fork.offline.message_id());
         crate::startup_recovery::bind_submission(&text, &client_user_message_id);
         let pending_steer = (!render_in_history).then(|| PendingSteer {
             client_id: client_user_message_id.clone(),
