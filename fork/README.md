@@ -10,6 +10,8 @@ Typing `$` lists prompts and skills from connected MCP servers alongside local s
 
 Submitting the message loads the instructions from the selected server. Prompts accept arguments in the order the server specifies. Quotes group words into a single argument. If a required argument is missing or the server cannot load the instructions, Codex displays the error and restores the draft.
 
+Codex sends the full instructions to the model. The transcript and message editor show only the original request, including command names and arguments. This also applies when reopening older conversations.
+
 Codex discovers prompts with `prompts/list`. For servers that advertise the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview), Codex lists skills with `skills/list` and retrieves the selected skill with `skills/get`. Codex checks skill metadata and verifies files against the server’s manifest when the server supplies one.
 
 ## MCP logins on macOS
@@ -705,7 +707,7 @@ Fork Rust tests:
 | [MCP discovery and file verification](../codex-rs/codex-mcp/src/resource_client/commands/tests.rs) | `ag_prompt_pages_preserve_parameters_and_assistant_messages`, `ag_mcp_skill_rejects_modified_supporting_files` |
 | [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
 | [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |
-| [MCP invocation](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft` |
+| [MCP invocation and replay](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft`, `ag_mcp_replay_restores_only_the_original_draft`, `ag_mcp_replay_keeps_quoted_guides`, `ag_mcp_ide_context_keeps_the_command_editable` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
 | [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_resume_requests_the_latest_suggestion_before_drawing`, `ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggestions_off`, `ag_interrupt_suppresses_automatic_suggestions_across_redraw_and_reconnect`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn` |
 | [Automatic titles](../codex-rs/tui/src/app/thread_title_tests.rs) | `automatic_thread_title_replaces_the_provisional_name`, `automatic_thread_title_saves_the_first_message_if_generation_fails`, `ag_generated_titles_require_three_to_five_words`, `ag_generated_title_limit_counts_characters_without_truncating` |

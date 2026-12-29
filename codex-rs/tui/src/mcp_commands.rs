@@ -8,6 +8,10 @@ use codex_app_server_protocol::McpCommandResolveParams;
 use std::collections::HashMap;
 
 pub(crate) fn label(command: &McpCommand) -> String {
+    command_label(&command.server, &command.name)
+}
+
+pub(crate) fn command_label(server: &str, name: &str) -> String {
     let segment = |name: &str| {
         name.chars()
             .map(|ch| {
@@ -19,7 +23,7 @@ pub(crate) fn label(command: &McpCommand) -> String {
             })
             .collect::<String>()
     };
-    format!("{}:{}", segment(&command.server), segment(&command.name))
+    format!("{}:{}", segment(server), segment(name))
 }
 
 // Preserve the exact target across history recall, even when two entries share a display name.
@@ -33,6 +37,22 @@ pub(crate) fn binding(command: &McpCommand) -> String {
     )
 }
 
+pub(crate) fn mentions(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.match_indices('$').filter_map(move |(index, _)| {
+        if index != 0
+            && text[..index].ends_with(|ch: char| ch.is_alphanumeric() || ch == '_' || ch == '\\')
+        {
+            return None;
+        }
+        let rest = &text[index + 1..];
+        let end = rest
+            .find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '-' | ':'))
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        name.contains(':').then_some((name, &rest[end..]))
+    })
+}
+
 pub(crate) fn requests(
     thread_id: &str,
     commands: &[McpCommand],
@@ -41,20 +61,7 @@ pub(crate) fn requests(
 ) -> Result<Vec<McpCommandResolveParams>, String> {
     let mut requests = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for (index, _) in text.match_indices('$') {
-        if index != 0
-            && text[..index].ends_with(|ch: char| ch.is_alphanumeric() || ch == '_' || ch == '\\')
-        {
-            continue;
-        }
-        let rest = &text[index + 1..];
-        let end = rest
-            .find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '-' | ':'))
-            .unwrap_or(rest.len());
-        let name = &rest[..end];
-        if !name.contains(':') {
-            continue;
-        }
+    for (name, remaining) in mentions(text) {
         let selected = bindings
             .iter()
             .find(|item| item.sigil == '$' && item.mention == name);
@@ -82,7 +89,7 @@ pub(crate) fn requests(
         }
         let mut arguments = HashMap::new();
         if !command.arguments.is_empty() {
-            let tail = rest[end..].trim_start().lines().next().unwrap_or_default();
+            let tail = remaining.trim_start().lines().next().unwrap_or_default();
             let mut words = shlex::Shlex::new(tail);
             for parameter in &command.arguments {
                 if let Some(value) = words.next() {
