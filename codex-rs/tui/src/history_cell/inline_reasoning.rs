@@ -108,11 +108,13 @@ impl HistoryCell for InlineReasoning {
         }
         let mut lines = vec![HyperlinkLine::from(Line::from(self.heading()).dim())];
         lines.extend(body);
+        let indent =
+            Line::from(" ".repeat(usize::from(activity_preview::disclosure_indent(width))));
         crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
             &lines,
             RtOptions::new(width as usize)
-                .initial_indent("  ".into())
-                .subsequent_indent("  ".into()),
+                .initial_indent(indent.clone())
+                .subsequent_indent(indent),
         )
     }
 

@@ -31,6 +31,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::history_cell::activity_preview::disclosure_indent;
 use crate::line_truncation::line_width;
 use crate::line_truncation::truncate_line_to_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
@@ -354,7 +355,7 @@ impl TextLayout {
             .map_or(/*default*/ 0, |row| row + 1);
         let indent = match anchor {
             DisclosureAnchor::Activity(_) | DisclosureAnchor::Block => {
-                usize::from(self.width / 4).min(/*other*/ 4)
+                usize::from(disclosure_indent(self.width))
             }
             DisclosureAnchor::Turn => {
                 self.insert_presentation_row(

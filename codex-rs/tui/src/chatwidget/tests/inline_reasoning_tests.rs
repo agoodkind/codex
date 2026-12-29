@@ -37,7 +37,7 @@ async fn ag_inline_reasoning_streams_once_and_retains_item_time() {
         );
     }
     let live = lines_to_single_string(&chat.active_cell_transcript_lines(80).unwrap());
-    assert!(live.contains("Thinking\n  Checking files."));
+    assert!(live.contains("    Thinking\n    Checking files."));
     assert!(!live.contains("Private detail"));
     assert!(take_history_cells(&mut rx).is_empty());
     chat.handle_server_notification(
@@ -55,7 +55,7 @@ async fn ag_inline_reasoning_streams_once_and_retains_item_time() {
     let lines = cells[0].display_lines(80);
     assert_eq!(
         lines_to_single_string(&lines).trim_end(),
-        "  Thought for 12s\n  Checking files.\n  \n  Done."
+        "    Thought for 12s\n    Checking files.\n    \n    Done."
     );
     let body = lines[1].spans.last().unwrap();
     assert!(

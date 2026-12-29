@@ -155,7 +155,7 @@ Open **Fork** in `/config` to set **Inline reasoning** and **Reasoning status** 
 | Collapsed by default | `collapsed` | Codex shows only the heading until clicked. This is the default. |
 | Expanded by default, collapse on completion | `collapse_on_completion` | Codex expands the summary as it streams and collapses it when it finishes. |
 | Expanded by default | `expanded` | Codex shows the summary until the reader collapses it. |
-| Always expanded | `always_expanded` | Codex shows the full summary without a toggle. |
+| Always expanded | `always_expanded` | Codex shows the full summary without a toggle. The heading and text align with the tool call arrows. |
 
 Click a heading to expand or collapse that summary. Codex preserves an explicit choice when the summary finishes. Native terminal scrollback keeps the full text. Set `hide_agent_reasoning = true` to hide summaries in chat.
 
@@ -749,7 +749,7 @@ Fork Rust tests:
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |
 | [Inline reasoning](../codex-rs/tui/src/chatwidget/tests/inline_reasoning_tests.rs) | The tests check streaming, elapsed time, replay, and hidden summaries. |
-| [Reasoning between tool calls](../codex-rs/tui/src/transcript_view/inline_reasoning_tests.rs) | The tests check all four display modes, clicks, selection, and Find. |
+| [Reasoning between tool calls](../codex-rs/tui/src/transcript_view/inline_reasoning_tests.rs) | The tests check all four display modes, indentation after wrapping, clicks, selection, and Find. |
 | [Overlapping reasoning](../codex-rs/tui/src/app/tests/reasoning_order_tests.rs) | The test checks summary order during messages, plans, and interruptions. |
 | [Reasoning status](../codex-rs/tui/src/chatwidget/tests/reasoning_status_modes.rs) | The test checks all four status options, reconnects, and the interrupt shortcut. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
