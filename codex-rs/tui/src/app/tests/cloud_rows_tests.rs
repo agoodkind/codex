@@ -451,13 +451,13 @@ async fn exercise_cloud_navigation(navigation: CloudNavigation) -> Result<()> {
         if matches!(navigation, CloudNavigation::ResumePicker) {
             tui.set_alt_screen_enabled(/*enabled*/ false);
             tui.pause_events();
-            let mut picker = Box::pin(app.open_resume_picker_for_backends(tui, hosts));
+            let mut picker = std::pin::pin!(app.open_resume_picker_for_backends(tui, hosts));
             assert!(picker.as_mut().now_or_never().is_none());
             assert!(select.response.is_closed());
             return Ok(());
         }
         if matches!(navigation, CloudNavigation::StartAnotherTask) {
-            let mut start = Box::pin(app.start_agents_overview_session(
+            let mut start = std::pin::pin!(app.start_agents_overview_session(
                 tui,
                 hosts.session_at_mut(slot),
                 /*cwd*/ None,

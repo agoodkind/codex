@@ -441,7 +441,7 @@ fn snapshot(
             .events
             .into_iter()
             .filter_map(|event| match event {
-                super::thread_events::ThreadBufferedEvent::Notification(n) => Some(n),
+                super::thread_events::ThreadBufferedEvent::Notification(n) => Some(*n),
                 _ => None,
             })
             .collect();
@@ -820,7 +820,7 @@ fn restore_temporary(
     store.set_turns(memory.turns);
     for mut notification in memory.events {
         if !store.repeats_cloud_history(&mut notification) {
-            store.push_notification(*notification);
+            store.push_notification(notification);
         }
     }
 }

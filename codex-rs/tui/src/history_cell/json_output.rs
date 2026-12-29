@@ -27,7 +27,11 @@ pub(in crate::history_cell) fn append_output(
     let mut included = structured.and_then(Value::as_str) == Some(text);
     if exceeds_highlight_limits(text.len(), text.lines().count()) {
         lines.extend(tool_lines(text, width));
-        return included || structured.is_some_and(|value| value.to_string() == text.trim());
+        // Compare the serialized JSON even for objects and arrays.
+        return included
+            || structured.is_some_and(|value| {
+                serde_json::to_string(value).is_ok_and(|encoded| encoded == text.trim())
+            });
     }
 
     let mut remaining = MAX_VALUES;
@@ -181,10 +185,7 @@ fn layout(
         let size = item.width();
         if index > 0 {
             result.push(',');
-            if column + 2 + size + 1 <= width
-                && !item.contains('\n')
-                && !item.starts_with(['{', '['])
-            {
+            if column + 2 + size < width && !item.contains('\n') && !item.starts_with(['{', '[']) {
                 result.push(' ');
                 column += 2;
             } else {

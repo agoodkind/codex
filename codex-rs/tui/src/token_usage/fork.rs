@@ -83,7 +83,7 @@ impl BackgroundUsage {
                     .unwrap_or_else(|| "unknown".into());
                 rows.push((task, format!("{} · {}", u.provider, u.model)));
                 rows.push((
-                    "Tokens".into(),
+                    "Tokens",
                     format!(
                         "{} input · {} output · {} total",
                         number(Some(u.input_tokens)),
@@ -92,7 +92,7 @@ impl BackgroundUsage {
                     ),
                 ));
                 rows.push((
-                    "Cache".into(),
+                    "Cache",
                     format!(
                         "{} read · {} written · {} hit",
                         number(u.cached_input_tokens),
@@ -100,7 +100,7 @@ impl BackgroundUsage {
                         rate
                     ),
                 ));
-                rows.push(("Reasoning".into(), number(u.reasoning_output_tokens)));
+                rows.push(("Reasoning", number(u.reasoning_output_tokens)));
             }
         }
         rows

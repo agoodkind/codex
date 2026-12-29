@@ -14,7 +14,7 @@ const MAX_TRANSFER: usize = 64 * 1024 * 1024;
 pub(crate) struct Temporary {
     pub(crate) ticket: uuid::Uuid,
     pub(crate) turns: Vec<codex_app_server_protocol::Turn>,
-    pub(crate) events: Vec<Box<codex_app_server_protocol::ServerNotification>>,
+    pub(crate) events: Vec<codex_app_server_protocol::ServerNotification>,
 }
 
 #[derive(Serialize, Deserialize)]

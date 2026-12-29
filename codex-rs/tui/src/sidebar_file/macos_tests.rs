@@ -97,7 +97,7 @@ fn finder_reveals_the_listed_folder_even_after_a_child_changes() -> color_eyre::
     );
     let reveal = |name| folder.open_command(Action::Reveal, &uri, Some(name), || false);
     let selected = reveal("notes.txt").unwrap();
-    let child = NSURL::from_file_path(&path.join("notes.txt"))
+    let child = NSURL::from_file_path(path.join("notes.txt"))
         .unwrap()
         .fileReferenceURL()
         .unwrap()

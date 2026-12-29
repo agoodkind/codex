@@ -322,14 +322,14 @@ impl TryFrom<String> for LinkHref {
     type Error = &'static str;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::try_from(value.as_str())
+        value.parse()
     }
 }
 
-impl TryFrom<&str> for LinkHref {
-    type Error = &'static str;
+impl std::str::FromStr for LinkHref {
+    type Err = &'static str;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         crate::terminal_hyperlinks::web_destination(value)
             .filter(|destination| destination == value)
             .map(Self)

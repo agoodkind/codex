@@ -33,7 +33,9 @@ pub(super) fn local_time(timestamp: DateTime<Utc>) -> String {
 }
 
 fn abbreviation(timestamp: DateTime<Utc>) -> Option<String> {
-    let seconds: libc::time_t = timestamp.timestamp().try_into().ok()?;
+    let seconds = timestamp.timestamp();
+    #[cfg(target_pointer_width = "32")]
+    let seconds = libc::time_t::try_from(seconds).ok()?;
     let mut local = MaybeUninit::uninit();
     let mut zone = [0_u8; 64];
     // SAFETY: localtime_r initializes local on success. strftime writes at most zone.len() bytes.

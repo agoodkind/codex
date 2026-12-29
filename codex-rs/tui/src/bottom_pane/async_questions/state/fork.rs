@@ -24,7 +24,8 @@ impl AsyncQuestions {
             unreachable!("AnsweredQuestion always renders text");
         };
         let turn_id = question.turn_id.clone();
-        self.resolve_answers(&[question.question_id.clone()]);
+        let question_id = question.question_id.clone();
+        self.resolve_answers(&[question_id]);
         self.skipped = Some((turn_id, reply));
     }
 
