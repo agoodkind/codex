@@ -70,7 +70,7 @@ fn live_picker_frame_snapshots() {
                 selected_idx: Some(selected),
                 scroll_top: 0,
             },
-            "no matches",
+            SearchStatus::Normal("no matches"),
             SearchMode::Results,
             "",
         );
@@ -94,7 +94,7 @@ fn selection_covers_the_row_and_empty_filter_clears_previous_results() {
             selected_idx: Some(0),
             scroll_top: 0,
         },
-        "no matches",
+        SearchStatus::Normal("no matches"),
         SearchMode::Results,
         "",
     );
@@ -123,7 +123,7 @@ fn selection_covers_the_row_and_empty_filter_clears_previous_results() {
         &mut buffer,
         &[],
         &ScrollState::new(),
-        "loading...",
+        SearchStatus::Normal("loading..."),
         SearchMode::FilesystemOnly,
         "new-query",
     );

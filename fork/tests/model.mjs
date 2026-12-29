@@ -19,7 +19,7 @@ export function createModel({
   const sessions = [];
   const counts = new Map();
   let answerAllowed = false;
-  let holding;
+  const holding = new Set();
   let generation;
   let verified;
   const disconnected = new Set();
@@ -99,7 +99,7 @@ export function createModel({
       content_index: 0,
       delta: "Waiting for " + marker + " ",
     });
-    holding = prompt;
+    holding.add(prompt);
     res.on("close", () => {
       disconnected.add(prompt);
       trace("original response closed", { prompt });
@@ -139,12 +139,12 @@ export function createModel({
         : recovery
           ? recovery.prompt(payload.input)
           : (latest?.match(
-              /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission|parent|pause|(?:message|received|target)-[a-z0-9]+)/i,
+              /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission|parent|pause|(?:active|mention|message|received|target)-[a-z0-9]+)/i,
             )?.[0] ??
             (latest?.includes("Continue the unfinished work")
-              ? JSON.stringify(payload.input).includes("probe-pause")
-                ? "probe-pause"
-                : "probe-cut-" + generation
+              ? [...holding].find((prompt) =>
+                  JSON.stringify(payload.input).includes(prompt),
+                )
               : undefined));
       assert(prompt, "Unexpected model request");
       const index = counts.get(prompt) ?? 0;
@@ -181,7 +181,10 @@ export function createModel({
             content: [{ type: "output_text", text }],
           },
         });
-      if (prompt === "probe-pause" || prompt.startsWith("probe-message-")) {
+      const paused =
+        prompt === "probe-pause" || prompt.startsWith("probe-active-");
+      const mention = prompt.startsWith("probe-mention-");
+      if (paused || mention || prompt.startsWith("probe-message-")) {
         const namespace = payload.tools.find(
           (tool) => tool.name === "mcp__codex_tui",
         );
@@ -202,20 +205,36 @@ export function createModel({
       ) {
         assert.equal(index, 0, "Repeated message delivery");
         reply();
-      } else if (prompt === "probe-pause") {
-        if (!index) return holdResponse(prompt, "side recovery", send, res);
-        assert.equal(index, 1, "Repeated side chat recovery");
+      } else if (prompt === "probe-pause" && index === 2) {
+        const output = lastOutput(payload.input, "resp-probe-pause-1");
+        assert(!output.includes("failed:"), output);
+        reply();
+      } else if (paused) {
+        if (!index) return holdResponse(prompt, prompt, send, res);
+        assert.equal(index, 1, "Repeated chat recovery");
         assert(
           JSON.stringify(payload.input).includes(
             "Continue the unfinished work",
           ),
-          "The side chat did not use forced recovery",
+          "The chat did not use forced recovery",
         );
         signal();
-        await verified.promise;
-        reply();
-      } else if (prompt.startsWith("probe-message-")) {
-        assert(JSON.stringify(payload.input).includes("<side_conversation>"));
+        const parent = await verified.promise;
+        if (prompt === "probe-pause") {
+          assert(parent, "Missing parent for the recovered side chat");
+          call(
+            "send_message_to_thread",
+            { threadId: parent, prompt: "probe-received-recovery" },
+            "mcp__codex_tui",
+          );
+        } else {
+          reply();
+        }
+      } else if (mention || prompt.startsWith("probe-message-")) {
+        assert.equal(
+          JSON.stringify(payload.input).includes("<side_conversation>"),
+          !mention,
+        );
         const threadId = latest.match(/thread:\/\/([a-f0-9-]+)/)?.[1];
         assert(threadId, "Missing destination ID");
         if (index === 0) {
@@ -229,7 +248,11 @@ export function createModel({
             output.includes(threadId) && !output.includes("failed:"),
             output,
           );
-          if (index === 1) {
+          if (mention) {
+            assert.equal(index, 1, "Repeated chat read");
+            assert(output.includes("reply-probe-target-engine"), output);
+            reply();
+          } else if (index === 1) {
             assert(
               output.includes("reply-" + prompt.replace("message", "target")),
               output,
@@ -291,7 +314,7 @@ export function createModel({
         assert.equal(prompt, "probe-cut-" + generation);
         if (index < 5) {
           commandStep(prompt, index, payload.input, call, reply, send, res);
-          if (holding === prompt) return;
+          if (holding.has(prompt)) return;
         } else if (index === 5) {
           // A replay of the interrupted request must never stand in for a recovery turn.
           const context = JSON.stringify(
@@ -387,11 +410,11 @@ export function createModel({
     begin(index) {
       generation = index;
       verified = Promise.withResolvers();
-      holding = undefined;
+      holding.clear();
       sessions.length = 0;
     },
-    confirmInterruption: () => verified.resolve(),
-    pending: (prompt) => holding === prompt && !disconnected.has(prompt),
+    confirmInterruption: (parent) => verified.resolve(parent),
+    pending: (prompt) => holding.has(prompt) && !disconnected.has(prompt),
     disconnected: (prompt) => disconnected.has(prompt),
     submitAnswer() {
       answerAllowed = true;

@@ -60,6 +60,39 @@ impl ForkState {
 }
 
 impl ChatComposer {
+    pub(super) fn new_chat_query(&self, query: &str) -> bool {
+        !matches!(self.popups.active, ActivePopup::MentionV2(_))
+            || self.popups.current_file_query.as_deref() != Some(query)
+    }
+
+    // An empty file query also cancels a search. Keep it only while browsing recent chats.
+    pub(super) fn start_recent_chat_search(&mut self) {
+        if self.new_chat_query("") {
+            self.app_event_tx
+                .send(AppEvent::StartFileSearch(String::new()));
+            self.popups.current_file_query = Some(String::new());
+        }
+    }
+
+    pub(super) fn cancel_chat_search(&mut self) {
+        if matches!(self.popups.active, ActivePopup::MentionV2(_))
+            && self.popups.current_file_query.take().is_some()
+        {
+            self.app_event_tx
+                .send(AppEvent::StartFileSearch(String::new()));
+        }
+    }
+
+    pub(in crate::bottom_pane) fn chat_search_open(&self, query: &str) -> bool {
+        self.task_mentions_enabled() && !self.new_chat_query(query)
+    }
+
+    pub(in crate::bottom_pane) fn set_chat_unavailable(&mut self, unavailable: bool) {
+        if let ActivePopup::MentionV2(popup) = &mut self.popups.active {
+            popup.set_chat_unavailable(unavailable);
+        }
+    }
+
     /// Return whether this Up key would leave the first line of the draft.
     pub(in crate::bottom_pane) fn moves_above_first_line(&self, key: KeyEvent) -> bool {
         let textarea = &self.draft.textarea;

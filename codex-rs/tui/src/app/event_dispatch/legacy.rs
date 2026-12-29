@@ -1084,7 +1084,7 @@ impl App {
                 app_server.task_search.cancel();
                 self.file_search.on_user_query(query.clone());
                 if let Some(thread_id) = self.active_thread_id()
-                    && self.chat_widget.task_mentions_enabled()
+                    && self.chat_widget.chat_search_open(&query)
                     && self.config.features.enabled(Feature::MentionsV2)
                 {
                     let cwd = self

@@ -6,6 +6,53 @@ use codex_app_server_protocol::ListMcpServerStatusResponse;
 use codex_app_server_protocol::McpServerConnectionStatus;
 use codex_app_server_protocol::McpServerStatusDetail;
 
+// A single check covers both lists. Dropping the open search cancels this wait.
+pub(super) async fn wait_for_task_tools(
+    transport: ThreadToolTransport,
+    caller: AppServerRequestHandle,
+    thread_id: ThreadId,
+    query: String,
+    events: AppEventSender,
+) {
+    if !matches!(transport, ThreadToolTransport::Mcp(_)) {
+        return;
+    }
+    wait_until_readable(
+        || can_read_tasks(&caller, thread_id),
+        || {
+            events.send(AppEvent::TaskSearchResult {
+                thread_id,
+                cloud_epoch: None,
+                query,
+                matches: Vec::new(),
+                unavailable: true,
+            });
+        },
+    )
+    .await;
+}
+
+async fn wait_until_readable<F: Future<Output = bool>>(
+    mut ready: impl FnMut() -> F,
+    unavailable: impl FnOnce(),
+) {
+    if ready().await {
+        return;
+    }
+    unavailable();
+    let mut delay = Duration::from_millis(250);
+    loop {
+        tokio::time::sleep(delay).await;
+        if ready().await {
+            return;
+        }
+        delay = (delay * 2).min(Duration::from_secs(4));
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
 // [ag] A loaded thread can ignore resume overrides. Check its own connection
 // before offering references that require the model to call read_thread.
 pub(crate) async fn can_read_tasks(handle: &AppServerRequestHandle, thread_id: ThreadId) -> bool {

@@ -5,6 +5,7 @@ use super::ThreadRequestProcessor;
 use super::daemon_snapshot::evidence;
 use crate::error_code::INTERNAL_ERROR_CODE;
 use crate::error_code::OVERLOADED_ERROR_CODE;
+use crate::handoff::VerifiedTurn;
 use codex_app_server_protocol::ThreadEnvironment;
 use codex_app_server_transport::daemon_recovery::InterruptedTurn;
 use codex_app_server_transport::daemon_recovery::UpgradeContext;
@@ -14,6 +15,7 @@ use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
 use codex_core::TurnStartOptions;
+use codex_core::active_turn_record::TerminalOwner;
 use codex_core::context::ContextualUserFragment;
 use codex_core::context::InternalContextSource;
 use codex_core::context::InternalModelContextFragment;
@@ -36,6 +38,7 @@ pub(crate) struct DaemonRecovery {
     turn: Option<InterruptedTurn>,
     checkpoint: Option<Vec<u8>>,
     interrupted_at_ms: Option<u64>,
+    terminal_owner: Option<TerminalOwner>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -137,7 +140,7 @@ fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> String 
 }
 
 impl ThreadRequestProcessor {
-    async fn saved_turn(&self, id: &str, expected: Option<&str>) -> Option<(InterruptedTurn, u64)> {
+    async fn saved_turn(&self, id: &str, expected: Option<&str>) -> Option<VerifiedTurn> {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(recovery) = self.thread_state_manager.recovery.get() {
             match recovery
@@ -153,17 +156,15 @@ impl ThreadRequestProcessor {
 
     // [ag] A CLI hint requests a check of persisted evidence. It cannot authorize a new turn.
     pub(crate) async fn recover_from_history(&self, id: &str, expected: Option<&str>) {
-        if let Some((turn, exited)) = self.saved_turn(id, expected).await {
+        if let Some(saved) = self.saved_turn(id, expected).await {
             tracing::info!(thread_id = %id, from_cli = expected.is_some(), "Recovering an unfinished turn from history");
-            Box::pin(self.restore_daemon_thread(
-                id.to_owned(),
-                Some(turn),
-                None,
-                None,
-                None,
-                Some(exited),
-            ))
-            .await;
+            let recovery = DaemonRecovery {
+                turn: Some(saved.turn),
+                checkpoint: None,
+                interrupted_at_ms: Some(saved.exited_ms),
+                terminal_owner: saved.terminal_owner,
+            };
+            Box::pin(self.resume_daemon_thread(id.to_owned(), recovery, None, None)).await;
         }
     }
 
@@ -178,32 +179,45 @@ impl ThreadRequestProcessor {
     ) {
         // A new turn can start after the last full checkpoint. Keep detailed recovery
         // information only when it still refers to the latest unfinished turn.
-        let mut saved = saved;
+        let mut recovery = DaemonRecovery {
+            turn: saved,
+            checkpoint,
+            interrupted_at_ms,
+            terminal_owner: None,
+        };
         let mut review = review;
-        let mut interrupted_at_ms = interrupted_at_ms;
         if interrupted_at_ms.is_none()
-            && let Some((latest, exited)) = self.saved_turn(&thread_id, None).await
+            && let Some(latest) = self.saved_turn(&thread_id, None).await
         {
-            interrupted_at_ms = Some(exited);
-            if saved
+            recovery.interrupted_at_ms = Some(latest.exited_ms);
+            recovery.terminal_owner = latest.terminal_owner;
+            if recovery
+                .turn
                 .as_ref()
-                .is_none_or(|turn| turn.turn_id != latest.turn_id)
+                .is_none_or(|turn| turn.turn_id != latest.turn.turn_id)
             {
-                saved = Some(latest);
+                recovery.turn = Some(latest.turn);
                 review = None;
             }
         }
+        self.resume_daemon_thread(thread_id, recovery, tools, review)
+            .await;
+    }
+
+    async fn resume_daemon_thread(
+        &self,
+        thread_id: String,
+        recovery: DaemonRecovery,
+        tools: Option<codex_config::TuiTools>,
+        review: Option<UpgradeContext>,
+    ) {
         let params = codex_app_server_protocol::ThreadResumeParams {
             thread_id: thread_id.clone(),
             config: tools.map(|tools| tools.overrides()),
             exclude_turns: true,
             ..Default::default()
         };
-        let recovery = Arc::new(DaemonRecovery {
-            turn: saved,
-            checkpoint,
-            interrupted_at_ms,
-        });
+        let recovery = Arc::new(recovery);
         let result = retry_recovery(
             || {
                 self.thread_resume(
@@ -260,11 +274,22 @@ impl ThreadRequestProcessor {
         let Some(saved) = saved else {
             return Ok(());
         };
+        // The first history write of the continuation needs the original terminal identity.
+        // The resume permit keeps clients out until this attempt finishes.
+        if cold && let Some(owner) = recovery.terminal_owner {
+            thread.thread_extension_data().insert(owner);
+        }
         let outcome = retry_recovery(
             || Self::continue_daemon_turn(thread, &saved, recovery.interrupted_at_ms),
             |outcome| *outcome == RecoveryOutcome::RetryableFailure,
         )
         .await;
+        if cold
+            && recovery.terminal_owner.is_some()
+            && !matches!(outcome, RecoveryOutcome::Started { .. })
+        {
+            thread.thread_extension_data().remove::<TerminalOwner>();
+        }
         match outcome {
             RecoveryOutcome::Started { turn_id } => {
                 tracing::info!(%thread_id, %turn_id, original_turn_id = %saved.turn_id,

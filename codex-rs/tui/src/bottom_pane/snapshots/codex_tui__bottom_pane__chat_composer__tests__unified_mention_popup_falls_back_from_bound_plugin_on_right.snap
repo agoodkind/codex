@@ -4,7 +4,7 @@ assertion_line: 5328
 expression: terminal.backend()
 ---
 "  Mentions                                                                                          "
-"   All Results   Filesystem Only   Plugins                                                          "
+"   All Results   Filesystem Only   Plugins   Chats                                                  "
 "  left                                                                                              "
 "› left  Plugin used to test bound mention fallback.                                           Plugin"
 "  enter/tab insert · esc close · ↑/↓ select · ←/→ filter                                            "

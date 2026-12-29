@@ -22,6 +22,7 @@ use super::candidate::MentionType;
 use super::candidate::SearchResult;
 use super::candidate::Selection;
 use super::footer::render_footer;
+use super::popup::SearchStatus;
 use super::search_mode::SearchMode;
 use crate::bottom_pane::picker_style::render_scroll_indicators;
 use crate::bottom_pane::picker_style::selection_style;
@@ -40,7 +41,7 @@ pub(super) fn render_popup(
     buf: &mut Buffer,
     rows: &[SearchResult],
     state: &ScrollState,
-    empty_message: &str,
+    status: SearchStatus,
     search_mode: SearchMode,
     query: &str,
 ) {
@@ -48,6 +49,7 @@ pub(super) fn render_popup(
     if area.is_empty() {
         return;
     }
+    let empty_message = status.empty_message();
     // At very short heights, retain the selected result before adding controls.
     if area.height < 4 {
         render_rows(area, buf, rows, state, empty_message);
@@ -74,13 +76,17 @@ pub(super) fn render_popup(
         width: rect.width.saturating_sub(/*rhs*/ 4),
         ..rect
     };
-    for (offset, line) in [
+    let mut headings = [
         Line::from("Mentions".bold()),
-        Line::from("Files, directories, plugins, skills and tasks".dim()),
-    ]
-    .into_iter()
-    .take(usize::from(header.height))
-    .enumerate()
+        Line::from("Files, directories, plugins, skills and chats".dim()),
+    ];
+    if !rows.is_empty() && matches!(status, SearchStatus::ChatsUnavailable) && header.height > 0 {
+        headings[usize::from(header.height - 1)] = Line::from(empty_message.italic());
+    }
+    for (offset, line) in headings
+        .into_iter()
+        .take(usize::from(header.height))
+        .enumerate()
     {
         line.render(
             inset(Rect {
@@ -95,6 +101,7 @@ pub(super) fn render_popup(
         SearchMode::Results,
         SearchMode::FilesystemOnly,
         SearchMode::Tools,
+        SearchMode::Chats,
     ];
     let active = modes
         .iter()

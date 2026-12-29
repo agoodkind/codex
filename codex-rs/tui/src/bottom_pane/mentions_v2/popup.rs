@@ -15,6 +15,10 @@ use super::search_mode::SearchMode;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
 
+// [ag] Keep chat availability separate from file search.
+mod fork;
+pub(super) use fork::SearchStatus;
+
 pub(crate) struct Popup {
     query: String,
     file_search: FileSearch,
@@ -22,6 +26,7 @@ pub(crate) struct Popup {
     rows: Vec<SearchResult>,
     search_mode: SearchMode,
     state: ScrollState,
+    chat_unavailable: bool,
 }
 
 impl Popup {
@@ -35,6 +40,7 @@ impl Popup {
             rows: Vec::new(),
             search_mode: SearchMode::Results,
             state: ScrollState::new(),
+            chat_unavailable: false,
         };
         popup.refresh_rows();
         popup
@@ -120,7 +126,7 @@ impl WidgetRef for Popup {
             buf,
             &self.rows,
             &self.state,
-            self.file_search.empty_message(),
+            self.search_status(),
             self.search_mode,
             &self.query,
         );

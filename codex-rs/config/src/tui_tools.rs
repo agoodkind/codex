@@ -6,6 +6,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
+use sha2::Digest;
+use sha2::Sha256;
 use std::collections::HashMap;
 
 // Keep the credential out of debug output and public handoff messages.
@@ -72,5 +74,10 @@ impl TuiTools {
 
     pub fn replaces(&self, previous: &Self) -> bool {
         self.authorization == previous.authorization && self.port != previous.port
+    }
+
+    // The launcher keeps the credential when it reopens the listener on another port.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        Sha256::digest(self.authorization.as_bytes()).into()
     }
 }

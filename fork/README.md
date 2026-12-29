@@ -248,6 +248,12 @@ Use `/goal pause` to pause the goal and `/goal resume` to continue. Use `/goal c
 
 Use `/persistent` to toggle Persistent mode. If the current model lacks support, Codex offers eligible models.
 
+## Mention another chat
+
+Type `@` and press the left arrow to browse recent conversations in **Chats**. Type part of a title in **Chats** or **All Results**, then press Enter or Tab to insert a reference. Codex reads the selected chat when it needs the conversation.
+
+If the terminal loses its connection to the chat tools, the picker shows **Chat mentions unavailable**. Keep the picker open to retry automatically. Other results remain available.
+
 ## Send a message from a side chat
 
 Ask the side chat to send a specific message, for example, “Let the main chat know the test passed.” Codex gives new saved and temporary side chats the parent chat ID. The prompt tells the model to send only when the user explicitly asks in that side chat. Asking for a draft, mentioning the main chat, or quoting an earlier request does not authorize sending.
@@ -522,6 +528,8 @@ During a managed update, each local CLI remembers the active turn ID for each op
 
 After the replacement daemon takes over the public socket, it checks that the previous daemon wrote each unfinished turn and that the local environment, workspace, and permissions still match. Open CLIs reconnect or restart after the update completes and ask the replacement to check their active turns. The replacement sends a private instruction to check the state of unfinished work and continue. A cancellation, a completed turn, or a newer instruction prevents automatic continuation.
 
+For saved chats with terminal tools, Codex records a one-way fingerprint of the terminal credential in the turn's recovery metadata. Before the first model request, the recovered chat waits up to five seconds for the original terminal to restore the tools. If the terminal does not reconnect in time, the chat continues without waiting further. Only the original terminal can restore the tools later. If an older release saved the turn without a fingerprint, close the chat after the turn finishes and reopen it to reconnect the tools.
+
 When work resumes after an update interruption, the terminal renders the notice in accent blue once, for example, “Conversation interrupted for 4 seconds while Codex installed an update.” If an update interrupts a saved turn without a measured duration or recovery cannot submit a continuation, the terminal renders “Conversation interrupted while Codex installed an update.” in accent blue instead of the manual-interruption line. Saved non-ephemeral side chats also record recovery metadata and resume automatically. Reopening the chat preserves that notice. When Codex recovers a saved turn, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
 
 Because live transfer is removed, retiring the old daemon interrupts running commands, model streams, subagents, pending prompts, and temporary in-memory chats. If an update fails before the updater retires the previous daemon, rollback stops only the replacement daemon and restores the previous package selection.
@@ -687,7 +695,7 @@ Fork Rust tests:
 | [Prompt recall and search responses](../codex-rs/tui/src/app/tests.rs) | `ag_history_lookups_return_only_the_requesting_thread` |
 | [Prompt recall navigation](../codex-rs/tui/src/bottom_pane/chat_composer_history.rs) | `ag_navigation_recalls_only_the_current_conversation`, `ag_search_requests_a_foreign_newest_row_once`, `ag_unavailable_history_can_be_retried` |
 | [Prompt recall at startup](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_initial_prompt_recall_excludes_other_conversations` |
-| [Draft stashing](../codex-rs/tui/src/bottom_pane/chat_composer/fork/tests.rs) | `ag_stash_restores_a_rich_draft_after_sending_another_message`, `ag_stash_flushes_typing_and_preserves_history_search_navigation`, `ag_stash_hint_uses_the_configured_key_and_protects_both_drafts`, `ag_switching_chats_keeps_stashed_drafts_separate`, `ag_cli_restart_restores_stashed_images_in_active_and_parked_chats` |
+| [Composer mentions and draft stashing](../codex-rs/tui/src/bottom_pane/chat_composer/fork/tests.rs) | `ag_chat_mentions_browse_and_filter_the_same_chat`, `ag_stash_restores_a_rich_draft_after_sending_another_message`, `ag_stash_flushes_typing_and_preserves_history_search_navigation`, `ag_stash_hint_uses_the_configured_key_and_protects_both_drafts`, `ag_switching_chats_keeps_stashed_drafts_separate`, `ag_cli_restart_restores_stashed_images_in_active_and_parked_chats` |
 | [Stash after clearing a chat](../codex-rs/tui/src/app/tests/view_routing_tests.rs) | `ag_clear_keeps_independent_stashes_in_both_chats` |
 | [Stash shortcut](../codex-rs/tui/src/keymap/conflict_tests.rs) | `ag_stash_shares_a_shortcut_only_with_forward_history_search`, `ag_stash_default_yields_to_custom_editor_bindings` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input`, `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_title_progress_hides_suggestions_without_accepting_or_canceling_them`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
@@ -717,6 +725,10 @@ Fork Rust tests:
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
 | [Task tools after a CLI restart](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
+| [Chat picker](../codex-rs/tui/src/bottom_pane/mentions_v2/popup/fork/tests.rs) | `ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference`, `ag_chat_mentions_warning_keeps_other_results_selectable` |
+| [Chat search retry](../codex-rs/tui/src/task_mentions/fork/tests.rs) | `ag_chat_mentions_retry_until_readable` |
+| [Terminal ownership after recovery](../codex-rs/app-server/src/mcp_refresh/tests/recovery.rs) | `ag_history_recovery_restores_only_the_original_terminal_tools` |
+| [First model request after recovery](../codex-rs/core/src/session/config_refresh/fork/tests.rs) | `ag_only_recovery_waits_for_the_original_terminal` |
 | [Terminal restart during a daemon update](../codex-rs/tui/src/app/cli_update/handoff_tests.rs) | `ag_cli_restart_waits_for_daemon_handoff_and_keeps_edits` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |

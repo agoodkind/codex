@@ -2,6 +2,16 @@
 
 use super::*;
 
+impl ChatWidget {
+    pub(crate) fn chat_search_open(&self, query: &str) -> bool {
+        self.bottom_pane.chat_search_open(query)
+    }
+
+    pub(crate) fn set_chat_unavailable(&mut self, unavailable: bool) {
+        self.bottom_pane.set_chat_unavailable(unavailable);
+    }
+}
+
 /// Fork state in a chat widget: provider details, MCP commands, usage, and side chat storage.
 #[derive(Default)]
 pub(crate) struct WidgetForkState {
