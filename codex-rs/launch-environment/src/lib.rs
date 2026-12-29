@@ -6,7 +6,10 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::RwLock;
+use std::sync::RwLockReadGuard;
+use std::sync::RwLockWriteGuard;
 
 pub mod command_cache;
 
@@ -41,6 +44,24 @@ pub fn is_non_inheritable_env_var(name: &str) -> bool {
 type Variables = HashMap<String, String>;
 static LAUNCH: Mutex<Option<std::io::Result<Variables>>> = Mutex::new(None);
 static CURRENT: LazyLock<RwLock<ManagedEnvironment>> = LazyLock::new(RwLock::default);
+
+fn lock_launch() -> MutexGuard<'static, Option<std::io::Result<Variables>>> {
+    LAUNCH
+        .lock()
+        .unwrap_or_else(|err| panic!("launch environment lock: {err:?}"))
+}
+
+fn read_environment() -> RwLockReadGuard<'static, ManagedEnvironment> {
+    CURRENT
+        .read()
+        .unwrap_or_else(|err| panic!("daemon environment lock: {err:?}"))
+}
+
+fn write_environment() -> RwLockWriteGuard<'static, ManagedEnvironment> {
+    CURRENT
+        .write()
+        .unwrap_or_else(|err| panic!("daemon environment lock: {err:?}"))
+}
 
 // [ag] Each operation keeps its launch environment until it finishes.
 tokio::task_local! {
@@ -118,16 +139,12 @@ pub fn capture_launch() {
     if let Ok(exports) = &mut vars {
         scrub(exports);
     }
-    *LAUNCH.lock().expect("launch environment lock") = Some(vars);
+    *lock_launch() = Some(vars);
 }
 
 /// Only a new invocation may publish. A reconnect cannot replay old exports.
 pub fn take_launch() -> std::io::Result<Option<Variables>> {
-    LAUNCH
-        .lock()
-        .expect("launch environment lock")
-        .take()
-        .transpose()
+    lock_launch().take().transpose()
 }
 
 #[derive(Clone)]
@@ -174,20 +191,12 @@ impl EnvironmentSnapshot {
     }
 
     pub fn managed() -> bool {
-        CURRENT
-            .read()
-            .expect("daemon environment lock")
-            .current
-            .is_some()
+        read_environment().current.is_some()
     }
 
     // [ag] A successor may only inherit exports that a managed launch published.
     pub fn managed_current() -> Option<Self> {
-        CURRENT
-            .read()
-            .expect("daemon environment lock")
-            .current
-            .clone()
+        read_environment().current.clone()
     }
 
     pub fn current() -> Self {
@@ -260,7 +269,7 @@ impl ManagedEnvironment {
 
 /// Protect credentials used by any loaded provider until the daemon exits.
 pub fn protect_credentials<'a>(names: impl Iterator<Item = &'a str>) {
-    let mut state = CURRENT.write().expect("daemon environment lock");
+    let mut state = write_environment();
     if state.current.is_some() {
         state.credentials.extend(names.map(str::to_owned));
     }
@@ -268,10 +277,7 @@ pub fn protect_credentials<'a>(names: impl Iterator<Item = &'a str>) {
 
 /// Merge a verified terminal launch into the shared environment for future operations.
 pub fn publish(vars: Variables) -> u64 {
-    CURRENT
-        .write()
-        .expect("daemon environment lock")
-        .merge(vars)
+    write_environment().merge(vars)
 }
 
 #[cfg(test)]

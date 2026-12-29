@@ -194,7 +194,10 @@ async fn ag_resume_renders_untimed_update_interruptions_in_accent_blue() {
     let cwd = app.config.cwd.clone();
     let mut earlier = turn("updating-earlier", TurnStatus::Interrupted, &[]);
     earlier.error = turns[0].error.clone();
-    let older_turns = vec![earlier, turn("canceled-earlier", TurnStatus::Interrupted, &[])];
+    let older_turns = vec![
+        earlier,
+        turn("canceled-earlier", TurnStatus::Interrupted, &[]),
+    ];
     let (older, _) = app.project_older_history_cells(
         Vec::new(),
         &older_turns,
