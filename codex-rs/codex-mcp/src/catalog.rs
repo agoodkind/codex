@@ -16,6 +16,8 @@ use codex_protocol::mcp_policy::EnvironmentMcpPolicy;
 use codex_utils_path_uri::PathUri;
 
 use crate::CODEX_APPS_MCP_SERVER_NAME;
+// [ag] In-process MCP transport support.
+use crate::McpInProcessTransportProvider;
 use crate::McpProtocolMode;
 use crate::McpRequestAuthProvider;
 use crate::McpServerKey;
@@ -171,6 +173,8 @@ pub struct McpServerRegistration {
     precedence: RegistrationPrecedence,
     request_auth_provider: Option<McpRequestAuthProvider>,
     request_hook: Option<crate::McpRequestHookProvider>,
+    // [ag] Optional in-process transport for daemon-owned servers.
+    in_process_transport: Option<McpInProcessTransportProvider>,
 }
 
 impl McpServerRegistration {
@@ -294,6 +298,12 @@ impl McpServerRegistration {
         self
     }
 
+    // [ag] Attach an in-process transport for daemon-owned servers.
+    pub fn with_in_process_transport(mut self, transport: McpInProcessTransportProvider) -> Self {
+        self.in_process_transport = Some(transport);
+        self
+    }
+
     /// Registers the controller-owned Apps server contributed by a host extension.
     pub fn from_hosted_apps(
         id: impl Into<String>,
@@ -340,6 +350,7 @@ impl McpServerRegistration {
             precedence,
             request_auth_provider: None,
             request_hook: None,
+            in_process_transport: None,
         }
     }
 }
@@ -702,6 +713,7 @@ impl McpCatalogBuilder {
                             protocol_mode: registration.protocol_mode,
                             request_auth_provider: registration.request_auth_provider,
                             request_hook: registration.request_hook,
+                            in_process_transport: registration.in_process_transport,
                         },
                     ))
                 }
@@ -731,6 +743,8 @@ pub struct ResolvedMcpServer {
     protocol_mode: Option<McpProtocolMode>,
     request_auth_provider: Option<McpRequestAuthProvider>,
     request_hook: Option<crate::McpRequestHookProvider>,
+    // [ag] Optional in-process transport for daemon-owned servers.
+    in_process_transport: Option<McpInProcessTransportProvider>,
 }
 
 impl ResolvedMcpServer {
@@ -764,6 +778,10 @@ impl ResolvedMcpServer {
     }
     pub(crate) fn request_auth_provider(&self) -> Option<&McpRequestAuthProvider> {
         self.request_auth_provider.as_ref()
+    }
+    // [ag] Return the in-process transport when this server runs inside the daemon.
+    pub(crate) fn in_process_transport(&self) -> Option<&McpInProcessTransportProvider> {
+        self.in_process_transport.as_ref()
     }
 
     pub fn protocol_mode(&self) -> Option<McpProtocolMode> {
@@ -909,13 +927,17 @@ impl ResolvedMcpCatalog {
                 registration = registration.with_environment_scope();
             }
             registration.protocol_mode = previous.protocol_mode();
-            if previous.request_auth_provider().is_some() || previous.request_hook().is_some() {
+            if previous.request_auth_provider().is_some()
+                || previous.request_hook().is_some()
+                || previous.in_process_transport().is_some()
+            {
                 // A materialized registration cannot retarget in-process credentials.
                 if registration.config.transport != previous.config().transport {
                     registration.config.enabled = false;
                 } else {
                     registration.request_auth_provider = previous.request_auth_provider().cloned();
                     registration.request_hook = previous.request_hook().cloned();
+                    registration.in_process_transport = previous.in_process_transport().cloned();
                 }
             }
             builder.register(registration);

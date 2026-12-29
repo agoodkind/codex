@@ -1612,6 +1612,12 @@ pub(crate) async fn make_rmcp_client(
     protocol_mode: McpProtocolMode,
 ) -> Result<RmcpClient, StartupOutcomeError> {
     let server_name = server_key.name();
+    // [ag] Connect daemon-owned in-process MCP servers directly over a duplex stream.
+    if let Some(in_process) = server.in_process_transport() {
+        return RmcpClient::new_in_process_client(in_process.factory())
+            .await
+            .map_err(|err| StartupOutcomeError::from(anyhow!(err)));
+    }
     let config = server.config().clone();
     if server.credential_policy() == McpCredentialPolicy::ExecutorOnly {
         // Executor HTTP declarations cannot acquire host header helpers through

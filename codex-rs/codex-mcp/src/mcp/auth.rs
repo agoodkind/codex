@@ -222,9 +222,10 @@ where
         };
         let config = server.config().clone();
         let has_request_auth_provider = server.request_auth_provider().is_some();
+        let has_in_process_transport = server.in_process_transport().is_some();
         let runtime_context = runtime_context.clone();
         async move {
-            if has_request_auth_provider {
+            if has_request_auth_provider || has_in_process_transport {
                 return (
                     name,
                     McpAuthStatusEntry {
