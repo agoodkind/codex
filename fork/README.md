@@ -289,7 +289,7 @@ This requires a local macOS or Linux terminal that reports the release position 
 
 ## Preview image attachments
 
-In a terminal that supports graphics, Codex shows thumbnails above the draft and above sent messages in the fullscreen transcript. Each numbered reference stays in the message text, even if Codex cannot display the image. When reopening a conversation, Codex can display available local files and embedded images. It does not download remote images.
+In a terminal that supports graphics, Codex shows thumbnails above the draft and above sent messages in the fullscreen transcript. When only some thumbnails load, Codex shows a single-line label in each failed slot. In a narrow pane, it shortens the label to the image number. If every preview fails, only the message text shows the numbered references. When reopening a conversation, Codex can display available local files and embedded images. It does not download remote images.
 
 Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Codex uses smaller thumbnails when space runs out and restores the preferred size when space allows. A count shows how many more images the draft contains when the smallest thumbnails cannot all fit.
 

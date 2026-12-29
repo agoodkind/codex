@@ -156,6 +156,11 @@ async fn ag_sent_images_skip_remote_files_and_unreadable_data() {
     let hits = view.preview_hits();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].attachment, Attachment::Data(PNG.into()));
+    let mut buffer = Buffer::empty(area);
+    view.render(area, &mut buffer, &cells);
+    let y = hits[0].area.y + hits[0].area.height / 2;
+    let row: String = (0..area.width).map(|x| buffer[(x, y)].symbol()).collect();
+    assert_eq!(row.trim(), "[Image #2]");
     let layout = view.layout(&cells, 0).unwrap();
     for index in 1..=4 {
         assert_eq!(

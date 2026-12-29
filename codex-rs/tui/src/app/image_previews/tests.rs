@@ -51,6 +51,9 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
         frames.recv().await.unwrap();
         app.render_owned_transcript(&mut tui, size)?;
     }
+    let mixed = buffer_text(last_rendered_buffer(&tui.terminal));
+    assert_eq!(mixed.matches("[Image #1]").count(), 2);
+    assert_eq!(mixed.matches("[Image #2]").count(), 1);
     let tile = tui.retained_images[0].area;
     assert_eq!(tile.height, 9);
     let cursor = tui.terminal.last_known_cursor_pos;

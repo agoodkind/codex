@@ -650,12 +650,19 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                 Some(TuiEvent::Key(key_event))
             }
             Event::Resize(width, height) => {
+                #[cfg(windows)]
+                super::image_cells::reports::request(); // [ag] Font changes can resize the terminal.
                 let size = ratatui::layout::Size { width, height };
                 if let Some(monitor) = &self.broker.size_monitor {
                     monitor.observe(size);
                 }
                 Some(TuiEvent::Resize(size))
             }
+            #[cfg(windows)]
+            Event::CellSize(width, height) => {
+                super::image_cells::reports::CURRENT.update(width, height)
+            }
+            #[cfg(not(windows))]
             Event::CellSize(_, _) => None,
             Event::Paste(pasted) => Some(TuiEvent::Paste(pasted)),
             Event::FocusGained => {
