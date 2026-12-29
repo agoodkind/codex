@@ -380,7 +380,7 @@ fn needs_persistence(app: &App) -> Option<codex_protocol::ThreadId> {
             .threads
             .input_states
             .get(&key)
-            .is_some_and(|input| input.has_restart_input())
+            .is_some_and(crate::chatwidget::ThreadInputState::has_restart_input)
             || app
                 .thread_views
                 .get(key)
@@ -394,7 +394,7 @@ fn needs_persistence(app: &App) -> Option<codex_protocol::ThreadId> {
                         store
                             .input_state
                             .as_ref()
-                            .is_some_and(|input| input.has_restart_input())
+                            .is_some_and(crate::chatwidget::ThreadInputState::has_restart_input)
                     })
                 })
         {
@@ -492,7 +492,7 @@ fn snapshot(
             .threads
             .sidebars
             .get(&Some(parent))
-            .and_then(|pane| pane.visible_content())
+            .and_then(super::sidebar::SidebarPane::visible_content)
             == Some(super::sidebar::SidebarContent::Chat(id));
         sides.push(crate::cli_restart::Side {
             id,
@@ -608,12 +608,10 @@ fn snapshot(
         record.complete = true;
     }
     let chooser = if let Some(focus) = app.chooser_focus() {
-        let chat = match app
-            .sidebar()
-            .expect("chooser has a sidebar")
-            .input_state()
-            .choice
-        {
+        let Some(sidebar) = app.sidebar() else {
+            return Ok(None);
+        };
+        let chat = match sidebar.input_state().choice {
             super::sidebar::ChooserSelection::New => None,
             super::sidebar::ChooserSelection::Chat(id)
                 if app.threads.side_threads.contains_key(&id) =>
@@ -645,7 +643,7 @@ fn snapshot(
         voice,
         temporary,
         sides,
-        resume_token: reporter.map(|reporter| reporter.restart_token()),
+        resume_token: reporter.map(super::terminal_resume::Reporter::restart_token),
         thread,
         input,
         parked,

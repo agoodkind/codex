@@ -49,7 +49,7 @@ pub(crate) fn task_tool_token() -> Option<uuid::Uuid> {
 }
 
 pub(crate) fn original_executable() -> Option<&'static Path> {
-    EXECUTABLE.get().map(|path| path.as_path())
+    EXECUTABLE.get().map(PathBuf::as_path)
 }
 
 pub(crate) fn enabled() -> bool {

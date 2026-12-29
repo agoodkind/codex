@@ -292,7 +292,7 @@ fn linewise_rich_paste_preserves_the_cursor_on_the_leading_element() {
         }
         key(&mut composer, KeyCode::Esc);
         commands(&mut composer, "0yyp");
-        let mut marked = composer.current_text().to_owned();
+        let mut marked = composer.current_text();
         marked.insert(composer.draft.textarea.cursor(), '|');
         states.push(marked);
     }

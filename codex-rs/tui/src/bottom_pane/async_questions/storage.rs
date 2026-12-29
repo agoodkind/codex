@@ -50,7 +50,9 @@ impl AsyncQuestions {
         }
         self.state.expanded = self.expanded;
         let write = || -> io::Result<()> {
-            let directory = path.parent().expect("question directory");
+            let directory = path.parent().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "Missing question directory")
+            })?;
             std::fs::create_dir_all(directory)?;
             let mut file = tempfile::NamedTempFile::new_in(directory)?;
             serde_json::to_writer(&mut file, &self.state)?;

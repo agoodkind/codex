@@ -27,7 +27,7 @@ fn ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target() {
         arguments: Vec::new(),
         ..prompt.clone()
     };
-    let entries = [prompt.clone(), skill.clone()];
+    let entries = [prompt, skill.clone()];
     let selection = MentionBinding {
         sigil: '$',
         mention: "docs:review".into(),
