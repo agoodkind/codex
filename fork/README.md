@@ -291,6 +291,8 @@ This requires a local macOS or Linux terminal that reports the release position 
 
 In a terminal that supports graphics, Codex shows thumbnails above the draft and above sent messages in the fullscreen transcript. When only some thumbnails load, Codex shows a single-line label in each failed slot. In a narrow pane, it shortens the label to the image number. If every preview fails, only the message text shows the numbered references. When reopening a conversation, Codex can display available local files and embedded images. It does not download remote images.
 
+Windows Terminal must support Sixel graphics and report the pixel dimensions of each character cell. Codex uses those dimensions to fit each image to its allotted space.
+
 Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Codex uses smaller thumbnails when space runs out and restores the preferred size when space allows. A count shows how many more images the draft contains when the smallest thumbnails cannot all fit.
 
 | Setting | Columns | Rows |
@@ -456,6 +458,8 @@ In full-screen mode, click a tab in `/status` to switch tabs. Click a field to c
 To copy a saved or temporary side chat’s ID, open the **Session** tab and select **Side chat ID**. In a main chat, select **Session**.
 
 ## Updates
+
+Windows builds support starting, restarting, and stopping an installed daemon. The fork publishes releases for macOS and Linux. Only those platforms support replacing the daemon while preserving active turns.
 
 At startup, Codex displays the running CLI version and update progress in the header. The header, `codex --version`, and the updater use the fork revision from the executable. During a build, **update** links to the release runs for pushes to `main`. If GitHub reports a failure or a delay of six hours, **update** links to the specific workflow run when Codex knows its ID. A linked version opens the integration pull request. Codex hides the build message while the conversation changes servers.
 
