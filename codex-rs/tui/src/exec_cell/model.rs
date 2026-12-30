@@ -21,6 +21,7 @@ use itertools::Either;
 
 #[derive(Clone, Debug)]
 pub(crate) struct CommandOutput {
+    pub(crate) git_branch: Option<String>, // [ag] Preserve the command-time branch.
     /// A declined command has no process exit, even if the server supplied a sentinel.
     pub(crate) exit_code: Option<i32>,
     /// The finalized, interleaved stderr and stdout that replaces any streamed preview.
@@ -52,6 +53,7 @@ impl CommandOutput {
         // [ag] Preserve interaction output for per-call expansion.
         let output = output.unwrap_or_default();
         Self {
+            git_branch: None,
             exit_code,
             aggregated_output: output,
             live_output: None,
@@ -60,6 +62,7 @@ impl CommandOutput {
 
     pub(crate) fn new(exit_code: i32, aggregated_output: String) -> Self {
         Self {
+            git_branch: None,
             exit_code: Some(exit_code),
             aggregated_output,
             live_output: None,

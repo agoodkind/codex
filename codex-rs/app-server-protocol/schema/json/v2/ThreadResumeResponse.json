@@ -2328,6 +2328,13 @@
                 "null"
               ]
             },
+            "gitBranch": {
+              "description": "[ag] Preserve the branch that Codex observed when the command finished.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },

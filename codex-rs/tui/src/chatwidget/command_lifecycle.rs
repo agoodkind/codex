@@ -402,6 +402,7 @@ impl ChatWidget {
             status,
             command_actions,
             aggregated_output,
+            git_branch,
             exit_code,
             duration_ms,
             ..
@@ -467,7 +468,8 @@ impl ChatWidget {
             None => ExecEndTarget::NewCell,
         };
 
-        let output = CommandOutput::from_execution(status, exit_code, source, aggregated_output);
+        let mut output = CommandOutput::from_execution(status, exit_code, source, aggregated_output);
+        output.git_branch = git_branch;
 
         match end_target {
             ExecEndTarget::ActiveTracked => {

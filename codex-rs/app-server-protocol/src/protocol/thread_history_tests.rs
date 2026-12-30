@@ -728,6 +728,7 @@ fn preserves_command_plugin_id_and_redacts_secrets_across_legacy_upsert() {
         }];
     let command_item = CoreTurnItem::CommandExecution(CoreCommandExecutionItem {
         model_context: None,
+        git_branch: None,
         sandbox_type: None,
         executor_environment_id: None,
         id: "exec-1".to_string(),
@@ -798,6 +799,7 @@ fn preserves_command_plugin_id_and_redacts_secrets_across_legacy_upsert() {
             .collect::<Vec<_>>(),
         [&ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "exec-1".to_string(),
@@ -825,6 +827,7 @@ fn preserves_command_plugin_id_and_redacts_secrets_across_legacy_upsert() {
         turns[0].item_payloads().collect::<Vec<_>>(),
         [&ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "exec-1".to_string(),
@@ -1549,6 +1552,7 @@ fn reconstructs_tool_items_from_persisted_completion_events() {
         turns[0].items[2].payload,
         ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "exec-1".into(),
@@ -1789,6 +1793,7 @@ fn reconstructs_declined_exec_and_patch_items() {
         turns[0].items[1].payload,
         ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "exec-declined".into(),
@@ -1895,6 +1900,7 @@ fn reconstructs_declined_guardian_command_item() {
         item.payload,
         ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "guardian-exec".into(),
@@ -1957,6 +1963,7 @@ fn reconstructs_in_progress_guardian_execve_item() {
         turns[0].items[1].payload,
         ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "guardian-execve".into(),
@@ -2090,6 +2097,7 @@ fn assigns_late_exec_completion_to_original_turn() {
         turns[0].items[1].payload,
         ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "exec-late".into(),

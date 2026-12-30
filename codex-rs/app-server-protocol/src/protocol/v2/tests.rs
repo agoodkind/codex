@@ -3623,6 +3623,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
 
     let command_item = TurnItem::CommandExecution(CommandExecutionItem {
         model_context: None,
+        git_branch: None,
         sandbox_type: None,
         executor_environment_id: Some("launch-environment".to_string()),
         id: "exec-1".to_string(),
@@ -3660,6 +3661,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
         command,
         ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: Some("launch-environment".to_string()),
             id: "exec-1".to_string(),

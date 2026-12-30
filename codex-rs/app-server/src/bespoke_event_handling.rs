@@ -1493,6 +1493,7 @@ async fn start_command_execution_item(
             ThreadItemPayload::CommandExecution {
                 id: item_id,
                 model_context: details.model_context.clone(),
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 plugin_id: details.plugin_id.clone(),
@@ -1542,6 +1543,7 @@ async fn complete_command_execution_item(
     let item = ThreadItemPayload::CommandExecution {
         id: item_id,
         model_context: completion_item.model_context,
+        git_branch: None,
         sandbox_type: None,
         executor_environment_id: None,
         plugin_id: completion_item.plugin_id,
@@ -2685,6 +2687,7 @@ mod tests {
                     payload.item.payload,
                     ThreadItemPayload::CommandExecution {
                         model_context: None,
+                        git_branch: None,
                         sandbox_type: None,
                         executor_environment_id: None,
                         id: "cmd-1".to_string(),

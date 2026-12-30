@@ -318,6 +318,7 @@ fn projected_items_report_post_projection_bytes() {
             sandbox_type: None,
             executor_environment_id: None,
             model_context: None,
+            git_branch: None,
             id: "exec".to_string(),
             plugin_id: None,
             script_path: None,

@@ -365,6 +365,22 @@ Forks and side chats recall their own prompts and any inherited prompts that Cod
 
 Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from other chats.
 
+## Read Git activity in chat
+
+In full-screen chat, expand a group of commands to inspect the original commands and their output. The heading shows successful Git operations separately from the remaining command count.
+
+| Operation | Example heading |
+| --- | --- |
+| Commit | Committed **a1b2c3** to **feature/login** |
+| Push | Pushed **feature/login** to **origin/feature/login** |
+| Merge | Merged **origin/main** into **feature/login** |
+| Rebase | Rebased **feature/login** from **develop** onto **main** |
+| Pull request edit | Updated the title and description of PR **acme/widgets#42** and added label **bug** |
+
+Codex saves the local branch with the command result when Git omits it. Reopening a chat uses that saved branch. Older records without branch information show only the details that the command and its output identify.
+
+GitHub CLI headings link to the pull request when the output or repository option identifies the owner and repository. Codex uses the branches in a matching GitHub merge confirmation. It does not contact GitHub to render the transcript.
+
 ## Drop an image into a chat
 
 When the main chat and a side chat appear side by side, drop an image over either conversation or its composer. Codex attaches the image to that draft and gives it keyboard focus. Type a caption without clicking first. Dropping on the divider leaves both drafts alone.
@@ -905,7 +921,7 @@ Fork Rust tests:
 | [Overlapping reasoning](../codex-rs/tui/src/app/tests/reasoning_order_tests.rs) | The tests check summary order during messages and plans. They also verify how full-screen chat and native scrollback display interrupted thoughts after a follow-up. |
 | [Reasoning status](../codex-rs/tui/src/chatwidget/tests/reasoning_status_modes.rs) | The test checks all four status options, reconnects, and the interrupt shortcut. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
-| [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover PR links, completed turns, replay, Git operations, and tool counts. |
+| [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover Git sources and destinations, individual and combined PR edits, PR links, completed turns, replay, and tool counts. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |

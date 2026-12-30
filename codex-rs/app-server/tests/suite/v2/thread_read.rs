@@ -2105,6 +2105,7 @@ async fn thread_items_list_and_read_defer_requested_outputs_and_images() -> Resu
                 sandbox_type: None,
                 executor_environment_id: None,
                 model_context: None,
+                git_branch: None,
                 plugin_id: None,
                 script_path: None,
                 process_id: None,

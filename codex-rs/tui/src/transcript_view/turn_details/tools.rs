@@ -119,6 +119,13 @@ impl TurnRow {
                 body.image(image);
             }
         }
-        body.layout(depth, auxiliary, width, first, header)
+        body.layout(
+            depth,
+            auxiliary,
+            width,
+            first,
+            header,
+            group.is_some_and(|g| !g.summary.outcomes.is_empty()),
+        )
     }
 }

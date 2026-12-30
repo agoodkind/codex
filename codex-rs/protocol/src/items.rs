@@ -367,6 +367,10 @@ pub struct ModelInvocationContext {
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq)]
 pub struct CommandExecutionItem {
+    /// [ag] Preserve the local branch when a Git operation omits it from its output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub git_branch: Option<String>,
     /// Observed process backend for live analytics; None means unknown or not launched.
     #[serde(skip)]
     #[schemars(skip)]

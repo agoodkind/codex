@@ -57,6 +57,7 @@ impl CommandApproval {
         let item = CommandExecutionItem {
             id: request.call_id.clone(),
             model_context: request.model_context.clone(),
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             plugin_id: request.plugin_id.clone(),

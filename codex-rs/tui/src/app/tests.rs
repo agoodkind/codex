@@ -5290,6 +5290,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         source: codex_app_server_protocol::CommandExecutionSource::UnifiedExecStartup,
         command_actions: Vec::new(),
         model_context: None,
+        git_branch: None,
         sandbox_type: None,
         executor_environment_id: None,
         process_id: None,

@@ -23444,6 +23444,13 @@
                 "null"
               ]
             },
+            "gitBranch": {
+              "description": "[ag] Preserve the branch that Codex observed when the command finished.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -28900,6 +28907,49 @@
           "type": "string"
         }
       ]
+    },
+    "TurnModelSwitchSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Selecting a model without an effort applies that model's default effort."
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modelProvider": {
+          "description": "A provider change requires an explicit model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serviceTier": {
+          "description": "Omit this field to preserve the speed or send null to clear it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
     },
     "TurnModerationMetadataNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",

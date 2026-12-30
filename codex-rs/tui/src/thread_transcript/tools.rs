@@ -151,6 +151,7 @@ impl CommandHistory {
             status,
             command_actions,
             aggregated_output,
+            git_branch,
             exit_code,
             duration_ms,
             ..
@@ -164,6 +165,8 @@ impl CommandHistory {
         {
             return None;
         }
+        let mut output = CommandOutput::from_execution(status, exit_code, source, aggregated_output);
+        output.git_branch = git_branch;
         Some(Self {
             id,
             command: replay_command_args(&command)?,
@@ -172,7 +175,7 @@ impl CommandHistory {
                 .map(codex_app_server_protocol::CommandAction::into_core)
                 .collect(),
             source,
-            output: CommandOutput::from_execution(status, exit_code, source, aggregated_output),
+            output,
             duration: Duration::from_millis(duration_ms.unwrap_or_default().max(/*other*/ 0) as u64),
         })
     }

@@ -62,6 +62,7 @@ pub(super) async fn with_launch_failure_events(
         let item = CommandExecutionItem {
             id: ctx.call_id.clone(),
             model_context: Some(ctx.step_context.model_context()),
+            git_branch: None,
             sandbox_type,
             executor_environment_id,
             plugin_id: None,

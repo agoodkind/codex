@@ -223,6 +223,7 @@ fn command_execution_started_and_completed_translate_to_thread_events() {
     let mut processor = EventProcessorWithJsonOutput::new(/*last_message_path*/ None);
     let command_item = ThreadItemPayload::CommandExecution {
         model_context: None,
+        git_branch: None,
         sandbox_type: None,
         executor_environment_id: None,
         id: "cmd-1".to_string(),
@@ -271,6 +272,7 @@ fn command_execution_started_and_completed_translate_to_thread_events() {
             "turn-1".to_string(),
             ThreadItemPayload::CommandExecution {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: "cmd-1".to_string(),
@@ -1667,6 +1669,7 @@ fn turn_completion_reconciles_started_items_from_turn_items() {
             "turn-1".to_string(),
             ThreadItemPayload::CommandExecution {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: "cmd-1".to_string(),
@@ -1713,6 +1716,7 @@ fn turn_completion_reconciles_started_items_from_turn_items() {
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: vec![ThreadItem::untimed(ThreadItemPayload::CommandExecution {
                     model_context: None,
+                    git_branch: None,
                     sandbox_type: None,
                     executor_environment_id: None,
                     id: "cmd-1".to_string(),

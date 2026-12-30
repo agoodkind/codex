@@ -166,6 +166,7 @@ async fn emit_exec_command_begin(ctx: ToolEventCtx<'_>, exec_input: &ExecCommand
     let item = CommandExecutionItem {
         id: ctx.call_id.to_string(),
         model_context: ctx.model_context.cloned(),
+        git_branch: None,
         sandbox_type: ctx.sandbox_type,
         executor_environment_id: None,
         plugin_id,
@@ -558,6 +559,7 @@ async fn emit_exec_end(
             TurnItem::CommandExecution(CommandExecutionItem {
                 id: ctx.call_id.to_string(),
                 model_context: ctx.model_context.cloned(),
+                git_branch: None,
                 sandbox_type: ctx.sandbox_type,
                 executor_environment_id: ctx.executor_environment_id.map(str::to_owned),
                 plugin_id,

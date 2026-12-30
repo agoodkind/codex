@@ -310,6 +310,7 @@ async fn adjacent_exploration_groups_across_reasoning_live_and_replayed() {
             let command = vec!["bash".to_string(), "-lc".to_string(), script.to_string()];
             let mut item = AppServerThreadItemPayload::CommandExecution {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: id.to_string(),
@@ -406,6 +407,7 @@ async fn replayed_commands_preserve_individual_output_and_failure_status() {
     let replayed_command = |id: &str, output: &str, source: ExecCommandSource| {
         AppServerThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: id.to_string(),
@@ -616,6 +618,7 @@ async fn exec_end_without_begin_uses_event_command() {
         &mut chat,
         AppServerThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "call-orphan".to_string(),

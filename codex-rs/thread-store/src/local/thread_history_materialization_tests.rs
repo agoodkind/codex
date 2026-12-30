@@ -477,6 +477,7 @@ async fn paginated_command_history_caps_aggregated_output() {
         sandbox_type: None,
         executor_environment_id: None,
         model_context: None,
+        git_branch: None,
         id: "exec-1".to_string(),
         plugin_id: None,
         script_path: None,

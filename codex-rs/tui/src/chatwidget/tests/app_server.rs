@@ -1620,6 +1620,7 @@ async fn live_app_server_command_execution_strips_shell_wrapper() {
             "turn-1".to_string(),
             AppServerThreadItemPayload::CommandExecution {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: "cmd-1".to_string(),
@@ -1647,6 +1648,7 @@ async fn live_app_server_command_execution_strips_shell_wrapper() {
             "turn-1".to_string(),
             AppServerThreadItemPayload::CommandExecution {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: "cmd-1".to_string(),
