@@ -283,7 +283,7 @@ impl ChatWidget {
     ) -> bool {
         // [ag] Close the running side chat only after the new main chat opens.
         if source == SlashCommandDispatchSource::Live
-            && cmd == SlashCommand::Fork
+            && cmd == SlashCommand::Continue
             && self.side_conversation_active()
         {
             return false;
@@ -513,7 +513,7 @@ impl ChatWidget {
             SlashCommand::Resume => {
                 self.app_event_tx.send(AppEvent::OpenResumePicker);
             }
-            SlashCommand::Fork => {
+            SlashCommand::Fork | SlashCommand::Continue => {
                 self.show_session_checkout_picker(ManagedWorktreeMode::Fork, /*name*/ None);
             }
             SlashCommand::Worktree => {
@@ -1167,7 +1167,7 @@ impl ChatWidget {
                     name: Some(trimmed.to_string()),
                 });
             }
-            SlashCommand::Fork if !trimmed.is_empty() => {
+            SlashCommand::Fork | SlashCommand::Continue if !trimmed.is_empty() => {
                 self.show_session_checkout_picker(
                     ManagedWorktreeMode::Fork,
                     Some(trimmed.to_string()),
@@ -1455,6 +1455,11 @@ impl ChatWidget {
             return QueueDrain::Stop;
         };
 
+        // [ag] Queued commands with titles bypass live command validation.
+        if cmd == SlashCommand::Fork && !self.ensure_slash_command_allowed_in_side_conversation(cmd)
+        {
+            return QueueDrain::Continue;
+        }
         let trimmed_start = rest.trim_start();
         let leading_trimmed = rest.len().saturating_sub(trimmed_start.len());
         let trimmed_rest = trimmed_start.trim_end();
@@ -1590,6 +1595,7 @@ impl ChatWidget {
             | SlashCommand::Clear
             | SlashCommand::Resume
             | SlashCommand::Fork
+            | SlashCommand::Continue
             | SlashCommand::Init
             | SlashCommand::Review
             | SlashCommand::Model
@@ -1625,6 +1631,13 @@ impl ChatWidget {
     }
 
     fn ensure_slash_command_allowed_in_side_conversation(&mut self, cmd: SlashCommand) -> bool {
+        if self.active_side_conversation && cmd == SlashCommand::Fork {
+            self.add_info_message(
+                "Use /continue to start a separate saved session.".into(),
+                None,
+            );
+            return false;
+        }
         if !self.active_side_conversation || cmd.available_in_side_conversation() {
             return true;
         }

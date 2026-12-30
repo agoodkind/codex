@@ -362,15 +362,17 @@ A message starts a turn in an idle chat or adds context to an active turn. Codex
 
 Ask the side chat to send a specific message, for example, “Let the main chat know the test passed.” Codex gives new saved and temporary side chats the parent chat ID. The prompt tells the model to send only when the user explicitly asks in that side chat. Asking for a draft, mentioning the main chat, or quoting an earlier request does not authorize sending.
 
-## Fork a side chat
+## Continue a side chat in its own saved session
 
-After the fork opens, Codex closes the original side tab without asking. It stops any reply in progress in that tab and discards unsent input, including queued messages. A saved side chat remains available under **Side chats**. A temporary side chat closes permanently.
+When the new session opens, Codex closes the original side tab without asking. It stops any reply in progress in that tab and discards unsent input, including queued messages. A saved side chat remains available under **Side chats**. A temporary side chat closes permanently.
 
-1. In a side chat, enter `/fork` or give the new chat a title with `/fork Release notes`.
-2. Continue in the new main chat in the same terminal. Codex saves the conversation even when the side chat was temporary. The transcript includes the parent conversation up to the moment the side chat started, followed by the side chat messages. The fork uses the side chat’s model, reasoning effort, working directory, and permissions.
-3. To return to the original main chat, press **←** at an empty prompt or enter `/agents`. Select the original chat and press **Enter**. Any work in that chat continues during the fork.
+1. In a side chat, enter `/continue` or give the new session a title with `/continue Release notes`.
+2. Continue in the new session in the same terminal. Codex saves the conversation even when the side chat was temporary. The transcript includes the parent conversation up to the moment the side chat started, followed by the side chat messages. The new session uses the side chat’s model, reasoning effort, working directory, and permissions.
+3. To return to the original main chat, press **←** at an empty prompt or enter `/agents`. Select the original chat and press **Enter**. Work in that chat continues independently.
 
-If Codex cannot open the fork, it leaves the side chat open. Clicking **×** manually still asks before stopping a reply, discarding input, or closing a temporary chat.
+In a side chat, `/fork` displays a reminder to use `/continue` and leaves the tab open. Main chats still use `/fork`.
+
+If Codex cannot open the new session, it leaves the side chat open. Clicking **×** manually still asks before stopping a reply, discarding input, or closing a temporary chat.
 
 ## Rename a conversation
 
@@ -836,7 +838,7 @@ Fork Rust tests:
 | Terminal image instructions | The tests check that the terminal preserves custom instructions and includes image guidance once with the visualization feature on or off. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
-| Side chat forks | `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
+| Side chat sessions | `ag_session_command_matches_the_active_chat`, `ag_queued_side_chat_fork_with_title_shows_continue_hint`, `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | [Subagent runtime](../codex-rs/core/tests/suite/unified_agent_tests.rs) | `ag_new_chat_tools`, `ag_resume_preserves_v3_tools`, `ag_legacy_chat_restores_named_worker_on_second_resume` |
 | [Subagent provider selection](../codex-rs/core/tests/suite/subagent_providers.rs) | `ag_subagent_provider`, `ag_subagent_legacy_rules`, `ag_subagent_rejects_invalid_selection`, `ag_subagent_model_saves_each_rule_and_restores_automatic` |

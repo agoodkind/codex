@@ -3,6 +3,30 @@
 use super::*;
 
 impl ChatWidget {
+    pub(crate) fn fork_command_label(&self) -> &'static str {
+        if self.side_conversation_active() {
+            "/continue"
+        } else {
+            "/fork"
+        }
+    }
+
+    pub(super) fn fork_progress_label(&self) -> &'static str {
+        if self.side_conversation_active() {
+            "Opening saved session…"
+        } else {
+            "Forking conversation…"
+        }
+    }
+
+    pub(crate) fn fork_retry_message(&self) -> &'static str {
+        if self.side_conversation_active() {
+            "Try /continue after the update finishes."
+        } else {
+            "This server cannot fork a chat during an update. Try /fork after the update finishes."
+        }
+    }
+
     pub(crate) fn remove_draft_image(
         &mut self,
         image: &crate::bottom_pane::LocalImageAttachment,

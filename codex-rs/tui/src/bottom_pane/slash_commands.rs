@@ -68,6 +68,14 @@ pub(crate) struct BuiltinCommandFlags {
 
 /// Return the built-ins that should be visible/usable for the current input.
 pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static str, SlashCommand)> {
+    builtin_catalog(flags)
+        .into_iter()
+        .filter(|(_, cmd)| !flags.side_conversation_active || cmd.available_in_side_conversation())
+        .collect()
+}
+
+// [ag] Keep exact lookup and completion in sync about side-only commands.
+fn builtin_catalog(flags: BuiltinCommandFlags) -> Vec<(&'static str, SlashCommand)> {
     built_in_slash_commands()
         .into_iter()
         .filter(|(_, cmd)| flags.allow_elevate_sandbox || *cmd != SlashCommand::ElevateSandbox)
@@ -86,7 +94,7 @@ pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static st
         .filter(|(_, cmd)| {
             flags.daybreak_command_description.is_some() || *cmd != SlashCommand::Daybreak
         })
-        .filter(|(_, cmd)| !flags.side_conversation_active || cmd.available_in_side_conversation())
+        .filter(|(_, cmd)| flags.side_conversation_active || *cmd != SlashCommand::Continue)
         .collect()
 }
 
@@ -97,10 +105,10 @@ pub(crate) fn commands_for_popup(
     let mut commands = Vec::new();
     let tiers_enabled = flags.service_tier_commands_enabled;
     // Side conversations show unavailable commands without enabling dispatch.
-    for (_, cmd) in builtins_for_input(BuiltinCommandFlags {
-        side_conversation_active: false,
-        ..flags
-    }) {
+    for (_, cmd) in builtin_catalog(flags) {
+        if flags.side_conversation_active && cmd == SlashCommand::Fork {
+            continue;
+        }
         if cmd.command().starts_with("debug") || cmd == SlashCommand::Apps {
             continue;
         }
@@ -153,10 +161,9 @@ pub(crate) fn builtin_command_name(name: &str) -> Option<SlashCommand> {
 /// still hides it.
 pub(crate) fn find_builtin_command(name: &str, flags: BuiltinCommandFlags) -> Option<SlashCommand> {
     let cmd = builtin_command_name(name)?;
-    builtins_for_input(BuiltinCommandFlags {
+    builtin_catalog(BuiltinCommandFlags {
         token_activity_command_enabled: true,
         daybreak_command_description: Some(""),
-        side_conversation_active: false,
         ..flags
     })
     .into_iter()
@@ -395,7 +402,7 @@ mod tests {
                 SlashCommand::Rename,
                 SlashCommand::Suggest,
                 SlashCommand::Archive,
-                SlashCommand::Fork,
+                SlashCommand::Continue,
                 SlashCommand::Config,
                 SlashCommand::Agents,
                 SlashCommand::Dot,

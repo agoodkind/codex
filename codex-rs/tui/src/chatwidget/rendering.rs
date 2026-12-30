@@ -481,7 +481,7 @@ impl ChatWidget {
                 || self.is_read_only_view())
         {
             RenderableItem::Owned(Box::new(
-                Paragraph::new("Forking conversation…".dim()).inset(Insets::tlbr(
+                Paragraph::new(self.fork_progress_label().dim()).inset(Insets::tlbr(
                     /*top*/ 1, /*left*/ 2, /*bottom*/ 1, /*right*/ 2,
                 )),
             ))
