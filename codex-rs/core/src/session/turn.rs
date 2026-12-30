@@ -206,7 +206,7 @@ async fn preserve_initial_input_during<T>(
         active
             .as_ref()
             .and_then(ActiveTurn::running)
-            .filter(|running| Arc::ptr_eq(&running.turn_context, turn_context))
+            .filter(|running| running.turn_context.same_execution(turn_context))
             .ok_or_else(|| CodexErr::new(CodexErrorDetails::TurnAborted))?;
         Ok::<_, CodexErr>(active)
     };
@@ -626,7 +626,22 @@ pub(crate) async fn run_turn(
     let mut next_step_context = Some(first_step_context);
     let mut guardian_budget_compacted = false;
     let mut unfinished_plan_id = None;
+    let mut turn_context = Arc::clone(&turn_context);
     loop {
+        // [ag] Only the sampling loop replaces the client, after collecting old tool results.
+        if turn_context.generation.replaced.is_cancelled() {
+            turn_context = sess.replacement_context(&turn_context).await?;
+            model_switch::prepare_request(
+                &sess,
+                &turn_context,
+                &mut client_session,
+                &cancellation_token,
+            )
+            .await?;
+            next_step_context = None;
+            can_drain_pending_input = true;
+            guardian_budget_compacted = false;
+        }
         // Note that pending_input would be something like a message the user
         // submitted through the UI while the model was running. Though the UI
         // may support this, the model might not.
@@ -853,6 +868,9 @@ pub(crate) async fn run_turn(
             else {
                 return Ok(None);
             };
+            if turn_context.generation.replaced.is_cancelled() {
+                return Ok(None);
+            }
             let has_final_answer =
                 !output.mailbox_preempted && output.last_agent_message.final_answer.is_some();
             let next = work.accept_response(has_final_answer)?;
@@ -868,6 +886,9 @@ pub(crate) async fn run_turn(
         }
         .await;
         drop(input_watch);
+        if turn_context.generation.replaced.is_cancelled() && !cancellation_token.is_cancelled() {
+            continue;
+        }
         match sampling_request_result {
             Ok(None) => return Ok(None),
             Ok(Some((sampling_request_output, notify_messages, next))) => {
@@ -1079,6 +1100,9 @@ pub(crate) async fn run_turn(
                 }
 
                 if !needs_follow_up {
+                    if !sess.finish_generation(&turn_context).await {
+                        continue;
+                    }
                     last_agent_message.clone_from(&completion_hooks.last_assistant_message);
                     let stop_outcome = completion_hooks
                         .run_stop(&sess, &step_context, stop_hook_active)
@@ -1116,6 +1140,7 @@ pub(crate) async fn run_turn(
                             sess.accept_mailbox_delivery_for_current_turn(&turn_context)
                                 .await;
                             stop_hook_active = true;
+                            turn_context.generation.reopen();
                             continue;
                         } else {
                             sess.send_event(
@@ -1892,6 +1917,8 @@ async fn run_pre_sampling_compact(
     Ok(())
 }
 
+mod model_switch; // [ag]
+
 /// Returns true only when both turns declare compaction compatibility hashes and they differ.
 /// A missing hash does not provide enough information to trigger compaction.
 fn comp_hash_changed(previous: Option<&str>, current: Option<&str>) -> bool {
@@ -2414,6 +2441,9 @@ async fn run_sampling_request(
             lineage.mark_unknown();
             previous = None;
         }
+        if turn_context.generation.replaced.is_cancelled() && !cancellation_token.is_cancelled() {
+            return Ok(None);
+        }
         if SamplingInterrupt::enabled(&turn_context) && tool_cancellation.is_cancelled() {
             return Err(CodexErr::TurnAborted);
         }
@@ -2491,8 +2521,9 @@ async fn run_sampling_request(
             ResponsesStreamRequest::Sampling,
         )
         .or_cancel(&preempt)
+        .or_cancel(&turn_context.generation.replaced)
         .or_cancel(&cancellation_token)
-        .await?;
+        .await??;
         if cancellation_token.is_cancelled() {
             return Err(CodexErr::TurnAborted);
         }
@@ -3451,8 +3482,11 @@ async fn try_run_sampling_request(
             .await
     };
     let mut stream = match stream_request(prompt)
+        .or_cancel(&turn_context.generation.replaced)
         .or_cancel(&cancellation_token)
         .await?
+        .map_err(CodexErr::from)
+        .and_then(std::convert::identity)
     {
         Ok(stream) => stream,
         Err(error) => {
@@ -3573,6 +3607,17 @@ async fn try_run_sampling_request(
             Some(output) = in_flight.next(), if stopping_tools && !in_flight.is_empty() => {
                 // Drive cancellation now and record the outputs after the retained item.
                 completed_tools.push(output);
+                continue;
+            }
+            () = turn_context.generation.replaced.cancelled(), if !wait_for_bill_only => {
+                // [ag] Stop the producer but preserve accounting and running tools.
+                wait_for_bill_only = true;
+                needs_follow_up = true;
+                if let Some(interrupt) = stream.interrupt.take() {
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+                    let _ = interrupt.send(codex_api::ResponseInterrupt::Cancel { deadline });
+                }
+                stream.consumer_dropped.cancel();
                 continue;
             }
             event = receive => event,

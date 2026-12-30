@@ -3,6 +3,59 @@
 use super::*;
 
 impl App {
+    pub(in crate::app) async fn switch_active_model(
+        &mut self,
+        app_server: &mut AppServerSession,
+        settings: codex_app_server_protocol::ThreadSettingsUpdateParams,
+    ) -> Option<()> {
+        let Some(turn_id) = self.chat_widget.model_switch_turn_id() else {
+            self.chat_widget
+                .add_error_message("Wait for the turn to start before switching models.".into());
+            return None;
+        };
+        if settings.permissions.is_some()
+            || settings.approval_policy.is_some()
+            || settings.approvals_reviewer.is_some()
+        {
+            self.chat_widget.add_error_message(
+                "This model requires a permission change. Select it after the turn finishes."
+                    .into(),
+            );
+            return None;
+        }
+        let changed = settings.model_provider.is_some()
+            || settings
+                .model
+                .as_deref()
+                .is_some_and(|model| model != self.chat_widget.current_model())
+            || settings.effort.as_ref().is_some_and(|effort| {
+                Some(effort) != self.chat_widget.current_reasoning_effort().as_ref()
+            })
+            || settings
+                .service_tier
+                .as_ref()
+                .is_some_and(|speed| speed.as_deref() != self.chat_widget.current_service_tier());
+        let settings = codex_app_server_protocol::TurnModelSwitchSettings {
+            thread_id: settings.thread_id,
+            model_provider: settings.model_provider,
+            model: settings.model,
+            effort: settings.effort,
+            service_tier: settings.service_tier,
+        };
+        if let Err(error) = app_server
+            .switch_turn_model(turn_id.to_owned(), settings)
+            .await
+        {
+            self.chat_widget
+                .add_error_message(format!("Could not change the active model. {error}"));
+            return None;
+        }
+        if changed {
+            self.chat_widget.finish_replaced_reply();
+        }
+        Some(())
+    }
+
     // [ag] Resume only after the user picks another provider in the locked chat.
     pub(in crate::app) async fn replace_missing_provider(
         &mut self,

@@ -104,7 +104,9 @@ model = "Neon"
 reasoning_effort = "medium"
 ```
 
-The next turn sends the conversation history to the selected provider. A running turn finishes on its original provider. Codex remembers the selection for this chat. Switching providers leaves ChatGPT signed in and preserves the default for new chats. Forks inherit the selection and can change it independently.
+In local chats, changing the model, account, reasoning effort, or speed stops the current reply. Codex lets running tools finish and skips pending tool calls. The selected provider receives the chat history and tool results on the next request. Codex continues the task automatically, even if the previous model was writing its final answer.
+
+Codex remembers the selection for this chat. Switching providers leaves ChatGPT signed in and preserves the default for new chats. Forks inherit the selection and can change it independently.
 
 After a provider switch, Codex records which replies the current provider can reuse. Reopening a fork preserves that selection across restarts and compaction. Codex keeps the current provider’s reasoning summaries and signatures without restoring earlier provider instructions or duplicating tool declarations. Workspace rules and permission changes still apply.
 
@@ -143,7 +145,7 @@ When the workspace enables Git attribution, Codex asks the active provider to in
 git_co_author = "Gemini <gemini-code-assist@google.com>"
 ```
 
-Use one name and email address on a single line. Codex supplies the `Co-authored-by:` prefix. Providers that omit this setting use `Codex <noreply@openai.com>`. Switching providers changes the commit instructions on the next turn. This setting does not enable attribution or change the pull request credit.
+Use one name and email address on a single line. Codex supplies the `Co-authored-by:` prefix. Providers that omit this setting use `Codex <noreply@openai.com>`. Switching providers changes the commit instructions on the next model request. This setting does not enable attribution or change the pull request credit.
 
 OpenAI’s CLI and the ChatGPT app read the same `~/.codex/config.toml` file and require this table format. Codex also accepts the `[[model_providers]]` list from version 0.179.0+ag.38 and keeps that format when it saves changes.
 
@@ -738,6 +740,9 @@ Fork Rust tests:
 | Account limits in Providers | `ag_status_shows_quota_windows_for_configured_providers`, `ag_provider_quota_reads_require_matching_identity` |
 | Account grouping in Providers | `ag_provider_group_and_account_require_both_labels`, `ag_status_groups_accounts_without_combining_usage`, `ag_status_keeps_provider_selection_after_group_reordering`, `ag_status_omits_empty_inactive_builtin_account` |
 | Provider search and switching | `ag_provider_picker_keeps_repeated_model_ids_and_search_during_discovery`, `ag_provider_picker_lists_keys_concurrently_and_isolates_failures`, `ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation` |
+| Model changes during a turn | The terminal tests check that the picker waits for server confirmation, clears the previous reasoning heading, and keeps shortcut changes local to the chat. |
+| [Live model changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update/model_switch.rs) | The tests check that `turn/model/switch` restarts generation without a prompt and preserves queued input and tool results. They cover invalid selections, repeated changes, provider credentials, and interruption after switching back. |
+| [Queued tools](../codex-rs/core/src/tools/parallel/model_switch_tests.rs) | The test checks that a tool waiting to start cannot run after the operator changes model settings. |
 | Missing provider recovery | `ag_missing_saved_provider_defers_to_resume_before_device_login`, `ag_replacement_picker_requests_models_when_only_openai_remains`, `ag_provider_picker_recovers_saved_chat_with_explicit_replacement`, `ag_reconnect_offers_a_replacement_when_the_saved_provider_disappears`, `ag_background_requests_wait_for_provider_replacement`, `ag_missing_provider_replacement_survives_restart_before_the_next_turn` |
 | Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |
 | Provider model discovery | `ag_provider_models_require_unique_nonempty_ids`, `ag_explicit_models_override_discovery_and_the_session_catalog`, `ag_api_key_picker_uses_provider_ids_with_text_capabilities`, `ag_api_key_picker_keeps_native_catalog_metadata`, `ag_custom_catalog_keeps_capabilities_without_codex_metadata`, `ag_api_keys_keep_separate_catalogs_on_disk`, `ag_provider_list_distinguishes_access_denied_from_empty_catalog` |

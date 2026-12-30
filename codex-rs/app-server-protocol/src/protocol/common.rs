@@ -1204,6 +1204,13 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::TurnStartResponse,
     },
+    // [ag] Serialize model switches with input for the selected thread.
+    #[experimental("turn/model/switch")]
+    TurnModelSwitch => "turn/model/switch" {
+        params: v2::TurnModelSwitchParams,
+        serialization: thread_id(params.settings.thread_id),
+        response: v2::TurnModelSwitchResponse,
+    },
     #[experimental("turn/mode/switch")]
     TurnModeSwitch => "turn/mode/switch" {
         params: v2::TurnModeSwitchParams,

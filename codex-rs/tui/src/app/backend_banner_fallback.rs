@@ -34,7 +34,12 @@ impl App {
             collaboration_mode: Some(mode.clone()),
             ..ThreadSettingsUpdateParams::default()
         };
-        if self.send_thread_settings_update(app_server, params).await {
+        let accepted = if self.chat_widget.switching_active_model() {
+            self.switch_active_model(app_server, params).await.is_some()
+        } else {
+            self.send_thread_settings_update(app_server, params).await
+        };
+        if accepted {
             self.chat_widget.set_reasoning_effort(effort.clone());
             if mode.mode == ModeKind::Plan {
                 self.chat_widget.set_plan_mode_reasoning_effort(effort);

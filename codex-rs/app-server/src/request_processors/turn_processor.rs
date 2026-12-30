@@ -34,6 +34,8 @@ use tokio::sync::Semaphore;
 use crate::image_url::REMOTE_IMAGE_URL_ERROR;
 use crate::image_url::is_remote_image_url;
 
+mod model_switch; // [ag]
+
 pub(super) fn validate_user_input_image_urls(
     input: &[V2UserInput],
 ) -> Result<(), JSONRPCErrorError> {
@@ -152,6 +154,7 @@ struct ThreadEnvironmentOverride {
     runtime_workspace_roots: Option<Vec<AbsolutePathBuf>>,
 }
 
+#[derive(Default)]
 struct ThreadSettingsBuildParams {
     method: &'static str,
     disabled_plugin_ids: Option<Vec<String>>,

@@ -442,7 +442,8 @@ pub struct TurnContext {
     /// Turn-wide telemetry; model-attributed step work should use `StepContext::session_telemetry`.
     pub(crate) session_telemetry: SessionTelemetry,
     pub(crate) provider: SharedModelProvider,
-    // [ag] Running turns retain the client and catalog selected at admission.
+    // [ag] Each model selection owns a separate request cancellation signal.
+    pub(crate) generation: super::model_switch::Generation,
     pub(crate) model_client: Arc<crate::client::ModelClient>,
     pub(crate) models_manager: SharedModelsManager,
     pub(crate) session_source: SessionSource,
@@ -571,6 +572,7 @@ impl TurnContext {
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
             active_host_plugin_identities: None,
             next_step_settings: ArcSwap::from(step_settings),
+            generation: Default::default(),
             session_telemetry,
             provider: self.provider.clone(),
             model_client: Arc::clone(&self.model_client),
@@ -1034,6 +1036,16 @@ impl TurnContext {
             &config.features,
         ));
         config.service_tier = step_settings.service_tier.clone();
+        self.model_view(config, step_settings, available_models)
+    }
+
+    // [ag] Live selections share the execution, grants and history of the original turn.
+    pub(super) fn model_view(
+        &self,
+        config: Config,
+        step_settings: Arc<ResolvedStepSettings>,
+        available_models: Vec<ModelPreset>,
+    ) -> Self {
         let session_telemetry = step_settings.telemetry(&self.session_telemetry);
 
         Self {
@@ -1055,6 +1067,7 @@ impl TurnContext {
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
             active_host_plugin_identities: self.active_host_plugin_identities.clone(),
             next_step_settings: ArcSwap::from(step_settings),
+            generation: Default::default(),
             session_telemetry,
             provider: self.provider.clone(),
             model_client: Arc::clone(&self.model_client),
@@ -1370,6 +1383,7 @@ impl Session {
             disabled_plugin_ids: session_configuration.disabled_plugin_ids.clone(),
             active_host_plugin_identities: None,
             next_step_settings: ArcSwap::from(step_settings),
+            generation: Default::default(),
             session_telemetry: session_telemetry_for_context,
             provider,
             model_client: Arc::new(session_configuration.model_client(self).clone()),

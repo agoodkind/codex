@@ -431,6 +431,8 @@ impl App {
             );
             params.service_tier = match service_tier.as_ref() {
                 Some(tier) => Some(Some(tier.clone())),
+                // [ag] An effort change keeps the active turn's speed.
+                None if !model_changed && self.chat_widget.switching_active_model() => None,
                 None => service_tier_resolution::service_tier_update_for_core(
                     self.chat_widget.config_ref().service_tier.as_deref(),
                     self.local_settings.notices.fast_default_opt_out,
@@ -449,7 +451,9 @@ impl App {
                 let standard = Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE);
                 params.service_tier = params.service_tier.filter(|s| s.as_deref() == standard);
             }
-            if !self.send_model_settings_update(app_server, params).await {
+            if self.chat_widget.switching_active_model() {
+                self.switch_active_model(app_server, params).await?;
+            } else if !self.send_model_settings_update(app_server, params).await {
                 if app_server.thread_settings_update_supported {
                     return None;
                 }

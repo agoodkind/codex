@@ -370,7 +370,9 @@ impl ToolCallRuntime {
                 {
                     tracing::Span::current().record("aborted", true);
                     record_result_ready(&turn.sub_id, &dispatch_tool_name, &dispatch_call_id);
-                    let stop = if step_context.collaboration_mode_changed() {
+                    let stop = if step_context.collaboration_mode_changed()
+                        || step_context.turn.generation.replaced.is_cancelled()
+                    {
                         ToolAbort::Denied(reason)
                     } else {
                         ToolAbort::BeforeDispatch
@@ -674,6 +676,10 @@ impl Drop for ToolCallTimingGuard {
         let _ = self.finish();
     }
 }
+
+#[cfg(test)]
+#[path = "parallel/model_switch_tests.rs"]
+mod model_switch_tests; // [ag]
 
 #[cfg(test)]
 mod tests {

@@ -8,6 +8,10 @@ use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use crossterm::event::KeyCode;
 use pretty_assertions::assert_eq;
 
+// [ag] Test explicit choices during generation.
+#[path = "model_defaults_tests/model_switch.rs"]
+mod model_switch;
+
 #[tokio::test]
 async fn ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation()
 -> Result<()> {

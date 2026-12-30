@@ -131,6 +131,10 @@ impl ChatWidget {
             return true;
         }
 
+        if self.switching_active_model() {
+            self.select_active_model_settings(Some(next_effort), None);
+            return true;
+        }
         if self.collaboration_modes_enabled() && self.active_mode_kind() == ModeKind::Plan {
             let warning = self.ultra_reasoning_concurrency_warning(&next_effort);
             self.app_event_tx

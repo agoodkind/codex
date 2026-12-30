@@ -17,6 +17,12 @@ async fn existing_thread_picker_saves_only_a_model_switch() {
     chat.open_reasoning_popup(get_available_model(&chat, "gpt-5.6-terra"));
     while rx.try_recv().is_ok() {}
     chat.handle_key_event(KeyCode::Enter.into());
+    // [ag] The active turn uses this chat's selection. The idle picker can still save defaults.
+    assert_matches!(rx.try_recv().unwrap(), AppEvent::SelectSessionModel { .. });
+    handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
+    chat.open_reasoning_popup(get_available_model(&chat, "gpt-5.6-terra"));
+    while rx.try_recv().is_ok() {}
+    chat.handle_key_event(KeyCode::Enter.into());
     assert_matches!(rx.try_recv().unwrap(), AppEvent::ApplyModelSelection { .. });
 }
 
