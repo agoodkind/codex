@@ -203,7 +203,8 @@ fn ag_runner_summaries_count_executed_units() {
             "3 passed, 4 skipped in 0.15s",
             "ran 3 tests (3 passed, 4 skipped)",
         ),
-        ("make check", "", "completed Make target check"),
+        ("make check", "", "completed make check"),
+        ("make -n check", "", "previewed make check"),
         ("just lint", "", "completed Just recipe lint"),
         (
             "cargo check -p widgets",
@@ -301,7 +302,7 @@ fn ag_unconfirmed_commands_keep_generic_headings() {
         ),
         ("tofu apply", "Plan: 3 to add, 2 to change, 1 to destroy."),
         ("cargo test --no-run", "test result: ok. 2 passed; 0 failed"),
-        ("make -n check", ""),
+        ("make --version", ""),
         ("docker build .", "error: naming failed"),
         ("echo 'npm test'", "Tests: 2 passed"),
     ] {

@@ -36,7 +36,7 @@ fn render_labels(call: &ExecCall, check_link: impl Fn(&str)) -> Vec<String> {
             for part in outcome.parts {
                 match part {
                     Part::Text(text) => label.push_str(text),
-                    Part::Name(name) => label.push_str(&name),
+                    Part::Name(name) | Part::Directory(name, _) => label.push_str(&name),
                     Part::Link(name, url) => {
                         check_link(&url);
                         label.push_str(&name);

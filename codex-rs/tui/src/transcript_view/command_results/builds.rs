@@ -14,7 +14,7 @@ pub(super) fn detect(program: &str, args: &[&str], output: &str, exit: i32) -> O
         ("python" | "python3", ["-m", "pytest", rest @ ..]) => {
             return tests("pytest", rest, output);
         }
-        ("make" | "just", _) => return target(program, args, exit),
+        ("just", _) => return target(args, exit),
         ("pytest", _) => return tests(program, args, output),
         _ => args,
     };
@@ -74,16 +74,12 @@ pub(super) fn detect(program: &str, args: &[&str], output: &str, exit: i32) -> O
     )
 }
 
-fn target(program: &str, args: &[&str], exit: i32) -> Option<Outcome> {
+fn target(args: &[&str], exit: i32) -> Option<Outcome> {
     let [name] = args else { return None };
     if !identifier(name) || name.starts_with('-') || exit != 0 {
         return None;
     }
-    let label = if program == "make" {
-        "Make target "
-    } else {
-        "Just recipe "
-    };
+    let label = "Just recipe ";
     Some(
         Outcome::new(Kind::Build, "completed")
             .text(label)
@@ -166,7 +162,7 @@ static SWIFT: LazyLock<Regex> = LazyLock::new(|| {
 static SWIFT_TESTING: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^Test run with ([0-9]+) tests?(?: in [0-9]+ suites?)? passed"));
 
-fn tests(program: &str, flags: &[&str], output: &str) -> Option<Outcome> {
+pub(super) fn tests(program: &str, flags: &[&str], output: &str) -> Option<Outcome> {
     if flags.iter().any(|s| {
         matches!(
             *s,

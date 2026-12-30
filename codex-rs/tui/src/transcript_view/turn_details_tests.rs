@@ -20,7 +20,12 @@ fn tool_group_keeps_only_the_last_label_from_the_newest_cell() {
         let mut details = TurnDetails::default();
         details.live.0 = vec!["Read file".into(), latest.into()];
         details.live.4 = vec!["read".into(), "search".into()];
-        details.index_turn(cells, /*latest*/ true, /*snapshot*/ None);
+        details.index_turn(
+            cells,
+            /*latest*/ true,
+            &mut Default::default(),
+            /*snapshot*/ None,
+        );
         let Some(TurnRow::Tools(group)) = &details.rows[0].row else {
             panic!("expected a summary for the three calls");
         };

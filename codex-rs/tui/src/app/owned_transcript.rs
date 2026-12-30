@@ -186,6 +186,8 @@ impl ThreadView {
         settings: &crate::local_settings::LocalSettings,
         keymap: &RuntimeKeymap,
     ) -> bool {
+        self.transcript_view
+            .prepare_push_links(&mut self.chat_widget, settings);
         let chat_widget = &self.chat_widget;
         let transcript_width = chat_widget.history_wrap_width(width);
         let view = &mut self.transcript_view;

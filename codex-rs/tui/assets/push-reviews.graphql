@@ -1,0 +1,14 @@
+query PushReviews($owner: String!, $repo: String!, $branch: String!) {
+  repository(owner: $owner, name: $repo) {
+    ref(qualifiedName: $branch) {
+      associatedPullRequests(first: 2, states: [OPEN]) {
+        nodes {
+          title
+          url
+          headRefName
+          headRepository { nameWithOwner }
+        }
+      }
+    }
+  }
+}
