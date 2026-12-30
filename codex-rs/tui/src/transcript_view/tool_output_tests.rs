@@ -30,6 +30,35 @@ fn result(title: &str) -> CallToolResult {
 }
 
 #[test]
+fn ag_tool_group_keeps_the_gap_after_a_prompt_when_the_call_finishes() {
+    let mut view = TranscriptView::default();
+    let mut cells = vec![prompt("Look up the issue")];
+    let mut lookup = call("issue");
+    let live = parked_screen(&mut view, &cells, Some(&lookup));
+    let row = live
+        .lines()
+        .position(|line| line.contains("Calling"))
+        .unwrap();
+    assert_eq!(row, 4, "{live}");
+
+    lookup.complete(Duration::ZERO, Ok(result("Visible result")));
+    cells.push(Arc::new(lookup));
+    let completed = parked_screen(&mut view, &cells, None);
+    assert_eq!(
+        completed.lines().position(|line| line.contains("▸ Called")),
+        Some(row),
+        "{completed}"
+    );
+    assert!(view.toggle_disclosure_at(&cells, 4, row as u16));
+    let expanded = turn_screen(&mut view, &cells);
+    assert_eq!(
+        expanded.lines().position(|line| line.contains("▾ Called")),
+        Some(row),
+        "{expanded}"
+    );
+}
+
+#[test]
 fn ag_click_reveals_tack_output_before_input() {
     let mut view = TranscriptView::default();
     let mut lookup = call("query-only");

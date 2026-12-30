@@ -424,7 +424,8 @@ impl ChatWidget {
     ) -> RenderableItem<'a> {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(notice) = update_notice::current() {
-            return notice.with_composer(self.composer_pane_renderable(options));
+            let pane = notice.with_composer(self.composer_pane_renderable(options));
+            return options.separate_from_transcript(pane);
         }
         if let Some(opening) = &self.opening_dot
             && self.no_modal_or_popup_active()
@@ -447,7 +448,7 @@ impl ChatWidget {
                 ])))),
             );
             column.push(/*flex*/ 0, self.composer_pane_renderable(options));
-            return RenderableItem::Owned(Box::new(column));
+            return options.separate_from_transcript(RenderableItem::Owned(Box::new(column)));
         }
         if let Some(indicator) = &self.dot_typing
             && self.no_modal_or_popup_active()
@@ -455,7 +456,7 @@ impl ChatWidget {
             let mut column = FlexRenderable::new();
             column.push(/*flex*/ 0, RenderableItem::Borrowed(indicator));
             column.push(/*flex*/ 0, self.composer_pane_renderable(options));
-            return RenderableItem::Owned(Box::new(column));
+            return options.separate_from_transcript(RenderableItem::Owned(Box::new(column)));
         }
         self.composer_pane_renderable(options)
     }
