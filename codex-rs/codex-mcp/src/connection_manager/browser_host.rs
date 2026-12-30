@@ -1,10 +1,11 @@
-//! [ag] OpenAI's app server launches ChatGPT's local Chrome tool. The fork owns
+//! [ag] OpenAI's app server launches OpenAI's desktop tools. The fork owns
 //! the MCP session, including tool admission, approvals, and turn cleanup.
 
 use super::ManagedClient;
 use super::McpConnectionSet;
 use crate::McpConfig;
 use crate::McpServerKey;
+use crate::McpServerSource;
 use crate::rmcp_client::mcp_initialize_request_params;
 use anyhow::Context;
 use anyhow::Result;
@@ -28,6 +29,7 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -41,48 +43,151 @@ use tokio::io::DuplexStream;
 use tokio::process::Command;
 use tokio::sync::OnceCell;
 
-const SERVER: &str = "node_repl";
+const NODE_SERVER: &str = "node_repl";
 const BUNDLED_COMMAND: &str = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl";
-const REQUIREMENT: &str = r#"-R=anchor apple generic and identifier "codex" and certificate leaf[subject.OU] = "2DC432GLL2" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#;
+const SKY_CLIENT: &str = "computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient";
+const HISTORY_LAUNCHER: &str = "./bin/computer-use-client-launcher";
+const PROCESS_HANDLE: &str = "desktop-tool";
 
-pub(super) fn applies(key: &McpServerKey, config: &McpServerConfig) -> bool {
-    let McpServerTransportConfig::Stdio {
-        command,
-        args,
-        env: Some(env),
-        cwd: None,
-        ..
-    } = &config.transport
-    else {
-        return false;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DesktopTool {
+    Node,
+    ComputerUse,
+    ComputerHistory,
+}
+
+impl DesktopTool {
+    pub(super) fn identify(
+        key: &McpServerKey,
+        source: &McpServerSource,
+        config: &McpServerConfig,
+        home: &Path,
+    ) -> Option<Self> {
+        let McpServerTransportConfig::Stdio {
+            command,
+            args,
+            env,
+            env_vars,
+            cwd,
+            ..
+        } = &config.transport
+        else {
+            return None;
+        };
+        if !config.is_local_environment() {
+            return None;
+        }
+        let cwd = cwd.as_ref().map(|value| Path::new(value.as_str()));
+        match (key.name(), source) {
+            (NODE_SERVER, McpServerSource::Config)
+                if command == BUNDLED_COMMAND
+                    && args.is_empty()
+                    && cwd.is_none()
+                    && env
+                        .as_ref()?
+                        .get("BROWSER_USE_AVAILABLE_BACKENDS")?
+                        .split(',')
+                        .any(|name| name.trim() == "chrome") =>
+            {
+                Some(Self::Node)
+            }
+            ("computer-use", McpServerSource::Config)
+                if Path::new(command) == home.join(SKY_CLIENT)
+                    && args == &["mcp"]
+                    && cwd.is_none_or(|path| path == Path::new("."))
+                    && env.as_ref().is_none_or(HashMap::is_empty)
+                    && env_vars.is_empty() =>
+            {
+                Some(Self::ComputerUse)
+            }
+            (
+                "computer-history",
+                McpServerSource::Plugin(plugin) | McpServerSource::SelectedPlugin(plugin),
+            ) if plugin.plugin_id() == "computer-history@openai-bundled"
+                && command == HISTORY_LAUNCHER
+                && args == &["computer-history", "mcp"]
+                && cwd?.parent()? == home.join("plugins/cache/openai-bundled/computer-history")
+                && env.as_ref().is_none_or(HashMap::is_empty)
+                && env_vars.iter().all(|var| var.name() == "CODEX_HOME") =>
+            {
+                Some(Self::ComputerHistory)
+            }
+            _ => None,
+        }
+    }
+
+    // Build the command from fixed values. The history plugin's shell script
+    // normally starts this client with the computer-history subcommand.
+    fn executable(self, home: &Path) -> (PathBuf, &'static str, &'static [&'static str]) {
+        match self {
+            Self::Node => (PathBuf::from(BUNDLED_COMMAND), "node_repl", &[]),
+            Self::ComputerUse => (
+                home.join(SKY_CLIENT),
+                "com.openai.sky.CUAService.cli",
+                &["mcp"],
+            ),
+            Self::ComputerHistory => (
+                home.join(SKY_CLIENT),
+                "com.openai.sky.CUAService.cli",
+                &["computer-history", "mcp"],
+            ),
+        }
+    }
+}
+
+pub(super) fn reuse(
+    hosts: &mut HashMap<McpServerKey, ToolHost>,
+    servers: &HashMap<McpServerKey, super::McpServerView>,
+    config: &McpConfig,
+    previous: &McpConnectionSet,
+    retry_only: bool,
+) {
+    let Some(old_config) = &previous.config else {
+        return;
     };
-    key.name() == SERVER
-        && config.is_local_environment()
-        && command == BUNDLED_COMMAND
-        && args.is_empty()
-        && env
-            .get("BROWSER_USE_AVAILABLE_BACKENDS")
-            .is_some_and(|names| names.split(',').any(|name| name.trim() == "chrome"))
+    if old_config.host_cwd != config.host_cwd
+        || old_config.approval_policy.value() != config.approval_policy.value()
+        || old_config.codex_home != config.codex_home
+    {
+        return;
+    }
+    for (key, old) in &previous.tool_hosts {
+        if let Some(view) = servers.get(key)
+            && let Some(prior) = previous.server(key)
+            && Arc::ptr_eq(&view.connection, &prior.connection)
+            && old_config.permission_profile_for_server(key)
+                == config.permission_profile_for_server(key)
+        {
+            if retry_only {
+                // HTTP retries skip local servers.
+                hosts.insert(key.clone(), old.clone());
+            } else if let Some(host) = hosts.get_mut(key)
+                && host.tool == old.tool
+            {
+                host.session = Arc::clone(&old.session);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
-pub(super) struct BrowserHost {
-    pub(super) key: McpServerKey,
+pub(super) struct ToolHost {
+    tool: DesktopTool,
     environment: EnvironmentSnapshot,
     extensions: ClientMcpExtensions,
     ask: Arc<SendElicitation>,
     session: Arc<OnceCell<RmcpClient>>,
 }
 
-impl BrowserHost {
+impl ToolHost {
     pub(super) fn new(
-        key: McpServerKey,
+        tool: DesktopTool,
         environment: EnvironmentSnapshot,
         extensions: ClientMcpExtensions,
         ask: SendElicitation,
     ) -> Self {
         Self {
-            key,
+            tool,
             environment,
             extensions,
             ask: Arc::new(ask),
@@ -90,19 +195,15 @@ impl BrowserHost {
         }
     }
 
-    pub(super) fn reuse(&mut self, old: &Self) {
-        self.session = Arc::clone(&old.session);
-    }
-
-    async fn connect(&self, config: &McpConfig) -> Result<RmcpClient> {
+    async fn connect(&self, key: &McpServerKey, config: &McpConfig) -> Result<RmcpClient> {
         let registration = config
             .mcp_server_catalog
-            .server(&self.key)
-            .context("Missing browser MCP registration")?;
+            .server(key)
+            .context("Missing desktop MCP registration")?;
         let McpServerTransportConfig::Stdio { env, env_vars, .. } =
             &registration.config().transport
         else {
-            bail!("ChatGPT requires a local browser tool process")
+            bail!("ChatGPT requires a local desktop tool process")
         };
         let overrides = env.as_ref().map(|vars| {
             vars.iter()
@@ -111,7 +212,8 @@ impl BrowserHost {
         });
         let environment =
             codex_rmcp_client::local_mcp_environment(&self.environment, overrides, env_vars)?;
-        let transport = BrowserTransport {
+        let transport = ToolTransport {
+            tool: self.tool,
             home: config.codex_home.clone(),
             cwd: config.host_cwd.to_path_buf(),
             environment: environment
@@ -119,10 +221,10 @@ impl BrowserHost {
                 .map(|(name, value)| {
                     Ok((
                         name.into_string()
-                            .map_err(|_| anyhow::anyhow!("Invalid browser variable name"))?,
+                            .map_err(|_| anyhow::anyhow!("Invalid desktop tool variable name"))?,
                         value
                             .into_string()
-                            .map_err(|_| anyhow::anyhow!("Invalid browser variable value"))?,
+                            .map_err(|_| anyhow::anyhow!("Invalid desktop tool variable value"))?,
                     ))
                 })
                 .collect::<Result<_>>()?,
@@ -145,7 +247,7 @@ impl BrowserHost {
     }
 }
 
-/// The client for one server. Chrome calls use the chat's own browser session.
+/// The client for one server. Each chat starts its own desktop tools.
 pub(crate) struct RoutedClient<'a> {
     connections: &'a McpConnectionSet,
     key: &'a McpServerKey,
@@ -184,8 +286,7 @@ impl RoutedClient<'_> {
         admit: impl Fn() -> Result<()> + Send + Sync,
     ) -> Result<CallToolResult> {
         let options = options.into();
-        let browser_host = self.connections.browser_host.as_ref();
-        let Some(host) = browser_host.filter(|host| &host.key == self.key) else {
+        let Some(host) = self.connections.tool_hosts.get(self.key) else {
             return self
                 .client
                 .call_tool(name, arguments, metadata, options, admit)
@@ -195,13 +296,15 @@ impl RoutedClient<'_> {
             .connections
             .config
             .as_ref()
-            .context("Missing browser MCP configuration")?;
+            .context("Missing desktop MCP configuration")?;
         if name == "turn_ended" && host.session.get().is_none() {
             admit()?;
             return Ok(CallToolResult::success(Vec::new()));
         }
         let start = tokio::time::Instant::now();
-        let connect = host.session.get_or_try_init(|| host.connect(config));
+        let connect = host
+            .session
+            .get_or_try_init(|| host.connect(self.key, config));
         let limit = match options.timeout {
             ToolCallTimeout::Overall(limit) => limit,
             ToolCallTimeout::PerRequest { initial, .. } => Some(initial),
@@ -209,7 +312,7 @@ impl RoutedClient<'_> {
         let session = match limit {
             Some(limit) => tokio::time::timeout(limit, connect)
                 .await
-                .context("Chrome tool host startup timed out")??,
+                .context("Desktop tool host startup timed out")??,
             None => connect.await?,
         };
         session
@@ -239,42 +342,50 @@ impl RoutedClient<'_> {
 }
 
 #[derive(Clone)]
-struct BrowserTransport {
+struct ToolTransport {
+    tool: DesktopTool,
     home: PathBuf,
     cwd: PathBuf,
     environment: HashMap<String, String>,
 }
 
-impl InProcessTransportFactory for BrowserTransport {
+impl InProcessTransportFactory for ToolTransport {
     fn open(&self) -> BoxFuture<'static, io::Result<DuplexStream>> {
         let transport = self.clone();
         Box::pin(async move { transport.start().await.map_err(io::Error::other) })
     }
 }
 
-impl BrowserTransport {
+async fn verified_executable(executable: &Path, identifier: &str) -> Result<PathBuf> {
+    let path = tokio::fs::canonicalize(executable)
+        .await
+        .with_context(|| format!("Install OpenAI's executable at {}", executable.display()))?;
+    let requirement = format!(
+        r#"-R=anchor apple generic and identifier "{identifier}" and certificate leaf[subject.OU] = "2DC432GLL2" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#
+    );
+    let verified = Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", &requirement])
+        .arg(&path)
+        .kill_on_drop(true)
+        .status()
+        .await
+        .context("Cannot verify the OpenAI signature")?;
+    ensure!(
+        verified.success(),
+        "Install OpenAI's signed {identifier} at {}",
+        executable.display()
+    );
+    Ok(path)
+}
+
+impl ToolTransport {
     async fn start(self) -> Result<DuplexStream> {
         let executable = self.home.join("packages/standalone/current/bin/codex");
-        let path = tokio::fs::canonicalize(&executable)
-            .await
-            .with_context(|| {
-                format!(
-                    "Install OpenAI's standalone Codex CLI at {}",
-                    executable.display()
-                )
-            })?;
-        let verified = Command::new("/usr/bin/codesign")
-            .args(["--verify", "--strict", REQUIREMENT])
-            .arg(&path)
-            .kill_on_drop(true)
-            .status()
-            .await
-            .context("Cannot verify the OpenAI CLI signature")?;
-        ensure!(
-            verified.success(),
-            "Install a signed OpenAI Codex CLI at {}",
-            executable.display()
-        );
+        let path = verified_executable(&executable, "codex").await?;
+        let (program, identifier, args) = self.tool.executable(&self.home);
+        let program = verified_executable(&program, identifier).await?;
+        let mut command = vec![program.to_str().context("Invalid desktop tool path")?];
+        command.extend_from_slice(args);
         let mut child = Command::new(path)
             .args(["--no-daemon", "app-server", "--stdio"])
             .env_clear()
@@ -288,37 +399,36 @@ impl BrowserTransport {
             .stdout(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .context("Cannot start the Chrome tool host")?;
+            .context("Cannot start the Desktop tool host")?;
         let mut input = child.stdin.take().context("Missing app server input")?;
         let mut output =
             BufReader::new(child.stdout.take().context("Missing app server output")?).lines();
         send(
             &mut input,
             json!({"id":1, "method":"initialize","params":{
-                "clientInfo":{"name":"codex_fork_browser","version":codex_build_info::runtime_version()},
+                "clientInfo":{"name":"codex_fork_desktop","version":codex_build_info::runtime_version()},
                 "capabilities":{"experimentalApi":true}
             }}),
         )
         .await?;
         response(&mut output, 1).await?;
         send(&mut input, json!({"method":"initialized","params":{}})).await?;
-        // Only the fixed ChatGPT tool can use this private stdio connection.
         send(&mut input,json!({"id":2, "method":"process/spawn","params":{
-            "processHandle":SERVER,"command":[BUNDLED_COMMAND],"cwd":self.cwd,"env":self.environment,
+            "processHandle":PROCESS_HANDLE,"command":command,"cwd":self.cwd,"env":self.environment,
             "streamStdin":true,"streamStdoutStderr":true,"outputBytesCap":null,"timeoutMs":null
         }})).await?;
         response(&mut output, 2).await?;
         let (client, server) = tokio::io::duplex(64 * 1024);
         tokio::spawn(async move {
             if let Err(error) = relay(server, input, output).await {
-                tracing::warn!("Chrome tool host stopped: {error:#}");
+                tracing::warn!("Desktop tool host stopped: {error:#}");
             }
             // Closing stdin lets the app server terminate its connection-owned tool.
             if tokio::time::timeout(Duration::from_secs(5), child.wait())
                 .await
                 .is_err()
             {
-                tracing::warn!("Chrome tool host did not exit after EOF");
+                tracing::warn!("Desktop tool host did not exit after EOF");
             }
         });
         Ok(client)
@@ -339,10 +449,10 @@ async fn receive(
     let line = output
         .next_line()
         .await?
-        .context("Chrome tool host disconnected")?;
+        .context("Desktop tool host disconnected")?;
     let message: Value = serde_json::from_str(&line)?;
     if let Some(error) = message.get("error") {
-        bail!("Chrome tool host request failed: {}", error["message"]);
+        bail!("Desktop tool host request failed: {}", error["message"]);
     }
     Ok(message)
 }
@@ -356,7 +466,7 @@ async fn response(
         if message.get("id").is_some() {
             ensure!(
                 message["id"] == id && message.get("result").is_some(),
-                "Unexpected Chrome tool host response"
+                "Unexpected Desktop tool host response"
             );
             return Ok(());
         }
@@ -383,7 +493,7 @@ async fn relay(
             send(
                 &mut input,
                 json!({"id":id,"method":"process/writeStdin","params":{
-                    "processHandle":SERVER,"deltaBase64":STANDARD.encode(&bytes[..count])
+                    "processHandle":PROCESS_HANDLE,"deltaBase64":STANDARD.encode(&bytes[..count])
                 }}),
             )
             .await?;
@@ -395,19 +505,20 @@ async fn relay(
             let params = &message["params"];
             match message["method"].as_str() {
                 Some("process/outputDelta")
-                    if params["processHandle"] == SERVER && params["stream"] == "stdout" =>
+                    if params["processHandle"] == PROCESS_HANDLE
+                        && params["stream"] == "stdout" =>
                 {
                     ensure!(
                         params["capReached"] != true,
-                        "Chrome host truncated the tool output"
+                        "Desktop tool host truncated the tool output"
                     );
                     let encoded = params["deltaBase64"]
                         .as_str()
-                        .context("Missing Chrome tool output")?;
+                        .context("Missing Desktop tool output")?;
                     writer.write_all(&STANDARD.decode(encoded)?).await?;
                 }
-                Some("process/exited") if params["processHandle"] == SERVER => {
-                    bail!("Chrome tool exited with status {}", params["exitCode"])
+                Some("process/exited") if params["processHandle"] == PROCESS_HANDLE => {
+                    bail!("Desktop tool exited with status {}", params["exitCode"])
                 }
                 _ => {}
             }

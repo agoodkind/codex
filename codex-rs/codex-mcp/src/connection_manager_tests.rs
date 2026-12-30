@@ -115,7 +115,7 @@ impl McpConnectionSet {
         prefix_mcp_tool_names: bool,
     ) -> Self {
         Self {
-            browser_host: None,
+            tool_hosts: Default::default(),
             config: None,
             network_policy_metadata: None,
             servers: HashMap::new(),

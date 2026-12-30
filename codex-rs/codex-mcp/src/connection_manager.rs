@@ -6,7 +6,7 @@
 //! running RMCP clients.
 
 #[path = "connection_manager/browser_host.rs"]
-mod browser_host;
+mod browser_host; // [ag]
 #[path = "connection_manager/network_policy.rs"]
 mod network_policy;
 #[path = "connection_manager/required.rs"]
@@ -399,8 +399,8 @@ pub(crate) struct PreviousMcpConnections<'a> {
 
 /// A published view over a set of running MCP server connections.
 pub(crate) struct McpConnectionSet {
-    // [ag] A chat owns its browser state even when MCP discovery shares connections.
-    browser_host: Option<browser_host::BrowserHost>,
+    // [ag] Each chat owns a separate session for each official desktop tool.
+    tool_hosts: HashMap<McpServerKey, browser_host::ToolHost>,
     config: Option<Arc<crate::McpConfig>>,
     network_policy_metadata: Option<Arc<dyn NetworkPolicyMetadataProvider>>,
     servers: HashMap<McpServerKey, McpServerView>,
@@ -555,7 +555,7 @@ impl McpConnectionSet {
                 )
             })
         });
-        let mut browser_host = None;
+        let mut tool_hosts = HashMap::new();
         for (server_key, server) in mcp_servers
             .into_iter()
             .filter(|(_, server)| server.enabled())
@@ -643,13 +643,17 @@ impl McpConnectionSet {
             if cfg!(target_os = "macos")
                 && report_startup
                 && server.parent_socket.is_none()
-                && registration.is_some_and(|registration| {
-                    matches!(registration.source(), McpServerSource::Config)
-                })
-                && browser_host::applies(&server_key, &configured_config)
+                && server.in_process_transport().is_none()
+                && let Some(registration) = registration
+                && let Some(tool) = browser_host::DesktopTool::identify(
+                    &server_key,
+                    registration.source(),
+                    &configured_config,
+                    &codex_home,
+                )
             {
-                browser_host = Some(browser_host::BrowserHost::new(
-                    server_key.clone(),
+                let host = browser_host::ToolHost::new(
+                    tool,
                     runtime_context.launch_environment.clone(),
                     client_mcp_extensions.clone(),
                     elicitation_requests.make_sender(
@@ -658,7 +662,8 @@ impl McpConnectionSet {
                         tx_event.clone(),
                         &client_mcp_extensions,
                     ),
-                ));
+                );
+                tool_hosts.insert(server_key.clone(), host);
             }
             let startup_timeout = configured_config
                 .startup_timeout_sec
@@ -1320,30 +1325,11 @@ impl McpConnectionSet {
             }
         }
         let summary_config = Arc::clone(&config);
-        if same_owner
-            && let Some(previous) = reusable_previous
-            && let Some(old) = &previous.browser_host
-            && let Some(view) = servers.get(&old.key)
-            && let Some(prior) = previous.server(&old.key)
-            && Arc::ptr_eq(&view.connection, &prior.connection)
-            && let Some(old_config) = &previous.config
-            && old_config.host_cwd == config.host_cwd
-            && old_config.approval_policy.value() == config.approval_policy.value()
-            && old_config.codex_home == config.codex_home
-            && old_config.permission_profile_for_server(&old.key)
-                == config.permission_profile_for_server(&old.key)
-        {
-            if retry_only {
-                // [ag] HTTP retries skip local servers, including the Chrome host.
-                browser_host = Some(old.clone());
-            } else if let Some(host) = &mut browser_host
-                && host.key == old.key
-            {
-                host.reuse(old);
-            }
+        if same_owner && let Some(previous) = reusable_previous {
+            browser_host::reuse(&mut tool_hosts, &servers, &config, previous, retry_only);
         }
         let manager = Self {
-            browser_host,
+            tool_hosts,
             config: Some(config),
             network_policy_metadata,
             servers,
@@ -1437,7 +1423,7 @@ impl McpConnectionSet {
 
     pub fn empty(prefix_mcp_tool_names: bool) -> Self {
         Self {
-            browser_host: None,
+            tool_hosts: HashMap::new(),
             config: None,
             network_policy_metadata: None,
             servers: HashMap::new(),
