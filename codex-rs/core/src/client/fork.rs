@@ -8,23 +8,14 @@ pub(crate) fn filter_inherited_items(
     local: &HashSet<ResponseItemId>,
     lite: bool,
 ) {
-    use codex_protocol::models::AgentMessageInputContent;
     use codex_protocol::models::FunctionCallOutputContentItem;
+    use codex_protocol::models::plaintext_agent_message_content;
     input.retain_mut(|item| {
         if item.id().is_some_and(|id| local.contains(id)) {
             return true;
         }
-        // [ag] Standard requests already supply the active tools and base instructions.
         if !lite
-            && matches!(
-                item,
-                ResponseItem::AdditionalTools { .. } | ResponseItem::ConfigurationUpdate { .. }
-            )
-        {
-            return false;
-        }
-        if !lite
-            && matches!(item, ResponseItem::Message {role, ..} if role == "developer")
+            && matches!(item, ResponseItem::Message { role, .. } if role == "developer")
             && let Some(mut content) = codex_context_fragments::to_annotated_content(item)
         {
             content.retain(|part| {
@@ -49,18 +40,23 @@ pub(crate) fn filter_inherited_items(
         item.clear_encrypted_content();
         item.clear_internal_chat_message_metadata_passthrough();
         match item {
+            // [ag] Standard requests already supply the active tools and base instructions.
+            ResponseItem::AdditionalTools { .. } | ResponseItem::ConfigurationUpdate { .. } => lite,
             ResponseItem::Reasoning { .. }
             | ResponseItem::Compaction { .. }
-            | ResponseItem::ContextCompaction { .. } => return false,
+            | ResponseItem::ContextCompaction { .. }
+            | ResponseItem::CompactionTrigger {}
+            | ResponseItem::Other => false,
+            ResponseItem::Message { content, .. } => !content.is_empty(),
+            ResponseItem::AgentMessage { content, .. } => {
+                plaintext_agent_message_content(content).is_some()
+            }
             ResponseItem::FunctionCall {
                 encrypted_function_args,
                 ..
             } => {
                 *encrypted_function_args = None;
-            }
-            ResponseItem::AgentMessage { content, .. } => {
-                content.retain(|entry| matches!(entry, AgentMessageInputContent::InputText { .. }));
-                return !content.is_empty();
+                true
             }
             ResponseItem::FunctionCallOutput { output, .. }
             | ResponseItem::CustomToolCallOutput { output, .. } => {
@@ -77,10 +73,15 @@ pub(crate) fn filter_inherited_items(
                         );
                     }
                 }
+                true
             }
-            _ => {}
+            ResponseItem::LocalShellCall { .. }
+            | ResponseItem::ToolSearchCall { .. }
+            | ResponseItem::ToolSearchOutput { .. }
+            | ResponseItem::CustomToolCall { .. }
+            | ResponseItem::WebSearchCall { .. }
+            | ResponseItem::ImageGenerationCall { .. } => true,
         }
-        true
     });
 }
 
