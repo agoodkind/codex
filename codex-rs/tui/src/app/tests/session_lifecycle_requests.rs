@@ -10997,7 +10997,7 @@ fn session_lifecycle_avoids_redundant_subagent_metadata_reads() -> Result<()> {
 
 
                     › 1. • Main [default] (current)  [root]
-                      2. • /root/worker              [child]
+                      2. • worker                    [child]
 
                       enter select · esc back
                     "###

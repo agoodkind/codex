@@ -4670,7 +4670,10 @@ impl ChatComposer {
     /// Returning `false` means the value was unchanged, so callers can skip redraw work. This
     /// field is intentionally just cached presentation state; `ChatComposer` does not infer which
     /// thread is active on its own.
-    pub(crate) fn set_active_agent_label(&mut self, active_agent_label: Option<String>) -> bool {
+    pub(crate) fn set_active_agent_label(
+        &mut self,
+        active_agent_label: Option<ratatui::text::Line<'static>>,
+    ) -> bool {
         if self.footer.active_agent_label == active_agent_label {
             return false;
         }

@@ -3034,6 +3034,10 @@ impl BottomPane {
     /// This keeps the footer plumbing cheap during thread transitions where `App` may recompute
     /// the label several times while the visible thread settles.
     pub(crate) fn set_active_agent_label(&mut self, active_agent_label: Option<String>) {
+        let active_agent_label = active_agent_label.map(|label| match self.thread_id {
+            Some(id) => crate::multi_agents::identity::styled(id, label),
+            None => label.into(),
+        });
         if self.composer.set_active_agent_label(active_agent_label) {
             self.request_redraw();
         }

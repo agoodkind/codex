@@ -441,6 +441,10 @@ fn agent_activity_underlines_the_full_wrapped_label() {
             model: None,
             reasoning_effort: None,
         },
+        |_| crate::multi_agents::AgentMetadata {
+            agent_nickname: Some("Turing".into()),
+            agent_role: None,
+        },
     )
     .expect("agent activity");
     let cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(cell)];
@@ -474,7 +478,7 @@ fn agent_activity_underlines_the_full_wrapped_label() {
         .join("\n");
     insta::assert_snapshot!(picture);
     assert!(view.begin_select_mode(&cells));
-    insta::assert_snapshot!(highlighted_text(&mut view, &cells), @"`/root/reviewer/verify_the_sidebar_lay[o]ut`");
+    insta::assert_snapshot!(highlighted_text(&mut view, &cells), @"Turing(Verify the sidebar[l]ayout)");
 }
 
 #[test]

@@ -2571,7 +2571,7 @@ async fn open_agent_picker_preserves_running_hints_until_observed_completion() -
     /subagents
     Sub-agents running
 
-      • `/root/child`
+      • Child
         No recent activity yet.
     "###);
 
@@ -2702,7 +2702,7 @@ async fn open_agent_picker_selects_path_backed_agent() -> Result<()> {
     app.refresh_pending_thread_approvals().await;
     assert_eq!(
         app.chat_widget.pending_thread_approvals(),
-        &["Agent (000000000002)", "/root/worker"]
+        &["Agent (000000000002)", "Worker"]
     );
 
     // The first request gains its path without another approval event.
@@ -2723,7 +2723,7 @@ async fn open_agent_picker_selects_path_backed_agent() -> Result<()> {
     ));
     assert_eq!(
         app.chat_widget.pending_thread_approvals(),
-        &["/root/review", "/root/worker"]
+        &["Review", "Worker"]
     );
 
     assert_app_snapshot!(

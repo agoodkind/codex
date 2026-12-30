@@ -451,7 +451,10 @@ impl AgentNavigationState {
                             .as_deref()
                             .filter(|agent_path| !agent_path.trim().is_empty())
                     {
-                        return format!("`{agent_path}`");
+                        return crate::multi_agents::identity::label(
+                            entry.agent_nickname.as_deref(),
+                            agent_path,
+                        );
                     }
                     format_agent_picker_item_name(
                         entry.agent_nickname.as_deref(),

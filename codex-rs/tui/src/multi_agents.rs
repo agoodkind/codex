@@ -7,6 +7,7 @@
 mod fork; // [ag] Keep full agent replies for the conversation.
 #[path = "multi_agents_history.rs"]
 mod history;
+pub(crate) mod identity; // [ag]
 pub(crate) use fork::AgentMessages;
 pub(crate) use history::CollabHistoryCell;
 pub(crate) use history::tool_call_history_cell;
@@ -345,29 +346,9 @@ pub(crate) fn sub_agent_activity_display(
 
 pub(crate) fn sub_agent_activity_history_cell(
     item: &ThreadItemPayload,
-) -> Option<WebHyperlinkHistoryCell> {
-    let ThreadItemPayload::SubAgentActivity {
-        kind,
-        agent_path,
-        agent_thread_id,
-        ..
-    } = item
-    else {
-        return None;
-    };
-    let prefix = match kind {
-        SubAgentActivityKind::Started => "Started",
-        SubAgentActivityKind::Interacted => "Interacted with",
-        SubAgentActivityKind::Interrupted => "Interrupted",
-        SubAgentActivityKind::Completed => "Completed",
-    };
-    let mut title = title_text(format!("{prefix} "));
-    push_agent_label(
-        &mut title,
-        format!("`{agent_path}`").fg(accent_color()),
-        parse_thread_id(agent_thread_id),
-    );
-    Some(collab_event(title, Vec::new()))
+    metadata: impl Fn(ThreadId) -> AgentMetadata,
+) -> Option<CollabHistoryCell> {
+    history::activity_history_cell(item, metadata)
 }
 
 fn push_agent_label(line: &mut HyperlinkLine, span: Span<'static>, id: Option<ThreadId>) {
@@ -559,7 +540,11 @@ fn append_agent(line: &mut HyperlinkLine, agent: AgentLabel<'_>) {
     } else {
         Span::from("agent")
     };
-    push_agent_label(line, name.fg(accent_color()), agent.thread_id);
+    let color = agent
+        .thread_id
+        .map(crate::thread_color::thread_color)
+        .unwrap_or_else(accent_color);
+    push_agent_label(line, name.fg(color), agent.thread_id);
     if let Some(role) = agent.role.map(str::trim).filter(|r| !r.is_empty()) {
         line.line.push_span(" ".dim());
         line.line.push_span(format!("[{role}]"));
@@ -1015,7 +1000,10 @@ mod tests {
         let lines = cell.display_lines(/*width*/ 200);
         let title = &lines[0];
         assert_eq!(title.spans[2].content.as_ref(), "Robie");
-        assert_eq!(title.spans[2].style.fg, Some(accent_color()));
+        assert_eq!(
+            title.spans[2].style.fg,
+            Some(crate::thread_color::thread_color(robie_id))
+        );
         assert!(title.spans[2].style.add_modifier.contains(Modifier::BOLD));
         assert_eq!(title.spans[4].content.as_ref(), "[explorer]");
         assert_eq!(title.spans[4].style.fg, None);

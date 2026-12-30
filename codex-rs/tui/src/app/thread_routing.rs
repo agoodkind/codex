@@ -335,7 +335,7 @@ impl App {
                 && !is_primary
                 && !path.is_empty()
             {
-                return path.to_string();
+                return crate::multi_agents::identity::label(entry.agent_nickname.as_deref(), path);
             }
             let label = format_agent_picker_item_name(
                 entry.agent_nickname.as_deref(),
