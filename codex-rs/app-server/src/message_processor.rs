@@ -2186,6 +2186,10 @@ impl MessageProcessor {
             ClientRequest::McpServerRefresh { params, .. } => {
                 self.mcp_processor.mcp_server_refresh(params).await
             }
+            // [ag] Run menu operations on the host that owns the thread.
+            ClientRequest::McpServerManage { params, .. } => {
+                Box::pin(self.mcp_processor.manage_servers(params)).await
+            }
             ClientRequest::McpServerStatusList { params, .. } => {
                 self.mcp_processor
                     .mcp_server_status_list(&request_id, params)

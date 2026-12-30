@@ -1442,6 +1442,13 @@ client_request_definitions! {
         response: v2::McpServerRefreshResponse,
     },
 
+    // [ag] Serialize menu actions with configuration reloads and sign-in.
+    McpServerManage => "mcpServer/manage" {
+        params: v2::McpManageParams,
+        serialization: global("mcp-registry"),
+        response: v2::McpManageResponse,
+    },
+
     McpServerStatusList => "mcpServerStatus/list" {
         params: v2::ListMcpServerStatusParams,
         serialization: global("mcp-registry"),

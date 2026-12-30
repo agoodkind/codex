@@ -22,6 +22,9 @@ use std::future::Future;
 
 use crate::thread_state::ThreadStateManager;
 
+// [ag] Support the interactive MCP menu.
+mod management;
+
 const MCP_THREAD_ID_META_KEY: &str = "threadId";
 
 /// Held across thread-scoped MCP work, including detached requests and stream reconnects.

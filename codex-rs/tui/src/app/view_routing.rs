@@ -372,7 +372,8 @@ impl ThreadView {
             }
             // Accepted editor work keeps its order until this same editor returns.
             // [ag] Refresh the picker when the editor regains focus.
-            AppEvent::RefreshMcpCommands
+            AppEvent::McpMenu(_)
+            | AppEvent::RefreshMcpCommands
             | AppEvent::McpCommandsLoaded { .. }
             | AppEvent::FetchMcpInventory { .. }
             | AppEvent::McpInventoryLoaded { .. }

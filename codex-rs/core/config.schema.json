@@ -10108,6 +10108,19 @@
       "minimum": 0.0,
       "type": "integer"
     },
+    "mcp_project_overrides": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "description": "[ag] Private MCP preferences by project root, source and server name.",
+      "type": "object"
+    },
     "mcp_servers": {
       "additionalProperties": {
         "$ref": "#/definitions/RawMcpServerConfig"

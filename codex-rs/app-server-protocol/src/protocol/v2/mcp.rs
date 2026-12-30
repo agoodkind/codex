@@ -125,6 +125,10 @@ pub struct ListMcpServerStatusResponse {
     pub next_cursor: Option<String>,
 }
 
+// [ag] Manage the active thread's server registrations.
+mod management;
+pub use management::*;
+
 // [ag] Discover MCP prompts and skills without reading their instructions.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]

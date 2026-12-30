@@ -268,6 +268,8 @@ mod local_update;
 mod luna_reserve_usage_tests;
 // [ag] Cover MCP command submission and recovery.
 mod mcp_commands;
+// [ag] Verify menu and reload dispatch from the composer.
+mod mcp_menu_tests;
 mod mcp_startup;
 #[path = "tests/misalignment_policy_tests.rs"]
 mod misalignment_policy;

@@ -2414,6 +2414,70 @@
       ],
       "type": "object"
     },
+    "McpManageAction": {
+      "enum": [
+        "list",
+        "enableProject",
+        "disableProject",
+        "inherit",
+        "enableUser",
+        "disableUser",
+        "reconnect",
+        "reconnectLoaded",
+        "clearAuthentication"
+      ],
+      "type": "string"
+    },
+    "McpManageParams": {
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/McpManageAction"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/McpManageTarget"
+          },
+          "type": "array"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "targets",
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "McpManageTarget": {
+      "properties": {
+        "environmentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "Identifies the registration displayed when the menu opened.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "revision"
+      ],
+      "type": "object"
+    },
     "McpResourceReadParams": {
       "properties": {
         "_meta": {
@@ -8849,6 +8913,30 @@
         "method"
       ],
       "title": "Config/mcpServer/reloadRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "mcpServer/manage"
+          ],
+          "title": "McpServer/manageRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/McpManageParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "McpServer/manageRequest",
       "type": "object"
     },
     {

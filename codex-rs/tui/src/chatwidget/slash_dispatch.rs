@@ -771,8 +771,9 @@ impl ChatWidget {
                 self.add_app_server_stub_message("Memory maintenance");
             }
             SlashCommand::Mcp => {
-                self.add_mcp_output(McpServerStatusDetail::ToolsAndAuthOnly);
+                self.open_mcp_menu("");
             }
+            SlashCommand::Reload => self.reload_catalog(""),
             SlashCommand::Apps => {
                 self.add_connectors_output();
             }
@@ -1065,6 +1066,7 @@ impl ChatWidget {
             SlashCommand::Ide => {
                 self.handle_ide_command_args(trimmed);
             }
+            SlashCommand::Reload => self.reload_catalog(trimmed),
             SlashCommand::Mcp => {
                 if trimmed.eq_ignore_ascii_case("verbose") {
                     self.add_mcp_output(McpServerStatusDetail::Full);
@@ -1111,9 +1113,7 @@ impl ChatWidget {
                         );
                     }
                 } else {
-                    self.add_error_message(
-                        "Usage: /mcp [verbose | login <name> [--environment <id>]]".to_string(),
-                    );
+                    self.open_mcp_menu(trimmed);
                 }
             }
             SlashCommand::Keymap => match trimmed.to_ascii_lowercase().as_str() {
@@ -1551,6 +1551,7 @@ impl ChatWidget {
             | SlashCommand::MemoryDrop
             | SlashCommand::MemoryUpdate
             | SlashCommand::Mcp
+            | SlashCommand::Reload
             | SlashCommand::Apps
             | SlashCommand::Plugins
             | SlashCommand::Rollout

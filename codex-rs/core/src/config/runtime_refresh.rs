@@ -245,6 +245,10 @@ impl Config {
                 .retain_guardian_policy_from(&self.config_layer_stack);
         }
         config.plugins = cfg.plugins;
+        // [ag] Refresh only MCP enablement on plugins already admitted to this session.
+        if matches!(scope, RuntimeConfigRefresh::Mcp) {
+            super::mcp_preferences::refresh_plugins(&mut config.plugins, &incoming.plugins);
+        }
         if enterprise_retired {
             config.disable_mcp_enterprise_auth();
         }

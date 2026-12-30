@@ -1889,6 +1889,11 @@ impl CodexThread {
         codex_mcp::McpResourceClient::new(Arc::clone(&self.session.services.mcp_runtime))
     }
 
+    // [ag] Reconnect only the requested registrations.
+    pub async fn reconnect_mcp(&self, keys: &[codex_mcp::McpServerKey]) -> anyhow::Result<()> {
+        self.session.reconnect_selected_mcp(keys).await
+    }
+
     pub async fn read_mcp_resource(
         &self,
         server: &str,

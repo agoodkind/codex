@@ -206,6 +206,8 @@ mod requirements;
 mod resolved_permission_profile;
 pub(crate) use guardian_policy::resolve_guardian_policy_text;
 pub(crate) use guardian_policy::resolve_guardian_reviewer;
+// [ag] Read project preferences from the user's private settings.
+pub mod mcp_preferences;
 mod runtime_refresh;
 pub(crate) use runtime_refresh::RuntimeConfigRefresh;
 #[cfg(test)]
@@ -4895,6 +4897,7 @@ impl Config {
             cfg.web_search == Some(constrained_web_search_mode.value());
 
         let mut configured_servers = cfg.mcp_servers.clone();
+        mcp_preferences::apply(&config_layer_stack, resolved_cwd.as_path(), &mut configured_servers, &mut cfg.plugins);
         for (name, server) in &mut configured_servers {
             codex_config::resolve_http_headers_helper_env(&config_layer_stack, name, server);
         }

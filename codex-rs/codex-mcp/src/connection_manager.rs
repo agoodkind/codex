@@ -395,6 +395,8 @@ impl McpServerView {
 pub(crate) struct PreviousMcpConnections<'a> {
     pub(crate) connections: &'a McpConnectionSet,
     pub(crate) same_owner: bool,
+    // [ag] These servers need a fresh connection even when configuration matches.
+    pub(crate) reconnect: &'a [McpServerKey],
 }
 
 /// A published view over a set of running MCP server connections.
@@ -457,6 +459,7 @@ impl McpConnectionSet {
         input: McpRuntimeInput,
         elicitation_router: ElicitationRequestRouter,
     ) -> Self {
+        let reconnect = previous.as_ref().map_or(&[][..], |state| state.reconnect);
         let same_owner = previous.as_ref().is_some_and(|state| state.same_owner);
         let previous = previous.map(|state| state.connections);
         let trusted_access = TrustedAccessContext::from_runtime(&input);
@@ -870,7 +873,9 @@ impl McpConnectionSet {
                 McpStartupPolicy::DeferCachedServers => true,
             };
             // Explicit reconnects have no previous set and must replace their clients eagerly.
+            let force_new = reconnect.contains(&server_key);
             let defer_startup = previous.is_some()
+                && !force_new
                 && allow_deferred_startup
                 && !tool_plugin_context.is_selected_plugin_server(&server_key)
                 && tool_catalog_cache_context
@@ -885,6 +890,9 @@ impl McpConnectionSet {
                     .is_some();
             let protocol_mode = expected_protocol_mode.unwrap_or(protocol_mode);
             let connection_pool = runtime_context.connection_pool.as_ref().filter(|_| {
+                if force_new {
+                    return false;
+                }
                 // Sharing a signed-in helper requires tracking account changes.
                 discover_local_stdio
                     && protocol_mode != McpProtocolMode::Legacy
@@ -967,6 +975,7 @@ impl McpConnectionSet {
             };
             let mut legacy_to_upgrade = None;
             if !uses_ema_auth
+                && !force_new
                 && let Some(previous_view) =
                     reusable_previous.and_then(|previous| previous.servers.get(&server_key))
                 && previous_view.refresh_tool_list == config.client.mcp_tool_list_changed

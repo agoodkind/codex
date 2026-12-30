@@ -264,6 +264,20 @@ impl Session {
             .await;
     }
 
+    // [ag] Serialize targeted reconnects with credential and configuration refreshes.
+    pub(crate) async fn reconnect_selected_mcp(
+        self: &Arc<Self>,
+        keys: &[codex_mcp::McpServerKey],
+    ) -> anyhow::Result<()> {
+        let _permit = self
+            .mcp_refresh
+            .acquire("reconnect_selected")
+            .await
+            .map_err(|_| anyhow::anyhow!("The chat is closing"))?;
+        self.reconcile_mcp_runtime(None).await;
+        self.services.mcp_runtime.reconnect_selected(keys).await
+    }
+
     /// Reconcile pending state under the session permit.
     async fn reconcile_mcp_runtime(
         self: &Arc<Self>,

@@ -46,7 +46,8 @@ pub(super) fn choices(command: SlashCommand) -> &'static [&'static str] {
         SlashCommand::Voice => &["settings", "mute", "stop"],
         SlashCommand::Keymap => &["debug"],
         SlashCommand::Goal => crate::bottom_pane::slash_commands::GOAL_CONTROLS,
-        SlashCommand::Mcp => &["verbose", "login"],
+        SlashCommand::Mcp => &["verbose", "login", "enable", "disable", "reconnect"],
+        SlashCommand::Reload => &["skills", "mcp"],
         SlashCommand::Pets => &["off"],
         _ => &[],
     }
@@ -56,6 +57,7 @@ pub(super) fn choices(command: SlashCommand) -> &'static [&'static str] {
 enum Source {
     Values(Vec<String>),
     McpServers(Option<String>),
+    ManagedServers,
     Blocked(&'static str),
 }
 
@@ -304,6 +306,14 @@ impl ChatComposer {
                     });
                 servers = Some(ServerNames::Loading(request_id));
             }
+            if target.source == Source::ManagedServers && servers.is_none() {
+                let request_id = uuid::Uuid::new_v4();
+                self.app_event_tx
+                    .send(crate::app_event::AppEvent::McpMenu(Box::new(
+                        crate::chatwidget::mcp_menu::Event::Names(request_id),
+                    )));
+                servers = Some(ServerNames::Loading(request_id));
+            }
             if let Some(popup) = ArgumentPopup::new(target, servers) {
                 self.popups.active = ActivePopup::Argument(popup);
                 return true;
@@ -348,7 +358,10 @@ impl ChatComposer {
                     let range = popup.target.range.clone();
                     // Name-only login uses the literal tail. With --environment
                     // the dispatcher shell-parses both the name and the setting.
-                    let value = if popup.target.source == Source::McpServers(None) {
+                    let value = if matches!(
+                        popup.target.source,
+                        Source::McpServers(None) | Source::ManagedServers
+                    ) {
                         Ok(value.as_str().into())
                     } else {
                         shlex::try_quote(&value)

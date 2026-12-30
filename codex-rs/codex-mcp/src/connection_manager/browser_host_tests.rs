@@ -310,6 +310,7 @@ async fn ag_browser_host_reuses_chat_and_routes_approvals() -> Result<()> {
         Some(super::super::PreviousMcpConnections {
             connections: &first,
             same_owner: true,
+            reconnect: &[],
         }),
         crate::runtime::McpPublicationGate::already_published(),
         crate::McpRuntimeInput {

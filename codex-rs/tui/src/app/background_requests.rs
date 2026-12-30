@@ -1019,7 +1019,7 @@ impl App {
     }
 }
 
-pub(super) async fn fetch_all_mcp_server_statuses(
+pub(crate) async fn fetch_all_mcp_server_statuses(
     request_handle: AppServerRequestHandle,
     detail: McpServerStatusDetail,
     thread_id: Option<ThreadId>,

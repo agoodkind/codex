@@ -73,6 +73,8 @@ pub enum SlashCommand {
     #[strum(to_string = "pets", serialize = "pet")]
     Pets,
     Mcp,
+    // [ag] Refresh the running session.
+    Reload,
     Apps,
     Plugins,
     Logout,
@@ -170,9 +172,8 @@ impl SlashCommand {
             SlashCommand::Experimental => "toggle experimental features",
             SlashCommand::AutoReview => "approve one retry of a recent auto-review denial",
             SlashCommand::Memories => "configure memory use and generation",
-            SlashCommand::Mcp => {
-                "list MCP tools; /mcp verbose or /mcp login <name> [--environment <id>]"
-            }
+            SlashCommand::Mcp => "manage MCP servers, tools, and authentication",
+            SlashCommand::Reload => "reload skills or MCP servers",
             SlashCommand::Apps => "manage apps",
             SlashCommand::Plugins => "browse plugins",
             SlashCommand::Logout => "log out of Codex",
@@ -208,6 +209,7 @@ impl SlashCommand {
                 | SlashCommand::Ide
                 | SlashCommand::Keymap
                 | SlashCommand::Mcp
+                | SlashCommand::Reload
                 | SlashCommand::Export
                 | SlashCommand::Raw
                 | SlashCommand::Cd
@@ -245,6 +247,8 @@ impl SlashCommand {
                 | SlashCommand::Ide
                 | SlashCommand::Rename
                 | SlashCommand::Suggest
+                | SlashCommand::Mcp
+                | SlashCommand::Reload
         )
     }
 
@@ -350,6 +354,7 @@ impl SlashCommand {
             | SlashCommand::Persistent
             | SlashCommand::Voice
             | SlashCommand::Mcp
+            | SlashCommand::Reload
             | SlashCommand::Apps
             | SlashCommand::Plugins
             | SlashCommand::Title

@@ -249,7 +249,7 @@ fn slash_argument_respects_catalog_and_unavailable_thread() {
     composer.draft.textarea.set_text_clearing_elements("/mcp ");
     composer.draft.textarea.set_cursor(/*pos*/ 5);
     composer.sync_popups();
-    assert!(!composer.popup_active());
+    assert!(matches!(composer.popups.active, ActivePopup::Argument(_)));
 
     composer.set_side_conversation_active(/*active*/ false);
     composer.draft.textarea.set_text_clearing_elements("/raw");

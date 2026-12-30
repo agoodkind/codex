@@ -1276,6 +1276,10 @@ impl App {
                 }
             }
             // [ag] Use the same app server as the active thread.
+            // [ag] Keep menu results with the originating editor.
+            AppEvent::McpMenu(event) => {
+                self.chat_widget.handle_mcp_menu(*event, app_server.request_handle());
+            }
             AppEvent::RefreshMcpCommands => {
                 if app_server.thread_params_mode() != crate::ThreadParamsMode::Cloud {
                     self.chat_widget.refresh_mcp_commands(app_server.request_handle());

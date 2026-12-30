@@ -1822,6 +1822,10 @@ impl BottomPane {
         let replaces_active_view = index + 1 == self.view_stack.len();
         if params.is_searchable && params.initial_search_query.is_none() {
             params.initial_search_query = self.view_stack[index].search_query().map(str::to_owned);
+            // [ag] An empty filter must not activate search on a background MCP update.
+            if matches!(view_id, "mcp-servers" | "mcp-server") {
+                params.initial_search_query = params.initial_search_query.filter(|q| !q.is_empty());
+            }
         }
         self.apply_standard_popup_hint(&mut params);
         let mut view = list_selection_view::ListSelectionView::new(
@@ -1928,6 +1932,14 @@ impl BottomPane {
             .iter()
             .rfind(|view| view.view_id() == Some(view_id))
             .and_then(|view| view.selected_index())
+    }
+
+    // [ag] A background refresh must preserve the menu under the server details.
+    pub(crate) fn present_tab(&self, view_id: &'static str) -> Option<&str> {
+        self.view_stack
+            .iter()
+            .rfind(|view| view.view_id() == Some(view_id))?
+            .active_tab_id()
     }
 
     pub(crate) fn active_tab_id_for_active_view(&self, view_id: &'static str) -> Option<&str> {
