@@ -94,6 +94,8 @@ fn format_unified_exec_interaction(command: &[String], input: Option<&str>) -> S
     }
 }
 
+mod summary; // [ag] Identify shell tools in mixed groups.
+
 fn summarize_interaction_input(input: &str) -> String {
     let single_line = input.replace('\n', "\\n");
     let sanitized = single_line.replace('`', "\\`");
@@ -367,6 +369,13 @@ impl HistoryCell for ExecCell {
                 }
                 label
             })
+            .collect()
+    }
+
+    fn tool_summary_names(&self) -> Vec<String> {
+        self.iter_calls()
+            .filter(|call| !call.is_user_shell_command())
+            .map(summary::name)
             .collect()
     }
 

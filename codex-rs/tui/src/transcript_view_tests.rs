@@ -6,6 +6,8 @@ mod blocked_hook_tests; // [ag] Exercise blocked hooks in the conversation and t
 mod detail_tests;
 #[path = "transcript_view/inline_reasoning_tests.rs"]
 mod inline_reasoning_tests; // [ag] Keep summaries visible after the turn ends.
+#[path = "transcript_view/outcome_tests.rs"]
+mod outcome_tests; // [ag] Check linked PR rows and tool summaries.
 #[path = "transcript_view/tool_output_tests.rs"]
 mod tool_output_tests; // [ag] Verify nested tool input and output. // [ag] Check expanded results in the conversation.
 
@@ -671,7 +673,7 @@ async fn scrolling_into_a_pending_page_holds_the_first_message_then_reveals_olde
     assert!(view.advance_history_scroll(&cells));
     let first = draw(&mut view, &cells);
     let group = first.lines().nth(1).unwrap();
-    assert!(group.contains("6 tool calls"));
+    assert!(group.contains("Called web search 6 times"));
     assert_eq!(first, format!("7\n{group}\n\nCurrent\nNext\nThird"));
     tokio::time::advance(std::time::Duration::from_millis(/*millis*/ 120)).await;
     assert!(view.advance_history_scroll(&cells));
@@ -1727,7 +1729,10 @@ fn collapsing_tool_group_refills_viewport() {
     // Read down to the expanded group's details, then close it in place.
     view.scroll(&cells, /*rows*/ 2);
     let expanded = screen(&mut view);
-    assert!(expanded.contains("▾ 6 tool calls"), "{expanded}");
+    assert!(
+        expanded.contains("▾ Called web search 6 times"),
+        "{expanded}"
+    );
     view.handle_key(KeyCode::Enter.into(), &cells);
     let collapsed = screen(&mut view);
     assert_eq!(collapsed, initial);
@@ -1762,17 +1767,17 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
     next.append_output("test", "running tests\n");
     let mut view = TranscriptView::default();
     let screen = parked_screen(&mut view, cells, Some(&next));
-    insta::assert_snapshot!(screen, @"    ▸ 2 tool calls · Running just test");
+    insta::assert_snapshot!(screen, @"    ▸ Called just 2 times · Running just");
     assert!(view.toggle_disclosure_at(cells, /*column*/ 4, /*row*/ 0));
     let list = parked_screen(&mut view, cells, Some(&next));
     view.handle_key(KeyCode::Down.into(), cells);
     view.handle_key(KeyCode::Enter.into(), cells);
     let first = parked_screen(&mut view, cells, Some(&next));
     insta::assert_snapshot!(format!("{list}\n{first}"), @r"
-        ▾ 2 tool calls · Running just test
+        ▾ Called just 2 times · Running just
           ▸ Ran just lint
           ▸ Running just test
-        ▾ 2 tool calls · Running just test
+        ▾ Called just 2 times · Running just
           ▾ Ran just lint
           │ $ just lint
           │ lint passed
@@ -2279,7 +2284,7 @@ fn legacy_progress_stays_visible_until_a_final_answer() {
     ");
     cells.push(completed("search-2", "docs"));
     view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
-    assert!(turn_screen(&mut view, &cells).contains("⌕ 2 tool calls · Searched the web for docs"));
+    assert!(turn_screen(&mut view, &cells).contains("⌕ Called web search 2 times"));
     view.handle_key(KeyCode::F(4).into(), &cells);
     view.handle_key(KeyCode::Enter.into(), &cells);
     assert!(
@@ -2308,7 +2313,7 @@ fn legacy_progress_stays_visible_until_a_final_answer() {
     view.end_selection(&cells);
     view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
     let joined = turn_screen(&mut view, &cells);
-    assert!(joined.contains("▾ 3 tool calls"));
+    assert!(joined.contains("▾ Called image generation and web search"));
     assert!(joined.contains("      ▸ Image generation failed\n      Searched the web for fixture\n      Searched the web for docs"), "{joined}");
     cells.extend([
         assistant_message("Fixture verified", /*phase*/ None),
@@ -2404,8 +2409,8 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
     assert!(parked_screen(&mut view, cells, /*active*/ None).contains("Searched for FIXME in src"));
     insta::assert_snapshot!(format!("{first}\n{grouped}\n{opened}"), @r"
         ⌕ Searching for TODO in src
-        ⌕ 2 tool calls · Searching for FIXME
-        ▾ 2 tool calls · Searching for FIXME
+        ⌕ Called rg 2 times · Searching for
+        ▾ Called rg 2 times · Searching for
           ▸ Searching for TODO in src
           ▸ Searching for FIXME in src
     ");
@@ -2424,7 +2429,7 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
     let cells: &[Arc<dyn HistoryCell>] = &[Arc::new(declined)];
     let summary = parked_screen(&mut view, cells, /*active*/ None);
     insta::assert_snapshot!(format!("{}\n{}\n{heading}", mixed.trim(), summary.trim()), @r"
-        ⌕ 2 tool calls · 1 declined · Search
+        ⌕ Called rg 2 times · 1 declined · S
         ▸ Declined 2 commands
         • Declined
     ");

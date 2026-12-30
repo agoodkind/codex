@@ -59,6 +59,10 @@ impl<C: HistoryCell> HistoryCell for LabeledToolCell<C> {
         vec![self.label.clone()]
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        vec![self.label.clone()]
+    }
+
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
         self.cell.display_lines(width)
     }

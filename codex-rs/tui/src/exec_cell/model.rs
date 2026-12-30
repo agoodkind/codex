@@ -66,6 +66,11 @@ impl CommandOutput {
         }
     }
 
+    // [ag] Read finalized command output for git and PR outcome detection.
+    pub(crate) fn aggregated_output(&self) -> &str {
+        &self.aggregated_output
+    }
+
     /// Returns the total number of logical lines and the number retained for rendering.
     pub(super) fn line_counts(&self) -> (usize, usize) {
         match self.live_output.as_ref() {

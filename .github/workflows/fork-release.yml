@@ -13,14 +13,18 @@ permissions:
   contents: read
 
 env:
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
   BUILD_JOBS: "4"
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "none"
   RUSTC_WRAPPER: sccache
+  RUNS_ON_AWS_REGION: auto
+  RUNS_ON_S3_BUCKET_CACHE: codex-sccache
+  RUNS_ON_S3_BUCKET_ENDPOINT: https://ee7d7ca7d611ef8c2a07885e8362de0c.r2.cloudflarestorage.com
+  RUNS_ON_S3_FORCE_PATH_STYLE: "true"
   SCCACHE_CACHE_SIZE: 2500M
   SCCACHE_IDLE_TIMEOUT: "0"
-  SCCACHE_R2_BUCKET: codex-sccache
-  SCCACHE_R2_ENDPOINT: https://ee7d7ca7d611ef8c2a07885e8362de0c.r2.cloudflarestorage.com
   RELEASE_COMMIT: ${{ github.sha }}
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -70,6 +74,7 @@ jobs:
     env:
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       CARGO_TOOL: ${{ github.workspace }}/fork/release/measure.rb
+      SCCACHE_DIR: ${{ github.workspace }}/sccache
       MACOSX_DEPLOYMENT_TARGET: "14.0"
       CC_aarch64_apple_darwin: &clang arm64-apple-darwin24.5-clang
       CXX_aarch64_apple_darwin: arm64-apple-darwin24.5-clang++
@@ -94,11 +99,13 @@ jobs:
       - uses: ./.github/actions/fork-rust-cache
       - &r2-sccache-restore
         name: Restore compiler cache from R2
-        shell: bash
-        run: bash fork/release/r2_sccache.sh restore
+        uses: runs-on/cache/restore@3c223729b4fda74ee12f4976048dd69b420fdd26 # v5
+        with:
+          path: sccache
+          key: sccache-${{ env.TARGET }}
         env:
-          SCCACHE_R2_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
-          SCCACHE_R2_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - uses: ./.github/actions/fork-cargo
       - uses: ./.github/actions/fork-macos
       - &thinlto
@@ -123,11 +130,13 @@ jobs:
             -- ${{ env.FINAL_RUSTC_ARGS }}
       - &r2-sccache-save
         name: Save compiler cache to R2
-        shell: bash
-        run: bash fork/release/r2_sccache.sh save
+        uses: runs-on/cache/save@3c223729b4fda74ee12f4976048dd69b420fdd26 # v5
+        with:
+          path: sccache
+          key: sccache-${{ env.TARGET }}
         env:
-          SCCACHE_R2_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
-          SCCACHE_R2_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - &timings
         uses: actions/upload-artifact@v7
         with:
@@ -236,6 +245,7 @@ jobs:
       CARGO_HOME: ${{ github.workspace }}/.cargo-home
       CARGO_TARGET_DIR: ${{ github.workspace }}/codex-rs/target
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      SCCACHE_DIR: ${{ github.workspace }}/sccache
       TIMINGS_ARTIFACT: cargo-timings-linux-${{ matrix.arch }}
       # Setup exports CC for the release target. Build helpers must run on the ARM64 runner.
       BUILD_CC: cc

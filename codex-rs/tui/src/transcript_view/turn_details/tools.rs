@@ -70,9 +70,7 @@ impl TurnRow {
         let body_width = depth.body_width(width);
         let mut body = text::tools::ToolBody::default();
         let mut first = None;
-        let mut header = group
-            .map(|group| format!("▾ {}", group.label()))
-            .unwrap_or_default();
+        let mut header = group.map(|group| group.header("▾")).unwrap_or_default();
         for (index, (key, label)) in self.calls().zip(cell.tool_call_labels()).enumerate() {
             let open = if index == 0 && !nested {
                 expanded
@@ -86,7 +84,7 @@ impl TurnRow {
             } else if nested {
                 first = Some((key.clone(), label));
             } else if group.is_none() {
-                header = format!("  {label}");
+                header = format!("  {label}").into();
             }
             if !open {
                 continue;

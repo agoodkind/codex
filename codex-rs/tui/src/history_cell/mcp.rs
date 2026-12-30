@@ -409,6 +409,10 @@ impl HistoryCell for McpToolCallCell {
         vec![label]
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        vec![self.compact_tool_name()]
+    }
+
     fn activity_ids(&self) -> Vec<String> {
         vec![format!("mcp:{}", self.call_id)]
     }

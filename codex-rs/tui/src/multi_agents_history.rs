@@ -81,6 +81,10 @@ impl HistoryCell for CollabHistoryCell {
         self.rendered.tool_call_labels()
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        self.rendered.tool_summary_names()
+    }
+
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
         self.rendered.display_lines(width)
     }
