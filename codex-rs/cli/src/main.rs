@@ -1098,6 +1098,11 @@ fn stage_str(stage: Stage) -> &'static str {
 }
 
 fn main() -> anyhow::Result<()> {
+    // [ag] The Claude inbox needs only a single-thread runtime.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if codex_app_server::run_claude_inbox_if_requested()? {
+        return Ok(());
+    }
     // [ag] Compile the version and commit in a crate that is cheap to optimize again.
     codex_release_stamp::initialize();
     // [ag] A launcher needs the new executable's version before supervising the next update.

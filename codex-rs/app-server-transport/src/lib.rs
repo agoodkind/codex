@@ -15,6 +15,9 @@ pub use daemon_environment::sync_launch_environment;
 pub use daemon_environment::take_turn_snapshot;
 #[cfg(not(unix))]
 pub async fn pin_launch_environment() {}
+// [ag] Share Claude session discovery between the picker and the daemon.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod claude;
 pub mod daemon_recovery;
 #[cfg(any(windows, test))]
 mod daemon_shutdown;

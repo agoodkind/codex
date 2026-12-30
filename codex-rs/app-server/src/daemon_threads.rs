@@ -31,13 +31,20 @@ use crate::thread_status::ThreadWatchManager;
 use crate::turn_admission::TurnAdmission;
 
 pub(crate) mod approvals;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod claude;
 mod response;
 mod server;
 pub(crate) mod tools;
 
 pub(crate) const NAMESPACE: &str = "codex_threads";
-pub(crate) const DELEGATION_TOOLS: [&str; 3] =
-    ["create_thread", "send_message_to_thread", "fork_thread"];
+pub(crate) const DELEGATION_TOOLS: &[&str] = &[
+    "create_thread",
+    "send_message_to_thread",
+    "fork_thread",
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    "send_message_to_claude",
+];
 
 /// Marker inserted on threads created/resumed exclusively by a remote-control connection.
 #[derive(Clone, Copy, Debug)]
@@ -195,7 +202,7 @@ fn server_config() -> McpServerConfig {
         ..Default::default()
     };
     let mut tools = HashMap::new();
-    for name in DELEGATION_TOOLS {
+    for &name in DELEGATION_TOOLS {
         tools.insert(name.to_string(), prompt_tool.clone());
     }
     McpServerConfig {

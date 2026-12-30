@@ -338,7 +338,7 @@ Use `/persistent` to toggle Persistent mode. If the current model lacks support,
 
 ## Mention another chat
 
-The Codex daemon provides nine local chat tools through `codex_threads`. Local chats can use them on start, resume, fork and recovery. Remote Control sessions without a local client, subagents and isolated tasks do not receive these tools.
+The Codex daemon provides local chat tools through `codex_threads`. Local chats can use them on start, resume, fork and recovery. Remote Control sessions without a local client, subagents and isolated tasks do not receive these tools.
 
 The terminal uses `codex_tui` for worktrees, sidebar previews and Cloud reads. It also supplies local chat tools when an older daemon lacks them.
 
@@ -347,6 +347,16 @@ Type `@` and press the left arrow to browse recent conversations in **Chats**. T
 If Codex cannot read other chats, the picker shows **Chat mentions unavailable**. Keep the picker open to retry automatically. Other results remain available.
 
 By default, `send_message_to_thread` adds a message to the active turn. With `queueWhenBusy` set to `true`, the daemon queues the message until that turn finishes. An idle chat starts a new turn immediately.
+
+## Message a local Claude Code session
+
+On macOS and Linux, open Claude Code and a Codex chat under the same operating system account. Use the same Claude configuration directory for both applications. Claude Code must have a private session directory.
+
+Type `@` in Codex and select a Claude chat under **Chats**. Ask Codex to send a message. Selecting the chat alone does not send anything or grant access to its history. Codex can also list live chats with `list_claude_sessions` and send text with `send_message_to_claude`. The usual Codex tool approval rules apply.
+
+In Claude Code, type `@codex-` to choose an open Codex chat. Each main chat and side chat runs a separate inbox process. Claude can see its name, working directory and activity status. Closing the last local connection removes that inbox.
+
+A message starts a turn in an idle chat or adds context to an active turn. Codex asks before delivering a message when only one chat skips permission prompts. A message cannot approve an action. A successful socket write does not confirm that the other model read the message.
 
 ## Send a message from a side chat
 
@@ -903,6 +913,8 @@ Fork Rust tests:
 | [In-process MCP transport](../codex-rs/codex-mcp/src/in_process_tests.rs) | `ag_in_process_transport_survives_materialization_for_matching_transport` |
 | [Delegated turn queue](../codex-rs/ext/queue/src/service/fork_tests.rs) | `ag_delegated_turn_input_validation_and_payload_roundtrip` |
 | [Daemon chat tools eligibility and approval persistence](../codex-rs/app-server/src/daemon_threads/tests.rs) | `ag_daemon_threads_eligibility_checks_exclusions_and_promotion`, `ag_pending_chat_approval_extraction_and_decisions`, `ag_pending_approvals_file_rejects_mismatched_writer_and_consumes_once` |
+| [Claude Code messaging](../codex-rs/app-server/src/daemon_threads/claude/tests.rs) | The tests check message text, sender and recipient identity, optional session IDs and permission decisions. |
+| [Claude chat mentions](../codex-rs/tui/src/task_mentions/fork/tests.rs) | The picker selects the Claude session without requesting Codex chat history. |
 | [Daemon chat tools end-to-end](../codex-rs/app-server/tests/suite/v2/ag_daemon_chat_tools.rs) | `ag_daemon_exposes_codex_threads_without_terminal_mcp_and_runs_read_tools`, `ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy`, `ag_daemon_chat_tools_create_fork_rename_archive_list_and_wait` |
 | [Terminal restart during a daemon update](../codex-rs/tui/src/app/cli_update/handoff_tests.rs) | `ag_cli_restart_waits_for_daemon_handoff_and_keeps_edits` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |

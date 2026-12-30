@@ -169,6 +169,13 @@ async fn ag_daemon_exposes_codex_threads_without_terminal_mcp_and_runs_read_tool
         if thread_id.is_some() {
             assert_eq!(row.runtime_status, Some(McpServerConnectionStatus::Connected));
         }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            assert_eq!(row.tools.len(), 11);
+            assert!(row.tools.contains_key("list_claude_sessions"));
+            assert!(row.tools.contains_key("send_message_to_claude"));
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         assert_eq!(row.tools.len(), 9);
         for expected_tool in [
             "list_threads",
