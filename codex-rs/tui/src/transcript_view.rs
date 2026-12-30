@@ -17,6 +17,7 @@ pub(crate) use document::SourceTarget;
 mod dot_navigation;
 mod follow_control;
 mod footer;
+mod git_operations; // [ag] Show completed Git operations in chat.
 mod history_scroll;
 mod image_requests;
 mod input;

@@ -12,6 +12,9 @@ use std::sync::Arc;
 
 #[path = "text_blocks.rs"]
 pub(super) mod blocks;
+mod control; // [ag] Disclosure labels can include links.
+#[cfg(test)]
+mod control_tests; // [ag] Test disclosure links across resizes.
 pub(super) mod detail; // [ag] Keep expanded result bars outside selectable text.
 #[path = "text_images.rs"]
 pub(super) mod images;
@@ -33,7 +36,6 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::history_cell::activity_preview::disclosure_indent;
 use crate::line_truncation::line_width;
-use crate::line_truncation::truncate_line_to_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::markdown_copy::table::TableLine;
 use crate::render::line_utils::line_to_borrowed;
@@ -96,6 +98,7 @@ enum DisclosureAnchor {
 struct DisclosureControl {
     anchor: DisclosureAnchor,
     label: String,
+    line: Box<HyperlinkLine>,
     row: usize,
 }
 
@@ -273,7 +276,7 @@ impl TextLayout {
         images::place(&mut layout, images);
         layout.first_command.clone_from(&self.first_command);
         if let Some(control) = &self.disclosure_control {
-            layout = layout.with_control(control.label.clone(), control.anchor);
+            layout = layout.with_control(control.line.clone(), control.anchor);
         }
         layout.tools.clone_from(&self.tools);
         layout.place_tool_rows();
@@ -316,15 +319,19 @@ impl TextLayout {
 
     /// Place a control after an activity, before any following auxiliary source text.
     pub(super) fn with_disclosure_control_at(self, label: String, source_offset: usize) -> Self {
-        self.with_control(label, DisclosureAnchor::Activity(source_offset))
+        self.with_control_line(label.into(), source_offset)
+    }
+
+    pub(super) fn with_control_line(self, label: HyperlinkLine, source_offset: usize) -> Self {
+        self.with_control(Box::new(label), DisclosureAnchor::Activity(source_offset))
     }
 
     pub(super) fn with_turn_disclosure(self, label: String) -> Self {
-        self.with_control(label, DisclosureAnchor::Turn)
+        self.with_control(Box::new(label.into()), DisclosureAnchor::Turn)
     }
 
     pub(super) fn with_block_disclosure(self, label: String) -> Self {
-        self.with_control(label, DisclosureAnchor::Block)
+        self.with_control(Box::new(label.into()), DisclosureAnchor::Block)
     }
 
     pub(super) fn is_turn_disclosure(&self) -> bool {
@@ -333,7 +340,8 @@ impl TextLayout {
             .is_some_and(|control| control.anchor == DisclosureAnchor::Turn)
     }
 
-    fn with_control(mut self, label: String, anchor: DisclosureAnchor) -> Self {
+    fn with_control(mut self, line: Box<HyperlinkLine>, anchor: DisclosureAnchor) -> Self {
+        let label = line.line.to_string();
         if label.is_empty() {
             return self;
         }
@@ -370,14 +378,8 @@ impl TextLayout {
                 0
             }
         };
-        let line = Line::from(format!("{}{label}", " ".repeat(indent)));
-        let line = if anchor == DisclosureAnchor::Block {
-            line.red()
-        } else {
-            line.dim()
-        };
-        let line = truncate_line_to_width(line, usize::from(self.width));
-        self.insert_presentation_row(control_row, source_offset, indent, line);
+        let displayed = control::display_line(&line, anchor, indent, self.width);
+        self.insert_presentation_row(control_row, source_offset, indent, displayed);
         if let Some((_, command)) = &self.first_command {
             let indent = detail::Detail::Nested.bar_column(self.width);
             let line = truncate_line_with_ellipsis_if_overflow(
@@ -390,6 +392,7 @@ impl TextLayout {
         self.disclosure_control = Some(DisclosureControl {
             anchor,
             label,
+            line,
             row: control_row,
         });
         self
@@ -441,14 +444,14 @@ impl TextLayout {
         index: usize,
         offset: usize,
         indent: usize,
-        line: Line<'static>,
+        line: impl Into<HyperlinkLine>,
     ) {
         self.rows.insert(
             index,
             TextRow {
                 markdown_reply: None,
                 visual: None,
-                line: HyperlinkLine::from(line),
+                line: line.into(),
                 source: offset..offset,
                 line_end: None,
                 detail_inset: 0,

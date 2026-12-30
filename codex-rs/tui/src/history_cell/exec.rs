@@ -51,6 +51,10 @@ impl HistoryCell for UnifiedExecInteractionCell {
         ]
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        vec!["terminal input".into()]
+    }
+
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
         Vec::new()
     }

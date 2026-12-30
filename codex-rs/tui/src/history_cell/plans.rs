@@ -254,6 +254,10 @@ impl HistoryCell for PlanUpdateCell {
         vec!["Updated plan".into()]
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        vec!["update plan".into()]
+    }
+
     fn activity_ids(&self) -> Vec<String> {
         vec![self.activity_id.clone()]
     }

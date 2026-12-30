@@ -138,6 +138,14 @@ impl HistoryCell for ComputerActivityCell {
             .collect()
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        self.group
+            .calls
+            .iter()
+            .flat_map(HistoryCell::tool_summary_names)
+            .collect()
+    }
+
     fn append_reasoning(&mut self, cell: Box<dyn HistoryCell>) -> Result<(), Box<dyn HistoryCell>> {
         if self.group.calls.is_empty() {
             Err(cell)

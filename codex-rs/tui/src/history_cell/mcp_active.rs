@@ -110,6 +110,13 @@ impl HistoryCell for ActiveMcpCalls {
             .collect()
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        self.calls()
+            .iter()
+            .flat_map(HistoryCell::tool_summary_names)
+            .collect()
+    }
+
     fn activity_ids(&self) -> Vec<String> {
         self.calls()
             .iter()

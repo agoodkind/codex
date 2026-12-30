@@ -69,7 +69,7 @@ impl ToolBody {
         auxiliary: Vec<HyperlinkLine>,
         width: u16,
         first: Option<(String, String)>,
-        header: String,
+        header: HyperlinkLine,
     ) -> TextLayout {
         let block = detail::Block {
             depth,
@@ -78,7 +78,7 @@ impl ToolBody {
         self.logical.extend(logical_lines(&auxiliary));
         let mut layout = TextLayout::from_logical(self.logical, width, block);
         layout.first_command = first;
-        layout = layout.with_disclosure_control_at(header, 0);
+        layout = layout.with_control_line(header, 0);
         layout.tools = self.rows;
         layout.place_tool_rows();
         layout

@@ -137,6 +137,10 @@ impl HistoryCell for WebSearchCell {
         vec![self.summary().to_string()]
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        vec!["web search".into()]
+    }
+
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
         let bullet = if self.completed {
             "•".dim()

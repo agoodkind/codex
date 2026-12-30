@@ -236,6 +236,14 @@ impl TranscriptView {
         if visible.row != control && visible.layout.tool_control(visible.row).is_none() {
             return None;
         }
+        // [ag] A click on a link must leave the disclosure unchanged.
+        if visible
+            .layout
+            .raw_link_at(visible.row, point.x - self.area.x)
+            .is_some()
+        {
+            return None;
+        }
         let columns = visible.layout.disclosure_columns(visible.row);
         let area = Rect::new(
             self.area.x + columns.start,

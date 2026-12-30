@@ -227,6 +227,10 @@ impl HistoryCell for ViewImageHistoryCell {
         vec![format!("Viewed image {}", self.path_label)]
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        vec!["view image".into()]
+    }
+
     fn activity_ids(&self) -> Vec<String> {
         vec![self.activity_id.clone()]
     }
@@ -432,6 +436,14 @@ impl HistoryCell for ImageGenerationHistoryCell {
             "Generated image"
         };
         vec![label.into()]
+    }
+
+    fn tool_summary_names(&self) -> Vec<String> {
+        if self.is_turn_output() {
+            Vec::new()
+        } else {
+            vec!["image generation".into()]
+        }
     }
 
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
