@@ -3,6 +3,19 @@
 use super::*;
 
 impl ChatWidget {
+    pub(in crate::chatwidget) fn prepare_reasoning_for_submission(&mut self) {
+        // A follow-up can interrupt the response before the server finishes the summary.
+        // Keep its text until the next reasoning item starts or the turn ends.
+        if self.turn_lifecycle.is_persistent_turn() || self.status_state.reasoning_item_id.is_some()
+        {
+            return;
+        }
+        self.reasoning_buffer.clear();
+        self.reasoning_header = None;
+        self.reasoning_summary_parts.clear();
+        self.set_status_header(String::from("Working"));
+    }
+
     pub(in crate::chatwidget) fn reserve_before_later_item(
         &mut self,
         notification: &ServerNotification,

@@ -5,6 +5,126 @@ use codex_app_server_protocol::ReasoningSummaryTextDeltaNotification;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn ag_inline_reasoning_finishes_after_a_mid_turn_prompt() -> Result<()> {
+    use codex_config::types::InlineReasoningMode;
+
+    for owned in [true, false] {
+        let (mut app, mut events, mut ops) = make_test_app_with_channels().await;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        tui.set_owned_screen(owned)?;
+        let thread = ThreadId::new();
+        app.configure_test_thread_quiet(thread);
+        app.chat_widget.local_settings.transcript_mode =
+            crate::transcript_mode::TranscriptMode::resolve(owned, true);
+        let thought = |id: &str, text: &str| ThreadItemPayload::Reasoning {
+            id: id.into(),
+            summary: vec![text.into()],
+            content: Vec::new(),
+        };
+        let start = |item, time| {
+            ServerNotification::ItemStarted(ItemStartedNotification::new(
+                thread.to_string(),
+                "turn".into(),
+                item,
+                time,
+            ))
+        };
+        let second = thought("second", "Revising the plan.");
+        for notification in [
+            turn_started_notification(thread, "turn"),
+            start(thought("first", "Checking the plan."), 1000),
+            agent_message_delta_notification(thread, "turn", "reply", "First reply.\n\n"),
+        ] {
+            app.chat_widget
+                .handle_server_notification(notification, None);
+            app.chat_widget.on_commit_tick();
+        }
+        app.chat_widget
+            .apply_external_edit("Keep the entry.".into());
+        app.chat_widget.handle_key_event(KeyCode::Enter.into());
+        assert!(
+            std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))
+        );
+
+        // The interrupted request never completed its first reasoning item.
+        for notification in [
+            ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+                thread.to_string(),
+                "turn".into(),
+                ThreadItemPayload::UserMessage {
+                    id: "follow-up".into(),
+                    client_id: None,
+                    content: vec![UserInput::Text {
+                        text: "Keep the entry.".into(),
+                        text_elements: Vec::new(),
+                    }],
+                },
+                None,
+                2000,
+            )),
+            start(second.clone(), 3000),
+            ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+                thread.to_string(),
+                "turn".into(),
+                second,
+                Some(3000),
+                14000,
+            )),
+            turn_completed_notification(thread, "turn", TurnStatus::Completed),
+        ] {
+            app.chat_widget
+                .handle_server_notification(notification, None);
+        }
+        while let Ok(event) = events.try_recv() {
+            app.thread_views
+                .current_mut()
+                .apply_background_event(&tui, event);
+        }
+        if owned {
+            for (mode, heading) in [
+                (InlineReasoningMode::LatestExpanded, "▾ Thought for 11s"),
+                (
+                    InlineReasoningMode::CollapseOnCompletion,
+                    "▸ Thought for 11s",
+                ),
+            ] {
+                app.local_settings.tui.reasoning.inline = mode;
+                app.render_owned_transcript(&mut tui, ratatui::layout::Size::new(80, 24))?;
+                let screen = transcript_composer::buffer_text(
+                    crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal),
+                );
+                assert!(!screen.contains("Thinking"), "{screen}");
+                assert!(
+                    screen.lines().any(|line| line.trim() == "▸ Thought"),
+                    "{screen}"
+                );
+                assert!(screen.contains(heading), "{screen}");
+                assert_eq!(
+                    screen.contains("Revising the plan."),
+                    mode == InlineReasoningMode::LatestExpanded
+                );
+            }
+        } else {
+            app.flush_native_history(&mut tui);
+            let printed = tui
+                .pending_history_lines_for_test()
+                .iter()
+                .map(rendered_line_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(
+                printed.matches("Checking the plan.").count(),
+                1,
+                "{printed}"
+            );
+            assert!(printed.contains("First reply."), "{printed}");
+            assert!(printed.contains("Revising the plan."), "{printed}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn ag_inline_reasoning_precedes_overlapping_messages_and_plans() -> Result<()> {
     for (owned, plan, interrupted) in [
         (true, false, false),

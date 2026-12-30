@@ -207,10 +207,7 @@ impl ChatWidget {
     }
 
     pub(super) fn submit_inline_plan(&mut self, user_message: UserMessage) -> bool {
-        self.reasoning_buffer.clear();
-        self.reasoning_header = None;
-        self.reasoning_summary_parts.clear();
-        self.set_status_header(String::from("Working"));
+        self.prepare_reasoning_for_submission();
         let (accepted, _) = self.submit_user_message_with_history_and_shell_escape_policy(
             user_message,
             UserMessageHistoryRecord::UserMessageText,
