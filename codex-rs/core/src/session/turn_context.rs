@@ -1584,6 +1584,10 @@ impl Session {
         }
         let multi_agent_version = if self.isolation == SessionIsolation::Explicit {
             MultiAgentVersion::Disabled
+        } else if let Some(version) =
+            self.unified_agent_version(&per_turn_config, model_info.multi_agent_version)
+        {
+            version
         } else if full_context {
             self.resolve_multi_agent_version_for_model(&model_info, &per_turn_config)
         } else {

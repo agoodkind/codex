@@ -3,6 +3,18 @@
 use super::*;
 
 impl Session {
+    pub(super) fn unified_agent_version(
+        &self,
+        config: &Config,
+        model: Option<MultiAgentVersion>,
+    ) -> Option<MultiAgentVersion> {
+        let policy = self
+            .services
+            .thread_extension_data
+            .get::<crate::thread_manager::unified_agents::UnifiedAgents>()?;
+        Some(policy.for_turn(config, model, self.multi_agent_version()?))
+    }
+
     /// Render the request copy without changing instructions persisted or inherited by forks.
     // [ag] Use the admitted turn's model without changing the original rollout.
     pub(crate) async fn instructions_for_turn(

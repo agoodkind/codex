@@ -218,7 +218,11 @@ mode = "force"
 
 The selected provider receives the task and any inherited conversation history. A parent can choose `fork_turns="none"` to start without that history. When the child uses a different provider, Codex uses the child model's instructions and keeps shared instructions in both modes. Codex reports unavailable accounts, missing credentials and unknown models without switching accounts.
 
-The model lookup tool `list_agent_models` groups choices by provider ID. The legacy spawn tool accepts `model_provider` alongside `model`. Newer agents use `provider_agents.spawn_agent` to share a plain text task with another account. Use `provider_agents.followup_task` for another task on that worker when the runtime supports follow-ups. OpenAI's built-in collaboration tool keeps its private message format.
+New chats use V2 tools when agents are available. Changing models keeps those tools. A message alone does not start an idle worker. A follow-up task starts work, and Codex reports the result to the parent automatically.
+
+Reopening a V1 chat preserves its transcript and previous results. New tasks use fresh V2 workers. Reopening the chat again restores those workers. Existing V3 chats keep their original messaging behavior.
+
+The model lookup tool `list_agent_models` groups choices by provider ID. Use `provider_agents.spawn_agent` to share a plain text task with another account. Use `provider_agents.followup_task` for another task on that worker when the runtime supports follow-ups. OpenAI's built-in collaboration tool keeps its private message format.
 
 ### Choose reasoning effort
 
@@ -781,6 +785,7 @@ Fork Rust tests:
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
 | Side chat forks | `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
+| [Subagent runtime](../codex-rs/core/tests/suite/unified_agent_tests.rs) | `ag_new_chat_tools`, `ag_resume_preserves_v3_tools`, `ag_legacy_chat_restores_named_worker_on_second_resume` |
 | [Subagent provider selection](../codex-rs/core/tests/suite/subagent_providers.rs) | `ag_subagent_provider`, `ag_subagent_legacy_rules`, `ag_subagent_rejects_invalid_selection`, `ag_subagent_model_saves_each_rule_and_restores_automatic` |
 | Model preferences and loading | `ag_fork_settings_save_and_clear_provider_preference`, `ag_fork_model_search_matches_name_id_and_automatic`, `ag_model_picker_highlights_preferences_without_switching_until_acceptance`, `ag_picker_preserves_chat_choices_and_ignores_other_accounts_and_missing_models`, `ag_pending_provider_shows_loading_until_discovery_fails` |
 | Git co-authors by provider | `ag_git_co_author_preserves_builtin_provider_settings`, `ag_git_co_author_rejects_invalid_identities`, `ag_git_attribution_follows_the_selected_provider`, `ag_git_attribution_refreshes_retained_instructions_after_compaction` |

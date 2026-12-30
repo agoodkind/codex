@@ -989,3 +989,6 @@ async fn tree_shutdown_reports_persistence_writer_failure() -> Result<()> {
 
 #[path = "agent_mailbox.rs"]
 mod agent_mailbox;
+
+#[path = "unified_agent_tests.rs"]
+mod unified_agents; // [ag]

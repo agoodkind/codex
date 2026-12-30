@@ -1173,6 +1173,16 @@ impl Session {
         // its tool version, which may differ from the startup model's preference.
         let multi_agent_version = if isolation == codex_extension_api::SessionIsolation::Explicit {
             Some(MultiAgentVersion::Disabled)
+        } else if let Some(policy) =
+            thread_extension_init.get::<crate::thread_manager::unified_agents::UnifiedAgents>()
+        {
+            Some(policy.select(
+                &config,
+                &conversation_history,
+                Some(&session_source),
+                inherited,
+                model_info.multi_agent_version,
+            ))
         } else if inherited.is_none()
             && !session_source.is_non_root_agent()
             && config.features.enabled(Feature::MultiAgentV2)
