@@ -7,9 +7,29 @@ pub(crate) fn filter_inherited_items(
     input: &mut Vec<ResponseItem>,
     local: &HashSet<ResponseItemId>,
     lite: bool,
-) {
+    request_kind: Option<CodexResponsesRequestKind>,
+) -> Result<()> {
+    use codex_analytics::CompactionImplementation;
     use codex_protocol::models::FunctionCallOutputContentItem;
     use codex_protocol::models::plaintext_agent_message_content;
+
+    // The current request adds a final trigger without an ID. Only filter the history before it.
+    let trigger = match request_kind {
+        Some(CodexResponsesRequestKind::Compaction(metadata))
+            if matches!(
+                metadata.implementation(),
+                CompactionImplementation::ResponsesCompactionV2
+            ) =>
+        {
+            let Some(trigger @ ResponseItem::CompactionTrigger {}) = input.pop() else {
+                return Err(CodexErr::InvalidRequest(
+                    "Remote compaction v2 requires a final compaction trigger.".into(),
+                ));
+            };
+            Some(trigger)
+        }
+        _ => None,
+    };
     input.retain_mut(|item| {
         if item.id().is_some_and(|id| local.contains(id)) {
             return true;
@@ -83,6 +103,8 @@ pub(crate) fn filter_inherited_items(
             | ResponseItem::ImageGenerationCall { .. } => true,
         }
     });
+    input.extend(trigger);
+    Ok(())
 }
 
 impl ModelClient {

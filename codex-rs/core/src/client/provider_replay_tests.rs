@@ -1,15 +1,22 @@
 //! [ag] Verify the input sent after a cold resume against the active client's input.
 
 use super::*;
+use crate::responses_metadata::CodexResponsesRequestKind;
+use crate::responses_metadata::CompactionTurnMetadata;
 use crate::session::session::Session;
 use crate::session::tests::attach_in_memory_thread_store;
 use crate::session::tests::make_session_and_context;
+use codex_analytics::CompactionImplementation;
+use codex_analytics::CompactionPhase;
+use codex_analytics::CompactionReason;
+use codex_analytics::CompactionTrigger;
 use codex_context_fragments::AnnotatedContent;
 use codex_context_fragments::message_from_parts;
 use codex_history::InitialHistory;
 use codex_history::ResponseItemEnvelope;
 use codex_history::ResumedHistory;
 use codex_history::RolloutItem;
+use codex_protocol::error::Result;
 use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::protocol::EventMsg;
@@ -22,31 +29,39 @@ use codex_thread_store::ThreadStore;
 use pretty_assertions::assert_eq;
 
 fn request(client: &ModelClient, input: &[ResponseItemEnvelope]) -> serde_json::Value {
-    let request = client
-        .build_responses_request(
-            &Prompt {
-                input: input.iter().map(|entry| entry.item.clone()).collect(),
-                base_instructions: BaseInstructions {
-                    text: "current instructions".to_owned(),
-                    provenance: None,
-                },
-                ..Default::default()
+    build_input(client, input, CodexResponsesRequestKind::Turn).expect("build Responses request")
+}
+
+fn build_input(
+    client: &ModelClient,
+    input: &[ResponseItemEnvelope],
+    kind: CodexResponsesRequestKind,
+) -> Result<serde_json::Value> {
+    let mut metadata = test_responses_metadata_for_client(
+        client,
+        None,
+        format!("{}:0", client.state.thread_id),
+        None,
+        TestCodexResponsesRequestKind::Turn,
+    );
+    metadata.request_kind = Some(kind);
+    let request = client.build_responses_request(
+        &Prompt {
+            input: input.iter().map(|entry| entry.item.clone()).collect(),
+            base_instructions: BaseInstructions {
+                text: "current instructions".to_owned(),
+                provenance: None,
             },
-            &test_model_info(),
-            None,
-            codex_protocol::config_types::ReasoningSummary::None,
-            None,
-            &test_responses_metadata_for_client(
-                client,
-                None,
-                format!("{}:0", client.state.thread_id),
-                None,
-                TestCodexResponsesRequestKind::Turn,
-            ),
-            false,
-        )
-        .expect("build Responses request");
-    serde_json::to_value(request).unwrap()["input"].take()
+            ..Default::default()
+        },
+        &test_model_info(),
+        None,
+        codex_protocol::config_types::ReasoningSummary::None,
+        None,
+        &metadata,
+        false,
+    )?;
+    Ok(serde_json::to_value(request).unwrap()["input"].take())
 }
 
 fn reasoning(id: &str, turn: &str) -> ResponseItemEnvelope {
@@ -232,6 +247,76 @@ async fn ag_provider_replay_keeps_only_child_outputs_across_compaction_and_switc
     }
     let switched_back = resume(owner, &records, &store).await;
     assert_eq!(request(&switched_back, &items).as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn ag_provider_switch_rejects_compaction_without_a_final_trigger() {
+    let client = client(ThreadId::new()).with_provider_history_boundary(true);
+    let kind = CodexResponsesRequestKind::Compaction(CompactionTurnMetadata::new(
+        CompactionTrigger::Manual,
+        CompactionReason::UserRequested,
+        CompactionImplementation::ResponsesCompactionV2,
+        CompactionPhase::StandaloneTurn,
+    ));
+    let error = build_input(&client, &[reasoning("previous", "turn")], kind).unwrap_err();
+    assert!(matches!(
+        error.details(),
+        CodexErrorDetails::InvalidRequest(_)
+    ));
+}
+
+#[tokio::test]
+async fn ag_provider_replay_preserves_only_the_current_compaction_trigger() {
+    let owner = ThreadId::new();
+    let warm = client(owner).with_provider_history_boundary(true);
+    let mut history = vec![reasoning("previous", "turn")];
+    warm.record_provider_replay("gemini", &mut history);
+    let store = codex_thread_store::InMemoryThreadStore::default();
+    let cold = resume(
+        owner,
+        &[RolloutItem::ResponseItem(history[0].clone())],
+        &store,
+    )
+    .await;
+    let trigger = ResponseItemEnvelope::new(ResponseItem::CompactionTrigger {});
+    history.insert(0, trigger.clone());
+    history.push(trigger);
+    for (client, cause, reason, phase) in [
+        (
+            &warm,
+            CompactionTrigger::Auto,
+            CompactionReason::ContextLimit,
+            CompactionPhase::MidTurn,
+        ),
+        (
+            &cold,
+            CompactionTrigger::Auto,
+            CompactionReason::ContextLimit,
+            CompactionPhase::PreTurn,
+        ),
+        (
+            &cold,
+            CompactionTrigger::Manual,
+            CompactionReason::UserRequested,
+            CompactionPhase::StandaloneTurn,
+        ),
+    ] {
+        let kind = CodexResponsesRequestKind::Compaction(CompactionTurnMetadata::new(
+            cause,
+            reason,
+            CompactionImplementation::ResponsesCompactionV2,
+            phase,
+        ));
+        let compact = build_input(client, &history, kind).unwrap();
+        let turn = request(client, &history);
+        for input in [&compact, &turn] {
+            assert_eq!(input[0]["role"], "developer");
+            assert_eq!(input[0]["content"][0]["text"], "current instructions");
+        }
+        assert_eq!(compact.as_array().unwrap().len(), 2);
+        assert_eq!(compact[1], json!({"type": "compaction_trigger"}));
+        assert_eq!(turn.as_array().unwrap().len(), 1);
+    }
 }
 
 #[test]
