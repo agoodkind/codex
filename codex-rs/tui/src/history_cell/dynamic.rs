@@ -211,6 +211,14 @@ impl HistoryCell for DynamicToolCallCell {
         ]
     }
 
+    fn tool_summary_names(&self) -> Vec<String> {
+        let data = self
+            .data
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        vec![data.name.clone()]
+    }
+
     fn has_stable_transcript_height(&self) -> bool {
         false
     }

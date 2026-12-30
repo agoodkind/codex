@@ -276,6 +276,11 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
         Vec::new()
     }
 
+    // [ag] Short tool names used to summarize multi-tool groups.
+    fn tool_summary_names(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     // [ag] A single history cell can contain several independent calls.
     fn tool_details(&self, _index: usize, _width: u16, _input: bool) -> Option<ToolDetails> {
         None

@@ -12,6 +12,7 @@ use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
 use codex_protocol::models::MessagePhase;
 
+mod summary; // [ag] Format tool names and Git results.
 mod tools; // [ag] Expand individual results inside a group.
 
 #[derive(Clone)]
@@ -117,7 +118,7 @@ impl TurnRow {
         let mut layout = detail.layout(lines, auxiliary, width);
         let Some(group) = group else { return layout };
         layout.first_command = first;
-        let label = group.label();
+
         let arrow = if expanded {
             "▾"
         } else if group
@@ -129,7 +130,7 @@ impl TurnRow {
         } else {
             "▸"
         };
-        layout.with_disclosure_control_at(format!("{arrow} {label}"), /*source_offset*/ 0)
+        layout.with_control_line(group.header(arrow), 0)
     }
 }
 
@@ -140,7 +141,7 @@ pub(super) struct TurnDetails {
     rows: Vec<Entry>,
     start: usize,
     source: Option<(usize, Option<EntryKey>)>,
-    live: (Vec<String>, Vec<String>, bool, usize),
+    live: (Vec<String>, Vec<String>, bool, usize, Vec<String>),
     pending: Vec<(usize, Vec<String>)>,
     indexed_snapshot: bool,
     // Counts before the mutable tail, which is rebuilt whenever live activity changes.
@@ -166,6 +167,7 @@ pub(crate) struct ToolGroup {
     declined: usize,
     explored: usize,
     ran: usize,
+    summary: summary::Summary,
 }
 
 pub(super) fn is_command(cell: &dyn HistoryCell) -> bool {
@@ -221,37 +223,6 @@ impl ToolGroup {
             rows[anchor].row = Some(TurnRow::Tools(Arc::new(group)));
         }
     }
-
-    fn label(&self) -> String {
-        let count = self.call_count;
-        let (explored, ran) = (self.explored, self.ran);
-        if count > 1 && explored + ran == count {
-            let noun = if ran == 1 { "command" } else { "commands" };
-            return match (explored, ran) {
-                (0, _) => format!("Ran {ran} {noun}"),
-                (_, 0) => "Explored files".into(),
-                _ => format!("Explored files · ran {ran} {noun}"),
-            };
-        }
-        if count > 1 && self.declined == count {
-            return format!("Declined {count} commands");
-        }
-        let mut lines = self.last_call.as_deref().unwrap_or_default().lines();
-        let mut label = lines
-            .next()
-            .unwrap_or_default()
-            .replace(char::is_control, " ");
-        if lines.next().is_some() {
-            label.push_str(" …");
-        }
-        if count > 1 && self.declined > 0 {
-            label = format!("{} declined · {label}", self.declined);
-        }
-        if count > 1 {
-            return format!("{count} tool calls · {label}");
-        }
-        label
-    }
 }
 
 impl TurnDetails {
@@ -290,6 +261,9 @@ impl TurnDetails {
         let mut group = ToolGroup::default();
         if latest && !self.live.0.is_empty() {
             group.declined = self.live.3;
+            group
+                .summary
+                .record(self.live.4.clone(), self.live.0.last());
             group.push(rows, cells.len(), self.live.1.clone(), self.live.0.clone());
         }
         let mut completion = None;
@@ -321,6 +295,22 @@ impl TurnDetails {
             let markdown = any.downcast_ref::<AgentMarkdownCell>();
             let phase = markdown.and_then(|message| message.phase.as_ref());
             let calls = cell.tool_call_labels();
+            let exec = any.downcast_ref::<ExecCell>();
+            let outcomes: Vec<_> = exec
+                .into_iter()
+                .flat_map(ExecCell::iter_calls)
+                .filter(|call| !call.is_user_shell_command())
+                .flat_map(git_operations::detect)
+                .collect();
+            // A new PR stays visible even when the whole turn folds.
+            if outcomes.iter().any(|op| op.verb == "created") {
+                group.finish(rows, cells);
+                group.summary.operations = 1;
+                group.summary.outcomes = outcomes.into_iter().rev().collect();
+                group.push(rows, index, summary_ids(cell.as_ref()), calls);
+                group.finish(rows, cells);
+                continue;
+            }
             if let Some(done) = any.downcast_ref::<FinalMessageSeparator>() {
                 // /review can complete another turn under the same prompt.
                 // A live timestamp can arrive immediately after an untimed replay marker.
@@ -373,7 +363,15 @@ impl TurnDetails {
             if calls.is_empty() || any.is::<crate::history_cell::PatchHistoryCell>() {
                 group.finish(rows, cells);
             } else {
-                let exec = any.downcast_ref::<ExecCell>();
+                if outcomes.is_empty() {
+                    let running = cell.is_pending_tool() || exec.is_some_and(ExecCell::is_active);
+                    group
+                        .summary
+                        .record(cell.tool_summary_names(), calls.last().filter(|_| running));
+                } else {
+                    group.summary.operations += 1;
+                    group.summary.outcomes.extend(outcomes.into_iter().rev());
+                }
                 group.declined += exec.map_or(0, ExecCell::declined_count);
                 if let Some(exec) = exec
                     && !exec.is_active()
@@ -558,6 +556,7 @@ impl TranscriptView {
                     summary_ids(cell),
                     is_command(cell),
                     declined,
+                    cell.tool_summary_names(),
                 )
             })
             .unwrap_or_default();
