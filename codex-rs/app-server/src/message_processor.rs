@@ -465,6 +465,7 @@ impl MessageProcessor {
                 )),
                 None,
             )
+            .with_unified_subagents() // [ag]
             .with_guardian_policy_loader(Arc::new(config_manager.clone()));
             let manager = match rpc_transport {
                 AppServerRpcTransport::Stdio => {

@@ -184,6 +184,13 @@ impl LocalAgentControl {
                     .map_err(|err| {
                         CodexErr::InvalidRequest(format!("invalid stored agent path: {err}"))
                     })?;
+                // [ag] A V1 transcript can also contain workers created after the upgrade.
+                if state.unified_agents.is_some()
+                    && stored_agent_path.is_none()
+                    && stored_thread.source.get_agent_path().is_none()
+                {
+                    return Ok(());
+                }
                 let mut reservation = registry.reserve_spawn_slot(/*max_threads*/ None)?;
                 let mut metadata = self.prepare_agent_metadata(
                     &mut reservation,

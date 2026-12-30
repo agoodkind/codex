@@ -3,6 +3,7 @@ mod model_catalog;
 mod registry;
 mod shared_instructions;
 mod shutdown;
+pub(crate) mod unified_agents; // [ag]
 
 pub use registry::GuardianPolicyLoader;
 pub use shutdown::AgentTreeShutdown;
@@ -799,6 +800,7 @@ pub(crate) struct ThreadManagerState {
     thread_created_tx: broadcast::Sender<ThreadId>,
     thread_id_generator: ThreadIdGenerator,
     pub(crate) child_thread_id_generator: Option<ChildThreadIdGenerator>,
+    pub(crate) unified_agents: Option<unified_agents::UnifiedAgents>, // [ag]
     agent_control_factory: Option<AgentControlFactory>,
     auth_manager: Arc<AuthManager>,
     runtime_auth: crate::runtime_auth::RuntimeAuthSlot,
@@ -910,6 +912,7 @@ impl ThreadManager {
                 thread_created_tx,
                 thread_id_generator: default_thread_id_generator(),
                 child_thread_id_generator: None,
+                unified_agents: None,
                 agent_control_factory: None,
                 model_catalog,
                 git_root_discovery: Arc::default(),
@@ -1161,6 +1164,7 @@ impl ThreadManager {
                 thread_created_tx,
                 thread_id_generator: default_thread_id_generator(),
                 child_thread_id_generator: None,
+                unified_agents: None,
                 agent_control_factory: None,
                 model_catalog: model_catalog::ThreadModelCatalog::new(
                     provider,
@@ -2543,6 +2547,9 @@ impl ThreadManagerState {
                 forked_from_thread_id,
             )
             .await;
+        if let Some(policy) = self.unified_agents {
+            return policy.select(config, initial_history, session_source, inherited, None);
+        }
         config.multi_agent_version_for_model(inherited)
     }
 
@@ -3137,11 +3144,15 @@ impl ThreadManagerState {
             }
             (_, control) => control,
         };
+        if let Some(policy) = self.unified_agents {
+            thread_extension_init.insert(policy);
+        }
         // Both resume entry points must restore identities before children can be loaded lazily.
         if let InitialHistory::Resumed(resumed) = &initial_history
-            && initial_history
-                .get_multi_agent_version()
-                .is_some_and(MultiAgentVersion::uses_v2_runtime)
+            && (self.unified_agents.is_some()
+                || initial_history
+                    .get_multi_agent_version()
+                    .is_some_and(MultiAgentVersion::uses_v2_runtime))
             && !session_source.is_non_root_agent()
             && let AgentControlInit::Local(control) = &agent_control
         {
