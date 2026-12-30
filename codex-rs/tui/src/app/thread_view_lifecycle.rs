@@ -179,7 +179,12 @@ impl App {
         resume_restored_queue: bool,
     ) -> Result<()> {
         let retain_side_view = self.side_retention_enabled(tui);
-        let preserve_screen = self.prepare_screen_for_selection(tui, thread_id);
+        // [ag] A daemon reconnect replays the open chat before the CLI restarts.
+        let preserve_screen = self.prepare_screen_for_selection(tui, thread_id)
+            || (self.reconnect.offline
+                && tui.is_owned_screen()
+                && matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
+                && self.current_displayed_thread_id() == Some(thread_id));
         let mut init = self.chatwidget_init_for_forked_or_resumed_thread(
             tui,
             self.config.clone(),
@@ -221,6 +226,9 @@ impl App {
             if !preserve_screen {
                 tui.clear_for_thread_switch()?;
             }
+        } else if preserve_screen {
+            self.reset_transcript_state_after_clear();
+            tui.clear_pending_history_lines();
         } else {
             self.reset_for_thread_switch(tui)?;
         }

@@ -4,7 +4,7 @@ use super::InterruptionNotice;
 use codex_app_server_protocol::Turn;
 use codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION;
 use codex_app_server_transport::daemon_recovery::upgrade_interruption_ms;
-use ratatui::style::Style;
+use ratatui::style::Color;
 use ratatui::text::Line;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +14,10 @@ pub(super) enum InterruptionKind {
 }
 
 impl InterruptionNotice {
+    pub(crate) fn updated() -> Self {
+        Self(None, InterruptionKind::Update(None))
+    }
+
     pub(crate) fn manual(turn_id: Option<String>) -> Self {
         Self(turn_id, InterruptionKind::Manual)
     }
@@ -58,9 +62,9 @@ pub(super) fn line(elapsed_ms: Option<u64>) -> Line<'static> {
             } else {
                 parts.join(" ")
             };
-            format!("⟳ Conversation interrupted for {duration} while Codex installed an update.")
+            format!("✓ Codex updated (took {duration}).")
         }
-        None => "⟳ Conversation interrupted while Codex installed an update.".to_owned(),
+        None => "✓ Codex updated.".to_owned(),
     };
-    Line::from(text).style(Style::default().fg(crate::style::accent_color()))
+    Line::from(text).style(Color::Green)
 }

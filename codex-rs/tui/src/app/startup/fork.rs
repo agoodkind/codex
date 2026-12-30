@@ -101,6 +101,24 @@ impl RestartLoop {
         true
     }
 
+    pub(super) fn show_update(&self, app: &mut App, tui: &mut tui::Tui) -> Result<()> {
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        {
+            crate::fork_update::set_restart_notice(Some(
+                crate::cli_restart::RestartNotice::Updating,
+            ));
+            let size = tui.prepare_draw_size()?;
+            app.render_chat_widget_frame(tui, size)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn keep_screen(&self) -> bool {
+        self.restart
+            .as_ref()
+            .is_some_and(|restart| restart.keep_screen)
+    }
+
     pub(super) fn pending(&self) -> bool {
         self.restart.is_some()
     }

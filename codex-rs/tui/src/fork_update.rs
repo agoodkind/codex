@@ -588,43 +588,9 @@ static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {
     Arc::new(RwLock::new(status))
 });
 
-// [ag] The restart notice changes independently of the shared release check.
-fn with_restart_notice<T>(access: impl FnOnce(&RwLock<Option<String>>) -> T) -> T {
-    #[cfg(test)]
-    {
-        // Concurrent header tests each render their own simulated client.
-        thread_local! {
-            static NOTICE: RwLock<Option<String>> = const { RwLock::new(None) };
-        }
-        NOTICE.with(access)
-    }
-    #[cfg(not(test))]
-    {
-        static NOTICE: RwLock<Option<String>> = RwLock::new(None);
-        access(&NOTICE)
-    }
-}
-
-pub(crate) fn set_restart_notice(notice: Option<String>) -> bool {
-    with_restart_notice(|slot| {
-        let mut current = slot
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *current == notice {
-            return false;
-        }
-        *current = notice;
-        true
-    })
-}
-
-pub(crate) fn restart_notice() -> Option<String> {
-    with_restart_notice(|slot| {
-        slot.read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    })
-}
+// [ag] Coordinate the terminal countdown with the separate daemon reconnect.
+mod restart_notice;
+pub(crate) use restart_notice::*;
 
 pub(crate) fn banner() -> Arc<RwLock<ForkStatus>> {
     Arc::clone(&BANNER)

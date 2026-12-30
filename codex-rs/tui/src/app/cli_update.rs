@@ -1,9 +1,10 @@
-//! [ag] Only a focused terminal waits for five quiet seconds before a CLI update.
+//! [ag] Only a focused terminal waits for ten quiet seconds before a CLI update.
 
 use super::App;
 use super::AppServerTarget;
 use super::TuiEvent;
 use crate::cli_restart::Restart;
+use crate::cli_restart::RestartNotice;
 use crate::cli_restart::Session;
 use crate::cli_restart::SideDraft;
 use crossterm::event::KeyCode;
@@ -16,15 +17,13 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-const QUIET: Duration = Duration::from_secs(5);
+const QUIET: Duration = Duration::from_secs(10);
 const LATER: Duration = Duration::from_secs(15 * 60);
-const POSTPONE_HINT: &str = "F6 to postpone update";
 
 struct Countdown {
     path: PathBuf,
     deadline: Instant,
     postponed: bool,
-    typing: bool,
     unfocused: bool,
 }
 
@@ -34,7 +33,6 @@ impl Countdown {
             path,
             deadline: now + QUIET,
             postponed: false,
-            typing: false,
             unfocused: false,
         }
     }
@@ -51,7 +49,6 @@ impl Countdown {
                 ..
             }) => {
                 self.deadline = now + LATER;
-                self.typing = false;
                 self.postponed = true;
                 return true;
             }
@@ -61,7 +58,6 @@ impl Countdown {
             })
             | TuiEvent::Paste(_) => {
                 self.deadline = now + QUIET;
-                self.typing = true;
             }
             TuiEvent::FocusLost => self.unfocused = true,
             TuiEvent::FocusGained => self.focus(now, true),
@@ -73,7 +69,6 @@ impl Countdown {
     fn focus(&mut self, now: Instant, focused: bool) {
         if focused && self.unfocused && !self.postponed {
             self.deadline = now + QUIET;
-            self.typing = false;
         }
         self.unfocused = !focused;
     }
@@ -199,8 +194,10 @@ impl Updates {
         };
         let handled = countdown.input(event, Instant::now());
         if handled
-            || countdown.typing
-            || matches!(event, TuiEvent::FocusLost | TuiEvent::FocusGained)
+            || matches!(
+                event,
+                TuiEvent::Key(_) | TuiEvent::Paste(_) | TuiEvent::FocusLost | TuiEvent::FocusGained
+            )
         {
             self.wake = Some(Instant::now());
         }
@@ -218,6 +215,8 @@ impl Updates {
         let countdown = self.countdown.as_mut()?;
         let now = Instant::now();
         let ready = countdown.ready(now, focused);
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        crate::fork_update::defer_completion(!countdown.postponed);
         self.wake = Some(now + Duration::from_secs(1));
         if app.reconnect.offline {
             self.temporary.clear();
@@ -228,8 +227,7 @@ impl Updates {
             }
         }
         if !matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
-            || app.reconnect.offline
-            || app.chat_widget.is_read_only_view()
+            || (!app.reconnect.offline && app.chat_widget.is_read_only_view())
             || app.chat_widget.dot_room.is_some()
             || matches!(&app.overlay, Some(overlay) if overlay.input_transcript().is_none_or(|reader| reader.is_dot_exchange() || reader.is_select_mode()))
             || app.transcript_view.is_select_mode()
@@ -239,7 +237,17 @@ impl Updates {
             notice(app, None);
             return None;
         }
-        if self.reservation.is_some() {
+        // The countdown continues while the daemon reconnects. Only the restart must wait.
+        let remaining = countdown.remaining(now);
+        if !focused || countdown.postponed {
+            notice(app, None);
+        } else if remaining > 0 {
+            self.wake = Some(countdown.deadline.min(now + Duration::from_secs(1)));
+            notice(app, Some(RestartNotice::Countdown(remaining)));
+        } else if app.reconnect.offline || self.reservation.is_some() {
+            notice(app, Some(RestartNotice::Waiting));
+        }
+        if app.reconnect.offline || self.reservation.is_some() {
             return None;
         }
         self.temporary.retain(|_, (_, until)| now < *until);
@@ -280,20 +288,10 @@ impl Updates {
                     }
                 });
             }
-            notice(app, focused.then(|| POSTPONE_HINT.into()));
+            if ready && focused {
+                notice(app, Some(RestartNotice::Waiting));
+            }
             return None;
-        }
-        let remaining = countdown.remaining(now);
-        if !focused || countdown.postponed {
-            notice(app, None);
-        } else if !ready && std::mem::take(&mut countdown.typing) {
-            notice(app, Some(POSTPONE_HINT.into()));
-        } else if remaining > 0 {
-            self.wake = Some(countdown.deadline.min(now + Duration::from_secs(1)));
-            notice(
-                app,
-                Some(format!("Update in {remaining}s · F6 to postpone")),
-            );
         }
         if ready {
             // Pending terminal or application events can still invalidate a snapshot.
@@ -312,10 +310,12 @@ impl Updates {
                 Ok(Some(restart)) => return Some(restart),
                 Ok(None) => {
                     self.wake = Some(now + Duration::from_secs(1));
-                    notice(app, focused.then(|| POSTPONE_HINT.into()));
+                    notice(app, focused.then_some(RestartNotice::Waiting));
                 }
                 Err(error) => {
                     tracing::warn!("Cannot save input for CLI restart: {error:#}");
+                    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+                    crate::fork_update::defer_completion(false);
                     self.countdown = None;
                     self.wake = None;
                     notice(app, None);
@@ -326,14 +326,11 @@ impl Updates {
     }
 }
 
-fn notice(app: &mut App, text: Option<String>) {
+fn notice(app: &mut App, text: Option<RestartNotice>) {
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-    if crate::fork_update::set_restart_notice(text.clone()) {
+    if crate::fork_update::set_restart_notice(text) {
         app.app_event_tx
             .send(crate::app_event::AppEvent::ForkStatusChanged);
-        if let Some(text) = text {
-            app.chat_widget.show_restart_notice(text);
-        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let _ = (app, text);
@@ -631,6 +628,12 @@ fn snapshot(
             .restart_transcript(&app.transcript_cells),
     };
     let session = Session {
+        previous_version: Some(codex_build_info::runtime_version().to_owned()),
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        interrupted_turn: crate::fork_update::reconnecting_turn(thread),
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        interrupted_turn: None,
+        keep_screen: !inline,
         recovery_turns,
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         task_tool_token: crate::cli_restart::task_tool_token(),
@@ -774,6 +777,17 @@ pub(super) async fn restore(
             }
         }
     }
+    // [ag] A CLI-only restart has no aborted turn to replay. Rollback is not an update.
+    if session
+        .previous_version
+        .as_deref()
+        .is_some_and(|version| version != codex_build_info::runtime_version())
+        && crate::cli_restart::failed_candidate().is_none()
+        && !has_update_receipt(app, session.thread, session.interrupted_turn.as_deref()).await
+    {
+        app.chat_widget
+            .add_to_history(crate::history_cell::InterruptionNotice::updated());
+    }
     if session.voice_ended {
         app.chat_widget.add_info_message(
             "The CLI update ended the voice call. Start voice again to continue.".into(),
@@ -804,6 +818,25 @@ pub(super) async fn restore(
             .restore_restart_transcript(&view.transcript_cells, session.transcript);
     }
     Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+async fn has_update_receipt(
+    app: &App,
+    thread: codex_protocol::ThreadId,
+    interrupted: Option<&str>,
+) -> bool {
+    let Some(id) = interrupted else {
+        return false;
+    };
+    let Some(channel) = app.threads.thread_event_channels.get(&thread) else {
+        return false;
+    };
+    let store = channel.store.lock().await;
+    store
+        .turns
+        .iter()
+        .any(|turn| turn.id == id && crate::history_cell::InterruptionNotice::is_update(turn))
 }
 
 // Temporary history belongs to the terminal. The server replies with its live turn.
@@ -898,23 +931,30 @@ mod tests {
                 updates.tick().await;
                 let start = Instant::now();
                 if focused {
+                    for seconds in (1..=10).rev() {
+                        app.reconnect.offline = seconds <= 7;
+                        assert!(
+                            updates
+                                .update(&mut app, false, true, focused, None)
+                                .is_none()
+                        );
+                        #[cfg(any(
+                            target_os = "macos",
+                            target_os = "linux",
+                            target_os = "windows"
+                        ))]
+                        assert_eq!(
+                            crate::fork_update::restart_notice(),
+                            Some(RestartNotice::Countdown(seconds))
+                        );
+                        tokio::time::advance(Duration::from_secs(1)).await;
+                    }
                     assert!(
                         updates
                             .update(&mut app, false, true, focused, None)
                             .is_none()
                     );
-                    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-                    assert_eq!(
-                        crate::fork_update::restart_notice().as_deref(),
-                        Some("Update in 5s · F6 to postpone")
-                    );
-                    tokio::time::advance(Duration::from_secs(4)).await;
-                    assert!(
-                        updates
-                            .update(&mut app, false, true, focused, None)
-                            .is_none()
-                    );
-                    tokio::time::advance(Duration::from_secs(1)).await;
+                    app.reconnect.offline = false;
                 } else {
                     app.chat_widget
                         .set_external_editor_state(ExternalEditorState::Active);
@@ -1123,8 +1163,8 @@ mod tests {
         assert!(!countdown.input(&TuiEvent::Paste("draft".into()), typing));
         assert!(countdown.input(&key(KeyCode::F(6)), typing));
         assert!(!countdown.input(&key(KeyCode::Char('y')), typing + QUIET));
-        assert_eq!(countdown.remaining(typing + QUIET), 895);
-        assert_eq!(countdown.remaining(typing + LATER), 5);
+        assert_eq!(countdown.remaining(typing + QUIET), 890);
+        assert_eq!(countdown.remaining(typing + LATER), 10);
         assert_eq!(countdown.remaining(typing + LATER + QUIET), 0);
     }
 }

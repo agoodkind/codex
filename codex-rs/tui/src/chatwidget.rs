@@ -2228,13 +2228,6 @@ impl ChatWidget {
             .filter(|_| self.turn_lifecycle.running_from_history)
     }
 
-    // [ag] Keep the restart countdown visible even when the header has scrolled away.
-    pub(crate) fn show_restart_notice(&mut self, text: String) {
-        self.bottom_pane
-            .show_footer_flash(text.dim().into(), std::time::Duration::from_millis(1200));
-        self.request_redraw();
-    }
-
     pub(crate) fn last_turn_id(&self) -> Option<&str> {
         self.turn_lifecycle.last_turn_id.as_deref()
     }

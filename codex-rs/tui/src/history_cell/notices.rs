@@ -371,6 +371,14 @@ pub(crate) struct InterruptionNotice(
 impl HistoryCell for InterruptionNotice {
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
         if let update_interruption::InterruptionKind::Update(elapsed_ms) = self.1 {
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            if self
+                .0
+                .as_deref()
+                .is_some_and(crate::fork_update::completion_pending)
+            {
+                return Vec::new();
+            }
             return vec![update_interruption::line(elapsed_ms)];
         }
         vec![

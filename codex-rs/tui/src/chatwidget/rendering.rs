@@ -17,6 +17,10 @@ use ratatui::text::Span;
 use ratatui::widgets::Block;
 use std::cell::Cell;
 
+// [ag] Keep update messages out of conversation history.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod update_notice;
+
 struct NewBackendControl<'a>(Line<'a>, Option<(usize, String)>);
 
 impl Renderable for NewBackendControl<'_> {
@@ -418,6 +422,10 @@ impl ChatWidget {
         &'a self,
         options: crate::bottom_pane::ComposerRenderOptions<'a>,
     ) -> RenderableItem<'a> {
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Some(notice) = update_notice::current() {
+            return notice.with_composer(self.composer_pane_renderable(options));
+        }
         if let Some(opening) = &self.opening_dot
             && self.no_modal_or_popup_active()
         {

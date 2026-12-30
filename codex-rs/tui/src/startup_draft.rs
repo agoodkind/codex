@@ -139,7 +139,11 @@ impl StartupDraft {
         session_action: StartupDraftSessionAction,
         screen: StartupScreen,
     ) -> io::Result<Self> {
-        initialized_terminal.terminal.clear()?;
+        // [ag] Keep the previous frame until the restored chat can replace it.
+        let inherited = crate::cli_restart::inherits_screen();
+        if !inherited {
+            initialized_terminal.terminal.clear()?;
+        }
 
         let mut tui = Tui::new(
             initialized_terminal.terminal,
@@ -149,6 +153,12 @@ impl StartupDraft {
         terminal_restore_guard.events = Some(tui.event_broker.clone());
         tui.prefer_inline_screen = initialized_terminal.prefer_inline_screen;
         tui.probed_kitty_graphics = initialized_terminal.probed_kitty_graphics;
+        if inherited {
+            tui.adopt_restart_screen();
+            if !screen.use_alt_screen || !screen.transcript_mode.is_owned() {
+                tui.leave_alt_screen()?;
+            }
+        }
         tui.set_alt_screen_enabled(screen.use_alt_screen);
         let mut pump = StartupDraftPump::new(&tui, initial_screen, session_action);
         pump.motion = screen.welcome_motion;
@@ -576,6 +586,10 @@ impl StartupDraftPump {
     }
 
     fn draw(&mut self, tui: &mut Tui, screen_size: Size) -> io::Result<()> {
+        // [ag] The input pump still processes edits while the chat reopens.
+        if crate::cli_restart::inherits_screen() && tui.is_owned_screen() {
+            return Ok(());
+        }
         let flushed = if self.session_action == StartupDraftSessionAction::NewWhileRunning {
             self.bottom_pane.flush_handoff_paste_if_due()
         } else {
