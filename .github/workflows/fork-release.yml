@@ -103,7 +103,7 @@ jobs:
         with:
           path: sccache
           key: sccache-${{ env.TARGET }}
-        env:
+        env: &r2-credentials
           AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - uses: ./.github/actions/fork-cargo
@@ -134,9 +134,7 @@ jobs:
         with:
           path: sccache
           key: sccache-${{ env.TARGET }}
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+        env: *r2-credentials
       - &timings
         uses: actions/upload-artifact@v7
         with:
@@ -308,9 +306,23 @@ jobs:
           overwrite: true
           compression-level: 0
 
+  windows-sdk:
+    name: Prepare the Windows SDK and runtime
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - name: Cache the shared Windows SDK and runtime in R2
+        uses: runs-on/cache@3c223729b4fda74ee12f4976048dd69b420fdd26 # v5
+        with: &xwin-cache
+          path: ~/.cache/cargo-xwin/xwin
+          key: xwin-${{ hashFiles('.github/actions/fork-xwin/action.yml') }}
+        env: *r2-credentials
+      - uses: ./.github/actions/fork-xwin
+
   windows:
     name: Build Windows (${{ matrix.arch }})
-    needs: prepare
+    needs: [prepare, windows-sdk]
     strategy: &windows-targets
       fail-fast: false
       matrix:
@@ -322,32 +334,36 @@ jobs:
           - arch: ARM64
             target: aarch64-pc-windows-msvc
             runner: windows-11-arm
-    runs-on: ${{ matrix.runner }}
+            # ring uses clang on ARM64. Both clang and clang-cl accept -I for SDK headers.
+            clang_options: '#s/^.imsvc$/-I/'
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
       TARGET: ${{ matrix.target }}
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-      CARGO_TOOL: cargo
+      CARGO_TOOL: cargo-xwin
+      CCC_OVERRIDE_OPTIONS: ${{ matrix.clang_options }}
+      CFLAGS: -DCURL_ENABLE_NTLM -DSQLITE_DEFAULT_AUTOVACUUM=2
       STABLE_GIT_COMMIT: ${{ github.sha }}
       SCCACHE_DIR: ${{ github.workspace }}/sccache
       LIBSQLITE3_FLAGS: ${{ matrix.sqlite }}
       TIMINGS_ARTIFACT: cargo-timings-windows-${{ matrix.arch }}
       FINAL_RUSTC_ARGS: >-
+        -Clinker=rust-lld
         -Clinker-plugin-lto
         -Clink-arg=/opt:lldlto=3
         -Clink-arg=/opt:lldltojobs=2
         -Clink-arg=/lldltocache:${{ github.workspace }}/thinlto
         -Clink-arg=/lldltocachepolicy:prune_interval=0s:cache_size_bytes=2000m
     steps:
-      - name: Configure Git for long paths and LF line endings
-        shell: bash
-        run: |
-          git config --global core.longpaths true
-          git config --global core.autocrlf input
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
       - *r2-sccache-restore
       - uses: ./.github/actions/fork-cargo
+      - name: Restore the Windows SDK and runtime from R2
+        uses: runs-on/cache/restore@3c223729b4fda74ee12f4976048dd69b420fdd26 # v5
+        with: *xwin-cache
+        env: *r2-credentials
       - uses: ./.github/actions/fork-windows
       - *thinlto
       - *build-cli
