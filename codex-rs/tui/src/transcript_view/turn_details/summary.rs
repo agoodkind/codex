@@ -37,6 +37,52 @@ impl Summary {
         }
     }
 
+    // Each command still occupies its own result slot and retains its expanded details.
+    fn review_pair(&self) -> Option<(&str, [(&str, &str); 2])> {
+        let mut results = self.outcomes.iter().rev();
+        let [first] = results.next()?.as_slice() else {
+            return None;
+        };
+        let [second] = results.next()?.as_slice() else {
+            return None;
+        };
+        fn review(op: &Outcome) -> Option<(&str, &str)> {
+            let op = op.compact.as_deref().unwrap_or(op);
+            match op.parts.as_slice() {
+                [Part::Link(label, url)] | [Part::Text("PR "), Part::Link(label, url)]
+                    if url.starts_with("https://github.com/") && url.contains("/pull/") =>
+                {
+                    Some((label, url))
+                }
+                _ => None,
+            }
+        }
+        if first.kind != second.kind || first.verb != second.verb {
+            return None;
+        }
+        let (left, url) = review(first)?;
+        let (right, other) = review(second)?;
+        let (repo, _) = left.rsplit_once('#')?;
+        let (other_repo, _) = right.rsplit_once('#')?;
+        if url == other {
+            return None;
+        }
+        let verb = match first.verb {
+            "updated the description of" => "updated the descriptions of",
+            "updated the title of" => "updated the titles of",
+            "updated the title and description of" => "updated the titles and descriptions of",
+            "added a comment to" => "commented on",
+            "viewed" | "checked" | "closed" | "merged" => first.verb,
+            _ => return None,
+        };
+        let second_label = if repo.eq_ignore_ascii_case(other_repo) {
+            &right[other_repo.len()..]
+        } else {
+            right
+        };
+        Some((verb, [(left, url), (second_label, other)]))
+    }
+
     fn named_calls(&self, count: usize) -> String {
         let names = self
             .names
@@ -95,6 +141,20 @@ impl ToolGroup {
     }
 
     pub(super) fn header(&self, arrow: &str) -> HyperlinkLine {
+        self.render_header(arrow, false)
+    }
+
+    pub(super) fn short_push_header(&self, arrow: &str) -> Option<Box<HyperlinkLine>> {
+        let has_title = self.summary.outcomes.iter().flatten().any(|op| {
+            op.push
+                .as_ref()
+                .and_then(|push| push.known.as_ref())
+                .is_some_and(|pr| !pr.title.is_empty())
+        });
+        (arrow != "▾" && has_title).then(|| Box::new(self.render_header(arrow, true)))
+    }
+
+    fn render_header(&self, arrow: &str, numbers_only: bool) -> HyperlinkLine {
         let mut line = HyperlinkLine::from(format!("{arrow} "));
         if self.call_count == 1 && self.summary.outcomes.is_empty() {
             line.push_span(self.remaining().into(), None);
@@ -115,10 +175,21 @@ impl ToolGroup {
         const INLINE_LIMIT: usize = 2;
         let compact = arrow != "▾" && !self.summary.outcomes.is_empty();
         let mut unique = std::collections::HashSet::new();
-        let mut shown = 0;
-        let mut calls_shown = 0;
+        let mut grouped = 0;
+        if compact && let Some((verb, links)) = self.summary.review_pair() {
+            clause(&mut line, format!("{verb} "));
+            for (index, (name, url)) in links.into_iter().enumerate() {
+                if index != 0 {
+                    line.push_span(" and ".into(), None);
+                }
+                line.push_span(Span::raw(single_line(name)).bold().underlined(), Some(url));
+            }
+            grouped = 2;
+        }
+        let mut shown = grouped;
+        let mut calls_shown = grouped;
         let mut extra_results = 0;
-        for results in self.summary.outcomes.iter().rev() {
+        for results in self.summary.outcomes.iter().rev().skip(grouped) {
             let mut visible = false;
             let mut omitted = 0;
             for op in results {
@@ -134,17 +205,36 @@ impl ToolGroup {
                     shown += 1;
                     visible = true;
                 }
+                if numbers_only
+                    && let Some(pr) = op.push.as_ref().and_then(|push| push.known.as_ref())
+                {
+                    clause(&mut line, "pushed to ".into());
+                    let label = format!("PR #{}", pr.number());
+                    line.push_span(Span::raw(label).bold().underlined(), Some(&pr.url));
+                    continue;
+                }
                 let op = if compact {
                     op.compact.as_deref().unwrap_or(op)
                 } else {
                     op
                 };
-                clause(&mut line, format!("{} ", op.verb));
+                clause(
+                    &mut line,
+                    if op.verb.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{} ", op.verb)
+                    },
+                );
                 for part in &op.parts {
                     match part {
                         Part::Text(text) => line.push_span(Span::raw(*text), None),
                         Part::Name(name) => {
                             line.push_span(Span::raw(single_line(name)).bold(), None)
+                        }
+                        Part::Directory(path, label) => {
+                            let label = single_line(if compact { label } else { path });
+                            super::directories::append(&mut line, path, label);
                         }
                         Part::Link(name, url) => line
                             .push_span(Span::raw(single_line(name)).bold().underlined(), Some(url)),
@@ -171,6 +261,9 @@ impl ToolGroup {
                 1 => "1 tool".into(),
                 n => format!("{n} tools"),
             };
+            if remaining > 0 && self.declined == 0 && self.summary.active.is_none() {
+                suffix.insert_str(0, "ran ");
+            }
             if self.declined > 0 {
                 suffix.push_str(&format!(" · {} declined", self.declined));
             }

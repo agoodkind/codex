@@ -91,12 +91,14 @@ pub(super) fn detect(
     if !PROGRAMS.contains(&program) {
         return Some(Vec::new());
     }
-    if args.iter().any(|w| {
-        matches!(
-            *w,
-            "--dry-run" | "--help" | "-h" | "--preview" | "--web" | "--version"
-        ) || w.starts_with("--dry-run=")
-    }) {
+    if program != "make"
+        && args.iter().any(|w| {
+            matches!(
+                *w,
+                "--dry-run" | "--help" | "-h" | "--preview" | "--web" | "--version"
+            ) || w.starts_with("--dry-run=")
+        })
+    {
         return Some(Vec::new());
     }
     let args = match program {
@@ -130,6 +132,13 @@ pub(super) fn detect(
         output
     };
     let mut results = match program {
+        "make" => {
+            return Some(
+                super::make::summary(args, Some((output, exit)))
+                    .into_iter()
+                    .collect(),
+            );
+        }
         "git" if exit == 0 => branch(args, output).into_iter().collect(),
         "gh" | "gt" | "glab" => reviews::detect(program, args, output, exit)?,
         "docker" | "kubectl" | "terraform" | "tofu" => {
@@ -217,16 +226,16 @@ fn branch(args: &[&str], output: &str) -> Option<Outcome> {
                     });
                     Some(
                         Outcome::new(Kind::Branch, "created worktree")
-                            .name(path)
+                            .directory(path)
                             .with(" for branch ", branch),
                     )
                 }
-                "remove" => Some(Outcome::new(Kind::Branch, "removed worktree").name(path)),
+                "remove" => Some(Outcome::new(Kind::Branch, "removed worktree").directory(path)),
                 "move" => Some(
                     Outcome::new(Kind::Branch, "moved worktree")
-                        .name(path)
+                        .directory(path)
                         .text(" to ")
-                        .name(paths.get(1)?),
+                        .directory(paths.get(1)?),
                 ),
                 _ => None,
             }

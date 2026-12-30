@@ -1,5 +1,6 @@
 //! Summarize completed commands from the arguments and output saved in the transcript.
 
+use super::push_links::Branch;
 use codex_shell_command::bash;
 use regex_lite::Regex;
 use std::sync::LazyLock;
@@ -15,6 +16,7 @@ mod builds;
 mod github;
 mod infrastructure;
 mod lookups; // [ag] Match pull request lookups to confirmed push destinations.
+pub(super) mod make; // [ag] Describe active and completed Make invocations.
 mod reviews;
 mod tools;
 
@@ -37,6 +39,7 @@ pub(super) enum Part {
     Text(&'static str),
     Name(String),
     Link(String, String),
+    Directory(String, String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +48,7 @@ pub(super) struct Outcome {
     pub(super) verb: &'static str,
     pub(super) parts: Vec<Part>,
     pub(super) compact: Option<Box<Outcome>>,
+    pub(super) push: Option<Branch>,
 }
 
 impl Outcome {
@@ -54,6 +58,7 @@ impl Outcome {
             verb,
             parts: Vec::new(),
             compact: None,
+            push: None,
         }
     }
 
@@ -74,6 +79,10 @@ impl Outcome {
     fn part(mut self, part: Part) -> Self {
         self.parts.push(part);
         self
+    }
+
+    fn directory(self, path: &str) -> Self {
+        self.part(Part::Directory(path.to_owned(), path.to_owned()))
     }
 
     fn name(mut self, value: &str) -> Self {
@@ -103,6 +112,9 @@ pub(super) struct Turn {
 
 impl Turn {
     pub(super) fn detect(&mut self, call: &crate::exec_cell::ExecCall) -> Vec<Outcome> {
+        if call.duration.is_none() {
+            return make::running(call).into_iter().collect();
+        }
         let Some(output) = &call.output else {
             return Vec::new();
         };
@@ -312,15 +324,14 @@ impl Action<'_> {
                     Some(remote) => format!("{remote}/{destination}"),
                     None => destination.to_owned(),
                 };
-                let result = Outcome::new(Kind::Push, "pushed")
+                let mut result = Outcome::new(Kind::Push, "pushed")
                     .name(source)
                     .text(" to ")
                     .name(&target);
-                if let Some(pr) = repository.and_then(|repo| turn.heads.lookup(repo, destination)) {
-                    result.text(" (").pr(pr).text(")")
-                } else {
-                    result
+                if let Some(repo) = repository {
+                    result.push = Some(turn.heads.branch(repo, destination));
                 }
+                result
             }
             Self::Merge(sources)
                 if line == "Fast-forward" || line.starts_with("Merge made by ") =>

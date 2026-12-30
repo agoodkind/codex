@@ -24,6 +24,7 @@ mod input;
 mod layout;
 mod mutations;
 mod prompt_header;
+mod push_links; // [ag] Resolve GitHub pushes outside the render loop.
 mod search;
 mod select_mode;
 mod selection;
@@ -170,6 +171,7 @@ pub(crate) struct TranscriptView {
     last_tail: Option<EntryKey>,
     last_click: Option<(std::time::Instant, u16, u16, u8)>,
     disclosure: disclosure::Disclosure,
+    push_links: push_links::Links,
     turn_details: Option<turn_details::TurnDetails>,
 }
 
@@ -231,6 +233,7 @@ impl Default for TranscriptView {
             last_tail: None,
             last_click: None,
             disclosure: disclosure::Disclosure::default(),
+            push_links: push_links::Links::default(),
             turn_details: None,
         }
     }

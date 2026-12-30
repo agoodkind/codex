@@ -408,16 +408,19 @@ Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from
 
 ## Read command results in chat
 
-In full-screen chat, Codex shows up to two command results in a group heading. For example, **Added label to acme/widgets#42, checked acme/widgets#42, 6 tools** counts six additional calls. When a single command returns more than two results, Codex counts the additional results separately. Expand the group to see every result, label name, check total, command, and output.
+In full-screen chat, Codex shows up to two command results in a group heading. For example, **Added label to acme/widgets#42, checked acme/widgets#42, ran 6 tools** counts six additional calls. When a single command returns more than two results, Codex counts the additional results separately. Expand the group to see every result, label name, check total, command, and output.
 
 | Operation | Example heading |
 | --- | --- |
 | Commit | Committed **a1b2c3** to **feature/login** |
-| Push | Pushed **feature/login** to **origin/feature/login** |
+| GitHub push with one open pull request | Pushed to **#42 Add login**, ran 6 tools |
+| GitHub push when the title would wrap | Pushed to **PR #42**, ran 6 tools |
+| GitHub push without a unique match | Pushed to **feature/login** |
 | Merge | Merged **origin/main** into **feature/login** |
 | Rebase | Rebased **feature/login** from **develop** onto **main** |
 | Branch or worktree change | Created worktree **widgets** for branch **feature/login** |
 | Pull request edit | Added label to **acme/widgets#42** |
+| Two pull request edits | Updated the descriptions of **acme/widgets#42** and **#43**, ran 6 tools |
 | Pull request lookup | Viewed **acme/widgets#42** |
 | GitHub stack submission | Created PR **#41** in **acme/widgets** from branch **auth**, created PR **#42** in **acme/widgets** from branch **api** |
 | GitHub merge queue | Added PRs **#41** and **#42** to the merge queue for **main** |
@@ -427,17 +430,27 @@ In full-screen chat, Codex shows up to two command results in a group heading. F
 | Graphite submission | Updated PR **acme/widgets#42** from branch **api** |
 | GitLab merge request | Created MR **acme/widgets!42** from branch **api** |
 | Test run | Ran **18** tests in **widgets** (17 passed, 1 failed), command failed (exit **101**) |
-| Make or Just | Completed Make target **check** |
+| Make build | Running **make build** in **widgets** |
+| Make dry run | Previewed **make check** in **widgets** |
+| Just recipe | Completed Just recipe **check** |
 | Docker image or container | Built Docker image **acme/widgets:dev** |
 | Kubernetes resource change | Updated **deployment** **widgets** in namespace **production** |
 | OpenTofu or Terraform plan | Planned **3** additions, **2** changes, and **1** deletion |
 | OpenTofu or Terraform apply or destroy | Added **3** resources, changed **2**, and deleted **1** |
 
-Codex reads the command arguments and saved output. It links GitHub reviews when the result or repository option identifies the repository. It also recognizes GitHub REST API changes to pull requests. Reopening a chat uses the branch that Codex saved with the command. Codex does not contact GitHub to render the transcript.
+Codex reads the command arguments and saved output. It links GitHub reviews when the result or repository option identifies the repository. It also recognizes GitHub REST API changes to pull requests. Reopening a chat uses the branch and any pull request details that Codex saved for that push. Codex does not contact GitHub when it reopens a chat.
 
 GitHub stack submissions can create pull requests, change their base branches, disable automatic merges, or mark drafts ready for review. Codex shows each confirmed change once. If a later step fails, the heading keeps the confirmed results and includes the command's exit code.
 
-Repeated lookups of one pull request share a single link in each group. A push also links to the open pull request when a lookup in that turn confirms its source repository and branch. If several pull requests match, the push heading shows only the branch update.
+Repeated lookups of one pull request share a single link in each group. When two results report matching pull request actions, Codex shows the action once and links both pull requests. Codex repeats the repository name only when the second pull request belongs to a different repository.
+
+After a successful push to GitHub.com, click the branch to open it on GitHub. When Codex identifies one open pull request for that source repository and branch, the heading links its number and title instead. When the full heading would wrap, Codex shortens the link to **PR** and the number. Expand the group to see the title and both branches.
+
+Codex uses pull request details from the current turn before checking its local cache. Terminals that share a Codex home reuse matches for five minutes and empty or ambiguous results for 30 seconds. If Codex needs more information, it checks GitHub in the background. It tries an environment token, the GitHub CLI login, then public access. A rate limit pauses lookups until GitHub permits another request.
+
+Make and Git worktree headings show the directory name. When two directories share a name in one turn, Codex adds parent directories unless the branch already distinguishes the worktrees. On narrow screens, Codex shortens the middle of long names. Click a directory to open it in the file viewer. Expand the group to see the original paths and arguments.
+
+Make headings show the targets while the command runs and the result when it finishes. A failed command includes the exit code. For test and check targets, Codex includes counts when it recognizes a test summary.
 
 Codex recognizes build and test results from Cargo, Go, Swift, npm, pnpm, Yarn, and Bun. It also recognizes pytest summaries. Test totals exclude skipped tests. Go reports package counts and identifies cached results separately. When Codex cannot identify a result, it keeps the ordinary command heading.
 
@@ -993,8 +1006,9 @@ Fork Rust tests:
 | [Overlapping reasoning](../codex-rs/tui/src/app/tests/reasoning_order_tests.rs) | The tests check summary order during messages and plans. They also verify how full-screen chat and native scrollback display interrupted thoughts after a follow-up. |
 | [Reasoning status](../codex-rs/tui/src/chatwidget/tests/reasoning_status_modes.rs) | The test checks all four status options, reconnects, and the interrupt shortcut. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
-| [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, independent review links, tool counts, resizing, turn collapse, and replay. |
+| [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
+| [GitHub push links](../codex-rs/tui/src/transcript_view/push_links/tests.rs) | Tests cover branch matching, login selection, shared requests, cache expiration, rate limits, and offline replay. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |

@@ -12,6 +12,7 @@ use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
 use codex_protocol::models::MessagePhase;
 
+pub(super) mod directories; // [ag] Show the shortest distinct directory labels.
 mod summary; // [ag] Format tool names and command results.
 mod tools; // [ag] Expand individual results inside a group.
 
@@ -130,12 +131,16 @@ impl TurnRow {
         } else {
             "▸"
         };
+        if let Some(short) = group.short_push_header(arrow) {
+            return layout.with_push_header(group.header(arrow), short);
+        }
         layout.with_group_header(group.header(arrow), !group.summary.outcomes.is_empty())
     }
 }
 
 #[derive(Default)]
 pub(super) struct TurnDetails {
+    live_make: Option<command_results::Outcome>,
     preview: bool,
     // Rows follow canonical cell order, followed by one slot for the live tail.
     rows: Vec<Entry>,
@@ -240,6 +245,7 @@ impl TurnDetails {
         &mut self,
         cells: &[Arc<dyn HistoryCell>],
         latest: bool,
+        links: &mut push_links::Links,
         snapshot: Option<&ViewSnapshot>,
     ) {
         let rows = &mut self.rows;
@@ -261,9 +267,13 @@ impl TurnDetails {
         let mut group = ToolGroup::default();
         if latest && !self.live.0.is_empty() {
             group.declined = self.live.3;
-            group
-                .summary
-                .record(self.live.4.clone(), self.live.0.last());
+            if let Some(running) = &self.live_make {
+                group.summary.outcomes.push(vec![running.clone()]);
+            } else {
+                group
+                    .summary
+                    .record(self.live.4.clone(), self.live.0.last());
+            }
             group.push(rows, cells.len(), self.live.1.clone(), self.live.0.clone());
         }
         let mut completion = None;
@@ -310,7 +320,10 @@ impl TurnDetails {
                     .filter(|c| !c.is_user_shell_command())
                     .enumerate()
                 {
-                    let results = commands.detect(call);
+                    let mut results = commands.detect(call);
+                    for outcome in &mut results {
+                        links.decorate(&call.call_id, outcome);
+                    }
                     if !results.is_empty() {
                         summarized.push(index);
                         outcomes.push(results);
@@ -413,6 +426,7 @@ impl TurnDetails {
             }
         }
         group.finish(rows, cells);
+        directories::distinguish(rows);
 
         // A tool can start in one group and finish in another. Assign repeated member
         // IDs in chronological order so a late result never takes the original group's
@@ -587,11 +601,19 @@ impl TranscriptView {
                 .get(*index)
                 .is_none_or(|cell| cell.tool_call_labels() != *labels)
         });
-        if details.source == Some(source) && details.live == live && !changed_tool {
+        let active_make = active
+            .and_then(|cell| cell.as_any().downcast_ref::<ExecCell>())
+            .and_then(|cell| cell.iter_calls().find_map(command_results::make::running));
+        if details.source == Some(source)
+            && details.live == live
+            && !changed_tool
+            && details.live_make == active_make
+        {
             return;
         }
         if replaced_history.is_none() {
             details.live = live;
+            details.live_make = active_make;
         }
         let mut start = details.start;
         if changed_tool
@@ -610,7 +632,12 @@ impl TranscriptView {
             .filter(|&i| Some(i) == retained_end || cells[i].as_any().is::<UserHistoryCell>());
         for end in prompts.chain([cells.len()]) {
             details.start = start;
-            details.index_turn(&cells[start..end], end == cells.len(), snapshot);
+            details.index_turn(
+                &cells[start..end],
+                end == cells.len(),
+                &mut self.push_links,
+                snapshot,
+            );
             start = end;
         }
         details.indexed_snapshot = held.is_some();

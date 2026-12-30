@@ -100,6 +100,7 @@ struct DisclosureControl {
     anchor: DisclosureAnchor,
     label: String,
     line: Box<HyperlinkLine>,
+    short: Option<Box<HyperlinkLine>>,
     row: usize,
     height: usize,
 }
@@ -278,7 +279,11 @@ impl TextLayout {
         images::place(&mut layout, images);
         layout.first_command.clone_from(&self.first_command);
         if let Some(control) = &self.disclosure_control {
-            layout = layout.with_control(control.line.clone(), control.anchor);
+            layout = layout.with_control_variants(
+                control.line.clone(),
+                control.short.clone(),
+                control.anchor,
+            );
         }
         layout.tools.clone_from(&self.tools);
         layout.place_tool_rows();
@@ -350,8 +355,27 @@ impl TextLayout {
             .is_some_and(|control| control.anchor == DisclosureAnchor::Turn)
     }
 
-    fn with_control(mut self, line: Box<HyperlinkLine>, anchor: DisclosureAnchor) -> Self {
-        let label = line.line.to_string();
+    pub(super) fn with_push_header(self, line: HyperlinkLine, short: Box<HyperlinkLine>) -> Self {
+        self.with_control_variants(Box::new(line), Some(short), DisclosureAnchor::Outcome)
+    }
+
+    fn with_control(self, line: Box<HyperlinkLine>, anchor: DisclosureAnchor) -> Self {
+        self.with_control_variants(line, None, anchor)
+    }
+
+    fn with_control_variants(
+        mut self,
+        line: Box<HyperlinkLine>,
+        short: Option<Box<HyperlinkLine>>,
+        anchor: DisclosureAnchor,
+    ) -> Self {
+        // Keep both forms so a resize can restore the title without another lookup.
+        let available = self.width.saturating_sub(disclosure_indent(self.width));
+        let visible = short
+            .as_deref()
+            .filter(|_| line.width() > usize::from(available))
+            .unwrap_or(&line);
+        let label = visible.line.to_string();
         if label.is_empty() {
             return self;
         }
@@ -388,7 +412,7 @@ impl TextLayout {
                 0
             }
         };
-        let displayed = control::display_rows(&line, anchor, indent, self.width);
+        let displayed = control::display_rows(visible, anchor, indent, self.width);
         let height = displayed.len();
         for (offset, row) in displayed.into_iter().enumerate() {
             self.insert_presentation_row(control_row + offset, source_offset, indent, row);
@@ -406,6 +430,7 @@ impl TextLayout {
             anchor,
             label,
             line,
+            short,
             row: control_row,
             height,
         });

@@ -1,4 +1,6 @@
-//! Use only the current turn's recorded GitHub data to identify a pushed branch.
+//! Match GitHub lookups in this turn to the destination of each push.
+use super::super::push_links::Branch;
+use super::super::push_links::Review;
 use super::Kind;
 use super::Outcome;
 use super::Part;
@@ -13,7 +15,7 @@ use std::sync::LazyLock;
 
 #[derive(Default)]
 pub(super) struct Heads {
-    branches: HashMap<String, HashMap<String, Option<Part>>>,
+    branches: HashMap<String, HashMap<String, Option<Review>>>,
 }
 
 impl Turn {
@@ -66,24 +68,34 @@ impl Heads {
                 )
             });
         let Some(repo) = repo else { return };
-        let candidate =
-            (data.get("state").and_then(Value::as_str) == Some("OPEN")).then(|| target.clone());
+        let Some(state) = data.get("state").and_then(Value::as_str) else {
+            return;
+        };
+        let candidate = (state == "OPEN").then(|| Review {
+            url: url.clone(),
+            title: data
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+        });
         self.branches
             .entry(repo.to_ascii_lowercase())
             .or_default()
             .entry(branch.to_owned())
-            .and_modify(|known| {
-                if *known != candidate {
-                    *known = None;
+            .and_modify(|known| match (known.as_mut(), &candidate) {
+                (Some(old), Some(new)) if old.url == new.url => {
+                    if old.title.is_empty() {
+                        old.title.clone_from(&new.title);
+                    }
                 }
+                _ => *known = None,
             })
             .or_insert(candidate);
     }
 
     pub(super) fn destination<'a>(&self, output: &'a str) -> Option<&'a str> {
-        if self.branches.is_empty() {
-            return None;
-        }
         let mut remotes = output.lines().filter(|line| line.starts_with("To "));
         let remote = remotes.next()?;
         if remotes.next().is_some() {
@@ -98,11 +110,18 @@ impl Heads {
         )
     }
 
-    pub(super) fn lookup(&self, repo: &str, branch: &str) -> Option<Part> {
-        self.branches
-            .get(&repo.to_ascii_lowercase())?
-            .get(branch)?
-            .clone()
+    pub(super) fn branch(&self, repo: &str, branch: &str) -> Branch {
+        let repo = repo.to_ascii_lowercase();
+        let entry = self
+            .branches
+            .get(&repo)
+            .and_then(|branches| branches.get(branch));
+        Branch {
+            repo,
+            name: branch.to_owned(),
+            known: entry.cloned().flatten(),
+            ambiguous: entry.is_some_and(Option::is_none),
+        }
     }
 }
 

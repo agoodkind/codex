@@ -11,6 +11,13 @@ pub(super) fn display_rows(
     width: u16,
 ) -> Vec<HyperlinkLine> {
     let available = usize::from(width).saturating_sub(indent);
+    let fitted = if anchor == DisclosureAnchor::Outcome && !label.line.to_string().starts_with('▾')
+    {
+        crate::transcript_view::turn_details::directories::fit(label, available)
+    } else {
+        None
+    };
+    let label = fitted.as_ref().unwrap_or(label);
     if anchor == DisclosureAnchor::Outcome && available > 2 && label.width() > available {
         return crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
             std::slice::from_ref(label),

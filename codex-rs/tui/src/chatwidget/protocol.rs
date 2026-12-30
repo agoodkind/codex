@@ -653,6 +653,7 @@ impl ChatWidget {
                     && self.running_commands.contains_key(id)
                     && !self.interrupts.has_item_completion(id)
                 {
+                    self.record_live_push(item);
                     self.on_command_execution_completed(item.clone());
                 } else if self.completes_pending_mcp_call(item, &notification.turn.id) {
                     self.on_mcp_tool_call_completed(item.clone());
@@ -991,6 +992,9 @@ impl ChatWidget {
                 self.refresh_goal_status_indicator_for_time_tick();
             }
             item @ ThreadItemPayload::CommandExecution { .. } => {
+                if replay_kind.is_none() {
+                    self.record_live_push(&item);
+                }
                 self.on_command_execution_completed(item)
             }
             item => self.handle_thread_item(
