@@ -584,7 +584,13 @@ pub(crate) enum SubscriptionState {
     Unsubscribed,
 }
 
+// [ag] Only local, explicitly opened conversations own a Claude inbox.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod claude;
+
 struct ThreadEntry {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    claude: Option<crate::daemon_threads::claude::Inbox>,
     state: Arc<Mutex<ThreadState>>,
     subscriptions: HashMap<ConnectionId, ThreadSubscription>,
     subscribers: watch::Sender<(SubscriptionState, Instant)>,
@@ -600,6 +606,8 @@ impl ThreadEntry {
     fn new(state: Arc<Mutex<ThreadState>>) -> Self {
         Self {
             state,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            claude: None,
             subscriptions: HashMap::new(),
             subscribers: watch::channel((SubscriptionState::Unsubscribed, Instant::now())).0,
         }
@@ -1006,6 +1014,8 @@ impl ThreadStateManager {
             {
                 state.release_inherited_subscriptions(thread_id, connection_id);
             }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            self.sync_claude(&mut state, thread_id);
             removed.and_then(|subscription| subscription.replay)
         };
         stop_replay(stop).await;
@@ -1082,7 +1092,10 @@ impl ThreadStateManager {
             }
         }
         entry.update_subscription_state();
-        Ok(Some((installed, entry.subscribers.subscribe(), attached)))
+        let subscribers = entry.subscribers.subscribe();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.sync_claude(&mut state, thread_id);
+        Ok(Some((installed, subscribers, attached)))
     }
 
     pub(crate) async fn try_add_connection_to_thread(
@@ -1106,6 +1119,8 @@ impl ThreadStateManager {
             .or_default()
             .owners = vec![thread_id];
         thread_entry.update_subscription_state();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.sync_claude(&mut state, thread_id);
         true
     }
 
@@ -1122,6 +1137,8 @@ impl ThreadStateManager {
                 if let Some(thread_entry) = state.threads.get_mut(thread_id) {
                     thread_entry.subscriptions.remove(&connection_id);
                     thread_entry.update_subscription_state();
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    self.sync_claude(&mut state, *thread_id);
                 }
             }
             thread_ids

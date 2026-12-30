@@ -155,6 +155,12 @@ async fn execute_inner(
 ) -> Result<Value, String> {
     let caller_id_str = caller_thread_id.to_string();
     match tool_name {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        "list_claude_sessions" | "send_message_to_claude" => {
+            super::claude::execute(handles, caller_thread_id, tool_name, arguments)
+                .await
+                .map_err(|error| error.to_string())
+        }
         "list_threads" | "list_archived_threads" => {
             let arguments: ListArguments = parse_arguments(arguments)?;
             let limit = arguments.limit.unwrap_or(DEFAULT_LIST_LIMIT);
@@ -897,7 +903,7 @@ async fn execute_inner(
     }
 }
 
-fn delegation_turn_input(tool_name: &str, prompt: String) -> TurnInput {
+pub(super) fn delegation_turn_input(tool_name: &str, prompt: String) -> TurnInput {
     TurnInput::AnnotatedResponseItem(AnnotatedResponseItem {
         item: ResponseItem::FunctionCallOutput {
             id: None,
@@ -921,7 +927,7 @@ fn parse_arguments<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
     serde_json::from_value(arguments).map_err(|error| format!("Invalid tool arguments: {error}"))
 }
 
-fn validate_prompt(prompt: &str, max_bytes: usize) -> Result<(), String> {
+pub(super) fn validate_prompt(prompt: &str, max_bytes: usize) -> Result<(), String> {
     if prompt.trim().is_empty() {
         return Err("prompt must not be empty".to_string());
     }

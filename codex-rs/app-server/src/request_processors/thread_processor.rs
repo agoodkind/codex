@@ -2263,6 +2263,9 @@ impl ThreadRequestProcessor {
             .await
             .map_err(|err| core_thread_write_error("set thread name", err))?;
 
+        // [ag] Update Claude discovery after the title has been saved.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.thread_state_manager.rename_claude(thread_id, name.clone()).await;
         Ok((
             ThreadSetNameResponse {},
             Some(ThreadNameUpdatedNotification {

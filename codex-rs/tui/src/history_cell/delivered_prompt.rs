@@ -5,6 +5,9 @@ use super::*;
 use crate::markdown_render::ListSpacing;
 use codex_app_server_protocol::ThreadItemPayload;
 
+// [ag] Claude messages use the existing delegated prompt history format.
+mod claude;
+
 #[derive(Debug)]
 pub(crate) struct DeliveredPromptCell {
     heading: String,
@@ -13,6 +16,9 @@ pub(crate) struct DeliveredPromptCell {
 
 impl DeliveredPromptCell {
     pub(crate) fn new(source_thread_id: &str, markdown: String) -> Self {
+        if let Some(message) = claude::message(source_thread_id, &markdown) {
+            return message;
+        }
         Self {
             heading: format!("Sent by Codex from task {source_thread_id}"),
             markdown,

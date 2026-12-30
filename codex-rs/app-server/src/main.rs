@@ -87,6 +87,11 @@ struct AppServerArgs {
 }
 
 fn main() -> anyhow::Result<()> {
+    // [ag] Check for a Claude inbox before starting the server.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if codex_app_server::run_claude_inbox_if_requested()? {
+        return Ok(());
+    }
     codex_build_info::initialize!();
     let remote_control_disabled = codex_app_server::take_remote_control_disabled_env();
     arg0_dispatch_or_else(move |arg0_paths: Arg0DispatchPaths| async move {
