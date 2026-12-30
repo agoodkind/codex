@@ -341,7 +341,6 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-      CARGO_TOOL: cargo-xwin
       CCC_OVERRIDE_OPTIONS: ${{ matrix.clang_options }}
       CFLAGS: -DCURL_ENABLE_NTLM -DSQLITE_DEFAULT_AUTOVACUUM=2
       STABLE_GIT_COMMIT: ${{ github.sha }}
@@ -366,7 +365,15 @@ jobs:
         env: *r2-credentials
       - uses: ./.github/actions/fork-windows
       - *thinlto
-      - *build-cli
+      # Cargo skips the Microsoft-only /arm64hazardfree flag when it starts at the repository root.
+      - name: Build CLI
+        env:
+          RUSTFLAGS: -Clink-arg=/STACK:8388608 -Ctarget-feature=+crt-static
+        run: >-
+          cargo xwin rustc --manifest-path codex-rs/Cargo.toml
+          --locked --target ${{ env.TARGET }} --release --timings
+          --package codex-cli --bin codex --jobs ${{ env.BUILD_JOBS }}
+          -- ${{ env.FINAL_RUSTC_ARGS }}
       - name: Report compiler cache statistics
         run: sccache --stop-server
       - *r2-sccache-save

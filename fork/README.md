@@ -735,7 +735,7 @@ Before CLI compilation on Linux, Cargo builds and strips `bwrap`, the sandbox he
 
 Before packaging, each Linux job runs `codex --version` on the executable that it built. The release stops without publishing if that command fails.
 
-Linux ARM64 runners cross-compile Windows x64 and ARM64 releases with cargo-xwin and Clang. A separate job prepares the Windows SDK and runtime for both targets. Both builds restore that archive from R2.
+Linux ARM64 runners cross-compile Windows x64 and ARM64 releases with cargo-xwin and Clang. A separate job prepares the Windows SDK and runtime for both targets. Both builds restore that archive from R2. Cargo starts at the repository root and skips the Microsoft-only ARM64 flag. The cross-build keeps the Windows stack size and static runtime settings.
 
 Before the package builder checks the downloaded CLI, the Linux packaging job restores execute permission on that file. Each Windows `.zip` archive includes `bin/codex.exe`, the command runner, sandbox setup, and the other runtime files from the matching OpenAI package. The workflow verifies the archive’s Sigstore bundle, extracts the archive on the matching Windows architecture, and checks the CLI version before publication.
 
