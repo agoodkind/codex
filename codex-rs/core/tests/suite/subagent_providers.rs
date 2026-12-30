@@ -135,13 +135,23 @@ models = [{{id = "{INHERITED_MODEL}"}}]
         child.uri()
     );
     let temporary = conflict && history == "none";
+    const PARENT_INSTRUCTIONS: &str = "Follow the original model's writing style.";
+    const SHARED_INSTRUCTIONS: &str = "Review the workspace rules before editing.";
     let test = test_codex()
+        .with_model_info_override(INHERITED_MODEL, |model| {
+            model
+                .model_messages
+                .as_mut()
+                .expect("parent instruction metadata")
+                .instructions_template = Some(PARENT_INSTRUCTIONS.into());
+        })
         .with_pre_build_hook(move |home| {
             std::fs::write(home.join("config.toml"), &settings).expect("write settings")
         })
         .with_config(move |config| {
             enable_v2_spawn(config);
             config.ephemeral = temporary;
+            config.developer_instructions = Some(SHARED_INSTRUCTIONS.into());
             config.multi_agent_v2.expose_spawn_agent_model_overrides = true;
         })
         .build_with_auto_env(&parent)
@@ -185,6 +195,7 @@ models = [{{id = "{INHERITED_MODEL}"}}]
     let parent_requests = parents.requests();
     assert_eq!(parent_requests.len(), 2);
     let request = parent_requests[0].body_json();
+    assert!(request["input"].to_string().contains(PARENT_INSTRUCTIONS));
     let tools = request["tools"].as_array().expect("parent tools");
     let spawn = tools
         .iter()
@@ -222,11 +233,11 @@ models = [{{id = "{INHERITED_MODEL}"}}]
     );
     let body = children.single_request().body_json();
     assert_eq!(body["model"], INHERITED_MODEL);
-    assert_eq!(
-        body["input"].to_string().contains(TURN_1_PROMPT),
-        history == "all"
-    );
-    assert!(body["input"].to_string().contains(CHILD_PROMPT));
+    let child_input = body["input"].to_string();
+    assert!(!child_input.contains(PARENT_INSTRUCTIONS));
+    assert!(child_input.contains(SHARED_INSTRUCTIONS));
+    assert_eq!(child_input.contains(TURN_1_PROMPT), history == "all");
+    assert!(child_input.contains(CHILD_PROMPT));
     if temporary {
         let target = test_codex()
             .with_config(|config| config.ephemeral = true)
