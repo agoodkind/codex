@@ -18,6 +18,24 @@ runs:
       shell: bash
       run: uv run --project fork --locked python -m unittest discover -s fork
     - uses: ./.github/actions/fork-rust-cache
+    - uses: actions/cache@v6
+      if: github.ref == 'refs/heads/main'
+      with:
+        path: ~/.cache/sccache
+        key: sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
+        restore-keys: |
+          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-
+          sccache-${{ runner.arch }}-${{ github.job }}-
+    - uses: actions/cache/restore@v6
+      if: github.ref != 'refs/heads/main'
+      with:
+        path: ~/.cache/sccache
+        key: sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
+        restore-keys: |
+          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-
+          sccache-${{ runner.arch }}-${{ github.job }}-
     - shell: bash
       run: sudo apt-get update
     - shell: bash

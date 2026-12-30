@@ -616,7 +616,7 @@ The hourly sync does not write generated files because that step compiles upstre
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs reserve less space per compiler cache than the test job so all five builds can reuse results within the repository’s 10 GB cache budget. GitHub evicts older entries first.
+Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs persist per-target `sccache` LRU archives (capped at `2500M` per target) in Cloudflare R2, while ThinLTO caches, `cargo-home`, toolchain caches, and fork test `sccache` builds remain in GitHub Actions cache within the repository's 10 GB budget.
 
 [Linux toolchain setup](../.github/actions/fork-linux/action.yml) enables `use-tool-cache` to install Zig at a consistent path. With a stable compiler path, `sccache` can reuse C, C++, and assembly results across runs.
 

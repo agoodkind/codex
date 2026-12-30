@@ -17,8 +17,10 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "none"
   RUSTC_WRAPPER: sccache
-  SCCACHE_CACHE_SIZE: 1G
+  SCCACHE_CACHE_SIZE: 2500M
   SCCACHE_IDLE_TIMEOUT: "0"
+  SCCACHE_R2_BUCKET: codex-sccache
+  SCCACHE_R2_ENDPOINT: https://ee7d7ca7d611ef8c2a07885e8362de0c.r2.cloudflarestorage.com
   RELEASE_COMMIT: ${{ github.sha }}
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -90,6 +92,13 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
+      - &r2-sccache-restore
+        name: Restore compiler cache from R2
+        shell: bash
+        run: bash fork/release/r2_sccache.sh restore
+        env:
+          SCCACHE_R2_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          SCCACHE_R2_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - uses: ./.github/actions/fork-cargo
       - uses: ./.github/actions/fork-macos
       - &thinlto
@@ -112,6 +121,13 @@ jobs:
             --locked --target ${{ env.TARGET }} --release --timings
             --package codex-cli --bin codex --jobs ${{ env.BUILD_JOBS }}
             -- ${{ env.FINAL_RUSTC_ARGS }}
+      - &r2-sccache-save
+        name: Save compiler cache to R2
+        shell: bash
+        run: bash fork/release/r2_sccache.sh save
+        env:
+          SCCACHE_R2_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          SCCACHE_R2_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
       - &timings
         uses: actions/upload-artifact@v7
         with:
@@ -248,6 +264,7 @@ jobs:
       - uses: ./.github/actions/fork-rust-cache
         with:
           cargo-home: .cargo-home
+      - *r2-sccache-restore
       - uses: ./.github/actions/fork-cargo
       - *download-package
       - run: ruby fork/release/linux.rb prepare
@@ -257,6 +274,7 @@ jobs:
       - uses: ./.github/actions/fork-bwrap
       - *thinlto
       - *build-cli
+      - *r2-sccache-save
       - *timings
       # [ag] Stop the release when the linked executable cannot start.
       - name: Check that the CLI starts
@@ -309,19 +327,23 @@ jobs:
         -Clink-arg=/opt:lldlto=3
         -Clink-arg=/opt:lldltojobs=2
         -Clink-arg=/lldltocache:${{ github.workspace }}/thinlto
-        -Clink-arg=/lldltocachepolicy:prune_interval=0s:cache_size_bytes=1500m
+        -Clink-arg=/lldltocachepolicy:prune_interval=0s:cache_size_bytes=2000m
     steps:
-      - run: git config --global core.longpaths true
+      - name: Configure Git for long paths and LF line endings
+        shell: bash
+        run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf input
       - *checkout
       - uses: ./.github/actions/fork-rust-cache
-        with:
-          sccache-dir: ${{ env.SCCACHE_DIR }}
+      - *r2-sccache-restore
       - uses: ./.github/actions/fork-cargo
       - uses: ./.github/actions/fork-windows
       - *thinlto
       - *build-cli
       - name: Report compiler cache statistics
         run: sccache --stop-server
+      - *r2-sccache-save
       - *timings
       - uses: actions/upload-artifact@v7
         with:
