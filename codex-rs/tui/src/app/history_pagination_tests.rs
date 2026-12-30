@@ -216,7 +216,7 @@ async fn ag_resume_renders_untimed_update_interruptions_in_accent_blue() {
         assert_eq!(
             lines.iter().map(ToString::to_string).collect::<Vec<_>>(),
             [
-                "■ Conversation interrupted while Codex installed an update.",
+                "⟳ Conversation interrupted while Codex installed an update.",
                 "■ Conversation interrupted - use /feedback if something went wrong",
             ]
         );
