@@ -275,6 +275,7 @@ mod daemon_recovery;
 mod environment;
 mod environment_attach;
 mod executor_discovery;
+mod model_switch; // [ag]
 pub(crate) use executor_discovery::ExecutorDiscoveryPrewarm;
 pub(crate) use executor_discovery::SkipExecutorCapabilityDiscovery;
 mod extension_interruption;

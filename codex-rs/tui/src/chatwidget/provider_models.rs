@@ -364,7 +364,11 @@ impl ChatWidget {
         } else {
             self.model_menu_header(
                 &title,
-                "The selected provider receives this chat’s history on the next turn.",
+                if self.switching_active_model() {
+                    "The selected provider receives this chat’s history immediately."
+                } else {
+                    "The selected provider receives this chat’s history on the next turn."
+                },
             )
         };
         let previous = self.fork.provider_picker.pages.get(view_id);

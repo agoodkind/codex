@@ -67,6 +67,11 @@ impl Session {
 
     /// Return the diagnostic for a refused tool or propagate an accounting error.
     pub(crate) fn tool_start_denial(&self, step: &StepContext) -> CodexResult<Option<String>> {
+        if step.turn.generation.replaced.is_cancelled() {
+            return Ok(Some(
+                "the operator changed model settings before the tool started".into(),
+            ));
+        }
         if step.collaboration_mode_changed() {
             return Ok(Some(
                 "the collaboration mode changed before the tool started".into(),

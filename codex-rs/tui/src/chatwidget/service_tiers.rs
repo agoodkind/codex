@@ -48,7 +48,7 @@ impl ChatWidget {
     pub(crate) fn can_toggle_fast_mode_from_keybinding(&self) -> bool {
         self.fast_mode_enabled()
             && self.current_model_fast_service_tier().is_some()
-            && !self.is_user_turn_pending_or_running()
+            && (self.switching_active_model() || !self.is_user_turn_pending_or_running())
             && self.bottom_pane.no_modal_or_popup_active()
     }
 
@@ -82,6 +82,10 @@ impl ChatWidget {
         } else {
             Some(command.id)
         };
+        if self.switching_active_model() {
+            self.select_active_model_settings(self.effective_reasoning_effort(), next_tier);
+            return;
+        }
         self.set_service_tier_selection(next_tier);
     }
 

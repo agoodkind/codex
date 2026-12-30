@@ -88,7 +88,17 @@ impl CodexThread {
         config: &crate::config::Config,
         catalog: crate::SharedModelsManager,
     ) -> CodexResult<()> {
-        let mut settings = thread_settings.into();
+        let settings = self.with_provider(thread_settings.into(), manager, config, catalog);
+        self.update_thread_settings(settings).await
+    }
+
+    fn with_provider(
+        &self,
+        mut settings: WithTurnExtensionData<ThreadSettingsOverrides>,
+        manager: &crate::ThreadManager,
+        config: &crate::config::Config,
+        catalog: crate::SharedModelsManager,
+    ) -> WithTurnExtensionData<ThreadSettingsOverrides> {
         let provider = manager
             .catalog_auth_context(config)
             .model_provider(config.model_provider.clone());
@@ -109,7 +119,27 @@ impl CodexThread {
             .turn_extension_init
             .get_or_insert_default()
             .insert(update);
-        self.update_thread_settings(settings).await
+        settings
+    }
+
+    /// Apply an operator selection to the specified execution and its chat.
+    pub async fn switch_turn_model(
+        &self,
+        turn_id: &str,
+        settings: ThreadSettingsOverrides,
+        provider: Option<(
+            &crate::ThreadManager,
+            &crate::config::Config,
+            crate::SharedModelsManager,
+        )>,
+    ) -> CodexResult<()> {
+        let settings = match provider {
+            Some((manager, config, catalog)) => {
+                self.with_provider(settings.into(), manager, config, catalog)
+            }
+            None => settings.into(),
+        };
+        self.session.switch_turn_model(turn_id, settings).await
     }
 
     // [ag] Stop new launches before closing terminals during a bounded update.

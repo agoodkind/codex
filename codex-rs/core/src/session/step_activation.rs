@@ -50,6 +50,23 @@ pub(super) fn check_legacy_turn_safety(
     destination: &ResolvedStepSettings,
     live_config: &Config,
 ) -> Result<(), String> {
+    check_turn_authority(turn_context, current, destination, live_config)?;
+    check_legacy_model_safety(
+        turn_context.model_info(),
+        &current.model_info,
+        &destination.model_info,
+        &turn_context.config,
+        live_config,
+    )
+}
+
+// [ag] A new model view must preserve the execution's approval authority.
+pub(super) fn check_turn_authority(
+    turn_context: &TurnContext,
+    current: &ResolvedStepSettings,
+    destination: &ResolvedStepSettings,
+    live_config: &Config,
+) -> Result<(), String> {
     let stack = &live_config.config_layer_stack;
     let requirements = stack.requirements();
     let required_review = requirements
@@ -91,13 +108,7 @@ pub(super) fn check_legacy_turn_safety(
         return Err("the destination changes the admitted prefix-rule policy".to_string());
     }
 
-    check_legacy_model_safety(
-        turn_context.model_info(),
-        &current.model_info,
-        &destination.model_info,
-        &turn_context.config,
-        live_config,
-    )
+    Ok(())
 }
 
 /// Model-owned portion of the temporary legacy-turn safety check. Ordinary

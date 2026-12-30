@@ -56,6 +56,44 @@ pub struct TurnModeSwitchParams {
 #[ts(export_to = "v2/")]
 pub struct TurnModeSwitchResponse {}
 
+/// [ag] Change the model settings for the active turn and later turns in this thread.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+pub struct TurnModelSwitchParams {
+    pub turn_id: String,
+    pub settings: TurnModelSwitchSettings,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+pub struct TurnModelSwitchSettings {
+    pub thread_id: String,
+    /// A provider change requires an explicit model.
+    #[ts(optional = nullable)]
+    pub model_provider: Option<String>,
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+    /// Selecting a model without an effort applies that model's default effort.
+    #[ts(optional = nullable)]
+    pub effort: Option<ReasoningEffort>,
+    /// Omit this field to preserve the speed or send null to clear it.
+    #[serde(
+        default,
+        deserialize_with = "crate::protocol::serde_helpers::deserialize_double_option",
+        serialize_with = "crate::protocol::serde_helpers::serialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional = nullable)]
+    pub service_tier: Option<Option<String>>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct TurnModelSwitchResponse {}
+
 /// [ag] Take back steers that the model has not read, without stopping the turn.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

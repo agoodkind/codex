@@ -860,6 +860,10 @@ impl Session {
             window_id,
             CodexResponsesRequestKind::Compaction(compaction_metadata),
         );
+        // [ag] The execution can retain its original metadata across a provider switch.
+        responses_metadata.node_repl_auto_review_required =
+            Some(turn_context.model_info().computer_use_review_required());
+        responses_metadata.node_repl_disabled = Some(turn_context.model_info().node_repl_disabled);
         responses_metadata.request_country = step_context.settings.request_country().clone();
         self.with_window_and_fork_metadata(
             turn_context,

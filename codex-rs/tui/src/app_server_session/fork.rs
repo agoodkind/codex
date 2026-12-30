@@ -132,6 +132,22 @@ impl AppServerSession {
         Ok(response.withdrawn)
     }
 
+    pub(crate) async fn switch_turn_model(
+        &mut self,
+        turn_id: String,
+        settings: codex_app_server_protocol::TurnModelSwitchSettings,
+    ) -> Result<()> {
+        let request_id = self.next_request_id();
+        let _: codex_app_server_protocol::TurnModelSwitchResponse = self
+            .request_handle
+            .request_typed(ClientRequest::TurnModelSwitch {
+                request_id,
+                params: codex_app_server_protocol::TurnModelSwitchParams { turn_id, settings },
+            })
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn switch_turn_mode(
         &mut self,
         thread_id: ThreadId,

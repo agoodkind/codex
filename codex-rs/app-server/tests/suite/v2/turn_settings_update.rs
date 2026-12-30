@@ -45,6 +45,8 @@ const MODEL_A: &str = "step-settings-a";
 const MODEL_B: &str = "step-settings-b";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
+mod model_switch; // [ag]
+
 #[derive(Clone, Copy)]
 enum UpdateScenario {
     Future,

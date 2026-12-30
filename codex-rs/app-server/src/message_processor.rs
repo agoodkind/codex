@@ -1224,6 +1224,7 @@ impl MessageProcessor {
             | ClientRequest::ThreadSettingsUpdate { .. }
             | ClientRequest::ThreadEnvironmentAttach { .. }
             | ClientRequest::TurnModeSwitch { .. }
+            | ClientRequest::TurnModelSwitch { .. }
             | ClientRequest::TurnSettingsUpdate { .. }
             | ClientRequest::ThreadDelete { .. }
             | ClientRequest::ThreadArchive { .. } => (Some(self.turn_admission.admit()?), false),
@@ -2118,6 +2119,11 @@ impl MessageProcessor {
             ClientRequest::TurnSteerWithdraw { params, .. } => {
                 self.turn_processor
                     .turn_steer_withdraw(&request_id, params)
+                    .await
+            }
+            ClientRequest::TurnModelSwitch { params, .. } => {
+                self.turn_processor
+                    .turn_model_switch(&request_id, params)
                     .await
             }
             ClientRequest::TurnModeSwitch { params, .. } => {
