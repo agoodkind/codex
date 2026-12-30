@@ -1,0 +1,11 @@
+# [ag] Both Windows targets use the SDK and runtime from one installation.
+name: Prepare the Windows SDK and runtime
+description: Install cargo-xwin and prepare its shared cache for x64 and ARM64.
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-xwin@0.25.0
+    - shell: bash
+      run: cargo xwin cache xwin

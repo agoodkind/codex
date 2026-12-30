@@ -1,6 +1,6 @@
-# [ag] Configure the native Windows release toolchain.
+# [ag] Cross-compile Windows releases on Linux ARM64.
 name: Set up Windows release builds
-description: Install Rust and configure the Microsoft compiler and verified V8 inputs.
+description: Install Rust, cargo-xwin and verified Windows V8 inputs.
 runs:
   using: composite
   steps:
@@ -8,9 +8,12 @@ runs:
       with:
         toolchain: "1.101.0"
         targets: ${{ env.TARGET }}
-    - uses: ./.github/actions/setup-msvc-env
-      with:
-        target: ${{ env.TARGET }}
+    - uses: ./.github/actions/fork-xwin
+    - name: Install Windows cross-compilation tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends clang llvm lld nasm ninja-build
     - uses: ./.github/actions/setup-rusty-v8
       with:
         target: ${{ env.TARGET }}
