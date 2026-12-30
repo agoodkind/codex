@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   status:
-    name: Update release status
+    name: Update / Release Status
     if: github.event.workflow_run.conclusion != 'cancelled'
     concurrency:
       group: fork-status

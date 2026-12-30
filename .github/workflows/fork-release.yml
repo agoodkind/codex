@@ -33,7 +33,7 @@ env:
 
 jobs:
   prepare:
-    name: Prepare version
+    name: Prepare / Version
     concurrency:
       group: fork-status
       queue: max
@@ -67,7 +67,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
   cli:
-    name: Build macOS (ARM64)
+    name: Build / macOS (ARM64)
     needs: prepare
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
@@ -150,7 +150,7 @@ jobs:
           overwrite: true
 
   sign:
-    name: Sign and notarize macOS (ARM64)
+    name: Sign and Notarize / macOS (ARM64)
     needs: [prepare, cli]
     runs-on: ubuntu-24.04-arm
     environment: release
@@ -217,7 +217,7 @@ jobs:
           compression-level: 0
 
   linux:
-    name: Build Linux (${{ matrix.arch }})
+    name: Build / Linux (${{ matrix.arch }})
     needs: prepare
     strategy:
       fail-fast: false
@@ -307,7 +307,7 @@ jobs:
           compression-level: 0
 
   windows-sdk:
-    name: Prepare the Windows SDK and runtime
+    name: Prepare / Windows SDK and Runtime
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -321,7 +321,7 @@ jobs:
       - uses: ./.github/actions/fork-xwin
 
   windows:
-    name: Build Windows (${{ matrix.arch }})
+    name: Build / Windows (${{ matrix.arch }})
     needs: [prepare, windows-sdk]
     strategy: &windows-targets
       fail-fast: false
@@ -386,7 +386,7 @@ jobs:
           overwrite: true
 
   windows-package:
-    name: Package Windows (${{ matrix.arch }})
+    name: Package / Windows (${{ matrix.arch }})
     needs: [prepare, windows]
     strategy: *windows-targets
     runs-on: ubuntu-latest
@@ -428,7 +428,7 @@ jobs:
       - *upload-archive
 
   windows-verify:
-    name: Check Windows package (${{ matrix.arch }})
+    name: Verify / Windows (${{ matrix.arch }})
     needs: [prepare, windows-package]
     strategy: *windows-targets
     runs-on: ${{ matrix.runner }}
@@ -442,7 +442,7 @@ jobs:
         run: ./bin/codex.exe --version | grep -Fx "codex-cli ${{ needs.prepare.outputs.version }}"
 
   publish:
-    name: Publish packages
+    name: Publish / Packages
     needs: [prepare, sign, linux, windows-package, windows-verify]
     runs-on: ubuntu-latest
     environment: sync

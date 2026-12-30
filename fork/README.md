@@ -709,7 +709,7 @@ Both Linux targets compile on ARM64 runners. For x86-64, the setup installs a pi
 
 The setup caches the finished OpenSSL and libcap libraries for each target. A change to the setup scripts or the pinned cross-compiler compiles both libraries again.
 
-On pull requests, **Fork edit count** prints the number of upstream Rust files that the fork edits, the number of edit locations, and the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
+On pull requests, **Fork Edit Count** prints the number of upstream Rust files that the fork edits, the number of edit locations, and the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
 
 Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
 
@@ -721,7 +721,7 @@ For each target, [Release Downloader](https://github.com/robinraju/release-downl
 
 [Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux and Windows signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 
-**Import release**, **Prepare version**, and **Update release status** share the `fork-status` concurrency group. GitHub Actions runs one of these jobs at a time. Each job can finish reading and updating `status.json` through [Record Codex status](../.github/actions/fork-status/action.yml) before the next job starts. GitHub rejects a write if the file has changed since the job read it.
+**Import / Release**, **Prepare / Version**, and **Update / Release Status** share the `fork-status` concurrency group. GitHub Actions runs one of these jobs at a time. Each job can finish reading and updating `status.json` through [Record Codex status](../.github/actions/fork-status/action.yml) before the next job starts. GitHub rejects a write if the file has changed since the job read it.
 
 [Release status](../.github/workflows/fork-release-status.yml) uses the commit and attempt from GitHub’s completion event. On success, it reports a published version when GitHub’s latest release targets that commit. On failure, it reports **Release failed** and includes job and step details when available. It skips canceled runs.
 
