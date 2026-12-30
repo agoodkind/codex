@@ -183,9 +183,6 @@ impl TranscriptView {
         let Some((_, focused)) = &self.disclosure.focused else {
             return;
         };
-        let Some(control) = layout.disclosure_row() else {
-            return;
-        };
         let selected = layout.tool_controls().find(|(_, id)| focused.contains(id));
         let first = selected.is_some();
         if selected.is_some_and(|(at, _)| at != row)
@@ -193,7 +190,7 @@ impl TranscriptView {
         {
             return;
         }
-        if row == control || first {
+        if layout.is_control_row(row) || first {
             let columns = layout.disclosure_columns(row);
             buf.set_style(
                 Rect::new(
@@ -232,8 +229,9 @@ impl TranscriptView {
             return None;
         }
         let visible = self.visible_row(point.y)?;
-        let control = visible.layout.disclosure_row()?;
-        if visible.row != control && visible.layout.tool_control(visible.row).is_none() {
+        if !visible.layout.is_control_row(visible.row)
+            && visible.layout.tool_control(visible.row).is_none()
+        {
             return None;
         }
         // [ag] A click on a link must leave the disclosure unchanged.
@@ -263,7 +261,7 @@ impl TranscriptView {
         let Some((visible, _)) = self.disclosure_at((column, row).into()) else {
             return false;
         };
-        let ids = if visible.layout.disclosure_row() == Some(visible.row) {
+        let ids = if visible.layout.is_control_row(visible.row) {
             &visible.activity_ids[..]
         } else if let Some(id) = visible.layout.tool_control(visible.row) {
             std::slice::from_ref(id)

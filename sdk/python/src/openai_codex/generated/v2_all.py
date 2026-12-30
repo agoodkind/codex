@@ -7842,6 +7842,32 @@ class TurnItemsView(Enum):
     full = "full"
 
 
+class TurnModelSwitchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    effort: Annotated[
+        ReasoningEffort | None,
+        Field(
+            description="Selecting a model without an effort applies that model's default effort."
+        ),
+    ] = None
+    model: str | None = None
+    model_provider: Annotated[
+        str | None,
+        Field(alias="modelProvider", description="A provider change requires an explicit model."),
+    ] = None
+    service_tier: Annotated[
+        str | None,
+        Field(
+            alias="serviceTier",
+            description="Omit this field to preserve the speed or send null to clear it.",
+        ),
+    ] = None
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
 class TurnModerationMetadataNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12010,6 +12036,13 @@ class CommandExecutionThreadItem(BaseModel):
     ] = None
     exit_code: Annotated[
         int | None, Field(alias="exitCode", description="The command's exit code.")
+    ] = None
+    git_branch: Annotated[
+        str | None,
+        Field(
+            alias="gitBranch",
+            description="[ag] Preserve the branch that Codex observed when the command finished.",
+        ),
     ] = None
     id: str
     plugin_id: Annotated[

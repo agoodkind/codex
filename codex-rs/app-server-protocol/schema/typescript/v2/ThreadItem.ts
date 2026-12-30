@@ -58,7 +58,11 @@ kind?: FunctionCallOutputKind | null,
 /**
  * A delivery to an active turn can be a prompt, but cannot open its summary.
  */
-isSteer?: boolean, output: FunctionCallOutputBody, } | { "type": "plan", id: string, text: string, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution", id: string,
+isSteer?: boolean, output: FunctionCallOutputBody, } | { "type": "plan", id: string, text: string, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution",
+/**
+ * [ag] Preserve the branch that Codex observed when the command finished.
+ */
+gitBranch?: string, id: string,
 /**
  * Trusted first-party plugin id when this command resolves to one plugin script.
  */

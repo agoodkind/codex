@@ -13,7 +13,14 @@ fn ag_inline_tool_images_follow_their_call_without_opening_paths() {
         body.image(data.into());
     }
     body.control("command:second".into(), "▸ Second call".into());
-    let layout = body.layout(Detail::Nested, Vec::new(), 40, None, "▾ Tools".into());
+    let layout = body.layout(
+        Detail::Nested,
+        Vec::new(),
+        40,
+        None,
+        "▾ Tools".into(),
+        /*outcomes*/ false,
+    );
     let layout = layout
         .refresh_live_images(ImageProtocol::Kitty, None, &mut cache)
         .unwrap();

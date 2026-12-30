@@ -306,6 +306,7 @@ pub(super) fn completed_item(
         EventMsg::ExecCommandEnd(event) => Some((
             TurnItem::CommandExecution(CommandExecutionItem {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: event.call_id.clone(),

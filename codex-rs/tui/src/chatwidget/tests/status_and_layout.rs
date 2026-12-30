@@ -6913,6 +6913,7 @@ async fn chatwidget_exec_and_status_layout_vt100_snapshot() {
         &mut chat,
         AppServerThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "c1".into(),
@@ -6933,6 +6934,7 @@ async fn chatwidget_exec_and_status_layout_vt100_snapshot() {
         &mut chat,
         AppServerThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: "c1".into(),

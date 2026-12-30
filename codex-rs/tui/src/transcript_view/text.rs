@@ -90,6 +90,7 @@ pub(super) mod tools; // [ag] Keep per-call controls outside the source text.
 
 #[derive(Clone, Copy, PartialEq)]
 enum DisclosureAnchor {
+    Outcome,
     Activity(usize),
     Block,
     Turn,
@@ -100,6 +101,7 @@ struct DisclosureControl {
     label: String,
     line: Box<HyperlinkLine>,
     row: usize,
+    height: usize,
 }
 
 struct TextRow {
@@ -326,6 +328,14 @@ impl TextLayout {
         self.with_control(Box::new(label), DisclosureAnchor::Activity(source_offset))
     }
 
+    pub(super) fn with_group_header(self, label: HyperlinkLine, outcomes: bool) -> Self {
+        if outcomes {
+            self.with_control(Box::new(label), DisclosureAnchor::Outcome)
+        } else {
+            self.with_control_line(label, 0)
+        }
+    }
+
     pub(super) fn with_turn_disclosure(self, label: String) -> Self {
         self.with_control(Box::new(label.into()), DisclosureAnchor::Turn)
     }
@@ -346,7 +356,7 @@ impl TextLayout {
             return self;
         }
         if let Some(control) = self.disclosure_control.take() {
-            self.rows.remove(control.row);
+            self.rows.drain(control.row..control.row + control.height);
             if control.anchor == DisclosureAnchor::Turn {
                 self.rows.remove(control.row - 1);
             }
@@ -355,7 +365,7 @@ impl TextLayout {
             DisclosureAnchor::Activity(offset) => {
                 self.text.floor_char_boundary(offset.min(self.text.len()))
             }
-            DisclosureAnchor::Block => 0,
+            DisclosureAnchor::Block | DisclosureAnchor::Outcome => 0,
             DisclosureAnchor::Turn => self.text.len(),
         };
         let mut control_row = self
@@ -364,7 +374,7 @@ impl TextLayout {
             .rposition(|row| row.source.end <= source_offset)
             .map_or(/*default*/ 0, |row| row + 1);
         let indent = match anchor {
-            DisclosureAnchor::Activity(_) | DisclosureAnchor::Block => {
+            DisclosureAnchor::Activity(_) | DisclosureAnchor::Outcome | DisclosureAnchor::Block => {
                 usize::from(disclosure_indent(self.width))
             }
             DisclosureAnchor::Turn => {
@@ -378,15 +388,18 @@ impl TextLayout {
                 0
             }
         };
-        let displayed = control::display_line(&line, anchor, indent, self.width);
-        self.insert_presentation_row(control_row, source_offset, indent, displayed);
+        let displayed = control::display_rows(&line, anchor, indent, self.width);
+        let height = displayed.len();
+        for (offset, row) in displayed.into_iter().enumerate() {
+            self.insert_presentation_row(control_row + offset, source_offset, indent, row);
+        }
         if let Some((_, command)) = &self.first_command {
             let indent = detail::Detail::Nested.bar_column(self.width);
             let line = truncate_line_with_ellipsis_if_overflow(
                 Line::from(format!("{}{command}", " ".repeat(indent))).dim(),
                 usize::from(self.width),
             );
-            self.insert_presentation_row(control_row + 1, source_offset, indent, line);
+            self.insert_presentation_row(control_row + height, source_offset, indent, line);
         }
         self.disclosure = true;
         self.disclosure_control = Some(DisclosureControl {
@@ -394,6 +407,7 @@ impl TextLayout {
             label,
             line,
             row: control_row,
+            height,
         });
         self
     }
@@ -892,6 +906,12 @@ impl TextLayout {
 
     pub(super) fn disclosure_row(&self) -> Option<usize> {
         self.disclosure_control.as_ref().map(|control| control.row)
+    }
+
+    pub(super) fn is_control_row(&self, row: usize) -> bool {
+        self.disclosure_control
+            .as_ref()
+            .is_some_and(|c| (c.row..c.row + c.height).contains(&row))
     }
 
     pub(super) fn disclosure_columns(&self, index: usize) -> Range<u16> {

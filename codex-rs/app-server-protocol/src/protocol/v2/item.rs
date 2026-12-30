@@ -429,6 +429,10 @@ pub enum ThreadItemPayload {
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
     CommandExecution {
+        /// [ag] Preserve the branch that Codex observed when the command finished.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        git_branch: Option<String>,
         #[serde(skip)]
         #[schemars(skip)]
         #[ts(skip)]
@@ -1089,6 +1093,7 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                 Self::CommandExecution {
                     id: command.id,
                     model_context: command.model_context,
+                    git_branch: command.git_branch,
                     sandbox_type: command.sandbox_type,
                     executor_environment_id: command.executor_environment_id,
                     plugin_id: command.plugin_id,

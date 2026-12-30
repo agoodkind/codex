@@ -13,6 +13,7 @@ fn agent_status_uses_bounded_buffered_activity() {
             "turn-1".to_string(),
             ThreadItemPayload::CommandExecution {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: "command-1".to_string(),

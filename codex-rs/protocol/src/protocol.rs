@@ -6327,6 +6327,7 @@ mod tests {
             started_at_ms: 10,
             item: TurnItem::CommandExecution(CommandExecutionItem {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: "exec-1".into(),
@@ -6354,6 +6355,7 @@ mod tests {
             completed_at_ms: 20,
             item: TurnItem::CommandExecution(CommandExecutionItem {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: "exec-1".into(),

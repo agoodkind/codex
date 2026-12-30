@@ -130,7 +130,7 @@ impl TurnRow {
         } else {
             "▸"
         };
-        layout.with_control_line(group.header(arrow), 0)
+        layout.with_group_header(group.header(arrow), !group.summary.outcomes.is_empty())
     }
 }
 
@@ -272,6 +272,7 @@ impl TurnDetails {
         let mut plan_answer = None;
         let mut hidden_count = 0;
         let mut searches = std::collections::HashSet::new();
+        let mut git = git_operations::Turn::default();
         for (index, cell) in cells.iter().enumerate().rev() {
             if crate::thread_transcript::is_hidden_activity_detail(cell) {
                 continue;
@@ -300,7 +301,7 @@ impl TurnDetails {
                 .into_iter()
                 .flat_map(ExecCell::iter_calls)
                 .filter(|call| !call.is_user_shell_command())
-                .flat_map(git_operations::detect)
+                .flat_map(|call| git.detect(call))
                 .collect();
             // A new PR stays visible even when the whole turn folds.
             if outcomes.iter().any(|op| op.verb == "created") {

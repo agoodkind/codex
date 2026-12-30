@@ -1035,6 +1035,7 @@ pub(super) fn begin_exec_with_source(
         .collect();
     let item = AppServerThreadItemPayload::CommandExecution {
         model_context: None,
+        git_branch: None,
         sandbox_type: None,
         executor_environment_id: None,
         id: call_id.to_string(),
@@ -1063,6 +1064,7 @@ pub(crate) fn begin_unified_exec_startup(
     let command = vec!["bash".to_string(), "-lc".to_string(), raw_cmd.to_string()];
     let item = AppServerThreadItemPayload::CommandExecution {
         model_context: None,
+        git_branch: None,
         sandbox_type: None,
         executor_environment_id: None,
         id: call_id.to_string(),
@@ -1310,6 +1312,7 @@ pub(super) fn end_exec(
         chat,
         AppServerThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id,

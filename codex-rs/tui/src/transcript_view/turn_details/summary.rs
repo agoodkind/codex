@@ -2,6 +2,7 @@
 use super::ToolGroup;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::transcript_view::git_operations::Outcome;
+use crate::transcript_view::git_operations::Part;
 use itertools::Itertools;
 use ratatui::style::Stylize;
 use ratatui::text::Span;
@@ -118,22 +119,19 @@ impl ToolGroup {
             .rev()
             .sorted_by_key(|op| op.category)
         {
-            if op.category == 1 && !branches.insert(&op.target) {
+            if op.category == 1 && !branches.insert(&op.parts) {
                 continue;
             }
-            let verb = match op.verb {
-                "created" if !op.target.starts_with("PR #") => "created PR",
-                "pushed to" => "pushed to branch",
-                verb => verb,
-            };
-            clause(&mut line, format!("{verb} "));
-            let label = Span::raw(single_line(&op.target)).bold();
-            let label = if op.url.is_some() {
-                label.underlined()
-            } else {
-                label
-            };
-            line.push_span(label, op.url.as_deref());
+            clause(&mut line, format!("{} ", op.verb));
+            for part in &op.parts {
+                match part {
+                    Part::Text(text) => line.push_span(Span::raw(*text), None),
+                    Part::Name(name) => line.push_span(Span::raw(single_line(name)).bold(), None),
+                    Part::Link(name, url) => {
+                        line.push_span(Span::raw(single_line(name)).bold().underlined(), Some(url))
+                    }
+                }
+            }
         }
         let text = self.remaining();
         if !text.is_empty() {

@@ -33,7 +33,10 @@ fn ag_created_pr_survives_turn_collapse_and_replay() {
     ];
     let mut view = TranscriptView::default();
     let screen = strip_osc8(&parked_screen(&mut view, &cells, None));
-    assert!(screen.contains("▸ Created PR configs#1624"), "{screen}");
+    assert!(
+        screen.contains("▸ Created PR example/configs#1624"),
+        "{screen}"
+    );
     cells.push(command(
         "fallback",
         "gh pr create",
@@ -52,7 +55,7 @@ fn ag_created_pr_survives_turn_collapse_and_replay() {
             screen.contains("Worked for") && !screen.contains("git status"),
             "{screen}"
         );
-        assert_eq!(screen.matches("Created PR configs#1624").count(), 1);
+        assert_eq!(screen.matches("Created PR example/configs#1624").count(), 1);
         assert!(screen.contains("Created PR #17"), "{screen}");
         let point = chat
             .area
@@ -89,7 +92,7 @@ fn ag_git_outcomes_exclude_generic_command_counts() {
     view.sync_turn_details(&cells, true, None);
     let screen = text(&render(&mut view, &cells, 90, 8));
     assert!(
-        screen.contains("Committed a1b2c3, pushed to branch fix/foo, ran 1 command"),
+        screen.contains("Committed a1b2c3 to main, pushed main to fix/foo, ran 1 command"),
         "{screen}"
     );
 }
@@ -114,7 +117,11 @@ fn ag_pr_actions_link_the_correct_repository_in_mixed_groups() {
     view.sync_turn_details(&cells, true, None);
     let screen = strip_osc8(&turn_screen(&mut view, &cells));
     assert!(
-        screen.contains("Merged codex#16, called cargo and web search"),
+        screen
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("Merged PR example/codex#16, called cargo and web search"),
         "{screen}"
     );
     assert!(
@@ -122,6 +129,49 @@ fn ag_pr_actions_link_the_correct_repository_in_mixed_groups() {
             .positions()
             .any(|p| view.link_at(p.x, p.y).as_deref() == Some(url))
     );
+}
+
+#[test]
+fn ag_wrapped_edit_keeps_the_link_and_expands_the_original_command() {
+    let url = "https://github.com/example/widgets/pull/42";
+    let cells = vec![
+        command(
+            "edit",
+            "gh pr edit 42 -t new -b details --add-label bug",
+            url,
+        ),
+        command("status", "git status", ""),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    for width in [100, 38, 100] {
+        let screen = strip_osc8(&text(&render(&mut view, &cells, width, 14)));
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words.contains("Updated the title and description of PR"),
+            "{screen}"
+        );
+        assert!(
+            words.contains("and added label bug, ran 1 command"),
+            "{screen}"
+        );
+        let linked_columns = view
+            .area
+            .positions()
+            .filter(|p| view.link_at(p.x, p.y).as_deref() == Some(url))
+            .count();
+        assert_eq!(linked_columns, "example/widgets#42".len(), "{screen}");
+        let link = view
+            .area
+            .positions()
+            .find(|p| view.link_at(p.x, p.y).as_deref() == Some(url))
+            .expect("PR link");
+        if width == 38 {
+            assert!(view.toggle_disclosure_at(&cells, 4, link.y));
+            assert!(text(&render(&mut view, &cells, width, 14)).contains("gh pr edit 42"));
+            assert!(view.toggle_disclosure_at(&cells, 4, link.y));
+        }
+    }
 }
 
 #[test]
@@ -143,4 +193,32 @@ fn ag_named_tools_count_distinct_names_in_call_order() {
         let screen = turn_screen(&mut view, &cells);
         assert!(screen.contains(expected), "{screen}");
     }
+}
+
+#[test]
+fn ag_merge_uses_the_matching_github_confirmation_on_replay() {
+    let url = "https://github.com/acme/widgets/pull/42";
+    let cells = vec![
+        command("merge", "gh pr merge 42 -R acme/widgets --merge", ""),
+        command(
+            "view",
+            "gh pr view 42 --json url,headRefName,baseRefName,state",
+            &format!(
+                r#"{{"url":"{url}","headRefName":"feature/login","baseRefName":"main","state":"MERGED"}}"#
+            ),
+        ),
+        command("other", "gh pr merge 42 -R other/widgets --merge", ""),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    let screen = strip_osc8(&text(&render(&mut view, &cells, 120, 8)));
+    assert!(
+        screen.contains("Merged feature/login into main (PR acme/widgets#42), ran 2 commands"),
+        "{screen}"
+    );
+    assert!(
+        view.area
+            .positions()
+            .any(|p| view.link_at(p.x, p.y).as_deref() == Some(url))
+    );
 }

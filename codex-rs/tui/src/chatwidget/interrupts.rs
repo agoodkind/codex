@@ -216,6 +216,7 @@ mod tests {
     fn command_execution(call_id: &str) -> ThreadItemPayload {
         ThreadItemPayload::CommandExecution {
             model_context: None,
+            git_branch: None,
             sandbox_type: None,
             executor_environment_id: None,
             id: call_id.to_string(),

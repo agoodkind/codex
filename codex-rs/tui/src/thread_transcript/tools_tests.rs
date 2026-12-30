@@ -15,6 +15,7 @@ fn command_item(status: CommandExecutionStatus) -> ThreadItemPayload {
         plugin_id: None,
         script_path: None,
         model_context: None,
+        git_branch: None,
         sandbox_type: None,
         executor_environment_id: None,
         command: "cargo check".to_string(),

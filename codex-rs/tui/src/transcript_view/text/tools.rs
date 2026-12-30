@@ -70,6 +70,7 @@ impl ToolBody {
         width: u16,
         first: Option<(String, String)>,
         header: HyperlinkLine,
+        outcomes: bool,
     ) -> TextLayout {
         let block = detail::Block {
             depth,
@@ -78,7 +79,7 @@ impl ToolBody {
         self.logical.extend(logical_lines(&auxiliary));
         let mut layout = TextLayout::from_logical(self.logical, width, block);
         layout.first_command = first;
-        layout = layout.with_control_line(header, 0);
+        layout = layout.with_group_header(header, outcomes);
         layout.tools = self.rows;
         layout.place_tool_rows();
         layout
@@ -92,7 +93,9 @@ impl TextLayout {
         }
         let mut tools = std::mem::take(&mut self.tools);
         let header = self.disclosure_row().unwrap_or_default();
-        let mut row = header + 1 + usize::from(self.first_command.is_some());
+        let mut row = header
+            + self.disclosure_control.as_ref().map_or(1, |c| c.height)
+            + usize::from(self.first_command.is_some());
         let mut offset = 0;
         let mut prev = 0;
         for tool in &mut tools {
@@ -147,7 +150,12 @@ impl TextLayout {
         let header = self.disclosure_row().unwrap_or_default();
         self.first_command
             .iter()
-            .map(move |(id, _)| (header + 1, id))
+            .map(move |(id, _)| {
+                (
+                    header + self.disclosure_control.as_ref().map_or(1, |c| c.height),
+                    id,
+                )
+            })
             .chain(
                 self.tools
                     .iter()

@@ -492,6 +492,7 @@ fn command(id: &str) -> ThreadItemPayload {
         sandbox_type: None,
         executor_environment_id: None,
         model_context: None,
+        git_branch: None,
         id: id.to_string(),
         plugin_id: None,
         script_path: None,

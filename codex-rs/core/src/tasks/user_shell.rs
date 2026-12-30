@@ -137,6 +137,7 @@ pub(crate) async fn execute_user_shell_command(
             turn_context.as_ref(),
             &TurnItem::CommandExecution(CommandExecutionItem {
                 model_context: None,
+                git_branch: None,
                 sandbox_type: None,
                 executor_environment_id: None,
                 id: call_id.clone(),
@@ -205,6 +206,7 @@ pub(crate) async fn execute_user_shell_command(
                     turn_context.as_ref(),
                     TurnItem::CommandExecution(CommandExecutionItem {
                         model_context: None,
+                        git_branch: None,
                         sandbox_type: None,
                         executor_environment_id: None,
                         id: call_id,
@@ -230,6 +232,7 @@ pub(crate) async fn execute_user_shell_command(
                     turn_context.as_ref(),
                     TurnItem::CommandExecution(CommandExecutionItem {
                         model_context: None,
+                        git_branch: None,
                         sandbox_type: Some(SandboxType::None),
                         executor_environment_id: None,
                         id: call_id.clone(),
@@ -272,6 +275,7 @@ pub(crate) async fn execute_user_shell_command(
                     turn_context.as_ref(),
                     TurnItem::CommandExecution(CommandExecutionItem {
                         model_context: None,
+                        git_branch: None,
                         sandbox_type: None,
                         executor_environment_id: None,
                         id: call_id,
