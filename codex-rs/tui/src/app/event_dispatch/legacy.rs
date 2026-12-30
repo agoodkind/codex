@@ -360,8 +360,8 @@ impl App {
                     /*inc*/ 1,
                     &[("source", source)],
                 );
-                self.chat_widget
-                    .add_plain_history_lines(vec!["/fork".magenta().into()]);
+                let command = self.chat_widget.fork_command_label();
+                self.chat_widget.add_plain_history_lines(vec![command.magenta().into()]);
                 if let Some(thread_id) = self.chat_widget.thread_id() {
                     let side = self.threads.side_threads.get(&thread_id);
                     let from_side = side.is_some();
@@ -369,7 +369,7 @@ impl App {
                         || side.is_some_and(|side| side.close_request.is_some()
                             || self.current_displayed_thread_id() != Some(thread_id))
                     {
-                        self.chat_widget.add_error_message("Select an open side chat before forking.".into());
+                        self.chat_widget.add_error_message("Select an open side chat before continuing.".into());
                         return Ok(AppRunControl::Continue);
                     }
                     if self.threads.pending_server_profiles.contains_key(&thread_id) {
@@ -481,7 +481,11 @@ impl App {
                                         self.chat_widget.add_error_message(err);
                                     }
                                     self.chat_widget.add_info_message(
-                                        "Fork created. You can continue here.".to_string(),
+                                        if from_side {
+                                            "This side chat now has its own saved session.".to_string()
+                                        } else {
+                                            "Fork created. You can continue here.".to_string()
+                                        },
                                         /*hint*/ None,
                                     );
                                 }
@@ -495,7 +499,8 @@ impl App {
                         Err(err) if err.chain().any(|cause| cause
                             .downcast_ref::<codex_app_server_client::TypedRequestError>()
                             .is_some_and(crate::app_server_session::user_message_submission::server_updating)) => {
-                            self.chat_widget.add_info_message("This server cannot fork a chat during an update. Try /fork after the update finishes.".into(), None);
+                            let message = self.chat_widget.fork_retry_message();
+                            self.chat_widget.add_info_message(message.into(), None);
                         }
                         Err(err) => {
                             self.chat_widget.add_error_message(format!(

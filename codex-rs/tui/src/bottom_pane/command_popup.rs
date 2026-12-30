@@ -392,6 +392,10 @@ impl WidgetRef for CommandPopup {
     }
 }
 
+// [ag] Check side chat command discovery separately from upstream tests.
+#[cfg(test)]
+mod side_session_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

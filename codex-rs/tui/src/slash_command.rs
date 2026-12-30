@@ -37,6 +37,8 @@ pub enum SlashCommand {
     Delete,
     Resume,
     Fork,
+    // [ag] Continue a side chat in its own saved session.
+    Continue,
     Worktree,
     App,
     Init,
@@ -120,6 +122,7 @@ impl SlashCommand {
             SlashCommand::Delete => "permanently delete this session",
             SlashCommand::Clear => "clear the terminal and start a new chat",
             SlashCommand::Fork => "fork the current chat",
+            SlashCommand::Continue => "continue this side chat in its own saved session",
             SlashCommand::Worktree => "start or continue a conversation in a new worktree",
             SlashCommand::App => "continue this session in the Desktop app",
             SlashCommand::Quit | SlashCommand::Exit => "exit Codex",
@@ -203,6 +206,7 @@ impl SlashCommand {
                 | SlashCommand::New
                 | SlashCommand::Clear
                 | SlashCommand::Fork
+                | SlashCommand::Continue
                 | SlashCommand::Plan
                 | SlashCommand::Goal
                 | SlashCommand::Voice
@@ -229,7 +233,7 @@ impl SlashCommand {
             self,
             SlashCommand::Model
                 | SlashCommand::Config
-                | SlashCommand::Fork
+                | SlashCommand::Continue
                 | SlashCommand::Copy
                 | SlashCommand::Archive
                 | SlashCommand::Dot
@@ -254,7 +258,10 @@ impl SlashCommand {
 
     /// Switching away from a running turn requires a resumable source thread.
     pub(crate) fn switches_session(self) -> bool {
-        matches!(self, Self::New | Self::Resume | Self::Clear | Self::Fork)
+        matches!(
+            self,
+            Self::New | Self::Resume | Self::Clear | Self::Fork | Self::Continue
+        )
     }
 
     /// These commands start a turn or change how the next turn runs.
@@ -322,6 +329,7 @@ impl SlashCommand {
             | SlashCommand::Export
             | SlashCommand::Clear
             | SlashCommand::Fork
+            | SlashCommand::Continue
             | SlashCommand::New
             | SlashCommand::Resume
             | SlashCommand::Model

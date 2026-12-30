@@ -130,6 +130,19 @@ async fn ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages() {
 }
 
 #[tokio::test]
+async fn ag_queued_side_chat_fork_with_title_shows_continue_hint() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_side_conversation_active(/*active*/ true);
+
+    let result = chat.submit_queued_slash_prompt(UserMessage::from("/fork Release notes").into());
+
+    assert_matches!(result, QueueDrain::Continue);
+    assert!(drain_insert_history(&mut events).iter().any(|lines| {
+        lines_to_single_string(lines).contains("Use /continue to start a separate saved session.")
+    }));
+}
+
+#[tokio::test]
 async fn ag_up_restores_a_command_and_separate_draft_as_literal_text() {
     let (mut chat, _rx, mut ops) = running_chat().await;
     send(&mut chat, "/compact", TAB);

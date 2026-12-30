@@ -196,13 +196,19 @@ async fn check_side_chat_model(storage: SideChatStorage) -> Result<()> {
 fn ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab() -> Result<()> {
     super::session_lifecycle_requests::run_embedded_tui_scenario("side-chat-fork", async || {
         for storage in [SideChatStorage::Attached, SideChatStorage::Temporary] {
-            time::timeout(Duration::from_secs(15), check_side_chat_fork(storage)).await??;
+            for named in [false, true] {
+                time::timeout(
+                    Duration::from_secs(15),
+                    check_side_chat_fork(storage, named),
+                )
+                .await??;
+            }
         }
         Ok(())
     })
 }
 
-async fn check_side_chat_fork(storage: SideChatStorage) -> Result<()> {
+async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<()> {
     use core_test_support::streaming_sse::StreamingSseChunk;
     use core_test_support::streaming_sse::start_streaming_sse_server;
     use tokio::sync::oneshot;
@@ -251,10 +257,27 @@ async fn check_side_chat_fork(storage: SideChatStorage) -> Result<()> {
         crate::bottom_pane::QueuedInputAction::Plain,
         Vec::new(),
     ));
-    let command = match storage {
-        SideChatStorage::Attached => "/fork Independent",
-        SideChatStorage::Temporary => "/fork",
+    let (old_command, command) = if named {
+        ("/fork Independent", "/continue Independent")
+    } else {
+        ("/fork", "/continue")
     };
+    app.chat_widget.apply_external_edit(old_command.into());
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    assert_eq!(app.current_displayed_thread_id(), Some(child));
+    assert!(app.threads.side_threads[&child].close_request.is_none());
+    assert!(app.chat_widget.is_agent_turn_running());
+    assert!(app.chat_widget.has_queued_follow_up_messages());
+    assert!(
+        app.transcript_cells
+            .iter()
+            .flat_map(|cell| cell.display_lines(/*width*/ 100))
+            .any(|line| line
+                .to_string()
+                .contains("Use /continue to start a separate saved session."))
+    );
+
     app.chat_widget.apply_external_edit(command.into());
     app.chat_widget.handle_key_event(KeyCode::Enter.into());
     drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
@@ -278,8 +301,10 @@ async fn check_side_chat_fork(storage: SideChatStorage) -> Result<()> {
     );
     assert!(!thread.ephemeral);
     assert_eq!(thread.attached_to_thread_id, None);
-    if storage == SideChatStorage::Attached {
+    if named {
         assert_eq!(thread.name.as_deref(), Some("Independent"));
+    }
+    if storage == SideChatStorage::Attached {
         let saved = server
             .list_saved_side_chats(parent, app.config.codex_home.as_path())
             .await?;
@@ -503,7 +528,7 @@ async fn ag_failed_side_chat_fork_preserves_queued_input() -> Result<()> {
         &mut events
     ))
     .await?;
-    app.chat_widget.insert_str("/fork");
+    app.chat_widget.insert_str("/continue");
     app.chat_widget.handle_key_event(KeyCode::Enter.into());
     drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
     assert!(
