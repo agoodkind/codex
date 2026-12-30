@@ -12,6 +12,10 @@ use pretty_assertions::assert_eq;
 #[path = "model_defaults_tests/model_switch.rs"]
 mod model_switch;
 
+// [ag] Check how model selection returns to chat or settings.
+#[path = "model_defaults_tests/model_config.rs"]
+mod model_config;
+
 #[tokio::test]
 async fn ag_provider_picker_switches_identical_model_on_an_empty_chat_after_confirmation()
 -> Result<()> {

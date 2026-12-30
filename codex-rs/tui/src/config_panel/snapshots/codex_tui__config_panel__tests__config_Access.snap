@@ -1,0 +1,20 @@
+---
+source: tui/src/config_panel/config_panel_tests.rs
+expression: "render(&panel, 140)"
+---
+
+  Configuration
+  Changes save automatically
+
+   Appearance   Notifications   Input   Sessions   Text selection   Models   Access
+
+› Prompt hooks             0 selected ›         Choose which environment variables local prompt hooks can read
+
+
+
+
+
+
+
+
+  left/right group · / search · enter open · esc clear search/close

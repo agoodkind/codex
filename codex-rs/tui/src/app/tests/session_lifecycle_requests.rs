@@ -3401,7 +3401,11 @@ async fn reopening_disconnected_cloud_thread_resumes_only_unsent_input() -> Resu
 
 #[tokio::test]
 async fn cloud_resume_picker_reconciles_admitted_steers() -> Result<()> {
-    cloud_resume_picker_case(/*prefix*/ None).await?;
+    cloud_resume_picker_case(/*prefix*/ None).await
+}
+
+#[tokio::test]
+async fn cloud_resume_model_picker_reconciles_admitted_steers() -> Result<()> {
     cloud_resume_picker_case(Some("Live")).await
 }
 
@@ -4255,11 +4259,14 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
             .to_owned()
     };
     let highlighted = if prefix.is_some() {
-        for _ in 0..2 {
-            app.chat_widget.apply_external_edit(String::new());
-            app.chat_widget
-                .handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
-        }
+        // [ag] Start the picker case with its own follow-up. Cloud protects unconfirmed
+        // messages from keyboard recall after the preceding recovery.
+        app.chat_widget.restore_thread_input_state(
+            None,
+            crate::chatwidget::ThreadInputStateRestoreMode {
+                preserve_in_flight_turn: true,
+            },
+        );
         assert!(app.chat_widget.queued_user_message_texts().is_empty());
         app.chat_widget.queue_user_message_with_options(
             FOLLOW_UP.to_string().into(),
@@ -4270,6 +4277,7 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
             .clear_account_models(/*except_provider*/ None);
         app.chat_widget
             .dispatch_command(crate::slash_command::SlashCommand::Model);
+        app.chat_widget.open_current_model_for_test(&mut events);
         let request = std::iter::from_fn(|| events.try_recv().ok())
             .find_map(|event| match event {
                 AppEvent::FetchModels { request_id } => Some(request_id),
@@ -4306,6 +4314,9 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
     if let Some(highlighted) = highlighted {
         assert_eq!(model_row(&app.chat_widget), highlighted);
         assert_eq!(app.chat_widget.queued_user_message_texts(), [FOLLOW_UP]);
+        assert!(follow_ups.try_recv().is_err());
+        app.chat_widget.handle_key_event(KeyCode::Esc.into());
+        assert!(render_bottom_popup(&app.chat_widget, 100).contains("Current model"));
         assert!(follow_ups.try_recv().is_err());
         app.chat_widget.handle_key_event(KeyCode::Esc.into());
         drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;

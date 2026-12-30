@@ -155,6 +155,7 @@ impl ChatWidget {
         }
         self.show_reconnecting();
         self.statusline_disconnected = true;
+        self.refresh_config_model();
         self.refresh_status_line();
     }
 

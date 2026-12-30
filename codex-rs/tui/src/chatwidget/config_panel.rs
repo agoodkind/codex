@@ -4,6 +4,7 @@ use super::ChatWidget;
 use crate::activation_key_guard::ActivationKeySuppression;
 use crate::config_panel::ConfigEditor;
 use crate::config_panel::ConfigEditorHandoff;
+use crate::config_panel::ConfigEntry;
 use crate::config_panel::ConfigPanel;
 use crate::config_panel::ConfigPanelStatus;
 use crate::config_panel::ConfigPanelUpdate;
@@ -11,13 +12,22 @@ use crate::config_panel::ConfigPreference;
 use crate::config_panel::ConfigToggle;
 use crossterm::event::KeyEvent;
 
+// [ag] Share the settings panel between /config and /model.
+mod models;
+
 impl ChatWidget {
+    #[cfg(test)]
     pub(crate) fn open_config_panel(&mut self) {
-        self.bottom_pane.show_view(Box::new(ConfigPanel::new(
+        self.show_config_panel(ConfigEntry::Config);
+    }
+
+    fn show_config_panel(&mut self, entry: ConfigEntry) {
+        self.bottom_pane.show_view(Box::new(ConfigPanel::for_entry(
             &self.config_panel_tui,
             self.app_event_tx.clone(),
             self.bottom_pane.list_keymap(),
             self.config_panel_status(),
+            entry,
         )));
     }
 
@@ -45,6 +55,7 @@ impl ChatWidget {
                         crate::config_panel::fork::Event::Open(page),
                     ));
             }
+            ConfigEditor::CurrentModel => self.open_model_popup(),
             ConfigEditor::ModelProviders => {
                 let (view, event) = crate::app::provider::loading();
                 self.bottom_pane.show_selection_view(view);
@@ -242,6 +253,7 @@ impl ChatWidget {
 
     fn config_panel_status(&self) -> ConfigPanelStatus {
         ConfigPanelStatus {
+            current_model: self.config_model_label(),
             workspace_pending: self.workspace_pending(),
             question_mode: self.local_settings.question_mode,
             keep_recent_percent: self.local_settings.keep_recent_percent,

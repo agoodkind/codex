@@ -141,6 +141,7 @@ impl ChatWidget {
         });
         self.bottom_pane
             .set_model_commands(description, commands, speeds);
+        self.refresh_config_model();
     }
 
     pub(crate) fn current_model_service_tier_commands(&self) -> Vec<ServiceTierCommand> {

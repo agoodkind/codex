@@ -24,6 +24,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::unbounded_channel;
 
 const STATUS: ConfigPanelStatus = ConfigPanelStatus {
+    current_model: Err("Reconnect to change the current model"),
     subagent_mode: None,
     question_mode: codex_config::config_toml::QuestionMode::Wait,
     keep_recent_percent: 0,
@@ -45,7 +46,10 @@ fn panel() -> (ConfigPanel, UnboundedReceiver<AppEvent>) {
             &Tui::default(),
             AppEventSender::new(tx),
             RuntimeKeymap::default_list(),
-            STATUS,
+            ConfigPanelStatus {
+                current_model: Ok("GPT-5 (High)".into()),
+                ..STATUS
+            },
         ),
         rx,
     )
@@ -77,6 +81,8 @@ fn ag_workspace_check_allows_keyboard_but_defers_provider_selection() {
     for (query, editor) in [
         ("Keyboard shortcuts", ConfigEditor::Keyboard),
         ("Model providers", ConfigEditor::ModelProviders),
+        ("Provider models", ConfigEditor::ModelProviders),
+        ("Current model", ConfigEditor::CurrentModel),
     ] {
         let (mut panel, mut events) = panel();
         let mut update = ConfigPanelUpdate {
@@ -84,6 +90,7 @@ fn ag_workspace_check_allows_keyboard_but_defers_provider_selection() {
             keymap: RuntimeKeymap::default_list(),
             status: ConfigPanelStatus {
                 workspace_pending: true,
+                current_model: Ok("GPT-5 (High)".into()),
                 ..STATUS
             },
             notice: None,
@@ -92,7 +99,7 @@ fn ag_workspace_check_allows_keyboard_but_defers_provider_selection() {
         panel.handle_key_event(KeyCode::Char('/').into());
         assert!(panel.handle_paste(query.into()));
         panel.handle_key_event(KeyCode::Enter.into());
-        if editor == ConfigEditor::ModelProviders {
+        if editor != ConfigEditor::Keyboard {
             assert!(events.try_recv().is_err());
             update.status.workspace_pending = false;
             panel.update_config_panel(&update);

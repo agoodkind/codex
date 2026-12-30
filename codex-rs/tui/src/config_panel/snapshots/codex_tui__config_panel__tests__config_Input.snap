@@ -6,19 +6,14 @@ expression: "render(&panel, 140)"
   Configuration
   Changes save automatically
 
-   Appearance   Notifications   Input   Sessions   Text selection   Fork
+   Appearance   Notifications   Input   Sessions   Text selection   Models   Access
 
 › Keyboard shortcuts       Configure ›          Browse actions and remap their keys
+  Stash draft              Edit shortcut ›      Change the keyboard shortcut for stashing and restoring drafts
   Start in Vim mode        [ ] Off              Start new composers in Vim mode and use /vim for the current composer
   Paste detection          [x] On               Recognize pasted-text bursts and keep multiline input together
   Mouse scroll speed       1× ›                 Adjust how far the fullscreen transcript scrolls with the mouse wheel
-
-
-
-
-
-
-
+  Prompt suggestions       On ›                 Choose whether to suggest a message, the acceptance key, and the model
 
 
 

@@ -226,6 +226,7 @@ impl SlashCommand {
         matches!(
             self,
             SlashCommand::Model
+                | SlashCommand::Config
                 | SlashCommand::Fork
                 | SlashCommand::Copy
                 | SlashCommand::Archive
