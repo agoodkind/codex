@@ -223,7 +223,7 @@ mod cli_update;
 use backend_threads::BackendThreads;
 pub(crate) mod backend_selection;
 pub(crate) mod backend_sessions;
-mod background_requests;
+pub(crate) mod background_requests;
 mod cloud_environments;
 mod cloud_open;
 mod cloud_rows;

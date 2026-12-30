@@ -2917,6 +2917,30 @@ class McpCommandResolveResponse(BaseModel):
     text: str
 
 
+class McpManageAction(Enum):
+    list = "list"
+    enable_project = "enableProject"
+    disable_project = "disableProject"
+    inherit = "inherit"
+    enable_user = "enableUser"
+    disable_user = "disableUser"
+    reconnect = "reconnect"
+    reconnect_loaded = "reconnectLoaded"
+    clear_authentication = "clearAuthentication"
+
+
+class McpManageTarget(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    environment_id: Annotated[str | None, Field(alias="environmentId")] = None
+    name: str
+    plugin_id: Annotated[str | None, Field(alias="pluginId")] = None
+    revision: Annotated[
+        str, Field(description="Identifies the registration displayed when the menu opened.")
+    ]
+
+
 class McpResourceReadTarget(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -10428,6 +10452,31 @@ class McpCommandListResponse(BaseModel):
     commands: list[McpCommand]
 
 
+class McpManageParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    action: McpManageAction
+    targets: list[McpManageTarget]
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
+class McpManagedServer(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    enabled: bool
+    enterprise: bool
+    location: str | None = None
+    oauth: bool
+    project_enabled: Annotated[bool | None, Field(alias="projectEnabled")] = None
+    restriction: str | None = None
+    source: str
+    status: McpServerConnectionStatus | None = None
+    target: McpManageTarget
+    user_enabled: Annotated[bool | None, Field(alias="userEnabled")] = None
+
+
 class McpResourceReadParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13205,6 +13254,15 @@ class ModelProviderConfigWriteRequest(BaseModel):
     params: ModelProviderConfigWriteParams
 
 
+class McpServerManageRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[Literal["mcpServer/manage"], Field(title="McpServer/manageRequestMethod")]
+    params: McpManageParams
+
+
 class McpServerStatusListRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13550,6 +13608,15 @@ class ListMcpServerStatusResponse(BaseModel):
             description="Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
         ),
     ] = None
+
+
+class McpManageResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    errors: list[str]
+    messages: list[str]
+    servers: list[McpManagedServer]
 
 
 class ModelProviderConfigWriteResponse(BaseModel):
@@ -15615,6 +15682,7 @@ class ClientRequest(
         | ExperimentalFeatureEnablementSetRequest
         | McpServerOauthLoginRequest
         | ConfigMcpServerReloadRequest
+        | McpServerManageRequest
         | McpServerStatusListRequest
         | McpServerCommandListRequest
         | McpServerCommandResolveRequest
@@ -15731,6 +15799,7 @@ class ClientRequest(
         | ExperimentalFeatureEnablementSetRequest
         | McpServerOauthLoginRequest
         | ConfigMcpServerReloadRequest
+        | McpServerManageRequest
         | McpServerStatusListRequest
         | McpServerCommandListRequest
         | McpServerCommandResolveRequest

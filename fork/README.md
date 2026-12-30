@@ -4,6 +4,25 @@ This fork adds MCP prompts and skills to the Codex CLI picker, suggests prompts,
 
 [GitHub Releases](https://github.com/agoodkind/codex/releases) lists the pull requests in each new release. The [archived changelog](CHANGELOG.md) covers earlier changes.
 
+## Manage MCP servers
+
+Open `/mcp` in a main chat or a saved or temporary side chat. Press **/** to search. Select a server to inspect its tools, prompts, skills, resources, and configuration. The **Actions** tab includes bulk changes and retries.
+
+| Command | Behavior |
+| --- | --- |
+| `/mcp enable <name>` or `/mcp disable <name>` | Codex changes the private setting for this project. Use `all` to change all eligible servers. |
+| `/mcp reconnect <name>` | Codex reconnects one server in this chat. Use `all` to retry failed or canceled connections and servers that need sign-in. |
+| `/mcp login <name> [--environment <id>]` | Codex starts sign-in for the selected server. |
+| `/mcp verbose` | Codex prints the full inventory in the transcript. |
+| `/reload mcp` | Each chat on this app server reloads its MCP settings. Check connection status in `/mcp` while servers start. |
+| `/reload skills` | Codex refreshes the current directory’s skills, including personal, bundled system, administrator, and plugin skills. |
+
+The menu can also reconnect a server in all loaded chats with a matching registration. Clearing authentication removes the saved login. Enterprise servers can share one login.
+
+Codex stores private project choices under `mcp_project_overrides` in the user configuration. It uses the Git root or the working directory outside Git. Select **Inherit** to remove an override. User-wide settings apply to projects without an override. Administrator restrictions still apply.
+
+The interactive menu requires an app server that supports `mcpServer/manage`. With older servers, use `/mcp verbose` to inspect the inventory.
+
 ## MCP prompts and skills
 
 Typing `$` lists prompts and skills from connected MCP servers alongside local skills. Each MCP entry includes the server name and an `[MCP Prompt]` or `[MCP Skill]` label. Enter inserts the selection into the draft. For example, selecting Tack’s orientation prompt inserts `$tack:tack_getting_started`.
@@ -797,6 +816,8 @@ Fork Rust tests:
 | [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
 | [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |
 | [MCP invocation and replay](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft`, `ag_mcp_replay_restores_only_the_original_draft`, `ag_mcp_replay_keeps_quoted_guides`, `ag_mcp_ide_context_keeps_the_command_editable` |
+| [MCP menu and reload commands](../codex-rs/tui/src/chatwidget/tests/mcp_menu_tests.rs) | `ag_mcp_commands_work_in_main_and_side_chats` |
+| [MCP project settings and reconnects](../codex-rs/app-server/tests/suite/v2/mcp_server_status/management.rs) | `ag_mcp_menu_applies_project_overrides_and_reconnects_exact_servers` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
 | [Opening, switching, and background replies](../codex-rs/tui/src/app/tests/idle_prompt_suggestions.rs) | `ag_resume_shows_a_suggestion_after_mcp_startup`, `ag_resume_requests_the_latest_suggestion_before_drawing`, `ag_suggest_samples_running_and_interrupted_turns_with_automatic_suggestions_off`, `ag_interrupt_suppresses_automatic_suggestions_across_redraw_and_reconnect`, `ag_fork_shows_a_suggestion_from_inherited_history`, `ag_saved_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_fresh_side_chat_shows_progress_during_mcp_startup`, `ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn`, `ag_background_main_and_saved_side_request_suggestions_before_selection`, `ag_background_fork_and_temporary_side_request_suggestions_before_selection`, `ag_reuse_suggestions_across_side_chats_until_the_next_turn` |
 | [Automatic titles](../codex-rs/tui/src/app/thread_title_tests.rs) | `automatic_thread_title_replaces_the_provisional_name`, `automatic_thread_title_saves_the_first_message_if_generation_fails`, `ag_generated_titles_require_three_to_five_words`, `ag_generated_title_limit_counts_characters_without_truncating` |

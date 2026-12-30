@@ -305,6 +305,8 @@ use self::interrupts::InterruptManager;
 mod keymap_picker;
 // [ag] Use this editor's MCP catalog for command completion.
 mod mcp_commands;
+// [ag] Interactive server management and catalog reloads.
+pub(crate) mod mcp_menu;
 mod mcp_startup;
 use self::mcp_startup::McpStartupStatus;
 mod misalignment_policy;

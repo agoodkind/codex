@@ -334,6 +334,11 @@ export type { McpElicitationTitledSingleSelectEnumSchema } from "./McpElicitatio
 export type { McpElicitationUntitledEnumItems } from "./McpElicitationUntitledEnumItems";
 export type { McpElicitationUntitledMultiSelectEnumSchema } from "./McpElicitationUntitledMultiSelectEnumSchema";
 export type { McpElicitationUntitledSingleSelectEnumSchema } from "./McpElicitationUntitledSingleSelectEnumSchema";
+export type { McpManageAction } from "./McpManageAction";
+export type { McpManageParams } from "./McpManageParams";
+export type { McpManageResponse } from "./McpManageResponse";
+export type { McpManageTarget } from "./McpManageTarget";
+export type { McpManagedServer } from "./McpManagedServer";
 export type { McpResourceReadParams } from "./McpResourceReadParams";
 export type { McpResourceReadResponse } from "./McpResourceReadResponse";
 export type { McpResourceReadTarget } from "./McpResourceReadTarget";

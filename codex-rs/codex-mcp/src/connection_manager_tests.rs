@@ -6244,6 +6244,7 @@ async fn reconcile_reusable_server_with_mcp_config(
         Some(PreviousMcpConnections {
             connections: previous,
             same_owner: true,
+            reconnect: &[],
         }),
         McpPublicationGate::already_published(),
         McpRuntimeInput {
@@ -7270,6 +7271,7 @@ async fn reconciliation_replaces_connection_when_protocol_mode_changes() {
         Some(PreviousMcpConnections {
             connections: &previous,
             same_owner: true,
+            reconnect: &[],
         }),
         McpPublicationGate::already_published(),
         McpRuntimeInput {
@@ -7335,6 +7337,7 @@ async fn reconciliation_reuses_legacy_stdio_server_when_modern_protocol_is_enabl
         Some(PreviousMcpConnections {
             connections: &previous,
             same_owner: true,
+            reconnect: &[],
         }),
         McpPublicationGate::already_published(),
         McpRuntimeInput {

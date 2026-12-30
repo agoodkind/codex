@@ -4310,6 +4310,30 @@
             },
             "method": {
               "enum": [
+                "mcpServer/manage"
+              ],
+              "title": "McpServer/manageRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/McpManageParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "McpServer/manageRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
                 "mcpServerStatus/list"
               ],
               "title": "McpServerStatus/listRequestMethod",
@@ -12448,6 +12472,163 @@
         "text"
       ],
       "title": "McpCommandResolveResponse",
+      "type": "object"
+    },
+    "McpManageAction": {
+      "enum": [
+        "list",
+        "enableProject",
+        "disableProject",
+        "inherit",
+        "enableUser",
+        "disableUser",
+        "reconnect",
+        "reconnectLoaded",
+        "clearAuthentication"
+      ],
+      "type": "string"
+    },
+    "McpManageParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/McpManageAction"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/McpManageTarget"
+          },
+          "type": "array"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "targets",
+        "threadId"
+      ],
+      "title": "McpManageParams",
+      "type": "object"
+    },
+    "McpManageResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "messages": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "servers": {
+          "items": {
+            "$ref": "#/definitions/McpManagedServer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "errors",
+        "messages",
+        "servers"
+      ],
+      "title": "McpManageResponse",
+      "type": "object"
+    },
+    "McpManageTarget": {
+      "properties": {
+        "environmentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "Identifies the registration displayed when the menu opened.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "McpManagedServer": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "enterprise": {
+          "type": "boolean"
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oauth": {
+          "type": "boolean"
+        },
+        "projectEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "restriction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/McpServerConnectionStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "$ref": "#/definitions/McpManageTarget"
+        },
+        "userEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "enterprise",
+        "oauth",
+        "source",
+        "target"
+      ],
       "type": "object"
     },
     "McpResourceReadParams": {

@@ -1559,6 +1559,7 @@ pub(crate) enum AppEvent {
     PluginInstallAuthAbandon,
 
     // [ag] Apply discovery only to the editor that requested it.
+    McpMenu(Box<crate::chatwidget::mcp_menu::Event>),
     RefreshMcpCommands,
     McpCommandsLoaded {
         request_id: Uuid,

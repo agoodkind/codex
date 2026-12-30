@@ -23,7 +23,10 @@ impl ChatComposer {
         let text = self.draft.textarea.text();
         let args = &text[start..];
         let (subcommand, name) = args.split_once(' ')?;
-        if !subcommand.eq_ignore_ascii_case("login") {
+        if !matches!(
+            subcommand.to_ascii_lowercase().as_str(),
+            "login" | "enable" | "disable" | "reconnect"
+        ) {
             // A paste can hide all or part of "login ". Inspect only that prefix.
             let hidden = self.draft.pending_pastes.iter().any(|(label, paste)| {
                 let Some((head, _)) = args.split_once(label) else {
@@ -99,7 +102,13 @@ impl ChatComposer {
             range: left..right,
             prefix,
             identity: format!("{left}:{text}"),
-            source: if atomic { COLLAPSED } else { source },
+            source: if atomic {
+                COLLAPSED
+            } else if subcommand.eq_ignore_ascii_case("login") {
+                source
+            } else {
+                Source::ManagedServers
+            },
         })
     }
 }

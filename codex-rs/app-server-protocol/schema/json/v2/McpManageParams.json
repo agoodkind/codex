@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "McpManageAction": {
+      "enum": [
+        "list",
+        "enableProject",
+        "disableProject",
+        "inherit",
+        "enableUser",
+        "disableUser",
+        "reconnect",
+        "reconnectLoaded",
+        "clearAuthentication"
+      ],
+      "type": "string"
+    },
+    "McpManageTarget": {
+      "properties": {
+        "environmentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "Identifies the registration displayed when the menu opened.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "revision"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "action": {
+      "$ref": "#/definitions/McpManageAction"
+    },
+    "targets": {
+      "items": {
+        "$ref": "#/definitions/McpManageTarget"
+      },
+      "type": "array"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "targets",
+    "threadId"
+  ],
+  "title": "McpManageParams",
+  "type": "object"
+}

@@ -320,6 +320,10 @@ pub struct ConfigToml {
     #[schemars(schema_with = "crate::schema::mcp_servers_schema")]
     pub mcp_servers: HashMap<String, McpServerConfig>,
 
+    /// [ag] Private MCP preferences by project root, source and server name.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub mcp_project_overrides: HashMap<String, HashMap<String, HashMap<String, bool>>>,
+
     /// Trusted enterprise IdP shared by EMA-enabled MCP servers and plugins.
     #[serde(default)]
     pub mcp_enterprise_managed_auth: Option<McpEnterpriseManagedAuthConfig>,

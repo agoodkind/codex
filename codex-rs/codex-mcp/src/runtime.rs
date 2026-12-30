@@ -487,7 +487,33 @@ impl McpRuntime {
         }
     }
 
-    async fn publish(&self, mut input: McpRuntimeInput, reuse_previous: bool) {
+    // [ag] Keep other sessions' shared leases and existing calls alive.
+    pub async fn reconnect_selected(&self, keys: &[McpServerKey]) -> anyhow::Result<()> {
+        let current = self.current.load_full();
+        let input = current
+            .startup_input
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("MCP startup has not finished"))?;
+        for key in keys {
+            anyhow::ensure!(
+                input.mcp_servers.contains_key(key),
+                "Server {key} is not active"
+            );
+        }
+        self.publish_selected(input.clone(), true, keys).await;
+        Ok(())
+    }
+
+    async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) {
+        self.publish_selected(input, reuse_previous, &[]).await;
+    }
+
+    async fn publish_selected(
+        &self,
+        mut input: McpRuntimeInput,
+        reuse_previous: bool,
+        reconnect: &[McpServerKey],
+    ) {
         input.runtime_context.launch_environment =
             self.launch_environment.load_full().as_ref().clone();
         // Also cover callers which replace the runtime without Core's dirty-state machinery.
@@ -555,6 +581,7 @@ impl McpRuntime {
                 reuse_previous.then_some(PreviousMcpConnections {
                     connections: &current.connections,
                     same_owner,
+                    reconnect,
                 }),
                 publication_gate,
                 input,

@@ -113,6 +113,7 @@ impl ChatWidget {
         }
         match notification {
             ServerNotification::McpServerOauthLoginCompleted(notification) => {
+                self.refresh_open_mcp_menu();
                 if notification.success {
                     self.add_info_message(
                         format!("Signed in to {}.", notification.name),
@@ -481,6 +482,7 @@ impl ChatWidget {
                 }
             }
             ServerNotification::McpServerStatusUpdated(notification) => {
+                self.refresh_open_mcp_menu();
                 self.on_mcp_server_status_updated(notification)
             }
             ServerNotification::ItemGuardianApprovalReviewStarted(notification) => {
