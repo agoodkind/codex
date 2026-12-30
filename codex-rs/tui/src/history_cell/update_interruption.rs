@@ -58,9 +58,9 @@ pub(super) fn line(elapsed_ms: Option<u64>) -> Line<'static> {
             } else {
                 parts.join(" ")
             };
-            format!("■ Conversation interrupted for {duration} while Codex installed an update.")
+            format!("⟳ Conversation interrupted for {duration} while Codex installed an update.")
         }
-        None => "■ Conversation interrupted while Codex installed an update.".to_owned(),
+        None => "⟳ Conversation interrupted while Codex installed an update.".to_owned(),
     };
     Line::from(text).style(Style::default().fg(crate::style::accent_color()))
 }

@@ -52,7 +52,7 @@ async fn ag_update_interruption_shows_elapsed_time_once_across_live_and_replay()
         assert_eq!(
             rows(&mut events),
             [format!(
-                "■ Conversation interrupted for {label} while Codex installed an update."
+                "⟳ Conversation interrupted for {label} while Codex installed an update."
             )]
         );
         app.chat_widget
@@ -71,7 +71,7 @@ async fn ag_update_interruption_survives_history_reload_and_overlapping_pages() 
         .replay_thread_turns(vec![recent.clone()], ReplayKind::ResumeInitialMessages);
     assert_eq!(
         rows(&mut events),
-        ["■ Conversation interrupted for 4 seconds while Codex installed an update."]
+        ["⟳ Conversation interrupted for 4 seconds while Codex installed an update."]
     );
     let cwd = app.config.cwd.clone();
     let (older, _) = app.project_older_history_cells(
@@ -88,7 +88,7 @@ async fn ag_update_interruption_survives_history_reload_and_overlapping_pages() 
     let lines = older[0].display_lines(100);
     assert_eq!(
         lines[0].to_string(),
-        "■ Conversation interrupted for 1 minute 23 seconds while Codex installed an update."
+        "⟳ Conversation interrupted for 1 minute 23 seconds while Codex installed an update."
     );
     assert_eq!(
         lines[0].style,
