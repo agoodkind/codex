@@ -10,6 +10,28 @@ fn reasoning(summary: &str) -> AppServerThreadItemPayload {
 }
 
 #[tokio::test]
+async fn ag_rejected_inline_plan_preserves_the_streamed_summary() {
+    for persistent in [false, true] {
+        let (mut chat, mut rx, _ops) = make_chatwidget_manual(None).await;
+        chat.thread_id = Some(ThreadId::new());
+        chat.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
+        chat.on_task_started();
+        chat.turn_lifecycle.persistent_turn = persistent;
+        handle_agent_reasoning_delta(&mut chat, "Checking files.");
+        assert!(chat.submit_inline_plan(UserMessage::from("Keep the entry.")));
+        assert!(chat.enqueue_rejected_steer());
+        drain_insert_history(&mut rx);
+
+        handle_agent_reasoning_final(&mut chat);
+        let lines = drain_insert_history(&mut rx).concat();
+        assert_eq!(
+            lines_to_single_string(&lines).trim(),
+            "Thought\n    Checking files."
+        );
+    }
+}
+
+#[tokio::test]
 async fn ag_inline_reasoning_streams_once_and_retains_item_time() {
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(None).await;
     drain_insert_history(&mut rx);

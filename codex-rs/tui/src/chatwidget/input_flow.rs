@@ -180,13 +180,7 @@ impl ChatWidget {
                         self.queue_user_message(user_message);
                         return;
                     }
-                    // A persistent steer continues the current streamed reasoning item.
-                    if !self.turn_lifecycle.is_persistent_turn() {
-                        self.reasoning_buffer.clear();
-                        self.reasoning_header = None;
-                        self.reasoning_summary_parts.clear();
-                        self.set_status_header(String::from("Working"));
-                    }
+                    self.prepare_reasoning_for_submission();
                     self.submit_prompt(user_message, UserMessageSource::DirectEnter);
                 } else {
                     self.queue_user_message(user_message);
