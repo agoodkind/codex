@@ -6,6 +6,8 @@ use codex_app_server_protocol::CommandExecutionSource;
 use pretty_assertions::assert_eq;
 use std::time::Duration;
 
+mod cli;
+
 const PR: &str = "https://github.com/acme/widgets/pull/42";
 
 fn completed(script: &str, output: &str) -> ExecCall {
@@ -22,6 +24,10 @@ fn completed(script: &str, output: &str) -> ExecCall {
 }
 
 fn labels(call: &ExecCall) -> Vec<String> {
+    render_labels(call, |url| assert_eq!(url, PR))
+}
+
+fn render_labels(call: &ExecCall, check_link: impl Fn(&str)) -> Vec<String> {
     Turn::default()
         .detect(call)
         .into_iter()
@@ -32,7 +38,7 @@ fn labels(call: &ExecCall) -> Vec<String> {
                     Part::Text(text) => label.push_str(text),
                     Part::Name(name) => label.push_str(&name),
                     Part::Link(name, url) => {
-                        assert_eq!(url, PR);
+                        check_link(&url);
                         label.push_str(&name);
                     }
                 }
@@ -121,7 +127,7 @@ fn ag_pull_request_urls_identify_the_repository_and_number() {
     for (script, expected) in [
         (
             "gh pr create -H topic --title 'new feature'",
-            "created PR acme/widgets#42 from topic",
+            "created PR #42 in acme/widgets from branch topic",
         ),
         (
             "gh -R acme/widgets pr edit 42 --title updated",
@@ -152,7 +158,7 @@ fn ag_number_fallback_requires_output_and_keeps_head_separate_from_repository() 
     let output = format!("Creating PR #17\n\x1b[32m{PR}\x1b[0m");
     assert_eq!(
         labels(&completed("gh pr create", &output)),
-        vec!["created PR acme/widgets#42"]
+        vec!["created PR #42 in acme/widgets"]
     );
     for (script, output, expected) in [
         (
@@ -173,7 +179,7 @@ fn ag_number_fallback_requires_output_and_keeps_head_separate_from_repository() 
         (
             "gh pr create -H fork/topic",
             "Created pull request #42",
-            "created PR #42 from fork/topic",
+            "created PR #42 from branch fork/topic",
         ),
         (
             "gh pr edit 17 --body-file desc",
@@ -231,7 +237,7 @@ fn ag_only_completed_successful_calls_report_outcomes() {
 fn ag_unrelated_commands_and_unconfirmed_actions_do_not_report_outcomes() {
     for (script, output) in [
         ("echo 'gh pr create'", PR),
-        ("gh pr view 42", PR),
+        ("gh pr view --web 42", PR),
         ("gh pr list", PR),
         ("gh pr ready 42 --undo", PR),
         ("gh pr merge 42 --auto", PR),
@@ -254,9 +260,9 @@ fn ag_unrelated_commands_and_unconfirmed_actions_do_not_report_outcomes() {
         ("git push", " - [deleted] main -> main"),
         ("git merge topic", "Already up to date."),
         ("git rebase main", "Current branch topic is up to date."),
-        ("git switch -c topic", "Switched to a new branch 'topic'"),
-        ("git checkout -b topic", "Switched to a new branch 'topic'"),
-        ("git branch topic", ""),
+        ("git switch -c topic", ""),
+        ("git checkout -b topic", "Already on 'topic'"),
+        ("git branch --list topic", "topic"),
     ] {
         assert!(labels(&completed(script, output)).is_empty(), "{script}");
     }
@@ -276,6 +282,10 @@ fn ag_edit_identifies_all_changed_fields_without_showing_content() {
         (
             "-Bmain",
             "changed the base branch of PR acme/widgets#42 to main",
+        ),
+        (
+            "--add-label documentation",
+            "added label documentation to PR acme/widgets#42",
         ),
         (
             "--remove-label=bug",
@@ -338,7 +348,7 @@ fn ag_branch_details_come_from_the_saved_result() {
             "gh pr create --head feature/login --base main",
             PR
         )),
-        vec!["created PR acme/widgets#42 from feature/login into main"]
+        vec!["created PR #42 in acme/widgets from branch feature/login into branch main"]
     );
     let result = format!(
         r#"{{"url":"{PR}","headRefName":"feature/login","baseRefName":"main","state":"MERGED"}}"#

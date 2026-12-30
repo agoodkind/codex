@@ -12,7 +12,7 @@ use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
 use codex_protocol::models::MessagePhase;
 
-mod summary; // [ag] Format tool names and Git results.
+mod summary; // [ag] Format tool names and command results.
 mod tools; // [ag] Expand individual results inside a group.
 
 #[derive(Clone)]
@@ -272,7 +272,12 @@ impl TurnDetails {
         let mut plan_answer = None;
         let mut hidden_count = 0;
         let mut searches = std::collections::HashSet::new();
-        let mut git = git_operations::Turn::default();
+        let mut commands = command_results::Turn::with_lookups(
+            cells
+                .iter()
+                .filter_map(|cell| cell.as_any().downcast_ref::<ExecCell>())
+                .flat_map(ExecCell::iter_calls),
+        );
         for (index, cell) in cells.iter().enumerate().rev() {
             if crate::thread_transcript::is_hidden_activity_detail(cell) {
                 continue;
@@ -297,16 +302,28 @@ impl TurnDetails {
             let phase = markdown.and_then(|message| message.phase.as_ref());
             let calls = cell.tool_call_labels();
             let exec = any.downcast_ref::<ExecCell>();
-            let outcomes: Vec<_> = exec
-                .into_iter()
-                .flat_map(ExecCell::iter_calls)
-                .filter(|call| !call.is_user_shell_command())
-                .flat_map(|call| git.detect(call))
-                .collect();
-            // A new PR stays visible even when the whole turn folds.
-            if outcomes.iter().any(|op| op.verb == "created") {
+            let mut outcomes = Vec::new();
+            let mut summarized = Vec::new();
+            if let Some(exec) = exec {
+                for (index, call) in exec
+                    .iter_calls()
+                    .filter(|c| !c.is_user_shell_command())
+                    .enumerate()
+                {
+                    let results = commands.detect(call);
+                    if !results.is_empty() {
+                        summarized.push(index);
+                        outcomes.push(results);
+                    }
+                }
+            }
+            // Keep new review links visible when the whole turn folds.
+            if outcomes
+                .iter()
+                .flatten()
+                .any(|op| op.kind == command_results::Kind::NewReview)
+            {
                 group.finish(rows, cells);
-                group.summary.operations = 1;
                 group.summary.outcomes = outcomes.into_iter().rev().collect();
                 group.push(rows, index, summary_ids(cell.as_ref()), calls);
                 group.finish(rows, cells);
@@ -364,15 +381,19 @@ impl TurnDetails {
             if calls.is_empty() || any.is::<crate::history_cell::PatchHistoryCell>() {
                 group.finish(rows, cells);
             } else {
-                if outcomes.is_empty() {
+                if summarized.len() < calls.len() {
                     let running = cell.is_pending_tool() || exec.is_some_and(ExecCell::is_active);
+                    let names = cell
+                        .tool_summary_names()
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(index, name)| (!summarized.contains(&index)).then_some(name))
+                        .collect();
                     group
                         .summary
-                        .record(cell.tool_summary_names(), calls.last().filter(|_| running));
-                } else {
-                    group.summary.operations += 1;
-                    group.summary.outcomes.extend(outcomes.into_iter().rev());
+                        .record(names, calls.last().filter(|_| running));
                 }
+                group.summary.outcomes.extend(outcomes.into_iter().rev());
                 group.declined += exec.map_or(0, ExecCell::declined_count);
                 if let Some(exec) = exec
                     && !exec.is_active()
@@ -382,7 +403,7 @@ impl TurnDetails {
                             .is_some_and(|output| output.exit_code == Some(0))
                     })
                 {
-                    if exec.is_exploring_cell() {
+                    if exec.is_exploring_cell() && summarized.is_empty() {
                         group.explored += calls.len();
                     } else {
                         group.ran += calls.len();

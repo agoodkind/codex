@@ -1,0 +1,158 @@
+//! Use only the current turn's recorded GitHub data to identify a pushed branch.
+use super::Kind;
+use super::Outcome;
+use super::Part;
+use super::Turn;
+use super::github;
+use super::pattern;
+use crate::exec_cell::ExecCall;
+use regex_lite::Regex;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+#[derive(Default)]
+pub(super) struct Heads {
+    branches: HashMap<String, HashMap<String, Option<Part>>>,
+}
+
+impl Turn {
+    // The transcript visits newer cells first. Index explicit branch information
+    // before rendering so an earlier lookup can identify a later push.
+    pub(in crate::transcript_view) fn with_lookups<'a>(
+        calls: impl Iterator<Item = &'a ExecCall>,
+    ) -> Self {
+        let mut turn = Self::default();
+        for call in calls {
+            if !call.is_user_shell_command()
+                && call.command.iter().any(|arg| arg.contains("view"))
+                && call
+                    .output
+                    .as_ref()
+                    .is_some_and(|o| o.aggregated_output().contains("\"headRefName\""))
+            {
+                turn.detect(call);
+            }
+        }
+        // Only subsequent confirmations can establish that a silent merge succeeded.
+        turn.merged.clear();
+        turn
+    }
+}
+
+static DESTINATION: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"^To (?:https://github\.com/|(?:git@)?github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+)/?$",
+    )
+});
+
+impl Heads {
+    fn record(&mut self, data: &Value, target: &Part) {
+        let Part::Link(_, url) = target else { return };
+        let Some(branch) = data.get("headRefName").and_then(Value::as_str) else {
+            return;
+        };
+        let repo = data
+            .pointer("/headRepository/nameWithOwner")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                if data.get("isCrossRepository")?.as_bool()? {
+                    return None;
+                }
+                Some(
+                    url.strip_prefix("https://github.com/")?
+                        .split_once("/pull/")?
+                        .0,
+                )
+            });
+        let Some(repo) = repo else { return };
+        let candidate =
+            (data.get("state").and_then(Value::as_str) == Some("OPEN")).then(|| target.clone());
+        self.branches
+            .entry(repo.to_ascii_lowercase())
+            .or_default()
+            .entry(branch.to_owned())
+            .and_modify(|known| {
+                if *known != candidate {
+                    *known = None;
+                }
+            })
+            .or_insert(candidate);
+    }
+
+    pub(super) fn destination<'a>(&self, output: &'a str) -> Option<&'a str> {
+        if self.branches.is_empty() {
+            return None;
+        }
+        let mut remotes = output.lines().filter(|line| line.starts_with("To "));
+        let remote = remotes.next()?;
+        if remotes.next().is_some() {
+            return None;
+        }
+        Some(
+            DESTINATION
+                .captures(remote)?
+                .get(1)?
+                .as_str()
+                .trim_end_matches(".git"),
+        )
+    }
+
+    pub(super) fn lookup(&self, repo: &str, branch: &str) -> Option<Part> {
+        self.branches
+            .get(&repo.to_ascii_lowercase())?
+            .get(branch)?
+            .clone()
+    }
+}
+
+impl github::PullRequest<'_> {
+    pub(super) fn viewed(&self, output: &str, heads: &mut Heads) -> Option<Outcome> {
+        let data = output
+            .lines()
+            .rev()
+            .find(|line| line.trim_start().starts_with('{'))
+            .and_then(|line| serde_json::from_str::<Value>(line).ok())
+            .or_else(|| serde_json::from_str::<Value>(output).ok());
+        let selected = self.selector.map(|s| s.trim_start_matches('#'));
+        let number = selected.filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+        let url = data
+            .as_ref()
+            .and_then(|row| row.get("url")?.as_str())
+            .or_else(|| selected.filter(|s| s.starts_with("https://github.com/")))
+            .or_else(|| {
+                let line = output.trim();
+                if line.starts_with("https://github.com/") && !line.contains(char::is_whitespace) {
+                    Some(line)
+                } else {
+                    output
+                        .lines()
+                        .find_map(|line| line.strip_prefix("url:").map(str::trim))
+                }
+            });
+        let target = if let Some(url) = url {
+            let Part::Link(label, link) = github::target(None, url)? else {
+                return None;
+            };
+            if link != url || number.is_some_and(|n| link.rsplit('/').next() != Some(n)) {
+                return None;
+            }
+            Part::Link(label, link)
+        } else {
+            let reported = data
+                .as_ref()
+                .and_then(|row| row.get("number")?.as_u64())
+                .map(|n| n.to_string());
+            let number = number.or(reported.as_deref())?;
+            github::target(self.repo, &format!("PR #{number}"))?
+        };
+        if let Some(row) = data {
+            heads.record(&row, &target);
+        }
+        Some(
+            Outcome::new(Kind::Lookup, "viewed")
+                .pr(target.clone())
+                .shortened(Outcome::short_review("viewed", target)),
+        )
+    }
+}

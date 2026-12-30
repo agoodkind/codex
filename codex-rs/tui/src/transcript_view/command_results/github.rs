@@ -1,4 +1,5 @@
 //! [ag] Interpret GitHub CLI results without copying title or body text into headings.
+use super::Kind;
 use super::Outcome;
 use super::Part;
 use super::Turn;
@@ -8,8 +9,8 @@ use std::sync::LazyLock;
 #[derive(Default)]
 pub(super) struct PullRequest<'a> {
     action: &'a str,
-    repo: Option<&'a str>,
-    selector: Option<&'a str>,
+    pub(super) repo: Option<&'a str>,
+    pub(super) selector: Option<&'a str>,
     head: Option<&'a str>,
     base: Option<&'a str>,
     title: bool,
@@ -59,6 +60,9 @@ pub(super) fn parse<'a>(args: &[&'a str]) -> Option<PullRequest<'a>> {
             }
             "--dry-run" | "--help" | "-h" | "--web" | "-w" | "--auto" | "--disable-auto"
             | "--delete-last" | "--undo" => return None,
+            "--json" | "--jq" | "-q" | "--template" | "-t" if pr.action == "view" => {
+                value()?;
+            }
             "-H" | "--head" => pr.head = Some(value()?),
             "-B" | "--base" => pr.base = Some(value()?),
             "-t" | "--title" => {
@@ -162,12 +166,17 @@ impl PullRequest<'_> {
             "edit" => return self.edited(target),
             _ => return None,
         };
-        let result = Outcome::new(3, verb);
+        let kind = if self.action == "create" {
+            Kind::NewReview
+        } else {
+            Kind::Review
+        };
+        let result = Outcome::new(kind, verb);
         let result = match self.action {
             "create" => result
                 .pr(target)
-                .with(" from ", self.head.or(branch))
-                .with(" into ", self.base),
+                .with(" from branch ", self.head.or(branch))
+                .with(" into branch ", self.base),
             "ready" => result.pr(target).text(" ready for review"),
             "merge" => {
                 let branches = match &target {
@@ -197,22 +206,35 @@ impl PullRequest<'_> {
 
     fn edited(&self, target: Part) -> Option<Outcome> {
         let mut result = match (self.title, self.body) {
-            (true, true) => {
-                Some(Outcome::new(3, "updated the title and description of").pr(target.clone()))
+            (true, true) => Some(
+                Outcome::new(Kind::Review, "updated the title and description of")
+                    .pr(target.clone()),
+            ),
+            (true, false) => {
+                Some(Outcome::new(Kind::Review, "updated the title of").pr(target.clone()))
             }
-            (true, false) => Some(Outcome::new(3, "updated the title of").pr(target.clone())),
-            (false, true) => Some(Outcome::new(3, "updated the description of").pr(target.clone())),
+            (false, true) => {
+                Some(Outcome::new(Kind::Review, "updated the description of").pr(target.clone()))
+            }
             _ => None,
         };
         if let Some(base) = self.base {
-            let change = Outcome::new(3, "changed the base branch of")
+            let change = Outcome::new(Kind::Review, "changed the base branch of")
                 .pr(target.clone())
                 .text(" to ")
                 .name(base);
             result = Some(combine(result, change));
         }
+        let label = match self.edits.as_slice() {
+            [edit] if result.is_none() => match edit.verb {
+                "added label" => Some("added label to"),
+                "removed label" => Some("removed label from"),
+                _ => None,
+            },
+            _ => None,
+        };
         for edit in &self.edits {
-            let mut change = Outcome::new(3, edit.verb);
+            let mut change = Outcome::new(Kind::Review, edit.verb);
             if edit.after {
                 change = change
                     .pr(target.clone())
@@ -228,6 +250,9 @@ impl PullRequest<'_> {
             }
             result = Some(combine(result, change));
         }
+        if let Some(verb) = label {
+            return Some(result?.shortened(Outcome::short_review(verb, target)));
+        }
         result
     }
 }
@@ -242,10 +267,18 @@ fn combine(previous: Option<Outcome>, next: Outcome) -> Outcome {
 }
 
 impl Outcome {
-    fn pr(mut self, target: Part) -> Self {
+    pub(super) fn pr(mut self, target: Part) -> Self {
         self.parts.push(Part::Text("PR "));
-        self.parts.push(target);
-        self
+        if matches!(self.kind, Kind::NewReview | Kind::Lookup)
+            && let Part::Link(label, url) = &target
+            && let Some((repo, number)) = label.rsplit_once('#')
+        {
+            return self
+                .part(Part::Link(format!("#{number}"), url.clone()))
+                .text(" in ")
+                .part(Part::Link(repo.to_owned(), url.clone()));
+        }
+        self.part(target)
     }
 }
 
@@ -261,7 +294,7 @@ static PR_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap_or_else(|err| panic!("invalid pull request number regex: {err}"))
 });
 
-fn target(repo: Option<&str>, line: &str) -> Option<Part> {
+pub(super) fn target(repo: Option<&str>, line: &str) -> Option<Part> {
     let (repo, number) = if let Some(found) = PR_URL.captures(line) {
         (
             Some(found.name("repo")?.as_str()),
