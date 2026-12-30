@@ -555,7 +555,7 @@ impl ChatWidget {
                 self.request_thread_title();
             }
             SlashCommand::Model => {
-                self.open_configuration(crate::config_panel::ConfigEntry::Model);
+                self.open_model_popup();
                 self.defer_input_until_settings_applied();
             }
             SlashCommand::Presets => {
@@ -750,7 +750,12 @@ impl ChatWidget {
                 self.open_status_line_setup();
             }
             SlashCommand::Config => {
-                self.open_configuration(crate::config_panel::ConfigEntry::Config)
+                self.config_panel_reasoning_summary = None;
+                self.open_config_panel();
+                if !self.workspace_pending() {
+                    self.app_event_tx
+                        .send(AppEvent::RefreshConfigReasoningSummary);
+                }
             }
             SlashCommand::Theme => {
                 self.open_theme_picker();

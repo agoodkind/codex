@@ -9,6 +9,23 @@ use codex_protocol::openai_models::ReasoningEffortPreset;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn ag_model_commands_open_the_picker_with_one_enter() {
+    for command in ["/model", "/models"] {
+        let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+        chat.thread_id = Some(ThreadId::new());
+        chat.bottom_pane.set_disable_paste_burst(/*disabled*/ true);
+        for ch in command.chars() {
+            chat.handle_key_event(KeyCode::Char(ch).into());
+        }
+        chat.handle_key_event(KeyCode::Enter.into());
+        let popup = render_bottom_popup(&chat, 120);
+        assert!(popup.contains("Select Model"), "{command}: {popup}");
+        chat.handle_key_event(KeyCode::Esc.into());
+        assert!(chat.no_modal_or_popup_active());
+    }
+}
+
+#[tokio::test]
 async fn ag_fork_model_search_matches_name_id_and_automatic() {
     for (query, expected) in [
         ("neon", "Neon"),

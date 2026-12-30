@@ -18,15 +18,14 @@ async fn ag_current_model_returns_to_the_opening_command() -> Result<()> {
         if command == SlashCommand::Config {
             app.chat_widget.handle_key_event(KeyCode::Char('/').into());
             app.chat_widget.handle_paste("Current model".into());
+            app.chat_widget.open_current_model_for_test(&mut events);
+            app.chat_widget.handle_key_event(KeyCode::Esc.into());
+            let panel = render_bottom_popup(&app.chat_widget, 120);
+            assert!(panel.contains("Model providers"), "{panel}");
+            assert!(panel.contains("(Medium)"), "{panel}");
+            assert!(!panel.contains("Search ›"), "{panel}");
+            app.chat_widget.open_current_model_for_test(&mut events);
         }
-        app.chat_widget.open_current_model_for_test(&mut events);
-        app.chat_widget.handle_key_event(KeyCode::Esc.into());
-        let panel = render_bottom_popup(&app.chat_widget, 120);
-        assert!(panel.contains("Model providers"), "{panel}");
-        assert!(panel.contains("(Medium)"), "{panel}");
-        assert!(!panel.contains("Search ›"), "{panel}");
-
-        app.chat_widget.open_current_model_for_test(&mut events);
         app.chat_widget.handle_key_event(KeyCode::Enter.into());
         let effort = std::iter::from_fn(|| events.try_recv().ok())
             .find(|event| {

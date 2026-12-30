@@ -22,21 +22,6 @@ use tokio::sync::watch;
 
 pub(crate) const LOADING: &str = "fork-model-loading";
 
-pub(super) struct Navigation {
-    pub(super) entry: super::ConfigEntry,
-    pub(super) selecting_model: bool,
-}
-
-impl Navigation {
-    pub(super) fn view_id(&self) -> &'static str {
-        if self.selecting_model && self.entry == super::ConfigEntry::Model {
-            super::MODEL_CONFIG_VIEW_ID
-        } else {
-            super::CONFIG_VIEW_ID
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Questions,

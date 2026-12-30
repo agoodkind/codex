@@ -596,17 +596,10 @@ fn settings(tui: &Tui, status: &ConfigPanelStatus) -> Vec<ConfigSetting> {
     settings
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConfigEntry {
-    Config,
-    Model,
-}
-
 pub(crate) const CONFIG_VIEW_ID: &str = "config-panel";
-pub(crate) const MODEL_CONFIG_VIEW_ID: &str = "model-config-panel";
 
 pub(crate) struct ConfigPanel {
-    navigation: fork::Navigation,
+    selecting_model: bool,
     settings: Vec<ConfigSetting>,
     picker: ListSelectionView,
     saving: bool,
@@ -615,38 +608,21 @@ pub(crate) struct ConfigPanel {
 }
 
 impl ConfigPanel {
-    #[cfg(test)]
-    fn new(
+    pub(crate) fn new(
         tui: &Tui,
         app_event_tx: AppEventSender,
         keymap: ListKeymap,
         status: ConfigPanelStatus,
-    ) -> Self {
-        Self::for_entry(tui, app_event_tx, keymap, status, ConfigEntry::Config)
-    }
-
-    pub(crate) fn for_entry(
-        tui: &Tui,
-        app_event_tx: AppEventSender,
-        keymap: ListKeymap,
-        status: ConfigPanelStatus,
-        entry: ConfigEntry,
     ) -> Self {
         let settings = settings(tui, &status);
         let picker = render::picker(
             &settings,
             app_event_tx.clone(),
             keymap,
-            PickerState {
-                tab: (entry == ConfigEntry::Model).then(|| ConfigSection::Models.title().into()),
-                ..PickerState::default()
-            },
+            PickerState::default(),
         );
         Self {
-            navigation: fork::Navigation {
-                entry,
-                selecting_model: false,
-            },
+            selecting_model: false,
             settings,
             picker,
             saving: false,

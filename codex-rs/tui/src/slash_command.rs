@@ -12,6 +12,8 @@ use strum_macros::IntoStaticStr;
 pub enum SlashCommand {
     // DO NOT ALPHA-SORT! Enum order is presentation order in the popup, so
     // more frequently used commands should be listed first.
+    // [ag] Keep /model in the command list and accept /models when typed.
+    #[strum(to_string = "model", serialize = "models")]
     Model,
     Presets,
     Daybreak,

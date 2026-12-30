@@ -129,7 +129,11 @@ An agent can call `enter_plan_mode` to start planning. Only the operator can swi
 
 ## Choose a provider and model
 
-Open `/model` or select **Models** in `/config`. Press **Enter** on **Current model** to choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back. Canceling the picker returns to **Models** without changing the selection. After a selection, `/model` returns to chat and `/config` shows the updated choice in **Models**. Commands with arguments apply the selection directly.
+Type `/model` or `/models` and press **Enter** once to open the picker. Select a model or cancel to return to chat. Commands with arguments apply the selection directly.
+
+In `/config`, select **Models > Current model** to open the picker. After a selection or cancellation, Codex shows **Models** with the current choice.
+
+Choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back without changing the selection.
 
 Open **Models > Model preferences** in `/config`. Choose an account, a model, and a reasoning effort. **Use model preset** keeps the model preference and lets the catalog set the effort. **Automatic** clears the account preference.
 
@@ -806,7 +810,7 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
-| Model selection in Configuration | `ag_current_model_returns_to_the_opening_command`, `ag_disconnect_disables_current_model_in_an_open_panel`, `ag_side_chat_picker_only_offers_supported_session_choices` |
+| Model commands and selection in Configuration | `ag_model_commands_open_the_picker_with_one_enter`, `ag_current_model_returns_to_the_opening_command`, `ag_disconnect_disables_current_model_in_an_open_panel`, `ag_side_chat_picker_only_offers_supported_session_choices` |
 | Configuration | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
 | [Emoji picker](../codex-rs/tui/src/bottom_pane/chat_composer/emoji_tests.rs) | The tests check search, selection, literal colons, and placement above the draft. |
 | [Reaction display](../codex-rs/tui/src/app/tests/reaction_tests.rs) | The tests check live updates, duplicate events, and saved history. They compare badge placement and background colors in the transcript and terminal scrollback after resizing in light and dark themes. |
