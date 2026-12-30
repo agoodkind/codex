@@ -151,6 +151,8 @@ Codex remembers the selection for this chat. Switching providers leaves ChatGPT 
 
 After a provider switch, Codex records which replies the current provider can reuse. Reopening a fork preserves that selection across restarts and compaction. Codex keeps the current provider’s reasoning summaries and signatures without restoring earlier provider instructions or duplicating tool declarations. Workspace rules and permission changes still apply.
 
+After a provider switch, automatic compaction and `/compact` send only the current request’s compaction trigger. Ordinary turns discard triggers from earlier requests.
+
 Saved and temporary side chats start with the parent chat’s model. Choosing **Current model** in a side chat changes only that chat. Global settings still apply across chats. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
 
 Open **Models > Model providers** to configure one entry per account. The ID in the table heading, such as `work`, identifies the account in saved chats. Set an optional `name` to display a friendlier label. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
@@ -849,7 +851,7 @@ Fork Rust tests:
 | Model preferences and loading | `ag_fork_settings_save_and_clear_provider_preference`, `ag_fork_model_search_matches_name_id_and_automatic`, `ag_model_picker_highlights_preferences_without_switching_until_acceptance`, `ag_picker_preserves_chat_choices_and_ignores_other_accounts_and_missing_models`, `ag_pending_provider_shows_loading_until_discovery_fails` |
 | Git co-authors by provider | `ag_git_co_author_preserves_builtin_provider_settings`, `ag_git_co_author_rejects_invalid_identities`, `ag_git_attribution_follows_the_selected_provider`, `ag_git_attribution_refreshes_retained_instructions_after_compaction` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |
-| [Provider history after a restart](../codex-rs/core/src/client/provider_replay_tests.rs) | `ag_provider_replay_restores_legacy_paginated_fork_input`, `ag_provider_replay_keeps_only_child_outputs_across_compaction_and_switch_back`, `ag_provider_switch_drops_encrypted_agent_messages_and_non_durable_controls` |
+| [Provider history after a restart](../codex-rs/core/src/client/provider_replay_tests.rs) | `ag_provider_replay_restores_legacy_paginated_fork_input`, `ag_provider_replay_keeps_only_child_outputs_across_compaction_and_switch_back`, `ag_provider_switch_drops_encrypted_agent_messages_and_non_durable_controls`, `ag_provider_replay_preserves_only_the_current_compaction_trigger`, `ag_provider_switch_rejects_compaction_without_a_final_trigger` |
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |
 | Provider rate limit headers | `ag_provider_limits_preserve_independent_counts_and_reset_times`, `ag_provider_limits_discard_invalid_values_without_losing_other_limits` |
 | Active provider limits and warnings | `ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshold` |

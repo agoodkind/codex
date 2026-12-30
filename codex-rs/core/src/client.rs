@@ -1445,7 +1445,12 @@ impl ModelClient {
             let outputs = outputs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            filter_inherited_items(&mut input, &outputs, model_info.use_responses_lite);
+            filter_inherited_items(
+                &mut input,
+                &outputs,
+                model_info.use_responses_lite,
+                responses_metadata.request_kind,
+            )?;
         }
         if !self.reasoning_effort_override_enabled(model_info) {
             // Unsupported models and disabled overrides must also accept saved history.
