@@ -171,7 +171,7 @@ fn repeated_prompt_matching_removes_only_the_hidden_occurrence() {
 }
 
 #[tokio::test]
-async fn ag_resume_renders_untimed_update_interruptions_in_accent_blue() {
+async fn ag_resume_renders_untimed_update_notices_in_green() {
     let (mut app, mut events, _) = crate::app::tests::make_test_app_with_channels().await;
     let thread_id = ThreadId::new();
     app.bind_thread_view(Some(thread_id));
@@ -216,13 +216,13 @@ async fn ag_resume_renders_untimed_update_interruptions_in_accent_blue() {
         assert_eq!(
             lines.iter().map(ToString::to_string).collect::<Vec<_>>(),
             [
-                "⟳ Conversation interrupted while Codex installed an update.",
+                "✓ Codex updated.",
                 "■ Conversation interrupted - use /feedback if something went wrong",
             ]
         );
         assert_eq!(
             lines[0].style,
-            ratatui::style::Style::default().fg(crate::style::accent_color())
+            ratatui::style::Style::default().fg(ratatui::style::Color::Green)
         );
         assert_eq!(lines[1].style, crate::style::secondary_text_style());
     }

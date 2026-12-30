@@ -159,6 +159,14 @@ pub fn initialize() -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn inherits_screen() -> bool {
+    SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|session| session.keep_screen)
+}
+
 pub(crate) fn unfocused() -> bool {
     SESSION
         .lock()
@@ -240,10 +248,22 @@ fn launch(
     executable: &Path,
     restart: &Restart,
     failed: Option<&Path>,
+    screen: &std::cell::Cell<bool>,
 ) -> Result<(Child, Channel)> {
     let alias = codex_app_server_client::app_server_control_socket_path(&restart.home)?;
     retry_after_socket_change(alias.as_path(), || {
-        launch_once(executable, restart, failed, alias.as_path())
+        if restart.keep_screen && !screen.get() {
+            // A previous startup attempt already returned to the shell.
+            let mut session: Session = serde_json::from_str(&restart.input)?;
+            session.keep_screen = false;
+            let input = serde_json::to_string(&session)?;
+            return launch_once(executable, restart, failed, alias.as_path(), &input);
+        }
+        let result = launch_once(executable, restart, failed, alias.as_path(), &restart.input);
+        if result.is_err() && screen.replace(false) {
+            crate::tui::restore_restart_screen()?;
+        }
+        result
     })
 }
 
@@ -271,6 +291,7 @@ fn launch_once(
     restart: &Restart,
     failed: Option<&Path>,
     alias: &Path,
+    input: &str,
 ) -> Result<(Child, Channel)> {
     let mut command = Command::new(executable);
     command
@@ -284,7 +305,7 @@ fn launch_once(
     let (mut child, mut socket) = spawn_with_channel(command)?;
     let started = (|| -> Result<()> {
         write_frame(&socket, &serde_json::to_vec(&failed)?)?;
-        write_frame(&socket, restart.input.as_bytes())?;
+        write_frame(&socket, input.as_bytes())?;
         let mut reply = [0];
         socket
             .read_exact(&mut reply)
@@ -379,7 +400,13 @@ pub fn finish() -> Result<()> {
         return Ok(());
     };
     if let Some(socket) = PARENT.get() {
-        return write_frame(socket, &serde_json::to_vec(&first)?);
+        let result = serde_json::to_vec(&first)
+            .map_err(anyhow::Error::from)
+            .and_then(|data| write_frame(socket, &data));
+        if result.is_err() && first.keep_screen {
+            crate::tui::restore_after_exit()?;
+        }
+        return result;
     }
     supervise(first)
 }
@@ -546,6 +573,7 @@ fn supervise(first: Restart) -> Result<()> {
         #[cfg(target_os = "macos")]
         let attempt = std::cell::OnceCell::new();
         let restored = std::cell::Cell::new(false);
+        let screen = std::cell::Cell::new(next.keep_screen);
         let started = reopen(
             || {
                 #[cfg(target_os = "macos")]
@@ -558,9 +586,12 @@ fn supervise(first: Restart) -> Result<()> {
                     stamp.check(&next.candidate)?;
                     let _ = attempt.set((version.clone(), stamp));
                 }
-                Ok((version, launch(&next.candidate, &next, None)?))
+                Ok((version, launch(&next.candidate, &next, None, &screen)?))
             },
             || {
+                if screen.replace(false) {
+                    crate::tui::restore_restart_screen()?;
+                }
                 #[cfg(target_os = "macos")]
                 if let Some((release, path)) = fixed::reopen_path(
                     &next.candidate,
@@ -572,11 +603,11 @@ fn supervise(first: Restart) -> Result<()> {
                 )? {
                     restored.set(true);
                     let failed = (path != next.candidate).then_some(next.candidate.as_path());
-                    return Ok((release, launch(&path, &next, failed)?));
+                    return Ok((release, launch(&path, &next, failed, &screen)?));
                 }
                 Ok((
                     version.clone(),
-                    launch(&previous, &next, Some(&next.candidate))?,
+                    launch(&previous, &next, Some(&next.candidate), &screen)?,
                 ))
             },
         );

@@ -7,6 +7,20 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RestartNotice {
+    Header(String),
+    Countdown(u64),
+    Waiting,
+    Updating,
+}
+
+impl From<&str> for RestartNotice {
+    fn from(text: &str) -> Self {
+        Self::Header(text.to_owned())
+    }
+}
+
 const MAX_TRANSFER: usize = 64 * 1024 * 1024;
 
 // [ag] Temporary chats have no disk history. Keep their visible turns in the private socket payload.
@@ -74,6 +88,12 @@ pub(crate) struct Find {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Session {
+    #[serde(default)]
+    pub(crate) previous_version: Option<String>,
+    #[serde(default)]
+    pub(crate) interrupted_turn: Option<String>,
+    #[serde(default)]
+    pub(crate) keep_screen: bool,
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     #[serde(default)]
     pub(crate) task_tool_token: Option<uuid::Uuid>,
@@ -119,6 +139,8 @@ impl Session {
 // Never include draft text, attachments or user paths in exit diagnostics.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Restart {
+    #[serde(default)]
+    pub(crate) keep_screen: bool,
     candidate: PathBuf,
     thread: ThreadId,
     cwd: PathBuf,
@@ -139,6 +161,7 @@ impl Restart {
     pub(crate) fn new(candidate: PathBuf, session: Session) -> anyhow::Result<Self> {
         let input = serde_json::to_string(&session)?;
         let restart = Self {
+            keep_screen: session.keep_screen,
             candidate,
             // Reopen a side chat through its parent, preserving their navigation relationship.
             thread: session.root(),
@@ -164,6 +187,13 @@ pub(crate) use launcher::acknowledge;
 pub(crate) use launcher::enabled;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use launcher::failed_candidate;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) use launcher::inherits_screen;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+pub(crate) fn inherits_screen() -> bool {
+    false
+}
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use launcher::finish;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

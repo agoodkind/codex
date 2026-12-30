@@ -100,6 +100,15 @@ impl AlternateScreen {
         self.mouse_active.load(Ordering::Relaxed)
     }
 
+    // [ag] Startup already configured the keyboard on the inherited alternate screen.
+    pub(super) fn adopt(&self) {
+        self.active.store(true, Ordering::Relaxed);
+        self.keyboard_active.store(
+            !cfg!(windows) && !keyboard_modes::keyboard_enhancement_disabled(),
+            Ordering::Relaxed,
+        );
+    }
+
     pub(super) fn enter(&self, writer: &mut impl Write, capture_mouse: bool) -> Result<()> {
         queue!(writer, EnterAlternateScreen)?;
         // Stdout retains queued bytes on a flush error; cleanup must follow that pending entry.

@@ -434,6 +434,27 @@ pub fn restore_after_exit() -> Result<()> {
 
 /// Discard reports and interleaved keystrokes before handing the terminal back to the shell.
 pub(super) fn restore_after_exit_with_events(events: Option<&EventBroker>) -> Result<()> {
+    release_terminal(events, TerminalHandoff::Restore)
+}
+
+// [ag] A surviving launcher can also be a fresh process with an empty screen tracker.
+pub(crate) fn restore_restart_screen() -> Result<()> {
+    let mut output = stdout();
+    execute!(
+        output,
+        crossterm::terminal::LeaveAlternateScreen,
+        crossterm::cursor::Show
+    )?;
+    keyboard_modes::reset_keyboard_reporting_after_exit(&mut output);
+    Ok(())
+}
+
+// [ag] Only a managed restart may leave the transcript on the alternate screen.
+pub(super) fn release_for_restart(events: Option<&EventBroker>) -> Result<()> {
+    release_terminal(events, TerminalHandoff::KeepScreen)
+}
+
+fn release_terminal(events: Option<&EventBroker>, handoff: TerminalHandoff) -> Result<()> {
     let raw_mode_restore = match events {
         Some(_) if std::thread::panicking() => {
             // The panic hook restored terminal modes. Flush queued reports without locking the reader.
@@ -446,12 +467,8 @@ pub(super) fn restore_after_exit_with_events(events: Option<&EventBroker>) -> Re
         }
         None => RawModeRestore::Disable,
     };
-    let mut first_error = restore_common(
-        raw_mode_restore,
-        KeyboardRestore::ResetAfterExit,
-        TerminalHandoff::Restore,
-    )
-    .err();
+    let mut first_error =
+        restore_common(raw_mode_restore, KeyboardRestore::ResetAfterExit, handoff).err();
     #[cfg(windows)]
     if let Err(err) = windows_console::restore_input_mode(/*handoff*/ None) {
         first_error.get_or_insert(err);
@@ -891,6 +908,17 @@ impl Tui {
             },
             Ordering::Relaxed,
         );
+    }
+
+    // [ag] Redraw every cell on the first real chat frame without exposing the shell.
+    pub(crate) fn adopt_restart_screen(&mut self) {
+        ALTERNATE_SCREEN.adopt();
+        self.alt_screen_active.store(true, Ordering::Relaxed);
+        self.alt_saved_viewport = Some(self.terminal.viewport_area);
+        self.terminal
+            .set_viewport_area(self.terminal.last_known_screen_size.into());
+        self.terminal.invalidate_cursor_state();
+        self.terminal.invalidate_viewport();
     }
 
     /// Defer a fresh fullscreen launch until its first synchronized frame is ready.

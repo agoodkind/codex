@@ -76,6 +76,11 @@ pub(super) async fn reconnect(
     }
     let mode = target.thread_params_mode();
     let active = turns::working_turns(open_chats).await;
+    // [ag] Only the turns active during this reconnect can have a pending update notice.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    if matches!(target, AppServerTarget::LocalDaemon { .. }) {
+        crate::fork_update::remember_reconnecting_turns(&active);
+    }
     if matches!(target, AppServerTarget::Embedded) {
         color_eyre::eyre::bail!("in-process sessions have no connection to restore");
     }

@@ -2582,7 +2582,17 @@ async fn run_ratatui_app(
     ))
     .await;
 
-    terminal_restore_guard.restore_silently();
+    // [ag] The replacement keeps the chat visible while it reconnects.
+    if app_result.as_ref().is_ok_and(|info| {
+        info.cli_restart
+            .as_ref()
+            .is_some_and(|restart| restart.keep_screen)
+    }) {
+        tui::release_for_restart(terminal_restore_guard.events.take().as_deref())?;
+        terminal_restore_guard.active = false;
+    } else {
+        terminal_restore_guard.restore_silently();
+    }
     // Finish any in-flight updater launch with terminal input already restored.
     if let Some(task) = daemon_update_task {
         let _ = task.await;

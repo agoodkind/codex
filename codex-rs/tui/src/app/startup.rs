@@ -2081,7 +2081,7 @@ See the Codex keymap documentation for supported actions and examples."
                             && !waiting_for_initial_session_configured && pending_startup_draft.is_none()
                             && !app.pending_startup_thread_start && app.pending_input_drain.is_none();
                         if restart.ready(&mut app, tui, safe, || app_event_rx.is_empty() && !tui_events.restart_input_pending()) {
-                            break Ok(ExitReason::UserRequested);
+                            break restart.show_update(&mut app, tui).map(|()| ExitReason::UserRequested);
                         }
                         AppRunControl::Continue
                     }
@@ -2623,7 +2623,11 @@ See the Codex keymap documentation for supported actions and examples."
         }
         let clear_pet_result = tui.clear_ambient_pet_image();
         let clear_images = tui.terminal.clear_frame_images(&mut tui.retained_images);
-        let clear_result = clear_images.and(tui.terminal.clear());
+        let clear_result = if restart.keep_screen() {
+            clear_images
+        } else {
+            clear_images.and(tui.terminal.clear())
+        };
         if let Some(task) = restart.daemon_task(&mut app)
             && let Err(err) = task.await.unwrap_or_else(|err| Err(err.into()))
         {
