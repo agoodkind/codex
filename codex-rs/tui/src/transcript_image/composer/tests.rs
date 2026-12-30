@@ -113,17 +113,4 @@ fn ag_wide_margins_do_not_reduce_portrait_detail() {
     let placement = tile.centered_in(area);
     assert_eq!(placement.y, area.y);
     assert_eq!(placement.x - area.x, area.right() - placement.right());
-    let (controls, placements) = Corners::Lightbox.lightbox(tile, area);
-    assert_eq!(controls, area);
-    assert_eq!(placements.len(), 3);
-    assert!(
-        placements
-            .iter()
-            .any(|p| p.area.left() == area.left() && p.area.top() == area.top())
-    );
-    assert!(
-        placements
-            .iter()
-            .any(|p| p.area.right() == area.right() && p.area.top() == area.top())
-    );
 }

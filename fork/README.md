@@ -467,13 +467,13 @@ Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Cod
 | `medium` | 12 | 6 |
 | `large` | 18 | 9 |
 
-In fullscreen mode, hover over a thumbnail or an expanded image to show controls in its corners. Moving the pointer away hides the controls without changing the image size.
+In fullscreen mode, hover over a thumbnail or an expanded image to show controls in its corners. Codex uses the terminal font and adds labels when space allows. Moving the pointer away hides the controls without changing the image size.
 
-Click **×** in the upper-left corner of a draft image to remove it. In the lightbox, click the trash icon in the lower-left corner to remove a draft image. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
+Click the trash icon at the upper left of a draft image to remove it. In the lightbox, click **Remove** below the image. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
 
 Click a thumbnail to expand it in place. Click the expanded image to collapse it. Click the four corners icon to open the lightbox. Click the diagonal arrow to open the image in the system viewer.
 
-The lightbox centers the image on a black background. Click **×** in the upper-left corner to return to the conversation. Click the upper-right arrow to open the image in the system viewer. Press **Esc** to close the lightbox and **Esc** again to collapse an expanded image.
+The lightbox centers the image on a black background. Click **Close** or press **Left Arrow** to return to the conversation. Click **Open externally** or press **Right Arrow** to open the image in the system viewer. The arrow keys still work when only the arrows fit. Press **Esc** to close the lightbox and **Esc** again to collapse an expanded image.
 
 Codex reads large PNG screenshots one row at a time for previews. For HEIF photos with a `.heic`, `.heiv`, or `.heif` extension, Codex converts the primary image to PNG for the model and leaves the original file intact.
 
@@ -819,7 +819,7 @@ Fork Rust tests:
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
 | Image drops in split chats | `ag_image_drop_focuses_the_chat_under_the_pointer`, `ag_only_a_terminal_reply_enables_image_drops`, `ag_fragmented_drop_reports_preserve_keyboard_input_and_paste`, `ag_drop_copies_local_files_before_acknowledging_the_release`, `ag_drop_cancels_invalid_releases_and_ignores_late_data`, `ag_drop_rejects_remote_urls_and_corrupt_images` |
 | Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, display resolution, cache reuse, and the pixel limit for Kitty and Sixel. |
-| Chat image previews | The tests check that each control appears once inside the image and that hovering preserves the image bounds. They cover portrait and landscape images, repeated files, split chats, the lightbox, and desktop controls. |
+| Chat image previews | The tests check that hovering preserves thumbnail bounds and that lightbox controls stay outside the image. They cover portrait and landscape images, repeated files, split chats, clickable labels, lightbox arrow keys, and compact controls in narrow terminals. |
 | Terminal image instructions | The tests check that the terminal preserves custom instructions and includes image guidance once with the visualization feature on or off. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |

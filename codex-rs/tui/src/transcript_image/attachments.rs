@@ -1,6 +1,5 @@
 //! [ag] Size and render attachments from the original pixels for either chat surface.
 mod corners;
-mod icons; // [ag] Render the bundled SVG controls over image pixels.
 use super::TranscriptImage;
 use super::local::ImageFile;
 use crate::bottom_pane::LocalImageAttachment;
@@ -9,6 +8,8 @@ use crate::pets::ImageProtocol;
 use base64::Engine;
 pub(crate) use corners::Corners;
 pub(crate) use corners::Overlay;
+pub(crate) use corners::REMOVE;
+pub(crate) use corners::TRASH;
 use ratatui::layout::Rect;
 use std::path::Path;
 use std::sync::Arc;
