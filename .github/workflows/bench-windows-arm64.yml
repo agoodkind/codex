@@ -1,0 +1,86 @@
+# [ag] Measure native and cross-compiled Windows ARM64 builds without publishing.
+name: Benchmark Windows ARM64 ThinLTO
+on:
+  push:
+    branches: [bench/windows-arm64-thinlto]
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.config.label }} / trial ${{ matrix.trial }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2]
+        config:
+          - {label: baseline, runner: windows-11-arm, units: 4, workers: 2}
+          - {label: cross, runner: windows-2025, units: 4, workers: 2}
+          - {label: workers3, runner: windows-11-arm, units: 4, workers: 3}
+          - {label: units8, runner: windows-11-arm, units: 8, workers: 2}
+          - {label: units16, runner: windows-11-arm, units: 16, workers: 2}
+    runs-on: ${{ matrix.config.runner }}
+    timeout-minutes: 275
+    env:
+      TARGET: aarch64-pc-windows-msvc
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: none
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/sccache
+      SCCACHE_CACHE_SIZE: 2500M
+      SCCACHE_IDLE_TIMEOUT: "0"
+      UNITS: ${{ matrix.config.units }}
+      WORKERS: ${{ matrix.config.workers }}
+    steps:
+      - run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf input
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fork-rust-cache
+      - uses: ./.github/actions/fork-cargo
+      - uses: ./.github/actions/fork-windows
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Populate empty local caches
+        run: node fork/windows-bench.mjs seed
+      - name: Change only the release version and commit
+        run: node fork/windows-bench.mjs version
+      - name: Change one TUI string and the release metadata
+        run: node fork/windows-bench.mjs tui
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: timings-${{ matrix.config.label }}-${{ matrix.trial }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: matrix.config.label == 'cross'
+        with:
+          name: cross-${{ matrix.trial }}
+          path: codex-rs/target/aarch64-pc-windows-msvc/release/codex.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    needs: measure
+    if: always() && !cancelled()
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cross-${{ matrix.trial }}
+      - name: Run the cross-compiled executable on ARM64
+        run: |
+          $version = .\codex.exe --version
+          Write-Output $version
+          if ($version -ne 'codex-cli 0.180.0+ag.103') { throw 'Unexpected CLI version.' }
