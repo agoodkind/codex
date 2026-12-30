@@ -1344,6 +1344,7 @@ impl ChatWidget {
         {
             self.refresh_terminal_title();
         }
+        self.tick_continuation();
         self.tick_provider_limits();
         self.refresh_status_line_if_workspace_headline_due();
         self.refresh_thread_usage_if_settlement_due();

@@ -33,6 +33,8 @@ use codex_app_server_protocol::WindowsSandboxSetupMode;
 
 pub(super) const SHUTDOWN_FIRST_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
 
+// [ag] Resume side chats in a separate terminal.
+mod continuation;
 mod legacy;
 
 enum Dispatch {
@@ -137,6 +139,18 @@ impl App {
         app_server: &mut AppServerSession,
         event: AppEvent,
     ) -> Result<Dispatch> {
+        let event = if let AppEvent::ContinueSideChat { source, name } = event {
+            if self.current_displayed_thread_id() != Some(source) || !self.chat_widget.side_conversation_active() {
+                return Ok(Dispatch::Done(AppRunControl::Continue));
+            }
+            if self.chat_widget.is_user_turn_pending_or_running() || self.chat_widget.has_unsent_input() {
+                self.chat_widget.add_info_message("Side chat input changed. Enter /continue again when ready.".into(), None);
+                return Ok(Dispatch::Done(AppRunControl::Continue));
+            }
+            AppEvent::ForkCurrentSession { name }
+        } else {
+            event
+        };
         let from_agents_overview = matches!(event, AppEvent::ForkAgentsOverviewThreadReady { .. });
         let event = if let AppEvent::ForkAgentsOverviewThreadReady { thread_id } = event {
             if self.current_displayed_thread_id() != Some(thread_id)
@@ -2460,6 +2474,7 @@ impl App {
             | AppEvent::ArchiveSideThread { .. }
             | AppEvent::ArchiveFinished { .. }
             | AppEvent::DeleteCurrentThread
+            | AppEvent::ContinueSideChat { .. }
             | AppEvent::ForkCurrentSession { .. }
             | AppEvent::RevertSessionForPromptEdit { .. }
             | AppEvent::ThreadReplayFinished(..)

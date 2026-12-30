@@ -262,6 +262,8 @@ mod system_sleep;
 mod task_mentions;
 mod temporary_structured_request;
 mod terminal_capabilities;
+// [ag] Open saved side chats in the terminal that owns this CLI.
+mod continue_session;
 pub use terminal_capabilities::interactive_terminal_warning;
 pub use terminal_capabilities::stdout_supports_color;
 mod terminal_hyperlinks;

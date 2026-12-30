@@ -2058,6 +2058,13 @@ impl AppServerSession {
                 params.thread_source = Some(ThreadSource::Feature(SIDE_CHAT_SOURCE.to_string()));
             }
             ForkPresentation::FromSideConversation => {
+                // [ag] Release the embedded writer as soon as the originating CLI unsubscribes.
+                if self.uses_embedded_app_server() {
+                    params
+                        .config
+                        .get_or_insert_with(Default::default)
+                        .insert("thread_unload_delay_secs".into(), serde_json::json!(0));
+                }
                 params.thread_source = Some(ThreadSource::Feature(
                     codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT_FORK.to_string(),
                 ));

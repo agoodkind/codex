@@ -88,7 +88,8 @@ async fn open_side_chat(
     storage: SideChatStorage,
     model_uri: &str,
 ) -> Result<(AppServerSession, ThreadId, ThreadId)> {
-    let config = app_test_support::MockResponsesConfig::new(model_uri);
+    let config = app_test_support::MockResponsesConfig::new(model_uri)
+        .with_root_config("tui.suggestions.automatic = false");
     match storage {
         SideChatStorage::Attached => config.enable_feature(Feature::TuiWorkspace),
         SideChatStorage::Temporary => config.disable_feature(Feature::TuiWorkspace),
@@ -223,12 +224,15 @@ async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<(
         }]
     };
     let (finish_parent, parent_gate) = oneshot::channel();
-    let (_finish_side, side_gate) = oneshot::channel();
+    let (finish_side, side_gate) = oneshot::channel();
     let (model, _) = start_streaming_sse_server(vec![
         answer("Parent answer", None),
         answer("Side answer", None),
         answer("Later parent answer", Some(parent_gate)),
         answer("Late side answer", Some(side_gate)),
+        answer("Follow-up answer", None),
+        answer("Background answer", None),
+        answer("Background completion", None),
         answer("Fork answer", None),
     ])
     .await;
@@ -242,10 +246,10 @@ async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<(
         TurnStatus::Completed
     );
 
-    // Keep both replies pending until the new chat opens.
+    // Keep the parent busy while the side chat finishes its queue.
     let parent_turn = start_question(&mut server, parent, "Later parent question").await?;
     model.wait_for_request_count(3).await;
-    let side_turn = start_question(&mut server, child, "Pending side question").await?;
+    start_question(&mut server, child, "Pending side question").await?;
     model.wait_for_request_count(4).await;
     while !app.chat_widget.is_agent_turn_running() {
         let event = server.next_event().await.expect("side turn started");
@@ -253,7 +257,7 @@ async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<(
         app.drain_active_thread_events(&mut tui).await?;
     }
     assert!(app.chat_widget.queue_user_message_with_options(
-        "Unsent follow-up".into(),
+        "Queued follow-up".into(),
         crate::bottom_pane::QueuedInputAction::Plain,
         Vec::new(),
     ));
@@ -281,6 +285,24 @@ async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<(
     app.chat_widget.apply_external_edit(command.into());
     app.chat_widget.handle_key_event(KeyCode::Enter.into());
     drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    assert_eq!(app.active_thread_id(), Some(child));
+    assert!(app.chat_widget.has_queued_follow_up_messages());
+    // The first question used the server directly. Skip the separate title request on the follow-up.
+    server.side_chat_fork_names.remove(&child);
+    finish_side.send(()).expect("side reply still running");
+    while app.active_thread_id() == Some(child) {
+        tokio::select! {
+            event = server.next_event() => {
+                app.handle_backend_event(&server, event.expect("side chat event")).await;
+                app.drain_active_thread_events(&mut tui).await?;
+            }
+            event = events.recv() => {
+                boxed_future!(app.handle_event(&mut tui, &mut server, event.expect("app event"))).await?;
+            }
+        }
+        app.chat_widget.pre_draw_tick();
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    }
     let fork = app.active_thread_id().expect("forked chat");
     assert_ne!(fork, child);
     assert_ne!(fork, parent);
@@ -321,13 +343,13 @@ async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<(
         "Parent answer",
         "Side question",
         "Side answer",
+        "Late side answer",
+        "Queued follow-up",
+        "Follow-up answer",
     ] {
         assert_eq!(transcript.matches(message).count(), 1, "{transcript}");
     }
     assert!(!transcript.contains("Later parent question"));
-    let interrupted = wait_for_answer(&mut server, child).await;
-    assert_eq!(interrupted.id, side_turn.id);
-    assert_eq!(interrupted.status, TurnStatus::Interrupted);
     finish_parent.send(()).expect("parent still running");
     let completed = wait_for_answer(&mut server, parent).await;
     assert_eq!(completed.id, parent_turn.id);
@@ -344,14 +366,28 @@ async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<(
     ))
     .await?;
     start_question(&mut reopened, fork, "Continue independently").await?;
-    assert_eq!(
-        wait_for_answer(&mut reopened, fork).await.status,
-        TurnStatus::Completed
-    );
+    let turn = wait_for_answer(&mut reopened, fork).await;
     let requests = model.requests().await;
-    let request = serde_json::from_slice::<serde_json::Value>(&requests[4])?;
+    assert_eq!(
+        turn.status,
+        TurnStatus::Completed,
+        "{:?} after {} requests in {storage:?}, named={named}",
+        turn.error,
+        requests.len()
+    );
+    let resumed = requests
+        .iter()
+        .rev()
+        .find(|body| String::from_utf8_lossy(body).contains("Continue independently"))
+        .expect("model request from the resumed session");
+    let request = serde_json::from_slice::<serde_json::Value>(resumed)?;
     let input = request["input"].to_string();
-    for message in ["Parent question", "Side question", "Continue independently"] {
+    for message in [
+        "Parent question",
+        "Side question",
+        "Follow-up answer",
+        "Continue independently",
+    ] {
         assert!(input.contains(message), "{message}");
     }
     for excluded in [
@@ -359,7 +395,6 @@ async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<(
         "Side conversation boundary.",
         "You are in a side conversation",
         "Later parent question",
-        "Unsent follow-up",
     ] {
         assert!(!input.contains(excluded), "{excluded}");
     }
@@ -528,8 +563,20 @@ async fn ag_failed_side_chat_fork_preserves_queued_input() -> Result<()> {
         &mut events
     ))
     .await?;
-    app.chat_widget.insert_str("/continue");
-    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    for _ in 0..2 {
+        app.chat_widget.insert_str("/continue");
+        app.chat_widget.handle_key_event(KeyCode::Enter.into());
+        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    }
+    assert!(
+        app.transcript_cells
+            .iter()
+            .flat_map(|cell| cell.display_lines(100))
+            .any(|line| line.to_string().contains("Canceled /continue"))
+    );
+    assert!(app.chat_widget.has_queued_follow_up_messages());
+    app.app_event_tx
+        .send(AppEvent::ForkCurrentSession { name: None });
     drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
     assert!(
         app.transcript_cells

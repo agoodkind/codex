@@ -5,6 +5,7 @@ codex_rust_crate(
     binaries_with_build_commit = ["codex-tui"],
     compile_data = glob([
         "assets/**",
+        "src/continue_session/*.applescript",
     ]),
     crate_name = "codex_tui",
     # Keep other local Bazel work out of the startup and editor handoff reply windows.

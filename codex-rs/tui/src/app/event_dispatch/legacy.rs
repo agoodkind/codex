@@ -438,7 +438,19 @@ impl App {
                             } else {
                                 None
                             };
+                            let mut launch_error = None;
                             if from_side {
+                                if !from_locked_thread {
+                                    match crate::boxed_future!(self.continue_in_terminal(tui, app_server, thread_id, &forked)).await {
+                                        continuation::Destination::InPlace(error) => launch_error = error,
+                                        continuation::Destination::Separate => {
+                                            if let Some(error) = name_error {
+                                                self.chat_widget.add_error_message(error);
+                                            }
+                                            return Ok(AppRunControl::Continue);
+                                        }
+                                    }
+                                }
                                 self.capture_session_inputs().await;
                             }
                             let draft = cloud.then(|| self.chat_widget.composer_draft_snapshot());
@@ -481,7 +493,9 @@ impl App {
                                         self.chat_widget.add_error_message(err);
                                     }
                                     self.chat_widget.add_info_message(
-                                        if from_side {
+                                        if let Some(error) = launch_error {
+                                            format!("{error} Codex opened the saved session here.")
+                                        } else if from_side {
                                             "This side chat now has its own saved session.".to_string()
                                         } else {
                                             "Fork created. You can continue here.".to_string()
