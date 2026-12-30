@@ -10,7 +10,6 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::MultiAgentVersion;
-use codex_protocol::protocol::Op;
 
 impl LocalAgentControl {
     /// Interrupts a spawned agent's current task, preserving the status observed before dispatch.
@@ -40,13 +39,8 @@ impl LocalAgentControl {
             CodexErr::UnsupportedOperation("target agent is missing an agent_path".to_string())
         })?;
         let snapshot = self.inspect_agent(target).await?;
-        let result = if version == MultiAgentVersion::V3 {
-            self.stop_spawned_worker(target).await
-        } else {
-            self.interrupt_agent(target, Op::InterruptAgent)
-                .await
-                .map(drop)
-        };
+        // [ag] Both path-based runtimes acknowledge the interrupted turn's slot release.
+        let result = self.stop_spawned_worker(target).await;
         match result {
             Ok(()) => {}
             Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => {}

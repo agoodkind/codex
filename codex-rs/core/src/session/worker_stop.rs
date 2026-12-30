@@ -1,4 +1,4 @@
-//! Acknowledges an external V3 interrupt once the interrupted worker releases its slot.
+//! [ag] Acknowledge an interrupt after the worker releases its slot.
 
 use super::Session;
 use super::SessionIo;
@@ -56,7 +56,9 @@ impl Session {
     }
 
     pub(crate) fn ensure_stoppable_worker(&self, source: &SessionSource) -> CodexResult<()> {
-        if self.multi_agent_version() == Some(MultiAgentVersion::V3)
+        if self
+            .multi_agent_version()
+            .is_some_and(MultiAgentVersion::uses_v2_runtime)
             && (matches!(
                 source,
                 SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
@@ -65,13 +67,16 @@ impl Session {
             Ok(())
         } else {
             Err(CodexErr::UnsupportedOperation(
-                "stop_agent requires a V3 worker".into(),
+                "Only V2 and V3 workers support this interruption.".into(),
             ))
         }
     }
 
     pub(crate) fn track_worker_slot(&self) -> Option<DropGuard> {
-        if self.multi_agent_version() != Some(MultiAgentVersion::V3) {
+        if !self
+            .multi_agent_version()
+            .is_some_and(MultiAgentVersion::uses_v2_runtime)
+        {
             return None;
         }
         let mut slots = self.worker_slots().0.clone();

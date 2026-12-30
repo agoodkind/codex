@@ -216,6 +216,8 @@ model = "Neon"
 mode = "force"
 ```
 
+A V2 parent can interrupt a worker and start another one. Codex waits for the interrupted turn to release its execution slot before confirming the interruption. A later assignment can reuse the worker.
+
 The selected provider receives the task and any inherited conversation history. A parent can choose `fork_turns="none"` to start without that history. When the child uses a different provider, Codex uses the child model's instructions and keeps shared instructions in both modes. Codex reports unavailable accounts, missing credentials and unknown models without switching accounts.
 
 The model lookup tool `list_agent_models` groups choices by provider ID. The legacy spawn tool accepts `model_provider` alongside `model`. Newer agents use `provider_agents.spawn_agent` to share a plain text task with another account. Use `provider_agents.followup_task` for another task on that worker when the runtime supports follow-ups. OpenAI's built-in collaboration tool keeps its private message format.
@@ -851,6 +853,7 @@ Fork Rust tests:
 | [Configuration check before an update](../codex-rs/app-server-daemon/src/fork_release/config_check_tests.rs) | `ag_config_check_reports_the_reason_without_quoting_the_file`, `ag_config_check_separates_a_crash_from_a_rejected_config`, `ag_config_rejection_expires_when_the_file_or_release_changes` |
 | [Installation with a rejected configuration](../codex-rs/tui/src/fork_update/tests.rs) | `ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads` |
 | [Code Mode stores](../codex-rs/code-mode-host/tests/grpc/store_transfer_tests.rs) | `ag_code_mode_transfers_committed_values_across_two_updates`, `ag_code_mode_transfers_an_empty_store`, `ag_code_mode_transfers_values_from_concurrent_and_repeated_cells` |
+| [Worker interruption](../codex-rs/core/tests/suite/agent_interrupt_tests.rs) | `ag_interrupt_releases_the_only_worker_slot_before_replacement` |
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
 | [Shared macOS installation](../codex-rs/app-server-daemon/src/fork_release/stable/tests.rs) | `ag_shared_install_migrates_and_replaces_twice_at_the_same_path`, `ag_invalid_candidate_leaves_the_current_package_runnable`, `ag_signed_packages_keep_the_running_daemon_path` |
 | [Update ownership](../codex-rs/app-server-daemon/src/update_loop/owner_tests.rs) | `ag_running_updater_installs_releases_that_terminals_find`, `ag_new_release_request_advances_the_check_but_keeps_retry_delays` |
