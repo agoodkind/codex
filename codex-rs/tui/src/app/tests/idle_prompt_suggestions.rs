@@ -19,7 +19,7 @@ enum Opening {
 
 #[tokio::test]
 async fn ag_resume_shows_a_suggestion_after_mcp_startup() -> Result<()> {
-    check_opening(Opening::Resume).await
+    boxed_future!(check_opening(Opening::Resume)).await
 }
 
 #[tokio::test(start_paused = true)]
@@ -159,22 +159,22 @@ async fn ag_interrupt_suppresses_automatic_suggestions_across_redraw_and_reconne
 
 #[tokio::test]
 async fn ag_fork_shows_a_suggestion_from_inherited_history() -> Result<()> {
-    check_opening(Opening::Fork).await
+    boxed_future!(check_opening(Opening::Fork)).await
 }
 
 #[tokio::test]
 async fn ag_saved_side_chat_shows_a_suggestion_before_its_first_turn() -> Result<()> {
-    check_opening(Opening::Side(SideChatStorage::Attached)).await
+    boxed_future!(check_opening(Opening::Side(SideChatStorage::Attached))).await
 }
 
 #[tokio::test]
 async fn ag_fresh_side_chat_shows_progress_during_mcp_startup() -> Result<()> {
-    check_opening(Opening::FullscreenSide).await
+    boxed_future!(check_opening(Opening::FullscreenSide)).await
 }
 
 #[tokio::test]
 async fn ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn() -> Result<()> {
-    check_opening(Opening::Side(SideChatStorage::Temporary)).await
+    boxed_future!(check_opening(Opening::Side(SideChatStorage::Temporary))).await
 }
 
 fn suggestion_server() -> (AppServerSession, UnboundedReceiver<CloudCommand>) {
