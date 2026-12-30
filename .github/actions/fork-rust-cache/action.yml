@@ -1,13 +1,10 @@
-# [ag] Share Cargo downloads and cache compiler outputs per job and target.
+# [ag] Install sccache and share Cargo downloads across jobs.
 name: Cache Rust builds
-description: Install sccache and restore Cargo downloads and compiler outputs.
+description: Install sccache and restore Cargo downloads.
 inputs:
   cargo-home:
     description: Directory where Cargo stores downloads.
     default: "~/.cargo"
-  sccache-dir:
-    description: Directory where sccache stores compiler outputs.
-    default: "~/.cache/sccache"
 runs:
   using: composite
   steps:
@@ -32,21 +29,3 @@ runs:
           ${{ inputs.cargo-home }}/git/db
         key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
         restore-keys: cargo-home-
-    - uses: actions/cache@v6
-      if: github.ref == 'refs/heads/main'
-      with:
-        path: ${{ inputs.sccache-dir }}
-        key: sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
-        restore-keys: |
-          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
-          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-
-          sccache-${{ runner.arch }}-${{ github.job }}-
-    - uses: actions/cache/restore@v6
-      if: github.ref != 'refs/heads/main'
-      with:
-        path: ${{ inputs.sccache-dir }}
-        key: sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
-        restore-keys: |
-          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
-          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-
-          sccache-${{ runner.arch }}-${{ github.job }}-
