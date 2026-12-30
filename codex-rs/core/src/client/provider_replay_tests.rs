@@ -233,3 +233,137 @@ async fn ag_provider_replay_keeps_only_child_outputs_across_compaction_and_switc
     let switched_back = resume(owner, &records, &store).await;
     assert_eq!(request(&switched_back, &items).as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn ag_provider_switch_drops_encrypted_agent_messages_and_non_durable_controls() {
+    let client = test_model_client(SessionSource::Cli).with_provider_history_boundary(true);
+    let encrypted_delivery: ResponseItem = serde_json::from_value(json!({
+        "type": "agent_message",
+        "id": "amsg_encrypted",
+        "author": "/root/restart",
+        "recipient": "/root",
+        "content": [
+            {
+                "type": "input_text",
+                "text": "Message Type: MESSAGE\nTask name: /root\nSender: /root/restart\nPayload:\n"
+            },
+            {
+                "type": "encrypted_content",
+                "encrypted_content": "opaque-ciphertext"
+            }
+        ],
+        "internal_chat_message_metadata_passthrough": {
+            "turn_id": "turn_old"
+        }
+    }))
+    .unwrap();
+    let plaintext_delivery: ResponseItem = serde_json::from_value(json!({
+        "type": "agent_message",
+        "id": "amsg_plain",
+        "author": "/root/restart",
+        "recipient": "/root",
+        "content": [
+            {
+                "type": "input_text",
+                "text": "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/restart\nPayload:\nRestart check finished."
+            }
+        ],
+        "internal_chat_message_metadata_passthrough": {
+            "turn_id": "turn_old"
+        }
+    }))
+    .unwrap();
+    let blank_delivery: ResponseItem = serde_json::from_value(json!({
+        "type": "agent_message",
+        "id": "amsg_blank",
+        "author": "/root/restart",
+        "recipient": "/root",
+        "content": [
+            {
+                "type": "input_text",
+                "text": "   "
+            }
+        ]
+    }))
+    .unwrap();
+    let encrypted_tool_output: ResponseItem = serde_json::from_value(json!({
+        "type": "function_call_output",
+        "call_id": "call_1",
+        "output": [
+            {
+                "type": "encrypted_content",
+                "encrypted_content": "opaque-tool-output"
+            }
+        ]
+    }))
+    .unwrap();
+    let compaction_trigger: ResponseItem = serde_json::from_value(json!({
+        "type": "compaction_trigger"
+    }))
+    .unwrap();
+    let unknown_item: ResponseItem = serde_json::from_value(json!({
+        "type": "future_provider_item"
+    }))
+    .unwrap();
+
+    let prompt = Prompt {
+        input: vec![
+            encrypted_delivery,
+            plaintext_delivery,
+            blank_delivery,
+            encrypted_tool_output,
+            compaction_trigger,
+            unknown_item,
+        ],
+        base_instructions: BaseInstructions {
+            text: String::new(),
+            provenance: None,
+        },
+        ..Default::default()
+    };
+    let built = client
+        .build_responses_request(
+            &prompt,
+            &test_model_info(),
+            None,
+            codex_protocol::config_types::ReasoningSummary::None,
+            None,
+            &test_responses_metadata_for_client(
+                &client,
+                None,
+                format!("{}:0", client.state.thread_id),
+                None,
+                TestCodexResponsesRequestKind::Turn,
+            ),
+            false,
+        )
+        .expect("build Responses request");
+    let body = serde_json::to_value(built).expect("serialize request");
+    let input = body["input"].as_array().expect("input array");
+
+    assert_eq!(input.len(), 2);
+    assert_eq!(input[0]["type"], "agent_message");
+    assert_eq!(input[0]["author"], "/root/restart");
+    assert_eq!(input[0]["recipient"], "/root");
+    assert!(input[0].get("id").is_none());
+    assert!(
+        input[0]
+            .get("internal_chat_message_metadata_passthrough")
+            .is_none()
+    );
+    assert_eq!(
+        input[0]["content"],
+        json!([{
+            "type": "input_text",
+            "text": "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/restart\nPayload:\nRestart check finished."
+        }])
+    );
+    assert_eq!(input[1]["type"], "function_call_output");
+    assert_eq!(input[1]["call_id"], "call_1");
+    assert_eq!(
+        input[1]["output"],
+        "The previous provider encrypted this tool result."
+    );
+    assert!(!body["input"].to_string().contains("encrypted_content"));
+    assert_eq!(prompt.input.len(), 6);
+}
