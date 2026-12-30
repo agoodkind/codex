@@ -830,9 +830,8 @@ impl LocalAgentControl {
                 Some(id) => parent.session.turn_context_for_sub_id(id).await,
                 None => None,
             };
-            if options.fork_mode.is_some()
-                && parent.config_snapshot().await.model_provider_id != config.model_provider_id
-            {
+            // [ag] Fresh children also inherit the parent model's base instructions.
+            if parent.config_snapshot().await.model_provider_id != config.model_provider_id {
                 start_options
                     .thread_extension_init
                     .insert(crate::ProviderChanged);

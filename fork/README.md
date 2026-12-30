@@ -179,7 +179,7 @@ model = "Neon"
 mode = "force"
 ```
 
-The selected provider receives the task and any inherited conversation history. A parent can choose `fork_turns="none"` to start without that history. Codex reports unavailable accounts, missing credentials and unknown models without switching accounts.
+The selected provider receives the task and any inherited conversation history. A parent can choose `fork_turns="none"` to start without that history. When the child uses a different provider, Codex uses the child model's instructions and keeps shared instructions in both modes. Codex reports unavailable accounts, missing credentials and unknown models without switching accounts.
 
 The model lookup tool `list_agent_models` groups choices by provider ID. The legacy spawn tool accepts `model_provider` alongside `model`. Newer agents use `provider_agents.spawn_agent` to share a plain text task with another account. Use `provider_agents.followup_task` for another task on that worker when the runtime supports follow-ups. OpenAI's built-in collaboration tool keeps its private message format.
 
