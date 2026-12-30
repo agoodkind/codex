@@ -3,19 +3,15 @@ use super::Kind;
 use super::Outcome;
 use super::builds;
 use super::tools::identifier;
-use crate::exec_cell::ExecCall;
 use codex_shell_command::bash;
 use std::path::PathBuf;
 
-pub(in crate::transcript_view) fn running(call: &ExecCall) -> Option<Outcome> {
-    if call.is_user_shell_command()
-        || call.duration.is_some()
-        || !call.command.iter().any(|s| s.contains("make"))
-    {
+pub fn running_make(command: &[String]) -> Option<Outcome> {
+    if !command.iter().any(|s| s.contains("make")) {
         return None;
     }
     let parsed;
-    let args = if let Some((_, script)) = bash::extract_bash_command(&call.command) {
+    let args = if let Some((_, script)) = bash::extract_bash_command(command) {
         let tree = bash::try_parse_shell(script)?;
         if tree.root_node().named_child_count() != 1
             || tree.root_node().named_child(0)?.kind() != "command"
@@ -28,7 +24,7 @@ pub(in crate::transcript_view) fn running(call: &ExecCall) -> Option<Outcome> {
         };
         args
     } else {
-        &call.command
+        command
     };
     let (program, args) = args.split_first()?;
     if program.rsplit(['/', '\\']).next()?.trim_end_matches(".exe") != "make" {

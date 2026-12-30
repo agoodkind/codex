@@ -38,6 +38,7 @@ members = [
     "cloud-config",
     "cli",
     "collaboration-mode-templates",
+    "command-results",
     "connectors",
     "config",
     "config-schema",
@@ -231,6 +232,7 @@ codex-http-client = { path = "http-client" }
 codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
+codex-command-results = { path = "command-results" }
 codex-config = { path = "config" }
 codex-connectors = { path = "connectors" }
 codex-agent-message-board-client = { path = "agent-message-board-client" }

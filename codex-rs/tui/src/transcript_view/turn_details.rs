@@ -603,7 +603,7 @@ impl TranscriptView {
         });
         let active_make = active
             .and_then(|cell| cell.as_any().downcast_ref::<ExecCell>())
-            .and_then(|cell| cell.iter_calls().find_map(command_results::make::running));
+            .and_then(|cell| cell.iter_calls().find_map(command_results::running_make));
         if details.source == Some(source)
             && details.live == live
             && !changed_tool
