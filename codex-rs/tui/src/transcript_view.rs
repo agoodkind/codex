@@ -7,6 +7,7 @@
 
 mod activity;
 mod bookmark;
+mod command_results; // [ag] Show completed command results in chat.
 mod composer_gap;
 mod copy_mode;
 mod disclosure;
@@ -17,7 +18,6 @@ pub(crate) use document::SourceTarget;
 mod dot_navigation;
 mod follow_control;
 mod footer;
-mod git_operations; // [ag] Show completed Git operations in chat.
 mod history_scroll;
 mod image_requests;
 mod input;

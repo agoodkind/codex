@@ -384,9 +384,9 @@ Forks and side chats recall their own prompts and any inherited prompts that Cod
 
 Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from other chats.
 
-## Read Git activity in chat
+## Read command results in chat
 
-In full-screen chat, expand a group of commands to inspect the original commands and their output. The heading shows successful Git operations separately from the remaining command count.
+In full-screen chat, Codex shows up to two command results in a group heading. For example, **Added label to acme/widgets#42, checked acme/widgets#42, 6 tools** counts six additional calls. When a single command returns more than two results, Codex counts the additional results separately. Expand the group to see every result, label name, check total, command, and output.
 
 | Operation | Example heading |
 | --- | --- |
@@ -394,11 +394,30 @@ In full-screen chat, expand a group of commands to inspect the original commands
 | Push | Pushed **feature/login** to **origin/feature/login** |
 | Merge | Merged **origin/main** into **feature/login** |
 | Rebase | Rebased **feature/login** from **develop** onto **main** |
-| Pull request edit | Updated the title and description of PR **acme/widgets#42** and added label **bug** |
+| Branch or worktree change | Created worktree **widgets** for branch **feature/login** |
+| Pull request edit | Added label to **acme/widgets#42** |
+| Pull request lookup | Viewed **acme/widgets#42** |
+| GitHub stack submission | Created PR **#41** in **acme/widgets** from branch **auth**, created PR **#42** in **acme/widgets** from branch **api** |
+| GitHub merge queue | Added PRs **#41** and **#42** to the merge queue for **main** |
+| GitHub checks | Checked **acme/widgets#42** |
+| GitHub Actions | Workflow **Build** passed |
+| GitHub issues and releases | Published release **acme/widgets v1.4.0** |
+| Graphite submission | Updated PR **acme/widgets#42** from branch **api** |
+| GitLab merge request | Created MR **acme/widgets!42** from branch **api** |
+| Test run | Ran **18** tests in **widgets** (17 passed, 1 failed), command failed (exit **101**) |
+| Make or Just | Completed Make target **check** |
+| Docker image or container | Built Docker image **acme/widgets:dev** |
+| Kubernetes resource change | Updated **deployment** **widgets** in namespace **production** |
+| OpenTofu or Terraform plan | Planned **3** additions, **2** changes, and **1** deletion |
+| OpenTofu or Terraform apply or destroy | Added **3** resources, changed **2**, and deleted **1** |
 
-Codex saves the local branch with the command result when Git omits it. Reopening a chat uses that saved branch. Older records without branch information show only the details that the command and its output identify.
+Codex reads the command arguments and saved output. It links GitHub reviews when the result or repository option identifies the repository. It also recognizes GitHub REST API changes to pull requests. Reopening a chat uses the branch that Codex saved with the command. Codex does not contact GitHub to render the transcript.
 
-GitHub CLI headings link to the pull request when the output or repository option identifies the owner and repository. Codex uses the branches in a matching GitHub merge confirmation. It does not contact GitHub to render the transcript.
+GitHub stack submissions can create pull requests, change their base branches, disable automatic merges, or mark drafts ready for review. Codex shows each confirmed change once. If a later step fails, the heading keeps the confirmed results and includes the command's exit code.
+
+Repeated lookups of one pull request share a single link in each group. A push also links to the open pull request when a lookup in that turn confirms its source repository and branch. If several pull requests match, the push heading shows only the branch update.
+
+Codex recognizes build and test results from Cargo, Go, Swift, npm, pnpm, Yarn, and Bun. It also recognizes pytest summaries. Test totals exclude skipped tests. Go reports package counts and identifies cached results separately. When Codex cannot identify a result, it keeps the ordinary command heading.
 
 ## Drop an image into a chat
 
@@ -531,9 +550,9 @@ The terminal decides whether to run the reported command on restart. The report 
 
 ## Expanded activity details
 
-In full-screen chat with **Collapse turn details** enabled, Codex shows a separate row such as **Created PR codex#16** when GitHub CLI reports a new pull request. The row stays visible after the turn collapses. Click the repository and number to open the reported URL, or click the arrow to inspect the command and output.
+With **Collapse turn details** enabled, Codex keeps the group for new pull requests and merge requests visible after the turn collapses. Click a linked repository and number to open that review. Click the arrow to inspect all results, including any additional review links.
 
-Group headings show successful commits, pushes, merges, rebases, and other pull request actions. Mixed groups list the first three distinct tools and count any others. Repeated calls to one tool appear together, such as **Called web search 6 times**.
+Mixed groups list the first three distinct tools and count any others. Repeated calls to one tool appear together, such as **Called web search 6 times**.
 
 When `tui.collapse_turn_details` is enabled, click the arrow beside a tool call to read its output or error. Open a group to see its calls, then expand any number of them independently. Select **Input** to inspect the arguments separately. Press **F4** to focus activity, use the arrow keys to select a row, and press **Enter** to toggle it.
 
@@ -944,7 +963,8 @@ Fork Rust tests:
 | [Overlapping reasoning](../codex-rs/tui/src/app/tests/reasoning_order_tests.rs) | The tests check summary order during messages and plans. They also verify how full-screen chat and native scrollback display interrupted thoughts after a follow-up. |
 | [Reasoning status](../codex-rs/tui/src/chatwidget/tests/reasoning_status_modes.rs) | The test checks all four status options, reconnects, and the interrupt shortcut. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
-| [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover Git sources and destinations, individual and combined PR edits, PR links, completed turns, replay, and tool counts. |
+| [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, independent review links, tool counts, resizing, turn collapse, and replay. |
+| [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |

@@ -1,13 +1,36 @@
-//! Summarize successful Git and GitHub CLI commands in the transcript.
+//! Summarize completed commands from the arguments and output saved in the transcript.
 
 use codex_shell_command::bash;
 use regex_lite::Regex;
 use std::sync::LazyLock;
 
+fn pattern(expression: &str) -> Regex {
+    Regex::new(expression).unwrap_or_else(|err| panic!("invalid command result pattern: {err}"))
+}
+
 #[cfg(test)]
 mod tests;
 
+mod builds;
 mod github;
+mod infrastructure;
+mod lookups; // [ag] Match pull request lookups to confirmed push destinations.
+mod reviews;
+mod tools;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Commit,
+    Push,
+    Branch,
+    Review,
+    Lookup,
+    NewReview,
+    Check,
+    Build,
+    Resource,
+    Failure,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Part {
@@ -18,18 +41,39 @@ pub(super) enum Part {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Outcome {
-    pub(super) category: u8,
+    pub(super) kind: Kind,
     pub(super) verb: &'static str,
     pub(super) parts: Vec<Part>,
+    pub(super) compact: Option<Box<Outcome>>,
 }
 
 impl Outcome {
-    fn new(category: u8, verb: &'static str) -> Self {
+    fn new(kind: Kind, verb: &'static str) -> Self {
         Self {
-            category,
+            kind,
             verb,
             parts: Vec::new(),
+            compact: None,
         }
+    }
+
+    fn shortened(mut self, heading: Outcome) -> Self {
+        self.compact = Some(Box::new(heading));
+        self
+    }
+
+    fn short_review(verb: &'static str, target: Part) -> Self {
+        let heading = Self::new(Kind::Review, verb);
+        if matches!(target, Part::Link(..)) {
+            heading.part(target)
+        } else {
+            heading.pr(target)
+        }
+    }
+
+    fn part(mut self, part: Part) -> Self {
+        self.parts.push(part);
+        self
     }
 
     fn name(mut self, value: &str) -> Self {
@@ -53,6 +97,7 @@ impl Outcome {
 // Turn indexing visits later confirmations before the corresponding merge.
 #[derive(Default)]
 pub(super) struct Turn {
+    heads: lookups::Heads,
     merged: std::collections::HashMap<String, (String, String)>,
 }
 
@@ -61,19 +106,19 @@ impl Turn {
         let Some(output) = &call.output else {
             return Vec::new();
         };
-        if call.duration.is_none() || output.exit_code != Some(0) {
+        let Some(exit) = output.exit_code.filter(|_| call.duration.is_some()) else {
             return Vec::new();
-        }
+        };
         let text = output.aggregated_output();
         let branch = output.git_branch.as_deref();
         let script = match call.command.as_slice() {
             [script] => script.as_str(),
             argv => match bash::extract_bash_command(argv) {
                 Some((_, script)) => script,
-                None => return self.detect_commands([argv], text, branch),
+                None => return self.detect_commands(&[argv], text, branch, exit),
             },
         };
-        if !script.contains("git") && !script.contains("gh") {
+        if !tools::might_match(script) {
             return Vec::new();
         }
         let Some(tree) = bash::try_parse_shell(script) else {
@@ -104,17 +149,37 @@ impl Turn {
         if node.kind() != "command" {
             return Vec::new();
         }
-        self.detect_commands(commands.iter().map(Vec::as_slice), text, branch)
+        self.detect_commands(
+            &commands.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            text,
+            branch,
+            exit,
+        )
     }
 
-    fn detect_commands<'a>(
+    fn detect_commands(
         &mut self,
-        commands: impl IntoIterator<Item = &'a [String]>,
+        commands: &[&[String]],
         mut output: &str,
         branch: Option<&str>,
+        exit: i32,
     ) -> Vec<Outcome> {
+        // A shell chain shares one output stream and one exit code. Only parse
+        // whole reports when a single command owns the output.
+        if let [argv] = commands
+            && let Some((program, args)) = argv.split_first()
+        {
+            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+            if let Some(results) = tools::detect(program, &args, output, exit) {
+                return results;
+            }
+        }
+        if exit != 0 {
+            return Vec::new();
+        }
         let mut results = Vec::new();
-        let mut commands = commands.into_iter().peekable();
+        let single = commands.len() == 1;
+        let mut commands = commands.iter().peekable();
         while let Some(argv) = commands.next() {
             let Some((program, args)) = argv.split_first() else {
                 continue;
@@ -135,6 +200,9 @@ impl Turn {
             };
             if let Action::PullRequest(pr) = &action {
                 if pr.record_view(output, self) {
+                    if single && let Some(result) = pr.viewed(output, &mut self.heads) {
+                        results.push(result);
+                    }
                     continue;
                 }
                 if let Some(confirmed) = pr.confirmed_merge(self) {
@@ -142,6 +210,11 @@ impl Turn {
                     continue;
                 }
             }
+            let destination = if single && matches!(action, Action::Push(_)) {
+                self.heads.destination(output)
+            } else {
+                None
+            };
             // Each command can claim a line of the shared shell output only once.
             let mut remaining = output;
             let mut fallback = None;
@@ -155,7 +228,7 @@ impl Turn {
                 } else {
                     line.trim()
                 };
-                let Some(result) = action.outcome(line, branch, self) else {
+                let Some(result) = action.outcome(line, branch, self, destination) else {
                     continue;
                 };
                 if matches!(action, Action::PullRequest(..))
@@ -195,7 +268,13 @@ enum Action<'a> {
 }
 
 impl Action<'_> {
-    fn outcome(&self, line: &str, branch: Option<&str>, turn: &Turn) -> Option<Outcome> {
+    fn outcome(
+        &self,
+        line: &str,
+        branch: Option<&str>,
+        turn: &Turn,
+        repository: Option<&str>,
+    ) -> Option<Outcome> {
         let outcome = match self {
             Self::Commit(verb, source) => {
                 let (header, _) = line.strip_prefix('[')?.split_once(']')?;
@@ -215,7 +294,10 @@ impl Action<'_> {
                 } else {
                     id
                 };
-                Outcome::new(0, verb).name(id).text(preposition).name(head)
+                Outcome::new(Kind::Commit, verb)
+                    .name(id)
+                    .text(preposition)
+                    .name(head)
             }
             Self::Push(remote) => {
                 let captures = PUSH.captures(line)?;
@@ -230,15 +312,20 @@ impl Action<'_> {
                     Some(remote) => format!("{remote}/{destination}"),
                     None => destination.to_owned(),
                 };
-                Outcome::new(1, "pushed")
+                let result = Outcome::new(Kind::Push, "pushed")
                     .name(source)
                     .text(" to ")
-                    .name(&target)
+                    .name(&target);
+                if let Some(pr) = repository.and_then(|repo| turn.heads.lookup(repo, destination)) {
+                    result.text(" (").pr(pr).text(")")
+                } else {
+                    result
+                }
             }
             Self::Merge(sources)
                 if line == "Fast-forward" || line.starts_with("Merge made by ") =>
             {
-                let mut result = Outcome::new(2, "merged");
+                let mut result = Outcome::new(Kind::Branch, "merged");
                 for (index, source) in sources.iter().enumerate() {
                     if index > 0 {
                         result = result.text(if index + 1 == sources.len() {
@@ -256,7 +343,7 @@ impl Action<'_> {
                     .strip_prefix("Successfully rebased and updated ")?
                     .strip_suffix('.')?;
                 let head = head.strip_prefix("refs/heads/").unwrap_or(head);
-                Outcome::new(2, "rebased")
+                Outcome::new(Kind::Branch, "rebased")
                     .name(head)
                     .with(" from ", *from)
                     .text(" onto ")
@@ -274,7 +361,7 @@ static PUSH: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|err| panic!("invalid push regex: {err}"))
 });
 
-fn git<'a>(mut args: &[&'a str]) -> Option<Action<'a>> {
+fn git_args<'a, 'b>(mut args: &'b [&'a str]) -> Option<&'b [&'a str]> {
     while let [flag, rest @ ..] = args {
         args = match *flag {
             "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
@@ -298,7 +385,11 @@ fn git<'a>(mut args: &[&'a str]) -> Option<Action<'a>> {
             _ => break,
         };
     }
-    let (operation, args) = args.split_first()?;
+    Some(args)
+}
+
+fn git<'a>(args: &[&'a str]) -> Option<Action<'a>> {
+    let (operation, args) = git_args(args)?.split_first()?;
     match *operation {
         "commit" if args.contains(&"--amend") => Some(Action::Commit("amended commit", None)),
         "commit" => Some(Action::Commit("committed", None)),

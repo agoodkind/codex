@@ -1747,7 +1747,7 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
     let [mut first, mut next] = ["lint", "test"].map(|id| {
         crate::exec_cell::new_active_exec_command(
             id.into(),
-            vec!["just".into(), id.into()],
+            vec!["task".into(), id.into()],
             Vec::new(),
             codex_app_server_protocol::CommandExecutionSource::Agent,
             /*interaction_input*/ None,
@@ -1767,22 +1767,22 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
     next.append_output("test", "running tests\n");
     let mut view = TranscriptView::default();
     let screen = parked_screen(&mut view, cells, Some(&next));
-    insta::assert_snapshot!(screen, @"    ▸ Called just 2 times · Running just");
+    insta::assert_snapshot!(screen, @"    ▸ Called task 2 times · Running task");
     assert!(view.toggle_disclosure_at(cells, /*column*/ 4, /*row*/ 0));
     let list = parked_screen(&mut view, cells, Some(&next));
     view.handle_key(KeyCode::Down.into(), cells);
     view.handle_key(KeyCode::Enter.into(), cells);
     let first = parked_screen(&mut view, cells, Some(&next));
     insta::assert_snapshot!(format!("{list}\n{first}"), @r"
-        ▾ Called just 2 times · Running just
-          ▸ Ran just lint
-          ▸ Running just test
-        ▾ Called just 2 times · Running just
-          ▾ Ran just lint
-          │ $ just lint
+        ▾ Called task 2 times · Running task
+          ▸ Ran task lint
+          ▸ Running task test
+        ▾ Called task 2 times · Running task
+          ▾ Ran task lint
+          │ $ task lint
           │ lint passed
           │ ✓ • 0ms
-          ▸ Running just test
+          ▸ Running task test
     ");
     assert!(view.toggle_disclosure_at(cells, /*column*/ 6, /*row*/ 5));
     let both = parked_screen(&mut view, cells, Some(&next));
@@ -1818,9 +1818,9 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
     };
     narrow(&mut view);
     view.scroll(cells, /*rows*/ 1);
-    assert_eq!(narrow(&mut view).trim(), "▸ Ran just lint");
+    assert_eq!(narrow(&mut view).trim(), "▸ Ran task lint");
     view.handle_key(KeyCode::Enter.into(), cells);
-    assert_eq!(narrow(&mut view).trim(), "▾ Ran just lint");
+    assert_eq!(narrow(&mut view).trim(), "▾ Ran task lint");
     view.jump_to_latest();
     parked_screen(&mut view, cells, Some(&next));
 
@@ -1854,7 +1854,7 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
         "{before}"
     );
     paged.handle_key(KeyCode::Enter.into(), &committed);
-    assert!(turn_screen(&mut paged, &committed).contains("▸ Ran just test"));
+    assert!(turn_screen(&mut paged, &committed).contains("▸ Ran task test"));
 
     // Copy across both open commands, including the header shared with the first one.
     let mut copy = committed.clone();
@@ -1871,13 +1871,13 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
     render(&mut view, &copy, /*width*/ 32, /*height*/ 20);
     assert_eq!(
         view.selected_text(&copy).as_deref(),
-        Some("Checking\njust lint\nlint passed\n✓ • 0ms\njust test\ntests passed")
+        Some("Checking\ntask lint\nlint passed\n✓ • 0ms\ntask test\ntests passed")
     );
     view.end_selection(&copy);
     parked_screen(&mut view, &committed, /*active*/ None);
-    for output in ["tests passed", "lint passed", "just lint"] {
+    for output in ["tests passed", "lint passed", "task lint"] {
         view.cancel_search();
-        if output == "just lint" {
+        if output == "task lint" {
             view = TranscriptView::default();
             parked_screen(&mut view, &committed, /*active*/ None);
         }
