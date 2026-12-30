@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   sync:
-    name: Import release
+    name: Import / Release
     concurrency:
       group: fork-status
       queue: max
