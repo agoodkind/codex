@@ -672,7 +672,7 @@ async fn assert_cancelled_queued_menu_drains_next_input(
 async fn queued_slash_menu_cancel_drains_next_input() {
     assert_cancelled_queued_menu_drains_next_input(
         "/model",
-        "Current model",
+        "Select Model",
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
     )
     .await;
@@ -699,7 +699,6 @@ async fn queued_settings_selection_applies_before_next_input() {
 
     complete_turn_with_message(&mut chat, "turn-1", Some("done"));
 
-    chat.open_current_model_for_test(&mut rx);
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert!(
         popup.contains("Select Model and Effort"),
@@ -709,7 +708,6 @@ async fn queued_settings_selection_applies_before_next_input() {
     chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
     while let Ok(event) = rx.try_recv() {
-        chat.finish_model_config(&event);
         match event {
             AppEvent::OpenReasoningPopup { model } => chat.open_reasoning_popup(model),
             AppEvent::UpdateModel(model) => chat.set_model(&model),
@@ -3392,7 +3390,7 @@ async fn queued_menu_slash_keeps_agent_turn_complete_notification() {
         chat.pending_notification,
         Some(Notification::AgentTurnComplete { ref response }) if response == "Done"
     );
-    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Current model"));
+    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Select Model"));
     assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
 }
 

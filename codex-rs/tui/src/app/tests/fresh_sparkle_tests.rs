@@ -55,7 +55,6 @@ async fn choose_model(
     preset.show_in_picker = true;
     preset.supported_reasoning_efforts.truncate(/*len*/ 1);
     preset.default_reasoning_effort = preset.supported_reasoning_efforts[0].effort.clone();
-    app.chat_widget.open_current_model_for_test(events);
     app.chat_widget.open_model_popup_with_presets(vec![preset]);
     app.chat_widget
         .handle_key_event(KeyEvent::new(key, KeyModifiers::NONE));

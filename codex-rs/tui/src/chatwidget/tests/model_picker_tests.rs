@@ -24,7 +24,9 @@ fn picker_provider(id: &str, name: &str) -> PickerProvider {
 async fn ag_disconnect_disables_current_model_in_an_open_panel() {
     let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     chat.thread_id = Some(ThreadId::new());
-    chat.dispatch_command(SlashCommand::Model);
+    chat.dispatch_command(SlashCommand::Config);
+    chat.handle_key_event(KeyCode::Char('/').into());
+    chat.handle_paste("Current model".into());
     assert!(render_bottom_popup(&chat, 120).contains("GPT-5.5"));
     chat.pause_for_disconnect();
     let panel = render_bottom_popup(&chat, 120);
@@ -71,10 +73,6 @@ async fn ag_side_chat_picker_only_offers_supported_session_choices() {
             Some("openai".into()),
         ));
         chat.dispatch_command(SlashCommand::Model);
-        let panel = render_bottom_popup(&chat, 120);
-        assert!(panel.contains("Current model"), "{panel}");
-        assert!(panel.contains("Model providers"), "{panel}");
-        chat.open_current_model_for_test(&mut events);
         let request = chat
             .model_popup_request_id
             .expect("side chat opened /model");

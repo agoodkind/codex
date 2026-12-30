@@ -4,7 +4,6 @@ use super::ChatWidget;
 use crate::activation_key_guard::ActivationKeySuppression;
 use crate::config_panel::ConfigEditor;
 use crate::config_panel::ConfigEditorHandoff;
-use crate::config_panel::ConfigEntry;
 use crate::config_panel::ConfigPanel;
 use crate::config_panel::ConfigPanelStatus;
 use crate::config_panel::ConfigPanelUpdate;
@@ -12,22 +11,16 @@ use crate::config_panel::ConfigPreference;
 use crate::config_panel::ConfigToggle;
 use crossterm::event::KeyEvent;
 
-// [ag] Share the settings panel between /config and /model.
+// [ag] Show the current model and reasoning effort in settings.
 mod models;
 
 impl ChatWidget {
-    #[cfg(test)]
     pub(crate) fn open_config_panel(&mut self) {
-        self.show_config_panel(ConfigEntry::Config);
-    }
-
-    fn show_config_panel(&mut self, entry: ConfigEntry) {
-        self.bottom_pane.show_view(Box::new(ConfigPanel::for_entry(
+        self.bottom_pane.show_view(Box::new(ConfigPanel::new(
             &self.config_panel_tui,
             self.app_event_tx.clone(),
             self.bottom_pane.list_keymap(),
             self.config_panel_status(),
-            entry,
         )));
     }
 

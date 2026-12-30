@@ -4277,7 +4277,6 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
             .clear_account_models(/*except_provider*/ None);
         app.chat_widget
             .dispatch_command(crate::slash_command::SlashCommand::Model);
-        app.chat_widget.open_current_model_for_test(&mut events);
         let request = std::iter::from_fn(|| events.try_recv().ok())
             .find_map(|event| match event {
                 AppEvent::FetchModels { request_id } => Some(request_id),
@@ -4314,9 +4313,6 @@ async fn cloud_resume_picker_case(prefix: Option<&'static str>) -> Result<()> {
     if let Some(highlighted) = highlighted {
         assert_eq!(model_row(&app.chat_widget), highlighted);
         assert_eq!(app.chat_widget.queued_user_message_texts(), [FOLLOW_UP]);
-        assert!(follow_ups.try_recv().is_err());
-        app.chat_widget.handle_key_event(KeyCode::Esc.into());
-        assert!(render_bottom_popup(&app.chat_widget, 100).contains("Current model"));
         assert!(follow_ups.try_recv().is_err());
         app.chat_widget.handle_key_event(KeyCode::Esc.into());
         drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
