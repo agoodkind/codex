@@ -3,6 +3,8 @@
 //! Spawn and reload share live runtime policy; role and model precedence, full-history
 //! inheritance, and validation messages remain the same for each multi-agent version.
 
+pub(crate) mod fork; // [ag]
+
 use crate::agent::host::AgentRuntimeServices;
 use crate::agent::role::DEFAULT_ROLE_NAME;
 use crate::agent::role::apply_role_to_config;
@@ -12,6 +14,7 @@ use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use codex_features::Feature;
 use codex_models_manager::manager::RefreshStrategy;
+use codex_models_manager::manager::SharedModelsManager;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::openai_models::ModelInfo;
@@ -44,6 +47,7 @@ pub(crate) struct SpawnConfigOptions<'a> {
     pub(crate) full_history_fork: bool,
     pub(crate) role_name: Option<&'a str>,
     pub(crate) model: Option<&'a str>,
+    pub(crate) model_provider: Option<&'a str>,
     pub(crate) reasoning_effort: Option<ReasoningEffort>,
     pub(crate) service_tier: Option<String>,
 }
@@ -52,6 +56,7 @@ pub(crate) struct PreparedSpawnConfig {
     /// The explicit choice for this child. Config retains the tier it would otherwise inherit.
     pub(crate) service_tier: Option<String>,
     pub(crate) config: Config,
+    pub(crate) catalog: SharedModelsManager,
     pub(crate) role_name: Option<String>,
 }
 
@@ -67,11 +72,13 @@ pub(crate) async fn prepare_agent_spawn_config(
     if options.version == SpawnConfigVersion::V1 && options.full_history_fork {
         reject_full_fork_agent_type_override(options.role_name)?;
     }
+    let requested = fork::select(&mut config, turn, options.model_provider, options.model)?;
+    let catalog = fork::catalog(session, turn, &config)?;
     if let Some((model, effort)) = resolve_spawn_agent_model_overrides(
-        session,
+        &catalog,
         step_context,
         &config,
-        options.model,
+        requested,
         options.reasoning_effort,
     )
     .await?
@@ -95,7 +102,7 @@ pub(crate) async fn prepare_agent_spawn_config(
     if !options.full_history_fork
         || (options.version == SpawnConfigVersion::V2 && options.role_name.is_some())
     {
-        apply_spawn_agent_role(session, &mut config, options.role_name).await?;
+        apply_spawn_agent_role(&catalog, &mut config, options.role_name).await?;
         if options.version == SpawnConfigVersion::V2
             && options.full_history_fork
             && config.developer_instructions.is_none()
@@ -109,7 +116,8 @@ pub(crate) async fn prepare_agent_spawn_config(
         .service_tier
         .filter(|_| turn.config.multi_agent_v2.expose_spawn_agent_service_tier);
     if shares_service_tier || requested_tier.is_some() {
-        apply_spawn_agent_service_tier(session, &mut config, requested_tier.as_deref()).await?;
+        apply_spawn_agent_service_tier(session, &catalog, &mut config, requested_tier.as_deref())
+            .await?;
     }
     apply_spawn_agent_runtime_overrides(&mut config, turn)?;
 
@@ -128,6 +136,7 @@ pub(crate) async fn prepare_agent_spawn_config(
         .map(str::to_owned);
     Ok(PreparedSpawnConfig {
         config,
+        catalog,
         role_name,
         service_tier: requested_tier,
     })
@@ -247,7 +256,7 @@ fn apply_spawn_agent_runtime_overrides(
 }
 
 pub(crate) async fn resolve_spawn_agent_model_overrides(
-    _session: &Session,
+    catalog: &SharedModelsManager,
     step_context: &StepContext,
     config: &Config,
     requested_model: Option<&str>,
@@ -259,17 +268,19 @@ pub(crate) async fn resolve_spawn_agent_model_overrides(
         .or_else(|| turn.config.agent_default_subagent_reasoning_effort.clone());
 
     if let Some(requested_model) = requested_model {
-        let available_models = turn
-            .models_manager
-            .list_models(RefreshStrategy::Offline, config.http_client_factory())
-            .await;
+        let available_models = if config.model_provider_id == turn.config.model_provider_id {
+            catalog
+                .list_models(RefreshStrategy::Offline, config.http_client_factory())
+                .await
+        } else {
+            fork::models(catalog, config).await?
+        };
         let selected_model_name = find_spawn_agent_model_name(
             &available_models,
             requested_model,
             turn.multi_agent_version,
         )?;
-        let selected_model_info = turn
-            .models_manager
+        let selected_model_info = catalog
             .get_model_info(&selected_model_name, &config.to_models_manager_config())
             .await;
 
@@ -302,6 +313,7 @@ pub(crate) async fn resolve_spawn_agent_model_overrides(
 
 pub(crate) async fn apply_spawn_agent_service_tier(
     session: &Session,
+    catalog: &SharedModelsManager,
     config: &mut Config,
     requested: Option<&str>,
 ) -> Result<(), String> {
@@ -319,9 +331,7 @@ pub(crate) async fn apply_spawn_agent_service_tier(
     let model = config.model.clone().ok_or_else(|| {
         "spawn_agent could not resolve the child model for service tier validation".to_string()
     })?;
-    let model_info = session
-        .current_models_manager()
-        .await
+    let model_info = catalog
         .get_model_info(model.as_str(), &config.to_models_manager_config())
         .await;
 
@@ -346,13 +356,16 @@ pub(crate) async fn apply_spawn_agent_service_tier(
 }
 
 async fn apply_spawn_agent_role(
-    session: &Session,
+    catalog: &SharedModelsManager,
     config: &mut Config,
     role_name: Option<&str>,
 ) -> Result<(), String> {
     let previous_model = config.model.clone();
     let previous_reasoning_effort = config.model_reasoning_effort.clone();
     apply_role_to_config(config, role_name).await?;
+    if fork::forced(config) {
+        config.model.clone_from(&previous_model);
+    }
     if config.model == previous_model && config.model_reasoning_effort == previous_reasoning_effort
     {
         return Ok(());
@@ -364,9 +377,7 @@ async fn apply_spawn_agent_role(
     let model = config.model.clone().ok_or_else(|| {
         "spawn_agent could not resolve the child model for reasoning effort validation".to_string()
     })?;
-    let model_info = session
-        .current_models_manager()
-        .await
+    let model_info = catalog
         .get_model_info(&model, &config.to_models_manager_config())
         .await;
     if model_info.origin == ModelOrigin::Synthetic {

@@ -3,6 +3,7 @@
 use super::spawn::create_spawn;
 use super::types::HostThreadSpawnReservation;
 use super::types::PreparedChildContext;
+use crate::agent::child_config::fork;
 use crate::agent::child_config::inherited_developer_instructions;
 use crate::agent::child_config::resolve_spawn_agent_model_overrides;
 use crate::agent::control::inherited_dynamic_tools;
@@ -217,15 +218,15 @@ pub(crate) async fn prepare(
 ) -> Result<PreparedChildContext, ThreadSpawnError> {
     with_live_invocation(thread, invocation, |step| async move {
         let turn = &step.turn;
-        let model_overrides = resolve_spawn_agent_model_overrides(
-            &thread.session,
-            &step,
-            &turn.config,
-            model,
-            reasoning_effort,
-        )
-        .await
-        .map_err(ThreadSpawnError::Preparation)?;
+        let mut config = (*turn.config).clone();
+        let model =
+            fork::select(&mut config, turn, None, model).map_err(ThreadSpawnError::Preparation)?;
+        let catalog =
+            fork::catalog(&thread.session, turn, &config).map_err(ThreadSpawnError::Preparation)?;
+        let model_overrides =
+            resolve_spawn_agent_model_overrides(&catalog, &step, &config, model, reasoning_effort)
+                .await
+                .map_err(ThreadSpawnError::Preparation)?;
         let dynamic_tools =
             inherited_dynamic_tools(thread, &turn.config, turn.multi_agent_version).await;
         let state = thread.session.services.local_agent_runtime.upgrade()?;
@@ -241,6 +242,7 @@ pub(crate) async fn prepare(
         let (exec_policy, exec_policy_source_requirements) =
             thread.session.services.exec_policy.snapshot();
         Ok(PreparedChildContext {
+            model_provider: config.model_provider_id,
             model_overrides,
             multi_agent_version: turn.multi_agent_version,
             originator: turn.originator.clone(),

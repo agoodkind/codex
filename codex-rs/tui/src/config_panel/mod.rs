@@ -103,6 +103,7 @@ pub(crate) struct ConfigPanelStatus {
     pub(crate) right_click_paste: Result<bool, &'static str>,
     pub(crate) question_mode: codex_config::config_toml::QuestionMode,
     pub(crate) keep_recent_percent: u8,
+    pub(crate) subagent_mode: Option<codex_config::config_toml::SubagentModelMode>,
     pub(crate) custom_notification_filters: bool,
     #[cfg(target_os = "macos")]
     pub(crate) keychain_access: bool,
@@ -175,6 +176,7 @@ impl ConfigEditor {
                 | Self::Fork(
                     Page::Questions
                         | Page::Compaction
+                        | Page::Subagent
                         | Page::Background
                         | Page::ModelPicker
                         | Page::TitleModel

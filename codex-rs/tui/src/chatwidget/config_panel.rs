@@ -245,6 +245,11 @@ impl ChatWidget {
             workspace_pending: self.workspace_pending(),
             question_mode: self.local_settings.question_mode,
             keep_recent_percent: self.local_settings.keep_recent_percent,
+            subagent_mode: self
+                .local_settings
+                .subagent_model
+                .as_ref()
+                .map(|setting| setting.mode),
             transcript_mode: self.local_settings.transcript_mode,
             workspace_enabled: self.local_settings.workspace_enabled(self.config_ref()),
             copy_on_select: self.local_settings.copy_on_select(),

@@ -44,12 +44,21 @@ pub(super) async fn handle_message_string_tool(
     message: String,
     analytics: &mut ToolCallAnalytics,
 ) -> Result<FunctionToolOutput, FunctionCallError> {
-    let message = message_content(message)?;
+    let message = agent_message_from_tool(message_content(message)?, &invocation.source);
+    handle_agent_message(invocation, mode, target, message, analytics).await
+}
+
+pub(super) async fn handle_agent_message(
+    invocation: ToolInvocation,
+    mode: MessageDeliveryMode,
+    target: String,
+    message: AgentMessage,
+    analytics: &mut ToolCallAnalytics,
+) -> Result<FunctionToolOutput, FunctionCallError> {
     let ToolInvocation {
         session,
         step_context,
         call_id,
-        source,
         ..
     } = invocation;
     let turn = step_context.turn.clone();
@@ -65,7 +74,7 @@ pub(super) async fn handle_message_string_tool(
             target: AgentTarget::Id(receiver_thread_id),
             resume_config,
             input: AgentInput::Message {
-                message: agent_message_from_tool(message, &source),
+                message,
                 mode,
                 source_response_id: step_context.source_response_id.get().cloned(),
                 source_tool_call_id: session

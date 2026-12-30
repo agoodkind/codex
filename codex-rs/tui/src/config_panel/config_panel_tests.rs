@@ -24,6 +24,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::unbounded_channel;
 
 const STATUS: ConfigPanelStatus = ConfigPanelStatus {
+    subagent_mode: None,
     question_mode: codex_config::config_toml::QuestionMode::Wait,
     keep_recent_percent: 0,
     transcript_mode: crate::transcript_mode::TranscriptMode::Owned,

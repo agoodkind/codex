@@ -1,3 +1,5 @@
+pub(crate) mod fork; // [ag]
+
 use crate::agent::child_config::MAX_SPAWN_AGENT_MODEL_OVERRIDES;
 use crate::agent::child_config::model_supports_multi_agent_backend;
 use codex_protocol::openai_models::ModelPreset;
@@ -25,6 +27,7 @@ const MAX_REASONING_EFFORT_CHARS_IN_SPAWN_AGENT_DESCRIPTION: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct SpawnAgentToolOptions {
+    pub(crate) selection: fork::Selection,
     pub available_models: Vec<ModelPreset>,
     pub agent_type_description: String,
     pub expose_agent_type: bool,
@@ -41,6 +44,7 @@ pub struct SpawnAgentToolOptions {
 impl Default for SpawnAgentToolOptions {
     fn default() -> Self {
         Self {
+            selection: Default::default(),
             available_models: Vec::new(),
             agent_type_description: String::new(),
             expose_agent_type: true,
@@ -74,7 +78,8 @@ impl Default for WaitAgentTimeoutOptions {
 }
 
 pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
-    let available_models_description = (!options.model_catalog_in_context
+    let available_models_description = (options.selection.choice.is_none()
+        && !options.model_catalog_in_context
         && !options.hide_agent_type_model_reasoning)
         .then(|| {
             spawn_agent_models_description(&options.available_models, options.multi_agent_version)
@@ -93,6 +98,9 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
         properties.insert("service_tier".to_string(), spawn_service_tier_schema());
     }
 
+    let guidance = options
+        .selection
+        .apply(&mut properties, inherited_model_guidance);
     ToolSpec::Namespace(ResponsesApiNamespace {
         name: MULTI_AGENT_V1_NAMESPACE.to_string(),
         description: MULTI_AGENT_V1_NAMESPACE_DESCRIPTION.to_string(),
@@ -101,10 +109,11 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
             description: spawn_agent_tool_description(
                 available_models_description.as_deref(),
                 options.model_catalog_in_context,
-                (!options.hide_agent_type_model_reasoning
+                (options.selection.choice.is_none()
+                    && !options.hide_agent_type_model_reasoning
                     && !options.hide_model_catalog_in_context)
                     .then_some(SPAWN_AGENT_MODEL_CATALOG_GUIDANCE),
-                inherited_model_guidance,
+                guidance.as_deref(),
                 return_value_description,
                 options.usage_hint_text,
             ),
@@ -120,7 +129,8 @@ pub fn create_spawn_agent_tool_v2(
     options: SpawnAgentToolOptions,
     description_override: Option<&str>,
 ) -> ToolSpec {
-    let available_models_description = (!options.model_catalog_in_context
+    let available_models_description = (options.selection.choice.is_none()
+        && !options.model_catalog_in_context
         && options.expose_spawn_agent_model_overrides)
         .then(|| {
             spawn_agent_models_description(&options.available_models, options.multi_agent_version)
@@ -134,6 +144,12 @@ pub fn create_spawn_agent_tool_v2(
             .then_some(SPAWN_AGENT_INHERITED_MODEL_GUIDANCE)
     };
     let mut properties = spawn_agent_common_properties_v2(&options.agent_type_description);
+    let assignment = if options.selection.shared_task {
+        properties.remove("message");
+        "task"
+    } else {
+        "message"
+    };
     if options.expose_environment_ids {
         properties.insert(
             "environment_ids".to_string(),
@@ -160,14 +176,19 @@ pub fn create_spawn_agent_tool_v2(
         )),
     );
 
+    let guidance = options
+        .selection
+        .apply(&mut properties, inherited_model_guidance);
     ToolSpec::Function(ResponsesApiTool {
         name: "spawn_agent".to_string(),
         description: spawn_agent_tool_description_v2(
             available_models_description.as_deref(),
             options.model_catalog_in_context,
-            (options.expose_spawn_agent_model_overrides && !options.hide_model_catalog_in_context)
+            (options.selection.choice.is_none()
+                && options.expose_spawn_agent_model_overrides
+                && !options.hide_model_catalog_in_context)
                 .then_some(SPAWN_AGENT_MODEL_CATALOG_GUIDANCE),
-            inherited_model_guidance,
+            guidance.as_deref(),
             options.usage_hint_text,
             description_override,
         ),
@@ -175,7 +196,7 @@ pub fn create_spawn_agent_tool_v2(
         defer_loading: None,
         parameters: JsonSchema::object(
             properties,
-            Some(vec!["task_name".to_string(), "message".to_string()]),
+            Some(vec!["task_name".to_string(), assignment.to_string()]),
             Some(false.into()),
         ),
         output_schema: Some(
@@ -774,10 +795,15 @@ fn spawn_agent_tool_description(
     } else {
         "\n"
     };
+    let usage = if inherited_model_guidance == SPAWN_AGENT_INHERITED_MODEL_GUIDANCE {
+        "This spawn_agent tool provides you access to sub-agents that inherit your current model by default. Do not set the `model` field unless the user explicitly asks for a different model. You should follow the rules and guidelines below to use this tool."
+    } else {
+        "Follow the rules and guidelines below to use this tool."
+    };
     format!(
         r#"
         {tool_description}
-This spawn_agent tool provides you access to sub-agents that inherit your current model by default. Do not set the `model` field unless the user explicitly asks for a different model. You should follow the rules and guidelines below to use this tool.
+{usage}
 
 Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.
 Requests for depth, thoroughness, research, investigation, or detailed codebase analysis do not count as permission to spawn.{agent_role_usage_hint}

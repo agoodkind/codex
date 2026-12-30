@@ -581,6 +581,7 @@ async fn spawn_agent_service_tier_uses_root_preference_when_root_model_cannot_su
     config.model = Some("gpt-5.5".to_string());
     apply_spawn_agent_service_tier(
         root.thread.session.as_ref(),
+        &root.thread.session.current_models_manager().await,
         &mut config,
         /*requested*/ None,
     )

@@ -23,6 +23,22 @@ pub struct ModelPickerPreference {
     pub reasoning_effort: Option<ReasoningEffort>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SubagentModel {
+    pub provider: String,
+    pub model: String,
+    pub mode: SubagentModelMode,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SubagentModelMode {
+    Prefer,
+    Default,
+    Force,
+}
+
 // [ag] All three modes keep a question available until answered or dismissed.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "lowercase")]

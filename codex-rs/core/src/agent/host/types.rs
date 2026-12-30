@@ -63,6 +63,8 @@ pub struct HostThreadSpawnReservation {
 /// The host binds the destination's services and applies the requested child settings.
 /// Repository instructions are discovered at the destination.
 pub struct PreparedChildContext {
+    /// [ag] Use this account for the child, including when the model ID matches the parent.
+    pub model_provider: String,
     /// Resolved spawn overrides. `None` inherits both settings from the invoking step.
     pub model_overrides: Option<(String, Option<ReasoningEffort>)>,
     /// Pass to StartThreadOptions::inherited_multi_agent_version on the destination.

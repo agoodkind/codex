@@ -1910,10 +1910,14 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
     let can_spawn_v2 = multi_agent_v2_enabled(turn_context)
         && model_allows_delegation(turn_context, context.model_info);
     if native_tools || can_spawn_v2 {
-        let lookup_enabled = turn_context
-            .config
-            .features
-            .enabled(Feature::ModelCatalogLookup);
+        let selection =
+            crate::tools::handlers::multi_agents_spec::fork::Selection::new(&turn_context.config);
+        let lookup_enabled = !crate::agent::child_config::fork::forced(&turn_context.config)
+            && (turn_context
+                .config
+                .features
+                .enabled(Feature::ModelCatalogLookup)
+                || selection.cross_provider);
         let expose_service_tier = turn_context
             .config
             .multi_agent_v2
@@ -2008,6 +2012,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                 let spawn = multi_agent_v2_handler(
                     SpawnAgentHandlerV2::new(
                         SpawnAgentToolOptions {
+                            selection: selection.native(),
                             available_models: turn_context.available_models.clone(),
                             expose_service_tier,
                             expose_environment_ids: turn_context
@@ -2032,7 +2037,14 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                                 .multi_agent_v2
                                 .usage_hint_text
                                 .clone(),
-                        },
+                        }
+                        .with_provider_tool(
+                            &selection,
+                            spawn_allowed,
+                            registry,
+                            exposure,
+                            native_review,
+                        ),
                         description("spawn_agent").map(str::to_owned),
                     ),
                     tool_namespace,
@@ -2041,7 +2053,9 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     None,
                     model_messages.multi_agent_tool_parameters_override("spawn_agent"),
                 );
-                registry.register_trusted_with_native_review(spawn, exposure, native_review);
+                if !selection.use_shared_by_default {
+                    registry.register_trusted_with_native_review(spawn, exposure, native_review);
+                }
             }
             if !disable_direct_message {
                 registry.register_trusted_with_native_review(
@@ -2059,6 +2073,23 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     native_review,
                 );
                 if !v3 {
+                    if selection.cross_provider
+                        && context.tool_policy.allows(&ToolName::new(
+                            tool_namespace.map(str::to_owned),
+                            "followup_task",
+                        ))
+                    {
+                        registry.register_trusted_with_native_review(
+                            multi_agent_v2_handler(
+                                crate::tools::handlers::multi_agents_v2::fork::Followup,
+                                Some("provider_agents"),
+                                None,
+                                None,
+                            ),
+                            exposure,
+                            native_review,
+                        );
+                    }
                     registry.register_trusted_with_native_review(
                         multi_agent_v2_handler(
                             FollowupTaskHandlerV2,
@@ -2124,6 +2155,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
             }
             registry.add_with_exposure(
                 SpawnAgentHandler::new(SpawnAgentToolOptions {
+                    selection,
                     available_models: turn_context.available_models.clone(),
                     multi_agent_version: turn_context.multi_agent_version,
                     hide_model_catalog_in_context,

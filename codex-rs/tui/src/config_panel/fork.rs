@@ -1,4 +1,5 @@
 //! [ag] The Fork tab and its child editors share one catalog of preferences.
+pub(crate) mod subagent;
 use super::ConfigEditor;
 use super::ConfigPanelStatus;
 use super::ConfigSection;
@@ -38,6 +39,7 @@ pub(crate) enum Page {
     Provider,
     SharedModel,
     ModelPicker,
+    Subagent,
 }
 
 use Page::*;
@@ -72,6 +74,11 @@ const TAB: &[(Page, &str, &str)] = &[
         ModelPicker,
         "Choose the model and reasoning effort to highlight in /model for each provider",
         "default preference provider account effort",
+    ),
+    (
+        Subagent,
+        "Choose an account and model for subagents in every chat",
+        "provider prefer default force subagent_model",
     ),
     (
         Background,
@@ -139,6 +146,7 @@ impl Page {
             Provider => "Provider",
             SharedModel => "Shared model",
             ModelPicker => "Model preferences",
+            Subagent => "Subagent model",
         }
     }
 
@@ -157,6 +165,7 @@ impl Page {
             Compaction => "compaction.keep_recent_percent",
             Hooks => "tui.prompt_hooks.share_env",
             ModelPicker => "model_picker",
+            Subagent => "subagent_model",
             Stash | Background => unreachable!("navigation has no preference"),
         }
     }
@@ -202,6 +211,7 @@ impl Page {
             Hooks => format!("{} selected", tui.prompt_hooks.share_env.len()),
             Stash => "Edit shortcut".into(),
             ModelPicker => "By provider".into(),
+            Subagent => subagent::label(status.subagent_mode).into(),
             _ => unreachable!("child setting"),
         }
     }
@@ -248,8 +258,11 @@ pub(crate) enum Event {
     Type(Page),
     Save(Page, Option<String>),
     Remove(String),
-    PickModel(String),
+    PickModel(Page, String),
+    PickRule(String, String),
+    SaveSubagent(Option<codex_config::config_toml::SubagentModel>),
     Models {
+        page: Page,
         provider: String,
         dismissed: watch::Receiver<()>,
         models: Result<Vec<ModelPreset>, String>,
@@ -517,7 +530,12 @@ pub(crate) fn picker_providers(
                 items.push(SelectionItem {
                     description: Some(description),
                     dismiss_parent_on_child_accept: true,
-                    ..row(format!("{name} ({id})"), Event::PickModel(id), false, false)
+                    ..row(
+                        format!("{name} ({id})"),
+                        Event::PickModel(ModelPicker, id),
+                        false,
+                        false,
+                    )
                 });
             }
             None

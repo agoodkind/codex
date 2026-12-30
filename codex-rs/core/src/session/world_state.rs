@@ -671,6 +671,7 @@ impl Session {
             spawn_tool.is_some_and(|name| step_context.tool_router.exposes_tool(&name));
         world_state.add_section(
             if model_overrides_available
+                && !crate::agent::child_config::fork::forced(&turn_context.config)
                 && turn_context
                     .config
                     .features

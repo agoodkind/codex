@@ -69,6 +69,8 @@ mod fork;
 pub use fork::Compaction;
 pub use fork::ModelPickerPreference;
 pub use fork::QuestionMode;
+pub use fork::SubagentModel;
+pub use fork::SubagentModelMode;
 pub(crate) use fork::*;
 
 const RESERVED_MODEL_PROVIDER_IDS: [&str; 6] = [
@@ -355,6 +357,10 @@ pub struct ConfigToml {
     /// [ag] Highlight a model and optional reasoning effort for each provider in /model.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub model_picker: HashMap<String, ModelPickerPreference>,
+
+    /// [ag] Recommend, select by default, or require one account and model for new subagents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagent_model: Option<SubagentModel>,
 
     /// Maximum total bytes of project instruction content across all selected environments.
     #[serde(default = "default_project_doc_max_bytes")]

@@ -163,6 +163,7 @@ impl AgentControl for LocalAgentControl {
                             .is_some_and(|(parent, _)| author.as_deref() == Some(parent));
                     let author = author.unwrap_or_else(AgentPath::root);
                     let communication = message.into_communication(author, receiver_path, mode);
+                    let sender_provider = resume_config.model_provider_id.clone(); // [ag]
                     // Cold-restored children still reload lazily on any message. Only
                     // locally evicted recipients can retain mail without reloading.
                     // Loaded recipients go straight to delivery, which rejects sends
@@ -176,6 +177,23 @@ impl AgentControl for LocalAgentControl {
                     } else {
                         None
                     };
+                    // [ag] Only the original provider can read a private follow-up.
+                    if communication.trigger_turn
+                        && communication.encrypted_content.is_some()
+                        && self
+                            .runtime
+                            .upgrade()?
+                            .get_thread(target)
+                            .await?
+                            .config_snapshot()
+                            .await
+                            .model_provider_id
+                            != sender_provider
+                    {
+                        return Err(CodexErr::InvalidRequest(
+                            "The worker uses another provider. Send a new shared task with provider_agents.followup_task.".into()
+                        ));
+                    }
                     if !communication.trigger_turn {
                         start_options.parent_turn_id = None;
                     }

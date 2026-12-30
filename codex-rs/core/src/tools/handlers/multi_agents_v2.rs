@@ -33,6 +33,7 @@ pub(crate) use wait::Handler as WaitAgentHandler;
 
 mod analytics;
 mod followup_task;
+pub(crate) mod fork; // [ag]
 mod interrupt_agent;
 mod list_agents;
 mod message_tool;

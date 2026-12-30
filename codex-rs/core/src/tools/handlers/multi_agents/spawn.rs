@@ -99,6 +99,7 @@ async fn handle_spawn_agent(
             full_history_fork: args.fork_context,
             role_name,
             model: args.model.as_deref(),
+            model_provider: args.model_provider.as_deref(),
             reasoning_effort: args.reasoning_effort.clone(),
             service_tier: args.service_tier,
         },
@@ -247,6 +248,7 @@ struct SpawnAgentArgs {
     items: Option<Vec<UserInput>>,
     agent_type: Option<String>,
     model: Option<String>,
+    model_provider: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,
     service_tier: Option<String>,
     #[serde(default)]
