@@ -91,7 +91,7 @@ pub trait AgentControl: Send + Sync {
     /// Stop current work and return the pre-interrupt snapshot.
     /// V2 and V3 reject root and self targets and treat known unloaded workers as
     /// already stopped. Other modes interrupt by ID.
-    /// For a loaded worker, V3 waits for the interrupted turn to release its execution
+    /// [ag] For a loaded worker, V2 and V3 wait for the interrupted turn to release its execution
     /// slot. Queued work can reclaim the slot immediately.
     fn interrupt(
         &self,

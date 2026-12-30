@@ -25,6 +25,9 @@ use std::sync::mpsc;
 use test_case::test_case;
 use tokio::sync::oneshot;
 
+#[path = "agent_interrupt_tests.rs"]
+mod fork; // [ag]
+
 #[derive(Default)]
 struct Messages(Mutex<HashSet<uuid::Uuid>>);
 impl MessageLifecycleContributor for Messages {
@@ -80,14 +83,7 @@ async fn interrupt_retains_one_sampled_item(mut done: serde_json::Value) -> Resu
             ),
             chunk(Some(response_gate), vec![ev_completed("child")]),
         ],
-        vec![chunk(
-            None,
-            vec![
-                call("interrupt_agent", r#"{"target":"worker"}"#),
-                ev_completed("interrupt"),
-            ],
-        )],
-        complete("interrupt-result"),
+        complete("spawn-result"),
         complete("resume"),
     ])
     .await;
@@ -122,6 +118,10 @@ async fn interrupt_retains_one_sampled_item(mut done: serde_json::Value) -> Resu
         .thread_manager
         .get_thread(created.recv().await?)
         .await?;
+    // [ag] The parent tool now waits for this item. Dispatch the request separately.
+    let interrupt = child.stop_worker();
+    tokio::pin!(interrupt);
+    assert!(futures::poll!(interrupt.as_mut()).is_pending());
     // The settings reply confirms the child accepted the interrupt while its item is held.
     child
         .update_thread_settings(ThreadSettingsOverrides::default())
@@ -156,10 +156,11 @@ async fn interrupt_retains_one_sampled_item(mut done: serde_json::Value) -> Resu
     ));
     wait_for_event(&child, |event| matches!(event, EventMsg::TurnStarted(_))).await;
     wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    interrupt.await?;
     let requests = server.requests().await;
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 4);
     let first: serde_json::Value = serde_json::from_slice(&requests[1])?;
-    let resumed: serde_json::Value = serde_json::from_slice(&requests[4])?;
+    let resumed: serde_json::Value = serde_json::from_slice(&requests[3])?;
     let prefix = first["input"].as_array().context("child input")?;
     let items = resumed["input"].as_array().context("resumed input")?;
     assert_eq!(items.get(..prefix.len()), Some(prefix.as_slice()));
