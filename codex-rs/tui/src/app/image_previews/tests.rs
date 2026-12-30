@@ -31,12 +31,13 @@ fn click_at(app: &mut App, tui: &Tui, point: Position) -> Vec<Attachment> {
 
 fn click(app: &mut App, tui: &Tui, area: Rect, action: Action) -> Vec<Attachment> {
     let target = if let Some(view) = &app.chat_widget.fork.previews.fullscreen {
-        assert_eq!(view.image_area, Some(area));
-        view.corners()
-            .buttons(area)
-            .find(|(_, button)| *button == action)
-            .expect("lightbox button")
-            .0
+        let layout = view.lightbox.expect("visible lightbox");
+        assert_eq!(layout.image, area);
+        let (button, _, _) = layout
+            .buttons()
+            .find(|(_, _, button)| *button == action)
+            .expect("lightbox button");
+        return click_at(app, tui, center(button));
     } else {
         let mut hits = app.transcript_view.preview_hits();
         if let Some(images) = &app.chat_widget.composer_images {
@@ -51,6 +52,88 @@ fn click(app: &mut App, tui: &Tui, area: Rect, action: Action) -> Vec<Attachment
     };
     assert_eq!(area.intersection(target), target);
     click_at(app, tui, center(target))
+}
+
+#[test]
+fn ag_lightbox_keeps_compact_controls_separate_from_the_photo() {
+    for draft in [false, true] {
+        for width in [4, 26, 27] {
+            let viewport = Rect::new(3, 2, width, 10);
+            let layout = Lightbox::new(viewport, draft);
+            let buttons = layout.buttons().collect::<Vec<_>>();
+            assert_eq!(buttons.len(), if draft { 3 } else { 2 });
+            for (rect, _, _) in &buttons {
+                assert_eq!(rect.intersection(viewport), *rect);
+                assert!(!rect.intersects(layout.image));
+            }
+            let [
+                (left, close, Action::Toggle),
+                (right, open, Action::External),
+                ..,
+            ] = buttons.as_slice()
+            else {
+                panic!("expected close and open controls");
+            };
+            assert!(left.right() <= right.left());
+            let expected = if width < 27 {
+                ("←", "→")
+            } else {
+                ("← Close", "Open externally →")
+            };
+            assert_eq!((*close, *open), expected);
+            if draft {
+                assert_eq!(
+                    buttons[2].1,
+                    if width < 10 {
+                        "🗑\u{fe0e}"
+                    } else {
+                        "🗑\u{fe0e} Remove"
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn ag_inline_controls_scroll_with_their_image_rows() -> color_eyre::Result<()> {
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.terminal.set_viewport_area(Rect::new(0, 0, 40, 8));
+    let mut frame = tui.terminal.get_frame();
+    let image = Arc::new(crate::transcript_image::TranscriptImage {
+        protocol: ImageProtocol::Kitty,
+        survives_history_insertion: true,
+        columns: 36,
+        rows: 6,
+        pixels: image::RgbaImage::new(288, 96),
+        cell_width: 8,
+        cell_height: 16,
+    });
+    let mut overlay = Overlay::default();
+    for first_row in [0, 2] {
+        frame.buffer.reset();
+        frame.image_placements.clear();
+        frame.image_placements.push(ImagePlacement {
+            image: Arc::clone(&image),
+            area: Rect::new(2, 1, 36, 4),
+            first_row,
+            file: None,
+            terminal_id: None,
+        });
+        overlay.show(&mut frame, 0, Corners::Draft);
+        let text = buffer_text(frame.buffer);
+        assert_eq!(text.contains("🗑\u{fe0e} Remove"), first_row == 0);
+        assert_eq!(text.contains("Open externally"), first_row == 0);
+        assert_eq!(text.contains("Lightbox ⛶"), first_row == 2);
+        let middle = frame
+            .image_placements
+            .iter()
+            .find(|p| Arc::ptr_eq(&p.image, &image))
+            .unwrap();
+        assert_eq!(middle.first_row, first_row.max(1));
+        assert_eq!(middle.area.height, 3);
+    }
+    Ok(())
 }
 
 #[test]
@@ -85,7 +168,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let dir = tempfile::tempdir()?;
     let image = dir.path().join("sample.png");
     // Only the lightbox has enough pixels to preserve every alternating column.
-    image::RgbaImage::from_fn(240, 360, |x, _| {
+    image::RgbaImage::from_fn(230, 345, |x, _| {
         image::Rgba([if x % 2 == 0 { 0 } else { 255 }, 128, 192, 255])
     })
     .save(&image)?;
@@ -110,9 +193,18 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let point = center(tile);
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, point.x, point.y));
     app.render_owned_transcript(&mut tui, size)?;
-    assert_eq!(tui.retained_images[0].area, tile);
-    assert!(tui.retained_images[0].image.pixels != original.pixels);
-    assert_eq!(buffer_text(last_rendered_buffer(&tui.terminal)), mixed);
+    let hovered = last_rendered_buffer(&tui.terminal);
+    assert_eq!(hovered[(tile.x, tile.y)].symbol(), "🗑\u{fe0e}");
+    assert_eq!(hovered[(tile.right() - 1, tile.y)].symbol(), "↗\u{fe0e}");
+    assert_eq!(hovered[(tile.right() - 1, tile.bottom() - 1)].symbol(), "⛶");
+    for pos in tile.positions() {
+        let covered = tui
+            .retained_images
+            .iter()
+            .filter(|p| p.area.contains(pos))
+            .count();
+        assert_eq!(covered, usize::from(hovered[pos].symbol() == " "));
+    }
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, 0, 0));
     app.render_owned_transcript(&mut tui, size)?;
     assert!(tui.retained_images[0].image.pixels == original.pixels);
@@ -134,9 +226,13 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let modal = tui.retained_images[0].area;
     assert!(modal.height > tile.height);
     let original = Arc::clone(&tui.retained_images[0].image);
-    assert_eq!(modal, Rect::from(size));
+    assert_eq!(modal, Rect::new(0, 1, size.width, size.height - 2));
+    let controls = buffer_text(last_rendered_buffer(&tui.terminal));
+    assert!(controls.contains("← Close"));
+    assert!(controls.contains("Open externally →"));
+    assert!(controls.contains("🗑\u{fe0e} Remove"));
     let (width, height) = original.pixels.dimensions();
-    let x = (width - 240) / 2;
+    let x = (width - 230) / 2;
     assert_eq!(original.pixels[(x, height / 2)].0, [0, 128, 192, 255]);
     assert_eq!(original.pixels[(x + 1, height / 2)].0, [255, 128, 192, 255]);
     assert_eq!(
@@ -147,6 +243,17 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     app.render_owned_transcript(&mut tui, size)?;
     assert!(Arc::ptr_eq(&original, &tui.retained_images[0].image));
     external(&mut app, &tui, modal);
+    let mut opened = Vec::new();
+    let right = crossterm::event::KeyEvent::from(KeyCode::Right);
+    for kind in [
+        KeyEventKind::Press,
+        KeyEventKind::Repeat,
+        KeyEventKind::Release,
+    ] {
+        let event = TuiEvent::Key(crossterm::event::KeyEvent { kind, ..right });
+        assert!(app.preview_input(&tui, &event, |_, source| opened.push(source)));
+    }
+    assert_eq!(opened, [Attachment::File(image.as_path().into())]);
     app.render_owned_transcript(&mut tui, size)?;
     assert_eq!(tui.retained_images[0].area, modal);
     assert!(click(&mut app, &tui, modal, Action::Toggle).is_empty());
@@ -168,9 +275,19 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
         app.render_owned_transcript(&mut tui, size)?;
     }
     assert_eq!(tui.retained_images[0].area, modal);
-    let esc = TuiEvent::Key(KeyCode::Esc.into());
-    for _ in 0..2 {
-        assert!(app.preview_input(&tui, &esc, |_, _| panic!("unexpected desktop request")));
+    for key in [KeyCode::Left, KeyCode::Esc] {
+        assert!(
+            app.preview_input(&tui, &TuiEvent::Key(key.into()), |_, _| panic!(
+                "unexpected desktop request"
+            ))
+        );
+    }
+    for key in [KeyCode::Left, KeyCode::Right] {
+        assert!(
+            !app.preview_input(&tui, &TuiEvent::Key(key.into()), |_, _| panic!(
+                "unexpected desktop request"
+            ))
+        );
     }
     app.render_owned_transcript(&mut tui, size)?;
     assert_eq!(tui.terminal.last_known_cursor_pos, cursor);

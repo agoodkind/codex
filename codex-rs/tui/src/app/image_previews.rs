@@ -11,6 +11,7 @@ use crate::transcript_image::attachments::Hit;
 use crate::transcript_image::attachments::Overlay;
 use crate::transcript_image::attachments::Owner;
 use crate::transcript_image::attachments::Surface;
+use crate::transcript_image::attachments::TRASH;
 use crate::transcript_image::background::ImageLoader;
 use crate::tui::FrameRequester;
 use crate::tui::Tui;
@@ -27,6 +28,8 @@ use ratatui::widgets::Widget;
 use std::sync::Arc;
 
 mod external;
+mod lightbox;
+use lightbox::Lightbox;
 #[cfg(test)]
 mod tests;
 
@@ -52,11 +55,11 @@ struct FullscreenSize {
     cell_size: Option<(u32, u32)>,
 }
 
-type FullscreenFrame = (FullscreenSize, Option<(Rect, Vec<ImagePlacement>)>);
+type FullscreenFrame = (FullscreenSize, Option<ImagePlacement>);
 
 struct Fullscreen {
     source: Attachment,
-    image_area: Option<Rect>,
+    lightbox: Option<Lightbox>,
     pressed: Option<Action>,
     loading: ImageLoader<FullscreenFrame>,
     ready: Option<FullscreenFrame>,
@@ -144,9 +147,21 @@ impl App {
         let viewer = &mut self.chat_widget.fork.previews;
         let escape = matches!(event, TuiEvent::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Esc);
         if let Some(view) = &mut viewer.fullscreen {
-            if escape {
+            let arrow = match event {
+                TuiEvent::Key(key)
+                    if key.kind == KeyEventKind::Press && key.modifiers.is_empty() =>
+                {
+                    Some(key.code)
+                }
+                _ => None,
+            };
+            if escape || arrow == Some(KeyCode::Left) {
                 viewer.fullscreen = None;
                 tui.frame_requester().schedule_frame();
+            } else if arrow == Some(KeyCode::Right) {
+                view.pressed = None;
+                let source = view.source.clone().viewer_source();
+                open(self, source);
             } else if let TuiEvent::Mouse(mouse) = event {
                 let action = view.action_at(mouse.column, mouse.row);
                 match mouse.kind {
@@ -207,7 +222,7 @@ impl App {
                         Action::Fullscreen => {
                             self.chat_widget.fork.previews.fullscreen = Some(Fullscreen {
                                 source: hit.attachment,
-                                image_area: None,
+                                lightbox: None,
                                 pressed: None,
                                 loading: ImageLoader::default(),
                                 ready: None,
@@ -227,7 +242,10 @@ impl App {
     pub(super) fn hovered_preview(&self, point: Option<Position>) -> Option<Rect> {
         let point = point?;
         if let Some(view) = &self.chat_widget.fork.previews.fullscreen {
-            return view.image_area.filter(|area| area.contains(point));
+            return view
+                .lightbox
+                .map(|layout| layout.viewport)
+                .filter(|area| area.contains(point));
         }
         if let Some(images) = &self.chat_widget.composer_images
             && let Some(hit) = images
@@ -266,28 +284,27 @@ impl App {
         } else if let Some(point) = point
             && let Some(hit) = self.attachment_hit(point.x, point.y)
         {
-            if let Some(placement) = frame
+            if let Some(index) = frame
                 .image_placements
-                .iter_mut()
-                .find(|placement| placement.area == hit.hover)
+                .iter()
+                .position(|placement| placement.area == hit.hover)
             {
                 let corners = if hit.owner.is_none() {
                     Corners::Draft
                 } else {
                     Corners::Preview
                 };
-                placement.image = self
-                    .chat_widget
+                self.chat_widget
                     .fork
                     .previews
                     .overlay
-                    .show(&placement.image, corners);
+                    .show(frame, index, corners);
             } else if hit.action == Action::Remove {
                 // A failed draft attachment has a text label and no image.
                 frame.buffer.set_string(
                     hit.area.x,
                     hit.area.y,
-                    crate::sidebar_tab_strip::CLOSE_GLYPH,
+                    TRASH,
                     crate::style::secondary_text_style(),
                 );
             }
@@ -296,23 +313,14 @@ impl App {
 }
 
 impl Fullscreen {
-    fn corners(&self) -> Corners {
-        if matches!(self.source, Attachment::Draft(_)) {
-            Corners::DraftLightbox
-        } else {
-            Corners::Lightbox
-        }
-    }
-
     fn action_at(&self, x: u16, y: u16) -> Action {
-        self.image_area
-            .and_then(|area| {
-                self.corners()
-                    .buttons(area)
-                    .find(|(rect, _)| rect.contains((x, y).into()))
-                    .map(|(_, action)| action)
+        self.lightbox
+            .and_then(|layout| {
+                layout
+                    .buttons()
+                    .find(|(rect, _, _)| rect.contains((x, y).into()))
             })
-            .unwrap_or(Action::Toggle)
+            .map_or(Action::Toggle, |(_, _, action)| action)
     }
 
     fn paint(
@@ -323,7 +331,8 @@ impl Fullscreen {
         cell_size: Option<(u32, u32)>,
     ) {
         let viewport = frame.area();
-        self.image_area = None;
+        self.lightbox = None;
+        let layout = Lightbox::new(viewport, matches!(self.source, Attachment::Draft(_)));
         let requested = FullscreenSize {
             area: viewport,
             protocol,
@@ -336,7 +345,7 @@ impl Fullscreen {
         frame.cursor_position = None;
         Clear.render(viewport, frame.buffer);
         frame.buffer.set_style(
-            viewport,
+            layout.image,
             ratatui::style::Style::default()
                 .bg(ratatui::style::Color::Rgb(0, 0, 0))
                 .fg(ratatui::style::Color::White),
@@ -348,17 +357,22 @@ impl Fullscreen {
         if let Some((size, loaded)) = &self.ready
             && *size == requested
         {
-            if let Some((area, placements)) = loaded {
-                frame
-                    .image_placements
-                    .extend(placements.iter().map(ImagePlacement::registration));
-                self.image_area = Some(*area);
+            if let Some(placement) = loaded {
+                frame.image_placements.push(placement.registration());
+                for (rect, label, _) in layout.buttons() {
+                    frame.buffer.set_string(
+                        rect.x,
+                        rect.y,
+                        label,
+                        crate::style::footer_hint_label_style(),
+                    );
+                }
+                self.lightbox = Some(layout);
                 return;
             } else {
                 hint = "Cannot load image   Esc to return";
             }
         } else if !self.loading.is_loading() {
-            let corners = self.corners();
             let source = self.source.clone();
             self.loading.start(frames, async { true }, move || {
                 let image = source.preview().and_then(|preview| {
@@ -366,13 +380,19 @@ impl Fullscreen {
                         &preview,
                         protocol,
                         cell_size,
-                        viewport,
+                        layout.image,
                         Surface::Lightbox,
                     )
                 });
                 (
                     requested,
-                    image.map(|image| corners.lightbox(image, viewport)),
+                    image.map(|image| ImagePlacement {
+                        area: image.centered_in(layout.image),
+                        image,
+                        first_row: 0,
+                        file: None,
+                        terminal_id: None,
+                    }),
                 )
             });
         }

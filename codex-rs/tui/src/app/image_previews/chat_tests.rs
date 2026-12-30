@@ -64,7 +64,16 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                 );
             }
             if app.chat_widget.fork.previews.fullscreen.is_some() {
-                assert_eq!(area, frame.area());
+                let viewport = frame.area();
+                assert_eq!(
+                    area,
+                    Rect::new(
+                        viewport.x,
+                        viewport.y + 1,
+                        viewport.width,
+                        viewport.height - 1
+                    )
+                );
                 let pixels = &image.image.pixels;
                 if let Some((width, height)) = app.transcript_view.cell_size {
                     assert_eq!(
@@ -76,33 +85,27 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                     );
                 }
                 assert_eq!(pixels[(pixels.width() / 2, 0)].0, [0, 0, 0, 255]);
-                let buttons = Corners::Lightbox.buttons(area).collect::<Vec<_>>();
-                assert_eq!(buttons.len(), 2);
-                assert!(
-                    buttons
-                        .iter()
-                        .any(|(rect, action)| *action == Action::Toggle
-                            && rect.left() == area.left()
-                            && rect.top() == area.top())
-                );
-                assert!(
-                    buttons
-                        .iter()
-                        .any(|(rect, action)| *action == Action::External
-                            && rect.right() == area.right()
-                            && rect.top() == area.top())
-                );
+                let controls = buffer_text(frame.buffer);
+                assert!(controls.contains("← Close"));
+                assert!(controls.contains("Open externally →"));
+                assert!(!controls.contains("Remove"));
                 return area;
             }
-            let original = Arc::clone(&image.image);
             let point = center(area);
             let TuiEvent::Mouse(pointer) = mouse(MouseEventKind::Moved, point.x, point.y) else {
                 unreachable!();
             };
             app.paint_attachment_controls(&mut frame, &frames, Some(pointer));
-            assert_eq!(frame.image_placements.len(), 1);
-            assert_eq!(frame.image_placements[0].area, area);
-            assert!(frame.image_placements[0].image.pixels != original.pixels);
+            assert!(
+                frame
+                    .image_placements
+                    .iter()
+                    .all(|p| area.intersection(p.area) == p.area)
+            );
+            let hover = buffer_text(frame.buffer);
+            assert!(hover.contains("↗\u{fe0e}"));
+            assert!(hover.contains("⛶"));
+            assert!(!hover.contains('🗑'));
             return area;
         }
         assert_eq!(attempt, 0, "{}", buffer_text(frame.buffer));
@@ -227,7 +230,14 @@ async fn ag_chat_images_share_expansion_lightbox_and_desktop_controls() -> color
         app.transcript_view.cell_size = Some((10, 20));
         assert_eq!(render_image(&mut app, &mut tui, &cells).await, lightbox);
         app.transcript_view.cell_size = None;
-        assert_eq!(click(&mut app, &tui, lightbox, Action::External), [source]);
+        assert_eq!(
+            click(&mut app, &tui, lightbox, Action::External),
+            [source.clone()]
+        );
+        let mut opened = Vec::new();
+        let right = TuiEvent::Key(KeyCode::Right.into());
+        assert!(app.preview_input(&tui, &right, |_, image| opened.push(image)));
+        assert_eq!(opened, [source]);
         for expected in [wide, tile] {
             assert!(
                 app.preview_input(&tui, &TuiEvent::Key(KeyCode::Esc.into()), |_, _| panic!(
