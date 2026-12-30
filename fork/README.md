@@ -48,9 +48,19 @@ The Chrome extension lets the CLI list and control Chrome tabs. Opening ChatGPT�
 
 The fork closes the tool host when the conversation releases its connection. If the host disconnects during a call, Codex reports the failure without repeating the action.
 
-## Fork settings
+## Configuration
 
-Open `/config` and choose **Fork**. Search with **/** to find a setting across tabs. The tab includes questions, suggestions, background models, chat titles, compaction, prompt hooks, provider accounts, and the stash shortcut. Local macOS sessions can also manage Keychain access here when Codex uses Keychain for MCP credentials.
+Open `/config` in a main or side chat. Press **/** to search across tabs.
+
+| Tab | Settings |
+| --- | --- |
+| Appearance | Inline reasoning and reasoning status |
+| Input | Prompt suggestions and the stash shortcut |
+| Sessions | Questions, agent reactions, and compaction |
+| Models | Current model, providers, model preferences, subagent and background models, chat title model, and reasoning summary |
+| Access | Prompt hooks and Keychain access |
+
+Codex shows **Keychain access** only in local macOS sessions that use Keychain for MCP credentials.
 
 ### Emoji and agent reactions
 
@@ -100,9 +110,9 @@ An agent can call `enter_plan_mode` to start planning. Only the operator can swi
 
 ## Choose a provider and model
 
-Open `/model` to choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back. Browsing keeps the current selection until the final choice.
+Open `/model` or select **Models** in `/config`. Press **Enter** on **Current model** to choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back. Canceling the picker returns to **Models** without changing the selection. After a selection, `/model` returns to chat and `/config` shows the updated choice in **Models**. Commands with arguments apply the selection directly.
 
-Open **Fork → Model preferences** in `/config`. Choose an account, a model, and a reasoning effort. **Use model preset** keeps the model preference and lets the catalog set the effort. **Automatic** clears the account preference.
+Open **Models > Model preferences** in `/config`. Choose an account, a model, and a reasoning effort. **Use model preset** keeps the model preference and lets the catalog set the effort. **Automatic** clears the account preference.
 
 The picker highlights the last choice for this chat first. Otherwise it highlights the preference when the account offers that model and effort. For example, these settings highlight Neon and Medium for the provider ID `gemini` without switching new chats to Gemini.
 
@@ -118,9 +128,9 @@ Codex remembers the selection for this chat. Switching providers leaves ChatGPT 
 
 After a provider switch, Codex records which replies the current provider can reuse. Reopening a fork preserves that selection across restarts and compaction. Codex keeps the current provider’s reasoning summaries and signatures without restoring earlier provider instructions or duplicating tool declarations. Workspace rules and permission changes still apply.
 
-Saved and temporary side chats start with the parent chat’s model. Use `/model` in a side chat to change only that chat. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
+Saved and temporary side chats start with the parent chat’s model. Choosing **Current model** in a side chat changes only that chat. Global settings still apply across chats. For example, `/model gpt-5.5 --reasoning=high` selects GPT-5.5 with high reasoning effort. Reopening a saved side chat restores its selection. Side chats exclude Persistent mode and models that require Daybreak.
 
-Open **Fork → Provider models** to configure one entry per account. The ID in the table heading, such as `work`, identifies the account in saved chats. Set an optional `name` to display a friendlier label. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
+Open **Models > Model providers** to configure one entry per account. The ID in the table heading, such as `work`, identifies the account in saved chats. Set an optional `name` to display a friendlier label. Export the key in the terminal that starts Codex. This example adds an OpenAI key and a gateway that implements the Responses API.
 
 ```toml
 [model_providers.personal]
@@ -169,7 +179,7 @@ Codex saves the replacement for this chat immediately, even if the chat closes b
 
 ### Choose a subagent model
 
-Open **Fork > Subagent model** in `/config`. Select an account, a model and a rule for all new subagents, including nested subagents. Changing the rule leaves existing chats and subagents on their current accounts.
+Open **Models > Subagent model** in `/config`. Select an account, a model and a rule for all new subagents, including nested subagents. Changing the rule leaves existing chats and subagents on their current accounts.
 
 | Rule | How Codex chooses the model |
 | --- | --- |
@@ -209,7 +219,7 @@ If a follow-up interrupts a summary before the server reports its completion, Co
 
 In full-screen chat, adjacent summaries share one **Thinking** heading. When they finish, Codex adds their durations and shows the total, such as **Thought for 16s**. If any summary lacks timing information, Codex shows **Thought**. Expanding a turn separates summaries wherever a tool call or message appears between them.
 
-Open **Fork** in `/config` to set **Inline reasoning** and **Reasoning status** independently. The following options correspond to keys under `[tui.reasoning]`.
+Open **Appearance** in `/config` to set **Inline reasoning** and **Reasoning status** independently. The following options correspond to keys under `[tui.reasoning]`.
 
 | Inline reasoning | `inline` | Full-screen chat |
 | --- | --- | --- |
@@ -268,7 +278,7 @@ The cache hit percentage divides total cached input by total input. Reasoning to
 
 ### Choose a shared background provider
 
-Open **Fork → Background models** to select one provider and model for suggestions and titles. That provider receives the chat context. Omit the provider to use the conversation’s provider. Codex does not retry a failed request with another key.
+Open **Models > Background models** to select one provider and model for suggestions and titles. That provider receives the chat context. Omit the provider to use the conversation’s provider. Codex does not retry a failed request with another key.
 
 ```toml
 [tui.background]
@@ -341,7 +351,7 @@ Set `tui.chat_titles.model` to choose one model for all titles. By default, revi
 
 Enter `/compact --keep 30%` to summarize older work and keep the newest complete messages and tool exchanges that fit within 30% of the conversation’s estimated token count. Codex puts the summary before those messages. It keeps each tool call with its result, even when tools run in parallel.
 
-Choose **Fork → Compaction** or set `compaction.keep_recent_percent = 30` to apply the same limit to automatic compaction and to `/compact` without arguments. Use a whole number from 0 through 99. Omitting the setting or setting it to zero preserves ordinary compaction.
+Choose **Sessions > Compaction** or set `compaction.keep_recent_percent = 30` to apply the same limit to automatic compaction and to `/compact` without arguments. Use a whole number from 0 through 99. Omitting the setting or setting it to zero preserves ordinary compaction.
 
 The command overrides the setting once. For example, `/compact --keep 0%` requests ordinary compaction for the current command. App server clients can specify the same override with the optional `keepPercent` field on `thread/compact/start`.
 
@@ -510,7 +520,7 @@ When a hook blocks a shell command before execution, the app server includes the
 
 ## Terminal context for prompt hooks
 
-Use **Fork → Prompt hooks** to add or remove variable names. The editor never displays their values. When several terminals share a daemon, the most recent launch can change the daemon’s environment. A local terminal can identify itself on the first prompt by selecting nonsecret variables in the user configuration.
+Use **Access > Prompt hooks** to add or remove variable names. The editor never displays their values. When several terminals share a daemon, the most recent launch can change the daemon’s environment. A local terminal can identify itself on the first prompt by selecting nonsecret variables in the user configuration.
 
 ```toml
 [tui.prompt_hooks]
@@ -716,7 +726,8 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
-| Fork settings | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
+| Model selection in Configuration | `ag_current_model_returns_to_the_opening_command`, `ag_disconnect_disables_current_model_in_an_open_panel`, `ag_side_chat_picker_only_offers_supported_session_choices` |
+| Configuration | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
 | [Emoji picker](../codex-rs/tui/src/bottom_pane/chat_composer/emoji_tests.rs) | The tests check search, selection, literal colons, and placement above the draft. |
 | [Reaction display](../codex-rs/tui/src/app/tests/reaction_tests.rs) | The tests check live updates, duplicate events, and saved history. They compare badge placement and background colors in the transcript and terminal scrollback after resizing in light and dark themes. |
 | [Agent reactions](../codex-rs/app-server/tests/suite/v2/turn_reactions.rs) | The tests check whether each message permits reactions and whether a reaction ends the turn without a reply. |

@@ -1,0 +1,20 @@
+---
+source: tui/src/config_panel/config_panel_tests.rs
+expression: "render(&panel, 140)"
+---
+
+  Configuration
+  Changes save automatically
+
+   Appearance   Notifications   Input   Sessions   Text selection   Models   Access
+
+› Current model            GPT-5 (High) ›       Choose a model and reasoning effort for this chat
+  Model providers          Choose ›             Manage provider accounts and models or set the default provider for new chats
+  Model preferences        By provider ›        Choose the model and reasoning effort to highlight in the picker for each provider
+  Subagent model           Automatic ›          Choose an account and model for subagents in every chat
+  Background models        Use chat provider ›  Choose the shared provider and model for suggestions and chat titles
+  Chat title model         Automatic ›          Choose a model for chat titles and /rename
+  Reasoning summary        Auto (default) ›     Choose the reasoning summary style for new chats on the connected server
+
+
+  left/right group · / search · enter open · esc clear search/close

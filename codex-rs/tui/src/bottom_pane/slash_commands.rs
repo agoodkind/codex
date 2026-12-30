@@ -396,6 +396,7 @@ mod tests {
                 SlashCommand::Suggest,
                 SlashCommand::Archive,
                 SlashCommand::Fork,
+                SlashCommand::Config,
                 SlashCommand::Agents,
                 SlashCommand::Dot,
                 SlashCommand::Copy,

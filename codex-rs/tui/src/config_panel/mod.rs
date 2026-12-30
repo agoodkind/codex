@@ -3,6 +3,7 @@
 //! This module defines the stable grouping, copy, search terms, and displayed values. Rendering
 //! and interaction live in later modules so they can consume one ordered catalog.
 
+// [ag] Additional settings and child editors.
 pub(crate) mod fork;
 mod input;
 #[cfg(target_os = "macos")]
@@ -60,6 +61,7 @@ struct PickerState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConfigEditor {
     Fork(fork::Page),
+    CurrentModel,
     Theme,
     Effects,
     StatusLine,
@@ -94,8 +96,8 @@ fn reasoning_summary_label(summary: Option<ReasoningSummary>) -> &'static str {
 }
 
 /// Effective state the panel cannot derive from the `Tui` preferences alone.
-#[derive(Clone, Copy)]
 pub(crate) struct ConfigPanelStatus {
+    pub(crate) current_model: Result<String, &'static str>,
     pub(crate) transcript_mode: crate::transcript_mode::TranscriptMode,
     pub(crate) workspace_pending: bool,
     pub(crate) workspace_enabled: bool,
@@ -171,7 +173,8 @@ impl ConfigEditor {
         use fork::Page;
         matches!(
             self,
-            Self::ModelProviders
+            Self::CurrentModel
+                | Self::ModelProviders
                 | Self::ReasoningSummary
                 | Self::Fork(
                     Page::Questions
@@ -187,7 +190,7 @@ impl ConfigEditor {
         )
     }
 
-    fn value(self, tui: &Tui, status: ConfigPanelStatus) -> ConfigSettingValue {
+    fn value(self, tui: &Tui, status: &ConfigPanelStatus) -> ConfigSettingValue {
         if status.workspace_pending && self.requires_workspace() {
             return ConfigSettingValue::Unavailable {
                 reason: WORKSPACE_REQUIRED,
@@ -195,6 +198,10 @@ impl ConfigEditor {
         }
         let label = match self {
             Self::Fork(page) => page.value(tui, status),
+            Self::CurrentModel => match &status.current_model {
+                Ok(label) => label.clone(),
+                Err(reason) => return ConfigSettingValue::Unavailable { reason },
+            },
             Self::ModelProviders => "Choose".to_string(),
             #[cfg(target_os = "macos")]
             Self::KeychainAccess => "Configure".into(),
@@ -262,17 +269,19 @@ enum ConfigSection {
     Input,
     Sessions,
     TextSelection,
-    Fork,
+    Models,
+    Access,
 }
 
 impl ConfigSection {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Notifications,
         Self::Input,
         Self::Sessions,
         Self::TextSelection,
-        Self::Fork,
+        Self::Models,
+        Self::Access,
     ];
 
     fn title(self) -> &'static str {
@@ -282,7 +291,8 @@ impl ConfigSection {
             Self::Input => "Input",
             Self::Sessions => "Sessions",
             Self::TextSelection => "Text selection",
-            Self::Fork => "Fork",
+            Self::Models => "Models",
+            Self::Access => "Access",
         }
     }
 }
@@ -336,7 +346,8 @@ impl ConfigSettingValue {
     }
 }
 
-fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
+fn settings(tui: &Tui, status: &ConfigPanelStatus) -> Vec<ConfigSetting> {
+    use fork::Page;
     let notifications_enabled = !matches!(
         tui.notification_settings.notifications,
         Notifications::Enabled(false)
@@ -390,6 +401,8 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
             keywords: "title tab window name",
             value: ConfigEditor::TerminalTitle.value(tui, status),
         },
+        Page::InlineReasoning.row(tui, status),
+        Page::ReasoningStatus.row(tui, status),
         ConfigSetting {
             section: ConfigSection::Notifications,
             label: "Notifications",
@@ -433,6 +446,7 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
             keywords: "keymap bindings hotkeys",
             value: ConfigEditor::Keyboard.value(tui, status),
         },
+        Page::Stash.row(tui, status),
         ConfigSetting {
             section: ConfigSection::Input,
             label: "Start in Vim mode",
@@ -460,6 +474,7 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
             keywords: "wheel scrolling speed multiplier trackpad",
             value: ConfigEditor::MouseScrollSpeed.value(tui, status),
         },
+        Page::Suggestions.row(tui, status),
         ConfigSetting {
             section: ConfigSection::Sessions,
             label: "Automatic recaps",
@@ -484,15 +499,29 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
             keywords: "cwd folder path fork ask",
             value: ConfigEditor::ResumeDirectory.value(tui, status),
         },
+        Page::Questions.row(tui, status),
+        Page::AgentReactions.row(tui, status),
+        Page::Compaction.row(tui, status),
         ConfigSetting {
-            section: ConfigSection::Sessions,
-            label: "Model providers",
-            description: "Choose the default provider for new chats on the connected server",
-            keywords: "provider gateway endpoint model default",
-            value: ConfigEditor::ModelProviders.value(tui, status),
+            section: ConfigSection::Models,
+            label: "Current model",
+            description: "Choose a model and reasoning effort for this chat",
+            keywords: "provider account switch /model",
+            value: ConfigEditor::CurrentModel.value(tui, status),
         },
         ConfigSetting {
-            section: ConfigSection::Sessions,
+            section: ConfigSection::Models,
+            label: "Model providers",
+            description: "Manage provider accounts and models or set the default provider for new chats",
+            keywords: "provider models gateway endpoint catalog discovery model IDs",
+            value: ConfigEditor::ModelProviders.value(tui, status),
+        },
+        Page::ModelPicker.row(tui, status),
+        Page::Subagent.row(tui, status),
+        Page::Background.row(tui, status),
+        Page::TitleModel.row(tui, status),
+        ConfigSetting {
+            section: ConfigSection::Models,
             label: "Reasoning summary",
             description: "Choose the reasoning summary style for new chats on the connected server",
             keywords: "model thinking concise detailed none auto",
@@ -552,12 +581,12 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
             },
         });
     }
-    settings.extend(fork::rows(tui, status));
+    settings.push(Page::Hooks.row(tui, status));
     // [ag] Only local sessions can request access to this Mac's saved MCP logins.
     #[cfg(target_os = "macos")]
     if status.keychain_access {
         settings.push(ConfigSetting {
-            section: ConfigSection::Fork,
+            section: ConfigSection::Access,
             label: "Keychain access",
             description: "Request access to saved MCP logins or change the startup reminder",
             keywords: "macos codex permission credentials oauth",
@@ -567,7 +596,17 @@ fn settings(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
     settings
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConfigEntry {
+    Config,
+    Model,
+}
+
+pub(crate) const CONFIG_VIEW_ID: &str = "config-panel";
+pub(crate) const MODEL_CONFIG_VIEW_ID: &str = "model-config-panel";
+
 pub(crate) struct ConfigPanel {
+    navigation: fork::Navigation,
     settings: Vec<ConfigSetting>,
     picker: ListSelectionView,
     saving: bool,
@@ -576,20 +615,38 @@ pub(crate) struct ConfigPanel {
 }
 
 impl ConfigPanel {
-    pub(crate) fn new(
+    #[cfg(test)]
+    fn new(
         tui: &Tui,
         app_event_tx: AppEventSender,
         keymap: ListKeymap,
         status: ConfigPanelStatus,
     ) -> Self {
-        let settings = settings(tui, status);
+        Self::for_entry(tui, app_event_tx, keymap, status, ConfigEntry::Config)
+    }
+
+    pub(crate) fn for_entry(
+        tui: &Tui,
+        app_event_tx: AppEventSender,
+        keymap: ListKeymap,
+        status: ConfigPanelStatus,
+        entry: ConfigEntry,
+    ) -> Self {
+        let settings = settings(tui, &status);
         let picker = render::picker(
             &settings,
             app_event_tx.clone(),
             keymap,
-            PickerState::default(),
+            PickerState {
+                tab: (entry == ConfigEntry::Model).then(|| ConfigSection::Models.title().into()),
+                ..PickerState::default()
+            },
         );
         Self {
+            navigation: fork::Navigation {
+                entry,
+                selecting_model: false,
+            },
             settings,
             picker,
             saving: false,

@@ -6,20 +6,15 @@ expression: "render(&panel, 140)"
   Configuration
   Changes save automatically
 
-   Appearance   Notifications   Input   Sessions   Text selection   Fork
+   Appearance   Notifications   Input   Sessions   Text selection   Models   Access
 
 › Automatic recaps           [ ] Off              Prepare recaps while the terminal is unfocused
   Session picker layout      Dense ›              Choose tighter rows or a roomier list when resuming and forking conversations
   Resume directory           Ask ›                Choose which working directory to use when the current directory and saved session differ
-  Model providers            Choose ›             Choose the default provider for new chats on the connected server
-  Reasoning summary          Auto (default) ›     Choose the reasoning summary style for new chats on the connected server
+  Questions                  Open and wait ›      Choose when questions open and whether Codex waits for an answer
+  Agent reactions            Off ›                Allow the agent to react to the latest message with an emoji
+  Compaction                 Ordinary ›           Keep a percentage of recent history unchanged
   Collapse turn details      [ ] Off              Summarize tool calls in the conversation
   Auto-close Command Center  [ ] Off              Close the sidebar after you switch chats in /agents
-
-
-
-
-
-
 
   left/right group · / search · enter toggle · esc clear search/close

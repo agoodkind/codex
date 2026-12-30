@@ -15,13 +15,8 @@ expression: "render(&panel, 50)"
   Status line colors       [ ] Off
   Status line display      Configure ›
   Terminal title display   Configure ›
-
-
-
-
-
-
-
+  Inline reasoning         Collapsed by default ›
+  Reasoning status         Live preview ›
 
   Choose a syntax color palette with a live
   preview

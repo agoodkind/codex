@@ -1,4 +1,4 @@
-//! [ag] The Fork tab and its child editors share one catalog of preferences.
+//! [ag] Configuration rows and editors for additional preferences.
 pub(crate) mod subagent;
 use super::ConfigEditor;
 use super::ConfigPanelStatus;
@@ -22,6 +22,21 @@ use tokio::sync::watch;
 
 pub(crate) const LOADING: &str = "fork-model-loading";
 
+pub(super) struct Navigation {
+    pub(super) entry: super::ConfigEntry,
+    pub(super) selecting_model: bool,
+}
+
+impl Navigation {
+    pub(super) fn view_id(&self) -> &'static str {
+        if self.selecting_model && self.entry == super::ConfigEntry::Model {
+            super::MODEL_CONFIG_VIEW_ID
+        } else {
+            super::CONFIG_VIEW_ID
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Questions,
@@ -44,91 +59,80 @@ pub(crate) enum Page {
 
 use Page::*;
 
-const TAB: &[(Page, &str, &str)] = &[
-    (
-        Questions,
-        "Choose when questions open and whether Codex waits for an answer",
-        "picker blocking wait shortcut",
-    ),
-    (
-        AgentReactions,
-        "Allow the agent to react to the latest message with an emoji",
-        "emoji reply tui.agent_reactions",
-    ),
-    (
-        InlineReasoning,
-        "Choose when to expand reasoning summaries in full-screen chat",
-        "thinking latest thought collapsed expanded inline tui.reasoning.inline",
-    ),
-    (
-        ReasoningStatus,
-        "Choose what appears above the composer during reasoning",
-        "thinking preview bottom working stop interrupt hidden tui.reasoning.status",
-    ),
-    (
-        Suggestions,
-        "Choose whether to suggest a message, the acceptance key, and the model",
-        "automatic tab space right arrow",
-    ),
-    (
-        ModelPicker,
-        "Choose the model and reasoning effort to highlight in /model for each provider",
-        "default preference provider account effort",
-    ),
-    (
-        Subagent,
-        "Choose an account and model for subagents in every chat",
-        "provider prefer default force subagent_model",
-    ),
-    (
-        Background,
-        "Choose the shared provider and model for suggestions and chat titles",
-        "provider default",
-    ),
-    (
-        TitleModel,
-        "Choose a model for chat titles and /rename",
-        "thread name",
-    ),
-    (
-        Compaction,
-        "Keep a percentage of recent history unchanged",
-        "compact context percent tokens",
-    ),
-    (
-        Hooks,
-        "Choose which environment variables local prompt hooks can read",
-        "terminal environment variables",
-    ),
-    (
-        Stash,
-        "Change the keyboard shortcut for stashing and restoring drafts",
-        "stash draft composer shortcut",
-    ),
-];
-
-pub(super) fn rows(tui: &Tui, status: ConfigPanelStatus) -> Vec<ConfigSetting> {
-    let mut rows: Vec<_> = TAB
-        .iter()
-        .map(|&(page, description, keywords)| ConfigSetting {
-            section: ConfigSection::Fork,
-            label: page.label(),
+impl Page {
+    pub(super) fn row(self, tui: &Tui, status: &ConfigPanelStatus) -> ConfigSetting {
+        let (section, description, keywords) = match self {
+            Questions => (
+                ConfigSection::Sessions,
+                "Choose when questions open and whether Codex waits for an answer",
+                "picker blocking wait shortcut",
+            ),
+            AgentReactions => (
+                ConfigSection::Sessions,
+                "Allow the agent to react to the latest message with an emoji",
+                "emoji reply tui.agent_reactions",
+            ),
+            InlineReasoning => (
+                ConfigSection::Appearance,
+                "Choose when to expand reasoning summaries in full-screen chat",
+                "thinking latest thought collapsed expanded inline tui.reasoning.inline",
+            ),
+            ReasoningStatus => (
+                ConfigSection::Appearance,
+                "Choose what appears above the composer during reasoning",
+                "thinking preview bottom working stop interrupt hidden tui.reasoning.status",
+            ),
+            Suggestions => (
+                ConfigSection::Input,
+                "Choose whether to suggest a message, the acceptance key, and the model",
+                "automatic tab space right arrow",
+            ),
+            ModelPicker => (
+                ConfigSection::Models,
+                "Choose the model and reasoning effort to highlight in the picker for each provider",
+                "default preference provider account effort",
+            ),
+            Subagent => (
+                ConfigSection::Models,
+                "Choose an account and model for subagents in every chat",
+                "provider prefer default force subagent_model",
+            ),
+            Background => (
+                ConfigSection::Models,
+                "Choose the shared provider and model for suggestions and chat titles",
+                "provider default",
+            ),
+            TitleModel => (
+                ConfigSection::Models,
+                "Choose a model for chat titles and /rename",
+                "thread name",
+            ),
+            Compaction => (
+                ConfigSection::Sessions,
+                "Keep a percentage of recent history unchanged",
+                "compact context percent tokens",
+            ),
+            Hooks => (
+                ConfigSection::Access,
+                "Choose which environment variables local prompt hooks can read",
+                "terminal environment variables",
+            ),
+            Stash => (
+                ConfigSection::Input,
+                "Change the keyboard shortcut for stashing and restoring drafts",
+                "stash draft composer shortcut",
+            ),
+            AcceptKey | SuggestionModel | Provider | SharedModel => unreachable!("child setting"),
+        };
+        ConfigSetting {
+            section,
+            label: self.label(),
             description,
             keywords,
-            value: ConfigEditor::Fork(page).value(tui, status),
-        })
-        .collect();
-    rows.push(ConfigSetting {
-        section: ConfigSection::Fork,
-        label: "Provider models",
-        description: "Edit provider accounts, model discovery, and model IDs",
-        keywords: "gateway catalog model provider group",
-        value: ConfigEditor::ModelProviders.value(tui, status),
-    });
-    rows
-}
+            value: ConfigEditor::Fork(self).value(tui, status),
+        }
+    }
 
-impl Page {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Questions => "Questions",
@@ -188,7 +192,7 @@ impl Page {
         }
     }
 
-    pub(super) fn value(self, tui: &Tui, status: ConfigPanelStatus) -> String {
+    pub(super) fn value(self, tui: &Tui, status: &ConfigPanelStatus) -> String {
         match self {
             Questions => question_label(status.question_mode).into(),
             AgentReactions => if tui.agent_reactions { "On" } else { "Off" }.into(),
@@ -551,8 +555,9 @@ pub(crate) fn picker_providers(
         ));
     }
     let mut params = view(ModelPicker, items);
-    params.subtitle = notice
-        .or_else(|| Some("These preferences only change the initial highlight in /model.".into()));
+    params.subtitle = notice.or_else(|| {
+        Some("These preferences only change the initial highlight in the model picker.".into())
+    });
     params
 }
 

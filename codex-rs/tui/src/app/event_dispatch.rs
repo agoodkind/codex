@@ -391,6 +391,7 @@ impl App {
             }
             event => (event, None),
         };
+        self.chat_widget.finish_model_config(&event);
         match event {
             AppEvent::SystemSleep => {
                 if let Some(thread_id) = self.voice_owner_thread_id()

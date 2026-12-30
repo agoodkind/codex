@@ -60,6 +60,7 @@ impl ConfigPanel {
                     }));
             }
             ConfigSettingValue::Editor { editor, .. } => {
+                self.navigation.selecting_model = *editor == super::ConfigEditor::CurrentModel;
                 let handoff = ConfigEditorHandoff::new(*editor, activation_key);
                 self.editor_opening = Some(handoff.clone());
                 self.app_event_tx.send(AppEvent::OpenConfigEditor(handoff));
@@ -89,14 +90,30 @@ impl ConfigPanel {
 }
 
 impl BottomPaneView for ConfigPanel {
+    fn view_id(&self) -> Option<&'static str> {
+        Some(self.navigation.view_id())
+    }
+
+    fn clear_dismiss_after_child_accept(&mut self) {
+        self.navigation.selecting_model = false;
+    }
+
     fn update_config_panel(&mut self, update: &ConfigPanelUpdate) -> bool {
-        let state = PickerState {
-            tab: self.picker.active_tab_id().map(str::to_string),
-            selected: self.picker.selected_index(),
-            query: self.picker.search_query().map(str::to_string),
-            notice: update.notice.clone(),
+        let state = if self.navigation.selecting_model {
+            PickerState {
+                tab: Some(ConfigSection::Models.title().into()),
+                notice: update.notice.clone(),
+                ..PickerState::default()
+            }
+        } else {
+            PickerState {
+                tab: self.picker.active_tab_id().map(str::to_string),
+                selected: self.picker.selected_index(),
+                query: self.picker.search_query().map(str::to_string),
+                notice: update.notice.clone(),
+            }
         };
-        self.settings = settings(&update.tui, update.status);
+        self.settings = settings(&update.tui, &update.status);
         self.saving = false;
         self.picker = super::render::picker(
             &self.settings,
@@ -142,6 +159,7 @@ impl BottomPaneView for ConfigPanel {
         if self.observe_pending_handoff_key(activation_key) {
             return;
         }
+        self.navigation.selecting_model = false;
         self.picker.handle_key_event(key);
         if let Some(selected) = self.picker.take_last_selected_index() {
             self.activate(selected, activation_key);

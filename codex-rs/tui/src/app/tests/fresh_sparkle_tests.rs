@@ -55,6 +55,7 @@ async fn choose_model(
     preset.show_in_picker = true;
     preset.supported_reasoning_efforts.truncate(/*len*/ 1);
     preset.default_reasoning_effort = preset.supported_reasoning_efforts[0].effort.clone();
+    app.chat_widget.open_current_model_for_test(events);
     app.chat_widget.open_model_popup_with_presets(vec![preset]);
     app.chat_widget
         .handle_key_event(KeyEvent::new(key, KeyModifiers::NONE));
@@ -721,6 +722,8 @@ async fn session_only_astra_picker_shows_stars_only_on_an_untouched_task() -> Re
 
         type_into(&mut app.chat_widget, "x");
         app.chat_widget.handle_key_event(KeyCode::Backspace.into());
+        type_into(&mut app.chat_widget, "/model");
+        app.chat_widget.handle_key_event(KeyCode::Enter.into());
         assert_eq!(
             choose_model(
                 &mut app,
