@@ -1,0 +1,103 @@
+# [ag] Compare the same source changes on native Windows and Linux ARM64.
+name: Check Windows linking and packages on Linux ARM64
+on:
+  push:
+    branches: [bench/windows-llvm-verify]
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: none
+  RUSTC_WRAPPER: sccache
+  SCCACHE_CACHE_SIZE: 2500M
+  SCCACHE_IDLE_TIMEOUT: "0"
+
+jobs:
+  linux:
+    name: linux-${{ matrix.config.arch }} / trial ${{ matrix.trial }}
+    strategy: &targets
+      fail-fast: false
+      matrix:
+        trial: [1, 2]
+        config:
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            clang_options: '#s/^.imsvc$/-I/'
+          - arch: x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            sqlite: SQLITE_DISABLE_INTRINSIC
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 275
+    env:
+      TARGET: ${{ matrix.config.target }}
+      LIBSQLITE3_FLAGS: ${{ matrix.config.sqlite }}
+      SCCACHE_DIR: ${{ github.workspace }}/sccache
+      CARGO_TOOL: cargo-xwin
+      CFLAGS: -DCURL_ENABLE_NTLM -DSQLITE_DEFAULT_AUTOVACUUM=2
+      CCC_OVERRIDE_OPTIONS: ${{ matrix.config.clang_options }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fork-rust-cache
+      - uses: ./.github/actions/fork-cargo
+      - uses: ./.github/actions/fork-windows
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Populate empty local caches
+        run: node fork/windows-bench.mjs seed
+      - name: Change only the release version and commit
+        run: node fork/windows-bench.mjs version
+      - name: Change one TUI string and the release metadata
+        run: node fork/windows-bench.mjs tui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: timings-${{ github.job }}-${{ matrix.config.arch }}-${{ matrix.trial }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: error
+      - uses: robinraju/release-downloader@v1
+        with:
+          repository: openai/codex
+          tag: rust-v0.180.0
+          fileName: codex-package-${{ matrix.config.target }}.tar.gz
+          out-file-path: downloads
+      - run: ruby fork/release/package.rb extract
+      - run: chmod 755 "codex-rs/target/$TARGET/release/codex.exe"
+      - name: Assemble the Windows package
+        run: >-
+          ruby fork/release/package.rb build "codex-rs/target/$TARGET/release/codex.exe"
+          --codex-command-runner-bin upstream/codex-resources/codex-command-runner.exe
+          --codex-windows-sandbox-setup-bin upstream/codex-resources/codex-windows-sandbox-setup.exe
+        env:
+          CODEX_RELEASE_VERSION: 0.180.0+ag.103
+      - uses: ksm2/archive-action@v1
+        with:
+          root-directory: package
+          format: zip
+          name: codex-${{ matrix.config.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-${{ matrix.config.target }}-${{ matrix.trial }}
+          path: codex-${{ matrix.config.target }}.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    needs: linux
+    runs-on: ${{ matrix.config.runner }}
+    timeout-minutes: 10
+    strategy: *targets
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkg-${{ matrix.config.target }}-${{ matrix.trial }}
+      - run: Expand-Archive -Path codex-${{ matrix.config.target }}.zip -DestinationPath .
+      - name: Check the packaged CLI version
+        shell: bash
+        run: ./bin/codex.exe --version | grep -Fx 'codex-cli 0.180.0+ag.103'
