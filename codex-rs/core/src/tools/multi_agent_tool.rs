@@ -33,6 +33,15 @@ pub(super) fn multi_agent_v2_handler(
             if tool.name == "spawn_agent"
                 && let Some(catalog) = parameters.properties.as_mut()
             {
+                // [ag] A catalog cannot restore a model choice that the runtime removed.
+                catalog.remove("model_provider");
+                if !properties.contains_key("model") {
+                    catalog.remove("model");
+                } else if catalog.contains_key("model")
+                    && let Some(provider) = properties.remove("model_provider")
+                {
+                    catalog.insert("model_provider".to_owned(), provider);
+                }
                 // Catalog overrides cannot enable the selector or require it.
                 if let Some(schema) = properties.remove("environment_ids") {
                     catalog.insert("environment_ids".to_string(), schema);
@@ -49,7 +58,9 @@ pub(super) fn multi_agent_v2_handler(
                 if let Some(required) = parameters.required.take() {
                     let mut required = required.into_vec();
                     required.retain(|name| {
-                        name != "environment_ids"
+                        name != "model_provider"
+                            && (name != "model" || catalog.contains_key(name))
+                            && name != "environment_ids"
                             && (name != "service_tier" || catalog.contains_key(name))
                     });
                     parameters.required = Some(required.into_boxed_slice());

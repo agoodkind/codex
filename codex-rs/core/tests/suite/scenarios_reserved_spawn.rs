@@ -165,6 +165,7 @@ fn create_request(name: &str, fork_history: bool) -> ThreadCreateRequest {
         fork_mode: fork_history.then_some(SpawnAgentForkMode::FullHistory),
         agent_type: None,
         model: None,
+        model_provider: None,
         service_tier: None,
         reasoning_effort: None,
     }

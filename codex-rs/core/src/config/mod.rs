@@ -1098,6 +1098,9 @@ pub struct Config {
     /// Default model for spawned subagents when the spawn call does not select one.
     pub agent_default_subagent_model: Option<String>,
 
+    /// [ag] Global model selection for newly spawned agents.
+    pub subagent_model: Option<codex_config::config_toml::SubagentModel>,
+
     /// Default reasoning effort for spawned subagents when the spawn call does not select one.
     pub agent_default_subagent_reasoning_effort: Option<ReasoningEffort>,
 
@@ -5121,6 +5124,7 @@ impl Config {
             agents_enabled,
             agent_max_threads,
             agent_default_subagent_model,
+            subagent_model: cfg.subagent_model,
             agent_default_subagent_reasoning_effort,
             agent_max_depth,
             agent_roles,

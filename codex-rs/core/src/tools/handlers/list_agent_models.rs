@@ -3,6 +3,7 @@
 use super::multi_agents_common::function_arguments;
 use super::multi_agents_spec::spawn_agent_models_description;
 use super::parse_arguments;
+use crate::agent::child_config::fork;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::FunctionToolOutput;
@@ -37,7 +38,7 @@ impl ToolExecutor<ToolInvocation> for ListAgentModelsHandler {
     fn spec(&self) -> ToolSpec {
         ToolSpec::Function(ResponsesApiTool {
             name: self.tool_name().name,
-            description: "List currently available spawn_agent models, descriptions, supported reasoning efforts, defaults, and any selectable service tiers. No arguments.".to_string(),
+            description: "List available spawn_agent providers and models, descriptions, supported reasoning efforts, defaults, and any selectable service tiers. No arguments.".to_string(),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(BTreeMap::new(), /*required*/ None, Some(false.into())),
@@ -65,7 +66,7 @@ impl ToolExecutor<ToolInvocation> for ListAgentModelsHandler {
 impl CoreToolRuntime for ListAgentModelsHandler {}
 
 pub(crate) async fn agent_model_listing(
-    _session: &Session,
+    session: &Session,
     turn: &TurnContext,
     refresh: RefreshStrategy,
 ) -> String {
@@ -73,11 +74,62 @@ pub(crate) async fn agent_model_listing(
         .models_manager
         .list_models(refresh, turn.config.http_client_factory())
         .await;
-    for model in &mut models {
+    let ids = fork::alternatives(&turn.config);
+    if ids.is_empty() || refresh == RefreshStrategy::InMemory {
+        restrict_tiers(turn, &mut models);
+        return spawn_agent_models_description(&models, turn.multi_agent_version);
+    }
+    // [ag] Only an explicit lookup should contact other accounts.
+    let mut sections = vec![account_listing(
+        turn,
+        &turn.config.model_provider_id,
+        models,
+    )];
+    sections.extend(
+        futures::future::join_all(ids.into_iter().map(|id| async move {
+            match account_models(session, turn, id).await {
+                Ok(models) => account_listing(turn, id, models),
+                Err(reason) => format!("Provider `{id}` is unavailable. {reason}"),
+            }
+        }))
+        .await,
+    );
+    sections.join("\n\n")
+}
+
+async fn account_models(
+    session: &Session,
+    turn: &TurnContext,
+    id: &str,
+) -> Result<Vec<codex_protocol::openai_models::ModelPreset>, String> {
+    let mut config = (*turn.config).clone();
+    fork::select_account(&mut config, id)?;
+    config
+        .model_provider
+        .api_key()
+        .map_err(|err| err.to_string())?;
+    let catalog = fork::catalog(session, turn, &config)?;
+    fork::models(&catalog, &config).await
+}
+
+fn account_listing(
+    turn: &TurnContext,
+    id: &str,
+    mut models: Vec<codex_protocol::openai_models::ModelPreset>,
+) -> String {
+    restrict_tiers(turn, &mut models);
+    let listing = spawn_agent_models_description(&models, turn.multi_agent_version);
+    let rows = listing
+        .split_once('\n')
+        .map_or(listing.as_str(), |(_, rows)| rows);
+    format!("model_provider=`{id}`\n{rows}")
+}
+
+fn restrict_tiers(turn: &TurnContext, models: &mut [codex_protocol::openai_models::ModelPreset]) {
+    for model in models {
         model.service_tiers.retain(|tier| {
             turn.config.multi_agent_v2.expose_spawn_agent_service_tier
                 && turn.config.features.service_tier_enabled(&tier.id)
         });
     }
-    spawn_agent_models_description(&models, turn.multi_agent_version)
 }

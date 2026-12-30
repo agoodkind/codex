@@ -72,10 +72,11 @@ impl LocalAgentControl {
             || parent_settings.permission_profile != settings.permission_profile
             || parent_settings.approval_policy != settings.approval_policy
             || parent_settings.approvals_reviewer != settings.approvals_reviewer
-            || config.model_provider_id != settings.model_provider_id
         {
             return Err(invalid());
         }
+        crate::agent::child_config::fork::select_account(&mut config, &settings.model_provider_id)
+            .map_err(CodexErr::InvalidRequest)?;
         config.model = Some(settings.model.clone());
         config.base_instructions = None;
         config.developer_instructions = developer_instructions;

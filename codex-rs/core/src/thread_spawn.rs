@@ -35,6 +35,7 @@ pub struct ThreadCreateRequest {
     pub fork_mode: Option<SpawnAgentForkMode>,
     pub agent_type: Option<String>,
     pub model: Option<String>,
+    pub model_provider: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub service_tier: Option<String>,
 }
@@ -47,6 +48,7 @@ pub(crate) struct ThreadSpawnRequest {
     pub fork_mode: Option<SpawnAgentForkMode>,
     pub agent_type: Option<String>,
     pub model: Option<String>,
+    pub model_provider: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub service_tier: Option<String>,
 }
@@ -69,6 +71,7 @@ impl ThreadSpawnRequest {
                 fork_mode: self.fork_mode,
                 agent_type: self.agent_type,
                 model: self.model,
+                model_provider: self.model_provider,
                 reasoning_effort: self.reasoning_effort,
                 service_tier: self.service_tier,
             },
@@ -108,6 +111,13 @@ pub(crate) async fn spawn(
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
     let (request, message) = request.into_parts()?;
     let (mut settings, task_name) = prepare(session, step_context, call_id, request).await?;
+    if settings.config.model_provider_id != step_context.turn.config.model_provider_id
+        && matches!(message, AgentMessage::Encrypted(_))
+    {
+        return Err(ThreadSpawnError::Preparation(
+            "A private agent message cannot be shared with another provider. Use provider_agents.spawn_agent with a task intended for that provider.".into(),
+        ));
+    }
     if let Some(ids) = environment_ids {
         let selected = step_context
             .inherited_environments
@@ -166,6 +176,7 @@ pub(crate) async fn prepare(
         fork_mode,
         agent_type,
         model,
+        model_provider,
         reasoning_effort,
         service_tier,
     } = request;
@@ -181,6 +192,7 @@ pub(crate) async fn prepare(
             full_history_fork: matches!(fork_mode, Some(SpawnAgentForkMode::FullHistory)),
             role_name,
             model: model.as_deref(),
+            model_provider: model_provider.as_deref(),
             reasoning_effort,
             service_tier,
         },
@@ -205,11 +217,17 @@ pub(crate) async fn prepare(
         && turn.multi_agent_version.uses_v2_runtime()
     {
         let child_model_info = match config.model.as_deref() {
-            Some(model) if model != turn.model_info().slug => Some(
-                turn.models_manager
-                    .get_model_info(model, &config.to_models_manager_config())
-                    .await,
-            ),
+            Some(model)
+                if model != turn.model_info().slug
+                    || config.model_provider_id != turn.config.model_provider_id =>
+            {
+                Some(
+                    prepared
+                        .catalog
+                        .get_model_info(model, &config.to_models_manager_config())
+                        .await,
+                )
+            }
             _ => None,
         };
         let child_multi_agent_messages = ResolvedMultiAgentMessages::for_roles(

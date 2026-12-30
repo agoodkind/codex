@@ -14,6 +14,7 @@ expression: "render(&panel, 140)"
   Reasoning status         Live preview ›       Choose what appears above the composer during reasoning
   Prompt suggestions       On ›                 Choose whether to suggest a message, the acceptance key, and the model
   Model preferences        By provider ›        Choose the model and reasoning effort to highlight in /model for each provider
+  Subagent model           Automatic ›          Choose an account and model for subagents in every chat
   Background models        Use chat provider ›  Choose the shared provider and model for suggestions and chat titles
   Chat title model         Automatic ›          Choose a model for chat titles and /rename
   Compaction               Ordinary ›           Keep a percentage of recent history unchanged

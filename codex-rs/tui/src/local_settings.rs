@@ -28,6 +28,7 @@ pub(crate) struct LocalSettings {
     pub(crate) tui: Tui,
     pub(crate) question_mode: codex_config::config_toml::QuestionMode,
     pub(crate) keep_recent_percent: u8,
+    pub(crate) subagent_model: Option<codex_config::config_toml::SubagentModel>,
     pub(crate) model_picker: HashMap<String, ModelPickerPreference>,
     pub(crate) transcript_mode: TranscriptMode,
     pub(crate) history: History,
@@ -72,6 +73,7 @@ impl LocalSettings {
         self.tui.prompt_hooks.clone_from(&source.tui.prompt_hooks);
         self.question_mode = source.question_mode;
         self.keep_recent_percent = source.keep_recent_percent;
+        self.subagent_model.clone_from(&source.subagent_model);
         self.model_picker.clone_from(&source.model_picker);
     }
 
@@ -148,6 +150,7 @@ impl LocalSettings {
             ),
             tui,
             model_picker: config.model_picker.clone(),
+            subagent_model: config.subagent_model.clone(),
             question_mode: config
                 .tools
                 .as_ref()

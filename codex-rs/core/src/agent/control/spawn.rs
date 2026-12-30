@@ -445,18 +445,8 @@ impl LocalAgentControl {
         if let Some(model) = stored_model {
             config.model = Some(model);
         }
-        if config.model_provider_id != stored_model_provider {
-            config.model_provider = config
-                .model_providers
-                .get(&stored_model_provider)
-                .cloned()
-                .ok_or_else(|| {
-                    CodexErr::InvalidRequest(format!(
-                        "Model provider `{stored_model_provider}` not found"
-                    ))
-                })?;
-            config.model_provider_id = stored_model_provider;
-        }
+        crate::agent::child_config::fork::select_account(&mut config, &stored_model_provider)
+            .map_err(CodexErr::InvalidRequest)?;
         let parent_thread_id = owner_thread_id
             .or_else(|| initial_history.get_resumed_parent_thread_id())
             .or(stored_parent_thread_id);
@@ -840,6 +830,13 @@ impl LocalAgentControl {
                 Some(id) => parent.session.turn_context_for_sub_id(id).await,
                 None => None,
             };
+            if options.fork_mode.is_some()
+                && parent.config_snapshot().await.model_provider_id != config.model_provider_id
+            {
+                start_options
+                    .thread_extension_init
+                    .insert(crate::ProviderChanged);
+            }
             let spawn_owner = helper_daybreak::eligible_owner(&parent.session);
             let saved_program = turn.as_ref().and_then(|turn| {
                 turn.extension_data
@@ -1242,6 +1239,16 @@ impl LocalAgentControl {
             load_agent_model_context(&state, thread_id, stored_thread.history_mode).await?;
         self.ensure_resume_history_in_session(thread_id, &history.items, required_session_id)
             .await?;
+        let mut config = config;
+        crate::agent::child_config::fork::select_account(
+            &mut config,
+            &stored_thread.model_provider,
+        )
+        .map_err(CodexErr::InvalidRequest)?;
+        if let Some(model) = stored_thread.model {
+            config.model = Some(model);
+            config.model_reasoning_effort = stored_thread.reasoning_effort;
+        }
         let resumed_agent_path = stored_thread
             .agent_path
             .as_deref()

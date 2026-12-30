@@ -47,7 +47,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
             let turn_id = invocation.step_context.turn.sub_id.clone();
             let call_id = invocation.call_id.to_string();
             let started_at_ms = now_unix_timestamp_ms();
-            let result = handle_spawn_agent(invocation).await;
+            let result = handle_spawn_agent(invocation, self.options.selection.shared_task).await;
             let completed_at_ms = now_unix_timestamp_ms();
             let (status, receiver_thread_ids, agents_states) = match &result {
                 Ok((_, thread_id, agent_status, _)) => (
@@ -89,6 +89,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
 
 async fn handle_spawn_agent(
     invocation: ToolInvocation,
+    shared_task: bool,
 ) -> Result<
     (
         SpawnAgentResult,
@@ -120,7 +121,15 @@ async fn handle_spawn_agent(
         ));
     }
     let fork_mode = args.fork_mode()?;
-    let message = message_content(args.message)?;
+    let message = match (shared_task, args.task, args.message) {
+        (true, Some(task), None) => AgentMessage::Plaintext(message_content(task)?),
+        (false, None, Some(message)) => agent_message_from_tool(message_content(message)?, &source),
+        _ => {
+            return Err(FunctionCallError::RespondToModel(
+                "Supply the assignment field specified by this tool.".into(),
+            ));
+        }
+    };
     let role_name = args
         .agent_type
         .as_deref()
@@ -133,10 +142,11 @@ async fn handle_spawn_agent(
         &call_id,
         ThreadSpawnRequest {
             task_name: args.task_name,
-            message: agent_message_from_tool(message, &source),
+            message,
             fork_mode: fork_mode.clone(),
             agent_type: args.agent_type.clone(),
             model: args.model,
+            model_provider: args.model_provider,
             reasoning_effort: args.reasoning_effort,
             service_tier: args.service_tier,
         },
@@ -209,10 +219,12 @@ impl CoreToolRuntime for Handler {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpawnAgentArgs {
-    message: String,
+    message: Option<String>,
+    task: Option<String>,
     task_name: String,
     agent_type: Option<String>,
     model: Option<String>,
+    model_provider: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,
     service_tier: Option<String>,
     #[serde(default, deserialize_with = "deserialize_environment_ids")]

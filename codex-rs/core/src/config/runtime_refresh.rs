@@ -31,6 +31,7 @@ pub(crate) enum RuntimeConfigRefresh {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct McpRefreshToml {
+    subagent_model: Option<codex_config::config_toml::SubagentModel>, // [ag]
     compaction: Option<codex_config::config_toml::Compaction>,
     tools: Option<codex_config::config_toml::ToolsToml>,
     features: Option<FeaturesToml>,
@@ -226,6 +227,7 @@ impl Config {
                 ));
             }
             config.compact_keep_percent = percent;
+            config.subagent_model = cfg.subagent_model; // [ag]
             let questions = cfg
                 .tools
                 .and_then(|tools| tools.experimental_request_user_input);

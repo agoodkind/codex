@@ -159,16 +159,7 @@ impl LocalAgentControl {
             thread = if let Ok(loaded) = state.get_thread(id).await {
                 loaded
             } else {
-                let mut config = thread.session.get_config().await.as_ref().clone();
-                if config.model_provider_id != stored.model_provider {
-                    return Err(CodexErr::InvalidRequest(format!(
-                        "V1 provider changed for {id}"
-                    )));
-                }
-                if let Some(model) = stored.model {
-                    config.model = Some(model);
-                }
-                config.model_reasoning_effort = stored.reasoning_effort;
+                let config = thread.session.get_config().await.as_ref().clone();
                 Box::pin(self.resume_single_agent_from_rollout(
                     config,
                     id,

@@ -207,6 +207,7 @@ async fn same_manager_creation_retains_step_executor_and_shares_exec_policy() ->
                 fork_mode: None,
                 agent_type: None,
                 model: None,
+                model_provider: None,
                 service_tier: Some("flex".into()),
                 reasoning_effort: None,
             },

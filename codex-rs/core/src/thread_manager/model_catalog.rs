@@ -107,6 +107,30 @@ pub fn build_models_manager(
     )
 }
 
+// [ag] Resolve an alternate account with the host's catalog and the invoking session's credentials.
+impl super::ThreadManagerState {
+    pub(crate) fn subagent_catalog(
+        &self,
+        session: &crate::session::session::Session,
+        config: &Config,
+        originator: &str,
+    ) -> SharedModelsManager {
+        let auth = self.thread_provider_auth(
+            config,
+            &session.services.auth_manager,
+            &session.services.runtime_auth,
+        );
+        self.model_catalog.for_thread(
+            &config.model_provider,
+            config.model_catalog.as_ref(),
+            config.features.enabled(Feature::ApiKeyModelDiscovery),
+            auth,
+            Arc::ptr_eq(&session.services.auth_manager, &self.auth_manager),
+            originator,
+        )
+    }
+}
+
 impl ThreadModelCatalog {
     pub(super) fn new(
         provider: ModelProviderInfo,

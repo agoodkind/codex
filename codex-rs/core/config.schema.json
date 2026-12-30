@@ -5880,6 +5880,34 @@
       ],
       "description": "An explicit default overrides an MCP provider from a lower configuration layer."
     },
+    "SubagentModel": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "$ref": "#/definitions/SubagentModelMode"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "model",
+        "provider"
+      ],
+      "type": "object"
+    },
+    "SubagentModelMode": {
+      "enum": [
+        "prefer",
+        "default",
+        "force"
+      ],
+      "type": "string"
+    },
     "ThreadStoreToml": {
       "oneOf": [
         {
@@ -10375,6 +10403,14 @@
         }
       ],
       "description": "Directory where Codex stores the SQLite state DB. Defaults to `$CODEX_SQLITE_HOME` when set. Otherwise uses `$CODEX_HOME`."
+    },
+    "subagent_model": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/SubagentModel"
+        }
+      ],
+      "description": "[ag] Recommend, select by default, or require one account and model for new subagents."
     },
     "suppress_unstable_features_warning": {
       "description": "Suppress warnings about unstable (under development) features.",
