@@ -85,7 +85,9 @@ impl Overview {
                 let name = entry
                     .agent_path
                     .as_deref()
-                    .map(|path| path.strip_prefix("/root/").unwrap_or(path).to_owned())
+                    .map(|path| {
+                        crate::multi_agents::identity::label(entry.agent_nickname.as_deref(), path)
+                    })
                     .unwrap_or_else(|| {
                         if entry.agent_nickname.is_none() && entry.agent_role.is_none() {
                             id.to_string()

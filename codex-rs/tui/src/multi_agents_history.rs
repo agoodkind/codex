@@ -5,7 +5,7 @@ use crate::history_cell::HistoryCell;
 
 #[derive(Debug)]
 pub(crate) struct CollabHistoryCell {
-    rendered: LabeledToolCell<WebHyperlinkHistoryCell>,
+    rendered: Box<dyn HistoryCell>,
     unresolved: Option<Box<Unresolved>>,
 }
 
@@ -44,8 +44,25 @@ pub(crate) fn tool_call_history_cell(
         })
     });
     Some(CollabHistoryCell {
-        rendered: rendered.with_source(item, metadata),
+        rendered: Box::new(rendered.with_source(item, metadata)),
         unresolved,
+    })
+}
+
+pub(super) fn activity_history_cell(
+    item: &ThreadItemPayload,
+    metadata: impl Fn(ThreadId) -> AgentMetadata,
+) -> Option<CollabHistoryCell> {
+    let (rendered, missing) = identity::activity(item, metadata)?;
+    Some(CollabHistoryCell {
+        rendered: Box::new(rendered),
+        unresolved: missing.map(|id| {
+            Box::new(Unresolved {
+                item: item.clone(),
+                spawn_request: None,
+                missing: vec![id],
+            })
+        }),
     })
 }
 
@@ -62,6 +79,9 @@ impl CollabHistoryCell {
             .any(|id| metadata(*id).nickname().is_some())
         {
             return None;
+        }
+        if matches!(source.item, ThreadItemPayload::SubAgentActivity { .. }) {
+            return activity_history_cell(&source.item, metadata);
         }
         tool_call_history_cell(&source.item, source.spawn_request.as_ref(), metadata)
     }

@@ -70,7 +70,7 @@ pub(crate) struct FooterProps {
     ///
     /// When both this label and the configured status line are available, they are rendered on the
     /// same row separated by ` · `.
-    pub(crate) active_agent_label: Option<String>,
+    pub(crate) active_agent_label: Option<ratatui::text::Line<'static>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -855,7 +855,7 @@ pub(crate) fn passive_footer_status_line(props: &FooterProps) -> Option<StatusLi
 fn passive_footer_suffix(props: &FooterProps, has_status: bool) -> Line<'static> {
     let mut line = Line::default();
     if let Some(active_agent_label) = &props.active_agent_label {
-        line.push_span(active_agent_label.clone().set_style(secondary_text_style()));
+        line.spans.extend(active_agent_label.spans.iter().cloned());
     }
     if props.mode == FooterMode::ComposerEmpty
         && let Some(key) = props.key_hints.agents
@@ -1682,7 +1682,7 @@ mod tests {
             status_line_value: None,
             status_line_enabled: false,
             key_hints: FooterKeyHints::default_bindings(),
-            active_agent_label: Some("Robie [explorer]".to_string()),
+            active_agent_label: Some("Robie [explorer]".into()),
         };
 
         snapshot_footer("footer_active_agent_label", props);
@@ -1698,7 +1698,7 @@ mod tests {
             status_line_value: Some(Line::from("Status line content".to_string()).into()),
             status_line_enabled: true,
             key_hints: FooterKeyHints::default_bindings(),
-            active_agent_label: Some("Robie [explorer]".to_string()),
+            active_agent_label: Some("Robie [explorer]".into()),
         };
 
         snapshot_footer("footer_status_line_with_active_agent_label", props);

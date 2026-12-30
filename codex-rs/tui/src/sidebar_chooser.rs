@@ -842,17 +842,19 @@ pub(crate) fn paint(
                 let disabled = Style::default().dim();
                 (' ', disabled, disabled)
             };
-            let name = format!("{marker} {} {}", agent.symbol, agent.name);
+            let mut name = crate::multi_agents::identity::styled(agent.id, agent.name.clone());
+            name.spans
+                .insert(0, format!("{marker} {} ", agent.symbol).into());
             let status = agent.status;
             if rows.wide {
                 let title_width = width.saturating_sub(crate::width::display_width(status) + 2);
-                let mut line = truncate_line_with_ellipsis_if_overflow(name.into(), title_width);
+                let mut line = truncate_line_with_ellipsis_if_overflow(name, title_width);
                 let gap = title_width.saturating_sub(line.width()) + 2;
                 line.spans
                     .push(format!("{:gap$}{status}", "").set_style(subtitle));
                 paint(lines.start, line.style(fill));
             } else {
-                let title = truncate_line_with_ellipsis_if_overflow(name.into(), width);
+                let title = truncate_line_with_ellipsis_if_overflow(name, width);
                 paint(lines.start, title.style(fill));
                 paint(
                     lines.start + 1,

@@ -94,7 +94,9 @@ pub(super) fn cells(item: ThreadItemPayload, cwd: &Path) -> TranscriptCells {
             }
         }
         item @ ThreadItemPayload::SubAgentActivity { .. } => {
-            if let Some(cell) = multi_agents::sub_agent_activity_history_cell(&item) {
+            if let Some(cell) = multi_agents::sub_agent_activity_history_cell(&item, |_| {
+                multi_agents::AgentMetadata::default()
+            }) {
                 cells.push(Arc::new(cell));
             }
         }

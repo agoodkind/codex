@@ -348,10 +348,7 @@ impl ChatComposer {
         if !self.footer.status_line_enabled
             && let Some(agent) = &self.footer.active_agent_label
         {
-            hints.add(
-                AgentName,
-                [Line::from(agent.clone().set_style(secondary_text_style()))],
-            );
+            hints.add(AgentName, [agent.clone()]);
         }
         if can_navigate && !self.is_in_paste_burst() {
             let empty = mode == FooterMode::ComposerEmpty;

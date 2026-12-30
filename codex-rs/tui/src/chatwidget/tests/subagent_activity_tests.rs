@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 
 const PREFIX: &str = "The top is PR #42.\n\n";
 const SUFFIX: &str = "Branch: feature/rollout.";
-const ACTIVITY: &str = "• Completed `/root/stack_tip`\n";
+const ACTIVITY: &str = "• Completed Stack tip\n";
 
 #[derive(Debug, PartialEq, Eq)]
 enum FinalizedEvent {
@@ -126,7 +126,7 @@ async fn subagent_completion_preserves_stream_and_authoritative_answer() {
 
               Branch: feature/rollout.
 
-            • Completed `/root/stack_tip`
+            • Completed Stack tip
             ");
         }
     }

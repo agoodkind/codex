@@ -33,7 +33,7 @@ use std::time::Instant;
 use tracing::Instrument;
 use tracing::instrument::WithSubscriber;
 
-const AGENT_NAMES: &str = include_str!("../../../assets/agent/agent_names.txt");
+const AGENT_NAMES: &str = include_str!("../../../assets/agent/fork_names.txt");
 
 /// Initial input delivered after a spawned agent acquires execution capacity.
 ///

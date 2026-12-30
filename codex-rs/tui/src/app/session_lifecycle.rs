@@ -126,7 +126,13 @@ impl App {
                     if !entry.is_running || entry.is_closed {
                         return None;
                     }
-                    Some((thread_id, entry.agent_path.as_deref()?.trim().to_string()))
+                    Some((
+                        thread_id,
+                        crate::multi_agents::identity::styled(
+                            thread_id,
+                            self.thread_label(thread_id),
+                        ),
+                    ))
                 })
                 .collect();
             let mut entries = Vec::new();
@@ -227,13 +233,28 @@ impl App {
                 }
                 let name = self.thread_label(thread_id);
                 let uuid = thread_id.to_string();
+                let mut prefix = agent_picker_status_dot_spans(entry.is_closed);
+                let mut display_name = name.clone();
+                if self.root_thread_id() != Some(thread_id)
+                    && let Some(nickname) = entry
+                        .agent_nickname
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                    && let Some(rest) = name.strip_prefix(nickname)
+                {
+                    prefix.extend(
+                        crate::multi_agents::identity::styled(thread_id, nickname.to_owned()).spans,
+                    );
+                    display_name = rest.to_owned();
+                }
                 SelectionItem {
                     name: if is_pending {
-                        format!("{name} (needs approval)")
+                        format!("{display_name} (needs approval)")
                     } else {
-                        name.clone()
+                        display_name
                     },
-                    name_prefix_spans: agent_picker_status_dot_spans(entry.is_closed),
+                    name_prefix_spans: prefix,
                     description: Some(uuid.clone()),
                     is_current,
                     actions: vec![Box::new(move |tx| {

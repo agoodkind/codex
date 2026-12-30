@@ -571,17 +571,17 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
     let loading_row = screen
         .lines()
         .filter_map(|line| line.split_once('│').map(|(_, row)| row.trim()))
-        .find(|row| row.contains("reviewer"))
+        .find(|row| row.contains("Reviewer"))
         .expect("visible agent loading row")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    insta::assert_snapshot!(loading_row, @"● reviewer Loading transcript…");
+    insta::assert_snapshot!(loading_row, @"● Reviewer Loading transcript…");
     let (row, column) = screen
         .lines()
         .enumerate()
         .find_map(|(row, line)| {
-            let offset = line.find("reviewer")?;
+            let offset = line.find("Reviewer")?;
             Some((row as u16, line[..offset].chars().count() as u16))
         })
         .expect("visible disabled row");
@@ -622,7 +622,10 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
     assert_eq!(app.docked_agent(), None);
     app.sidebar_mut()
         .show(SidebarContent::Chooser, PaneFocus::Main);
-    let cell = crate::multi_agents::sub_agent_activity_history_cell(&activity).unwrap();
+    let cell = crate::multi_agents::sub_agent_activity_history_cell(&activity, |id| {
+        app.chat_widget.collab_agent_metadata(id)
+    })
+    .unwrap();
     use crate::history_cell::HistoryCell;
     let lines = cell.display_hyperlink_lines(/*width*/ 80);
     let link = &lines[0].hyperlinks[0];
@@ -675,7 +678,7 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
         .lines()
         .enumerate()
         .find_map(|(row, line)| {
-            let offset = line.find("/root/reviewer")?;
+            let offset = line.to_ascii_lowercase().find("reviewer")?;
             Some((row as u16, line[..offset].chars().count() as u16))
         })
         .expect("visible subagent link");
@@ -716,11 +719,25 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
     assert_eq!(app.docked_agent(), Some((root, child)));
     let screen = side_frame(&mut app, &mut tui, Size::new(180, 20))?;
     assert!(app.sidebar_has_focus());
+    // [ag] Compare the agent rows independently of the CLI version and update banner.
+    let agent_rows = screen
+        .lines()
+        .filter_map(|row| {
+            let (parent, sidebar) = row.split_once('│')?;
+            if parent.starts_with("• Spawned") {
+                return Some(parent.trim_end());
+            }
+            let sidebar = sidebar.trim_end();
+            if sidebar.is_empty() || sidebar.starts_with("  >_") || sidebar.starts_with("     ") {
+                return None;
+            }
+            Some(sidebar)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     insta::assert_snapshot!(
         "watch_only_subagent",
-        crate::chatwidget::tests::helpers::normalize_agent_center_snapshot(
-            screen.replace(&child.to_string(), "[agent id]")
-        )
+        agent_rows.replace(&child.to_string(), "[agent id]")
     );
     assert!(!screen.contains("direct input is disabled"), "{screen}");
 
@@ -862,6 +879,7 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
             model: None,
             reasoning_effort: None,
         },
+        |id| app.chat_widget.collab_agent_metadata(id),
     )
     .unwrap();
     app.insert_history_cell(&mut tui, Box::new(cell));
@@ -876,7 +894,7 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
         .lines()
         .enumerate()
         .find_map(|(row, line)| {
-            let offset = line.find("/root/reviewer/helper")?;
+            let offset = line.to_ascii_lowercase().find("helper")?;
             Some((row as u16, line[..offset].chars().count() as u16))
         })
         .expect("visible link in passive child");
@@ -887,7 +905,7 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
         modifiers: KeyModifiers::CONTROL,
     };
     app.transcript_view.begin_search();
-    app.transcript_view.paste_search("reviewer");
+    app.transcript_view.paste_search("Reviewer");
     let reader = &mut app.view_for_thread_mut(child).unwrap().transcript_view;
     reader.begin_search();
     reader.paste_search("Review result");

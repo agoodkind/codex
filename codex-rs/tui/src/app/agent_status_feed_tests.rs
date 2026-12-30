@@ -55,7 +55,7 @@ fn agent_status_uses_bounded_buffered_activity() {
         ),
     ));
 
-    let preview = AgentStatusThreadPreview::from_store("/root/reviewer".to_string(), &store);
+    let preview = AgentStatusThreadPreview::from_store("Reviewer".into(), &store);
     let cell = AgentStatusHistoryCell::new(vec![preview]);
     let rendered = cell
         .display_lines(/*width*/ 80)
@@ -68,7 +68,7 @@ fn agent_status_uses_bounded_buffered_activity() {
     /subagents
     Sub-agents running
 
-      • `/root/reviewer`
+      • Reviewer
         $ cargo test -p codex-tui
         Finished checking the focused TUI tests.
     "###);
@@ -105,7 +105,7 @@ fn agent_status_uses_reasoning_summaries_only() {
         ),
     ));
 
-    let preview = AgentStatusThreadPreview::from_store("/root/reviewer".to_string(), &store);
+    let preview = AgentStatusThreadPreview::from_store("Reviewer".into(), &store);
     let cell = AgentStatusHistoryCell::new(vec![preview]);
     let rendered = cell
         .display_lines(/*width*/ 80)
@@ -118,7 +118,7 @@ fn agent_status_uses_reasoning_summaries_only() {
     /subagents
     Sub-agents running
 
-      • `/root/reviewer`
+      • Reviewer
         safe summary
     "###);
     assert!(!rendered.contains("hidden raw reasoning"));

@@ -4,11 +4,10 @@ use super::ThreadBufferedEvent;
 use super::ThreadEventStore;
 use crate::history_cell::HistoryCell;
 use crate::history_cell::plain_lines;
-use crate::style::accent_color;
 use crate::text_formatting::truncate_text;
 use codex_app_server_protocol::CollabAgentTool;
 use codex_app_server_protocol::ServerNotification;
-use codex_app_server_protocol::SubAgentActivityKind;
+
 use codex_app_server_protocol::ThreadItemPayload;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -65,21 +64,21 @@ impl HistoryCell for AgentStatusHistoryCell {
 
 #[derive(Debug)]
 pub(super) struct AgentStatusThreadPreview {
-    agent_path: String,
+    agent_path: Line<'static>,
     activity: Vec<String>,
 }
 
 impl AgentStatusThreadPreview {
-    pub(super) fn from_store(agent_path: String, store: &ThreadEventStore) -> Self {
+    pub(super) fn from_store(agent_path: Line<'static>, store: &ThreadEventStore) -> Self {
         Self::from_events(agent_path, store.buffer.iter().rev())
     }
 
-    pub(super) fn empty(agent_path: String) -> Self {
+    pub(super) fn empty(agent_path: Line<'static>) -> Self {
         Self::from_events(agent_path, std::iter::empty())
     }
 
     fn from_events<'a>(
-        agent_path: String,
+        agent_path: Line<'static>,
         events: impl Iterator<Item = &'a ThreadBufferedEvent>,
     ) -> Self {
         let mut seen_item_ids = HashSet::new();
@@ -114,11 +113,9 @@ impl AgentStatusThreadPreview {
     }
 
     fn title_line(&self) -> Line<'static> {
-        vec![
-            "  • ".dim(),
-            format!("`{}`", self.agent_path).fg(accent_color()),
-        ]
-        .into()
+        let mut line = self.agent_path.clone();
+        line.spans.insert(0, "  • ".dim());
+        line
     }
 
     fn preview_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -179,13 +176,9 @@ fn activity_summary(item: &ThreadItemPayload) -> Option<String> {
         ThreadItemPayload::SubAgentActivity {
             kind, agent_path, ..
         } => {
-            let action = match kind {
-                SubAgentActivityKind::Started => "Started",
-                SubAgentActivityKind::Interacted => "Contacted",
-                SubAgentActivityKind::Interrupted => "Interrupted",
-                SubAgentActivityKind::Completed => "Completed",
-            };
-            return bounded_summary(&format!("{action} {agent_path}"));
+            let action = crate::multi_agents::identity::action(kind);
+            let task = crate::multi_agents::identity::job(agent_path);
+            return bounded_summary(&format!("{action} {task}"));
         }
         ThreadItemPayload::WebSearch(item) => {
             return bounded_summary(&format!("Web search: {}", item.query));

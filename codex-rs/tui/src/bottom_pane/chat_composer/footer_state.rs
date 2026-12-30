@@ -497,7 +497,7 @@ pub(super) struct FooterState {
     pub(super) status_line_area: std::cell::Cell<Rect>,
     pub(super) status_line_enabled: bool,
     pub(super) side_conversation_context_label: Option<String>,
-    pub(super) active_agent_label: Option<String>,
+    pub(super) active_agent_label: Option<ratatui::text::Line<'static>>,
     pub(super) external_editor_key: Option<ShortcutHint>,
     pub(super) show_transcript_key: Option<ShortcutHint>,
     pub(super) show_warnings_key: Option<ShortcutHint>,
