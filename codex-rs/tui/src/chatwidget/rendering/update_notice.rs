@@ -19,7 +19,7 @@ pub(super) fn current() -> Option<Notice> {
         RestartNotice::Waiting => "F6 to postpone update".to_owned(),
         RestartNotice::Countdown(seconds) => {
             let unit = if seconds == 1 { "second" } else { "seconds" };
-            format!("Codex will restart in approximately {seconds} {unit} · F6 to postpone")
+            format!("Codex will restart to install updates in {seconds} {unit} · F6 to postpone")
         }
         RestartNotice::Updating => "Updating Codex…".to_owned(),
     };
