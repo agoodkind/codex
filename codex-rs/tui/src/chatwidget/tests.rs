@@ -320,6 +320,7 @@ mod status_and_layout;
 mod status_command_tests;
 #[path = "tests/status_surface_command_tests.rs"]
 mod status_surface_command_tests;
+mod status_labels; // [ag]
 mod status_surface_previews;
 #[path = "tests/statusline_state_tests.rs"]
 mod statusline_state;

@@ -318,6 +318,10 @@ env_key = "LAB_API_KEY"
 
 Codex lists the active account first in its group. Each account shows its own limits and token counts. If two accounts share a label in one group, Codex adds their provider IDs to distinguish them. Omit both labels to keep a standalone entry.
 
+In `/statusline`, select `provider` to show the provider name, such as ChatGPT or Gemini. Select `model` for the model name or `model-with-reasoning` to include the reasoning level and applicable service tier. Select both a provider and a model item to show both in the chosen order.
+
+Select `agent-label` to show the current agent in a multi-agent conversation. Codex leaves this item unchecked by default and omits it in single-agent conversations.
+
 When Work reports 59 of 60 requests remaining, the five-hour item in the status line shows **Request limit 98% left**. Codex warns when 25% or less of a request or token limit remains and again at zero.
 
 The `weekly-limit` item shows the active account’s weekly quota from `/status`, for example **weekly 61% left**. If the account does not report a weekly quota, Codex shows the lower remaining percentage from the model’s **Text limit** and **Project text limit**. If only one token limit has a percentage, Codex shows that limit. Codex hides the item when neither quota nor token percentages are available.
@@ -950,6 +954,7 @@ Fork Rust tests:
 | Usage by provider and task | `ag_usage_aggregates_cached_inputs_by_provider_and_task` |
 | Provider rate limit headers | `ag_provider_limits_preserve_independent_counts_and_reset_times`, `ag_provider_limits_discard_invalid_values_without_losing_other_limits` |
 | Active provider limits and warnings | `ag_provider_limits_follow_the_selected_model_and_warn_once_per_threshold` |
+| Status line selections and agent changes | `ag_status_line_labels_follow_selection_and_agent_switches` |
 | Weekly quota in the status line | `ag_weekly_limit_follows_the_active_provider`, `ag_weekly_limit_prefers_provider_quota_until_refresh_removes_it` |
 | Provider sections and field selection | `ag_status_keeps_other_provider_limits_off_overview_and_copies_the_selected_provider` |
 | Provider usage requests | `ag_provider_limits_read_an_inactive_endpoint_without_switching_accounts`, `ag_provider_limits_identify_the_request_model_and_source_thread` |

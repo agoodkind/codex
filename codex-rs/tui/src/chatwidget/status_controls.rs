@@ -93,12 +93,11 @@ impl ChatWidget {
         self.bottom_pane.set_status_line(status_line);
     }
 
-    /// Forwards the contextual active-agent label into the bottom-pane footer pipeline.
-    ///
-    /// `ChatWidget` stays a pass-through here so `App` remains the owner of "which thread is the
-    /// user actually looking at?" and the footer stack remains a pure renderer of that decision.
     pub(crate) fn set_active_agent_label(&mut self, active_agent_label: Option<String>) {
-        self.bottom_pane.set_active_agent_label(active_agent_label);
+        if self.fork.active_agent_label != active_agent_label {
+            self.fork.active_agent_label = active_agent_label;
+            self.refresh_status_line();
+        }
     }
 
     /// Recomputes footer status-line content from config and current runtime state.
@@ -391,6 +390,7 @@ impl ChatWidget {
                     .map(|value| (item, value))
             }),
         );
+        preview_data.suppress_placeholder(StatusSurfacePreviewItem::AgentLabel);
         preview_data.thread_id = self.thread_id;
         preview_data.pull_request_url = self.status_line_pull_request_url().map(str::to_owned);
 

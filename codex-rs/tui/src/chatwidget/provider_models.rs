@@ -539,10 +539,9 @@ impl ChatWidget {
         }
     }
 
-    pub(super) fn provider_model_label(&self, model: &str) -> String {
+    pub(super) fn provider_display_name(&self) -> Option<&str> {
         let id = &self.config.model_provider_id;
-        let provider = self
-            .fork
+        self.fork
             .provider_picker
             .labels
             .iter()
@@ -564,7 +563,27 @@ impl ChatWidget {
                 } else {
                     None
                 }
-            });
+            })
+    }
+
+    pub(super) fn status_provider_name(&self) -> String {
+        let id = &self.config.model_provider_id;
+        if id == OPENAI_PROVIDER_ID && self.has_chatgpt_account() {
+            return "ChatGPT".into();
+        }
+        self.provider_display_name()
+            .or_else(|| {
+                self.config
+                    .model_providers
+                    .get(id)
+                    .map(|info| info.name.as_str())
+            })
+            .unwrap_or(id)
+            .to_owned()
+    }
+
+    pub(super) fn provider_model_label(&self, model: &str) -> String {
+        let provider = self.provider_display_name();
         let model = self.model_display_name_for(model);
         match provider {
             Some(provider) => format!("{provider} · {model}"),

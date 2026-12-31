@@ -88,6 +88,7 @@ impl ChatWidget {
 /// Fork state in a chat widget: provider details, MCP commands, usage, and side chat storage.
 #[derive(Default)]
 pub(crate) struct WidgetForkState {
+    pub(super) active_agent_label: Option<String>,
     continuation: continuation::State,
     // Only a live push can trigger a GitHub request.
     pub(crate) live_pushes: HashSet<String>,

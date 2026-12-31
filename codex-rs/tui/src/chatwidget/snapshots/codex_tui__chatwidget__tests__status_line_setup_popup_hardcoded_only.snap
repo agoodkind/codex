@@ -16,5 +16,5 @@ expression: status_line_popup_snapshot(&mut chat)
   [x] provider             Model provider for the active thread
   [ ] model                Current model name
 ↓
-  my-project · feat/awesome-feature · thread title · profile: <name> · provider: <id>
+  my-project · feat/awesome-feature · thread title · profile: <name> · <provider>
   space toggle · ←/→ reorder · enter save · esc cancel
