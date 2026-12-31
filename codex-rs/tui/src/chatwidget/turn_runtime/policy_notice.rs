@@ -49,7 +49,7 @@ impl ChatWidget {
         self.input_queue.submit_pending_steers_after_interrupt = false;
         self.finalize_turn();
         self.add_to_history(history_cell::new_visible_warning_event(
-            "A second attempt was made to resubmit the refused requestbut also failed.".into(),
+            "A second attempt was made to resubmit the refused request but also failed.".into(),
         ));
         self.request_redraw();
     }
