@@ -9,13 +9,15 @@ use crate::Daemon;
 use crate::RestartIfRunningOutcome;
 use crate::fork_release;
 use crate::fork_release::Manifest;
-use crate::fork_release::RELEASES;
 use crate::managed_install::executable_identity;
 use crate::managed_install::release_version;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 use codex_app_server_transport::daemon_recovery;
+pub(super) use codex_daemon_updates::handoff::Source;
+pub(crate) use codex_daemon_updates::handoff::supports_pair;
+use codex_daemon_updates::newer_release;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
@@ -56,42 +58,6 @@ pub(crate) fn claim_update(root: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum Source {
-    Scheduled,
-    Manual,
-    Cli { existing: bool },
-}
-
-impl Source {
-    fn enabled(self, auto_update_enabled: bool) -> bool {
-        self != Self::Scheduled || auto_update_enabled
-    }
-
-    fn existing_package(self) -> bool {
-        matches!(self, Self::Cli { existing: true })
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Scheduled => "scheduled",
-            Self::Manual => "manual",
-            Self::Cli { .. } => "from-cli",
-        }
-    }
-}
-
-// [ag] Version 0.177.4+ag.13 introduced the managed handoff protocol.
-fn supports_handoff(release: &str) -> bool {
-    release
-        .strip_suffix(TARGET)
-        .and_then(|name| name.strip_suffix('-'))
-        .and_then(release_version)
-        .is_some_and(|(upstream, revision)| {
-            revision != 0 && (upstream, revision) >= (semver::Version::new(0, 177, 4), 13)
-        })
-}
-
 pub(super) fn download_source(
     trigger: UpdateTrigger<'_>,
     current: &str,
@@ -104,14 +70,6 @@ pub(super) fn download_source(
         }
         UpdateTrigger::Cli | UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => None,
     }
-}
-
-pub(crate) fn supports_pair(previous: &Path, name: &str) -> bool {
-    previous
-        .file_name()
-        .and_then(|release| release.to_str())
-        .is_some_and(supports_handoff)
-        && supports_handoff(name)
 }
 
 // [ag] A foreground package replacement must not stop a busy daemon or its
@@ -177,21 +135,8 @@ async fn refresh_updater(daemon: &Daemon, root: &Path, name: &str) -> Result<()>
     Ok(())
 }
 
-fn newer_release(installed: &str, manifest: &Manifest) -> Result<Option<String>> {
-    let current = release_version(installed).context("Invalid installed daemon version")?;
-    manifest.validate()?;
-    let version = manifest.version();
-    let target = release_version(version).context("Invalid fork release version")?;
-    Ok((target > current).then(|| version.to_owned()))
-}
-
 fn stage(root: &Path, version: &str, manifest: &Manifest) -> Result<(tempfile::TempDir, String)> {
-    let archive = fork_release::download(&format!(
-        "{RELEASES}/download/{}/codex-{TARGET}.{}",
-        manifest.tag,
-        fork_release::ARCHIVE_EXT
-    ))
-    .context(Operation::Archive)?;
+    let archive = fork_release::download(&manifest.archive_url()).context(Operation::Archive)?;
     let stage = tempfile::tempdir_in(root)?;
     let payload = stage.path().join("payload");
     let unpacked = fork_release::unpack(&payload, manifest, archive, fork_release::verify);
@@ -279,18 +224,18 @@ fn select(root: &Path, previous: &Path, stage: &Path, name: &str) -> Result<()> 
     fs::write(stage.join("auto-update-version"), name)?;
     #[cfg(unix)]
     {
-    symlink(previous, stage.join("previous"))?;
-    symlink(&release, stage.join("current"))?;
-    if let Err(error) = fs::rename(stage.join("current"), root.join("current")) {
-        return Err(error).context("Cannot select the new daemon release");
-    }
-    if let Err(error) = fs::rename(
-        stage.join("auto-update-version"),
-        root.join("auto-update-version"),
-    ) {
-        fs::rename(stage.join("previous"), root.join("current"))?;
-        return Err(error).context("Cannot publish the automatic daemon update marker");
-    }
+        symlink(previous, stage.join("previous"))?;
+        symlink(&release, stage.join("current"))?;
+        if let Err(error) = fs::rename(stage.join("current"), root.join("current")) {
+            return Err(error).context("Cannot select the new daemon release");
+        }
+        if let Err(error) = fs::rename(
+            stage.join("auto-update-version"),
+            root.join("auto-update-version"),
+        ) {
+            fs::rename(stage.join("previous"), root.join("current"))?;
+            return Err(error).context("Cannot publish the automatic daemon update marker");
+        }
     }
     #[cfg(windows)]
     {
@@ -723,31 +668,5 @@ mod tests {
         assert!(restored.get());
         assert!(!root.join("releases/new").exists());
         Ok(())
-    }
-
-    #[test]
-    fn ag_selects_fork_revisions_numerically_and_checks_the_tag() {
-        let mut release = Manifest {
-            upstream: "0.177.3".into(),
-            revision: 10,
-            tag: "v0.177.3+ag.10".into(),
-            sha256: "a".repeat(64),
-        };
-        assert_eq!(
-            newer_release("0.177.3", &release).unwrap().as_deref(),
-            Some("0.177.3+ag.10")
-        );
-        assert!(newer_release("0.178.0", &release).unwrap().is_none());
-        assert_eq!(
-            newer_release("0.177.3+ag.9", &release).unwrap().as_deref(),
-            Some("0.177.3+ag.10")
-        );
-        assert!(newer_release("0.177.3+ag.10", &release).unwrap().is_none());
-        assert!(newer_release("0.178.0+ag.1", &release).unwrap().is_none());
-        release.sha256.clear();
-        assert!(newer_release("0.177.3+ag.9", &release).is_err());
-        release.sha256 = "a".repeat(64);
-        release.tag = "v0.177.3+ag.9".into();
-        assert!(newer_release("0.177.3+ag.9", &release).is_err());
     }
 }

@@ -24,22 +24,10 @@ mod login_environment;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use login_environment::login_environment;
 mod managed_install;
-// [ag] Linux packages use musl and Windows packages use MSVC on both architectures.
-pub const FORK_TARGET: &str = if APPLE_SILICON {
-    "aarch64-apple-darwin"
-} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-    "x86_64-unknown-linux-musl"
-} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-    "aarch64-unknown-linux-musl"
-} else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-    "x86_64-pc-windows-msvc"
-} else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-    "aarch64-pc-windows-msvc"
-} else {
-    ""
-};
-pub const FORK_UPDATES: bool = !FORK_TARGET.is_empty();
-pub const APPLE_SILICON: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+// [ag] The installer and manifest reader use the same platform target.
+pub use codex_daemon_updates::APPLE_SILICON;
+pub use codex_daemon_updates::FORK_TARGET;
+pub use codex_daemon_updates::FORK_UPDATES;
 mod prepare_install;
 mod release_pruning;
 pub use prepare_install::DaemonInstallAction;

@@ -22,8 +22,6 @@ use anyhow::ensure;
 use flate2::read::GzDecoder;
 use request_failure::ReleaseResolver;
 pub(crate) use request_failure::RequestFailure;
-use semver::Version;
-use serde::Deserialize;
 use sha2::Digest;
 use sha2::Sha256;
 use std::fs;
@@ -40,90 +38,23 @@ use std::time::Duration;
 use std::time::SystemTime;
 use tar::Archive;
 
-pub const RELEASES: &str = "https://github.com/agoodkind/codex/releases";
-pub const UPSTREAM: &str = "https://github.com/openai/codex/releases/latest";
-pub const MANIFEST_URL: &str =
-    "https://github.com/agoodkind/codex/releases/latest/download/manifest.json";
-pub const TAG_PREFIX: &str = "https://github.com/openai/codex/releases/tag/rust-v";
-
-#[derive(Deserialize)]
-#[serde(try_from = "PublishedManifest")]
-pub struct Manifest {
-    pub upstream: String,
-    pub revision: u64,
-    pub sha256: String,
-    pub tag: String,
-}
-
-// [ag] Older Apple clients read the top-level checksum.
-#[derive(Deserialize)]
-struct PublishedManifest {
-    upstream: String,
-    revision: u64,
-    tag: String,
-    sha256: String,
-    #[serde(default)]
-    linux: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
-    windows: std::collections::BTreeMap<String, String>,
-}
-
-impl PublishedManifest {
-    fn select(mut self, target: &str) -> Result<Manifest> {
-        let sha256 = if target == "aarch64-apple-darwin" {
-            self.sha256
-        } else {
-            self.linux
-                .remove(target)
-                .or_else(|| self.windows.remove(target))
-                .with_context(|| format!("Missing checksum for {target}"))?
-        };
-        let manifest = Manifest {
-            upstream: self.upstream,
-            revision: self.revision,
-            tag: self.tag,
-            sha256,
-        };
-        manifest.validate()?;
-        Ok(manifest)
-    }
-}
-
-impl TryFrom<PublishedManifest> for Manifest {
-    type Error = anyhow::Error;
-
-    fn try_from(value: PublishedManifest) -> Result<Self> {
-        value.select(crate::FORK_TARGET)
-    }
-}
-
-impl Manifest {
-    /// Return the validated release version without the Git tag prefix.
-    pub fn version(&self) -> &str {
-        self.tag
-            .strip_prefix('v')
-            .expect("validated fork manifest tag")
-    }
-
-    pub(crate) fn validate(&self) -> Result<()> {
-        let version = stable(&self.upstream)?;
-        ensure!(
-            self.tag.starts_with('v') && fork_version(&self.tag) == Some((version, self.revision)),
-            "Fork release tag does not match its manifest"
-        );
-        ensure!(
-            self.sha256.len() == 64
-                && self
-                    .sha256
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')),
-            "Invalid SHA-256 in the release manifest"
-        );
-        Ok(())
-    }
-}
-
-pub use codex_build_info::fork_version;
+pub use codex_daemon_updates::ARCHIVE_EXT;
+use codex_daemon_updates::ARCHIVE_TIMEOUT;
+use codex_daemon_updates::CONNECT_TIMEOUT;
+pub use codex_daemon_updates::ENTRYPOINT;
+use codex_daemon_updates::EXECUTOR;
+pub use codex_daemon_updates::MANIFEST_URL;
+use codex_daemon_updates::METADATA_TIMEOUT;
+pub use codex_daemon_updates::Manifest;
+pub use codex_daemon_updates::RELEASES;
+pub use codex_daemon_updates::REQUIRED;
+pub use codex_daemon_updates::Signer;
+pub use codex_daemon_updates::TAG_PREFIX;
+pub use codex_daemon_updates::UPSTREAM;
+use codex_daemon_updates::VOICE_HOST;
+pub(crate) use codex_daemon_updates::VerificationFailure;
+pub use codex_daemon_updates::fork_version;
+pub use codex_daemon_updates::stable;
 
 pub fn installed_daemon_versions(home: &Path) -> Result<(String, Option<String>)> {
     let current = executable_version(&crate::managed_install::managed_codex_bin(home))?;
@@ -143,40 +74,6 @@ pub fn daemon_handoff_pending(home: &Path) -> Result<bool> {
 
 /// [ag] Read the last completed update independently of the current daemon and its socket.
 pub fn last_upgrade(home: &Path) -> Result<Option<String>> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Outcome {
-        Completed,
-        Reconciled,
-        Restored,
-        LaunchFailed,
-    }
-
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Summary {
-        previous: String,
-        target: String,
-        outcome: Outcome,
-        elapsed_ms: u64,
-        transferred: Option<u64>,
-        interrupted: Option<u64>,
-        forced: Option<bool>,
-    }
-
-    fn version(name: &str) -> Result<&str> {
-        let version = name
-            .strip_suffix("-aarch64-apple-darwin")
-            .or_else(|| name.strip_suffix("-x86_64-unknown-linux-musl"))
-            .or_else(|| name.strip_suffix("-aarch64-unknown-linux-musl"))
-            .or_else(|| name.strip_suffix("-x86_64-pc-windows-msvc"))
-            .or_else(|| name.strip_suffix("-aarch64-pc-windows-msvc"))
-            .unwrap_or(name);
-        crate::managed_install::release_version(version)
-            .context("Invalid daemon release version")?;
-        Ok(version)
-    }
-
     let path = home
         .join(crate::STATE_DIR_NAME)
         .join(crate::DAEMON_PID_FILE_NAME)
@@ -186,44 +83,8 @@ pub fn last_upgrade(home: &Path) -> Result<Option<String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("Cannot read the last daemon update"),
     };
-    let summary: Summary =
-        serde_json::from_slice(&bytes).context("Invalid daemon update record")?;
-    let previous = version(&summary.previous)?;
-    let target = version(&summary.target)?;
-    let mut message = match summary.outcome {
-        Outcome::Completed => format!("Updated from {previous} to {target}"),
-        Outcome::Reconciled => format!("Recovered the update from {previous} to {target}"),
-        Outcome::Restored => format!("Restored {previous} after {target} failed"),
-        Outcome::LaunchFailed => format!("Could not start {target}"),
-    };
-    message.push_str(&format!(" · {} ms", summary.elapsed_ms));
-    if summary.forced == Some(true) {
-        message.push_str(" · Forced shutdown of the previous server");
-    }
-    for (count, action) in [
-        (summary.transferred, "transferred"),
-        (summary.interrupted, "interrupted"),
-    ] {
-        if let Some(count) = count {
-            let noun = if count == 1 { "chat" } else { "chats" };
-            message.push_str(&format!(" · {count} {noun} {action}"));
-        }
-    }
-    Ok(Some(message))
+    codex_daemon_updates::upgrade_summary(&bytes).map(Some)
 }
-
-pub fn stable(value: &str) -> Result<Version> {
-    let version = Version::parse(value)?;
-    ensure!(
-        version.pre.is_empty() && version.build.is_empty(),
-        "Expected a stable upstream release"
-    );
-    Ok(version)
-}
-
-pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-pub(crate) const METADATA_TIMEOUT: Duration = Duration::from_secs(15);
-pub(crate) const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(300);
 
 fn request(
     url: &str,
@@ -302,99 +163,6 @@ pub fn download(url: &str) -> Result<File> {
     Ok(archive)
 }
 
-#[cfg(windows)]
-pub const ENTRYPOINT: &str = "bin/codex.exe";
-#[cfg(not(windows))]
-pub const ENTRYPOINT: &str = "bin/codex";
-#[cfg(windows)]
-pub const ARCHIVE_EXT: &str = "zip";
-#[cfg(not(windows))]
-pub const ARCHIVE_EXT: &str = "tar.gz";
-#[cfg(windows)]
-const EXECUTOR: &str = "bin/codex-exec-server.exe";
-#[cfg(not(windows))]
-const EXECUTOR: &str = "bin/codex-exec-server";
-#[cfg(windows)]
-const VOICE_HOST: &str = "codex-resources/voice/bin/codex-voice-host.exe";
-#[cfg(not(windows))]
-const VOICE_HOST: &str = "codex-resources/voice/bin/codex-voice-host";
-
-pub const REQUIRED: &[&str] = &[
-    ENTRYPOINT,
-    EXECUTOR,
-    #[cfg(windows)]
-    "bin/codex-code-mode-host.exe",
-    #[cfg(not(windows))]
-    "bin/codex-code-mode-host",
-    #[cfg(windows)]
-    "codex-path/rg.exe",
-    #[cfg(not(windows))]
-    "codex-path/rg",
-    VOICE_HOST,
-    #[cfg(target_os = "linux")]
-    "codex-resources/bwrap",
-    #[cfg(windows)]
-    "codex-resources/codex-command-runner.exe",
-    #[cfg(windows)]
-    "codex-resources/codex-windows-sandbox-setup.exe",
-];
-
-pub enum Signer {
-    Fork,
-    OpenAi(String),
-}
-
-impl Signer {
-    pub fn for_path(path: &Path) -> Result<Self> {
-        let path = path
-            .to_str()
-            .context("Invalid executable path")?
-            .trim_start_matches("./");
-        let identifier = match path {
-            "bin/codex" => return Ok(Self::Fork),
-            "bin/codex-exec-server" => "codex-exec-server",
-            "bin/codex-code-mode-host" => "codex-code-mode-host",
-            "codex-path/rg" => "com.openai.codex.rg",
-            "codex-resources/voice/bin/codex-voice-host" => "com.openai.codex.voice-host",
-            _ => {
-                let name = path
-                    .strip_prefix("codex-resources/voice/lib/")
-                    .or_else(|| path.strip_prefix("codex-resources/voice/plugins/"))
-                    .with_context(|| format!("Unexpected executable {path}"))?;
-                ensure!(
-                    name.ends_with(".dylib")
-                        && name
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-                    "Invalid voice library name"
-                );
-                return Ok(Self::OpenAi(format!("com.openai.codex.voice.{name}")));
-            }
-        };
-        Ok(Self::OpenAi(identifier.to_owned()))
-    }
-
-    pub fn requirement(&self, fork_team: Option<&str>) -> Result<String> {
-        let (team, identifier) = match self {
-            Self::Fork => {
-                let team = fork_team.context("Build with CODEX_FORK_TEAM_ID")?;
-                ensure!(
-                    team.len() == 10
-                        && team
-                            .bytes()
-                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
-                    "Invalid CODEX_FORK_TEAM_ID"
-                );
-                (team, "com.agoodkind.codex.codex")
-            }
-            Self::OpenAi(identifier) => ("2DC432GLL2", identifier.as_str()),
-        };
-        Ok(format!(
-            r#"anchor apple generic and identifier "{identifier}" and certificate leaf[subject.OU] = "{team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized"#
-        ))
-    }
-}
-
 pub enum Check<'a> {
     Signature(&'a Path, Signer),
     Version(&'a Path, &'a str),
@@ -424,14 +192,11 @@ pub fn executable_version(path: &Path) -> Result<String> {
         ".codex_version",
     );
     #[cfg(target_os = "windows")]
-    let (binary, name) = (
-        object::read::pe::PeFile64::parse(&data)?,
-        ".cdxver",
-    );
+    let (binary, name) = (object::read::pe::PeFile64::parse(&data)?, ".cdxver");
     let expected = match crate::FORK_TARGET {
-        "aarch64-apple-darwin"
-        | "aarch64-unknown-linux-musl"
-        | "aarch64-pc-windows-msvc" => object::Architecture::Aarch64,
+        "aarch64-apple-darwin" | "aarch64-unknown-linux-musl" | "aarch64-pc-windows-msvc" => {
+            object::Architecture::Aarch64
+        }
         "x86_64-unknown-linux-musl" | "x86_64-pc-windows-msvc" => object::Architecture::X86_64,
         _ => anyhow::bail!("Unsupported fork target"),
     };
@@ -542,10 +307,7 @@ pub fn verify(check: Check<'_>) -> Result<()> {
         Check::Config(path, version) => return verify_config(path, version),
         Check::Signature(_, _) => anyhow::bail!("Apple signature checks require macOS"),
     };
-    ensure!(
-        executable_version(path)? == expected,
-        "Wrong CLI version"
-    );
+    ensure!(executable_version(path)? == expected, "Wrong CLI version");
     Ok(())
 }
 
@@ -603,23 +365,6 @@ pub fn select_release(root: &Path, package: &Path) -> Result<()> {
         .context("Cannot select the new package")?;
     Ok(())
 }
-
-#[derive(Debug)]
-pub(crate) enum VerificationFailure {
-    Checksum,
-    Signature,
-}
-
-impl std::fmt::Display for VerificationFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Checksum => "Archive SHA-256 mismatch",
-            Self::Signature => "The release failed signature or notarization verification",
-        })
-    }
-}
-
-impl std::error::Error for VerificationFailure {}
 
 pub(crate) fn unpack(
     payload: &Path,
@@ -701,7 +446,10 @@ fn extract_archive(
             fs::create_dir_all(&destination)?;
             continue;
         }
-        ensure!(!entry.is_symlink(), "Archive contains a link or special file");
+        ensure!(
+            !entry.is_symlink(),
+            "Archive contains a link or special file"
+        );
         remaining = remaining
             .checked_sub(entry.size())
             .context("Archive exceeds 1 GiB")?;
@@ -747,47 +495,6 @@ pub fn verify_package(payload: &Path, expected: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ag_manifest_selects_only_the_requested_archive() -> Result<()> {
-        let mut metadata = serde_json::json!({
-            "upstream":"1.0.0", "revision":1, "tag":"v1.0.0+ag.1", "sha256":"a".repeat(64)
-        });
-        let select = |value: &serde_json::Value, target: &str| {
-            serde_json::from_value::<PublishedManifest>(value.clone())?.select(target)
-        };
-        assert_eq!(
-            select(&metadata, "aarch64-apple-darwin")?.sha256,
-            "a".repeat(64)
-        );
-        assert!(select(&metadata, "x86_64-unknown-linux-musl").is_err());
-        metadata["linux"] = serde_json::json!({
-            "x86_64-unknown-linux-musl":"b".repeat(64),
-            "aarch64-unknown-linux-musl":"c".repeat(64)
-        });
-        assert_eq!(
-            select(&metadata, "x86_64-unknown-linux-musl")?.sha256,
-            "b".repeat(64)
-        );
-        assert_eq!(
-            select(&metadata, "aarch64-unknown-linux-musl")?.sha256,
-            "c".repeat(64)
-        );
-        assert!(select(&metadata, "x86_64-pc-windows-msvc").is_err());
-        metadata["windows"] = serde_json::json!({
-            "x86_64-pc-windows-msvc":"d".repeat(64),
-            "aarch64-pc-windows-msvc":"e".repeat(64)
-        });
-        assert_eq!(
-            select(&metadata, "x86_64-pc-windows-msvc")?.sha256,
-            "d".repeat(64)
-        );
-        assert_eq!(
-            select(&metadata, "aarch64-pc-windows-msvc")?.sha256,
-            "e".repeat(64)
-        );
-        Ok(())
-    }
 
     #[test]
     fn ag_last_upgrade_preserves_unknown_counts_and_reports_forced_shutdown() -> Result<()> {

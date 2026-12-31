@@ -2349,6 +2349,7 @@ dependencies = [
  "codex-app-server-transport",
  "codex-build-info",
  "codex-config",
+ "codex-daemon-updates",
  "codex-exec-server",
  "codex-features",
  "codex-http-client",
@@ -3375,6 +3376,18 @@ dependencies = [
  "uuid",
  "wiremock",
  "zip",
+]
+
+[[package]]
+name = "codex-daemon-updates"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "codex-build-info",
+ "pretty_assertions",
+ "semver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

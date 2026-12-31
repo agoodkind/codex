@@ -13,7 +13,7 @@ const runFile = promisify(execFile);
 assert.equal(process.platform, "darwin");
 assert.equal(process.arch, "arm64");
 // The CLI does not restart into a package that contains links or unknown executables.
-// Match the executables that Signer::for_path accepts in fork_release.rs.
+// Match the executables that Signer::for_path accepts in codex-daemon-updates.
 function checkPackage(root) {
   const executables = [
     "bin/codex",

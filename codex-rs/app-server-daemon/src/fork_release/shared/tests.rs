@@ -4,6 +4,7 @@ use pretty_assertions::assert_eq;
 use std::sync::Barrier;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use std::time::UNIX_EPOCH;
 
 fn response() -> Result<Response> {

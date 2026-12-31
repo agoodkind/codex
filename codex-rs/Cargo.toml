@@ -39,6 +39,7 @@ members = [
     "cli",
     "collaboration-mode-templates",
     "command-results",
+    "daemon-updates",
     "image-preview",
     "prompt-suggestions",
     "provider-history",
@@ -241,6 +242,7 @@ codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
+codex-daemon-updates = { path = "daemon-updates" }
 codex-image-preview = { path = "image-preview" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
 codex-provider-history = { path = "provider-history" }
