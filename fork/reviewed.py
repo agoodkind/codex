@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from itertools import pairwise
 from pathlib import PurePosixPath
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,7 +15,8 @@ from rust_conflicts import Conflict, complete_conflicts, valid_rust
 CONTEXT_LINES = 3
 JSON_INDENT = 2
 RECORD_SUFFIX = ".json"
-SNAPSHOT_PATTERN = r"^[0-9a-f]{40}$"
+OBJECT_ID_PATTERN = r"^[0-9a-f]{40}$"
+ObjectId = Annotated[str, Field(pattern=OBJECT_ID_PATTERN)]
 
 type SourceLines = tuple[bytes, ...]
 
@@ -31,7 +33,7 @@ class ConflictKey(BaseModel, frozen=True, extra="forbid"):
 class Resolution(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    snapshot: str = Field(pattern=SNAPSHOT_PATTERN)
+    snapshot: ObjectId
     conflict: ConflictKey
     replacement: SourceLines
 
@@ -44,6 +46,23 @@ class Resolution(BaseModel):
 
     def encode(self) -> bytes:
         return self.model_dump_json(indent=JSON_INDENT, by_alias=True).encode() + b"\n"
+
+
+class FileResolution(BaseModel, frozen=True, extra="forbid"):
+    """Identify the original file versions and the result from a reviewed merge."""
+
+    snapshot: ObjectId
+    path: str
+    base: ObjectId
+    fork: ObjectId
+    upstream: ObjectId
+    merged: ObjectId
+    result: ObjectId
+
+
+class Registry(BaseModel):
+    conflicts: list[Resolution] = Field(default_factory=list)
+    files: list[FileResolution] = Field(default_factory=list)
 
 
 def source_lines(text: bytes) -> SourceLines:

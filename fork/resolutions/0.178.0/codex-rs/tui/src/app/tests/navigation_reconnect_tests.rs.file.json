@@ -1,0 +1,9 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "path": "codex-rs/tui/src/app/tests/navigation_reconnect_tests.rs",
+  "base": "a53285b7c2b76e0d6f2b13276c824fe0a7777e8e",
+  "fork": "d7f572f538851158c4c5b99d154f242c441ad4f0",
+  "upstream": "1d669d825e2426e49a2f6d448b754da42d8d5cc0",
+  "merged": "b15883f787179980b0d92eecb70796e955bf0a33",
+  "result": "f8b38b288d71d92348189c9bd36ea167508b73cb"
+}

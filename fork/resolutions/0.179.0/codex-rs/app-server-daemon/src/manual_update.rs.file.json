@@ -1,0 +1,9 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "path": "codex-rs/app-server-daemon/src/manual_update.rs",
+  "base": "c0d8269bad6e955c2e3b5ea598279bbd99ed7ade",
+  "fork": "4bb32efb462184f7476baf786f850adb78cb136e",
+  "upstream": "345b97bb51278fd53abaa2b3a01403de6e711595",
+  "merged": "f383b1236b8f411db5dc68319d19a9a10ebf05dc",
+  "result": "5cbca9fd175e314488f14533d510141527c5928f"
+}

@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/chatwidget/tests/question_turn_end_tests.rs",
+  "base": "d8adf7f61c1817bd765a85ce7bcd5eef8cb1ebd8",
+  "fork": "a5083b3489448f5a444c7aa0c6bf80179765ec1a",
+  "upstream": "868cb2d267ccf3ff19653caae7ac2481eafcdec3",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "e6bf8966335c7e6793cb586afeb4056e5119e7bd"
+}

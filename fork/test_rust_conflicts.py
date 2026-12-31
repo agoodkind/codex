@@ -23,6 +23,7 @@ from releases import (
     MARKER,
     REGULAR_MODE,
     RESOLUTIONS,
+    WHOLE_FILE_SUFFIX,
     WORKFLOWS,
     MergeResult,
     git,
@@ -34,12 +35,15 @@ from releases import (
     reviewed_records,
 )
 from resolve import staged_file
-from reviewed import Resolution, Reviewed, capture, source_lines
+from reviewed import FileResolution, Resolution, Reviewed, capture, source_lines
 from rust_conflicts import complete_conflicts, resolve_rust, valid_rust
 
 RUST = "codex-rs"
 RECONNECT = f"{RUST}/tui/src/app/reconnect.rs"
 RECONNECT_CONFLICTS = 10
+RESUME = f"{RUST}/tui/src/app/resume_preparation.rs"
+RESUME_RECORD = f"{RESOLUTIONS}/0.178.0/{RESUME}{WHOLE_FILE_SUFFIX}"
+CHANGED_RESULT = "Check the recorded merge and result"
 COMMENT_START = b"/*\n"
 COMMENT_END = b"*/\n"
 FORK_START = "0950ffccea32ca9e37f161a45230bfb88eb39f94"
@@ -88,7 +92,7 @@ class HistoricalImport(BaseModel, frozen=True):
     def base(self) -> str:
         return f"{self.merged}^"
 
-    def replay(self) -> MergeResult:
+    def replay(self, *, main: str | None = None) -> MergeResult:
         source = self.snapshot
         if self.previous_snapshot:
             # The main import used the stable tree as its base, not its Git parent.
@@ -96,7 +100,9 @@ class HistoricalImport(BaseModel, frozen=True):
             source = git(
                 "commit-tree", tree, "-p", self.previous_snapshot, "-m", self.version
             )
-        return merge_files(source, self.base, source)
+        if main is None:
+            main = self.base
+        return merge_files(source, main, source)
 
     def accepted(self, path: str) -> bytes:
         reference = f"{self.merged}:{path}"
@@ -230,6 +236,7 @@ class HistoricalImports(unittest.TestCase):
                 GIT_COMMITTER_NAME=GIT_USER,
                 GIT_COMMITTER_EMAIL=GIT_EMAIL,
                 GIT_OBJECT_DIRECTORY=scratch,
+                GIT_INDEX_FILE=str(Path(scratch) / "index"),
                 GIT_ALTERNATE_OBJECT_DIRECTORIES=object_directory(),
             )
         )
@@ -255,7 +262,7 @@ class HistoricalImports(unittest.TestCase):
         directory = resolve.ROOT / RESOLUTIONS
         records = [
             Resolution.model_validate_json(path.read_bytes(), strict=True)
-            for path in sorted(directory.rglob("*.json"))
+            for path in sorted(directory.rglob("*.rs.[0-9]*.json"))
         ]
         for release in IMPORTS:
             # Test recorded edits independently of newer structural rules.
@@ -273,6 +280,31 @@ class HistoricalImports(unittest.TestCase):
                     assert capture(release.snapshot, path, source, expected) == [
                         item for item in seeds if item.conflict.path == path
                     ]
+
+    def test_replay_complete_files_against_each_original_import(self) -> None:
+        # Use the original branch plus the current whole-file records in a scratch index.
+        directory = resolve.ROOT / RESOLUTIONS
+        git("read-tree", "--empty")
+        for record in sorted(directory.rglob(f"*{WHOLE_FILE_SUFFIX}")):
+            stage_text(str(record.relative_to(resolve.ROOT)), record.read_text())
+        registry = git("write-tree")
+        records = reviewed_records(registry).files
+        assert records
+        for release in IMPORTS:
+            with self.subTest(version=release.version):
+                git("read-tree", release.base)
+                listing = git("ls-tree", "-r", "-z", registry)
+                git("update-index", "-z", "--index-info", stdin=listing)
+                reviewed = commit_index(release.version, release.base)
+                _, resolved, pending = release.replay(main=reviewed)
+                expected = [
+                    entry for entry in records if entry.snapshot == release.snapshot
+                ]
+                assert expected
+                for entry in expected:
+                    assert entry.merged == release.merged
+                    assert entry.path not in pending
+                    assert resolved[entry.path] == release.accepted(entry.path)
 
     def test_repeated_separator_must_have_one_ordered_position(self) -> None:
         tree, _, _ = MAIN_IMPORT.replay()
@@ -369,6 +401,50 @@ class ResolutionTests(GitTestCase):
         stage_text(MARKER, previous + "\n")
         main = commit_index("Fork", previous)
         return PreparedImport(main=main, snapshot=snapshot)
+
+    def test_complete_files_require_all_inputs_and_the_recorded_result(self) -> None:
+        refs = self.prepare(CODEX_178, RESUME)
+        data = Path(__file__).resolve().parents[1] / RESUME_RECORD
+        record = FileResolution.model_validate_json(data.read_bytes(), strict=True)
+        git("read-tree", refs.main)
+        stage_text(RESUME_RECORD, record.model_dump_json())
+        trusted = commit_index("Review", refs.main)
+        git("reset", "--hard", trusted)
+        resolve.start(refs.snapshot)
+        assert not resolve.unmerged_files()
+        assert staged_file(RESUME) == CODEX_178.accepted(RESUME)
+
+        # Even an edit outside the conflict changes the file identity.
+        git("read-tree", refs.main)
+        changed = read_blobs([record.fork])[record.fork] + UNRELATED_EDIT
+        stage_text(RESUME, changed.decode())
+        stage_text(RESUME_RECORD, record.model_dump_json())
+        changed_main = commit_index("Edit elsewhere", refs.main)
+        assert release_tree(refs.snapshot, changed_main, CODEX_178.version) == (
+            None,
+            [RESUME],
+        )
+
+        for field, blob in (
+            ("base", record.base),
+            ("fork", record.fork),
+            ("upstream", record.upstream),
+            ("result", record.result),
+        ):
+            with self.subTest(field=field):
+                git("read-tree", refs.main)
+                fields = record.model_dump_json()
+                edited = fields.replace(blob, record.merged)
+                stage_text(RESUME_RECORD, edited)
+                mismatched = commit_index("Change a recorded file", refs.main)
+                if field == "result":
+                    with expect_error(ValueError, CHANGED_RESULT):
+                        release_tree(refs.snapshot, mismatched, CODEX_178.version)
+                else:
+                    assert release_tree(refs.snapshot, mismatched, CODEX_178.version) == (
+                        None,
+                        [RESUME],
+                    )
 
     def test_finish_records_for_a_later_import_only(self) -> None:
         refs = self.prepare(CODEX_178, CATALOG, SERVER)
@@ -473,7 +549,7 @@ class ResolutionTests(GitTestCase):
         restore_accepted(CODEX_180, TURN_INPUT)
         resolve.record_resolutions()
         assert not git("diff", "--cached", "--name-only", "--", first)
-        updated = reviewed_records(git("write-tree"))
+        updated = reviewed_records(git("write-tree")).conflicts
         assert Reviewed(updated).replay(TURN_INPUT, marked) == accepted
 
     def test_complete_resolution_writes_the_release_tree(self) -> None:

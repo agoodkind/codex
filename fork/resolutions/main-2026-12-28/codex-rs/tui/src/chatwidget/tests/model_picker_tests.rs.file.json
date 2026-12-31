@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/chatwidget/tests/model_picker_tests.rs",
+  "base": "79b4d39b783f9547842ce68f48af70e978da1492",
+  "fork": "e5aa57bfef92964723335d41d84f0999206ba235",
+  "upstream": "3ff5049fd45cc87592f1479c28901088ff4fc7d8",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "351b63f411524c3fc7758f82e79705e5badb130c"
+}

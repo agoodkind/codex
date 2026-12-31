@@ -158,7 +158,7 @@ def record_resolutions() -> None:
     manual: FileContents = {}
     merge_files(snapshot, HEAD, snapshot, manual=manual)
     release = version_of(snapshot)
-    known = {item.conflict: item.replacement for item in reviewed_records(HEAD)}
+    known = {item.conflict: item.replacement for item in reviewed_records(HEAD).conflicts}
     additions: dict[str, Resolution] = {}
     for path, marked in sorted(manual.items()):
         accepted = staged_file(path)

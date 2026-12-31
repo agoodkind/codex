@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/bottom_pane/async_questions/state_tests.rs",
+  "base": "566e5b777b5cbe569f5c2c56484a6213245d6a9d",
+  "fork": "de678ca603a5c08d49f2dc91f4329bc4b0e9acf7",
+  "upstream": "d06162e07ab131cd154bb23e33cd91676bcec389",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "3849e305d657cd2af5de6ef7603049aa0a02b1fa"
+}

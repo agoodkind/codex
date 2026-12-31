@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/app_server_session.rs",
+  "base": "b55315b0c01347e221e3a280fbf5e5afae233372",
+  "fork": "042ca70a6e1fa854962b5be1ae2a19d8b340fb72",
+  "upstream": "cbccf2b1f900768b52fdb1aaee17ada5f9505f67",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "385ccb4191a5f6c58d8b7701eddc5580d20483b7"
+}
