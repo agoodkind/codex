@@ -1,11 +1,13 @@
 //! [ag] Reserve both suffixes before admitting a target. Replay uses the same layout.
 use super::Action;
 use super::Brief;
+use super::Entry;
 use super::HyperlinkLine;
 use super::Kind;
 use super::Outcome;
 use super::Part;
 use super::ToolGroup;
+use super::group::Phrase;
 use crate::history_cell::activity_preview::disclosure_indent;
 use crate::line_truncation::middle_label;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
@@ -83,7 +85,7 @@ impl Brief {
         let mut actions: Vec<_> = self.actions.iter().collect();
         let mut paired = Vec::new();
         for checkout in &self.checkouts {
-            let Action::Result(tree) = actions[checkout.tree] else {
+            let Action::Result(tree) = &actions[checkout.tree].action else {
                 continue;
             };
             let mut tree = tree.clone();
@@ -91,8 +93,18 @@ impl Brief {
                 Part::Text(checkout.relation),
                 Part::Name(checkout.name.clone()),
             ]);
-            paired.push((checkout, Action::Result(tree)));
+            paired.push((
+                checkout,
+                Entry {
+                    action: Action::Result(tree),
+                    phrase: None,
+                },
+            ));
         }
+        let joined = Entry {
+            action: Action::Joined,
+            phrase: None,
+        };
         for (checkout, combined) in &paired {
             if self
                 .fit_actions(actions[..checkout.switch].iter().copied(), width, reserve)
@@ -103,34 +115,33 @@ impl Brief {
             }
             actions[checkout.tree] = combined;
             if let Some(branch) = checkout.branch {
-                actions[branch] = &Action::Joined;
+                actions[branch] = &joined;
             }
-            actions[checkout.switch] = &Action::Joined;
+            actions[checkout.switch] = &joined;
         }
         self.fit_actions(actions.into_iter(), width, reserve)
     }
 
     fn fit_actions<'a>(
         &self,
-        actions: impl Iterator<Item = &'a Action>,
+        actions: impl Iterator<Item = &'a Entry>,
         width: u16,
         reserve: usize,
     ) -> Row {
         let available =
             usize::from(width.saturating_sub(disclosure_indent(width))).saturating_sub(2);
         let mut row = Row::default();
-        let mut body = HyperlinkLine::default();
-        let mut previous = "";
+        let mut groups: Vec<(Option<Phrase>, HyperlinkLine)> = Vec::new();
+        let mut used = 0;
         let mut run = 0;
         let mut reads = 0;
         let mut failed_read = false;
-        // Below 43 columns keep room for a basic command count.
+        let mut previous = "";
+        let mut last_result: Option<&Outcome> = None;
         let limit = available
             .saturating_sub(reserve)
             .max(available.min("Ran 2 commands".len()));
-        let mut last_result: Option<&Outcome> = None;
-        let mut last_verb = 0;
-        for action in actions {
+        for Entry { action, phrase } in actions {
             if matches!(action, Action::Joined) {
                 continue;
             }
@@ -138,83 +149,115 @@ impl Brief {
                 row.hidden += 1;
                 continue;
             }
-            let first = body.line.spans.is_empty();
+            let first = groups.is_empty();
+            // Test each addition against the visible prefix. Once overflow starts, later
+            // calls cannot change the grouping decisions for this width.
+            let matched = phrase.as_ref().and_then(|incoming| {
+                groups
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (group, _))| {
+                        Some((group.as_ref()?.affinity(incoming)?, std::cmp::Reverse(i)))
+                    })
+                    .max()
+                    .map(|(_, std::cmp::Reverse(i))| i)
+            });
+            let counting = run >= 2
+                && matches!(action, Action::Result(ops) if ops.iter().all(|op| op.kind == Kind::Inspection));
+            if let (Some(i), Some(incoming)) = (matched, phrase)
+                && !counting
+                && !failed_read
+            {
+                let (group, line) = &mut groups[i];
+                let mut combined = group.as_ref().expect("matched phrase").clone();
+                combined.extend(incoming);
+                let other_width = used - line.width();
+                let mut next = combined.line(false);
+                if other_width + next.width() > limit {
+                    next = combined.line(true);
+                }
+                let width = other_width + next.width();
+                if width > limit {
+                    row.hidden = 1;
+                } else {
+                    used = width;
+                    *line = next;
+                    *group = Some(combined);
+                }
+                if reads > 0 && matches!(action, Action::Read(_)) {
+                    reads += 1;
+                }
+                run = 0;
+                previous = "";
+                last_result = None;
+                continue;
+            }
+            let prior = last_result.take();
             let mut replace = false;
             let mut key = "";
             let mut next = match action {
+                Action::Run(_) | Action::Program(..) | Action::Result(_)
+                    if counting
+                        || (run > 0 && matches!(action, Action::Run(_)))
+                        || (run > 0
+                            && matches!(action, Action::Program(..))
+                            && groups[0].0.is_none()) =>
+                {
+                    run += 1;
+                    replace = true;
+                    format!("Ran {}", count(run, "command")).into()
+                }
                 Action::Run(label) => {
-                    if first || run > 0 {
-                        run += 1;
-                        replace = true;
-                    }
-                    if run > 1 || label.is_empty() {
-                        format!("Ran {}", count(run.max(1), "command")).into()
+                    run = usize::from(first);
+                    if label.is_empty() {
+                        "Ran 1 command".into()
                     } else {
                         label.clone().into()
                     }
+                }
+                Action::Program(tool, task) => {
+                    run = usize::from(first);
+                    format!("Ran {tool} {task}").into()
                 }
                 Action::Read(name) => {
                     if first || reads > 0 {
                         reads += 1;
                         failed_read |= name.is_empty();
-                        if failed_read {
-                            replace = true;
-                        }
+                        replace = failed_read;
                     }
-                    key = "read";
                     if replace || name.is_empty() {
                         format!("Read {}", count(reads.max(1), "file")).into()
-                    } else if previous == key {
-                        name.clone().into()
                     } else {
                         named("Read ", name)
                     }
                 }
-                Action::Call(name) => {
-                    key = "called";
-                    if previous == key {
-                        name.clone().into()
-                    } else {
-                        named("Called ", name)
-                    }
+                Action::Call(name) => named("Called ", name),
+                Action::Rich(image) => {
+                    let mut line = HyperlinkLine::from("Viewed ");
+                    append(&mut line, image.clone());
+                    line
                 }
                 Action::Label(label) => label.clone().into(),
+                Action::Target(verb, target, suffix) => format!("{verb} {target}{suffix}").into(),
                 Action::Result(results) => {
-                    if run >= 2 && results.iter().all(|op| op.kind == Kind::Inspection) {
-                        run += 1;
-                        replace = true;
-                        format!("Ran {}", count(run, "command")).into()
+                    let budget = if first {
+                        limit
                     } else {
-                        let prior = last_result.take();
-                        if let (Some(old), [op]) = (prior, results.as_slice())
-                            && op.kind == Kind::Lookup
-                            && op == old
-                        {
-                            last_result = Some(op);
-                            continue;
-                        }
-                        let budget = if first {
-                            limit
-                        } else {
-                            limit.saturating_sub(body.width() + 2)
-                        };
-                        let (kind, line) = result_line(results, previous, prior, budget);
-                        key = kind;
-                        last_result = results.first();
-                        line
-                    }
+                        limit.saturating_sub(used + 2)
+                    };
+                    let (kind, line) = result_line(results, previous, prior, budget);
+                    key = kind;
+                    last_result = results.first();
+                    line
                 }
                 Action::Joined => unreachable!(),
             };
-            if !replace && run > 0 {
-                run = 0;
-            }
-            if key != "read" {
+            if !matches!(action, Action::Read(_)) {
                 reads = 0;
                 failed_read = false;
             }
-            if !matches!(action, Action::Result(_)) {
-                last_result = None;
+            if !replace && !first {
+                run = 0;
             }
             if replace || first {
                 let room = if run > 1 {
@@ -226,50 +269,29 @@ impl Brief {
                     row.abbreviated = true;
                     next = shorten(next, room);
                 }
-                body = next;
-            } else {
-                let plural = matches!(
-                    key,
-                    "created worktree" | "removed worktree" | "created branch" | "deleted branch"
-                ) && previous == key;
-                let growth = if plural
-                    && body
-                        .line
-                        .spans
-                        .get(last_verb)
-                        .is_some_and(|s| s.content.trim_end().eq_ignore_ascii_case(key))
-                {
-                    if key.ends_with("branch") { 2 } else { 1 }
-                } else {
-                    0
-                };
-                if body.width() + 2 + next.width() + growth > limit {
-                    row.hidden = 1;
-                    continue;
-                }
-                if growth > 0 {
-                    let start: usize = body.line.spans[..last_verb].iter().map(Span::width).sum();
-                    let head = &mut body.line.spans[last_verb].content;
-                    *head = format!(
-                        "{}{} ",
-                        head.trim_end(),
-                        if growth == 2 { "es" } else { "s" }
-                    )
-                    .into();
-                    for link in &mut body.hyperlinks {
-                        if link.columns.start >= start {
-                            link.columns.start += growth;
-                            link.columns.end += growth;
-                        }
-                    }
-                }
-                body.push_span(", ".into(), None);
-                if previous != key {
-                    last_verb = body.line.spans.len();
-                }
-                append(&mut body, next);
+                groups.clear();
+                used = 0;
+            } else if used + 2 + next.width() > limit {
+                row.hidden = 1;
+                continue;
             }
+            used += next.width() + if groups.is_empty() { 0 } else { 2 };
+            let mut topic = if replace { None } else { phrase.clone() };
+            if let Some(topic) = &mut topic
+                && key == "viewed PR"
+                && previous == key
+            {
+                topic.qualify = true;
+            }
+            groups.push((topic, next));
             previous = key;
+        }
+        let mut body = HyperlinkLine::default();
+        for (_, line) in groups {
+            if !body.line.spans.is_empty() {
+                body.push_span(", ".into(), None);
+            }
+            append(&mut body, line);
         }
         if self.executed == 0 && self.rejected + self.interrupted > 0 {
             body = self.total().into();
@@ -300,13 +322,13 @@ fn result_line(
     prior: Option<&Outcome>,
     budget: usize,
 ) -> (&'static str, HyperlinkLine) {
-    let mut key = "";
+    let key = "";
     if let [op] = results {
         let short = op.compact.as_deref().unwrap_or(op);
         if let [Part::Link(label, url)] | [Part::Text("PR "), Part::Link(label, url), ..] =
             short.parts.as_slice()
             && let Some((repo, id)) = label.rsplit_once('#')
-            && (op.kind == Kind::Lookup
+            && ((op.kind == Kind::Lookup && op.verb == "viewed")
                 || (op.kind == Kind::Review && op.verb.starts_with("updated ")))
         {
             let (key, verb) = if op.kind == Kind::Lookup {
@@ -335,24 +357,6 @@ fn result_line(
             };
             line.push_span(Span::raw(target).bold().underlined(), Some(url));
             return (key, line);
-        }
-        if matches!(
-            short.verb,
-            "created worktree" | "removed worktree" | "created branch" | "deleted branch"
-        ) && short.parts.len() == 1
-        {
-            key = short.verb;
-            if previous == key {
-                let mut line = HyperlinkLine::default();
-                match &short.parts[0] {
-                    Part::Directory(path, label) => {
-                        super::super::directories::append(&mut line, path, label.clone())
-                    }
-                    Part::Name(name) => line.push_span(Span::raw(name.clone()).bold(), None),
-                    _ => return ("", super::super::command_results::label(short).into()),
-                }
-                return (key, line);
-            }
         }
     }
     let mut group = ToolGroup {
@@ -390,7 +394,7 @@ fn result_line(
     (key, line)
 }
 
-fn append(dest: &mut HyperlinkLine, src: HyperlinkLine) {
+pub(super) fn append(dest: &mut HyperlinkLine, src: HyperlinkLine) {
     let offset = dest.source_width();
     dest.line.spans.extend(src.line.spans);
     dest.hyperlinks

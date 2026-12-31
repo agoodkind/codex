@@ -274,6 +274,12 @@ fn ag_infrastructure_distinguishes_plans_and_changes() {
 }
 
 #[test]
+fn ag_pull_request_api_read_links_the_selected_review() {
+    let call = completed("gh api repos/acme/widgets/pulls/42", PR);
+    assert_eq!(super::labels(&call), vec!["viewed PR #42 in acme/widgets"]);
+}
+
+#[test]
 fn ag_unconfirmed_commands_keep_generic_headings() {
     for (script, output) in [
         (
@@ -289,7 +295,6 @@ fn ag_unconfirmed_commands_keep_generic_headings() {
             "Merging #42 into main via squash...",
         ),
         ("gh stack view --json", "Created PR #42 for api"),
-        ("gh api repos/acme/widgets/pulls/42", PR),
         (
             "gh issue view 42",
             "https://github.com/acme/widgets/issues/42",
@@ -309,7 +314,6 @@ fn ag_unconfirmed_commands_keep_generic_headings() {
         let outcomes = super::Turn::default().detect(&completed(script, output));
         let inspection = match script {
             "gh stack view --json" => Some("viewed pull request stack"),
-            "gh api repos/acme/widgets/pulls/42" => Some("viewed"),
             "gh issue view 42" => Some("viewed issue"),
             "git worktree list" => Some("listed worktrees"),
             "cargo test --no-run" | "docker build ." => Some("ran"),

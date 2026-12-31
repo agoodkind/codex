@@ -4,6 +4,8 @@ fn repo(s: &str) -> bool {
 }
 fn api(mut args: &[&str]) -> Option<Outcome> {
     let mut endpoint = None;
+    let filter = option(args, &["--jq", "-q"]);
+    let host = option(args, &["--hostname"]);
     while let Some((arg, rest)) = args.split_first() {
         args = rest;
         match *arg {
@@ -30,6 +32,32 @@ fn api(mut args: &[&str]) -> Option<Outcome> {
         return None;
     }
     let resource = match path.next()? {
+        "pulls"
+            if matches!(host, None | Some("github.com"))
+                && path
+                    .clone()
+                    .next()
+                    .is_some_and(|id| id.parse::<u64>().is_ok()) =>
+        {
+            let number = path.next()?;
+            let action = match (path.next(), path.next()) {
+                (None, None) if matches!(filter, Some(".body" | ".body_html" | ".body_text")) => {
+                    "viewed description of"
+                }
+                (None, None) => "viewed",
+                (Some("files"), None) => "viewed files for",
+                (Some("reviews"), None) => "viewed reviews for",
+                (Some("comments"), None) => "viewed comments for",
+                (Some("commits"), None) => "viewed commits for",
+                _ => return None,
+            };
+            let link = super::super::github::target(Some(&target), &format!("PR #{number}"))?;
+            return Some(
+                Outcome::new(Kind::Lookup, action)
+                    .pr(link.clone())
+                    .shortened(Outcome::short_review(action, link)),
+            );
+        }
         "actions" => "workflow activity",
         "pulls" => "pull requests",
         "issues" => "issues",
@@ -111,7 +139,8 @@ pub(super) fn label(args: &[&str]) -> Option<Outcome> {
     let result = result.with(join, repo);
     let brief = match (*resource, *op, rest) {
         ("pr", "diff", [id]) if id.parse::<u64>().is_ok() => {
-            read("diffed PR").name(&format!("#{id}"))
+            let target = super::super::github::target(repo, &format!("PR #{id}"))?;
+            return Some(result.shortened(Outcome::short_review("diffed", target)));
         }
         ("run", "list", _) => {
             let Some(workflow) = option(args, &["--workflow", "-w"]).filter(|w| identifier(w))

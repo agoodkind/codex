@@ -153,7 +153,7 @@ fn intent(argv: &[&str]) -> Option<Outcome> {
     Some(result)
 }
 
-fn parse(command: &[String], build: impl FnOnce(&[&str]) -> Option<Outcome>) -> Option<Outcome> {
+fn parse<T>(command: &[String], build: impl FnOnce(&[&str]) -> Option<T>) -> Option<T> {
     let parsed;
     let argv = if let Some((_, script)) = bash::extract_bash_command(command) {
         parsed = words(script)?;
@@ -165,6 +165,132 @@ fn parse(command: &[String], build: impl FnOnce(&[&str]) -> Option<Outcome>) -> 
         command
     };
     build(&argv.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+// An unqualified CLI read can establish the repository for a later local diff.
+pub fn local_review(command: &[String]) -> bool {
+    parse(command, |argv| {
+        let [program, "pr", "view" | "diff" | "checks", args @ ..] = argv else {
+            return None;
+        };
+        Some(
+            program.rsplit('/').next() == Some("gh")
+                && !args.iter().any(|arg| {
+                    arg.starts_with("-R")
+                        || arg.starts_with("--repo")
+                        || arg.starts_with("--hostname")
+                        || arg.contains("://")
+                }),
+        )
+    })
+    .unwrap_or(false)
+}
+
+// ListFiles can retain just the last component of a relative path.
+pub fn listing(command: &[String], cwd: Option<&std::path::Path>) -> Option<Outcome> {
+    let target = parse(command, |argv| {
+        let (program, args) = argv.split_first()?;
+        if program.rsplit('/').next()? != "ls" {
+            return None;
+        }
+        let mut paths = Vec::new();
+        let mut options = true;
+        for &arg in args {
+            if options && arg == "--" {
+                options = false;
+            } else if options && arg.starts_with('-') {
+                if !arg[1..].chars().all(|c| "aAlhtrdFS1RG".contains(c)) {
+                    return None;
+                }
+            } else if arg.contains(['*', '?', '[', '$', '~']) || arg.contains("://") {
+                return None;
+            } else {
+                paths.push(arg);
+            }
+        }
+        let path = match paths.as_slice() {
+            [] => ".",
+            [path] => path,
+            [_, _, ..] => return targets(&paths, "path"),
+        };
+        let mut target = cwd;
+        for part in std::path::Path::new(path).components() {
+            match part {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    target = target.map(|dir| dir.parent().unwrap_or(dir))
+                }
+                _ => return None,
+            }
+        }
+        match target {
+            Some(dir) => Some(
+                dir.file_name()
+                    .unwrap_or(dir.as_os_str())
+                    .to_str()?
+                    .to_owned(),
+            ),
+            None => Some(path.to_owned()),
+        }
+    })?;
+    Some(read("listed").name(&target.replace(char::is_control, " ")))
+}
+
+fn targets(paths: &[&str], noun: &str) -> Option<String> {
+    let (first, rest) = paths.split_first()?;
+    let name = first.trim_end_matches('/').rsplit('/').next()?;
+    match rest.len() {
+        0 => Some(name.to_owned()),
+        1 => Some(format!("{name} and 1 other {noun}")),
+        n => Some(format!("{name} and {n} other {noun}s")),
+    }
+}
+
+// Only count explicit file destinations paired with literal download URLs.
+fn downloads(mut args: &[&str]) -> Option<Outcome> {
+    let mut paths = Vec::new();
+    let mut urls = 0;
+    while let Some((arg, rest)) = args.split_first() {
+        args = rest;
+        match *arg {
+            "-o" | "--output" => {
+                let (path, rest) = args.split_first()?;
+                if !identifier(path) || path.starts_with('-') || *path == "/dev/null" {
+                    return None;
+                }
+                paths.push(*path);
+                args = rest;
+            }
+            "-w" | "--write-out" => args = args.get(1..)?,
+            s if s.starts_with('-')
+                && s.len() > 1
+                && s[1..].chars().all(|c| "fsSL".contains(c)) => {}
+            s if (s.starts_with("https://") || s.starts_with("http://"))
+                && !s.contains(['{', '[']) =>
+            {
+                urls += 1
+            }
+            _ => return None,
+        }
+    }
+    if urls != paths.len() {
+        return None;
+    }
+    Some(read("downloaded").name(&targets(&paths, "file")?))
+}
+
+fn date(args: &[&str]) -> Option<Outcome> {
+    let (zone, args) = match args {
+        ["-u" | "--utc", rest @ ..] => ("UTC", rest),
+        _ => ("local", args),
+    };
+    let target = match args {
+        ["+%T" | "+%H:%M:%S" | "+%H:%M" | "+%R" | "+%H:%M:%S %Z"] => "time",
+        ["+%F" | "+%Y-%m-%d"] => "date",
+        [] | ["+%F %T" | "+%Y-%m-%d %H:%M:%S" | "+%Y-%m-%d %H:%M:%S %Z"] => "date and time",
+        _ => return None,
+    };
+    Some(read("checked").name(&format!("{zone} {target}")))
 }
 
 fn nested(args: &[&str], depth: u8) -> Option<Outcome> {
@@ -204,6 +330,7 @@ fn describe(argv: &[&str], depth: u8) -> Option<Outcome> {
     };
     Some(match program {
         "git" => return git::label(git_args(args)?),
+        "date" => return date(args),
         "gh" => return github::label(args),
         "env" => {
             let at = args.iter().position(|s| !s.contains('='))?;
@@ -276,7 +403,15 @@ fn describe(argv: &[&str], depth: u8) -> Option<Outcome> {
             "created temporary file"
         }),
         "jq" => read("filtered JSON"),
-        "curl" => read("ran curl"),
+        "curl" => downloads(args).unwrap_or_else(|| read("ran curl")),
+        "cmp"
+            if args.len() == 2
+                && args
+                    .iter()
+                    .all(|arg| identifier(arg) && !arg.starts_with('-')) =>
+        {
+            read("compared").name(args[0]).text(" with ").name(args[1])
+        }
         "pgrep" => read("searched processes"),
         "ps" => read("listed processes"),
         "df" if matches!(args,[path] | ["-h",path] if identifier(path) && path.starts_with('/')) => {

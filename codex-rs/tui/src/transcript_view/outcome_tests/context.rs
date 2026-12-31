@@ -1,0 +1,242 @@
+use super::*;
+use codex_shell_command::parse_command::parse_command;
+use codex_utils_path_uri::LegacyAppPathString;
+use pretty_assertions::assert_eq;
+
+fn run(script: &str, cwd: &str, output: &str) -> Arc<dyn HistoryCell> {
+    let args = vec!["zsh".to_owned(), "-lc".to_owned(), script.to_owned()];
+    let parsed = parse_command(&args);
+    let mut cell = new_active_exec_command(
+        script.into(),
+        args,
+        parsed,
+        CommandExecutionSource::Agent,
+        None,
+        false,
+    );
+    let mut result = CommandOutput::new(0, output.to_owned());
+    result.activity.cwd = Some(cwd.into());
+    assert!(cell.complete_call(script, result, std::time::Duration::ZERO));
+    Arc::new(cell)
+}
+
+fn summary(cells: &[Arc<dyn HistoryCell>]) -> String {
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(cells, true, None);
+    strip_osc8(&text(&render(&mut view, cells, 160, 12)))
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn ag_review_reads_share_only_a_confirmed_target() {
+    let url = "https://github.com/org/app/pull/42";
+    let calls = vec![
+        run("gh pr view 42 --json url", "/app", url),
+        run("gh api repos/org/app/pulls/42 --jq .body_html", "/app", ""),
+        run("gh pr diff 42", "/app", ""),
+        run("gh api repos/org/app/pulls/42/files", "/app", ""),
+        run("gh pr view 42", "/app", url),
+    ];
+    assert_eq!(summary(&calls), "▸ Viewed PR #42, description, diff, files");
+    assert_eq!(
+        summary(&[
+            run("gh pr view 42 -R org/app", "/app", ""),
+            run("gh pr view 42 -R org/lib", "/app", ""),
+            run("gh api repos/org/lib/pulls/42/reviews", "/app", ""),
+            run("gh pr diff 42", "/other", ""),
+        ]),
+        "▸ Viewed PR #42, org/lib#42, reviews, Diffed PR #42"
+    );
+}
+
+#[test]
+fn ag_adjacent_checks_keep_the_first_target_at_narrow_widths() {
+    let cells = [
+        run("date +%T", "/project", ""),
+        run("git diff --check origin/main...HEAD", "/project", ""),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    assert_eq!(
+        text(&render(&mut view, &cells, 48, 8)).trim(),
+        "▸ Checked local time, +1 more"
+    );
+    assert_eq!(
+        summary(&cells),
+        "▸ Checked local time, Checked whitespace in origin/main...HEAD"
+    );
+}
+
+#[test]
+fn ag_group_across_intervening_commands_without_reordering_details() {
+    let calls = [
+        run("cat a.rs", "/app", ""),
+        run("git status", "/app", ""),
+        run("cat b.rs", "/app", ""),
+        run("date +%T", "/app", ""),
+        run("gh api repos/org/app/tags", "/app", ""),
+        run("date -u +%T", "/app", ""),
+        run("gh release list -R org/app", "/app", ""),
+    ];
+    assert_eq!(
+        summary(&calls),
+        "▸ Read a.rs and b.rs, Checked app status, Checked local time and UTC time, Viewed tags and releases for org/app"
+    );
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&calls, true, None);
+    let before = text(&render(&mut view, &calls, 160, 24));
+    let y = before
+        .lines()
+        .position(|line| line.contains("Read a.rs"))
+        .unwrap();
+    assert!(view.toggle_disclosure_at(&calls, 4, y as u16));
+    let expanded = text(&render(&mut view, &calls, 160, 24));
+    let status = expanded.find("Checked working tree status").unwrap();
+    assert!(
+        expanded.find("Read a.rs").unwrap() < status
+            && status < expanded.find("Read b.rs").unwrap(),
+        "{expanded}"
+    );
+}
+
+#[test]
+fn ag_group_pr_numbers_before_details_and_keep_each_link() {
+    let calls = [
+        run("gh pr view 285 -R org/app", "/app", ""),
+        run("gh api repos/org/app/pulls/285/reviews", "/app", ""),
+        run("gh api repos/org/app/pulls/285/comments", "/app", ""),
+        run("gh api repos/org/app/pulls/285/commits", "/app", ""),
+        run("gh pr view 284 -R org/app", "/app", ""),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&calls, true, None);
+    let line = strip_osc8(&text(&render(&mut view, &calls, 120, 12)));
+    assert_eq!(
+        line.trim(),
+        "▸ Viewed PR #285, #284, reviews, comments, and commits"
+    );
+    for number in [285, 284] {
+        let url = format!("https://github.com/org/app/pull/{number}");
+        let linked = view
+            .area
+            .positions()
+            .filter(|p| view.link_at(p.x, p.y).as_deref() == Some(&url))
+            .count();
+        assert_eq!(linked, 4);
+    }
+    assert_eq!(
+        strip_osc8(&text(&render(&mut view, &calls, 48, 12))).trim(),
+        "▸ Viewed PR #285, +4 more"
+    );
+}
+
+#[test]
+fn ag_narrow_read_list_keeps_both_names_before_counting() {
+    let calls = [
+        run("cat one.rs", "/app", ""),
+        run("cat two.rs", "/app", ""),
+        run("cat three.rs", "/app", ""),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&calls, true, None);
+    assert_eq!(
+        text(&render(&mut view, &calls, 48, 8)).trim(),
+        "▸ Read one.rs, two.rs, +1 more"
+    );
+}
+
+#[test]
+fn ag_group_by_tool_and_context() {
+    for (first, second, expected) in [
+        ("cargo test", "cargo build", "Ran cargo test and build"),
+        ("cargo test", "go test", "Ran cargo test, Ran go test"),
+        (
+            "cat src/lib.rs",
+            "cat tests/lib.rs",
+            "Read lib.rs and tests/lib.rs",
+        ),
+        (
+            "git branch alpha",
+            "git branch beta",
+            "Created branches alpha and beta",
+        ),
+        ("cmp a b", "cmp c d", "Compared a with b and c with d"),
+        ("ls src", "ls docs", "Listed src and docs"),
+        (
+            "rg first src",
+            "rg second src",
+            "Searched for first and second in src",
+        ),
+    ] {
+        assert_eq!(
+            summary(&[run(first, "/app", ""), run(second, "/app", "")]),
+            format!("▸ {expected}"),
+            "{first}"
+        );
+    }
+    assert_eq!(
+        summary(&[run("cat a", "/one", ""), run("cat b", "/two", "")]),
+        "▸ Read a, Read b"
+    );
+}
+
+#[test]
+fn ag_activity_keeps_the_literal_scope() {
+    for (script, expected) in [
+        ("ls -A ../..", "Listed project"),
+        ("ls -lh a.png b.mp4 c.png", "Listed a.png and 2 other paths"),
+        ("date +\"%H:%M:%S\"", "Checked local time"),
+        ("date -u +%F", "Checked UTC date"),
+        ("date -r 123", "Ran date -r 123"),
+        (
+            "curl -fsSL -o first.png https://example.org/a -o next.png https://example.org/b",
+            "Downloaded first.png and 1 other file",
+        ),
+        (
+            "cmp first.png second.png",
+            "Compared first.png with second.png",
+        ),
+        (
+            "git diff --check origin/main...HEAD",
+            "Checked whitespace in origin/main...HEAD",
+        ),
+        (
+            "git diff --cached --check -- src/lib.rs",
+            "Checked staged whitespace in src/lib.rs",
+        ),
+        (
+            "git ls-tree -r HEAD -- a.rs b.rs",
+            "Checked 2 paths at HEAD",
+        ),
+    ] {
+        assert_eq!(
+            summary(&[run(script, "/work/project/src/lib", "")]),
+            format!("▸ {expected}"),
+            "{script}"
+        );
+    }
+}
+
+#[test]
+fn ag_image_summary_identifies_the_frame() {
+    let path = std::path::Path::new("/tmp/clip.png");
+    let image = crate::history_cell::new_view_image_tool_call(
+        "view".into(),
+        LegacyAppPathString::from_path(path),
+        None,
+    );
+    let second = crate::history_cell::new_view_image_tool_call(
+        "view-2".into(),
+        LegacyAppPathString::from_path(std::path::Path::new("/tmp/next.png")),
+        None,
+    );
+    assert_eq!(
+        summary(&[
+            run("ffmpeg -ss 3 -i clip.mp4 -frames:v 1 clip.png", "/tmp", ""),
+            Arc::new(image),
+            Arc::new(second)
+        ]),
+        "▸ Extracted clip.mp4 frame at 3s, Viewed clip.png and next.png"
+    );
+}

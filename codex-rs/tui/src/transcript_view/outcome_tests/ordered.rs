@@ -304,7 +304,7 @@ fn ag_repeated_worktrees_keep_their_targets_and_count_hidden_commands() {
     view.sync_turn_details(&cells, true, None);
     let closed = text(&render(&mut view, &cells, 80, 36));
     assert!(
-        closed.contains("Created worktrees rust-drain, rust-transfer, +24 more"),
+        closed.contains("Created worktrees rust-drain and rust-transfer, +24 more"),
         "{closed}"
     );
     let pending = new_active_exec_command(

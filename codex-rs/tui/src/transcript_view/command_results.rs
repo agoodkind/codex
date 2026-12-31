@@ -5,6 +5,7 @@ use crate::exec_cell::plain_output_text;
 pub(super) use codex_command_results::Kind;
 pub(super) use codex_command_results::Outcome;
 pub(super) use codex_command_results::Part;
+use codex_protocol::parse_command::ParsedCommand;
 use std::borrow::Cow;
 
 #[cfg(test)]
@@ -63,18 +64,21 @@ impl Turn {
         {
             results.push(attempt);
         }
-        if exit == 0
-            && results.is_empty()
-            && !call.is_unified_exec_interaction()
-            && call.parsed.iter().all(|p| {
-                matches!(
-                    p,
-                    codex_protocol::parse_command::ParsedCommand::Unknown { .. }
-                )
-            })
-            && let Some(label) = codex_command_results::activity(&call.command)
-        {
-            results.push(label);
+        if exit == 0 && results.is_empty() && !call.is_unified_exec_interaction() {
+            let activity = match call.parsed.as_slice() {
+                [ParsedCommand::ListFiles { .. }] => {
+                    codex_command_results::listing(&call.command, output.activity.cwd.as_deref())
+                }
+                parsed
+                    if parsed
+                        .iter()
+                        .all(|p| matches!(p, ParsedCommand::Unknown { .. })) =>
+                {
+                    codex_command_results::activity(&call.command)
+                }
+                _ => None,
+            };
+            results.extend(activity);
         }
         if !results.is_empty() {
             output

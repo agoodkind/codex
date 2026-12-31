@@ -18,6 +18,8 @@ fn pattern(expression: &str) -> Regex {
 mod activity; // [ag] Interpret literal commands for transcript labels.
 pub use activity::activity;
 pub use activity::attempt;
+pub use activity::listing;
+pub use activity::local_review;
 mod builds;
 mod github;
 mod infrastructure;
