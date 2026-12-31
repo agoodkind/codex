@@ -12,6 +12,10 @@ use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::Result;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use codex_daemon_updates::handoff::install;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use codex_daemon_updates::handoff::install::Installer;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::RouteAwareClientPool;
@@ -676,7 +680,8 @@ async fn run_update(
     running_updater_identity: &ExecutableIdentity,
     cancellation: impl Future<Output = Option<()>>,
     trigger: UpdateTrigger<'_>,
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))] attempt: &mut Option<check::Attempt>,
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    attempt: &mut Option<check::Attempt>,
 ) -> Result<(UpdateLoopControl, Option<RestartIfRunningOutcome>)> {
     ensure_allowed(daemon, trigger).await?;
     if trigger == UpdateTrigger::Scheduled
@@ -695,25 +700,14 @@ async fn run_update(
     let (package_root, previous, previous_release) = selected_release(daemon)?;
     // [ag] Keep non-fork installations of official releases on the upstream installer.
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-    if crate::APPLE_SILICON
-        || (crate::FORK_UPDATES
-            && previous_release
-                .strip_suffix(crate::FORK_TARGET)
-                .and_then(|name| name.strip_suffix('-'))
-                .and_then(codex_build_info::fork_version)
-                .is_some())
-    {
-        let version = previous_release
-            .strip_suffix(crate::FORK_TARGET)
-            .and_then(|name| name.strip_suffix('-'))
-            .context("The daemon package does not match the current platform")?;
-        // [ag] Only an explicit update can switch an official installation to the fork.
-        if trigger == UpdateTrigger::Scheduled
-            && crate::managed_install::release_version(version)
-                .is_some_and(|(_, revision)| revision == 0)
-        {
-            return Ok((UpdateLoopControl::Stop, None));
-        }
+    let fork_version =
+        match install::installer(&previous_release, trigger == UpdateTrigger::Scheduled)? {
+            Installer::Upstream => None,
+            Installer::Stop => return Ok((UpdateLoopControl::Stop, None)),
+            Installer::Fork(version) => Some(version),
+        };
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    if let Some(version) = fork_version {
         let _update = fork::claim_update(&package_root)?;
         anyhow::ensure!(
             !fork::pending(daemon)?,

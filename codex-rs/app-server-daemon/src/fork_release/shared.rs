@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 pub use codex_daemon_updates::check::INTERVAL;
+use codex_daemon_updates::check::metadata;
+use codex_daemon_updates::check::metadata::Cache;
 
 pub fn package_root() -> Result<PathBuf> {
     Ok(std::env::home_dir()
@@ -56,24 +58,18 @@ impl Record {
     }
 
     fn cached(&self, now: SystemTime, manual: bool) -> Result<Option<Vec<u8>>> {
-        if let Some(delay) = self.retry_at.and_then(|t| t.duration_since(now).ok())
-            && !delay.is_zero()
-        {
-            return Err(RequestFailure {
-                kind: "http",
-                status: self.status,
-                retry_after: Some(delay),
-                transient: true,
+        match metadata::cached(self.attempted, self.retry_at, now, manual) {
+            Cache::RetryAfter(delay) => {
+                return Err(RequestFailure {
+                    kind: "http",
+                    status: self.status,
+                    retry_after: Some(delay),
+                    transient: true,
+                }
+                .into());
             }
-            .into());
-        }
-        if manual
-            || !self
-                .attempted
-                .and_then(|t| now.duration_since(t).ok())
-                .is_some_and(|age| age < INTERVAL)
-        {
-            return Ok(None);
+            Cache::Refresh => return Ok(None),
+            Cache::Reuse => {}
         }
         if let Some(reason) = &self.failure {
             if self.transient {
