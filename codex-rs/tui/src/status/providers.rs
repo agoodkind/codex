@@ -15,42 +15,18 @@ use chrono::Local;
 use ratatui::prelude::*;
 use std::collections::BTreeMap;
 
-// [ag] Refresh and selection use the provider ID even when two accounts share a label.
-#[derive(Debug)]
-pub(crate) struct ProviderSection {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) active: bool,
-    pub(crate) group_account: Option<(String, String)>,
-    pub(crate) fields: Vec<(String, ProviderValue)>,
-}
+pub(crate) use codex_status_format::providers::ProviderSection;
+pub(crate) use codex_status_format::providers::ProviderValue;
+use codex_status_format::providers::groups;
 
-// [ag] Decide whether the bar fits when the terminal renders or resizes.
-#[derive(Clone, Debug)]
-pub(crate) struct ProviderValue {
-    pub(crate) text: String,
-    pub(crate) remaining: Option<f64>,
-}
-
-impl From<&str> for ProviderValue {
-    fn from(text: &str) -> Self {
-        Self {
-            text: text.to_owned(),
-            remaining: None,
+fn display(value: &ProviderValue, width: usize) -> String {
+    if let Some(left) = value.remaining {
+        let bar = render_status_limit_progress_bar(left);
+        if bar.chars().count() + " 100% left".len() <= width {
+            return format!("{bar} {}", value.text);
         }
     }
-}
-
-impl ProviderValue {
-    fn display(&self, width: usize) -> String {
-        if let Some(left) = self.remaining {
-            let bar = render_status_limit_progress_bar(left);
-            if bar.chars().count() + " 100% left".len() <= width {
-                return format!("{bar} {}", self.text);
-            }
-        }
-        self.text.clone()
-    }
+    value.text.clone()
 }
 
 pub(crate) fn provider_limit_rows(
@@ -118,40 +94,15 @@ pub(super) fn provider_rows(
             field: (!value.text.is_empty()).then(|| StatusField {
                 id: StatusFieldId::Provider(section.id.clone(), label.clone(), *occurrence),
                 label: label.clone(),
-                value: value.display(usize::MAX),
+                value: display(value, usize::MAX),
                 url: None,
             }),
             lines: vec![Line::from(
-                formatter.full_spans(label, vec![value.display(value_width).into()]),
+                formatter.full_spans(label, vec![display(value, value_width).into()]),
             )],
         });
     }
     rows
-}
-
-// [ag] Sort a separate view so Overview still sees the active provider and its full name.
-fn display_order(sections: &[ProviderSection]) -> Vec<&ProviderSection> {
-    let mut ordered: Vec<_> = sections.iter().collect();
-    if sections
-        .iter()
-        .all(|section| section.group_account.is_none())
-    {
-        return ordered;
-    }
-    let active_group = sections
-        .iter()
-        .find(|section| section.active)
-        .and_then(|section| section.group_account.as_ref())
-        .map(|(group, _)| group);
-    ordered.sort_by_key(|&section| {
-        let group_key = match &section.group_account {
-            Some((group, _)) => (Some(group) != active_group, group, None),
-            None => (!section.active, &section.name, Some(&section.id)),
-        };
-        let account = section.group_account.as_ref().map(|(_, account)| account);
-        (group_key, !section.active, account, &section.id)
-    });
-    ordered
 }
 
 pub(super) fn providers_tab(sections: &[ProviderSection], width: u16) -> StatusTab {
@@ -164,42 +115,27 @@ pub(super) fn providers_tab(sections: &[ProviderSection], width: u16) -> StatusT
         .flat_map(|section| section.fields.iter().map(|(label, _)| label));
     let flat = FieldFormatter::from_labels(labels.clone(), width / 3, "  ");
     let nested = FieldFormatter::from_labels(labels, width / 3, "    ");
-    let mut counts = BTreeMap::new();
-    for section in sections {
-        if let Some(pair) = &section.group_account {
-            *counts.entry(pair).or_insert(0) += 1;
-        }
-    }
     let mut tab = StatusTab::default();
-    let mut previous_group = None;
-    for section in display_order(sections) {
+    for group in groups(sections) {
         let mut rows = Vec::new();
-        let group = section.group_account.as_ref().map(|(group, _)| group);
-        let new_group = group.is_none() || group != previous_group;
-        if new_group && !tab.lines.is_empty() {
+        if group.start && !tab.lines.is_empty() {
             rows.push(ReportRow::spacer());
         }
-        previous_group = group;
-        let (formatter, heading) = if let Some(pair @ (group, account)) = &section.group_account {
-            if new_group {
-                rows.push(ReportRow {
-                    field: None,
-                    lines: vec![group.clone().bold().into()],
-                });
-            }
-            let title = if counts.get(pair).is_some_and(|count| *count > 1) {
-                format!("  {account} ({})", section.id)
-            } else {
-                format!("  {account}")
-            };
-            (&nested, Some(title))
+        if let Some(label) = group.label {
+            rows.push(ReportRow {
+                field: None,
+                lines: vec![label.to_owned().bold().into()],
+            });
+        }
+        let formatter = if group.title.is_some() {
+            &nested
         } else {
-            (&flat, None)
+            &flat
         };
         rows.extend(provider_rows(
-            section,
+            group.section,
             formatter,
-            heading,
+            group.title,
             formatter.value_width(width),
         ));
         let rendered = formatter.layout(rows, width, "  ");

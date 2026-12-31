@@ -8,131 +8,16 @@ use crate::status::provider_limit_rows;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
 use codex_config::config_toml::is_reserved_model_provider_id;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
-use codex_protocol::num_format::format_with_separators;
-use codex_protocol::protocol::ProviderLimit;
 use codex_protocol::protocol::ProviderRateLimits;
+use codex_status_format::providers;
 use uuid::Uuid;
 
 #[derive(Default)]
 pub(super) struct ProviderLimits {
-    readings: BTreeMap<(String, String), ProviderRateLimits>,
+    readings: providers::Readings,
     refresh: Option<Uuid>,
     active_refresh_failed: bool,
     sections: BTreeMap<String, Vec<(String, ProviderValue)>>,
-    next_update: Option<i64>,
-}
-
-fn fresh(limit: &ProviderLimit, now: i64) -> bool {
-    limit.resets_at_ms.is_none_or(|reset| reset > now)
-}
-
-fn percent(limit: &ProviderLimit) -> Option<f64> {
-    let maximum = limit.limit.filter(|value| *value > 0)?;
-    let remaining = limit.remaining.filter(|value| *value <= maximum)?;
-    Some(100.0 * remaining as f64 / maximum as f64)
-}
-
-fn percentage(value: f64) -> String {
-    if value > 0.0 && value < 1.0 {
-        "<1%".into()
-    } else {
-        format!("{value:.0}%")
-    }
-}
-
-fn reset_text(reset: i64, now: i64) -> String {
-    let seconds = reset.saturating_sub(now).saturating_add(999) / 1000;
-    let mut parts = Vec::new();
-    for (count, unit) in [
-        (seconds / 3600, "hour"),
-        (seconds % 3600 / 60, "minute"),
-        (seconds % 60, "second"),
-    ] {
-        if count > 0 {
-            let suffix = if count == 1 { "" } else { "s" };
-            parts.push(format!("{count} {unit}{suffix}"));
-        }
-    }
-    format!("Resets in {}", parts.join(" "))
-}
-
-fn limits(reading: &ProviderRateLimits) -> impl Iterator<Item = (&'static str, &ProviderLimit)> {
-    [
-        ("Request limit", reading.requests.as_ref()),
-        ("Text limit", reading.tokens.as_ref()),
-        ("Project text limit", reading.project_tokens.as_ref()),
-    ]
-    .into_iter()
-    .filter_map(|(name, value)| Some((name, value?)))
-}
-
-fn warning_level(limit: &ProviderLimit, now: i64) -> u8 {
-    if !fresh(limit, now) {
-        0
-    } else if limit.remaining == Some(0) {
-        2
-    } else if percent(limit).is_some_and(|value| value <= 25.0) {
-        1
-    } else {
-        0
-    }
-}
-
-fn warning(provider: &str, name: &str, limit: &ProviderLimit, now: i64) -> String {
-    let amount = if limit.remaining == Some(0) {
-        "exhausted".into()
-    } else {
-        format!("{} left", percentage(percent(limit).unwrap_or_default()))
-    };
-    let reset = limit
-        .resets_at_ms
-        .map(|at| format!(". {}", reset_text(at, now)))
-        .unwrap_or_default();
-    format!("{provider} · {name} {amount}{reset}")
-}
-
-fn count(value: u64) -> String {
-    i64::try_from(value)
-        .map(format_with_separators)
-        .unwrap_or_else(|_| value.to_string())
-}
-
-fn limit_rows(reading: &ProviderRateLimits, now: i64, rows: &mut Vec<(String, ProviderValue)>) {
-    rows.push(("Model".into(), reading.model.as_str().into()));
-    for (name, limit) in limits(reading) {
-        if !fresh(limit, now) {
-            rows.push((name.into(), "Expired".into()));
-            continue;
-        }
-        let unit = if name == "Request limit" {
-            "requests"
-        } else {
-            "tokens"
-        };
-        let mut parts = Vec::new();
-        let remaining = percent(limit);
-        if let Some(value) = remaining {
-            parts.push(format!("{} left", percentage(value)));
-        }
-        match (limit.remaining, limit.limit) {
-            (Some(left), Some(total)) => {
-                parts.push(format!("{} of {} {unit} left", count(left), count(total)))
-            }
-            (Some(left), None) => parts.push(format!("{} {unit} left", count(left))),
-            (None, Some(total)) => parts.push(format!("{} {unit}", count(total))),
-            (None, None) => {}
-        }
-        if let Some(at) = limit.resets_at_ms {
-            parts.push(reset_text(at, now));
-        }
-        rows.push((
-            name.into(),
-            ProviderValue {
-                text: parts.join(" · "),
-                remaining,
-            },
-        ));
-    }
 }
 
 impl ChatWidget {
@@ -142,10 +27,10 @@ impl ChatWidget {
     }
 
     fn active_reading(&self) -> Option<&ProviderRateLimits> {
-        self.fork.provider_limits.readings.get(&(
-            self.quota_provider_id().to_owned(),
-            self.current_model().to_owned(),
-        ))
+        self.fork
+            .provider_limits
+            .readings
+            .get(self.quota_provider_id(), self.current_model())
     }
 
     fn provider_weekly_window(&self) -> Option<&RateLimitWindowDisplay> {
@@ -171,68 +56,33 @@ impl ChatWidget {
             return self.status_line_limit_display(Some(window), "weekly");
         }
         let now = Local::now().timestamp_millis();
-        let (name, value) = limits(self.active_reading()?)
-            .filter(|(name, limit)| (*name == "Request limit") == requests && fresh(limit, now))
-            .filter_map(|(name, limit)| Some((name, percent(limit)?)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))?;
-        Some(format!("{name} {} left", percentage(value)))
+        providers::status_line(self.active_reading()?, requests, now)
     }
 
     pub(super) fn provider_notice(&self, width: u16) -> Option<ratatui::text::Line<'static>> {
         let now = Local::now().timestamp_millis();
-        let (name, limit) = limits(self.active_reading()?)
-            .filter(|(_, limit)| warning_level(limit, now) > 0)
-            .min_by(|(_, a), (_, b)| {
-                percent(a)
-                    .unwrap_or_default()
-                    .total_cmp(&percent(b).unwrap_or_default())
-            })?;
-        let message = warning(
+        let notices = providers::notice(
+            self.active_reading()?,
             self.provider_name(self.quota_provider_id()),
-            name,
-            limit,
             now,
-        );
-        let compact = message
-            .split_once(". Resets")
-            .map_or(message.as_str(), |(label, _)| label);
-        let line = crate::footer_hint::first_fitting_line(
-            [
-                ratatui::text::Line::from(format!("⚠ {message}")),
-                ratatui::text::Line::from(format!("⚠ {compact}")),
-            ],
-            width,
-        );
+        )?;
+        let line =
+            crate::footer_hint::first_fitting_line(notices.map(ratatui::text::Line::from), width);
         (!line.spans.is_empty()).then_some(line.style(crate::style::warning_notice_style()))
     }
 
     pub(super) fn receive_provider_limits(&mut self, reading: ProviderRateLimits) {
-        let key = (reading.provider.clone(), reading.model.clone());
-        let previous = self.fork.provider_limits.readings.get(&key);
-        if previous.is_some_and(|old| old.observed_at_ms > reading.observed_at_ms) {
-            return;
-        }
-        let now = Local::now().timestamp_millis();
-        let mut warnings = Vec::new();
-        if self.uses_provider_limits()
+        let active_name = (self.uses_provider_limits()
             && self.quota_provider_id() == reading.provider
-            && self.current_model() == reading.model
-        {
-            for (name, limit) in limits(&reading) {
-                let old_level = previous
-                    .and_then(|old| limits(old).find(|(label, _)| *label == name))
-                    .map_or(0, |(_, old)| warning_level(old, now));
-                if warning_level(limit, now) > old_level {
-                    warnings.push(warning(
-                        self.provider_name(&reading.provider),
-                        name,
-                        limit,
-                        now,
-                    ));
-                }
-            }
-        }
-        self.fork.provider_limits.readings.insert(key, reading);
+            && self.current_model() == reading.model)
+            .then(|| self.provider_name(&reading.provider).to_owned());
+        let Some(warnings) = self.fork.provider_limits.readings.record(
+            reading,
+            active_name.as_deref(),
+            Local::now().timestamp_millis(),
+        ) else {
+            return;
+        };
         for message in warnings {
             self.add_to_history(crate::history_cell::new_visible_warning_event(message));
         }
@@ -248,6 +98,7 @@ impl ChatWidget {
         if self
             .fork
             .provider_limits
+            .readings
             .next_update
             .is_some_and(|at| at <= Local::now().timestamp_millis())
         {
@@ -386,23 +237,12 @@ impl ChatWidget {
     pub(super) fn update_provider_sections(&mut self) {
         let now = Local::now().timestamp_millis();
         let report = self.active_status.upgrade();
-        let next = self
+        if let Some(at) = self
             .fork
             .provider_limits
             .readings
-            .values()
-            .flat_map(limits)
-            .filter_map(|(_, limit)| limit.resets_at_ms)
-            .filter(|at| *at > now)
-            .min();
-        self.fork.provider_limits.next_update = next.map(|at| {
-            if report.is_some() {
-                at.min(now + 1000)
-            } else {
-                at
-            }
-        });
-        if let Some(at) = self.fork.provider_limits.next_update {
+            .schedule(now, report.is_some())
+        {
             self.frame_requester
                 .schedule_frame_in(std::time::Duration::from_millis((at - now) as u64));
         }
@@ -423,16 +263,7 @@ impl ChatWidget {
                 .get(&id)
                 .and_then(|info| info.account_group())
                 .map(|(group, account)| (group.to_owned(), account.to_owned()));
-            let mut rows = Vec::new();
-            for reading in self
-                .fork
-                .provider_limits
-                .readings
-                .values()
-                .filter(|reading| reading.provider == id)
-            {
-                limit_rows(reading, now, &mut rows);
-            }
+            let mut rows = self.fork.provider_limits.readings.rows(&id, now);
             if active && !self.fork.provider_limits.sections.contains_key(&id) {
                 let snapshots = self
                     .rate_limit_snapshots_by_limit_id

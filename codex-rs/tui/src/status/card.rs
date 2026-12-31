@@ -402,7 +402,7 @@ impl StatusReport {
             uses_chatgpt_quota,
             thread_name,
             session_id,
-            session_id_label: "Session",
+            session_id_label: codex_status_format::session_label(false),
             forked_from,
             provider_usage: Vec::new(),
             token_usage,

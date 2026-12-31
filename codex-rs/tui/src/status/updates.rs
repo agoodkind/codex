@@ -5,12 +5,11 @@ use super::format::StatusFieldId;
 use super::format::StatusTab;
 use super::remote_connection::RemoteConnectionStatus;
 use crate::history_cell::ForkStatus;
-use crate::style::StatusTone;
-use crate::style::accent_color;
-use crate::style::status_style;
+#[cfg(test)]
 use codex_build_info::UPSTREAM_VERSION;
+use codex_status_format::updates;
+use codex_status_format::updates::Row;
 use ratatui::style::Stylize;
-use ratatui::text::Span;
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Versions {
@@ -61,27 +60,6 @@ impl Versions {
     }
 }
 
-fn server_version(connection: Option<&RemoteConnectionStatus>) -> Span<'static> {
-    let Some(connection) = connection else {
-        return "Not connected".dim();
-    };
-    let Some(version) = connection.version.as_deref() else {
-        return "Unknown".dim();
-    };
-    let version = version.strip_prefix('v').unwrap_or(version);
-    let same_base = version == UPSTREAM_VERSION
-        || codex_build_info::fork_version(version)
-            .is_some_and(|(base, _)| base.to_string() == UPSTREAM_VERSION);
-    if same_base {
-        version.to_owned().into()
-    } else {
-        Span::styled(
-            format!("{version} (differs from upstream base)"),
-            status_style(StatusTone::Attention),
-        )
-    }
-}
-
 pub(super) fn tab(
     width: u16,
     status: &ForkStatus,
@@ -105,106 +83,44 @@ pub(super) fn tab(
         );
     let width = usize::from(width);
     let formatter = FieldFormatter::from_labels(["Background server"], width / 3, "  ");
-    let heading = |title: &'static str| ReportRow {
-        field: None,
-        lines: vec![title.bold().into()],
+    let details = updates::Versions {
+        running,
+        connected: connection.is_some(),
+        current_server: server,
+        server: versions.server.as_deref(),
+        successor: versions.successor.as_deref(),
+        cli: versions.cli.as_deref(),
+        last_upgrade: versions.last_upgrade.as_deref(),
     };
-    let text = |label, value: Option<&str>| {
-        formatter.row(label, vec![value.unwrap_or("Unknown").to_owned().into()])
-    };
-    let linked = |label, value: &str, url: String| {
-        let mut row = formatter.row(
-            label,
-            vec![value.to_owned().fg(accent_color()).underlined()],
-        );
-        if let Some(field) = &mut row.field {
-            field.url = Some(url);
-        }
-        row
-    };
-
-    let mut installed = text("Background server", versions.server.as_deref());
-    if let Some(field) = &mut installed.field {
-        field.id = StatusFieldId::Named("Installed server");
-        if let (Some(current), Some(next)) = (&versions.server, &versions.successor) {
-            let current = format!("{current} (current)");
-            let next = format!("{next} (taking over)");
-            field.value = format!("{current}\n{next}");
-            installed.lines = vec![
-                formatter
-                    .full_spans("Background server", vec![current.into()])
-                    .into(),
-                formatter.continuation(vec![next.into()]),
-            ];
-        }
-    }
-    let mut installed_cli = text("CLI", versions.cli.as_deref());
-    if let Some(field) = &mut installed_cli.field {
-        field.id = StatusFieldId::Named("Installed CLI");
-    }
-    let mut rows = vec![
-        heading("Upstream"),
-        text("Base version", Some(UPSTREAM_VERSION)),
-        ReportRow::spacer(),
-        heading("This session"),
-        formatter.row("Background server", vec![server_version(connection)]),
-        text("CLI", Some(running)),
-        ReportRow::spacer(),
-        heading("Installed"),
-        installed,
-        installed_cli,
-    ];
-    if let Some(outcome) = versions.last_upgrade.as_deref() {
-        rows.push(text("Last server update", Some(outcome)));
-    }
-    rows.extend([
-        ReportRow::spacer(),
-        heading("Latest releases"),
-        match &status.upstream {
-            Some(version) => linked(
-                "OpenAI",
-                version,
-                format!("https://github.com/openai/codex/releases/tag/rust-v{version}"),
-            ),
-            None => text("OpenAI", None),
-        },
-        text("OpenAI published", status.published.as_deref()),
-        match status.latest.as_ref().filter(|_| !outdated) {
-            Some(tag) => linked(
-                "Fork",
-                tag.strip_prefix('v').unwrap_or(tag),
-                format!("https://github.com/agoodkind/codex/releases/tag/{tag}"),
-            ),
-            None => text("Fork", None),
-        },
-        text(
-            "Fork published",
-            status.fork_published.as_deref().filter(|_| !outdated),
-        ),
-        ReportRow::spacer(),
-        heading("Integration"),
-        formatter.row(
-            "Status",
-            vec![if outdated
-                && !matches!(
-                    status.notice,
-                    crate::history_cell::ForkNotice::Checking
-                        | crate::history_cell::ForkNotice::CheckFailed(_)
-                        | crate::history_cell::ForkNotice::ConfigRejected(_)
-                ) {
-                crate::history_cell::ForkNotice::Outdated.message()
-            } else {
-                status.notice.message()
-            }],
-        ),
-    ]);
-    if let Some((label, url)) = status.link.as_ref().filter(|_| !outdated) {
-        rows.push(linked("Pull request", label, url.clone()));
-    }
-    if let Some(url) = status.workflow.as_ref().filter(|_| !outdated) {
-        rows.push(linked("Workflow", "View run", url.clone()));
-    }
-    rows.push(text("Last checked", status.checked.as_deref()));
+    let rows = updates::rows(status, &details, outdated, &super::update_palette())
+        .into_iter()
+        .map(|row| match row {
+            Row::Heading(title) => ReportRow {
+                field: None,
+                lines: vec![title.bold().into()],
+            },
+            Row::Spacer => ReportRow::spacer(),
+            Row::Field {
+                label,
+                id,
+                value,
+                continuation,
+                url,
+            } => {
+                let mut row = formatter.row(label, vec![value]);
+                if let Some(field) = &mut row.field {
+                    field.id = StatusFieldId::Named(id);
+                    field.url = url;
+                    if let Some(next) = continuation {
+                        field.value.push('\n');
+                        field.value.push_str(&next);
+                        row.lines.push(formatter.continuation(vec![next.into()]));
+                    }
+                }
+                row
+            }
+        })
+        .collect();
     formatter.layout(rows, width, "")
 }
 

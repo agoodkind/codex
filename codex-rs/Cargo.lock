@@ -5454,6 +5454,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-status-format"
+version = "0.180.0"
+dependencies = [
+ "codex-build-info",
+ "codex-protocol",
+ "ratatui",
+]
+
+[[package]]
 name = "codex-tcp-tunnel"
 version = "0.180.0"
 dependencies = [
@@ -5661,6 +5670,7 @@ dependencies = [
  "codex-skills",
  "codex-state",
  "codex-statsig",
+ "codex-status-format",
  "codex-terminal-detection",
  "codex-thread-store",
  "codex-transcript-format",

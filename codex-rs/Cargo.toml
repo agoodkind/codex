@@ -39,6 +39,7 @@ members = [
     "cli",
     "collaboration-mode-templates",
     "command-results",
+    "status-format",
     "transcript-format",
     "connectors",
     "config",
@@ -234,6 +235,7 @@ codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
+codex-status-format = { path = "status-format" }
 codex-transcript-format = { path = "transcript-format" }
 codex-config = { path = "config" }
 codex-connectors = { path = "connectors" }
