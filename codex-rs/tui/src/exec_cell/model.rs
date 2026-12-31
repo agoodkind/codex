@@ -21,6 +21,7 @@ use itertools::Either;
 
 #[derive(Clone, Debug)]
 pub(crate) struct CommandOutput {
+    pub(crate) activity: Activity,         // [ag] Cache transcript details.
     pub(crate) git_branch: Option<String>, // [ag] Preserve the command-time branch.
     /// A declined command has no process exit, even if the server supplied a sentinel.
     pub(crate) exit_code: Option<i32>,
@@ -28,6 +29,13 @@ pub(crate) struct CommandOutput {
     aggregated_output: String,
     /// The live preview while command-output deltas are still arriving.
     live_output: Option<LiveCommandOutput>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Activity {
+    pub(crate) cwd: Option<std::path::PathBuf>,
+    pub(crate) label: std::sync::OnceLock<String>,
+    pub(crate) redundant: std::sync::OnceLock<bool>,
 }
 
 impl Default for CommandOutput {
@@ -53,6 +61,7 @@ impl CommandOutput {
         // [ag] Preserve interaction output for per-call expansion.
         let output = output.unwrap_or_default();
         Self {
+            activity: Activity::default(),
             git_branch: None,
             exit_code,
             aggregated_output: output,
@@ -62,6 +71,7 @@ impl CommandOutput {
 
     pub(crate) fn new(exit_code: i32, aggregated_output: String) -> Self {
         Self {
+            activity: Activity::default(),
             git_branch: None,
             exit_code: Some(exit_code),
             aggregated_output,

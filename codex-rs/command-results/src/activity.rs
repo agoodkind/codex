@@ -1,0 +1,280 @@
+//! [ag] Describe command intent when the output lacks a more specific result.
+use super::Kind;
+use super::Outcome;
+use super::bash;
+use super::git_args;
+use super::tools::identifier;
+use super::tools::operands;
+use super::tools::option;
+mod failures;
+mod git;
+mod github;
+#[cfg(test)]
+mod tests;
+
+fn read(verb: &'static str) -> Outcome {
+    Outcome::new(Kind::Inspection, verb)
+}
+fn change(verb: &'static str) -> Outcome {
+    Outcome::new(Kind::Resource, verb)
+}
+
+fn words(script: &str) -> Option<Vec<String>> {
+    let tree = bash::try_parse_shell(script)?;
+    let root = tree.root_node();
+    if root.named_child_count() != 1 || root.has_error() {
+        return None;
+    }
+    let node = root.named_child(0)?;
+    if node.kind() == "redirected_statement" {
+        let command = node.child_by_field_name("body")?;
+        let redirect = node.child_by_field_name("redirect")?;
+        if node.named_child_count() != 2
+            || redirect.kind() != "file_redirect"
+            || redirect.named_child_count() != 1
+            || redirect.named_child(0)?.kind() != "word"
+            || !script.get(redirect.byte_range())?.starts_with('>')
+        {
+            return None;
+        }
+        return words(script.get(command.byte_range())?);
+    }
+    if node.kind() != "command" {
+        return None;
+    }
+    let mut list = bash::try_parse_word_only_commands_sequence(&tree, script)?;
+    (list.len() == 1).then(|| list.remove(0))
+}
+
+pub fn activity(command: &[String]) -> Option<Outcome> {
+    parse(command, |argv| describe(argv, 0))
+}
+
+pub fn attempt(command: &[String], exit: i32, output: &str) -> Option<Outcome> {
+    parse(command, |argv| failures::label(argv, exit, output))
+}
+
+fn intent(argv: &[&str]) -> Option<Outcome> {
+    let (program, args) = argv.split_first()?;
+    let program = program.rsplit('/').next()?;
+    let mut result = Outcome::new(Kind::Attempt, "tried to");
+    if let Some(specific) = failures::operation(program, args) {
+        return Some(specific);
+    }
+    if let Some(action) = describe(argv, 0) {
+        let (verb, rest) = action.verb.split_once(' ').unwrap_or((action.verb, ""));
+        let base = match verb {
+            "read" if matches!(action.parts.as_slice(), [_, super::Part::Text(" at "), ..]) => {
+                "view"
+            }
+            "read" => "read",
+            "viewed" => "view",
+            "listed" => "list",
+            "checked" => "check",
+            "ran" => "run",
+            "resolved" => "resolve",
+            "staged" => "stage",
+            "restored" => "restore",
+            "fetched" => "fetch",
+            "pruned" => "prune",
+            "compared" => "compare",
+            "sent" => "send",
+            "closed" => "close",
+            "created" => "create",
+            "inspected" => "inspect",
+            "counted" => "count",
+            "searched" => "search",
+            "copied" => "copy",
+            "moved" => "move",
+            "linked" => "link",
+            "removed" => "remove",
+            "filtered" => "filter",
+            "looked" => "look",
+            "processed" => "process",
+            _ => return None,
+        };
+        result = result.text(base);
+        if !rest.is_empty() {
+            result = result.text(" ").text(rest)
+        }
+        if !action.parts.is_empty() {
+            result = result.text(" ")
+        }
+        result.parts.extend(action.parts);
+    } else {
+        result = match (program, args) {
+            ("gh", ["pr", "create", ..]) => result.text("create a pull request"),
+            ("gh", ["pr", "edit", ..]) => result.text("edit a pull request"),
+            ("gh", ["pr", "view", ..]) => result.text("view a pull request"),
+            ("git", ["commit", ..]) => result.text("commit changes"),
+            ("git", ["push", ..]) => result.text("push changes"),
+            ("git", ["switch", name]) if identifier(name) => {
+                result.text("switch to branch ").name(name)
+            }
+            ("git", ["worktree", "add", ..]) => result.text("create a worktree"),
+            _ if identifier(program) => result.text("run ").name(program),
+            _ => return None,
+        };
+    }
+    Some(result)
+}
+
+fn parse(command: &[String], build: impl FnOnce(&[&str]) -> Option<Outcome>) -> Option<Outcome> {
+    let parsed;
+    let argv = if let Some((_, script)) = bash::extract_bash_command(command) {
+        parsed = words(script)?;
+        &parsed
+    } else if let [script] = command {
+        parsed = words(script)?;
+        &parsed
+    } else {
+        command
+    };
+    build(&argv.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+fn nested(args: &[&str], depth: u8) -> Option<Outcome> {
+    if let [script] = args {
+        let argv = words(script)?;
+        describe(
+            &argv.iter().map(String::as_str).collect::<Vec<_>>(),
+            depth + 1,
+        )
+    } else {
+        describe(args, depth + 1)
+    }
+}
+
+fn describe(argv: &[&str], depth: u8) -> Option<Outcome> {
+    if depth > 4
+        || argv.iter().any(|s| {
+            matches!(
+                *s,
+                "--help" | "--version" | "--dry-run" | "--web" | "--preview"
+            ) || s.starts_with("--dry-run=")
+        })
+    {
+        return None;
+    }
+    let (program, args) = argv.split_first()?;
+    let program = program.rsplit('/').next()?;
+    let op = args.first().copied().unwrap_or_default();
+    let files = || operands(args, &["-n", "-c", "--lines", "--bytes"]);
+    let file = |verb| {
+        let paths = files();
+        match paths.as_slice() {
+            [one] if !one.contains("://") => Some(read(verb).name(one.rsplit('/').next()?)),
+            [_, _, ..] => Some(read(verb).name(&format!("{} files", paths.len()))),
+            _ => None,
+        }
+    };
+    Some(match program {
+        "git" => return git::label(git_args(args)?),
+        "gh" => return github::label(args),
+        "env" => {
+            let at = args.iter().position(|s| !s.contains('='))?;
+            return nested(&args[at..], depth);
+        }
+        "bash" | "sh" | "zsh" if matches!(op, "-c" | "-lc") => {
+            return nested(args.get(1..2)?, depth);
+        }
+        "ssh" if identifier(op) && !op.starts_with('-') => nested(&args[1..], depth)
+            .unwrap_or_else(|| read("ran remote command"))
+            .text(" on ")
+            .name(op),
+        "rex" => match args {
+            ["capture", ..] => read("read terminal output"),
+            ["run", rest @ ..] => rest
+                .iter()
+                .position(|s| *s == "--")
+                .and_then(|i| nested(&rest[i + 1..], depth))
+                .map(|o| o.text(" in terminal"))
+                .unwrap_or_else(|| read("ran command in terminal")),
+            ["send" | "send-key", ..] => change("sent terminal input"),
+            ["block", "close", ..] => change("closed terminal pane"),
+            ["split", ..] | ["block", "new", ..] => change("created terminal pane"),
+            ["session", "inspect", ..] => read("inspected terminal session"),
+            ["window", "ls", ..] => read("listed terminal windows"),
+            ["block", "ls", ..] => read("listed terminal panes"),
+            _ => return None,
+        },
+        "cat" => return file("read"),
+        "head" => return file("read first lines of"),
+        "tail" => return file("read last lines of"),
+        "wc" => return file("counted text in"),
+        "find" => read("searched files"),
+        "cp" | "mv" | "ln"
+            if args.len() == 2
+                && args
+                    .iter()
+                    .all(|p| !p.starts_with('-') && !p.contains("://")) =>
+        {
+            change(match program {
+                "cp" => "copied",
+                "mv" => "moved",
+                _ => "linked",
+            })
+            .name(args[0])
+            .text(" to ")
+            .name(args[1])
+        }
+        "rm" | "mkdir" | "rmdir"
+            if !args.is_empty()
+                && args
+                    .iter()
+                    .all(|p| !p.starts_with('-') || matches!(*p, "-p" | "-r" | "-rf" | "--")) =>
+        {
+            let path = files();
+            let [path] = path.as_slice() else { return None };
+            if path.contains("://") {
+                return None;
+            }
+            change(match program {
+                "mkdir" => "created directory",
+                "rmdir" => "removed directory",
+                _ => "removed",
+            })
+            .name(path)
+        }
+        "mktemp" if !args.contains(&"-u") => change(if args.contains(&"-d") {
+            "created temporary directory"
+        } else {
+            "created temporary file"
+        }),
+        "jq" => read("filtered JSON"),
+        "curl" => read("ran curl"),
+        "pgrep" => read("searched processes"),
+        "ps" => read("listed processes"),
+        "df" => read("checked disk space"),
+        "which" => read("looked up executable"),
+        "ffprobe" => read("inspected media"),
+        "ffmpeg" => read("processed media"),
+        "cargo" | "go" | "npm" | "pnpm" | "yarn" | "bun" | "docker" | "tofu" | "terraform"
+            if matches!(
+                op,
+                "test"
+                    | "check"
+                    | "clippy"
+                    | "build"
+                    | "fmt"
+                    | "vet"
+                    | "lint"
+                    | "validate"
+                    | "ps"
+                    | "logs"
+                    | "inspect"
+                    | "run"
+                    | "install"
+                    | "mod"
+                    | "list"
+                    | "version"
+            ) =>
+        {
+            read("ran").name(&format!("{program} {op}"))
+        }
+        "rustfmt" | "gofmt" | "tflint" | "actionlint" | "ruff" | "eslint" => {
+            read("ran").name(program)
+        }
+        _ => return None,
+    })
+}

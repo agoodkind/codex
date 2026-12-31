@@ -48,14 +48,85 @@ impl Turn {
         let Some(exit) = output.exit_code else {
             return Vec::new();
         };
-        self.parser.detect(
+        let mut results = self.parser.detect(
             &call.command,
             output.aggregated_output(),
             output.git_branch.as_deref(),
             exit,
             plain_line,
-        )
+        );
+        if exit != 0
+            && results.is_empty()
+            && !call.is_unified_exec_interaction()
+            && let Some(attempt) =
+                codex_command_results::attempt(&call.command, exit, output.aggregated_output())
+        {
+            results.push(attempt);
+        }
+        if exit == 0
+            && results.is_empty()
+            && !call.is_unified_exec_interaction()
+            && call.parsed.iter().all(|p| {
+                matches!(
+                    p,
+                    codex_protocol::parse_command::ParsedCommand::Unknown { .. }
+                )
+            })
+            && let Some(label) = codex_command_results::activity(&call.command)
+        {
+            results.push(label);
+        }
+        if !results.is_empty() {
+            output
+                .activity
+                .label
+                .get_or_init(|| results.iter().map(label).collect::<Vec<_>>().join(", "));
+        }
+        results
     }
+}
+
+fn label(op: &Outcome) -> String {
+    let mut title = op.verb.to_owned();
+    if !title.is_empty() && !op.parts.is_empty() {
+        title.push(' ')
+    }
+    for part in &op.parts {
+        title.push_str(match part {
+            Part::Text(t) => t,
+            Part::Name(t) | Part::Link(t, _) | Part::Directory(t, _) => t,
+        });
+    }
+    if let Some(first) = title.get_mut(..1) {
+        first.make_ascii_uppercase()
+    }
+    title
+}
+
+pub(super) fn redundant(label: &str, output: &str) -> bool {
+    let output = output.trim();
+    if output.is_empty() {
+        return true;
+    }
+    if output.contains(['\n', '\r']) {
+        return false;
+    }
+    let line = plain_line(output);
+    let text = line.trim();
+    if text == label {
+        return true;
+    }
+    for quote in ['\'', '"'] {
+        if let Some((prefix, rest)) = text.split_once(quote)
+            && prefix.ends_with(' ')
+            && let Some(value) = rest.strip_suffix(quote)
+            && !value.contains(quote)
+            && label.strip_prefix(prefix) == Some(value)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn running_make(call: &ExecCall) -> Option<Outcome> {

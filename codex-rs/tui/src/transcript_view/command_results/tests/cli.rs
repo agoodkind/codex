@@ -306,7 +306,22 @@ fn ag_unconfirmed_commands_keep_generic_headings() {
         ("docker build .", "error: naming failed"),
         ("echo 'npm test'", "Tests: 2 passed"),
     ] {
-        assert!(labels(&completed(script, output)).is_empty(), "{script}");
+        let outcomes = super::Turn::default().detect(&completed(script, output));
+        let inspection = match script {
+            "gh stack view --json" => Some("viewed pull request stack"),
+            "gh api repos/acme/widgets/pulls/42" => Some("viewed"),
+            "gh issue view 42" => Some("viewed issue"),
+            "git worktree list" => Some("listed worktrees"),
+            "cargo test --no-run" | "docker build ." => Some("ran"),
+            _ => None,
+        };
+        if let Some(verb) = inspection {
+            assert_eq!(outcomes.len(), 1, "{script}");
+            assert_eq!(outcomes[0].verb, verb);
+            assert_eq!(outcomes[0].kind, super::super::Kind::Inspection);
+        } else {
+            assert!(outcomes.is_empty(), "{script}");
+        }
     }
 }
 

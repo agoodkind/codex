@@ -15,6 +15,9 @@ fn pattern(expression: &str) -> Regex {
     Regex::new(expression).unwrap_or_else(|err| panic!("invalid command result pattern: {err}"))
 }
 
+mod activity; // [ag] Interpret literal commands for transcript labels.
+pub use activity::activity;
+pub use activity::attempt;
 mod builds;
 mod github;
 mod infrastructure;
@@ -30,6 +33,8 @@ pub enum Kind {
     Branch,
     Review,
     Lookup,
+    Inspection,
+    Attempt,
     NewReview,
     Check,
     Build,
