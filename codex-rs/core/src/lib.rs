@@ -39,6 +39,7 @@ pub use session::IdleUpdateBlocker;
 pub use session::IdleUpdateOutcome;
 pub use session::PendingAction;
 pub use session::PendingQuestion;
+pub use session::UpdateQuestion; // [ag]
 pub use session::startup_prewarm::LocalStartupCatalog;
 pub use session::startup_prewarm::in_startup_prewarm;
 pub use turn_metadata::detached_memory_responses_metadata;

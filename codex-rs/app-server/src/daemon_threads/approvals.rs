@@ -1,4 +1,4 @@
-//! [ag] Persist and restore unexecuted pending `codex_threads` approvals across daemon updates.
+//! [ag] Restore pending chat approvals and blocking questions across daemon updates.
 
 use std::collections::HashMap;
 use std::io;
@@ -38,6 +38,8 @@ struct SavedPendingApprovals {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     writer: Option<String>,
     approvals: Vec<PendingChatToolApproval>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    questions: Vec<(ThreadId, codex_core::UpdateQuestion)>,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +175,7 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub(crate) enum ApprovalRecovery {
     Continue,
     Restore(Vec<PendingChatToolApproval>),
+    Question(codex_core::UpdateQuestion),
     Claimed,
 }
 
@@ -248,8 +251,33 @@ impl DaemonThreadsRuntime {
                 to_save.push(approval);
             }
         }
+        // Capture the live wait, never a partial answer from the terminal.
+        let mut questions = Vec::new();
+        for id in handles.thread_manager.list_thread_ids().await {
+            let Ok(thread) = handles.thread_manager.get_thread(id).await else {
+                continue;
+            };
+            let Some(question) = thread.pending_update_question().await else {
+                continue;
+            };
+            let expected = crate::handoff::question_id(id, question.id);
+            if handles
+                .outgoing
+                .pending_requests_for_thread(id)
+                .await
+                .iter()
+                .any(|request| {
+                    matches!(request, ServerRequest::ToolRequestUserInput { request_id, params }
+                    if request_id == &expected && params.turn_id == question.turn_id
+                        && params.item_id == question.call_id)
+                })
+                && !thread.config_snapshot().await.ephemeral
+            {
+                questions.push((id, question));
+            }
+        }
         let path = file_path(codex_home);
-        if to_save.is_empty() {
+        if to_save.is_empty() && questions.is_empty() {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {}
@@ -260,6 +288,7 @@ impl DaemonThreadsRuntime {
         let payload = serde_json::to_vec(&SavedPendingApprovals {
             writer,
             approvals: to_save,
+            questions,
         })
         .map_err(io::Error::other)?;
         write_private_atomic(&path, &payload)
@@ -318,6 +347,13 @@ impl DaemonThreadsRuntime {
                 .or_insert_with(|| ApprovalRecovery::Restore(Vec::new()));
             if let ApprovalRecovery::Restore(requests) = state {
                 requests.push(approval);
+            }
+        }
+        for (thread, question) in saved.questions {
+            let key = (thread, question.turn_id.clone());
+            if let std::collections::hash_map::Entry::Vacant(entry) = restored.entry(key) {
+                entry.insert(ApprovalRecovery::Question(question));
+                thread_ids.push(thread.to_string());
             }
         }
         thread_ids

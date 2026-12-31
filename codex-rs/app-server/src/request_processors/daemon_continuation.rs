@@ -177,10 +177,27 @@ impl ThreadRequestProcessor {
                     return Ok(());
                 }
             }
+            ApprovalRecovery::Question(question) => {
+                self.finish_daemon_turn_continuation(
+                    thread,
+                    &saved,
+                    recovery.interrupted_at_ms,
+                    None,
+                    Some(&question),
+                )
+                .await;
+                return Ok(());
+            }
             ApprovalRecovery::Continue => {}
         }
-        self.finish_daemon_turn_continuation(thread, &saved, recovery.interrupted_at_ms, None)
-            .await;
+        self.finish_daemon_turn_continuation(
+            thread,
+            &saved,
+            recovery.interrupted_at_ms,
+            None,
+            None,
+        )
+        .await;
         Ok(())
     }
 
@@ -190,6 +207,7 @@ impl ThreadRequestProcessor {
         saved: &InterruptedTurn,
         interrupted_at_ms: Option<u64>,
         approval_notes: Option<String>,
+        question: Option<&codex_core::UpdateQuestion>,
     ) {
         let thread_id = thread.startup_metadata().thread_id;
         let outcome = retry_recovery(
@@ -199,6 +217,7 @@ impl ThreadRequestProcessor {
                     saved,
                     interrupted_at_ms,
                     approval_notes.as_deref(),
+                    question,
                 )
             },
             |outcome| *outcome == RecoveryOutcome::RetryableFailure,
@@ -360,6 +379,7 @@ impl ThreadRequestProcessor {
                     &saved,
                     interrupted_at_ms,
                     summary,
+                    None,
                 )
                 .await;
         });
@@ -391,6 +411,7 @@ impl ThreadRequestProcessor {
         saved: &InterruptedTurn,
         interrupted_at_ms: Option<u64>,
         approval_notes: Option<&str>,
+        question: Option<&codex_core::UpdateQuestion>,
     ) -> RecoveryOutcome {
         let thread_id = thread.startup_metadata().thread_id;
         let Some(path) = thread.rollout_path() else {
@@ -422,6 +443,46 @@ impl ThreadRequestProcessor {
         }
         if thread.has_active_turn().await {
             return RecoveryOutcome::AlreadyRunning;
+        }
+        if let Some(question) = question
+            && PendingApprovals::new(thread_id, &saved.turn_id, &history[start..]).matches(
+                thread_id,
+                Some(&question.turn_id),
+                &question.call_id,
+            )
+        {
+            // Restore the original wait before sampling. A new continuation would cancel it.
+            let mut data = codex_extension_api::ExtensionDataInit::new();
+            data.insert(question.clone());
+            let request = codex_core::RecoverTurnRequest {
+                turn_id: saved.turn_id.clone(),
+                thread_settings: Default::default(),
+                trace: None,
+                prompt_cache_ttl: None,
+                cyber_access_program: saved.cyber_access_program,
+            };
+            return match thread
+                .recover_turn_if_idle(codex_core::WithTurnExtensionData::new(request, data))
+                .await
+            {
+                Ok(codex_core::StartIfIdleSubmission::Started { turn_id, .. }) => {
+                    RecoveryOutcome::Started { turn_id }
+                }
+                Ok(codex_core::StartIfIdleSubmission::NotSubmitted {
+                    reason: NotSubmittedReason::NotIdle,
+                }) => RecoveryOutcome::RetryableFailure,
+                Ok(codex_core::StartIfIdleSubmission::NotSubmitted { .. }) => {
+                    RecoveryOutcome::Superseded
+                }
+                Err(err) => {
+                    tracing::warn!(%thread_id, %err, "Could not resume the unanswered question");
+                    if err.retry_delay(1).is_some() {
+                        RecoveryOutcome::RetryableFailure
+                    } else {
+                        RecoveryOutcome::PermanentFailure
+                    }
+                }
+            };
         }
         let mut prompt = recovery_context(saved, &history[start..]);
         if let Some(notes) = approval_notes {
