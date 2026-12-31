@@ -5592,6 +5592,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-transcript-format"
+version = "0.180.0"
+dependencies = [
+ "codex-command-results",
+ "itertools 0.14.0",
+ "ratatui",
+ "serde_json",
+ "unicode-width 0.2.1",
+]
+
+[[package]]
 name = "codex-tui"
 version = "0.180.0"
 dependencies = [
@@ -5652,6 +5663,7 @@ dependencies = [
  "codex-statsig",
  "codex-terminal-detection",
  "codex-thread-store",
+ "codex-transcript-format",
  "codex-uds",
  "codex-user-input",
  "codex-utils-absolute-path",

@@ -5,8 +5,7 @@ use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::update_interruption::UPGRADE_INTERRUPTION;
 use codex_app_server_protocol::update_interruption::parse_details;
 use codex_app_server_protocol::update_interruption::upgrade_interruption_ms;
-use ratatui::style::Color;
-use ratatui::text::Line;
+pub(super) use codex_transcript_format::update_notice as line;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum InterruptionKind {
@@ -85,31 +84,4 @@ impl InterruptionNotice {
         }
         self
     }
-}
-
-pub(super) fn line(version: Option<&str>, elapsed_ms: Option<u64>) -> Line<'static> {
-    let mut text = "✓ Codex updated".to_owned();
-    if let Some(version) = version {
-        text.push_str(&format!(" to version {version}"));
-    }
-    if let Some(elapsed_ms) = elapsed_ms {
-        let minutes = elapsed_ms / 60_000;
-        let seconds = elapsed_ms / 1_000 % 60;
-        let mut parts = Vec::new();
-        for (count, unit) in [(minutes, "minute"), (seconds, "second")] {
-            if count == 1 {
-                parts.push(format!("1 {unit}"));
-            } else if count > 1 {
-                parts.push(format!("{count} {unit}s"));
-            }
-        }
-        let duration = if parts.is_empty() {
-            "less than a second".to_owned()
-        } else {
-            parts.join(" ")
-        };
-        text.push_str(&format!(" (took {duration})"));
-    }
-    text.push('.');
-    Line::from(text).style(Color::Green)
 }
