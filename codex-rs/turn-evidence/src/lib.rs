@@ -2,13 +2,76 @@
 
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadItemPayload;
+use codex_protocol::models::ResponseItem;
+use codex_utils_path_uri::PathUri;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::HashSet;
 
-pub const MAX_OPERATIONS: usize = 24;
+const MAX_OPERATIONS: usize = 24;
 const EXCERPT_BYTES: usize = 512;
 
-pub fn excerpt(value: &str) -> String {
+pub struct BackgroundTerminal {
+    pub item_id: String,
+    pub process_id: String,
+    pub command: String,
+    pub cwd: PathUri,
+}
+
+/// Give pending requests and running terminals priority over recent turn items.
+pub fn operations<'a>(
+    requests: &[ServerRequest],
+    terminals: impl Iterator<Item = BackgroundTerminal>,
+    items: impl DoubleEndedIterator<Item = &'a ThreadItemPayload>,
+) -> Vec<Value> {
+    let running = terminals.map(|terminal| {
+        json!({
+            "id": excerpt(&terminal.item_id), "command": excerpt(&terminal.command),
+            "cwd": terminal.cwd, "terminal": terminal.process_id, "status": "running at snapshot"
+        })
+    });
+    requests
+        .iter()
+        .map(pending_request)
+        .chain(running)
+        .chain(items.rev().filter_map(observed))
+        .take(MAX_OPERATIONS)
+        .collect()
+}
+
+/// Only output that follows a call in the saved history counts as a recorded result.
+pub fn recent_calls<'a>(items: impl DoubleEndedIterator<Item = &'a ResponseItem>) -> Vec<Value> {
+    let mut completed = HashSet::new();
+    let mut calls = Vec::new();
+    for item in items.rev() {
+        match item {
+            ResponseItem::FunctionCallOutput {
+                call_id: Some(id), ..
+            }
+            | ResponseItem::CustomToolCallOutput { call_id: id, .. }
+            | ResponseItem::ToolSearchOutput {
+                call_id: Some(id), ..
+            } => {
+                completed.insert(id);
+            }
+            ResponseItem::FunctionCall { call_id, name, .. }
+            | ResponseItem::CustomToolCall { call_id, name, .. } => {
+                calls.push(json!({
+                    "tool": excerpt(name),
+                    "call_id": excerpt(call_id),
+                    "output_recorded": completed.contains(call_id),
+                }));
+                if calls.len() == MAX_OPERATIONS {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    calls
+}
+
+fn excerpt(value: &str) -> String {
     // Avoid retaining partial credentials at the truncation boundary.
     let text = value.trim();
     let lower = text[..text.floor_char_boundary(2 * EXCERPT_BYTES)].to_ascii_lowercase();
@@ -40,7 +103,7 @@ pub fn excerpt(value: &str) -> String {
     safe
 }
 
-pub fn pending_request(request: &ServerRequest) -> Value {
+fn pending_request(request: &ServerRequest) -> Value {
     let kind = match request {
         ServerRequest::CommandExecutionRequestApproval { .. }
         | ServerRequest::ExecCommandApproval { .. } => "command approval",
@@ -56,7 +119,7 @@ pub fn pending_request(request: &ServerRequest) -> Value {
     json!({"request_id": request.id(), "pending": kind})
 }
 
-pub fn observed(item: &ThreadItemPayload) -> Option<Value> {
+fn observed(item: &ThreadItemPayload) -> Option<Value> {
     let id = excerpt(item.id());
     Some(match item {
         ThreadItemPayload::CommandExecution {
@@ -97,3 +160,6 @@ pub fn observed(item: &ThreadItemPayload) -> Option<Value> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests;

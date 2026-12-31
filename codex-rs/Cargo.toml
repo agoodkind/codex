@@ -45,12 +45,15 @@ members = [
     "prompt-suggestions",
     "provider-history",
     "push-links",
+    "push-policy",
     "release-status",
     "settings",
     "status-format",
     "terminal-resume",
     "title-history",
+    "tool-output-json",
     "transcript-format",
+    "turn-evidence",
     "turn-recovery",
     "connectors",
     "config",
@@ -252,12 +255,15 @@ codex-offline-input = { path = "offline-input" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
 codex-provider-history = { path = "provider-history" }
 codex-push-links = { path = "push-links" }
+codex-push-policy = { path = "push-policy" }
 codex-release-status = { path = "release-status" }
 codex-settings = { path = "settings" }
 codex-status-format = { path = "status-format" }
 codex-terminal-resume = { path = "terminal-resume" }
 codex-title-history = { path = "title-history" }
+codex-tool-output-json = { path = "tool-output-json" }
 codex-transcript-format = { path = "transcript-format" }
+codex-turn-evidence = { path = "turn-evidence" }
 codex-turn-recovery = { path = "turn-recovery" }
 codex-config = { path = "config" }
 codex-connectors = { path = "connectors" }

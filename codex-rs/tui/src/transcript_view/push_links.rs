@@ -99,7 +99,7 @@ impl Links {
             push.known = Some(review.clone());
         }
         let link = if let Some(review) = &push.known {
-            let link = review.link();
+            let link = Part::from(review);
             outcome
                 .parts
                 .extend([Part::Text(" ("), link.clone(), Part::Text(")")]);

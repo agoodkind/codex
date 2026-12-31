@@ -1,8 +1,8 @@
 //! [ag] Match a GitHub push to one pull request and reuse the result on replay.
 
 use anyhow::Result;
-use codex_command_results::Review;
 use codex_http_client::HttpClientFactory;
+use codex_push_policy::Review;
 use std::path::Path;
 
 mod cache;

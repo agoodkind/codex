@@ -7,8 +7,8 @@ use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines;
 use crate::terminal_hyperlinks::annotate_web_urls;
 use crate::wrapping::RtOptions;
-use codex_transcript_format::json::Output;
-use codex_transcript_format::json::Section;
+use codex_tool_output_json::Output;
+use codex_tool_output_json::Section;
 use codex_utils_cli::sanitize_terminal_text;
 use serde_json::Value;
 

@@ -1,10 +1,12 @@
 //! [ag] Save each push separately from short-lived branch matches.
 use super::Key;
 use super::Review;
-use super::github::Reply;
+use anyhow::Context;
 use anyhow::Result;
-use serde::Deserialize;
-use serde::Serialize;
+use codex_push_policy::Cache;
+use codex_push_policy::Entry;
+use codex_push_policy::Reply;
+use codex_push_policy::Slot;
 use sha2::Digest;
 use sha2::Sha256;
 use std::fs::File;
@@ -13,10 +15,28 @@ use std::path::Path;
 use std::path::PathBuf;
 use tempfile::NamedTempFile;
 
-#[derive(Serialize, Deserialize)]
-struct Entry {
-    expires: i64,
-    review: Option<Review>,
+struct BranchCache {
+    branch: PathBuf,
+    retry: PathBuf,
+}
+
+impl BranchCache {
+    fn path(&self, slot: Slot) -> &Path {
+        match slot {
+            Slot::Branch => &self.branch,
+            Slot::Retry => &self.retry,
+        }
+    }
+}
+
+impl Cache for BranchCache {
+    async fn read(&mut self, slot: Slot) -> Result<Option<Entry>> {
+        read(self.path(slot)).await
+    }
+
+    async fn save(&mut self, slot: Slot, entry: Entry) -> Result<()> {
+        save(self.path(slot).to_owned(), entry).await
+    }
 }
 
 fn path(root: &Path, fields: &[&str]) -> PathBuf {
@@ -40,7 +60,8 @@ async fn read(path: &Path) -> Result<Option<Entry>> {
 
 async fn save(file: PathBuf, entry: Entry) -> Result<()> {
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let tmp = NamedTempFile::new_in(file.parent().expect("cache directory"))?;
+        let directory = file.parent().context("Missing pull request cache directory")?;
+        let tmp = NamedTempFile::new_in(directory)?;
         serde_json::to_writer(tmp.as_file(), &entry)?;
         tmp.persist(file)?;
         Ok(())
@@ -78,10 +99,13 @@ pub(super) async fn resolve<F: Future<Output = Result<Reply>> + Send>(
         Ok(file)
     })
     .await??;
-    let review = cached(root, branch, known, lookup, || {
-        chrono::Utc::now().timestamp()
-    })
-    .await?;
+    let mut cache = BranchCache {
+        branch,
+        retry: root.join("retry.json"),
+    };
+    let review =
+        codex_push_policy::resolve(&mut cache, known, lookup, || chrono::Utc::now().timestamp())
+            .await?;
     if review.is_some() {
         save(
             snapshot,
@@ -92,55 +116,5 @@ pub(super) async fn resolve<F: Future<Output = Result<Reply>> + Send>(
         )
         .await?;
     }
-    Ok(review)
-}
-
-pub(super) async fn cached<F: Future<Output = Result<Reply>> + Send>(
-    root: &Path,
-    branch: PathBuf,
-    known: Option<&Review>,
-    lookup: impl FnOnce() -> F + Send,
-    now: impl Fn() -> i64,
-) -> Result<Option<Review>> {
-    let throttle = root.join("retry.json");
-    let review = if let Some(review) = known.filter(|review| !review.title.is_empty()) {
-        Some(review.clone())
-    } else {
-        if let Some(entry) = read(&branch).await?
-            && entry.expires > now()
-            && known.is_none_or(|pr| entry.review.as_ref().is_some_and(|r| r.url == pr.url))
-        {
-            return Ok(entry.review);
-        }
-        if read(&throttle)
-            .await?
-            .is_some_and(|entry| entry.expires > now())
-        {
-            return Ok(None);
-        }
-        match lookup().await? {
-            Reply::Found(review) => review,
-            Reply::Limited(until) => {
-                save(
-                    throttle,
-                    Entry {
-                        expires: until,
-                        review: None,
-                    },
-                )
-                .await?;
-                return Ok(None);
-            }
-        }
-    };
-    let lifetime = if review.is_some() { 300 } else { 30 };
-    save(
-        branch,
-        Entry {
-            expires: now() + lifetime,
-            review: review.clone(),
-        },
-    )
-    .await?;
     Ok(review)
 }

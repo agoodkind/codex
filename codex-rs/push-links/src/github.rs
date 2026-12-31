@@ -7,6 +7,7 @@ use anyhow::bail;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientBuilder;
 use codex_http_client::HttpClientFactory;
+use codex_push_policy::Reply;
 use serde_json::Value;
 use serde_json::json;
 use std::process::Stdio;
@@ -15,12 +16,6 @@ use tokio::process::Command;
 
 const API: &str = "https://api.github.com";
 const TIMEOUT: Duration = Duration::from_secs(5);
-
-#[derive(Debug, PartialEq)]
-pub(super) enum Reply {
-    Found(Option<Review>),
-    Limited(i64),
-}
 
 pub(super) fn parse(key: &Key, body: &Value, public: bool) -> Result<Reply> {
     let (rows, repo, branch, link) = if public {

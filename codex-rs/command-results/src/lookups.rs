@@ -4,9 +4,8 @@ use super::Outcome;
 use super::Part;
 use super::github;
 use super::pattern;
+pub use codex_push_policy::Review;
 use regex_lite::Regex;
-use serde::Deserialize;
-use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -24,43 +23,15 @@ pub struct Branch {
     pub ambiguous: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Review {
-    pub url: String,
-    pub title: String,
-}
-
-impl Review {
-    pub fn valid(&self) -> bool {
-        let Some(path) = self.url.strip_prefix("https://github.com/") else {
-            return false;
-        };
-        let pieces = path.split('/').collect::<Vec<_>>();
-        let [owner, repo, "pull", number] = pieces.as_slice() else {
-            return false;
-        };
-        [owner, repo].into_iter().all(|s| {
-            !matches!(*s, "" | "." | "..")
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        }) && number.parse::<u64>().is_ok_and(|n| n > 0)
-            && !self.title.trim().is_empty()
-    }
-
-    pub fn link(&self) -> Part {
-        let number = self.number();
-        let label = if self.title.is_empty() {
+impl From<&Review> for Part {
+    fn from(review: &Review) -> Self {
+        let number = review.number();
+        let label = if review.title.is_empty() {
             format!("PR #{number}")
         } else {
-            format!("#{number} {}", self.title)
+            format!("#{number} {}", review.title)
         };
-        Part::Link(label, self.url.clone())
-    }
-
-    pub fn number(&self) -> &str {
-        self.url
-            .rsplit_once('/')
-            .map_or(&self.url, |(_, number)| number)
+        Part::Link(label, review.url.clone())
     }
 }
 

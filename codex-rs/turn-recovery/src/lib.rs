@@ -17,7 +17,6 @@ use codex_protocol::protocol::TurnEnvironmentSelections;
 use std::collections::HashSet;
 use std::time::Duration;
 
-pub mod evidence;
 mod writer;
 pub use writer::Predecessor;
 pub use writer::Saved;
@@ -111,36 +110,10 @@ pub fn recovery_context(saved: &InterruptedTurn, history: &[RolloutItem]) -> Str
     {
         return format!("{FALLBACK} {RECOVERY_GUIDANCE}");
     }
-    let mut completed = HashSet::new();
-    let mut calls = Vec::new();
-    for item in history.iter().rev() {
-        let RolloutItem::ResponseItem(envelope) = item else {
-            continue;
-        };
-        match &envelope.item {
-            ResponseItem::FunctionCallOutput {
-                call_id: Some(id), ..
-            }
-            | ResponseItem::CustomToolCallOutput { call_id: id, .. }
-            | ResponseItem::ToolSearchOutput {
-                call_id: Some(id), ..
-            } => {
-                completed.insert(id);
-            }
-            ResponseItem::FunctionCall { call_id, name, .. }
-            | ResponseItem::CustomToolCall { call_id, name, .. } => {
-                calls.push(serde_json::json!({
-                    "tool": evidence::excerpt(name),
-                    "call_id": evidence::excerpt(call_id),
-                    "output_recorded": completed.contains(call_id),
-                }));
-                if calls.len() == evidence::MAX_OPERATIONS {
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
+    let calls = codex_turn_evidence::recent_calls(history.iter().filter_map(|item| match item {
+        RolloutItem::ResponseItem(envelope) => Some(&envelope.item),
+        _ => None,
+    }));
     let evidence = serde_json::json!({
         "original_turn": saved.turn_id, "upgrade": saved.upgrade, "recent_calls": calls
     });

@@ -26,6 +26,7 @@ workspace = true
 
 [dependencies]
 codex-title-history = { workspace = true }
+codex-turn-evidence = { workspace = true }
 codex-turn-recovery = { workspace = true }
 codex-app-server-remote-client = { workspace = true }
 codex-agent-message-board-host = { workspace = true }

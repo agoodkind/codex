@@ -28,12 +28,15 @@ readonly BUILD_ARGS=(
     -p codex-prompt-suggestions
     -p codex-provider-history
     -p codex-push-links
+    -p codex-push-policy
     -p codex-release-status
     -p codex-settings
     -p codex-status-format
     -p codex-terminal-resume
     -p codex-title-history
+    -p codex-tool-output-json
     -p codex-transcript-format
+    -p codex-turn-evidence
     -p codex-turn-recovery
     -p codex-app-server
     -p codex-app-server-daemon
