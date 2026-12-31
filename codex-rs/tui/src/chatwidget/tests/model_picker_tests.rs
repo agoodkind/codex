@@ -104,7 +104,7 @@ async fn ag_side_chat_picker_only_offers_supported_session_choices() {
 }
 
 #[tokio::test]
-async fn ag_provider_picker_remembers_effort_for_each_provider_and_model() {
+async fn ag_provider_picker_uses_catalog_default_over_previous_effort() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     chat.thread_id = Some(ThreadId::new());
     let mut preset = get_available_model(&chat, "gpt-5.5");
@@ -127,15 +127,17 @@ async fn ag_provider_picker_remembers_effort_for_each_provider_and_model() {
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::Low));
     chat.open_provider_reasoning_popup(preset, Some("work".into()));
     chat.handle_key_event(KeyCode::Enter.into());
-    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
-        AppEvent::SelectProviderModel { provider, effort: Some(ReasoningEffortConfig::High), .. }
-            if provider == "work"
-    )));
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event,
+            AppEvent::SelectProviderModel { provider, effort: Some(ReasoningEffortConfig::Low), .. }
+                if provider == "work"
+        ))
+    );
 }
 
 #[tokio::test]
 async fn ag_provider_picker_distinguishes_omitted_effort_from_none() {
-    for (configured, select_none) in [(false, false), (true, false), (true, true)] {
+    for configured in [false, true] {
         let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
         chat.thread_id = Some(ThreadId::new());
         let mut preset = get_available_model(&chat, "gpt-5.5");
@@ -153,12 +155,9 @@ async fn ag_provider_picker_distinguishes_omitted_effort_from_none() {
         if configured {
             let popup = render_bottom_popup(&chat, 100);
             assert!(
-                popup.contains("Default") && popup.contains("None"),
+                !popup.contains("Default") && popup.contains("None"),
                 "{popup}"
             );
-            if select_none {
-                chat.handle_key_event(KeyCode::Down.into());
-            }
             chat.handle_key_event(KeyCode::Enter.into());
         }
         let effort = std::iter::from_fn(|| events.try_recv().ok())
@@ -169,7 +168,7 @@ async fn ag_provider_picker_distinguishes_omitted_effort_from_none() {
                 _ => None,
             })
             .expect("provider model selection");
-        assert_eq!(effort, select_none.then_some(ReasoningEffortConfig::None));
+        assert_eq!(effort, configured.then_some(ReasoningEffortConfig::None));
     }
 }
 
@@ -319,7 +318,7 @@ async fn ag_provider_picker_browses_accounts_without_switching_chats() {
     let details = models.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         details.contains("Reasoning levels:")
-            && details.contains("Preset:")
+            && !details.contains("Preset:")
             && details.contains("Reasoning summaries: Supported"),
         "{models}"
     );

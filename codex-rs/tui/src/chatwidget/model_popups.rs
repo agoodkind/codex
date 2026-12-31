@@ -605,8 +605,6 @@ impl ChatWidget {
     ) {
         let default_effort = preset.default_reasoning_effort.clone();
         let supported = &preset.supported_reasoning_efforts;
-        let in_plan_mode =
-            self.collaboration_modes_enabled() && self.active_mode_kind() == ModeKind::Plan;
 
         let warn_effort = if supported
             .iter()
@@ -659,9 +657,7 @@ impl ChatWidget {
             return;
         }
 
-        let default_choice = (choices.contains(&default_effort)
-            && !(provider_default && default_effort == ReasoningEffortConfig::None))
-            .then(|| default_effort.clone());
+        let default_choice = self.picker_default_effort(provider.as_deref(), &preset, &choices);
 
         let model_slug = preset.model.to_string();
         let model_label = preset.display_name.clone();
@@ -670,71 +666,15 @@ impl ChatWidget {
             && provider
                 .as_ref()
                 .is_none_or(|p| p == &self.config.model_provider_id);
-        let highlight_choice = if is_current_model {
-            if in_plan_mode {
-                self.config
-                    .plan_mode_reasoning_effort
-                    .clone()
-                    .or(current_effort)
-            } else {
-                current_effort
-            }
-        } else if let Some(previous) = provider
-            .as_deref()
-            .and_then(|id| self.fork.provider_picker.previous_effort(id, &model_slug))
-            .filter(|effort| {
-                effort
-                    .as_ref()
-                    .map_or(provider_default, |level| choices.contains(level))
-            })
-        {
-            previous.clone()
-        } else if let Some(effort) = provider
-            .as_deref()
-            .and_then(|id| self.local_settings.model_picker.get(id))
-            .filter(|preference| preference.model == model_slug)
-            .and_then(|preference| preference.reasoning_effort.as_ref())
-            .filter(|effort| choices.contains(effort))
-        {
-            Some(effort.clone())
-        } else {
-            default_choice
-                .clone()
-                .or_else(|| choices.first().filter(|_| !provider_default).cloned())
-        };
-        let selection_choice = if provider_default {
-            highlight_choice.clone()
-        } else {
-            highlight_choice.clone().or_else(|| default_choice.clone())
-        };
-        let mut items: Vec<SelectionItem> = Vec::new();
-        if provider_default {
-            items.push(SelectionItem {
-                name: "Default".into(),
-                description: Some("Let the provider choose the reasoning effort.".into()),
-                is_current: is_current_model && highlight_choice.is_none(),
-                actions: self.provider_effort_actions(
-                    provider.as_deref(),
-                    model_slug.clone(),
-                    None,
-                ),
-                dismiss_on_select: true,
-                ..Default::default()
-            });
-        }
         let initial_selected_idx = choices
             .iter()
-            .position(|choice| Some(choice) == selection_choice.as_ref())
-            .map(|idx| idx + items.len());
+            .position(|choice| Some(choice) == default_choice.as_ref());
+        let mut items: Vec<SelectionItem> = Vec::new();
         for choice in choices.iter() {
             let effort = choice.clone();
             let mut effort_label = Self::reasoning_effort_label(&effort);
             if Some(choice) == default_choice.as_ref() {
-                effort_label.push_str(if provider_default {
-                    " (preset)"
-                } else {
-                    " (default)"
-                });
+                effort_label.push_str(" (default)");
             }
 
             let description = supported
@@ -768,7 +708,7 @@ impl ChatWidget {
                 name: effort_label,
                 description,
                 selected_description,
-                is_current: is_current_model && Some(choice) == highlight_choice.as_ref(),
+                is_current: is_current_model && Some(choice) == current_effort.as_ref(),
                 secondary_action: provider
                     .is_none()
                     .then(|| self.session_model_shortcut(model_slug.clone(), choice_effort))
@@ -810,7 +750,7 @@ impl ChatWidget {
                 name: "More reasoning…".to_string(),
                 description: Some(format!("{advanced_label} {verb} usage limits faster")),
                 is_current: is_current_model
-                    && highlight_choice
+                    && current_effort
                         .as_ref()
                         .is_some_and(Self::is_advanced_reasoning_effort),
                 actions,

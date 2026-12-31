@@ -10179,7 +10179,7 @@
       "additionalProperties": {
         "$ref": "#/definitions/ModelPickerPreference"
       },
-      "description": "[ag] Highlight a model and optional reasoning effort for each provider in /model.",
+      "description": "[ag] Set the preferred model and normal reasoning default for each provider.",
       "type": "object"
     },
     "model_post_turn_compact_threshold_percent": {
@@ -10274,6 +10274,13 @@
     },
     "plan_mode_reasoning_effort": {
       "$ref": "#/definitions/ReasoningEffort"
+    },
+    "plan_mode_reasoning_effort_by_provider": {
+      "additionalProperties": {
+        "$ref": "#/definitions/ReasoningEffort"
+      },
+      "description": "[ag] Set the Plan mode reasoning level for each provider.",
+      "type": "object"
     },
     "plugins": {
       "allOf": [

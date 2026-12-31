@@ -52,6 +52,36 @@ async fn layered_config(
 }
 
 #[tokio::test]
+async fn ag_provider_reasoning_refreshes_for_open_chats() {
+    use codex_protocol::openai_models::ReasoningEffort;
+
+    let (_home, base) = base_config().await;
+    let changed = layered_config(
+        &base,
+        "plan_mode_reasoning_effort_by_provider.gemini = 'high'\n[model_picker.gemini]\nmodel = 'Neon'\nreasoning_effort = 'medium'",
+        "",
+        "",
+        "",
+    )
+    .await;
+    let refreshed = base
+        .resolve_runtime_refresh(&changed, RuntimeConfigRefresh::UserFiles)
+        .unwrap();
+    assert_eq!(
+        refreshed.provider_reasoning.plan["gemini"],
+        ReasoningEffort::High
+    );
+    assert_eq!(
+        refreshed.provider_reasoning.model_picker["gemini"].reasoning_effort,
+        Some(ReasoningEffort::Medium)
+    );
+    let reset = refreshed
+        .resolve_runtime_refresh(&base, RuntimeConfigRefresh::User)
+        .unwrap();
+    assert_eq!(reset.provider_reasoning, base.provider_reasoning);
+}
+
+#[tokio::test]
 async fn ag_question_and_compaction_preferences_refresh_without_reopening() {
     let (_home, base) = base_config().await;
     assert!(base.request_user_input_blocking_only);

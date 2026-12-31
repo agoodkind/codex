@@ -12,6 +12,9 @@ use codex_protocol::error::Result as CodexResult;
 use codex_protocol::openai_models::ReasoningEffort;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod tests;
+
 struct ConfirmPlanReentry;
 struct DefaultEffort(Option<ReasoningEffort>);
 
@@ -140,6 +143,26 @@ impl Session {
                     .or_else(|| mask.reasoning_effort.clone());
                 turn.extension_data.insert(ConfirmPlanReentry);
             }
+        }
+        let source = &config.original_config_do_not_use;
+        let configured = |model: &str| {
+            source
+                .provider_reasoning
+                .effort(&source.model_provider_id, model, mode)
+                .filter(|effort| {
+                    current
+                        .model_info
+                        .supported_reasoning_levels
+                        .iter()
+                        .any(|level| &level.effort == *effort)
+                })
+                .cloned()
+        };
+        if let Some(effort) = configured(chat.model()) {
+            mask.reasoning_effort = Some(Some(effort));
+        }
+        if let Some(effort) = configured(live.model()) {
+            live_mask.reasoning_effort = Some(Some(effort));
         }
         let notify = !self.services.extensions.config_contributors().is_empty();
         let before = notify.then(|| Self::build_effective_session_config(config));

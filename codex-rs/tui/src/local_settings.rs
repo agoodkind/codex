@@ -12,14 +12,13 @@ use crate::legacy_core::config::TerminalResizeReflowConfig;
 use crate::legacy_core::config::TerminalResizeReflowMaxRows;
 use crate::transcript_mode::TranscriptMode;
 use codex_config::ConfigLayerStack;
-use codex_config::config_toml::ModelPickerPreference;
+use codex_config::config_toml::ProviderReasoning;
 use codex_config::types::CopyOnSelect;
 use codex_config::types::History;
 use codex_config::types::Notice;
 use codex_config::types::Tui;
 use codex_features::Feature;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LocalSettings {
@@ -29,7 +28,7 @@ pub(crate) struct LocalSettings {
     pub(crate) question_mode: codex_config::config_toml::QuestionMode,
     pub(crate) keep_recent_percent: u8,
     pub(crate) subagent_model: Option<codex_config::config_toml::SubagentModel>,
-    pub(crate) model_picker: HashMap<String, ModelPickerPreference>,
+    pub(crate) provider_reasoning: Box<ProviderReasoning>,
     pub(crate) transcript_mode: TranscriptMode,
     pub(crate) history: History,
     pub(crate) log_dir: Option<AbsolutePathBuf>,
@@ -74,7 +73,8 @@ impl LocalSettings {
         self.question_mode = source.question_mode;
         self.keep_recent_percent = source.keep_recent_percent;
         self.subagent_model.clone_from(&source.subagent_model);
-        self.model_picker.clone_from(&source.model_picker);
+        self.provider_reasoning
+            .clone_from(&source.provider_reasoning);
     }
 
     pub(crate) fn http_client_factory(
@@ -149,7 +149,10 @@ impl LocalSettings {
                 tui.alternate_screen != codex_config::types::AltScreenMode::Never,
             ),
             tui,
-            model_picker: config.model_picker.clone(),
+            provider_reasoning: Box::new(ProviderReasoning {
+                model_picker: config.model_picker.clone(),
+                plan: config.plan_mode_reasoning_effort_by_provider.clone(),
+            }),
             subagent_model: config.subagent_model.clone(),
             question_mode: config
                 .tools

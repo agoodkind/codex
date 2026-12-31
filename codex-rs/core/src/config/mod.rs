@@ -1190,6 +1190,9 @@ pub struct Config {
     /// global default").
     pub plan_mode_reasoning_effort: Option<ReasoningEffort>,
 
+    // [ag] Active turns resolve both levels against the selected provider.
+    pub provider_reasoning: Box<codex_config::config_toml::ProviderReasoning>,
+
     /// Optional value to use for `reasoning.summary` when making a request
     /// using the Responses API. When unset, the model catalog default is used.
     pub model_reasoning_summary: Option<ReasoningSummary>,
@@ -5194,6 +5197,10 @@ impl Config {
                 .unwrap_or_default(),
             model_reasoning_effort: cfg.model_reasoning_effort,
             plan_mode_reasoning_effort: cfg.plan_mode_reasoning_effort,
+            provider_reasoning: Box::new(codex_config::config_toml::ProviderReasoning {
+                model_picker: cfg.model_picker,
+                plan: cfg.plan_mode_reasoning_effort_by_provider,
+            }),
             model_reasoning_summary: cfg.model_reasoning_summary,
             model_catalog,
             model_verbosity: cfg.model_verbosity,

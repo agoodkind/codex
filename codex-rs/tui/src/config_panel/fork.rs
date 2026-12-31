@@ -74,7 +74,7 @@ impl Page {
             ),
             ModelPicker => (
                 ConfigSection::Models,
-                "Choose the model and reasoning effort to highlight in the picker for each provider",
+                "Set normal and Plan mode reasoning defaults for each provider",
                 "default preference provider account effort",
             ),
             Subagent => (
@@ -261,7 +261,16 @@ pub(crate) enum Event {
         model: String,
         efforts: Vec<ReasoningEffort>,
     },
-    SaveModel(String, Option<ModelPickerPreference>),
+    PickPlanEffort {
+        provider: String,
+        preference: ModelPickerPreference,
+        efforts: Vec<ReasoningEffort>,
+    },
+    SaveModel(
+        String,
+        Option<ModelPickerPreference>,
+        Option<ReasoningEffort>,
+    ),
     Catalog {
         page: Page,
         dismissed: watch::Receiver<()>,
@@ -498,14 +507,16 @@ pub(crate) fn picker_providers(
 ) -> SelectionViewParams {
     let mut items = Vec::new();
     let mut missing = settings
+        .provider_reasoning
         .model_picker
         .keys()
+        .chain(settings.provider_reasoning.plan.keys())
         .collect::<std::collections::BTreeSet<_>>();
     let notice = match choices {
         Ok(providers) => {
             for (id, name) in providers {
                 missing.remove(&id);
-                let description = match settings.model_picker.get(&id) {
+                let mut description = match settings.provider_reasoning.model_picker.get(&id) {
                     Some(pref) => match &pref.reasoning_effort {
                         Some(effort) => format!(
                             "{} · {}",
@@ -516,6 +527,12 @@ pub(crate) fn picker_providers(
                     },
                     None => "Automatic".into(),
                 };
+                if let Some(plan) = settings.provider_reasoning.plan.get(&id) {
+                    description.push_str(&format!(
+                        " · Plan {}",
+                        ChatWidget::reasoning_effort_label(plan)
+                    ));
+                }
                 items.push(SelectionItem {
                     description: Some(description),
                     dismiss_parent_on_child_accept: true,
@@ -534,14 +551,14 @@ pub(crate) fn picker_providers(
     for id in missing {
         items.push(row(
             format!("Clear preference for {id}"),
-            Event::SaveModel(id.clone(), None),
+            Event::SaveModel(id.clone(), None, None),
             false,
             true,
         ));
     }
     let mut params = view(ModelPicker, items);
     params.subtitle = notice.or_else(|| {
-        Some("These preferences only change the initial highlight in the model picker.".into())
+        Some("Choose a model, then set the reasoning levels for normal chats and Plan mode.".into())
     });
     params
 }
@@ -551,12 +568,12 @@ pub(crate) fn picker_models(
     provider: String,
     models: Result<Vec<ModelPreset>, String>,
 ) -> SelectionViewParams {
-    let current = settings.model_picker.get(&provider);
+    let current = settings.provider_reasoning.model_picker.get(&provider);
     let mut items = vec![SelectionItem {
         search_value: Some("Automatic".into()),
         ..row(
             "Automatic",
-            Event::SaveModel(provider.clone(), None),
+            Event::SaveModel(provider.clone(), None, None),
             current.is_none(),
             true,
         )
@@ -582,6 +599,7 @@ pub(crate) fn picker_models(
                             model: preset.model,
                             reasoning_effort: None,
                         }),
+                        settings.provider_reasoning.plan.get(&provider).cloned(),
                     )
                 } else {
                     Event::PickEffort {
@@ -616,34 +634,68 @@ pub(crate) fn picker_efforts(
     efforts: Vec<ReasoningEffort>,
 ) -> SelectionViewParams {
     let current = settings
+        .provider_reasoning
         .model_picker
         .get(&provider)
         .filter(|pref| pref.model == model)
         .and_then(|pref| pref.reasoning_effort.as_ref());
+    let items = std::iter::once(None)
+        .chain(efforts.iter().cloned().map(Some))
+        .map(|effort| {
+            let label = effort
+                .as_ref()
+                .map(ChatWidget::reasoning_effort_label)
+                .unwrap_or_else(|| "Use catalog default".into());
+            let selected = effort.as_ref() == current;
+            SelectionItem {
+                dismiss_parent_on_child_accept: true,
+                ..row(
+                    label,
+                    Event::PickPlanEffort {
+                        provider: provider.clone(),
+                        preference: ModelPickerPreference {
+                            model: model.clone(),
+                            reasoning_effort: effort,
+                        },
+                        efforts: efforts.clone(),
+                    },
+                    selected,
+                    false,
+                )
+            }
+        })
+        .collect();
+    let mut params = view(ModelPicker, items);
+    params.view_id = Some("fork-preferred-effort");
+    params.title = Some(format!("Default reasoning level for {model}"));
+    params
+}
+
+pub(crate) fn picker_plan_efforts(
+    settings: &LocalSettings,
+    provider: String,
+    preference: ModelPickerPreference,
+    efforts: Vec<ReasoningEffort>,
+) -> SelectionViewParams {
+    let current = settings.provider_reasoning.plan.get(&provider);
     let items = std::iter::once(None)
         .chain(efforts.into_iter().map(Some))
         .map(|effort| {
             let label = effort
                 .as_ref()
                 .map(ChatWidget::reasoning_effort_label)
-                .unwrap_or_else(|| "Use model preset".into());
+                .unwrap_or_else(|| "Use global Plan mode default".into());
             let selected = effort.as_ref() == current;
             row(
                 label,
-                Event::SaveModel(
-                    provider.clone(),
-                    Some(ModelPickerPreference {
-                        model: model.clone(),
-                        reasoning_effort: effort,
-                    }),
-                ),
+                Event::SaveModel(provider.clone(), Some(preference.clone()), effort),
                 selected,
                 true,
             )
         })
         .collect();
     let mut params = view(ModelPicker, items);
-    params.view_id = Some("fork-preferred-effort");
-    params.title = Some(format!("Preferred reasoning effort for {model}"));
+    params.view_id = Some("fork-plan-effort");
+    params.title = Some(format!("Plan mode reasoning level for {provider}"));
     params
 }

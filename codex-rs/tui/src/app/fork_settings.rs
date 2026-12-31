@@ -119,9 +119,18 @@ impl App {
                 let view = fork::picker_efforts(&self.local_settings, provider, model, efforts);
                 self.chat_widget.show_selection_view(view);
             }
-            Event::SaveModel(provider, preference) => {
+            Event::PickPlanEffort {
+                provider,
+                preference,
+                efforts,
+            } => {
+                let view =
+                    fork::picker_plan_efforts(&self.local_settings, provider, preference, efforts);
+                self.chat_widget.show_selection_view(view);
+            }
+            Event::SaveModel(provider, preference, plan) => {
                 let notice = self
-                    .persist_model_preference(server, provider, preference)
+                    .persist_model_preference(server, provider, preference, plan)
                     .await
                     .err()
                     .map(|error| format!("Could not save the model preference: {error:#}"));
@@ -255,7 +264,19 @@ impl App {
         server: &mut AppServerSession,
         provider: String,
         preference: Option<ModelPickerPreference>,
+        plan: Option<codex_protocol::openai_models::ReasoningEffort>,
     ) -> color_eyre::Result<()> {
+        let segments = vec![
+            "plan_mode_reasoning_effort_by_provider".into(),
+            provider.clone(),
+        ];
+        let plan_edit = match plan {
+            Some(effort) => ConfigEdit::SetPath {
+                segments,
+                value: toml_edit::value(effort.to_string()),
+            },
+            None => ConfigEdit::ClearPath { segments },
+        };
         let segments = vec![Page::ModelPicker.path().into(), provider];
         let edit = match preference {
             Some(preference) => {
@@ -272,7 +293,7 @@ impl App {
             None => ConfigEdit::ClearPath { segments },
         };
         ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-            .with_edits([edit])
+            .with_edits([edit, plan_edit])
             .apply()
             .await
             .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;

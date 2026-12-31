@@ -245,11 +245,14 @@ async fn reasoning_selection_in_plan_mode_opens_scope_prompt_event() {
     set_chatgpt_auth(&mut chat);
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
     handle_turn_started(&mut chat, "turn-1");
+    // [ag] Only an idle chat offers a choice of scope.
+    handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
     while rx.try_recv().is_ok() {}
 
     let preset = get_available_model(&chat, "gpt-5.5");
     chat.open_reasoning_popup(preset);
-    chat.handle_key_event(KeyEvent::from(KeyCode::Down));
+    // [ag] Select Low to change the current High setting.
+    chat.handle_key_event(KeyEvent::from(KeyCode::Up));
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     insta::assert_snapshot!(popup.trim_end().lines().last().unwrap().trim(), @"enter scope · s session · esc back");
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
