@@ -2371,7 +2371,6 @@ dependencies = [
  "httpdate",
  "libc",
  "nix 0.28.0",
- "object",
  "pretty_assertions",
  "rand 0.9.3",
  "rayon-core",
@@ -3410,10 +3409,13 @@ version = "0.180.0"
 dependencies = [
  "anyhow",
  "codex-build-info",
+ "object",
  "pretty_assertions",
  "semver",
  "serde",
  "serde_json",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]

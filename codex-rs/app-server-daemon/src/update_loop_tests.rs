@@ -503,7 +503,7 @@ fn current_fork_manifest() -> anyhow::Result<Vec<u8>> {
         "upstream": "1.0.0",
         "revision": 1,
         "tag": "v1.0.0+ag.1",
-        "sha256": "a".repeat(64),
+        "dmg_sha256": "a".repeat(64),
         "linux": {
             "x86_64-unknown-linux-musl": "a".repeat(64),
             "aarch64-unknown-linux-musl": "a".repeat(64)

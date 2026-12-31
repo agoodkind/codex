@@ -41,7 +41,7 @@ fn metadata_for(url: &str, state: &str, payload: &[u8]) -> Result<Vec<u8>> {
         "upstream":"0.177.3",
         "revision":10,
         "tag":"v0.177.3+ag.10",
-        "sha256":format!("{:x}",Sha256::digest(payload)), "linux": { (codex_app_server_daemon::FORK_TARGET): format!("{:x}",Sha256::digest(payload)) }
+        "dmg_sha256":format!("{:x}",Sha256::digest(payload)), "linux": { (codex_app_server_daemon::FORK_TARGET): format!("{:x}",Sha256::digest(payload)) }
     }))?)
 }
 
@@ -92,12 +92,24 @@ fn package(malicious: Option<tar::EntryType>) -> Vec<u8> {
     builder.into_inner().unwrap().finish().unwrap()
 }
 
+#[cfg(target_os = "macos")]
+fn with_test_volume(image: &Path, copy: &mut dyn FnMut(&Path) -> Result<()>) -> Result<()> {
+    let volume = tempfile::tempdir()?;
+    tar::Archive::new(flate2::read::GzDecoder::new(File::open(image)?)).unpack(volume.path())?;
+    copy(volume.path())
+}
+
 fn download_bytes(url: &str, payload: &[u8]) -> Result<File> {
     assert_eq!(
         url,
         format!(
-            "{RELEASES}/download/v0.177.3+ag.10/codex-{}.tar.gz",
-            codex_app_server_daemon::FORK_TARGET
+            "{RELEASES}/download/v0.177.3+ag.10/codex-{}.{}",
+            codex_app_server_daemon::FORK_TARGET,
+            if cfg!(target_os = "macos") {
+                "dmg"
+            } else {
+                "tar.gz"
+            }
         )
     );
     let mut file = tempfile::tempfile()?;
@@ -124,6 +136,8 @@ fn ag_installs_a_numeric_revision_once_and_preserves_previous_packages() -> Resu
         |url| download_bytes(url, &payload),
         |check| {
             match check {
+                #[cfg(target_os = "macos")]
+                install::Check::DiskImage(image, copy) => with_test_volume(image, copy)?,
                 install::Check::Signature(path, signer) => {
                     let requirement = signer.requirement(Some("TESTTEAM01"))?;
                     if path.ends_with("bin/codex") {
@@ -191,6 +205,7 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
         #[cfg(target_os = "macos")]
         (None, "signature"),
         (None, "version"),
+        #[cfg(target_os = "linux")]
         (Some(tar::EntryType::Regular), "Unsafe archive path"),
         (Some(tar::EntryType::Symlink), "link or special file"),
     ] {
@@ -209,6 +224,8 @@ fn ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection() -> 
             },
             |check| {
                 match check {
+                    #[cfg(target_os = "macos")]
+                    install::Check::DiskImage(image, copy) => with_test_volume(image, copy)?,
                     install::Check::Signature(path, _) => ensure!(
                         failure != "signature" || !path.ends_with("rg"),
                         "invalid signature"
@@ -257,7 +274,14 @@ fn ag_running_cli_installs_the_published_revision_during_the_next_build() -> Res
             now(),
             |url| metadata_for(url, "integrating", &payload),
             |url| download_bytes(url, &payload),
-            |_| Ok(()),
+            |check| {
+                #[cfg(target_os = "macos")]
+                if let install::Check::DiskImage(image, copy) = check {
+                    return with_test_volume(image, copy);
+                }
+                let _ = check;
+                Ok(())
+            },
         )?;
         assert_eq!(fs::read(root.join("current/bin/codex"))?, b"new".to_vec());
         assert_eq!(health.latest.as_deref(), Some("v0.177.3+ag.10"));
@@ -313,7 +337,7 @@ fn ag_fork_publication_tracks_the_exact_tag_independently_of_openai() -> Result<
                     assert!(!url.starts_with(TAG_PREFIX));
                     if url.ends_with("manifest.json") {
                         return Ok(serde_json::to_vec(
-                            &json!({"upstream":"0.177.3", "revision":11,"tag":"v0.177.3+ag.11","sha256":"a".repeat(64),"linux":{(codex_app_server_daemon::FORK_TARGET):"a".repeat(64)}}),
+                            &json!({"upstream":"0.177.3", "revision":11,"tag":"v0.177.3+ag.11","dmg_sha256":"a".repeat(64),"linux":{(codex_app_server_daemon::FORK_TARGET):"a".repeat(64)}}),
                         )?);
                     }
                     if url == format!("{RELEASES}/tag/v0.177.3%2Bag.11") {
@@ -657,6 +681,10 @@ fn ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads() -> Resu
                 download_bytes(url, &payload)
             },
             |check| {
+                #[cfg(target_os = "macos")]
+                if let install::Check::DiskImage(image, copy) = check {
+                    return with_test_volume(image, copy);
+                }
                 if matches!(check, install::Check::Config(_, _)) && !accepts.get() {
                     return Err(rejected.clone().into());
                 }

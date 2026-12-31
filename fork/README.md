@@ -798,7 +798,9 @@ On Linux and Windows, the CLI and daemon check the archive against the SHA-256 c
 
 During cleanup, Linux may deny access to a process’s executable. Codex continues checking other processes and keeps older packages if it cannot confirm that they are idle.
 
-On macOS, both updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
+On Apple silicon, the CLI and daemon require the disk image checksum in `dmg_sha256`. They verify the downloaded image against that checksum and the fork’s Developer ID. Gatekeeper assesses the image before the updater mounts it read-only and copies the package. A failed check stops the update without switching to the archive.
+
+Both macOS updaters check each executable and library against its signing requirement. If macOS rejects the requirement, the updater asks `codesign` to check for Apple's notarization ticket online. After a successful lookup, macOS must still verify the original signing requirement before the updater can select the release.
 
 ## Upstream integration
 
@@ -851,9 +853,11 @@ Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request wo
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. All five packages and the update metadata use that version.
 
-For each target, [Release Downloader](https://github.com/robinraju/release-downloader) downloads the OpenAI package for the workspace version. For Mac builds, [Install GitHub Release](https://github.com/jaxxstorm/action-install-gh-release) verifies the pinned SHA-256 digest before installing `rcodesign` on Linux ARM64.
+For each target, [Release Downloader](https://github.com/robinraju/release-downloader) downloads the OpenAI package for the workspace version. For Mac builds, [Install GitHub Release](https://github.com/jaxxstorm/action-install-gh-release) verifies the pinned SHA-256 digest before installing `rcodesign` on Linux x86-64.
 
-[Create Archive](https://github.com/ksm2/archive-action) packages the signed Mac CLI for notarization and creates release archives for all five targets. Each build calculates a SHA-256 checksum for its compressed archive.
+[Create Archive](https://github.com/ksm2/archive-action) creates release archives for all five targets. Older Mac clients still use the archive and its top-level `sha256` checksum.
+
+The Linux packaging job creates an HFS+ disk image from the complete Mac package. It signs the image, submits it to Apple for notarization, and staples the ticket to the image. The job checks the signature and ticket before calculating the image checksum.
 
 [Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux and Windows signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 
@@ -873,7 +877,7 @@ Before packaging, each Linux job runs `codex --version` on the executable that i
 
 Linux ARM64 runners cross-compile Windows x64 and ARM64 releases with cargo-xwin and Clang. A separate job prepares the Windows SDK and runtime for both targets. Both builds restore that archive from R2. Cargo starts at the repository root and skips the Microsoft-only ARM64 flag. The cross-build keeps the Windows stack size and static runtime settings.
 
-Before the package builder checks the downloaded CLI, the Linux packaging job restores execute permission on that file. Each Windows `.zip` archive includes `bin/codex.exe`, the command runner, sandbox setup, and the other runtime files from the matching OpenAI package. The workflow verifies the archive’s Sigstore bundle, extracts the archive on the matching Windows architecture, and checks the CLI version before publication.
+Before the package builder checks the downloaded CLI, the Linux packaging job restores execute permission on that file. Each Windows `.zip` archive includes `bin/codex.exe`, the command runner, sandbox setup, and the other runtime files from the matching OpenAI package. The Linux job verifies the archive’s Sigstore bundle and checks the package metadata and required files. It reads the architecture and version from the Windows executable without starting it.
 
 Sigstore signs each Windows archive. The workflow updates the voice manifest with the checksum of the built executable.
 
@@ -1084,6 +1088,7 @@ Fork Rust tests:
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
+| [Update package selection](../codex-rs/daemon-updates/src/tests.rs) | `ag_manifest_selects_only_the_requested_archive` |
 | [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures`, `ag_release_verification_preserves_failure_kinds` |
 | [Shared GitHub requests](../codex-rs/app-server-daemon/src/fork_release/shared/tests.rs) | `ag_terminals_and_daemon_share_one_manifest_per_minute`, `ag_failed_checks_share_retry_after_and_recover`, `ag_interrupted_check_releases_lock_but_preserves_attempt` |
 | [Release requests](../codex-rs/app-server-daemon/src/fork_release/request_failure.rs) | `ag_release_check_classifies_transport_errors`, `ag_release_check_honors_retry_after`, `ag_release_check_rejects_invalid_retry_after` |

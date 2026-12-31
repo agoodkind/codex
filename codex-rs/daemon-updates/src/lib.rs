@@ -10,6 +10,8 @@ use std::path::Path;
 use std::time::Duration;
 
 pub mod check;
+mod executable;
+pub use executable::executable_version;
 pub mod handoff;
 
 #[cfg(test)]
@@ -53,7 +55,7 @@ struct PublishedManifest {
     upstream: String,
     revision: u64,
     tag: String,
-    sha256: String,
+    dmg_sha256: Option<String>,
     #[serde(default)]
     linux: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -63,7 +65,8 @@ struct PublishedManifest {
 impl PublishedManifest {
     fn select(mut self, target: &str) -> Result<Manifest> {
         let sha256 = if target == "aarch64-apple-darwin" {
-            self.sha256
+            self.dmg_sha256
+                .context("Missing macOS disk image checksum")?
         } else {
             self.linux
                 .remove(target)
@@ -211,7 +214,9 @@ pub const ENTRYPOINT: &str = "bin/codex.exe";
 pub const ENTRYPOINT: &str = "bin/codex";
 #[cfg(windows)]
 pub const ARCHIVE_EXT: &str = "zip";
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub const ARCHIVE_EXT: &str = "dmg";
+#[cfg(not(any(windows, target_os = "macos")))]
 pub const ARCHIVE_EXT: &str = "tar.gz";
 #[cfg(windows)]
 pub const EXECUTOR: &str = "bin/codex-exec-server.exe";
