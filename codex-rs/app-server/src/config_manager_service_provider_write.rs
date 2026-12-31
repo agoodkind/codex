@@ -29,6 +29,10 @@ use codex_model_provider_info::LEGACY_OLLAMA_CHAT_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::built_in_model_providers;
 use codex_model_provider_info::uses_builtin_auth;
+use codex_provider_config::patch::model_fields;
+use codex_provider_config::patch::patch_fields;
+use codex_provider_config::patch::provider_name;
+use codex_provider_config::patch::validate_new_id;
 use std::collections::HashMap;
 
 impl ConfigManager {
@@ -123,15 +127,7 @@ fn provider_edits(
                         || id == LEGACY_OLLAMA_CHAT_PROVIDER_ID
                 };
                 if let Some(id) = &patch.new_id {
-                    if id.is_empty()
-                        || id.trim() != id
-                        || id.chars().any(char::is_control)
-                        || taken(id)
-                    {
-                        return Err(invalid(
-                            "Enter a unique provider ID without surrounding spaces.",
-                        ));
-                    }
+                    validate_new_id(id, taken).map_err(invalid)?;
                     id.clone()
                 } else {
                     allocate_custom_id(name, taken)
@@ -143,38 +139,14 @@ fn provider_edits(
                 ("group", &patch.group),
                 ("account", &patch.account),
             ]);
-            if let Some(enabled) = patch.discover_models {
-                fields.push(("discover_models", Some(enabled.into())));
-            }
-            if let Some(ids) = &patch.models {
-                if ids
-                    .iter()
-                    .any(|id| id.trim().is_empty() || id.contains(','))
-                {
-                    return Err(invalid("Enter model IDs separated by commas."));
-                }
-                // Keep settings for unchanged IDs, including per-model reasoning overrides.
-                let existing_models =
-                    existing.and_then(|provider| provider.get("models")?.as_array());
-                let rows: Vec<_> = ids
-                    .iter()
-                    .map(|id| {
-                        let row = existing_models.and_then(|models| {
-                            models.iter().find(|row| {
-                                row.get("id").and_then(TomlValue::as_str) == Some(id.as_str())
-                            })
-                        });
-                        match row {
-                            Some(existing) => serde_json::json!(existing),
-                            None => serde_json::json!({"id":id}),
-                        }
-                    })
-                    .collect();
-                fields.push(("models", (!rows.is_empty()).then(|| rows.into())));
-            }
-            if patch.name.is_some() {
-                fields.push(("name", (!name.is_empty()).then(|| name.into())));
-            }
+            model_fields(
+                &mut fields,
+                existing,
+                patch.discover_models,
+                patch.models.as_deref(),
+                patch.name.as_ref().map(|_| name),
+            )
+            .map_err(invalid)?;
             (id, fields)
         }
         ProviderSettingsPatch::Bedrock(patch) => {
@@ -242,22 +214,6 @@ fn provider_edits(
     Ok((provider_id, edits))
 }
 
-// Missing fields are excluded. A field with no value clears its TOML key.
-type PatchField = (&'static str, Option<serde_json::Value>);
-
-fn patch_fields<const N: usize>(
-    requested: [(&'static str, &Option<Option<String>>); N],
-) -> Vec<PatchField> {
-    requested
-        .into_iter()
-        .filter_map(|(field, value)| {
-            value
-                .as_ref()
-                .map(|value| (field, value.as_deref().map(|s| s.trim().into())))
-        })
-        .collect()
-}
-
 fn validate_custom_patch<'a>(
     patch: &'a CustomGatewaySettingsParams,
     existing: Option<&'a TomlValue>,
@@ -293,24 +249,13 @@ fn validate_custom_patch<'a>(
             "Authentication is configured externally. Omit envKey to preserve it.",
         ));
     }
-    let name = patch
-        .name
-        .as_deref()
-        .map(str::trim)
-        .or(existing_name)
-        .or(patch.new_id.as_deref())
-        .or(patch.provider_id.as_deref())
-        .filter(|name| !name.trim().is_empty() || patch.provider_id.is_some())
-        .ok_or_else(|| invalid("Enter a provider name."))?;
-    // Legacy names select built-in authentication even on a custom provider.
-    if uses_builtin_auth(name)
-        || (name.is_empty() && patch.provider_id.as_deref().is_some_and(uses_builtin_auth))
-    {
-        return Err(invalid(
-            "This name is reserved for a built-in provider. Enter a different custom provider name.",
-        ));
-    }
-    Ok(name)
+    provider_name(
+        patch.name.as_deref(),
+        existing_name,
+        patch.new_id.as_deref(),
+        patch.provider_id.as_deref(),
+    )
+    .map_err(invalid)
 }
 
 fn allocate_custom_id(name: &str, is_taken: impl Fn(&str) -> bool) -> String {

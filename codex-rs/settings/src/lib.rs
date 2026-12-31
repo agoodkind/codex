@@ -1,5 +1,6 @@
 //! [ag] Define fork preferences, selection state, menu choices and edit validation.
 mod edit;
+pub mod picker;
 pub mod subagent;
 #[cfg(test)]
 mod tests;

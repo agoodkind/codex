@@ -6,6 +6,7 @@ use super::*;
 use crate::app_event::PickerProvider;
 use crate::app_event::ProviderPage;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
+use codex_settings::picker::Providers;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -200,11 +201,12 @@ impl ChatWidget {
         let plan = (mode == ModeKind::Plan && provider.is_some())
             .then_some(self.config.plan_mode_reasoning_effort.as_ref())
             .flatten();
-        [configured, plan, Some(&preset.default_reasoning_effort)]
-            .into_iter()
-            .flatten()
-            .find(|effort| choices.contains(effort))
-            .cloned()
+        codex_settings::picker::default_effort(
+            choices,
+            configured,
+            plan,
+            &preset.default_reasoning_effort,
+        )
     }
 
     pub(super) fn model_details(preset: &ModelPreset) -> String {
@@ -244,7 +246,7 @@ impl ChatWidget {
         {
             return;
         }
-        let root = self.fork.provider_picker.root();
+        let root = Providers(&self.fork.provider_picker.labels).root();
         self.show_provider_page(MODEL_SELECTION_VIEW_ID, root);
         for view_id in [ACCOUNT_VIEW_ID, PROVIDER_MODELS_VIEW_ID] {
             if self
@@ -299,7 +301,7 @@ impl ChatWidget {
             }
             let active = !self.can_replace_missing_provider()
                 && self.model_catalog.provider() == Some(provider.id.as_str());
-            let label = self.fork.provider_picker.display_name(provider);
+            let label = Providers(&self.fork.provider_picker.labels).display_name(provider);
             let choices = self.provider_choices(provider, active);
             if matches!(page, ProviderPage::Models(_)) {
                 if view_id != MODEL_SELECTION_VIEW_ID {
@@ -315,10 +317,8 @@ impl ChatWidget {
                 );
                 continue;
             }
-            let (row_name, target) = self
-                .fork
-                .provider_picker
-                .destination(&page, provider, &label);
+            let (row_name, target) =
+                Providers(&self.fork.provider_picker.labels).destination(&page, provider, &label);
             let (row_id, unavailable) = match &target {
                 ProviderPage::Accounts(group) => (format!("group\0{group}"), None),
                 _ => (provider.id.clone(), choices.as_ref().err()),
@@ -588,90 +588,6 @@ impl ChatWidget {
         match provider {
             Some(provider) => format!("{provider} · {model}"),
             None => model.to_owned(),
-        }
-    }
-}
-
-impl ProviderPage {
-    fn includes(&self, provider: &PickerProvider) -> bool {
-        match self {
-            Self::Providers => true,
-            Self::Accounts(group) => provider
-                .account
-                .as_ref()
-                .is_some_and(|(name, _)| name == group),
-            Self::Models(id) => id == &provider.id,
-        }
-    }
-}
-
-impl ProviderPicker {
-    fn destination(
-        &self,
-        page: &ProviderPage,
-        provider: &PickerProvider,
-        label: &str,
-    ) -> (String, ProviderPage) {
-        let models = ProviderPage::Models(provider.id.clone());
-        let Some((group, account)) = &provider.account else {
-            return (label.to_owned(), models);
-        };
-        if matches!(page, ProviderPage::Accounts(_)) {
-            return (self.account_label(group, account, &provider.id), models);
-        }
-        if self.labels.iter().any(|other| {
-            other.id != provider.id
-                && other
-                    .account
-                    .as_ref()
-                    .is_some_and(|(other_group, _)| other_group == group)
-        }) {
-            return (group.clone(), ProviderPage::Accounts(group.clone()));
-        }
-        (group.clone(), models)
-    }
-
-    fn root(&self) -> ProviderPage {
-        if let [provider] = self.labels.as_slice() {
-            return ProviderPage::Models(provider.id.clone());
-        }
-        if let Some((group, _)) = self.labels.first().and_then(|p| p.account.as_ref())
-            && self
-                .labels
-                .iter()
-                .all(|p| p.account.as_ref().is_some_and(|(g, _)| g == group))
-        {
-            return ProviderPage::Accounts(group.clone());
-        }
-        ProviderPage::Providers
-    }
-
-    fn account_label(&self, group: &str, account: &str, id: &str) -> String {
-        if self.labels.iter().any(|p| {
-            p.id != id
-                && p.account
-                    .as_ref()
-                    .is_some_and(|(g, a)| g == group && a == account)
-        }) {
-            format!("{account} ({id})")
-        } else {
-            account.to_string()
-        }
-    }
-
-    fn display_name(&self, provider: &PickerProvider) -> String {
-        let id = &provider.id;
-        if let Some((group, account)) = &provider.account {
-            return format!("{group} › {}", self.account_label(group, account, id));
-        }
-        if self.labels.iter().any(|p| {
-            &p.id != id
-                && (p.name == provider.name
-                    || p.account.as_ref().is_some_and(|(g, _)| g == &provider.name))
-        }) {
-            format!("{} ({id})", provider.name)
-        } else {
-            provider.name.clone()
         }
     }
 }

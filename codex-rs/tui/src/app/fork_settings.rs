@@ -218,7 +218,7 @@ impl App {
                         .into_iter()
                         .filter(|p| {
                             if matches!(page, Page::ModelPicker | Page::Subagent) {
-                                return crate::app_event::PickerProvider::eligible(p);
+                                return AppServerSession::picker_eligible(p);
                             }
                             matches!(
                                 p.settings,

@@ -2231,6 +2231,7 @@ dependencies = [
  "codex-plugin",
  "codex-prompts",
  "codex-protocol",
+ "codex-provider-config",
  "codex-queue-extension",
  "codex-request-admission",
  "codex-rmcp-client",
@@ -3036,6 +3037,7 @@ dependencies = [
  "codex-model-provider-info",
  "codex-network-proxy",
  "codex-protocol",
+ "codex-provider-config",
  "codex-utils-absolute-path",
  "codex-utils-path",
  "codex-utils-path-uri",
@@ -3198,6 +3200,7 @@ dependencies = [
  "codex-prompts",
  "codex-protocol",
  "codex-protocol-test-support",
+ "codex-provider-config",
  "codex-provider-history",
  "codex-provider-request",
  "codex-question-policy",
@@ -4697,6 +4700,7 @@ dependencies = [
  "codex-models-manager",
  "codex-otel",
  "codex-protocol",
+ "codex-provider-catalog",
  "codex-response-debug-context",
  "codex-runtime-agent-instance",
  "codex-secrets",
@@ -4747,6 +4751,7 @@ dependencies = [
  "codex-otel",
  "codex-prompts",
  "codex-protocol",
+ "codex-provider-catalog",
  "codex-utils-cached-str",
  "codex-utils-output-truncation",
  "opentelemetry_sdk",
@@ -5155,6 +5160,26 @@ name = "codex-protocol-test-support"
 version = "0.180.0"
 dependencies = [
  "codex-protocol",
+]
+
+[[package]]
+name = "codex-provider-catalog"
+version = "0.180.0"
+dependencies = [
+ "codex-model-provider-info",
+ "codex-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "codex-provider-config"
+version = "0.180.0"
+dependencies = [
+ "codex-model-provider-info",
+ "serde",
+ "serde_json",
+ "toml 0.9.11+spec-1.1.0",
 ]
 
 [[package]]

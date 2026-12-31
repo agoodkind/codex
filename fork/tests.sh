@@ -36,6 +36,8 @@ readonly BUILD_ARGS=(
     -p codex-offline-input
     -p codex-pane-policy
     -p codex-prompt-suggestions
+    -p codex-provider-catalog
+    -p codex-provider-config
     -p codex-provider-history
     -p codex-provider-request
     -p codex-push-links

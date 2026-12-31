@@ -343,19 +343,9 @@ pub(crate) struct CloudTaskFocus {
     pub(crate) close_dock_id: Option<Uuid>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PickerProvider {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) account: Option<(String, String)>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum ProviderPage {
-    Providers,
-    Accounts(String),
-    Models(String),
-}
+// [ag] The settings crate owns provider navigation and labels.
+pub(crate) use codex_settings::picker::PickerProvider;
+pub(crate) use codex_settings::picker::ProviderPage;
 pub(crate) type CloudReadRoute =
     Result<Option<(OriginRequestHandle, std::sync::Weak<()>)>, &'static str>;
 

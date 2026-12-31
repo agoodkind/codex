@@ -52,6 +52,8 @@ members = [
     "offline-input",
     "pane-policy",
     "prompt-suggestions",
+    "provider-catalog",
+    "provider-config",
     "provider-history",
     "provider-request",
     "push-links",
@@ -287,6 +289,8 @@ codex-input-dispatch = { path = "input-dispatch" }
 codex-offline-input = { path = "offline-input" }
 codex-pane-policy = { path = "pane-policy" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
+codex-provider-catalog = { path = "provider-catalog" }
+codex-provider-config = { path = "provider-config" }
 codex-provider-history = { path = "provider-history" }
 codex-provider-request = { path = "provider-request" }
 codex-push-links = { path = "push-links" }
