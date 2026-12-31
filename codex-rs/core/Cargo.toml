@@ -16,6 +16,7 @@ codex-provider-history = { workspace = true }
 codex-question-policy = { workspace = true }
 codex-suspension-policy = { workspace = true }
 codex-turn-stream = { workspace = true }
+codex-update-receipts = { workspace = true }
 codex-build-info = { workspace = true }
 codex-thread-context-ids = { workspace = true }
 codex-utils-process = { workspace = true }

@@ -1,4 +1,5 @@
 mod continuation_cyber_access_program;
+mod launch; // [ag]
 
 use continuation_cyber_access_program::ContinuationCyberAccessProgram;
 pub(crate) use continuation_cyber_access_program::PredictionSource;
@@ -183,15 +184,9 @@ impl TurnEnvironment {
         {
             return None;
         }
-        let revision = crate::shell_snapshot::CAPTURE_ENV
-            .try_with(|env| env.revision())
-            .unwrap_or_default();
-        if credential_broker_enabled || revision != 0 {
-            let sandbox = if credential_broker_enabled {
-                Some(sandbox?)
-            } else {
-                None
-            };
+        if let launch::SnapshotSource::Capture { revision, sandbox } =
+            launch::snapshot_source(credential_broker_enabled, sandbox)?
+        {
             let use_login_shell = command[1] == "-lc";
             let shell_snapshot_builder = self.shell_snapshot_builder.as_ref()?;
             let key = ShellSnapshotCacheKey {
@@ -199,16 +194,7 @@ impl TurnEnvironment {
                 cwd: cwd.clone(),
                 shell_path: shell.shell_path.clone(),
                 allow_login_shell: use_login_shell,
-                sandbox: if let Some(sandbox) = sandbox.as_ref() {
-                    sandbox
-                        .cache_key()
-                        .inspect_err(|err| {
-                            tracing::warn!("Failed to identify shell snapshot sandbox: {err:?}");
-                        })
-                        .ok()?
-                } else {
-                    String::new()
-                },
+                sandbox: launch::sandbox_key(sandbox.as_ref())?,
             };
             if let Some(snapshot) = self
                 .shell_snapshot_cache
@@ -217,9 +203,7 @@ impl TurnEnvironment {
                 .get(&key)
                 .filter(|snapshot| {
                     snapshot.path().as_path().is_file()
-                        && snapshot.shell_environment_policy == *self.shell_environment_policy()
-                        && (!credential_broker_enabled
-                            || snapshot.is_brokered_for(self.shell_environment_policy()))
+                        && self.can_reuse_snapshot(snapshot, credential_broker_enabled)
                 })
                 .cloned()
             {
@@ -240,9 +224,7 @@ impl TurnEnvironment {
                         sandbox.clone(),
                     )
                     .await?;
-                if credential_broker_enabled
-                    && !snapshot.is_brokered_for(self.shell_environment_policy())
-                {
+                if !self.snapshot_broker_matches(&snapshot, credential_broker_enabled) {
                     continue;
                 }
                 let mut snapshots = self.shell_snapshot_cache.lock().await;
@@ -382,12 +364,9 @@ impl std::fmt::Debug for TurnEnvironment {
     }
 }
 
-// [ag] This private attachment belongs to one recovery request.
-pub(crate) struct RecoveryEnvironment {
-    pub(crate) environment: codex_protocol::launch_environment::EnvironmentSnapshot,
-    pub(crate) decision: tokio::sync::watch::Receiver<bool>,
-    pub(crate) _pending: tokio_util::task::task_tracker::TaskTrackerToken,
-}
+// [ag] Pin the launch environment for each recovered turn.
+mod recovery;
+pub(crate) use recovery::RecoveryEnvironment;
 
 /// Request options for one turn, separate from persistent thread settings.
 #[derive(Default)]
@@ -1541,11 +1520,7 @@ impl Session {
         build_mode: TurnContextBuildMode,
         git_enrichment_policy: GitEnrichmentPolicy,
     ) -> Arc<TurnContext> {
-        // [ag] Select one environment revision before asynchronous startup work.
-        let launch_environment = match &options.recovery_environment {
-            Some(recovery) => recovery.environment.clone(),
-            None => codex_protocol::launch_environment::EnvironmentSnapshot::current(),
-        };
+        let launch = recovery::TurnLaunch::capture(options.recovery_environment);
         let default_turn_environment = turn_environments.resolve_env(/*target*/ None).ok();
         let mut per_turn_config = Self::build_per_turn_config(
             &session_configuration,
@@ -1698,10 +1673,7 @@ impl Session {
                 .map(|discovery| discovery.snapshot.as_ref().clone())
                 .unwrap_or_else(|| HostSkillsSnapshot::new(Arc::new(SkillLoadOutcome::default()))),
         );
-        turn_context.launch_environment = launch_environment;
-        if let Some(recovery) = options.recovery_environment {
-            turn_context.extension_data.insert_arc(recovery);
-        }
+        launch.bind(&mut turn_context);
         if let Some(discovery) = skill_discovery {
             turn_context.extension_data.insert(discovery);
         }

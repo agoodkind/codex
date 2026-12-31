@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn ag_recovery_receipt_matches_the_interrupted_turn() {
+    let pending = [("steer".to_owned(), Some("previous".to_owned()))];
+    let mut history = Queue::new(&pending).history(ThreadState::Active);
+    let client_turn_id = recovery_client_turn_id(Some("daemon_recovery"), "previous");
+    assert_eq!(client_turn_id.as_deref(), Some("daemon_recovery:previous"));
+    history.record(
+        Turn {
+            id: "current".into(),
+            root_turn_id: Some("root".into()),
+            client_turn_id,
+            state: TurnState::Running,
+        },
+        std::iter::empty(),
+    );
+    history.record(
+        Turn {
+            id: "previous".into(),
+            root_turn_id: Some("root".into()),
+            client_turn_id: None,
+            state: TurnState::InterruptedByUpdate,
+        },
+        std::iter::empty(),
+    );
+    let receipts = history.finish();
+    assert_eq!(receipts.continuations["steer"], "current");
+    assert!(receipts.missing.contains("steer"));
+}
+
+#[test]
+fn ag_other_continuations_do_not_claim_a_recovery_id() {
+    assert_eq!(recovery_client_turn_id(None, "previous"), None);
+    assert_eq!(recovery_client_turn_id(Some("realtime"), "previous"), None);
+}
+
+#[test]
 fn ag_missing_start_needs_complete_unambiguous_history() {
     let pending = [("start".to_owned(), None)];
     let mut history = Queue::new(&pending).history(ThreadState::Idle);
