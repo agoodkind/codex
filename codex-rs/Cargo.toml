@@ -42,8 +42,10 @@ members = [
     "cli-replacement",
     "daemon-cutover",
     "daemon-updates",
+    "emoji-completion",
     "handoff-policy",
     "image-preview",
+    "input-dispatch",
     "offline-input",
     "prompt-suggestions",
     "provider-history",
@@ -262,8 +264,10 @@ codex-command-results = { path = "command-results" }
 codex-cli-replacement = { path = "cli-replacement" }
 codex-daemon-cutover = { path = "daemon-cutover" }
 codex-daemon-updates = { path = "daemon-updates" }
+codex-emoji-completion = { path = "emoji-completion" }
 codex-handoff-policy = { path = "handoff-policy" }
 codex-image-preview = { path = "image-preview" }
+codex-input-dispatch = { path = "input-dispatch" }
 codex-offline-input = { path = "offline-input" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
 codex-provider-history = { path = "provider-history" }

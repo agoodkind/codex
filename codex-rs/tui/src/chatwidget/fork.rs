@@ -22,6 +22,22 @@ impl<'a> ComposerRenderOptions<'a> {
 mod continuation;
 
 impl ChatWidget {
+    pub(super) fn tick_fork(&mut self) {
+        self.tick_continuation();
+        self.tick_provider_limits();
+    }
+
+    pub(super) fn scope_session_header(
+        &self,
+        mut cell: history_cell::SessionInfoCell,
+    ) -> history_cell::SessionInfoCell {
+        // [ag] Scope the header to the server and conversation that created it.
+        if let (Some(owner), Some(id)) = (self.view_id().backend_id, self.thread_id()) {
+            cell.set_update_status(self.app_event_tx.header_update_status(owner.thread(id)));
+        }
+        cell
+    }
+
     pub(crate) fn fork_command_label(&self) -> &'static str {
         if self.side_conversation_active() {
             "/continue"
@@ -72,6 +88,8 @@ impl ChatWidget {
 #[derive(Default)]
 pub(crate) struct WidgetForkState {
     continuation: continuation::State,
+    // Only a live push can trigger a GitHub request.
+    pub(crate) live_pushes: HashSet<String>,
     pub(super) mcp_menu: super::mcp_menu::Menu,
     pub(crate) previews: crate::app::image_previews::Viewer,
     pub(super) offline: offline::Offline,

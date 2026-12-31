@@ -1,0 +1,68 @@
+use super::Action;
+use super::Source;
+use super::Transfer;
+
+fn prompt() -> Transfer<'static> {
+    Transfer {
+        source: Source::Prompt,
+        unsent: true,
+        action: Action::Plain("follow-up"),
+        preparing_images: false,
+        pending_start: false,
+        rejected_steers: false,
+    }
+}
+
+#[test]
+fn ag_retiring_server_transfers_only_unsent_prompts() {
+    assert!(prompt().allowed());
+    assert!(
+        Transfer {
+            action: Action::Literal,
+            ..prompt()
+        }
+        .allowed()
+    );
+    for action in [Action::Plain("!pwd"), Action::Command] {
+        assert!(!Transfer { action, ..prompt() }.allowed());
+    }
+    assert!(
+        !Transfer {
+            source: Source::DirectEnter,
+            ..prompt()
+        }
+        .allowed()
+    );
+    assert!(
+        !Transfer {
+            unsent: false,
+            ..prompt()
+        }
+        .allowed()
+    );
+}
+
+#[test]
+fn ag_transfer_waits_for_earlier_work() {
+    assert!(
+        !Transfer {
+            preparing_images: true,
+            ..prompt()
+        }
+        .allowed()
+    );
+    assert!(
+        !Transfer {
+            pending_start: true,
+            ..prompt()
+        }
+        .allowed()
+    );
+    assert!(
+        !Transfer {
+            rejected_steers: true,
+            ..prompt()
+        }
+        .allowed()
+    );
+}

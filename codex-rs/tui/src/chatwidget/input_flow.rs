@@ -8,6 +8,8 @@
 
 use super::*;
 
+mod fork; // [ag] Adapt composer and delivery state to the input dispatch policy.
+
 impl ChatWidget {
     pub(crate) fn set_parent_owned_thread(&mut self) {
         self.cancel_image_submission();
@@ -29,13 +31,7 @@ impl ChatWidget {
         input_result: InputResult,
         had_modal_or_popup: bool,
     ) {
-        // [ag] Commands such as /side can switch views without starting a new turn.
-        if matches!(
-            input_result,
-            InputResult::Submitted { .. } | InputResult::Queued { .. }
-        ) {
-            self.clear_prompt_suggestion();
-        }
+        self.clear_suggestion_on_input(&input_result);
         if let Some(room) = &self.dot_room {
             let (text, text_elements) = match input_result {
                 InputResult::Submitted {
@@ -166,10 +162,7 @@ impl ChatWidget {
                     && !self.input_queue.rate_limit_recovery_pending
                     && (!self.input_queue.user_turn_pending_start
                         || self.turn_lifecycle.agent_turn_running);
-                // [ag] An unsent steer must not become a queued follow-up.
-                if self.server_retiring()
-                    && (!should_submit_now || self.only_user_shell_commands_running())
-                {
+                if codex_input_dispatch::restore_steer(self, should_submit_now) {
                     self.restore_user_message_to_composer(user_message);
                     return;
                 }
@@ -297,8 +290,7 @@ impl ChatWidget {
         if self.has_misalignment_policy_violation() {
             return false;
         }
-        let should_run_now = !self.workspace_pending()
-            && !self.daemon_updating()
+        let should_run_now = codex_input_dispatch::can_run_queued(self)
             && !self.cloud_input_waiting()
             && self.is_session_configured()
             && !self.is_user_turn_pending_or_running()
@@ -355,31 +347,6 @@ impl ChatWidget {
         }
     }
 
-    // [ag] Transfer ordinary follow-ups in order. Commands still wait for the new server.
-    fn can_dispatch_queued_input(&self) -> bool {
-        if self.bottom_pane.is_generating_title() {
-            return false;
-        }
-        // Temporary chats queue prompts in the terminal and never in the shared database.
-        if self.queues_locally() || !self.server_retiring() {
-            return !self.is_user_turn_pending_or_running() || self.can_retry_update_steer();
-        }
-        self.pending_image_submission.is_none()
-            && !self.input_queue.user_turn_pending_start
-            && self.input_queue.rejected_steers_queue.is_empty()
-            && self
-                .input_queue
-                .queued_user_messages
-                .front()
-                .is_some_and(|entry| {
-                    entry.source == UserMessageSource::Prompt
-                        && entry.delivery == MessageDelivery::Unsent
-                        && (entry.action == QueuedInputAction::Literal
-                            || entry.action == QueuedInputAction::Plain
-                                && !entry.user_message.text.starts_with('!'))
-                })
-    }
-
     /// Submit one follow-up or transfer it to the retiring server's queue.
     pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
         self.input_queue.wait_for_picker &=
@@ -413,7 +380,7 @@ impl ChatWidget {
             return false;
         }
         let mut submitted_follow_up = false;
-        while self.can_dispatch_queued_input() {
+        while codex_input_dispatch::can_dispatch(self) {
             let Some((mut queued_message, history_record)) = self.pop_next_queued_user_message()
             else {
                 break;
@@ -445,14 +412,7 @@ impl ChatWidget {
                 submitted_follow_up = true;
                 break;
             }
-            // [ag] A recovered prompt already passed slash and shell command parsing.
-            let retry = match queued_message.delivery {
-                MessageDelivery::VerifiedMissing(ref retry) => {
-                    queued_message.action = QueuedInputAction::Literal;
-                    Some(retry.clone())
-                }
-                _ => None,
-            };
+            let retry = fork::prepare_retry(&mut queued_message);
             queued_message.source = match queued_message.source {
                 UserMessageSource::DirectEnter => UserMessageSource::Prompt,
                 source => source,
@@ -574,12 +534,8 @@ impl ChatWidget {
         if let Some(pending) = &self.pending_image_submission {
             preview.queued_messages.insert(
                 /*index*/ 0,
-                // [ag] Show the pending command while the server prepares its reply.
-                if pending.has_commands {
-                    format!("Loading MCP instructions: {}", pending.message.text)
-                } else {
-                    format!("Preparing images: {}", pending.message.text)
-                },
+                // [ag] Show pending MCP instructions separately from image preparation.
+                fork::preview(pending),
             );
         }
         self.bottom_pane.set_pending_input_preview(

@@ -1,0 +1,17 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-emoji-completion"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_emoji_completion"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-utils-fuzzy-match = { workspace = true }
+emojis = "0.9.1"

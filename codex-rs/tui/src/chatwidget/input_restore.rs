@@ -6,7 +6,6 @@ use std::collections::VecDeque;
 use codex_protocol::models::local_image_label_text;
 
 use crate::bottom_pane::CommandPrefixHandling;
-use crate::bottom_pane::ComposerDraft;
 use crate::bottom_pane::ComposerDraftSnapshot;
 use crate::bottom_pane::KillBufferSnapshot;
 use crate::bottom_pane::PickerUsage;
@@ -15,6 +14,8 @@ use crate::bottom_pane::slash_commands::builtin_command_name;
 
 use super::user_messages::remap_colliding_paste_placeholders;
 use super::*;
+
+mod fork; // [ag] Restore drafts and delivery receipts.
 
 impl ChatWidget {
     pub(crate) fn picker_usage_mut(&mut self) -> &mut PickerUsage {
@@ -27,14 +28,6 @@ impl ChatWidget {
 
     pub(crate) fn restore_kill_buffer_snapshot(&mut self, snapshot: KillBufferSnapshot) {
         self.bottom_pane.restore_kill_buffer_snapshot(snapshot);
-    }
-
-    pub(crate) fn stashed_draft(&self) -> Option<ComposerDraft> {
-        self.bottom_pane.stashed_draft()
-    }
-
-    pub(crate) fn restore_stashed_draft(&mut self, draft: ComposerDraft) {
-        self.bottom_pane.set_stashed_draft(Some(draft));
     }
 
     pub(crate) fn composer_draft_snapshot(&mut self) -> ComposerDraftSnapshot {
@@ -1153,11 +1146,7 @@ impl ChatWidget {
                     .as_ref()
                     .is_some_and(|state| state.agent_turn_running));
         if let Some(input_state) = input_state {
-            if !input_state.restart_forms.is_empty() {
-                self.bottom_pane
-                    .restore_restart_forms(input_state.restart_forms);
-            }
-            self.bottom_pane.restore_questions(input_state.questions);
+            self.restore_editor_forms(input_state.restart_forms, input_state.questions);
             self.initial_user_message = input_state.initial_user_message;
             self.input_queue.startup_submission = input_state.startup_submission;
             if self.input_queue.startup_submission.is_some() {
@@ -1211,19 +1200,7 @@ impl ChatWidget {
                     queued_user_messages.push_front(QueuedUserMessage {
                         source: pending.source,
                         delivery: if pending.needs_confirmation {
-                            // [ag] The original local turn can settle before the replacement.
-                            match pending.admitted_turn_id {
-                                Some(turn_id)
-                                    if self.thread_params_mode
-                                        != crate::ThreadParamsMode::Cloud =>
-                                {
-                                    MessageDelivery::HeldSteer {
-                                        client_id: pending.client_id,
-                                        turn_id,
-                                    }
-                                }
-                                _ => MessageDelivery::Unconfirmed(Some(pending.client_id)),
-                            }
+                            self.restore_delivery(pending.client_id, pending.admitted_turn_id)
                         } else if pending.retry_on_interrupt
                             && let Some(turn_id) = pending.admitted_turn_id
                         {
@@ -1271,13 +1248,7 @@ impl ChatWidget {
                 self.input_queue.queued_user_messages.len(),
                 UserMessageHistoryRecord::UserMessageText,
             );
-            // [ag] Only attachment recovery can release an unconfirmed message.
-            self.input_queue.fork.recovery_ids.clear();
-            if input_state.reconnect_pending
-                && self.thread_params_mode == crate::ThreadParamsMode::Embedded
-            {
-                self.mark_update_receipts();
-            }
+            self.restore_update_receipts(input_state.reconnect_pending);
         } else {
             self.turn_lifecycle
                 .restore_running(/*running*/ false, Instant::now());

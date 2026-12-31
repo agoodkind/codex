@@ -25,8 +25,10 @@ readonly BUILD_ARGS=(
     -p codex-cli-replacement
     -p codex-daemon-cutover
     -p codex-daemon-updates
+    -p codex-emoji-completion
     -p codex-handoff-policy
     -p codex-image-preview
+    -p codex-input-dispatch
     -p codex-offline-input
     -p codex-prompt-suggestions
     -p codex-provider-history

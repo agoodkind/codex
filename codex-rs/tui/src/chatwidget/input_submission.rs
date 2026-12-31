@@ -8,6 +8,8 @@ use codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS;
 use codex_utils_path_uri::LegacyAppPathString;
 use std::sync::Arc;
 
+mod fork; // [ag] Retain the message and steer target during a daemon update.
+
 impl ChatWidget {
     pub(crate) fn set_task_mentions_enabled(&mut self, task_tools_available: bool) {
         // Cloud supplies its own thread tools and never registers the TUI's local tools.
@@ -211,55 +213,18 @@ impl ChatWidget {
             return (false, None);
         }
         self.dismiss_turn_welcome(/*replay_kind*/ None);
-        // [ag] Retain pending submissions, including images prepared during an update.
-        use crate::app_command::HandoffInput;
-        let handoff = if let Some(target) =
-            retry.as_ref().and_then(|retry| retry.continuation.as_ref())
-            && self.is_user_turn_pending_or_running()
-        {
-            // [ag] The server rejects a stale target instead of steering a different turn.
-            Some(HandoffInput::Steer(target.clone()))
-        } else if self.server_retiring() {
-            match source {
-                // [ag] The current server accepts new messages until the transfer starts.
-                UserMessageSource::DirectEnter if !self.turn_lifecycle.is_running_or_admitted() => {
-                    None
-                }
-                UserMessageSource::DirectEnter | UserMessageSource::QuestionAnswer => {
-                    let Some(turn_id) = self.handoff_turn_id() else {
-                        self.restore_user_message_to_composer(user_message_for_restore(
-                            user_message,
-                            &history_record,
-                        ));
-                        return (false, None);
-                    };
-                    Some(HandoffInput::Steer(turn_id.to_owned()))
-                }
-                UserMessageSource::Prompt
-                | UserMessageSource::InlinePlan
-                | UserMessageSource::StartupPrompt => {
-                    (!self.queues_locally()).then_some(HandoffInput::Queue)
-                }
-                UserMessageSource::SafetyRecourse => None,
-            }
-        } else {
-            None
+        let Ok(route) = self.submission_route(source, retry.as_ref()) else {
+            return self.restore_handoff(user_message, &history_record);
         };
-        let answering = source == UserMessageSource::QuestionAnswer && self.is_agent_turn_running();
-        if self.workspace_pending()
-            || (self.daemon_updating() && !answering)
+        if codex_input_dispatch::submission::blocked(self, source.into())
             || !self.app_event_tx.view_focused()
             || self.input_queue.rate_limit_recovery_pending
             || (self.daybreak_refresh_pending && !self.turn_lifecycle.agent_turn_running)
             || self.pending_image_submission.is_some()
             || self.safety_recourse.is_some()
         {
-            if matches!(handoff, Some(HandoffInput::Steer(_))) {
-                self.restore_user_message_to_composer(user_message_for_restore(
-                    user_message,
-                    &history_record,
-                ));
-                return (false, None);
+            if route.restore_when_blocked() {
+                return self.restore_handoff(user_message, &history_record);
             }
             // A prepared submission was accepted before any messages queued behind it.
             let queue_index = if prepared_images.is_some() {
@@ -360,7 +325,8 @@ impl ChatWidget {
             mention_bindings,
         } = user_message;
 
-        let render_in_history = handoff.is_none() && !self.turn_lifecycle.agent_turn_running;
+        let render_in_history = route == codex_input_dispatch::submission::Route::Direct
+            && !self.turn_lifecycle.agent_turn_running;
         let mut items: Vec<UserInput> = Vec::new();
 
         // Special-case: "!cmd" executes a local shell command instead of sending to the model.
@@ -389,27 +355,8 @@ impl ChatWidget {
         if let Some(prepared_images) = prepared_images {
             mcp_commands::split_prepared(prepared_images, &mut items, &mut mcp_context);
         } else {
-            // [ag] Prepare explicit MCP commands and images once, before recording the turn.
-            let requests = if matches!(
-                source,
-                UserMessageSource::Prompt
-                    | UserMessageSource::DirectEnter
-                    | UserMessageSource::StartupPrompt
-            ) && let Some(thread_id) = self.thread_id
-                && text.contains(':')
-            {
-                crate::mcp_commands::requests(
-                    &thread_id.to_string(),
-                    self.bottom_pane.mcp_commands(),
-                    &text,
-                    &mention_bindings,
-                )
-            } else {
-                Ok(Vec::new())
-            };
-            if (self.snapshot_local_images && !local_images.is_empty())
-                || image_submission::needs_conversion(&local_images)
-                || !matches!(&requests, Ok(entries) if entries.is_empty())
+            if let Some(requests) =
+                self.submission_preparation(source, &text, &mention_bindings, &local_images)
             {
                 self.prepare_submission(
                     UserMessage {
@@ -685,12 +632,7 @@ impl ChatWidget {
             /*final_output_json_schema*/ None,
             collaboration_mode,
         );
-        if let AppCommand::UserTurn {
-            handoff: target, ..
-        } = &mut op
-        {
-            *target = handoff;
-        }
+        fork::bind(&mut op, route);
         let submitted_message = UserMessage {
             text,
             local_images,

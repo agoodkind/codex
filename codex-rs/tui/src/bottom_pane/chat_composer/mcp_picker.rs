@@ -33,6 +33,13 @@ impl ChatComposer {
     }
 }
 
+/// MCP command names can include a colon between the server and command.
+pub(super) fn mention_token(insert_text: &str) -> Option<(char, String)> {
+    insert_text
+        .strip_prefix('$')
+        .map(|name| ('$', name.to_owned()))
+}
+
 pub(super) fn mention_item(command: &McpCommand) -> MentionItem {
     let display_name = label(command);
     let tag = if command.skill_uri.is_some() {

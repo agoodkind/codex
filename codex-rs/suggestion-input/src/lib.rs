@@ -14,6 +14,36 @@ pub enum AcceptKey {
     Right,
 }
 
+/// After acceptance, suppress repeats until release or a different input.
+#[derive(Default)]
+pub struct RepeatGuard {
+    accepted: Option<AcceptKey>,
+}
+
+impl RepeatGuard {
+    pub fn accept(&mut self, key: AcceptKey) {
+        self.accepted = Some(key);
+    }
+
+    pub fn release(&mut self, key: Option<AcceptKey>) {
+        if self.accepted == key {
+            self.accepted = None;
+        }
+    }
+
+    /// Some terminals send multiple Tab presses while the key stays down.
+    pub fn suppress(&mut self, unmodified: Option<AcceptKey>, repeated: bool) -> bool {
+        if let Some(key) = unmodified
+            && self.accepted == Some(key)
+            && (repeated || key == AcceptKey::Tab)
+        {
+            return true;
+        }
+        self.accepted = None;
+        false
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SuggestionKeys {
     configured: Option<AcceptKey>,

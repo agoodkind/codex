@@ -23,7 +23,9 @@ workspace = true
 
 [dependencies]
 codex-cli-replacement = { workspace = true }
+codex-emoji-completion = { workspace = true }
 codex-image-preview = { workspace = true }
+codex-input-dispatch = { workspace = true }
 codex-offline-input = { workspace = true }
 codex-prompt-suggestions = { workspace = true }
 codex-push-links = { workspace = true }

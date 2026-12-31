@@ -23,14 +23,13 @@ pub(crate) fn resolve_keys(
     keys
 }
 
-pub(crate) fn accepts(keys: &SuggestionKeys, code: KeyCode) -> bool {
-    let key = match code {
-        KeyCode::Tab => AcceptKey::Tab,
-        KeyCode::Char(' ') => AcceptKey::Space,
-        KeyCode::Right => AcceptKey::Right,
-        _ => return false,
-    };
-    keys.accepts(key)
+pub(crate) fn accept_key(code: KeyCode) -> Option<AcceptKey> {
+    match code {
+        KeyCode::Tab => Some(AcceptKey::Tab),
+        KeyCode::Char(' ') => Some(AcceptKey::Space),
+        KeyCode::Right => Some(AcceptKey::Right),
+        _ => None,
+    }
 }
 
 pub(crate) fn refresh_owner(keys: &mut SuggestionKeys, cancellation: CancellationToken) {

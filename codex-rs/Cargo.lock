@@ -3426,6 +3426,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-emoji-completion"
+version = "0.180.0"
+dependencies = [
+ "codex-utils-fuzzy-match",
+ "emojis",
+]
+
+[[package]]
 name = "codex-environment-id"
 version = "0.180.0"
 dependencies = [
@@ -4256,6 +4264,10 @@ dependencies = [
  "serde",
  "unicode-width 0.2.1",
 ]
+
+[[package]]
+name = "codex-input-dispatch"
+version = "0.180.0"
 
 [[package]]
 name = "codex-install-context"
@@ -5852,6 +5864,7 @@ dependencies = [
  "codex-connectors",
  "codex-context-fragments",
  "codex-core-plugins",
+ "codex-emoji-completion",
  "codex-exec-server",
  "codex-extension-items",
  "codex-features",
@@ -5861,6 +5874,7 @@ dependencies = [
  "codex-history",
  "codex-http-client",
  "codex-image-preview",
+ "codex-input-dispatch",
  "codex-install-context",
  "codex-login",
  "codex-mermaid",

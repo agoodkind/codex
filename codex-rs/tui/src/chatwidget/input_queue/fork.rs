@@ -15,6 +15,8 @@ use super::QueuedInputAction;
 use super::QueuedUserMessage;
 use super::UserMessageHistoryRecord;
 use super::UserMessageSource;
+use codex_input_dispatch::recovery;
+use codex_input_dispatch::recovery::FollowUps;
 use std::collections::HashSet;
 use std::collections::VecDeque;
 
@@ -53,16 +55,12 @@ fn awaits_receipt(message: &QueuedUserMessage) -> bool {
 
 /// Commands and answers must stay separate from ordinary messages.
 fn can_combine(message: &QueuedUserMessage) -> bool {
-    matches!(
-        message.source,
-        UserMessageSource::Prompt | UserMessageSource::DirectEnter
-    ) && message.delivery == MessageDelivery::Unsent
-        && message.prepared_images.is_none()
-        && match message.action {
-            QueuedInputAction::Literal => true,
-            QueuedInputAction::Plain => !is_shell_command(message),
-            _ => false,
-        }
+    recovery::can_combine(
+        message.source.into(),
+        message.into(),
+        message.delivery == MessageDelivery::Unsent,
+        message.prepared_images.is_some(),
+    )
 }
 
 impl ChatWidget {
@@ -380,16 +378,20 @@ impl ChatWidget {
         reason: TurnAbortReason,
     ) -> bool {
         let combine = std::mem::take(&mut self.input_queue.fork.combine_after_interrupt);
-        if !requested
-            || reason != TurnAbortReason::Interrupted
-            || self.thread_stream_disconnected
-            || self.thread_params_mode == crate::ThreadParamsMode::Cloud
-        {
-            return false;
-        }
-        if combine {
-            self.combine_waiting_messages();
-            self.input_queue.recovered_queue = false;
+        let interruption = recovery::Interruption {
+            requested,
+            user_interrupted: reason == TurnAbortReason::Interrupted,
+            disconnected: self.thread_stream_disconnected,
+            cloud: self.thread_params_mode == crate::ThreadParamsMode::Cloud,
+            combine,
+        };
+        match interruption.follow_ups() {
+            FollowUps::Recover => return false,
+            FollowUps::Send => {}
+            FollowUps::Combine => {
+                self.combine_waiting_messages();
+                self.input_queue.recovered_queue = false;
+            }
         }
         self.input_queue.pending_steers.is_empty() && self.has_queued_follow_up_messages()
     }
