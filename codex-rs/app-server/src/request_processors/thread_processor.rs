@@ -1846,7 +1846,10 @@ impl ThreadRequestProcessor {
         config.config_layer_stack.startup_plugin_scan = Arc::downgrade(&plugin_scan);
         let mut start_options = offline_history::start_options(config, offline_history);
         // [ag] Keep temporary structured requests isolated from daemon tools.
-        crate::daemon_threads::isolate_structured_request(&mut start_options, thread_source.as_ref());
+        crate::daemon_threads::isolate_structured_request(
+            &mut start_options,
+            thread_source.as_ref(),
+        );
         if let Some(instructions) = explicit_instructions {
             start_options.set_explicit_isolation(instructions);
             start_options.thread_extension_init.insert(ToolPolicy {
@@ -2265,7 +2268,9 @@ impl ThreadRequestProcessor {
 
         // [ag] Update Claude discovery after the title has been saved.
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        self.thread_state_manager.rename_claude(thread_id, name.clone()).await;
+        self.thread_state_manager
+            .rename_claude(thread_id, name.clone())
+            .await;
         Ok((
             ThreadSetNameResponse {},
             Some(ThreadNameUpdatedNotification {

@@ -40,4 +40,29 @@ impl ChatWidget {
         }
         self.add_to_history(cell);
     }
+
+    pub(in crate::chatwidget) fn note_cyber_retry_turn(&mut self, client_turn_id: Option<&str>) {
+        self.fork.cyber_retry_turn = client_turn_id == Some("cyber_policy_retry");
+    }
+
+    pub(in crate::chatwidget) fn show_cyber_retry_failed(&mut self) {
+        self.input_queue.submit_pending_steers_after_interrupt = false;
+        self.finalize_turn();
+        self.add_to_history(history_cell::new_visible_warning_event(
+            "A second attempt was made to resubmit the refused requestbut also failed.".into(),
+        ));
+        self.request_redraw();
+    }
+
+    pub(in crate::chatwidget) fn show_cyber_retry_succeeded(
+        &mut self,
+        client_turn_id: Option<&str>,
+    ) {
+        if client_turn_id == Some("cyber_policy_retry") {
+            self.add_to_history(history_cell::new_visible_warning_event(
+                "A second attempt to resubmit the refused request succeeded.".into(),
+            ));
+        }
+        self.fork.cyber_retry_turn = false;
+    }
 }

@@ -747,7 +747,10 @@ async fn run_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             "list_mcp_resource_templates",
             "read_mcp_resource",
         ] {
-            let index = tools.iter().position(|tool| tool["name"] == name).expect(name);
+            let index = tools
+                .iter()
+                .position(|tool| tool["name"] == name)
+                .expect(name);
             tools.remove(index);
         }
         assert_eq!(fork["tools"], expected);

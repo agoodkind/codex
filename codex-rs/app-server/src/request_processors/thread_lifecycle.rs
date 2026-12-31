@@ -23,7 +23,7 @@ use std::borrow::Cow;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-mod independent_work; // [ag] Keep the original terminal error visible before starting separate work.
+mod refusal_continuation; // [ag] Retry a cybersecurity refusal once, then continue other work.
 
 #[cfg(test)]
 #[path = "thread_listener_shutdown_tests.rs"]
@@ -655,7 +655,7 @@ async fn start_listener(
                     } else {
                         None
                     };
-                    let follow_up = independent_work::candidate(&event.msg);
+                    let follow_up = refusal_continuation::candidate(&event.msg);
                     apply_bespoke_event_handling(
                         event,
                         conversation_id,
@@ -666,8 +666,8 @@ async fn start_listener(
                         thread_watch_manager.clone(),
                     )
                     .await;
-                    if follow_up {
-                        independent_work::start(&conversation).await;
+                    if let Some((next, done)) = follow_up {
+                        refusal_continuation::start(&conversation, next, done).await;
                     }
                     if is_shutdown_complete {
                         break true;

@@ -10,11 +10,7 @@ pub(super) fn delegated_queued_submission(
     value: QueuedItem,
 ) -> Result<QueuedSubmission, JSONRPCErrorError> {
     let TurnInput::AnnotatedResponseItem(AnnotatedResponseItem {
-        item:
-            ResponseItem::FunctionCallOutput {
-                output,
-                ..
-            },
+        item: ResponseItem::FunctionCallOutput { output, .. },
         annotations,
     }) = value.input
     else {

@@ -70,7 +70,10 @@ pub(crate) fn approval_from_elicitation(
     if params.server_name != NAMESPACE {
         return None;
     }
-    let McpServerElicitationRequest::Form { meta: Some(meta), .. } = &params.request else {
+    let McpServerElicitationRequest::Form {
+        meta: Some(meta), ..
+    } = &params.request
+    else {
         return None;
     };
     if meta.get("codex_approval_kind").and_then(Value::as_str) != Some("mcp_tool_call") {
@@ -131,7 +134,10 @@ fn file_path(codex_home: &Path) -> PathBuf {
 
 fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "pending approvals path has no parent")
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pending approvals path has no parent",
+        )
     })?;
     std::fs::create_dir_all(parent)?;
     let tmp = parent.join(format!(

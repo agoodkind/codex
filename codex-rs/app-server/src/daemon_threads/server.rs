@@ -40,7 +40,10 @@ pub(super) struct DaemonThreadsMcpServer {
 }
 
 impl DaemonThreadsMcpServer {
-    pub(super) fn new(runtime: Arc<DaemonThreadsRuntime>, bound_thread_id: Option<ThreadId>) -> Self {
+    pub(super) fn new(
+        runtime: Arc<DaemonThreadsRuntime>,
+        bound_thread_id: Option<ThreadId>,
+    ) -> Self {
         Self {
             runtime,
             bound_thread_id,
@@ -205,7 +208,11 @@ fn tool_definitions() -> Vec<Tool> {
             });
             let schema: JsonObject = serde_json::from_value(schema_value)
                 .expect("static daemon chat tool schema must be a JSON object");
-            let mut tool = Tool::new(Cow::Borrowed(name), Cow::Borrowed(description), Arc::new(schema));
+            let mut tool = Tool::new(
+                Cow::Borrowed(name),
+                Cow::Borrowed(description),
+                Arc::new(schema),
+            );
             tool.annotations = Some(ToolAnnotations::new().read_only(read_only));
             tool
         })

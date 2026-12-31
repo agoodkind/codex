@@ -845,7 +845,7 @@ impl MessageProcessor {
                     activation.request_attestation,
                     activation.remote_control,
                 )
-                    .await;
+                .await;
                 true
             })
             .await;
@@ -987,7 +987,7 @@ impl MessageProcessor {
             activation.request_attestation,
             activation.remote_control,
         )
-            .await;
+        .await;
         activation.broadcasts.open();
     }
 

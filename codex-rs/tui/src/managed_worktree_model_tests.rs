@@ -30,12 +30,7 @@ async fn model_call(
         } else {
             "mcp__codex_threads"
         };
-        responses::ev_function_call_with_namespace(
-            tool,
-            namespace,
-            tool,
-            &arguments.to_string(),
-        )
+        responses::ev_function_call_with_namespace(tool, namespace, tool, &arguments.to_string())
     };
     let mock = responses::mount_sse_sequence(
         model,

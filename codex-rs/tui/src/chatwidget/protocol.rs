@@ -230,6 +230,7 @@ impl ChatWidget {
                     );
                 }
                 self.turn_lifecycle.record_question_turn(&notification.turn);
+                self.note_cyber_retry_turn(notification.turn.client_turn_id.as_deref()); // [ag] Track the one cybersecurity retry turn.
                 self.turn_lifecycle.last_turn_id = Some(notification.turn.id);
                 self.last_non_retry_error = None;
                 if !matches!(replay_kind, Some(ReplayKind::ResumeInitialMessages)) {
@@ -708,6 +709,7 @@ impl ChatWidget {
                     completion,
                     replay_kind.is_some(),
                 );
+                self.show_cyber_retry_succeeded(notification.turn.client_turn_id.as_deref()); // [ag] Report the retry outcome after the turn finishes.
             }
             TurnStatus::Interrupted => {
                 self.last_non_retry_error = None;

@@ -26,8 +26,6 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 use wiremock::ResponseTemplate;
 
-mod independent_work; // [ag] Exercise the terminal follow-up against a local server.
-
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const REQUESTED_MODEL: &str = "gpt-5.5";
 const SERVER_MODEL: &str = "gpt-5.3-codex";

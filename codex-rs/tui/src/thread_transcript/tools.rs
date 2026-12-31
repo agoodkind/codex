@@ -165,7 +165,8 @@ impl CommandHistory {
         {
             return None;
         }
-        let mut output = CommandOutput::from_execution(status, exit_code, source, aggregated_output);
+        let mut output =
+            CommandOutput::from_execution(status, exit_code, source, aggregated_output);
         output.git_branch = git_branch;
         Some(Self {
             id,

@@ -336,14 +336,12 @@ impl ServerHandler for DynamicToolMcpHandler {
         let mut specs = dynamic_tools::tool_specs()
             .into_iter()
             .filter_map(|spec| match spec {
-                DynamicToolSpec::Function(function) => {
-                    fork::should_include_chat_tool(
-                        &function.name,
-                        daemon_chat_tools,
-                        cloud_task_routing,
-                    )
-                    .then_some(DynamicToolSpec::Function(function))
-                }
+                DynamicToolSpec::Function(function) => fork::should_include_chat_tool(
+                    &function.name,
+                    daemon_chat_tools,
+                    cloud_task_routing,
+                )
+                .then_some(DynamicToolSpec::Function(function)),
                 DynamicToolSpec::Namespace(mut namespace) => {
                     namespace.tools.retain(|tool| match tool {
                         DynamicToolNamespaceTool::Function(function) => {

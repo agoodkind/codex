@@ -545,6 +545,10 @@ impl ChatWidget {
     }
 
     pub(super) fn on_cyber_policy_error(&mut self) {
+        if self.fork.cyber_retry_turn {
+            self.show_cyber_retry_failed();
+            return;
+        }
         let notice = self.cyber_policy_notice();
         let action = self.daybreak_refusal_action(&notice);
         let title = if matches!(notice, crate::daybreak::Notice::SwitchModel(_)) {
@@ -574,9 +578,6 @@ impl ChatWidget {
             self.defer_input_until_settings_applied();
         }
         self.request_redraw();
-
-        // After an error ends the turn, try sending the next queued input.
-        self.maybe_send_next_queued_input();
     }
 
     pub(super) fn on_rate_limit_error(&mut self, error_kind: RateLimitErrorKind, message: String) {

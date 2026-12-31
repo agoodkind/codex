@@ -52,6 +52,10 @@ fn ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cl
         assert!(!should_include_chat_tool(tool, true, false));
     }
     assert!(should_include_chat_tool("read_thread", true, true));
-    assert!(!should_include_chat_tool("send_message_to_thread", true, true));
+    assert!(!should_include_chat_tool(
+        "send_message_to_thread",
+        true,
+        true
+    ));
     assert!(!should_include_chat_tool("list_threads", true, true));
 }

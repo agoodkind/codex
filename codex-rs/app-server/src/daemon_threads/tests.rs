@@ -20,8 +20,9 @@ use serde_json::json;
 #[tokio::test]
 async fn ag_daemon_threads_eligibility_checks_exclusions_and_promotion() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
-    let manager =
-        crate::config_manager::ConfigManager::without_managed_config_for_tests(temp.path().to_path_buf());
+    let manager = crate::config_manager::ConfigManager::without_managed_config_for_tests(
+        temp.path().to_path_buf(),
+    );
     let config = manager
         .load_for_cwd(None, Default::default(), Some(temp.path().to_path_buf()))
         .await?;
@@ -203,8 +204,10 @@ fn ag_pending_approvals_file_rejects_mismatched_writer_and_consumes_once() -> an
                     "tool_name": "send_message_to_thread"
                 })),
                 message: "Allow?".to_string(),
-                requested_schema: serde_json::from_value(json!({"type": "object", "properties": {}}))
-                    .expect("valid schema"),
+                requested_schema: serde_json::from_value(
+                    json!({"type": "object", "properties": {}}),
+                )
+                .expect("valid schema"),
             },
         },
     };
