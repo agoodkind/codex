@@ -1,5 +1,6 @@
 //! [ag] Select a worker runtime for the fork without changing upstream history readers.
 use super::*;
+use codex_child_policy::runtime;
 
 #[derive(Clone, Copy)]
 pub(crate) struct UnifiedAgents;
@@ -22,11 +23,7 @@ impl UnifiedAgents {
         model: Option<MultiAgentVersion>,
         selected: MultiAgentVersion,
     ) -> MultiAgentVersion {
-        if !config.agents_enabled || model == Some(MultiAgentVersion::Disabled) {
-            MultiAgentVersion::Disabled
-        } else {
-            selected
-        }
+        runtime::for_turn(config.agents_enabled, model, selected)
     }
 
     pub(crate) fn select(
@@ -37,20 +34,12 @@ impl UnifiedAgents {
         inherited: Option<MultiAgentVersion>,
         model: Option<MultiAgentVersion>,
     ) -> MultiAgentVersion {
-        use MultiAgentVersion::*;
-        let selected = match (inherited, source) {
-            (Some(Disabled), _) => Disabled,
-            // Only legacy recovery can reopen a child without a task path.
-            (
-                Some(V1),
-                Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                    agent_path: None, ..
-                })),
-            ) => V1,
-            (Some(V3), Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. }))) => V3,
-            (Some(V3), _) if matches!(history, InitialHistory::Resumed(_)) => V3,
-            _ => V2,
-        };
-        self.for_turn(config, model, selected)
+        runtime::select(
+            config.agents_enabled,
+            matches!(history, InitialHistory::Resumed(_)),
+            source,
+            inherited,
+            model,
+        )
     }
 }

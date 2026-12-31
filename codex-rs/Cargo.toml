@@ -39,6 +39,7 @@ members = [
     "cli",
     "collaboration-mode-templates",
     "command-results",
+    "child-policy",
     "cli-replacement",
     "daemon-cutover",
     "daemon-lifecycle",
@@ -267,6 +268,7 @@ codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
+codex-child-policy = { path = "child-policy" }
 codex-cli-replacement = { path = "cli-replacement" }
 codex-daemon-cutover = { path = "daemon-cutover" }
 codex-daemon-lifecycle = { path = "daemon-lifecycle" }
