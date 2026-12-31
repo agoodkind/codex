@@ -19,6 +19,7 @@ pub(super) mod tool_content; // [ag] Keep tool inputs separate from expanded res
 
 #[path = "mcp_preview.rs"]
 mod preview;
+mod thread_message; // [ag] Attribute thread sends to the destination chat.
 
 #[path = "mcp_active.rs"]
 mod active;
@@ -59,6 +60,7 @@ fn mcp_auth_status_label(status: McpAuthStatus) -> &'static str {
 }
 #[derive(Debug)]
 pub(crate) struct McpToolCallCell {
+    message_heading: Option<String>, // [ag] Resolve names outside the render loop.
     call_id: String,
     invocation: McpInvocation,
     progress: Option<String>,
@@ -103,7 +105,8 @@ impl McpToolCallCell {
         invocation: McpInvocation,
         animations_enabled: bool,
     ) -> Self {
-        Self {
+        let mut call = Self {
+            message_heading: None,
             call_id,
             invocation,
             progress: None,
@@ -112,7 +115,9 @@ impl McpToolCallCell {
             result: None,
             frozen: false,
             animations_enabled,
-        }
+        };
+        call.message_heading = call.message_label();
+        call
     }
 
     pub(crate) fn call_id(&self) -> &str {
@@ -142,6 +147,7 @@ impl McpToolCallCell {
         self.progress = None;
         self.duration = Some(duration);
         self.result = Some(result);
+        self.message_heading = self.message_label();
     }
 
     fn success(&self) -> Option<bool> {
@@ -157,6 +163,7 @@ impl McpToolCallCell {
         self.progress = None;
         self.duration = Some(elapsed);
         self.result = Some(Err("interrupted".to_string()));
+        self.message_heading = self.message_label();
     }
 
     pub(crate) fn freeze_snapshot(&mut self) {
@@ -396,6 +403,9 @@ impl HistoryCell for McpToolCallCell {
     }
 
     fn tool_call_labels(&self) -> Vec<String> {
+        if let Some(heading) = &self.message_heading {
+            return vec![heading.clone()];
+        }
         let verb = match self.success() {
             Some(true) => "Called",
             Some(false) => "Failed",

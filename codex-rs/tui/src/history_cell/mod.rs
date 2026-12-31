@@ -110,6 +110,7 @@ mod exec;
 mod hook_cell;
 mod markdown_render_cache;
 mod mcp;
+mod thread_message; // [ag] Resolve local thread names for sent and received messages.
 // [ag] Stream summaries in the conversation.
 mod inline_reasoning;
 pub(crate) use inline_reasoning::InlineReasoning;

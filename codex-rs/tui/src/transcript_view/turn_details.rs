@@ -344,11 +344,17 @@ impl TurnDetails {
                     }
                 }
             }
-            // Keep new review links visible when the whole turn folds.
-            if outcomes
-                .iter()
-                .flatten()
-                .any(|op| op.kind == command_results::Kind::NewReview)
+            // [ag] Keep thread messages and new review links visible when the turn folds.
+            if any
+                .downcast_ref::<crate::history_cell::McpToolCallCell>()
+                .is_some_and(|call| call.is_thread_message())
+                || any
+                    .downcast_ref::<crate::history_cell::DeliveredPromptCell>()
+                    .is_some_and(|call| call.is_thread_message())
+                || outcomes
+                    .iter()
+                    .flatten()
+                    .any(|op| op.kind == command_results::Kind::NewReview)
             {
                 group.finish(rows, cells);
                 group.summary.outcomes = outcomes.into_iter().rev().collect();

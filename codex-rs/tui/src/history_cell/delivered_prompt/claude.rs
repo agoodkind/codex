@@ -8,6 +8,7 @@ pub(super) fn message(source: &str, prompt: &str) -> Option<DeliveredPromptCell>
         .strip_prefix("Message from Claude Code (")?
         .rsplit_once(&format!(", sessionId {session})."))?;
     Some(DeliveredPromptCell {
+        message_id: None,
         heading: format!("Message from Claude Code · {name}"),
         markdown: text.to_owned(),
     })

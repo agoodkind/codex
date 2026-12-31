@@ -20,6 +20,9 @@ use codex_protocol::protocol::SessionSource;
 use serde::Deserialize;
 use serde::Serialize;
 
+mod message_titles; // [ag] Resolve peer titles when building local transcript entries.
+pub use message_titles::message_thread_title;
+
 const SESSION_INDEX_FILE: &str = "session_index.jsonl";
 const SESSION_INDEX_LOCK_FILE: &str = "session_index.jsonl.lock";
 

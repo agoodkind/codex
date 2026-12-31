@@ -563,10 +563,19 @@ async fn ag_failed_side_chat_fork_preserves_queued_input() -> Result<()> {
         &mut events
     ))
     .await?;
-    for _ in 0..2 {
+    for waiting in [true, false] {
         app.chat_widget.insert_str("/continue");
         app.chat_widget.handle_key_event(KeyCode::Enter.into());
         drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+        let pane = crate::chatwidget::tests::render_bottom_popup(&app.chat_widget, 64);
+        assert_eq!(pane.contains("Waiting for the reply"), waiting, "{pane}");
+        assert_eq!(pane.contains("Enter /continue again"), waiting, "{pane}");
+        assert!(
+            !app.transcript_cells
+                .iter()
+                .flat_map(|cell| cell.display_lines(120))
+                .any(|line| line.to_string().contains("Waiting for the reply"))
+        );
     }
     assert!(
         app.transcript_cells

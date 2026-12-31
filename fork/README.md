@@ -377,6 +377,8 @@ If Codex cannot read other chats, the picker shows **Chat mentions unavailable**
 
 By default, `send_message_to_thread` adds a message to the active turn. With `queueWhenBusy` set to `true`, the daemon queues the message until that turn finishes. An idle chat starts a new turn immediately.
 
+Full-screen chat shows **Sent a message to** and **Received a message from** with the other chat’s local title. Codex appends **(queued)** when the recipient still has a reply in progress. Open the dimmed message row to read the incoming message. If the local index lacks a title, Codex shows the last eight characters of the thread ID.
+
 ## Message a local Claude Code session
 
 On macOS and Linux, open Claude Code and a Codex chat under the same operating system account. Use the same Claude configuration directory for both applications. Claude Code must have a private session directory.
@@ -394,7 +396,7 @@ Ask the side chat to send a specific message, for example, “Let the main chat 
 ## Continue a side chat in its own saved session
 
 1. Enter `/continue` in a side chat. To give the session a title, enter `/continue Release notes`.
-2. Let Codex finish the reply and queued messages. Enter `/continue` again to cancel the wait and keep working in the side chat.
+2. Let Codex finish the reply and queued messages. The waiting notice stays above the composer while the conversation scrolls. Enter `/continue` again to cancel the wait and keep working in the side chat.
 3. Continue in the new tab or window. Once Codex confirms that the new session accepts input, it closes the original side tab and returns to the parent chat. The parent keeps working independently.
 
 Codex saves the session even if the side chat was temporary. It includes the parent conversation up to the start of the side chat and the messages from the side chat. It keeps the model, reasoning effort, working directory, and permissions. A saved side chat remains available under **Side chats**. A temporary side chat closes permanently.
@@ -1162,6 +1164,8 @@ Fork Rust tests:
 | [GitHub push links](../codex-rs/push-links/src/tests.rs) | Tests cover branch matching, login selection, shared requests, rate limits and offline replay. |
 | [Push lookup policy](../codex-rs/push-policy/src/tests.rs) | An in-memory cache and a test clock check when a branch match expires and when GitHub requests can resume. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
+| [Thread messages](../codex-rs/tui/src/history_cell/thread_message.rs) | Tests check renamed chats, missing titles and sender attribution and independent expansion. |
+| [Side chat continuation](../codex-rs/tui/src/app/tests/side_chat_policy_tests.rs) | Tests check that canceling the wait removes the notice and preserves queued input. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests check that one blank row separates a prompt or manual interruption from a tool group as it finishes and expands. They also open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |
 | [Patch output](../codex-rs/tui/src/chatwidget/tests/patch_output_tests.rs) | The tests check that a completed edit updates its original diff and a failed edit shows its diagnostic. |
