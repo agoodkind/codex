@@ -425,6 +425,10 @@ impl HistoryCell for McpToolCallCell {
     }
 
     fn tool_summary_names(&self) -> Vec<String> {
+        // [ag] A thread message already has a heading with its destination.
+        if self.is_thread_message() {
+            return Vec::new();
+        }
         vec![self.compact_tool_name()]
     }
 
