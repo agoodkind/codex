@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::prompt_suggestions::SuggestionRequest;
+use codex_prompt_suggestions::TurnPhase;
 use tokio_util::sync::CancellationToken;
 
 impl ChatWidget {
@@ -52,7 +53,12 @@ impl ChatWidget {
             blocks_direct_input: self.blocks_direct_input,
             queued: self.has_queued_follow_up_messages(),
         };
-        if !eligibility.can_suggest(turn_id.as_deref(), status) {
+        let phase = status.map(|status| match status {
+            TurnStatus::Completed | TurnStatus::Failed => TurnPhase::Finished,
+            TurnStatus::Interrupted => TurnPhase::Interrupted,
+            TurnStatus::InProgress => TurnPhase::Running,
+        });
+        if !eligibility.can_suggest(turn_id.as_deref(), phase) {
             return;
         }
         if let Some(request) = pending {

@@ -871,7 +871,9 @@ The `codex-command-results` crate parses command output for chat headings. When 
 
 The terminal UI also calls separate crates for transcript formatting, status displays, image previews, terminal resume, prompt suggestions and settings. The JSON formatter splits tool output into sections. The terminal UI supplies the size limits and draws each section. The offline input crate locks and saves each chat’s queue. The terminal UI decides when to send each message.
 
-The suggestion policy selects the request source and model and rejects stale replies. During a daemon update, the handoff policy selects chats for inspection. The reconnect policy decides when the terminal can retry. The receipt checker compares the saved queue with full turns before allowing a retry. The callers read the journal, request history and run timers.
+The suggestion policy checks chat activity, selects the request source and model, and rejects stale replies. Separate crates track pending suggestions and decide which key accepts a suggestion. The terminal UI translates key events and checks which client owns the pane.
+
+During a daemon update, the handoff policy selects chats for inspection. The reconnect policy decides when the terminal can retry. The receipt checker compares the saved queue with full turns before allowing a retry. The callers read the journal, request history and run timers.
 
 Core filters inherited provider history in a separate crate. The app server calls separate crates to select recent messages for chat titles and to decide when to recover a turn. The turn evidence crate selects and redacts observations before the server saves them. The release policy crate checks build reports and selects the update notice. Separate formatters supply the text, local timestamps and terminal colors. The daemon separates update policy from downloading, verifying and installing packages.
 
@@ -982,7 +984,9 @@ Fork Rust tests:
 | [Stash after clearing a chat](../codex-rs/tui/src/app/tests/view_routing_tests.rs) | `ag_clear_keeps_independent_stashes_in_both_chats` |
 | [Stash shortcut](../codex-rs/tui/src/keymap/conflict_tests.rs) | `ag_stash_shares_a_shortcut_only_with_forward_history_search`, `ag_stash_default_yields_to_custom_editor_bindings` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input`, `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_title_progress_hides_suggestions_without_accepting_or_canceling_them`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
-| [Rex mobile detection](../codex-rs/prompt-suggestions/src/tests.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
+| [Suggestion input](../codex-rs/suggestion-input/src/tests.rs) | The tests check that the current mobile owner can accept a suggestion with Space and that an earlier lookup cannot change the key. |
+| [Suggestion state](../codex-rs/suggestion-state/src/tests.rs) | The tests cover manual drafts, cancellation, late responses and dismissal. |
+| [Saved suggestions](../codex-rs/prompt-suggestions/src/cache_tests.rs) | The cache preserves the previous file format and rejects multiline suggestions. |
 | [Workspace checks during startup](../codex-rs/app-server/src/request_processors/account_processor/workspace_routing/ag_network_tests.rs) | Codex shares retry deadlines, separates workspaces and credentials, and resets the delay after recovery. |
 | [Background verification](../codex-rs/tui/src/startup_draft/workspace_retry/tests.rs) | Codex opens a local chat before verification finishes and rejects unexpected identities and invalid retry delays. |
 | [Offline input](../codex-rs/tui/src/chatwidget/offline/tests.rs) | Codex restores the draft and queue, checks ownership, and reconciles delivery after a restart. |

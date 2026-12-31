@@ -35,7 +35,9 @@ readonly BUILD_ARGS=(
     -p codex-release-status
     -p codex-settings
     -p codex-status-format
+    -p codex-suggestion-input
     -p codex-suggestion-policy
+    -p codex-suggestion-state
     -p codex-terminal-resume
     -p codex-title-history
     -p codex-tool-output-json
