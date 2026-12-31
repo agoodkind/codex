@@ -10,11 +10,12 @@ use crate::config_panel::fork::Page;
 use crate::config_update;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
-use crate::local_settings::LocalSettings;
 use codex_app_server_protocol::ProviderSettings;
 use codex_config::config_toml::ModelPickerPreference;
-use codex_config::types::InlineReasoningMode;
-use codex_config::types::ReasoningStatusMode;
+use codex_settings::LocalEdit;
+use codex_settings::PreferenceEdit;
+use codex_settings::percentage;
+
 use std::time::Duration;
 
 impl App {
@@ -63,16 +64,27 @@ impl App {
                     let view = if page == Page::ModelPicker {
                         fork::picker_providers(&self.local_settings, choices)
                     } else if page == Page::Subagent {
-                        fork::subagent::providers(&self.local_settings, choices)
+                        fork::view(codex_settings::subagent::providers(
+                            self.local_settings.subagent_model.as_ref(),
+                            choices,
+                        ))
                     } else {
-                        fork::catalog(page, &self.local_settings.tui, choices)
+                        fork::view(codex_settings::catalog(
+                            page,
+                            &self.local_settings.tui,
+                            choices,
+                        ))
                     };
                     self.chat_widget
                         .replace_selection_view_if_present(fork::LOADING, view);
                 }
             }
             Event::PickRule(provider, model) => {
-                let view = fork::subagent::rules(&self.local_settings, provider, model);
+                let view = fork::view(codex_settings::subagent::rules(
+                    self.local_settings.subagent_model.as_ref(),
+                    provider,
+                    model,
+                ));
                 self.chat_widget.show_selection_view(view);
             }
             Event::SaveSubagent(choice) => {
@@ -103,7 +115,11 @@ impl App {
             } => {
                 if matches!(dismissed.has_changed(), Ok(false)) {
                     let view = if page == Page::Subagent {
-                        fork::subagent::models(&self.local_settings, provider, models)
+                        fork::view(codex_settings::subagent::models(
+                            self.local_settings.subagent_model.as_ref(),
+                            provider,
+                            models,
+                        ))
                     } else {
                         fork::picker_models(&self.local_settings, provider, models)
                     };
@@ -138,17 +154,7 @@ impl App {
             }
             Event::Type(page) => {
                 let tx = self.app_event_tx.clone();
-                let (title, hint) = match page {
-                    Page::Compaction => (
-                        "Keep recent history",
-                        "Enter a whole percentage from 0 to 99",
-                    ),
-                    Page::Hooks => (
-                        "Add an environment variable",
-                        "Enter a variable name, such as REX_BLOCK",
-                    ),
-                    _ => (page.label(), "Enter a model ID"),
-                };
+                let (title, hint) = page.input();
                 let mut view = CustomPromptView::new(
                     title.into(),
                     hint.into(),
@@ -266,34 +272,9 @@ impl App {
         preference: Option<ModelPickerPreference>,
         plan: Option<codex_protocol::openai_models::ReasoningEffort>,
     ) -> color_eyre::Result<()> {
-        let segments = vec![
-            "plan_mode_reasoning_effort_by_provider".into(),
-            provider.clone(),
-        ];
-        let plan_edit = match plan {
-            Some(effort) => ConfigEdit::SetPath {
-                segments,
-                value: toml_edit::value(effort.to_string()),
-            },
-            None => ConfigEdit::ClearPath { segments },
-        };
-        let segments = vec![Page::ModelPicker.path().into(), provider];
-        let edit = match preference {
-            Some(preference) => {
-                let mut table = toml_edit::Table::new();
-                table["model"] = toml_edit::value(preference.model);
-                if let Some(effort) = preference.reasoning_effort {
-                    table["reasoning_effort"] = toml_edit::value(effort.to_string());
-                }
-                ConfigEdit::SetPath {
-                    segments,
-                    value: toml_edit::Item::Table(table),
-                }
-            }
-            None => ConfigEdit::ClearPath { segments },
-        };
+        let edits = codex_settings::model_edits(provider, preference, plan);
         ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-            .with_edits([edit, plan_edit])
+            .with_edits(edits.map(config_edit))
             .apply()
             .await
             .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;
@@ -338,30 +319,25 @@ impl App {
         value: Option<&str>,
         remove: bool,
     ) -> color_eyre::Result<()> {
-        if matches!(page, Page::Compaction | Page::Questions) {
-            let edit = match (page, value) {
-                (Page::Compaction, Some(raw)) => config_update::replace_config_value(
-                    page.path(),
-                    serde_json::json!(percentage(raw)?),
-                ),
-                (Page::Compaction, None) => config_update::clear_config_value(page.path()),
-                (Page::Questions, Some(mode)) => {
-                    config_update::replace_config_value(page.path(), serde_json::json!(mode))
+        match codex_settings::preference_edit(&self.local_settings.tui, page, value, remove)? {
+            PreferenceEdit::Server(value) => {
+                let edit = match value {
+                    Some(value) => config_update::replace_config_value(page.path(), value),
+                    None => config_update::clear_config_value(page.path()),
+                };
+                let reply =
+                    config_update::write_config_batch(server.request_handle(), vec![edit]).await?;
+                if let Some(overridden) = reply.overridden_metadata {
+                    color_eyre::eyre::bail!("{}", overridden.message);
                 }
-                _ => return Err(color_eyre::eyre::eyre!("Select a question mode.")),
-            };
-            let reply =
-                config_update::write_config_batch(server.request_handle(), vec![edit]).await?;
-            if let Some(overridden) = reply.overridden_metadata {
-                color_eyre::eyre::bail!("{}", overridden.message);
             }
-        } else {
-            let edit = local_edit(&self.local_settings, page, value, remove)?;
-            ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-                .with_edits([edit])
-                .apply()
-                .await
-                .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;
+            PreferenceEdit::Local(edit) => {
+                ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
+                    .with_edits([config_edit(edit)])
+                    .apply()
+                    .await
+                    .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;
+            }
         }
         self.reload_fork_preferences(server, page, value).await
     }
@@ -427,57 +403,12 @@ impl App {
     }
 }
 
-fn percentage(raw: &str) -> color_eyre::Result<u8> {
-    let raw = raw.trim();
-    raw.strip_suffix('%')
-        .unwrap_or(raw)
-        .parse::<u8>()
-        .ok()
-        .filter(|n| *n <= 99)
-        .ok_or_else(|| color_eyre::eyre::eyre!("Enter a whole percentage from 0 to 99."))
-}
-
-fn local_edit(
-    settings: &LocalSettings,
-    page: Page,
-    value: Option<&str>,
-    remove: bool,
-) -> color_eyre::Result<ConfigEdit> {
-    let segments = page.path().split('.').map(str::to_owned).collect();
-    let Some(text) = value.map(str::trim) else {
-        return Ok(ConfigEdit::ClearPath { segments });
-    };
-    if text.is_empty() || text.chars().any(char::is_control) {
-        color_eyre::eyre::bail!("Enter a single nonempty line.");
+fn config_edit(edit: LocalEdit) -> ConfigEdit {
+    let segments = edit.segments;
+    match edit.value {
+        Some(value) => ConfigEdit::SetPath { segments, value },
+        None => ConfigEdit::ClearPath { segments },
     }
-    let value =
-        match page {
-            Page::AgentReactions | Page::Suggestions => toml_edit::value(text.parse::<bool>()?),
-            Page::InlineReasoning => {
-                serde_json::from_value::<InlineReasoningMode>(serde_json::json!(text))?;
-                toml_edit::value(text)
-            }
-            Page::ReasoningStatus => {
-                serde_json::from_value::<ReasoningStatusMode>(serde_json::json!(text))?;
-                toml_edit::value(text)
-            }
-            Page::Hooks => {
-                if !text.bytes().enumerate().all(|(i, c)| {
-                    c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
-                }) {
-                    color_eyre::eyre::bail!("Enter a variable name without a value.");
-                }
-                let mut names = settings.tui.prompt_hooks.share_env.clone();
-                if remove {
-                    names.retain(|name| name != text);
-                } else if !names.iter().any(|name| name == text) {
-                    names.push(text.into());
-                }
-                toml_edit::value(names.into_iter().collect::<toml_edit::Array>())
-            }
-            _ => toml_edit::value(text),
-        };
-    Ok(ConfigEdit::SetPath { segments, value })
 }
 
 #[cfg(test)]
@@ -491,6 +422,8 @@ mod tests {
     use super::*;
     use crate::app::test_support::make_test_app;
     use codex_config::config_toml::QuestionMode;
+    use codex_config::types::InlineReasoningMode;
+    use codex_config::types::ReasoningStatusMode;
     use pretty_assertions::assert_eq;
 
     #[tokio::test]

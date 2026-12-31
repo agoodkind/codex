@@ -13,12 +13,11 @@ pub(super) fn label(mode: Option<Mode>) -> &'static str {
     }
 }
 
-pub(crate) fn providers(
-    settings: &LocalSettings,
+pub fn providers(
+    current: Option<&SubagentModel>,
     choices: Result<Vec<(String, String)>, String>,
-) -> SelectionViewParams {
-    let current = settings.subagent_model.as_ref();
-    let mut items = vec![SelectionItem {
+) -> Menu {
+    let mut items = vec![Choice {
         description: Some("Use the existing subagent settings".into()),
         ..row(
             label(None),
@@ -31,7 +30,7 @@ pub(crate) fn providers(
         Ok(accounts) => {
             for (id, name) in accounts {
                 let selected = current.is_some_and(|choice| choice.provider == id);
-                items.push(SelectionItem {
+                items.push(Choice {
                     dismiss_parent_on_child_accept: true,
                     ..row(
                         format!("{name} ({id})"),
@@ -58,11 +57,11 @@ pub(crate) fn providers(
     params
 }
 
-pub(crate) fn models(
-    settings: &LocalSettings,
+pub fn models(
+    current: Option<&SubagentModel>,
     provider: String,
     choices: Result<Vec<ModelPreset>, String>,
-) -> SelectionViewParams {
+) -> Menu {
     let mut items = Vec::new();
     let notice = match choices {
         Ok(models) => {
@@ -71,10 +70,10 @@ pub(crate) fn models(
                     && model.multi_agent_version
                         != Some(codex_protocol::protocol::MultiAgentVersion::Disabled)
             }) {
-                let selected = settings.subagent_model.as_ref().is_some_and(|choice| {
+                let selected = current.is_some_and(|choice| {
                     choice.provider == provider && choice.model == preset.model
                 });
-                items.push(SelectionItem {
+                items.push(Choice {
                     search_value: Some(format!("{} {}", preset.display_name, preset.model)),
                     description: (preset.display_name != preset.model)
                         .then(|| preset.model.clone()),
@@ -94,18 +93,14 @@ pub(crate) fn models(
         Err(err) => Some(err),
     };
     let mut params = view(Subagent, items);
-    params.view_id = Some("fork-subagent-model");
-    params.title = Some(format!("Subagent model for {provider}"));
+    params.view_id = "fork-subagent-model";
+    params.title = format!("Subagent model for {provider}");
     params.is_searchable = true;
     params.subtitle = notice;
     params
 }
 
-pub(crate) fn rules(
-    settings: &LocalSettings,
-    provider: String,
-    model: String,
-) -> SelectionViewParams {
+pub fn rules(current: Option<&SubagentModel>, provider: String, model: String) -> Menu {
     let items = [
         (Mode::Prefer, "Suggest this model to the parent"),
         (
@@ -121,8 +116,8 @@ pub(crate) fn rules(
             model: model.clone(),
             mode,
         };
-        let selected = settings.subagent_model.as_ref() == Some(&choice);
-        SelectionItem {
+        let selected = current == Some(&choice);
+        Choice {
             description: Some(description.into()),
             ..row(
                 label(Some(mode)),
@@ -134,7 +129,7 @@ pub(crate) fn rules(
     })
     .collect();
     let mut params = view(Subagent, items);
-    params.view_id = Some("fork-subagent-rule");
+    params.view_id = "fork-subagent-rule";
     params.subtitle = Some(format!("{provider} · {model} · All chats"));
     params
 }

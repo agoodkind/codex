@@ -5342,6 +5342,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-settings"
+version = "0.180.0"
+dependencies = [
+ "codex-config",
+ "codex-protocol",
+ "color-eyre",
+ "serde_json",
+ "tokio",
+ "toml_edit 0.24.0+spec-1.1.0",
+]
+
+[[package]]
 name = "codex-shell-command"
 version = "0.180.0"
 dependencies = [
@@ -5705,6 +5717,7 @@ dependencies = [
  "codex-rollout",
  "codex-sandboxing",
  "codex-secrets",
+ "codex-settings",
  "codex-shell-command",
  "codex-skills",
  "codex-state",

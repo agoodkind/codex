@@ -24,6 +24,7 @@ workspace = true
 [dependencies]
 codex-image-preview = { workspace = true }
 codex-prompt-suggestions = { workspace = true }
+codex-settings = { workspace = true }
 codex-status-format = { workspace = true }
 codex-terminal-resume = { workspace = true }
 codex-transcript-format = { workspace = true }

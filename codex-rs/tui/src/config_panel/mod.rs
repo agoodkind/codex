@@ -5,6 +5,7 @@
 
 // [ag] Additional settings and child editors.
 pub(crate) mod fork;
+use fork::PanelPage as _;
 mod input;
 #[cfg(target_os = "macos")]
 pub(crate) mod keychain;
@@ -170,24 +171,13 @@ impl ConfigEditorHandoff {
 
 impl ConfigEditor {
     pub(crate) fn requires_workspace(self) -> bool {
-        use fork::Page;
-        matches!(
-            self,
-            Self::CurrentModel
-                | Self::ModelProviders
-                | Self::ReasoningSummary
-                | Self::Fork(
-                    Page::Questions
-                        | Page::Compaction
-                        | Page::Subagent
-                        | Page::Background
-                        | Page::ModelPicker
-                        | Page::TitleModel
-                        | Page::SuggestionModel
-                        | Page::Provider
-                        | Page::SharedModel
-                )
-        )
+        match self {
+            Self::Fork(page) => page.requires_workspace(),
+            _ => matches!(
+                self,
+                Self::CurrentModel | Self::ModelProviders | Self::ReasoningSummary
+            ),
+        }
     }
 
     fn value(self, tui: &Tui, status: &ConfigPanelStatus) -> ConfigSettingValue {
