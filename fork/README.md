@@ -997,13 +997,13 @@ Fork Rust tests:
 | [Startup question and retry](../codex-rs/tui/src/config_panel/keychain.rs) | `ag_startup_requires_explicit_consent_for_keychain_access`, `ag_keychain_picker_defaults_to_postponing_the_request` |
 | [Keychain settings](../codex-rs/tui/src/config_panel/config_panel_tests.rs) | `ag_keychain_access_opens_from_configuration_search` |
 | [Question tool selection](../codex-rs/core/src/tools/spec_plan_tests.rs) | `ag_blocking_questions_only_register_the_direct_picker` |
-| [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/mod.rs) | `ag_blocking_picker_waits_past_the_answer_timeout`, `ag_restart_restores_only_the_pending_answer_without_submitting` |
+| [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/tests/fork.rs) | `ag_blocking_picker_waits_past_the_answer_timeout`, `ag_restart_restores_only_the_pending_answer_without_submitting` |
 | [Asynchronous answers](../codex-rs/tui/src/bottom_pane/questions_tests.rs) | `ag_cli_restart_keeps_the_open_async_answer` |
-| [Tool form drafts](../codex-rs/tui/src/bottom_pane/mcp_server_elicitation.rs) | `ag_cli_restart_restores_the_matching_mcp_form` |
+| [Tool form drafts](../codex-rs/tui/src/bottom_pane/mcp_server_elicitation/tests/fork.rs) | `ag_cli_restart_restores_the_matching_mcp_form` |
 | [Request diagnostics](../codex-rs/tui/src/app/tests/request_failure_tests.rs) | `ag_request_failure_shows_and_logs_side_chat_owner_and_server_details`, `ag_request_failure_reports_settings_cause_without_guessing_from_update_state` |
 | [Desktop tool host](../codex-rs/codex-mcp/src/connection_manager/browser_host_tests.rs) | `ag_only_chatgpt_local_chrome_registration_uses_host`, `ag_desktop_host_selects_only_official_sky_commands`, `ag_desktop_host_rejects_non_openai_signature`, `ag_desktop_host_routes_concurrent_tools_by_server`, `ag_browser_host_reuses_chat_and_routes_approvals`, `ag_browser_host_streams_bytes_and_reports_disconnects` |
 | [MCP discovery and file verification](../codex-rs/codex-mcp/src/resource_client/commands/tests.rs) | `ag_prompt_pages_preserve_parameters_and_assistant_messages`, `ag_mcp_skill_rejects_modified_supporting_files` |
-| [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
+| [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common/tests/fork.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
 | [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |
 | [MCP invocation and replay](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft`, `ag_mcp_replay_restores_only_the_original_draft`, `ag_mcp_replay_keeps_quoted_guides`, `ag_mcp_ide_context_keeps_the_command_editable` |
 | [MCP menu and reload commands](../codex-rs/tui/src/chatwidget/tests/mcp_menu_tests.rs) | `ag_mcp_commands_work_in_main_and_side_chats` |
@@ -1021,7 +1021,7 @@ Fork Rust tests:
 | [Live turn eligibility](../codex-rs/tui/src/chatwidget/prompt_suggestions_tests.rs) | `ag_prompt_suggestion_follows_completed_and_failed_live_turns_once`, `ag_suggest_uses_guidance_only_for_the_requested_draft`, `ag_resumed_turn_suggests_after_a_plan_while_typing` |
 | [Prompt recall lookup](../codex-rs/message-history/src/tests.rs) | `ag_thread_lookup_excludes_other_conversations` |
 | [Prompt recall and search responses](../codex-rs/tui/src/app/tests.rs) | `ag_history_lookups_return_only_the_requesting_thread` |
-| [Prompt recall navigation](../codex-rs/tui/src/bottom_pane/chat_composer_history.rs) | `ag_navigation_recalls_only_the_current_conversation`, `ag_search_requests_a_foreign_newest_row_once`, `ag_unavailable_history_can_be_retried` |
+| [Prompt recall navigation](../codex-rs/tui/src/bottom_pane/chat_composer_history/tests/fork.rs) | `ag_navigation_recalls_only_the_current_conversation`, `ag_search_requests_a_foreign_newest_row_once`, `ag_unavailable_history_can_be_retried` |
 | [Prompt recall at startup](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_initial_prompt_recall_excludes_other_conversations` |
 | [Composer mentions and draft stashing](../codex-rs/tui/src/bottom_pane/chat_composer/fork/tests.rs) | `ag_chat_mentions_browse_and_filter_the_same_chat`, `ag_stash_restores_a_rich_draft_after_sending_another_message`, `ag_stash_flushes_typing_and_preserves_history_search_navigation`, `ag_stash_hint_uses_the_configured_key_and_protects_both_drafts`, `ag_switching_chats_keeps_stashed_drafts_separate`, `ag_cli_restart_restores_stashed_images_in_active_and_parked_chats` |
 | [Stash after clearing a chat](../codex-rs/tui/src/app/tests/view_routing_tests.rs) | `ag_clear_keeps_independent_stashes_in_both_chats` |
@@ -1038,7 +1038,7 @@ Fork Rust tests:
 | [Local history at startup](../codex-rs/app-server/tests/suite/v2/ag_local_startup.rs) | Codex checks ownership and indexes new chats before their first turn. |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | Reports the saved chat ID and folder from project and home directories and checks executable locations. |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
-| [Launch overrides](../codex-rs/utils/cli/src/config_override.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
+| [Launch overrides](../codex-rs/utils/cli/src/config_override/tests/fork.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
 | [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification`, `ag_open_terminal_waits_for_the_config_and_then_restarts`, `ag_open_terminal_detects_consecutive_replacements_at_the_same_path`, `ag_restart_rejects_a_file_replaced_during_verification` |
 | [Configuration check before an update](../codex-rs/app-server-daemon/src/fork_release/config_check_tests.rs) | `ag_config_check_reports_the_reason_without_quoting_the_file`, `ag_config_check_separates_a_crash_from_a_rejected_config`, `ag_config_rejection_expires_when_the_file_or_release_changes` |
 | [Installation with a rejected configuration](../codex-rs/tui/src/fork_update/tests.rs) | `ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads` |
@@ -1048,6 +1048,8 @@ Fork Rust tests:
 | [Shared macOS installation](../codex-rs/app-server-daemon/src/fork_release/stable/tests.rs) | `ag_shared_install_migrates_and_replaces_twice_at_the_same_path`, `ag_invalid_candidate_leaves_the_current_package_runnable`, `ag_signed_packages_keep_the_running_daemon_path` |
 | [Update ownership](../codex-rs/app-server-daemon/src/update_loop/owner_tests.rs) | `ag_running_updater_installs_releases_that_terminals_find`, `ag_new_release_request_advances_the_check_but_keeps_retry_delays` |
 | [Daemon lifecycle](../codex-rs/daemon-lifecycle/src/tests.rs) | The tests check which process may replace the daemon and when an interrupted update may resume queued turns. |
+| [Turn permits](../codex-rs/request-admission/src/turn/tests.rs) | The tests check when a local turn can start during an update. |
+| [Git command directory](../codex-rs/shell-command/src/branch/tests.rs) | The tests check repository selection for single commands and reject multiple commands. |
 | [Request admission](../codex-rs/request-admission/src/tests.rs) | Opening a chat during an update still requires a separate check before starting a turn. |
 | [Request routing](../codex-rs/app-server/src/message_processor/admission/tests.rs) | The tests check that queued changes and new turns use the original chat’s writer. |
 | [Recovery during reconnect](../codex-rs/app-server/src/request_processors/thread_processor/pending_recovery.rs) | `ag_recovery_waits_for_only_the_requested_chat` |
@@ -1067,7 +1069,7 @@ Fork Rust tests:
 | [Unattended chat lock scan](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts` |
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
 | [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_counts_only_time_spent_waiting`, `ag_update_interruption_replays_the_recorded_version`, `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_history_reload_and_overlapping_pages_do_not_repeat_update_notices`, `ag_restart_defers_only_the_reconnecting_turn_until_completion`, `ag_daemon_reconnect_keeps_the_open_chat_until_replay` |
-| [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
+| [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh/tests/fork.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
 | [Task tools after a CLI restart and daemon deduplication](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers`, `ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cloud_read_thread` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
 | [Chat picker](../codex-rs/tui/src/bottom_pane/mentions_v2/popup/fork/tests.rs) | `ag_identical_chat_titles_insert_the_selected_thread`, `ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference`, `ag_chat_mentions_warning_keeps_other_results_selectable` |
@@ -1084,7 +1086,7 @@ Fork Rust tests:
 | [Update notice spacing and draft restoration](../codex-rs/tui/src/chatwidget/rendering/update_notice/tests.rs) | `ag_restart_countdown_replaces_the_composer_only_during_restart`, `ag_update_result_expires_beside_the_background_terminal_count` |
 | [Restart timing](../codex-rs/restart-policy/src/tests.rs) | The tests check the countdown deadline, repeated postponement and when the terminal can accept input or save a snapshot. They also verify draft order and the identity of restored forms. |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
-| [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |
+| [Input during restart](../codex-rs/tui/src/tui/event_stream/tests/fork.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |
 | [Find during restart](../codex-rs/tui/src/transcript_view/search_tests.rs) | `ag_background_restart_restores_find_after_history_changes` |
 | [Replacement startup](../codex-rs/tui/src/cli_restart/launcher.rs) | `ag_background_restart_retries_failed_start_only_on_socket_change` |
 | [CLI replacement](../codex-rs/cli-replacement/src/tests.rs) | The tests cover version read errors, configuration retries and reopening the previous CLI. |
@@ -1111,14 +1113,14 @@ Fork Rust tests:
 | Internal Git commands | `ag_git_uses_the_turn_environment_before_command_overrides` |
 | [Hooks](../codex-rs/hooks/src/engine/mod_tests.rs) | `ag_hook_uses_its_turn_environment` |
 | [Blocked shell commands](../codex-rs/hooks/src/events/pre_tool_use/tests/fork_tests.rs) | `ag_only_blocked_shell_notifications_include_the_original_command` |
-| [Terminal selection](../codex-rs/tui/src/app_server_session.rs) | `ag_prompt_hook_context_only_sends_user_selected_local_values` |
+| [Terminal selection](../codex-rs/tui/src/app_server_session/tests/fork.rs) | `ag_prompt_hook_context_only_sends_user_selected_local_values` |
 | [Prompt context](../codex-rs/core/src/session/turn_input_tests.rs) | `ag_prompt_hook_context_stays_with_the_live_input` |
-| [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
+| [MCP refresh](../codex-rs/codex-mcp/src/runtime/tests/fork.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
 | [MCP commands](../codex-rs/mcp-commands/src/tests.rs) | The tests cover skill visibility, prompt arguments and message ordering. |
 | [MCP routing](../codex-rs/mcp-routing/src/tests.rs) | The tests check registration changes, local launch settings and project overrides. |
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
-| [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
+| [MCP processes and headers](../codex-rs/rmcp-client/src/utils/tests/fork.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
 | [Update package selection](../codex-rs/daemon-updates/src/tests.rs) | `ag_manifest_selects_only_the_requested_archive` |
 | [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures`, `ag_release_verification_preserves_failure_kinds` |
 | [Shared GitHub requests](../codex-rs/app-server-daemon/src/fork_release/shared/tests.rs) | `ag_terminals_and_daemon_share_one_manifest_per_minute`, `ag_failed_checks_share_retry_after_and_recover`, `ag_interrupted_check_releases_lock_but_preserves_attempt` |
@@ -1134,7 +1136,7 @@ Fork Rust tests:
 | [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update`, `ag_offline_recovery_checks_writer_phase_and_owner` |
 | [Unresponsive daemon on Apple silicon](../codex-rs/app-server-daemon/src/update_loop/offline_live_tests.rs) | `ag_offline_live_update` runs the updater with two isolated packages and a separate client that controls the original daemon. |
 | [CLI installation confirmation](../codex-rs/cli/src/daemon_install_tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
-| [Restart confirmation](../codex-rs/app-server-daemon/src/client.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_promote_sends_pid_to_successor_socket` |
+| [Restart confirmation](../codex-rs/app-server-daemon/src/client/tests/fork.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_promote_sends_pid_to_successor_socket` |
 | [macOS daemon scheduling](../codex-rs/arg0/src/macos_qos/tests.rs) | `ag_macos_daemon_workers_run_interactively`, `ag_macos_other_commands_keep_their_priority` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice`, `ag_rollback_accepts_input_until_the_private_daemon_is_idle` |
 | [Client notifications](../codex-rs/tui/src/app/tests/backend_event_tests.rs) | `ag_update_notice_tracks_daemon_events`, `ag_thread_update_locks_only_the_affected_chat_and_preserves_its_draft`, `ag_update_keeps_read_only_exit_keys_available`, `ag_handoff_keeps_the_live_editor_and_ignores_the_source_close`, `ag_handoff_shows_the_update_notice_only_for_the_affected_writer` |
@@ -1147,10 +1149,10 @@ Fork Rust tests:
 | [Continuation retries](../codex-rs/app-server/src/request_processors/daemon_continuation_tests.rs) | `ag_recovery_checks_latest_turn_before_submission`, `ag_recovery_rechecks_user_interruption_on_retry`, `ag_recovery_stops_retrying_after_success` |
 | [Fork source](../codex-rs/session-fork-policy/src/source/tests.rs) | The tests check which requests may copy a live chat and when a child inherits the parent model. |
 | [Side chat promotion](../codex-rs/session-fork-policy/src/tests.rs) | The client checks the parent ID before it accepts or cleans up a new chat. |
-| [Recovery candidates](../codex-rs/app-server-transport/src/daemon_recovery.rs) | `ag_cutover_keeps_only_untransferred_threads` |
+| [Recovery candidates](../codex-rs/app-server-transport/src/daemon_recovery/tests.rs) | `ag_cutover_keeps_only_untransferred_threads` |
 | [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts`, `ag_idle_update_waits_for_the_result_receipt` |
 | [Pending agent messages](../codex-rs/core/src/session/input_queue/tests/fork.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
-| [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
+| [Server notifications](../codex-rs/app-server/src/outgoing_message/tests/fork.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
 | [Receipt decisions](../codex-rs/update-receipts/src/tests.rs) | The tests cover ambiguous history, partial confirmations and the interrupted turn ID on a recovery request. |
 | [Delivery checks](../codex-rs/tui/src/app_server_session/update_receipts_tests.rs) | `ag_local_update_scans_queue_and_settled_turns_by_id`, `ag_local_update_does_not_steer_an_unrelated_turn`, `ag_local_update_start_requires_idle_and_complete_history` |
@@ -1165,7 +1167,7 @@ Fork Rust tests:
 | [Queue shortcuts and transcript navigation](../codex-rs/tui/src/app/tests/queue_keys.rs) | `ag_empty_enter_interrupts_the_active_turn_after_resume`, `ag_empty_composer_handles_queue_keys_before_transcript_navigation` |
 | [Taking back a steer](../codex-rs/app-server/tests/suite/v2/turn_steer_withdraw.rs) | `ag_withdrawn_steer_never_reaches_the_model` |
 | [Temporary follow-ups](../codex-rs/tui/src/chatwidget/tests/composer_submission.rs) | `ag_live_temporary_follow_up_waits_in_the_terminal` |
-| [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
+| [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission/fork_tests.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
 | [Status menu](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_labels_the_side_chat_id_on_the_session_tab`, `ag_status_shows_the_server_running_this_conversation`, `ag_status_uses_rendered_usage_link_and_scrolls_wrapped_rows` |
 | [Status clicks and text selection](../codex-rs/tui/src/app/owned_transcript_tests.rs) | `ag_status_clicks_switch_tabs_and_copy_fields_while_drags_select_text` |
 | [Tool availability](../codex-rs/tool-policy/src/tests.rs) | The tests check which tools, model overrides and question modes each session can use. |

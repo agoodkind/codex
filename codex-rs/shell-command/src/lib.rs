@@ -7,6 +7,7 @@ mod startup;
 pub use startup::shell_startup_script;
 
 pub mod bash;
+pub mod branch; // [ag]
 pub(crate) mod command_safety;
 pub mod parse_command;
 pub mod powershell;

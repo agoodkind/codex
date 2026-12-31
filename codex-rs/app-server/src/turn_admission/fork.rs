@@ -2,26 +2,40 @@
 
 use super::*;
 
-// [ag] During an update, clients can still attach and answer a running turn.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Pause {
-    Workspace,
-    Rolling,
-    Updating,
-    Restarting,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum ChatRequest {
-    Start,
-    Continue,
-    CoreStart,
-}
+pub(crate) use codex_request_admission::turn::ChatRequest;
+pub(crate) use codex_request_admission::turn::Pause;
 
 pub(crate) fn updating_error() -> JSONRPCErrorError {
     let mut error = invalid_request("Update in progress, please wait.");
     error.data = Some(serde_json::json!({ "reason": "serverUpdating" }));
     error
+}
+
+impl AdmissionState {
+    pub(super) fn track_request(
+        &mut self,
+        allow: bool,
+        local: Option<(ThreadId, ChatRequest)>,
+    ) -> Result<Option<(ThreadId, ChatRequest)>, JSONRPCErrorError> {
+        use codex_request_admission::turn::Decision;
+        let requests = local.and_then(|(id, _)| self.local.get_mut(&id));
+        let action = codex_request_admission::turn::during_update(
+            self.pause.as_ref(),
+            allow,
+            local.map(|(_, kind)| kind),
+            requests.as_ref().map(|r| r.starts),
+        );
+        match action {
+            Decision::Admit => Ok(None),
+            Decision::Reject => Err(updating_error()),
+            Decision::Track => {
+                let requests = requests.ok_or_else(updating_error)?;
+                requests.active += 1;
+                requests.starts += usize::from(matches!(local, Some((_, ChatRequest::Start))));
+                Ok(local)
+            }
+        }
+    }
 }
 
 impl TurnAdmission {

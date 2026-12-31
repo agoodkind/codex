@@ -78,6 +78,7 @@ readonly BUILD_ARGS=(
     -p codex-protocol
     -p codex-core
     -p codex-thread-store
+    -p codex-shell-command
     -p codex-hooks
     -p codex-mcp
     -p codex-message-history

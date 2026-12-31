@@ -16,7 +16,6 @@ use crate::error_code::server_draining_error;
 mod fork;
 pub(crate) use fork::ChatRequest;
 use fork::Pause;
-use fork::updating_error;
 
 #[derive(Debug, Default)]
 struct AdmissionState {
@@ -105,21 +104,7 @@ impl TurnAdmission {
         if state.closed || state.pause == Some(Pause::Restarting) {
             return Err(server_draining_error());
         }
-        let tracked = match (&state.pause, local) {
-            (Some(Pause::Rolling), Some((id, kind))) => {
-                let requests = state.local.get_mut(&id).ok_or_else(updating_error)?;
-                if kind == ChatRequest::CoreStart && requests.starts == 0 {
-                    return Err(updating_error());
-                }
-                requests.active += 1;
-                requests.starts += usize::from(kind == ChatRequest::Start);
-                local
-            }
-            (Some(Pause::Updating | Pause::Rolling), _) if !allow_during_update => {
-                return Err(updating_error());
-            }
-            _ => None,
-        };
+        let tracked = state.track_request(allow_during_update, local)?;
         if state.pause == Some(Pause::Workspace) {
             return Err(invalid_request(
                 "Workspace change in progress; retry when it completes",

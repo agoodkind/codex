@@ -3,6 +3,7 @@
 //! describe the request but cannot identify a particular wait.
 
 mod pending;
+mod transfer; // [ag]
 
 use super::PendingUserInput;
 use super::Session;
@@ -68,13 +69,7 @@ impl CodexThread {
         let id = request.reply_id?;
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.permissions.bind(id)?;
-        let mut reply = ReplyTo::new(self, id, closed, Answer::Permissions);
-        if let Some(task) = active.as_ref()?.running() {
-            reply.transferred = Some(super::turn_suspension::question::transferred(
-                &task.turn_context,
-            ));
-        }
-        Some(reply)
+        Some(ReplyTo::new(self, id, closed, Answer::Permissions).with_transfer(active.as_ref()?))
     }
 
     /// Bind once, while the original question is still pending.
@@ -85,13 +80,7 @@ impl CodexThread {
         let id = request.reply_id?;
         let active = self.session.active_turn.lock().await;
         let closed = active.as_ref()?.prompts.questions.bind(id)?;
-        let mut reply = ReplyTo::new(self, id, closed, Answer::Question);
-        if let Some(task) = active.as_ref()?.running() {
-            reply.transferred = Some(super::turn_suspension::question::transferred(
-                &task.turn_context,
-            ));
-        }
-        Some(reply)
+        Some(ReplyTo::new(self, id, closed, Answer::Question).with_transfer(active.as_ref()?))
     }
 }
 
