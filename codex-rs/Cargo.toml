@@ -46,6 +46,7 @@ members = [
     "status-format",
     "terminal-resume",
     "transcript-format",
+    "turn-recovery",
     "connectors",
     "config",
     "config-schema",
@@ -247,6 +248,7 @@ codex-settings = { path = "settings" }
 codex-status-format = { path = "status-format" }
 codex-terminal-resume = { path = "terminal-resume" }
 codex-transcript-format = { path = "transcript-format" }
+codex-turn-recovery = { path = "turn-recovery" }
 codex-config = { path = "config" }
 codex-connectors = { path = "connectors" }
 codex-agent-message-board-client = { path = "agent-message-board-client" }

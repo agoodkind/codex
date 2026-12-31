@@ -30,6 +30,7 @@ readonly BUILD_ARGS=(
     -p codex-status-format
     -p codex-terminal-resume
     -p codex-transcript-format
+    -p codex-turn-recovery
     -p codex-app-server
     -p codex-app-server-daemon
     -p codex-app-server-transport

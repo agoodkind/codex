@@ -2,38 +2,23 @@
 
 use super::VerifiedTurn;
 use codex_app_server_transport::daemon_recovery::InterruptedTurn;
-use codex_app_server_transport::daemon_recovery::UpgradeContext;
 use codex_core::active_turn_record::Recorder;
 use codex_core::config::Config;
 use codex_extension_api::ThreadStartInput;
 use codex_protocol::ThreadId;
-use serde::Deserialize;
-use serde::Serialize;
+use codex_turn_recovery::Predecessor;
+use codex_turn_recovery::Saved;
+use codex_turn_recovery::should_register;
 use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-#[derive(Serialize, Deserialize)]
-struct Saved {
-    writer: String,
-    thread_id: ThreadId,
-    turn_id: String,
-    turn: InterruptedTurn,
-}
-
 pub(crate) struct TurnRecovery {
     home: PathBuf,
     writer: String,
     predecessor: OnceLock<Predecessor>,
-}
-
-struct Predecessor {
-    writer: String,
-    update_id: String,
-    exited_ms: u64,
-    transferred: HashSet<String>,
 }
 
 impl TurnRecovery {
@@ -55,15 +40,8 @@ impl TurnRecovery {
         })
     }
 
-    pub(crate) fn should_register(
-        ephemeral: bool,
-        session_source: &codex_protocol::protocol::SessionSource,
-    ) -> bool {
-        !ephemeral && !session_source.is_non_root_agent()
-    }
-
     pub(crate) fn register(&self, input: &ThreadStartInput<'_, Config>) {
-        if !Self::should_register(input.config.ephemeral, input.session_source) {
+        if !should_register(input.config.ephemeral, input.session_source) {
             return;
         }
         let writer = self.writer.clone();
@@ -133,36 +111,3 @@ impl TurnRecovery {
         Ok(saved.for_writer(source, thread_id, expected))
     }
 }
-
-impl Saved {
-    fn for_writer(
-        self,
-        source: &Predecessor,
-        id: ThreadId,
-        expected: Option<&str>,
-    ) -> Option<VerifiedTurn> {
-        if self.writer != source.writer
-            || self.thread_id != id
-            || self.turn_id != self.turn.turn_id
-            || expected.is_some_and(|turn| turn != self.turn_id)
-            || self.turn.local_environment.is_none()
-        {
-            return None;
-        }
-        let mut turn = self.turn;
-        turn.upgrade = Some(UpgradeContext {
-            update_id: source.update_id.clone(),
-            thread_id: id.to_string(),
-            settings: serde_json::Value::Null,
-            operations: Vec::new(),
-            children: Vec::new(),
-        });
-        Some(VerifiedTurn {
-            turn,
-            exited_ms: source.exited_ms,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests;

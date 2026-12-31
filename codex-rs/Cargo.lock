@@ -2242,6 +2242,7 @@ dependencies = [
  "codex-state",
  "codex-thread-store",
  "codex-tools",
+ "codex-turn-recovery",
  "codex-uds",
  "codex-user-verification",
  "codex-utils-absolute-path",
@@ -5842,6 +5843,23 @@ version = "0.180.0"
 dependencies = [
  "codex-protocol",
  "pretty_assertions",
+]
+
+[[package]]
+name = "codex-turn-recovery"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "codex-app-server-protocol",
+ "codex-app-server-transport",
+ "codex-exec-server",
+ "codex-history",
+ "codex-protocol",
+ "codex-secrets",
+ "codex-utils-absolute-path",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
