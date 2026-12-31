@@ -59,9 +59,14 @@ pub(crate) fn isolate_structured_request(
     source: Option<&codex_protocol::protocol::ThreadSource>,
 ) {
     if options.config.ephemeral
-        && matches!(source.map(|source| source.as_str()), Some("prompt_suggestion" | "thread_title" | "system"))
+        && matches!(
+            source.map(|source| source.as_str()),
+            Some("prompt_suggestion" | "thread_title" | "system")
+        )
     {
-        options.thread_extension_init.insert(codex_core::McpServersDisabled);
+        options
+            .thread_extension_init
+            .insert(codex_core::McpServersDisabled);
     }
 }
 

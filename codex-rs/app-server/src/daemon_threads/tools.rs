@@ -131,9 +131,15 @@ pub(crate) async fn execute(
     tool_name: &str,
     arguments: Value,
 ) -> ToolOutput {
-    match execute_inner(handles, caller_thread_id, caller_turn_id, tool_name, arguments)
-        .await
-        .and_then(response::serialize)
+    match execute_inner(
+        handles,
+        caller_thread_id,
+        caller_turn_id,
+        tool_name,
+        arguments,
+    )
+    .await
+    .and_then(response::serialize)
     {
         Ok(text) => ToolOutput {
             text,
@@ -398,8 +404,8 @@ async fn execute_inner(
         "fork_thread" => {
             let arguments: ForkArguments = parse_arguments(arguments)?;
             let target_id_str = arguments.thread_id.unwrap_or_else(|| caller_id_str.clone());
-            let target_id =
-                ThreadId::from_string(&target_id_str).map_err(|err| format!("invalid threadId: {err}"))?;
+            let target_id = ThreadId::from_string(&target_id_str)
+                .map_err(|err| format!("invalid threadId: {err}"))?;
             let thread = handles
                 .thread_processor
                 .daemon_read_thread(ThreadReadParams {
@@ -589,8 +595,7 @@ async fn execute_inner(
                     return Err("wait_threads received duplicate target tasks".to_string());
                 }
                 if let Ok(target_uuid) = ThreadId::from_string(&target.thread_id) {
-                    target_watchers
-                        .push(handles.thread_watch_manager.subscribe(target_uuid).await);
+                    target_watchers.push(handles.thread_watch_manager.subscribe(target_uuid).await);
                 }
             }
             let deadline = Instant::now() + Duration::from_millis(timeout_ms);
@@ -618,10 +623,12 @@ async fn execute_inner(
                             / (arguments.targets.len() - index) as u32;
                     match tokio::time::timeout_at(
                         target_deadline,
-                        handles.thread_processor.daemon_read_thread(ThreadReadParams {
-                            thread_id: target.thread_id.clone(),
-                            include_turns: false,
-                        }),
+                        handles
+                            .thread_processor
+                            .daemon_read_thread(ThreadReadParams {
+                                thread_id: target.thread_id.clone(),
+                                include_turns: false,
+                            }),
                     )
                     .await
                     {
@@ -649,10 +656,12 @@ async fn execute_inner(
                             } else {
                                 tokio::time::timeout_at(
                                     target_deadline,
-                                    handles.thread_processor.daemon_read_thread(ThreadReadParams {
-                                        thread_id: thread.id.clone(),
-                                        include_turns: true,
-                                    }),
+                                    handles
+                                        .thread_processor
+                                        .daemon_read_thread(ThreadReadParams {
+                                            thread_id: thread.id.clone(),
+                                            include_turns: true,
+                                        }),
                                 )
                                 .await
                                 .ok()
@@ -793,7 +802,10 @@ async fn execute_inner(
                                             "status": status
                                         })),
                                         ThreadItemPayload::DynamicToolCall {
-                                            id, tool, status, ..
+                                            id,
+                                            tool,
+                                            status,
+                                            ..
                                         } => Some(json!({
                                             "id": id,
                                             "turnId": turn.id,
@@ -802,7 +814,10 @@ async fn execute_inner(
                                             "status": status
                                         })),
                                         ThreadItemPayload::CollabAgentToolCall {
-                                            id, tool, status, ..
+                                            id,
+                                            tool,
+                                            status,
+                                            ..
                                         } => Some(json!({
                                             "id": id,
                                             "turnId": turn.id,
@@ -864,9 +879,8 @@ async fn execute_inner(
                                 break;
                             }
                         }
-                        Ok(Err(err)) => {
-                            errors.push(json!({"threadId": target.thread_id, "message": err.message}))
-                        }
+                        Ok(Err(err)) => errors
+                            .push(json!({"threadId": target.thread_id, "message": err.message})),
                         Err(_) => errors.push(json!({
                             "threadId": target.thread_id,
                             "message": "Timed out while reading task status"
@@ -888,9 +902,7 @@ async fn execute_inner(
                     tokio::time::sleep_until(refresh_at).await;
                 } else {
                     let any_change = futures::future::select_all(
-                        target_watchers
-                            .iter_mut()
-                            .map(|rx| rx.changed().boxed()),
+                        target_watchers.iter_mut().map(|rx| rx.changed().boxed()),
                     );
                     let _ = tokio::time::timeout_at(refresh_at, any_change).await;
                 }

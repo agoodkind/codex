@@ -82,4 +82,5 @@ pub(crate) struct WidgetForkState {
     pub(in crate::chatwidget) provider_limits: provider_limits::ProviderLimits,
     pub(crate) background_usage: crate::token_usage::BackgroundUsage,
     pub(crate) side_storage: Option<crate::app_server_session::SideChatStorage>,
+    pub(crate) cyber_retry_turn: bool,
 }

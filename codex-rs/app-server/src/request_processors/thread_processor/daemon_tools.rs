@@ -222,8 +222,8 @@ impl ThreadRequestProcessor {
             "codex_threads/create_thread",
         )
         .await?;
-        let thread_id = reserved_thread_id
-            .unwrap_or_else(|| self.thread_manager.reserve_thread_id());
+        let thread_id =
+            reserved_thread_id.unwrap_or_else(|| self.thread_manager.reserve_thread_id());
         let mut start_options = offline_history::start_options(config, self.offline_history);
         start_options.reserved_thread_id = Some(thread_id);
         let new_thread = self

@@ -1358,8 +1358,7 @@ pub(crate) fn parse_delegated_tool_output(item: &ThreadItemPayload) -> Option<(S
     if !matches!(
         namespace.as_deref(),
         Some(NAMESPACE | DAEMON_NAMESPACE | "codex_app")
-    )
-        || !matches!(name.as_str(), "create_thread" | "send_message_to_thread")
+    ) || !matches!(name.as_str(), "create_thread" | "send_message_to_thread")
     {
         return None;
     }

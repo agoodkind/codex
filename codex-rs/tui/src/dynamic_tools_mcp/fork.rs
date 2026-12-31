@@ -19,8 +19,8 @@ pub(crate) async fn probe_daemon_chat_tools(handle: &AppServerRequestHandle) -> 
     if matches!(handle, AppServerRequestHandle::Cloud(_)) {
         return false;
     }
-    let request = handle.request_typed::<ListMcpServerStatusResponse>(
-        ClientRequest::McpServerStatusList {
+    let request =
+        handle.request_typed::<ListMcpServerStatusResponse>(ClientRequest::McpServerStatusList {
             request_id: RequestId::String(format!("daemon-chat-tools-{}", Uuid::new_v4())),
             params: ListMcpServerStatusParams {
                 thread_id: None,
@@ -31,8 +31,7 @@ pub(crate) async fn probe_daemon_chat_tools(handle: &AppServerRequestHandle) -> 
                 cursor: None,
                 limit: None,
             },
-        },
-    );
+        });
     let Ok(Ok(response)) = tokio::time::timeout(DAEMON_PROBE_TIMEOUT, request).await else {
         return false;
     };
@@ -132,5 +131,8 @@ pub(super) fn bind_or_resume(
     token
 }
 
-#[cfg(all(test, any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
 mod tests;

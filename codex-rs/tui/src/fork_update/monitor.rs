@@ -144,7 +144,10 @@ fn package_version(root: &Path, executable: &Path) -> Result<String> {
 }
 
 fn selected(root: &Path) -> Result<PathBuf> {
-    Ok(root.join("current").canonicalize()?.join(install::ENTRYPOINT))
+    Ok(root
+        .join("current")
+        .canonicalize()?
+        .join(install::ENTRYPOINT))
 }
 
 fn managed_executable(root: &Path, executable: &Path, running: &str) -> bool {

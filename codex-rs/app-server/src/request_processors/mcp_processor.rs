@@ -600,11 +600,9 @@ impl McpRequestProcessor {
                     .resolve_server_key(name, params.environment_id.as_deref())
             });
             (keys, next_cursor) = status_page(
-                servers.keys().chain(
-                    page_statuses
-                        .keys()
-                        .filter(|key| !omit_daemon_threads || key.name() != crate::daemon_threads::NAMESPACE),
-                ),
+                servers.keys().chain(page_statuses.keys().filter(|key| {
+                    !omit_daemon_threads || key.name() != crate::daemon_threads::NAMESPACE
+                })),
                 selected.as_ref(),
                 &params,
             )?;

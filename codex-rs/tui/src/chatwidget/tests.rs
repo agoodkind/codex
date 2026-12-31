@@ -292,6 +292,7 @@ mod program_status;
 // [ag] Test the weekly quota in the status line for third-party providers.
 mod provider_weekly_quota;
 // [ag] Take back or send the messages that wait behind a running turn.
+mod policy_notice; // [ag] Verify guidance when enrollment cannot enable the selected model.
 mod queue_keys;
 #[path = "tests/rate_limit_recovery_tests.rs"]
 mod rate_limit_recovery_tests;

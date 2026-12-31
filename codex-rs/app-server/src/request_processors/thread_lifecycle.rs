@@ -23,6 +23,8 @@ use std::borrow::Cow;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+mod refusal_continuation; // [ag] Retry a cybersecurity refusal once, then continue other work.
+
 #[cfg(test)]
 #[path = "thread_listener_shutdown_tests.rs"]
 mod listener_shutdown_tests;
@@ -653,16 +655,20 @@ async fn start_listener(
                     } else {
                         None
                     };
+                    let follow_up = refusal_continuation::candidate(&event.msg);
                     apply_bespoke_event_handling(
                         event,
                         conversation_id,
                         conversation.clone(),
                         thread_manager.clone(),
-                        thread_outgoing,
+                        thread_outgoing.clone(),
                         thread_state.clone(),
                         thread_watch_manager.clone(),
                     )
                     .await;
+                    if let Some((next, done)) = follow_up {
+                        refusal_continuation::start(&conversation, next, done).await;
+                    }
                     if is_shutdown_complete {
                         break true;
                     }

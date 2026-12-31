@@ -11,6 +11,10 @@ use anyhow::Result;
 use anyhow::ensure;
 use std::io::Read;
 use std::io::Write;
+#[cfg(windows)]
+use std::net::TcpListener;
+#[cfg(windows)]
+use std::net::TcpStream;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
@@ -23,10 +27,6 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
-#[cfg(windows)]
-use std::net::TcpListener;
-#[cfg(windows)]
-use std::net::TcpStream;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
@@ -285,8 +285,7 @@ fn retry_after_socket_change<T>(alias: &Path, mut start: impl FnMut() -> Result<
     let identity = || std::fs::metadata(alias).map(|info| (info.dev(), info.ino()));
     #[cfg(not(unix))]
     let identity = || {
-        std::fs::metadata(alias)
-            .map(|info| (info.len(), info.modified().ok(), info.created().ok()))
+        std::fs::metadata(alias).map(|info| (info.len(), info.modified().ok(), info.created().ok()))
     };
     let before = identity()?;
     match start() {
@@ -627,9 +626,9 @@ fn supervise(first: Restart) -> Result<()> {
             Ok(Reopened::Candidate((new_version, started))) => {
                 #[cfg(unix)]
                 {
-                let error = replace_launcher(&next.candidate, &started.0, &started.1);
-                // Do not kill the working terminal if exec fails.
-                tracing::error!(%error, "The launcher could not replace its executable");
+                    let error = replace_launcher(&next.candidate, &started.0, &started.1);
+                    // Do not kill the working terminal if exec fails.
+                    tracing::error!(%error, "The launcher could not replace its executable");
                 }
                 previous = next.candidate.clone();
                 version = new_version;

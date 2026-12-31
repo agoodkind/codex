@@ -469,7 +469,8 @@ impl ChatWidget {
             None => ExecEndTarget::NewCell,
         };
 
-        let mut output = CommandOutput::from_execution(status, exit_code, source, aggregated_output);
+        let mut output =
+            CommandOutput::from_execution(status, exit_code, source, aggregated_output);
         output.git_branch = git_branch;
         output.activity.cwd = cwd.to_inferred_abs_path().map(|path| path.to_path_buf()); // [ag] Match related Git operations.
 
