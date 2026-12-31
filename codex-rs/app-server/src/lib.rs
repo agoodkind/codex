@@ -117,6 +117,7 @@ mod config_manager;
 mod config_manager_service;
 mod connection_cleanup;
 mod connection_rpc_gate;
+mod daemon_control; // [ag] Coordinate managed updates with the event loop.
 mod daemon_thread_recovery;
 // [ag] Daemon-owned in-process MCP server for cross-chat tools.
 mod daemon_threads;
@@ -134,7 +135,7 @@ mod filters;
 mod fs_watch;
 mod fuzzy_file_search;
 mod gateway_oauth_notifications;
-mod handoff;
+mod handoff; // [ag] Reconcile interrupted chats before accepting new requests.
 mod image_url;
 pub mod in_process;
 mod log_write_warning;
@@ -620,15 +621,7 @@ pub async fn run_main_with_transport_options(
     // [ag] Load login shell exports before recovery or Remote Control starts.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if managed_daemon {
-        let launch = codex_protocol::launch_environment::take_launch();
-        let vars = if config.permissions.allow_login_shell {
-            codex_app_server_daemon::login_environment().await?
-        } else {
-            launch?
-                .ok_or_else(|| std::io::Error::other("Missing managed daemon launch environment"))?
-        };
-        codex_protocol::launch_environment::publish(vars);
-        provider_exports::protect(&config);
+        daemon_control::load_environment(&config).await?;
     }
     let auth_manager =
         AuthManager::shared_from_config(&config, /*enable_codex_api_key_env*/ false)
@@ -777,15 +770,7 @@ pub async fn run_main_with_transport_options(
     let stderr_filter = if std::env::var_os("RUST_LOG").is_some_and(|filter| !filter.is_empty()) {
         EnvFilter::from_default_env()
     } else {
-        let mut directives = String::from("error,codex_app_server::legacy_cli=warn");
-        if runtime_options.log_dir_requested {
-            directives.push_str(",codex_app_server::log_dir=warn");
-        }
-        // [ag] Log ownership changes in the managed daemon.
-        if managed_daemon {
-            directives.push_str(",codex_app_server::handoff=info");
-        }
-        EnvFilter::new(directives)
+        daemon_control::stderr_filter(runtime_options.log_dir_requested, managed_daemon)
     };
     let stderr_fmt: StderrLogLayer = match log_format_from_env() {
         LogFormat::Json => tracing_subscriber::fmt::layer()
@@ -850,19 +835,9 @@ pub async fn run_main_with_transport_options(
     } else {
         RemoteControlPolicy::Allowed
     };
-    // [ag] The public server keeps Remote Control until it exits.
-    let public_socket = app_server_control_socket_path(codex_home.as_path())?;
-    let private_socket = public_socket.as_path().with_file_name("successor.sock");
-    let mut standby = managed_daemon
-        && std::env::var_os("CODEX_HANDOFF_SUCCESSOR").as_deref()
-            == Some(std::ffi::OsStr::new("1"))
-        && matches!(&transport, AppServerTransport::UnixSocket { socket_path } if socket_path.as_path() == private_socket);
+    let endpoint = daemon_control::Endpoint::new(codex_home.as_path(), managed_daemon, &transport)?;
     let remote_control_startup_mode = runtime_options.remote_control_startup_mode;
-    let remote_control_startup_mode = if standby {
-        RemoteControlStartupMode::DisabledEphemeral
-    } else {
-        remote_control_startup_mode
-    };
+    let remote_control_startup_mode = endpoint.startup_mode(remote_control_startup_mode);
     let remote_control_explicitly_requested =
         remote_control_startup_mode == RemoteControlStartupMode::EnabledEphemeral;
     if remote_control_explicitly_requested
@@ -926,14 +901,8 @@ pub async fn run_main_with_transport_options(
                         .is_some()
                 {
                     DaemonShutdownAccess::Managed
-                } else if managed_daemon && codex_app_server_daemon::FORK_UPDATES {
-                    // [ag] Allow the updater to stop an idle daemon on supported platforms.
-                    DaemonShutdownAccess::IdleOnly
-                } else if managed_daemon && cfg!(any(target_os = "macos", target_os = "linux")) {
-                    // [ag] Allow environment updates independently of idle restarts.
-                    DaemonShutdownAccess::EnvironmentOnly
                 } else {
-                    DaemonShutdownAccess::Disabled
+                    daemon_control::shutdown_access(managed_daemon)
                 },
                 websocket_compression,
             )
@@ -1141,13 +1110,7 @@ pub async fn run_main_with_transport_options(
         });
         processor.remote_control_processor.daemon_settings_file = daemon_settings_file;
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        if let Some(recovery) = turn_recovery {
-            processor
-                .thread_processor
-                .thread_state_manager
-                .recovery
-                .get_or_init(|| recovery);
-        }
+        daemon_control::register_recovery(&processor, turn_recovery);
         let processor = Arc::new(processor);
         let mut thread_created_rx = processor.thread_created_receiver();
         let mut running_turn_count_rx = processor.subscribe_running_assistant_turn_count();
@@ -1159,11 +1122,17 @@ pub async fn run_main_with_transport_options(
         let mut remote_control_status = remote_control_status_rx.borrow().clone();
         let transport_shutdown_token = transport_shutdown_token.clone();
         async move {
-            let _ = private_socket;
-            if managed_daemon {
-                initialize_notification_sender.set_retiring(false);
-            }
-            let recovery_task = if managed_daemon && !standby {
+            let mut updates = endpoint.attach(daemon_control::Runtime {
+                processor: &processor,
+                outgoing: &initialize_notification_sender,
+                remote: &remote_control_handle,
+                startup_mode: runtime_options.remote_control_startup_mode,
+                compression: websocket_compression,
+                shutdown: &transport_shutdown_token,
+                initial_listener,
+                events: control_events,
+            });
+            let recovery_task = if updates.owns_snapshot() {
                 match daemon_thread_recovery::start_recovery(
                     recovery_file.clone(),
                     Arc::clone(&processor),
@@ -1194,12 +1163,9 @@ pub async fn run_main_with_transport_options(
                 let _ = tokio_util::task::AbortOnDropHandle::new(task).await;
             });
             // [ag] A private server must not overwrite the managed restart snapshot.
-            let mut snapshot_finished = !managed_daemon || standby;
-            let mut rolling = false;
-            let mut global_pause = false;
+            let mut snapshot_finished = !updates.owns_snapshot();
             let mut clients_disconnected = false;
             let mut shutdown_state = ShutdownState::default();
-            let mut update: Option<futures::future::BoxFuture<'static, bool>> = None;
             let mut shutdown_signal_future = Box::pin(shutdown_signal());
             let exit_reason = loop {
                 // Sample submissions first: one can publish a running turn before
@@ -1239,28 +1205,8 @@ pub async fn run_main_with_transport_options(
 
                 tokio::select! {
                     // [ag] Continue serving approvals and questions while the updater waits.
-                    confirmed = async {
-                        match &mut update {
-                            Some(handshake) => handshake.await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        update = None;
-                        if standby && global_pause && !confirmed {
-                            initialize_notification_sender.set_retiring(false);
-                        }
-                        // [ag] The successor already owns every released conversation.
-                        snapshot_finished |= confirmed && rolling;
-                        rolling = false;
-                        global_pause = false;
-                        if confirmed {
-                            shutdown_state.on_signal(ShutdownSignal::GracefulOnly, connections.len(), 0, &processor.turn_admission);
-                        } else if !shutdown_state.requested() {
-                            let processor = Arc::clone(&processor);
-                            thread_listener_tasks.spawn(async move {
-                                processor.resume_queued_turns().await;
-                            });
-                        }
+                    confirmed = updates.confirmed() => {
+                        updates.finish(confirmed, &mut shutdown_state, connections.len(), &mut thread_listener_tasks);
                     }
                     _ = &mut snapshot, if shutdown_state.requested() && active_admissions == 0 && !snapshot_finished => {
                         snapshot_finished = true;
@@ -1298,128 +1244,26 @@ pub async fn run_main_with_transport_options(
                             continue;
                         }
                         match event {
-                            // [ag] Before its first message a new chat may exist only in memory.
                             TransportEvent::PrepareClientRestart { id, temporary, ready } => {
-                                let processor = Arc::clone(&processor);
-                                thread_listener_tasks.spawn(async move {
-                                    let saved = processor.thread_processor.save_for_client_restart(id, temporary).await;
-                                    let _ = ready.send(saved);
-                                });
+                                updates.prepare_client_restart(id, temporary, ready, &mut thread_listener_tasks);
                             }
-                            // [ag] An idle chat can still own a draft, a terminal or unread agent mail.
                             TransportEvent::PrepareUpdate { idle, confirm } => {
-                                if standby || update.is_some() || shutdown_state.requested() { continue; }
-                                if !processor.thread_processor.thread_manager.list_thread_ids().await.is_empty() {
-                                    let _ = idle.send(false);
-                                    continue;
-                                }
-                                let check = processor.turn_admission.pause_if_idle(&running_turn_count_rx, processor.idle_for_update());
-                                let Ok(Some(pause)) = tokio::time::timeout(std::time::Duration::from_secs(1), check).await else {
-                                    let _ = idle.send(false);
-                                    continue;
-                                };
-                                if idle.send(true).is_ok() {
-                                    let admission = processor.turn_admission.clone();
-                                    update = Some(Box::pin(async move {
-                                        let _pause = pause;
-                                        if confirm.await.is_err() {return false;}
-                                        admission.begin_drain();
-                                        true
-                                    }));
-                                }
+                                updates.prepare(idle, confirm, &running_turn_count_rx, shutdown_state.requested()).await;
                             }
-                            // [ag] Synchronize exports without transferring active chats.
                             #[cfg(unix)]
-                            TransportEvent::Handoff { version, started, ready, confirm }
-                                if managed_daemon && !standby && version == "environment/v1" => {
-                                thread_listener_tasks.spawn(handoff::mirror_environment(
-                                    private_socket.clone(), started, ready, confirm,
-                                ));
+                            TransportEvent::Handoff { version, started, ready, confirm } => {
+                                updates.mirror_environment(&version, started, ready, confirm, &mut thread_listener_tasks);
                             }
+                            #[cfg(not(unix))]
                             TransportEvent::Handoff { .. } => {}
                             TransportEvent::Successor { command, reply } => {
-                                if !managed_daemon {continue;}
-                                if command.starts_with("promote:") {
-                                    if !standby {continue;}
-                                    let Some(events) = control_events.upgrade() else {continue};
-                                    #[cfg(any(unix, windows))]
-                                    let inspect = handoff::prepare_recovery(&processor).await;
-                                    match start_control_socket_acceptor(public_socket.clone(), events, transport_shutdown_token.clone(), DaemonShutdownAccess::IdleOnly, websocket_compression).await {
-                                        Ok(listener) => {
-                                            drop(listener);
-                                            #[cfg(any(unix, windows))]
-                                            {
-                                                let processor = Arc::clone(&processor);
-                                                thread_listener_tasks.spawn(async move {
-                                                    handoff::restore_recovery(&processor, inspect).await;
-                                                });
-                                            }
-                                            standby = false;
-                                            snapshot_finished = false;
-                                            initial_listener.cancel();
-                                            if runtime_options.remote_control_startup_mode == RemoteControlStartupMode::EnabledEphemeral
-                                                && let Err(error) = remote_control_handle.enable_ephemeral() {
-                                                warn!("Cannot enable Remote Control after promotion: {error}");
-                                            }
-                                            let _ = reply.send("promoted".into());
-                                        }
-                                        Err(error) => warn!("Cannot bind the public control socket: {error}"),
-                                    }
-                                } else {
-                                    let processor = Arc::clone(&processor);
-                                    thread_listener_tasks.spawn(async move {
-                                        let response = handoff::control(&processor, standby, &command).await;
-                                        let _ = reply.send(response);
-                                    });
-                                }
+                                updates.successor(command, reply, &mut thread_listener_tasks, &mut snapshot_finished).await;
                             }
-                            // [ag] A scheduled fork update pauses submissions before waiting for running turns.
                             TransportEvent::DaemonUpdate { ready, acknowledged } => {
-                                if update.is_none() && !shutdown_state.requested() {
-                                    let clients = connections.iter().filter_map(|(id, session)| session.initialized().then_some(*id)).collect();
-                                    global_pause = true;
-                                    if standby {
-                                        initialize_notification_sender.set_retiring(true);
-                                        update = Some(Box::pin(daemon_update::return_chats(
-                                            processor.turn_admission.clone(),
-                                            running_turn_count_rx.clone(),
-                                            Arc::clone(&initialize_notification_sender),
-                                            clients,
-                                            Arc::clone(&processor).wait_for_active_turns(),
-                                            ready,
-                                            acknowledged,
-                                        )));
-                                        continue;
-                                    }
-                                    update = daemon_update::start(
-                                        &processor.turn_admission,
-                                        running_turn_count_rx.clone(),
-                                        Arc::clone(&initialize_notification_sender),
-                                        clients,
-                                        Arc::clone(&processor).wait_for_active_turns(),
-                                        ready,
-                                        acknowledged,
-                                    );
-                                }
+                                updates.start(ready, acknowledged, &connections, &running_turn_count_rx, shutdown_state.requested());
                             }
-                            // [ag] Earlier fork updaters can still request an idle restart.
                             TransportEvent::DaemonShutdownIfIdle { reply, acknowledged } => {
-                                if update.is_some() {
-                                    let _ = reply.send(false);
-                                    continue;
-                                }
-                                let check = processor.turn_admission.pause_if_idle(
-                                    &running_turn_count_rx, processor.idle_for_update(),
-                                );
-                                let Ok(Some(_pause)) = tokio::time::timeout(std::time::Duration::from_secs(1), check).await else {
-                                    let _ = reply.send(false);
-                                    continue;
-                                };
-                                if reply.send(true).is_ok() && matches!(
-                                    tokio::time::timeout(std::time::Duration::from_secs(2), acknowledged).await, Ok(Ok(()))
-                                ) {
-                                    shutdown_state.on_signal(ShutdownSignal::GracefulOnly, connections.len(), 0, &processor.turn_admission);
-                                }
+                                updates.shutdown_if_idle(reply, acknowledged, &running_turn_count_rx, &mut shutdown_state, connections.len()).await;
                             }
                             TransportEvent::DaemonShutdown => {
                                 shutdown_state.on_signal(ShutdownSignal::Forceable, connections.len(), *running_turn_count_rx.borrow(), &processor.turn_admission);
@@ -1500,7 +1344,7 @@ pub async fn run_main_with_transport_options(
                                                 .finish_json_initialize(activation, remote_control_status.clone())
                                                 .await;
                                             // [ag] Clients can join while another turn finishes.
-                                            if global_pause && update.is_some() {
+                                            if updates.paused() {
                                                 initialize_notification_sender
                                                     .send_server_notification_to_connections(&[connection_id], daemon_update::status(true))
                                                     .await;

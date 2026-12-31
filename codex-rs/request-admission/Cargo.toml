@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-request-admission"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_request_admission"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

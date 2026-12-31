@@ -41,6 +41,7 @@ members = [
     "command-results",
     "cli-replacement",
     "daemon-cutover",
+    "daemon-lifecycle",
     "daemon-updates",
     "handoff-policy",
     "image-preview",
@@ -52,7 +53,9 @@ members = [
     "reconnect-policy",
     "release-policy",
     "release-status",
+    "request-admission",
     "restart-policy",
+    "session-fork-policy",
     "settings",
     "status-format",
     "suggestion-input",
@@ -261,6 +264,7 @@ codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
 codex-cli-replacement = { path = "cli-replacement" }
 codex-daemon-cutover = { path = "daemon-cutover" }
+codex-daemon-lifecycle = { path = "daemon-lifecycle" }
 codex-daemon-updates = { path = "daemon-updates" }
 codex-handoff-policy = { path = "handoff-policy" }
 codex-image-preview = { path = "image-preview" }
@@ -272,7 +276,9 @@ codex-push-policy = { path = "push-policy" }
 codex-reconnect-policy = { path = "reconnect-policy" }
 codex-release-policy = { path = "release-policy" }
 codex-release-status = { path = "release-status" }
+codex-request-admission = { path = "request-admission" }
 codex-restart-policy = { path = "restart-policy" }
+codex-session-fork-policy = { path = "session-fork-policy" }
 codex-settings = { path = "settings" }
 codex-status-format = { path = "status-format" }
 codex-suggestion-input = { path = "suggestion-input" }

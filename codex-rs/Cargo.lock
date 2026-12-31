@@ -2195,6 +2195,7 @@ dependencies = [
  "codex-connectors",
  "codex-core",
  "codex-core-plugins",
+ "codex-daemon-lifecycle",
  "codex-diagnostics",
  "codex-exec-server",
  "codex-extension-api",
@@ -2231,12 +2232,14 @@ dependencies = [
  "codex-prompts",
  "codex-protocol",
  "codex-queue-extension",
+ "codex-request-admission",
  "codex-rmcp-client",
  "codex-rollout",
  "codex-rollout-trace",
  "codex-runtime-agent-instance",
  "codex-sandboxing",
  "codex-secrets",
+ "codex-session-fork-policy",
  "codex-shell-command",
  "codex-skills",
  "codex-skills-extension",
@@ -3393,6 +3396,10 @@ dependencies = [
  "pretty_assertions",
  "serde",
 ]
+
+[[package]]
+name = "codex-daemon-lifecycle"
+version = "0.180.0"
 
 [[package]]
 name = "codex-daemon-updates"
@@ -5230,6 +5237,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-request-admission"
+version = "0.180.0"
+
+[[package]]
 name = "codex-response-debug-context"
 version = "0.180.0"
 dependencies = [
@@ -5464,6 +5475,10 @@ dependencies = [
  "tempfile",
  "tracing",
 ]
+
+[[package]]
+name = "codex-session-fork-policy"
+version = "0.180.0"
 
 [[package]]
 name = "codex-settings"
@@ -5884,6 +5899,7 @@ dependencies = [
  "codex-rollout",
  "codex-sandboxing",
  "codex-secrets",
+ "codex-session-fork-policy",
  "codex-settings",
  "codex-shell-command",
  "codex-skills",
