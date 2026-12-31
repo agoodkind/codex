@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/core/src/session/input_queue.rs",
+  "base": "37859b36b608754f4f42ca40440d5975053a8c6d",
+  "fork": "d9797b14370f5c795fe7762eeee0fa4803826614",
+  "upstream": "3659bb90547ab0aa97a74c5968abdc7a228c4eb2",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "86e34f1606fad67f23bd162a1a7d6944606b51ae"
+}

@@ -786,9 +786,11 @@ Each sync run verifies the integration branch, its parents and the files it woul
 
 The bot compares both sides of a Rust conflict with the previous release. It checks whether imports, methods, fields and event alternatives change independently. For example, the fork can add a validation step before an existing condition while upstream changes where the condition reads a flag. The bot also checks for overlapping names and changes to the enclosing method. It accepts a file only when every conflict qualifies and the result parses as Rust.
 
-When those rules cannot resolve a file, both import commands check [reviewed resolutions](resolutions/) from the integration base. The file path, all three versions of each conflict and the surrounding lines must match exactly. The resolver leaves the entire file for manual review if a match is missing or ambiguous, or if the result fails to parse. An upstream change to the resolution registry stops the import.
+Both import commands read [reviewed resolutions](resolutions/) from the integration base. An upstream change to this directory stops the import. Each import has a directory under its release version or the date of the OpenAI main import. The filenames mirror the Rust source paths.
 
-Each import has a directory under its release version or the date of the OpenAI main import. Each JSON file mirrors the Rust source path and numbers one conflict in file order. For example, [lib.rs.001.json](resolutions/0.178.0/codex-rs/app-server/src/lib.rs.001.json) records the first conflict in the app server library for 0.178.0. Every array element preserves one source line and its original ending.
+Some merges require edits outside Git's conflict markers. A whole-file record such as [resume_preparation.rs.file.json](resolutions/0.178.0/codex-rs/tui/src/app/resume_preparation.rs.file.json) identifies the three original files by their Git object IDs. Only an exact match on the path and all three files permits reuse. The resolver checks the result against the file in the recorded merge and verifies that it parses as Rust.
+
+Otherwise, the resolver tries the Rust rules and then the individual conflict records. For example, [lib.rs.001.json](resolutions/0.178.0/codex-rs/app-server/src/lib.rs.001.json) records the first conflict in the app server library for 0.178.0. Each array element preserves one source line and its original ending. Reuse requires an exact match on every conflict and its surrounding lines. The resolver leaves ambiguous matches for manual review.
 
 If any conflict remains, the bot keeps the current files and lists the remaining work on the pull request. The repository owner needs [uv](https://docs.astral.sh/uv/) and a worktree on the integration branch.
 

@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/tui/event_stream.rs",
+  "base": "b618ee1883ce757fa372942a33ac2bc0f865a968",
+  "fork": "8cda0d93cfee246b74a2b5150cd53989bf3c9a33",
+  "upstream": "1c59fb11fcc9474c953b597c172ae54bcb316eeb",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "bdb18919a2ad8d411ac7ea097d94d17ddd6065d9"
+}

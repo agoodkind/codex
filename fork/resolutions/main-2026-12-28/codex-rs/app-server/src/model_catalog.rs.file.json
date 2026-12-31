@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/app-server/src/model_catalog.rs",
+  "base": "db009082fb10d487288ca7df49cee3137322bf58",
+  "fork": "cdb6dae1f4ad7fc2fc0f44717c562b625c3ad5fa",
+  "upstream": "2489561b067433fb33a8e93563278b438dced612",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "d4724b3b57906371e42652ea730a88907772765a"
+}

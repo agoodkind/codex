@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/core/src/session/step_activation/confirmed.rs",
+  "base": "913392fb0d099666047f2b7d582fcb92c352c597",
+  "fork": "1ed081ec1a2e2985a364b03b7bcc94fa0c469822",
+  "upstream": "eed1615e41a7f0ef0a4b7faf45a49c4f77e6a0c5",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "c3b4a35e65af638747307e3ab24a0de7014cf35d"
+}

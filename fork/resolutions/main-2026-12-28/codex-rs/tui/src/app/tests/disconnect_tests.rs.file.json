@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/app/tests/disconnect_tests.rs",
+  "base": "49bb540b5a5929dbcee50f972f24cd0010b498a4",
+  "fork": "fa126f9732903045b7d268e9d90ead2051e26d37",
+  "upstream": "66ae356224ced2cf1ff7b5adf6180e18f6a333a0",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "0562a41042823bf65677376d6878e220a85e5240"
+}

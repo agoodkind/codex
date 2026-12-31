@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/app/tests/session_lifecycle_requests.rs",
+  "base": "203a797b4edc9eea1b533118a4494e8061e06068",
+  "fork": "dce7cee49076458c9e4b3e383519b4963e59bb61",
+  "upstream": "7ca8339e350d22c5699268b764d720214741eac5",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "23adf7b4a5a49a77202e8d5e9b3d02f106716c43"
+}

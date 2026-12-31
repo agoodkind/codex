@@ -9,12 +9,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from reviewed import Resolution
+    from reviewed import FileResolution, Registry
 
 MARKER = "fork/upstream.txt"
 RESOLUTIONS = "fork/resolutions"
 RESOLUTION_FILE = re.compile(
-    rf"{RESOLUTIONS}/[\w.-]+/(?P<source>[\w./-]+\.rs)\.\d{{3,}}\.json", re.ASCII
+    rf"{RESOLUTIONS}/[\w.-]+/(?P<source>[\w./-]+\.rs)\.(?:\d{{3,}}|file)\.json", re.ASCII
 )
 WORKFLOWS = ".github/workflows"
 MERGE_CONFLICT_EXIT_CODE = 1
@@ -27,6 +27,7 @@ GENERATED = (
     "sdk/python/src/openai_codex/generated/",
 )
 
+WHOLE_FILE_SUFFIX = ".file.json"
 REGULAR_MODE = "100644"
 DIFF3 = "merge.conflictStyle=diff3"
 RUST_PATH = re.compile(r"[\w./-]+\.rs", re.ASCII)
@@ -154,9 +155,9 @@ def read_blobs(refs: list[str]) -> FileContents:
     return contents
 
 
-def reviewed_records(main: str) -> list[Resolution]:
+def reviewed_records(main: str) -> Registry:
     """Read only regular JSON files from the trusted integration base."""
-    from reviewed import Resolution
+    from reviewed import FileResolution, Registry, Resolution
 
     listing = git("ls-tree", "-r", "-z", main, "--", RESOLUTIONS)
     sources: dict[str, str] = {}
@@ -169,16 +170,63 @@ def reviewed_records(main: str) -> list[Resolution]:
             raise RuntimeError(f"Expected a regular resolution file at {path}.")
         sources[f"{main}:{path}"] = match.group("source")
     blobs = read_blobs(list(sources))
-    records: list[Resolution] = []
+    records = Registry()
     for ref, content in blobs.items():
         try:
-            record = Resolution.model_validate_json(content, strict=True)
+            if ref.endswith(WHOLE_FILE_SUFFIX):
+                whole = FileResolution.model_validate_json(content, strict=True)
+                source = whole.path
+                records.files.append(whole)
+            else:
+                edit = Resolution.model_validate_json(content, strict=True)
+                source = edit.conflict.path
+                records.conflicts.append(edit)
         except ValueError as error:
             raise ValueError(f"Check the resolution in {ref}: {error}") from error
-        if record.conflict.path != sources[ref]:
+        if source != sources[ref]:
             raise ValueError(f"Correct the source path in {ref}.")
-        records.append(record)
     return records
+
+
+def regular_entry(path: str, blob: str) -> str:
+    return f"{REGULAR_MODE} blob {blob}\t{path}"
+
+
+def complete_files(
+    records: list[FileResolution], entries: StageEntries, eligible: set[str]
+) -> FileContents:
+    """Reuse edits beyond the markers only for the identical three file versions."""
+    from rust_conflicts import valid_rust
+
+    matches: dict[str, list[FileResolution]] = defaultdict(list)
+    for record in records:
+        path = record.path
+        if path not in eligible:
+            continue
+        expected = {
+            STAGE_BASE: regular_entry(path, record.base),
+            STAGE_FORK: regular_entry(path, record.fork),
+            STAGE_UPSTREAM: regular_entry(path, record.upstream),
+        }
+        if entries[path] == expected:
+            matches[path].append(record)
+
+    # Git history stores the reviewed content. Never read it from the incoming tree.
+    accepted: dict[str, str] = {}
+    for path, candidates in matches.items():
+        if len(candidates) != 1:
+            continue
+        record = candidates[0]
+        entry = git(LITERAL_PATHS, "ls-tree", record.merged, "--", path)
+        if entry != regular_entry(path, record.result):
+            raise ValueError(f"Check the recorded merge and result for {path}.")
+        accepted[path] = record.result
+    blobs = read_blobs(list(accepted.values()))
+    resolved: FileContents = {}
+    for path, blob in accepted.items():
+        if valid_rust(blobs[blob]):
+            resolved[path] = blobs[blob]
+    return resolved
 
 
 def protect_resolutions(snapshot: str) -> None:
@@ -240,7 +288,9 @@ def resolve_files(
     for path in paths:
         requests.extend(f"{ref}:{path}" for ref in versions)
     blobs = read_blobs(requests)
-    reviewed = Reviewed(reviewed_records(main))
+    records = reviewed_records(main)
+    reviewed = Reviewed(records.conflicts)
+    complete = complete_files(records.files, entries, paths)
     resolved: FileContents = {}
     reused = 0
     for path in sorted(paths):
@@ -253,6 +303,10 @@ def resolve_files(
         fork = blobs[f"{main}:{path}"]
         upstream = blobs[f"{snapshot}:{path}"]
         if not all(clean_source(blob) for blob in (original, fork, upstream)):
+            continue
+        if path in complete:
+            resolved[path] = complete[path]
+            reused += 1
             continue
         result = resolve_rust(original, fork, upstream, marked)
         if result is None:

@@ -1,0 +1,9 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "path": "codex-rs/app-server-daemon/src/update_loop.rs",
+  "base": "7034cae804159e3a2d6d2c84c0df074920ec2e37",
+  "fork": "b26f2bab0ee4817a8cb164c1e2fb9096cc5ec112",
+  "upstream": "00d7ea0033593e2a6c1028f79c61fb3edaffe286",
+  "merged": "f383b1236b8f411db5dc68319d19a9a10ebf05dc",
+  "result": "dda7974bfd1c3485c18209295070fc9041504066"
+}
