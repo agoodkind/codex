@@ -1,0 +1,30 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/session/turn_input.rs",
+    "before": [
+      "        Ok(Self {\n",
+      "            thread_settings_update,\n",
+      "            start_options,\n"
+    ],
+    "base": [
+      "            goal_admission: None,\n"
+    ],
+    "fork": [
+      "            recovery_environment,\n",
+      "            goal_admission: None,\n"
+    ],
+    "upstream": [
+      "            idle_admission: None,\n"
+    ],
+    "after": [
+      "        })\n",
+      "    }\n",
+      "\n"
+    ]
+  },
+  "replacement": [
+    "            recovery_environment,\n",
+    "            idle_admission: None,\n"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/turn_lifecycle.rs",
+    "before": [
+      "        self.finish();\n",
+      "        self.fork.pending_mode = None;\n",
+      "        self.last_turn_id = None;\n"
+    ],
+    "base": [],
+    "fork": [
+      "        // [ag] Clear thread-specific suggestion settings and request state.\n",
+      "        self.fork.suggestion_summary = None;\n",
+      "        self.fork.suggestion_requested = false;\n"
+    ],
+    "upstream": [
+      "        self.question_turn = None;\n"
+    ],
+    "after": [
+      "        self.elapsed_at_idle = None;\n",
+      "        self.has_turn_history = false;\n",
+      "        self.admitted_turn_id = None;\n"
+    ]
+  },
+  "replacement": [
+    "        // [ag] Clear thread-specific suggestion settings and request state.\n",
+    "        self.fork.suggestion_summary = None;\n",
+    "        self.fork.suggestion_requested = false;\n",
+    "        self.question_turn = None;\n"
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/turn_lifecycle.rs",
+    "before": [
+      "        Self {\n",
+      "            sleep_inhibitor: SleepInhibitor::new(prevent_idle_sleep),\n",
+      "            agent_turn_running: false,\n"
+    ],
+    "base": [],
+    "fork": [
+      "            // [ag] Initialize the suggestion state for a new thread.\n",
+      "            received_live_answer: false,\n",
+      "            suggestion_requested: false,\n",
+      "            suggestion_summary: None,\n"
+    ],
+    "upstream": [
+      "            persistent_turn: false,\n",
+      "            sleep_item_id: None,\n"
+    ],
+    "after": [
+      "            running_from_history: false,\n",
+      "            elapsed_at_idle: None,\n",
+      "            last_turn_id: None,\n"
+    ]
+  },
+  "replacement": [
+    "            // [ag] Initialize the suggestion state for a new thread.\n",
+    "            received_live_answer: false,\n",
+    "            suggestion_requested: false,\n",
+    "            suggestion_summary: None,\n",
+    "            persistent_turn: false,\n",
+    "            sleep_item_id: None,\n"
+  ]
+}

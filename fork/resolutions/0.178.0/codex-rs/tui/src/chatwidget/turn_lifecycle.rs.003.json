@@ -1,0 +1,31 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/turn_lifecycle.rs",
+    "before": [
+      "    pub(super) fn finish(&mut self) {\n",
+      "        self.steer_hint = SteerHint::Hidden;\n",
+      "        self.agent_turn_running = false;\n"
+    ],
+    "base": [],
+    "fork": [
+      "        // [ag] Forget the live answer when its turn ends.\n",
+      "        self.received_live_answer = false;\n"
+    ],
+    "upstream": [
+      "        self.persistent_turn = false;\n",
+      "        self.sleep_item_id = None;\n"
+    ],
+    "after": [
+      "        self.running_from_history = false;\n",
+      "        self.goal_status_active_turn_started_at = None;\n",
+      "        self.sleep_inhibitor\n"
+    ]
+  },
+  "replacement": [
+    "        // [ag] Forget the live answer when its turn ends.\n",
+    "        self.received_live_answer = false;\n",
+    "        self.persistent_turn = false;\n",
+    "        self.sleep_item_id = None;\n"
+  ]
+}

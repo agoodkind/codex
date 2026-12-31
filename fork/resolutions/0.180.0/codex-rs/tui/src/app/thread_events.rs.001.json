@@ -1,0 +1,29 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/thread_events.rs",
+    "before": [
+      "    pub(super) active_reasoning_item: Option<codex_app_server_protocol::ItemStartedNotification>,\n",
+      "    // Lifecycle identity must survive bounded replay-buffer eviction.\n",
+      "    pub(super) latest_turn_id: Option<String>,\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Replay may omit the latest turn's items or evict its completion event.\n",
+      "    pub(super) latest_turn_status: Option<TurnStatus>,\n"
+    ],
+    "upstream": [
+      "    feedback_turn_stale: bool,\n"
+    ],
+    "after": [
+      "    pub(super) pending_interrupt_turn_id: Option<String>,\n",
+      "    pub(super) input_state: Option<ThreadInputState>,\n",
+      "    pub(super) capacity: usize,\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Replay may omit the latest turn's items or evict its completion event.\n",
+    "    pub(super) latest_turn_status: Option<TurnStatus>,\n",
+    "    feedback_turn_stale: bool,\n"
+  ]
+}

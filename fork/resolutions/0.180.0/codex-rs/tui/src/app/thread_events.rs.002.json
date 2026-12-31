@@ -1,0 +1,27 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/thread_events.rs",
+    "before": [
+      "            buffer_truncated: false,\n",
+      "            active_reasoning_item: None,\n",
+      "            latest_turn_id: None,\n"
+    ],
+    "base": [],
+    "fork": [
+      "            latest_turn_status: None,\n"
+    ],
+    "upstream": [
+      "            feedback_turn_stale: false,\n"
+    ],
+    "after": [
+      "            pending_interrupt_turn_id: None,\n",
+      "            input_state: None,\n",
+      "            capacity,\n"
+    ]
+  },
+  "replacement": [
+    "            latest_turn_status: None,\n",
+    "            feedback_turn_stale: false,\n"
+  ]
+}

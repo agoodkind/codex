@@ -1,0 +1,81 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/app-server/src/request_processors/catalog_processor.rs",
+    "before": [
+      "                return Err(invalid_request(error.to_string()));\n",
+      "            }\n",
+      "        }\n"
+    ],
+    "base": [
+      "        self.list_models(params, config, models_manager)\n",
+      "            .await\n",
+      "            .map(|response| Some(response.into()))\n"
+    ],
+    "fork": [
+      "        self.list_models(\n",
+      "            params,\n",
+      "            config,\n",
+      "            models_manager,\n",
+      "            provider.capabilities().reasoning_summaries,\n",
+      "        )\n",
+      "        .await\n",
+      "        .map(|response| Some(response.into()))\n"
+    ],
+    "upstream": [
+      "        let presets = self\n",
+      "            .model_catalog\n",
+      "            .list_models_from_snapshot(\n",
+      "                Arc::clone(&config),\n",
+      "                models_manager,\n",
+      "                RefreshStrategy::OnlineIfUncached,\n",
+      "            )\n",
+      "            .await\n",
+      "            .map_err(|err| config_load_error(&err))?;\n",
+      "        // Clients can request different pages or include hidden models.\n",
+      "        // Watch the complete list, even when returning just one page.\n",
+      "        let models = supported_models(presets);\n",
+      "        let response = Self::model_page(&params, &models)?;\n",
+      "        // Queue the first reply before the watcher checks for a refresh that raced with it.\n",
+      "        self.outgoing.send_response(request_id, response).await;\n",
+      "        if uses_default_catalog {\n",
+      "            self.model_catalog\n",
+      "                .watch_model_list(&config.model_provider_id, models, &self.outgoing)\n",
+      "                .await;\n",
+      "        }\n",
+      "        Ok(None)\n"
+    ],
+    "after": [
+      "    }\n",
+      "\n",
+      "    pub(crate) async fn experimental_feature_list(\n"
+    ]
+  },
+  "replacement": [
+    "        let presets = self\n",
+    "            .model_catalog\n",
+    "            .list_models_from_snapshot(\n",
+    "                Arc::clone(&config),\n",
+    "                models_manager,\n",
+    "                RefreshStrategy::OnlineIfUncached,\n",
+    "            )\n",
+    "            .await\n",
+    "            .map_err(|err| config_load_error(&err))?;\n",
+    "        // Clients can request different pages or include hidden models.\n",
+    "        // Watch the complete list, even when returning just one page.\n",
+    "        let models = supported_models(presets);\n",
+    "        let mut response = Self::model_page(&params, &models)?;\n",
+    "        // [ag] A provider can disable summaries even when the model supports them.\n",
+    "        for model in &mut response.data {\n",
+    "            model.supports_reasoning_summary &= provider.capabilities().reasoning_summaries;\n",
+    "        }\n",
+    "        // Queue the first reply before the watcher checks for a refresh that raced with it.\n",
+    "        self.outgoing.send_response(request_id, response).await;\n",
+    "        if uses_default_catalog {\n",
+    "            self.model_catalog\n",
+    "                .watch_model_list(&config.model_provider_id, models, &self.outgoing)\n",
+    "                .await;\n",
+    "        }\n",
+    "        Ok(None)\n"
+  ]
+}

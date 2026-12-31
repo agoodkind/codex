@@ -1,0 +1,44 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/model-provider/src/request_setup.rs",
+    "before": [
+      "            let auth_revision = command_revision(provider, auth.as_ref(), revision)?;\n",
+      "            Ok(ResolvedProviderRequest {\n",
+      "                auth,\n"
+    ],
+    "base": [
+      "                auth_owner: resolved_auth\n",
+      "                    .runtime\n",
+      "                    .as_ref()\n",
+      "                    .map(|selected| selected.auth_owner().clone())\n",
+      "                    .or(owner),\n",
+      "                auth_revision: runtime_state\n",
+      "                    .map(|state| state.generation)\n",
+      "                    .or(state.map(|state| state.generation)),\n"
+    ],
+    "fork": [
+      "                auth_owner: resolved_auth\n",
+      "                    .runtime\n",
+      "                    .as_ref()\n",
+      "                    .map(|selected| selected.auth_owner().clone())\n",
+      "                    .or(owner),\n",
+      "                auth_revision,\n"
+    ],
+    "upstream": [
+      "                auth_owner: resolved_auth.auth_owner(owner),\n",
+      "                auth_revision: runtime_state\n",
+      "                    .map(|state| state.generation)\n",
+      "                    .or(state.map(|state| state.generation)),\n"
+    ],
+    "after": [
+      "                api_provider,\n",
+      "                redirect_policy: if provider\n",
+      "                    .info()\n"
+    ]
+  },
+  "replacement": [
+    "                auth_owner: resolved_auth.auth_owner(owner),\n",
+    "                auth_revision,\n"
+  ]
+}

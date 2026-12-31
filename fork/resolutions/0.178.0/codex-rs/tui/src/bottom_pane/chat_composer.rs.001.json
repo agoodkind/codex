@@ -1,0 +1,29 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "    /// prepare their argument text without also double-recording the full command invocation.\n",
+      "    pending_slash_command_history: Option<HistoryEntry>,\n",
+      "    skills: Option<Vec<SkillMetadata>>,\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Only the main composer receives a thread's MCP catalog.\n",
+      "    mcp_commands: Option<Vec<McpCommand>>,\n"
+    ],
+    "upstream": [
+      "    cloud_account_skills: Vec<codex_core_plugins::remote::AccountSkill>,\n"
+    ],
+    "after": [
+      "    plugins: Option<Vec<PluginCapabilitySummary>>,\n",
+      "    task_mentions: Option<Vec<crate::task_mentions::TaskMention>>,\n",
+      "    connectors_snapshot: Option<ConnectorsSnapshot>,\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Only the main composer receives a thread's MCP catalog.\n",
+    "    mcp_commands: Option<Vec<McpCommand>>,\n",
+    "    cloud_account_skills: Vec<codex_core_plugins::remote::AccountSkill>,\n"
+  ]
+}

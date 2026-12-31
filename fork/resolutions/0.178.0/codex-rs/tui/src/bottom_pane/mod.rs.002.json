@@ -1,0 +1,83 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/mod.rs",
+    "before": [
+      "\n",
+      "    // esc_backtrack_hint_visible removed; hints are controlled internally.\n",
+      "\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Let the chat widget manage composer suggestions.\n",
+      "    pub(crate) fn set_prompt_suggestion(\n",
+      "        &mut self,\n",
+      "        request: crate::prompt_suggestions::SuggestionRequest,\n",
+      "    ) {\n",
+      "        self.composer.set_prompt_suggestion(request);\n",
+      "        self.request_redraw();\n",
+      "    }\n",
+      "\n",
+      "    pub(crate) fn has_prompt_suggestion(&self) -> bool {\n",
+      "        self.composer.has_prompt_suggestion()\n",
+      "    }\n",
+      "\n",
+      "    pub(crate) fn clear_prompt_suggestion(&mut self) {\n",
+      "        self.composer.clear_prompt_suggestion();\n",
+      "    }\n",
+      "\n",
+      "    pub(crate) fn apply_prompt_suggestion(\n",
+      "        &mut self,\n",
+      "        request: &crate::prompt_suggestions::SuggestionRequest,\n",
+      "        text: Option<String>,\n",
+      "    ) {\n",
+      "        self.composer.apply_prompt_suggestion(request, text);\n",
+      "        self.request_redraw();\n",
+      "    }\n",
+      "\n"
+    ],
+    "upstream": [
+      "    pub(crate) fn set_persistent_turn(&mut self, persistent: bool) {\n",
+      "        self.composer.persistent_turn = persistent;\n",
+      "    }\n",
+      "\n"
+    ],
+    "after": [
+      "    pub fn set_task_running(&mut self, running: bool) {\n",
+      "        let was_running = self.is_task_running;\n",
+      "        self.is_task_running = running;\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Let the chat widget manage composer suggestions.\n",
+    "    pub(crate) fn set_prompt_suggestion(\n",
+    "        &mut self,\n",
+    "        request: crate::prompt_suggestions::SuggestionRequest,\n",
+    "    ) {\n",
+    "        self.composer.set_prompt_suggestion(request);\n",
+    "        self.request_redraw();\n",
+    "    }\n",
+    "\n",
+    "    pub(crate) fn has_prompt_suggestion(&self) -> bool {\n",
+    "        self.composer.has_prompt_suggestion()\n",
+    "    }\n",
+    "\n",
+    "    pub(crate) fn clear_prompt_suggestion(&mut self) {\n",
+    "        self.composer.clear_prompt_suggestion();\n",
+    "    }\n",
+    "\n",
+    "    pub(crate) fn apply_prompt_suggestion(\n",
+    "        &mut self,\n",
+    "        request: &crate::prompt_suggestions::SuggestionRequest,\n",
+    "        text: Option<String>,\n",
+    "    ) {\n",
+    "        self.composer.apply_prompt_suggestion(request, text);\n",
+    "        self.request_redraw();\n",
+    "    }\n",
+    "\n",
+    "    pub(crate) fn set_persistent_turn(&mut self, persistent: bool) {\n",
+    "        self.composer.persistent_turn = persistent;\n",
+    "    }\n",
+    "\n"
+  ]
+}

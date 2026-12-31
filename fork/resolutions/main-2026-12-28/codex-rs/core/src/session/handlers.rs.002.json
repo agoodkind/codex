@@ -1,0 +1,52 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/core/src/session/handlers.rs",
+    "before": [
+      "    };\n",
+      "\n",
+      "    turn_context.extension_data.insert(StandaloneCompaction);\n"
+    ],
+    "base": [
+      "    sess.spawn_task(turn_context, Vec::new(), CompactTask).await;\n"
+    ],
+    "fork": [
+      "    if let Some(value) = keep_percent {\n",
+      "        turn_context\n",
+      "            .extension_data\n",
+      "            .insert(crate::compact_keep::KeepPercent(value));\n",
+      "    }\n",
+      "    sess.spawn_task(turn_context, Vec::new(), CompactTask).await;\n"
+    ],
+    "upstream": [
+      "    sess.prepare_turn_replacement().await;\n",
+      "    sess.start_command(\n",
+      "        turn_context,\n",
+      "        TurnKind::Compact,\n",
+      "        \"session_task.compact\",\n",
+      "        Session::run_manual_compaction,\n",
+      "    )\n",
+      "    .await;\n"
+    ],
+    "after": [
+      "}\n",
+      "\n",
+      "pub(super) async fn persist_thread_memory_mode_update(\n"
+    ]
+  },
+  "replacement": [
+    "    if let Some(value) = keep_percent {\n",
+    "        turn_context\n",
+    "            .extension_data\n",
+    "            .insert(crate::compact_keep::KeepPercent(value));\n",
+    "    }\n",
+    "    sess.prepare_turn_replacement().await;\n",
+    "    sess.start_command(\n",
+    "        turn_context,\n",
+    "        TurnKind::Compact,\n",
+    "        \"session_task.compact\",\n",
+    "        Session::run_manual_compaction,\n",
+    "    )\n",
+    "    .await;\n"
+  ]
+}

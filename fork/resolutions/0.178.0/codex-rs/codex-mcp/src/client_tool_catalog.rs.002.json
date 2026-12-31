@@ -1,0 +1,27 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/codex-mcp/src/client_tool_catalog.rs",
+    "before": [
+      "            },\n",
+      "        };\n",
+      "        Self {\n"
+    ],
+    "base": [],
+    "fork": [
+      "            skill_files: Default::default(),\n"
+    ],
+    "upstream": [
+      "            search_listing: Default::default(),\n"
+    ],
+    "after": [
+      "            current: RwLock::new(CatalogState {\n",
+      "                revision: 0,\n",
+      "                last_refresh_revision: 0,\n"
+    ]
+  },
+  "replacement": [
+    "            skill_files: Default::default(),\n",
+    "            search_listing: Default::default(),\n"
+  ]
+}

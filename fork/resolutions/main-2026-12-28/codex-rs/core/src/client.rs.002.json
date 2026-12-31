@@ -1,0 +1,43 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/core/src/client.rs",
+    "before": [
+      "                kind,\n",
+      "                &mut ws_payload.client_metadata,\n",
+      "            );\n"
+    ],
+    "base": [],
+    "fork": [
+      "            if self.client.state.provider.info().env_key.is_some() && !include_internal {\n",
+      "                ws_payload.client_metadata = None;\n",
+      "            }\n"
+    ],
+    "upstream": [
+      "            cyber_fallback::mark_request(\n",
+      "                prompt.retry_route.as_deref(),\n",
+      "                self.websocket_session.auth_owner.as_ref(),\n",
+      "                ws_payload.model,\n",
+      "                ws_payload.access_programs,\n",
+      "                &mut ws_payload.client_metadata,\n",
+      "            )?;\n"
+    ],
+    "after": [
+      "            let mut ws_request = ResponsesWsRequest::ResponseCreate(ws_payload);\n",
+      "            stamp_ws_stream_request_start_ms(&mut ws_request);\n",
+      "            let ResponsesWsRequest::ResponseCreate(payload) = &ws_request;\n"
+    ]
+  },
+  "replacement": [
+    "            cyber_fallback::mark_request(\n",
+    "                prompt.retry_route.as_deref(),\n",
+    "                self.websocket_session.auth_owner.as_ref(),\n",
+    "                ws_payload.model,\n",
+    "                ws_payload.access_programs,\n",
+    "                &mut ws_payload.client_metadata,\n",
+    "            )?;\n",
+    "            if self.client.state.provider.info().env_key.is_some() && !include_internal {\n",
+    "                ws_payload.client_metadata = None;\n",
+    "            }\n"
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/tests/background_task_defaults_tests.rs",
+    "before": [
+      "        display_label: \"server-only\".into(),\n",
+      "    };\n",
+      "    let started = server\n"
+    ],
+    "base": [
+      "        .start_thread_in_directory(\n",
+      "            &app.local_settings,\n",
+      "            &app.config,\n",
+      "            Some(&selection),\n",
+      "            &[],\n",
+      "            /*persistent_available*/ false,\n",
+      "        )\n"
+    ],
+    "fork": [
+      "        .start_thread_in_directory(&app.local_settings, &app.config, Some(&selection), &[])\n"
+    ],
+    "upstream": [
+      "        .start_thread_in_directory(\n",
+      "            &app.local_settings,\n",
+      "            &app.config,\n",
+      "            Some(&selection),\n",
+      "            &[],\n",
+      "            &Default::default(),\n",
+      "        )\n"
+    ],
+    "after": [
+      "        .await?;\n",
+      "    app.enqueue_primary_thread_session(started.session, started.turns)\n",
+      "        .await?;\n"
+    ]
+  },
+  "replacement": [
+    "        .start_thread_in_directory(\n",
+    "            &app.local_settings,\n",
+    "            &app.config,\n",
+    "            Some(&selection),\n",
+    "            &[],\n",
+    "            &Default::default(),\n",
+    "        )\n"
+  ]
+}

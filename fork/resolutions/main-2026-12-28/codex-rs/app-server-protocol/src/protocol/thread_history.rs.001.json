@@ -1,0 +1,27 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/app-server-protocol/src/protocol/thread_history.rs",
+    "before": [
+      "            | codex_protocol::items::TurnItem::Extension(_)\n",
+      "            | codex_protocol::items::TurnItem::EnteredReviewMode(_)\n",
+      "            | codex_protocol::items::TurnItem::ExitedReviewMode(_) => true,\n"
+    ],
+    "base": [],
+    "fork": [
+      "            codex_protocol::items::TurnItem::AgentMessage(message) => message.questions.is_some(),\n"
+    ],
+    "upstream": [
+      "            codex_protocol::items::TurnItem::ImageView(item) => item.environment_id.is_some(),\n"
+    ],
+    "after": [
+      "            codex_protocol::items::TurnItem::UserMessage(_)\n",
+      "            | codex_protocol::items::TurnItem::Reasoning(_)\n",
+      "            | codex_protocol::items::TurnItem::WebSearch(_)\n"
+    ]
+  },
+  "replacement": [
+    "            codex_protocol::items::TurnItem::AgentMessage(message) => message.questions.is_some(),\n",
+    "            codex_protocol::items::TurnItem::ImageView(item) => item.environment_id.is_some(),\n"
+  ]
+}

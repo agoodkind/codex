@@ -1,0 +1,56 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app_event.rs",
+    "before": [
+      "    pub(crate) close_dock_id: Option<Uuid>,\n",
+      "}\n",
+      "\n"
+    ],
+    "base": [],
+    "fork": [
+      "#[derive(Clone, Debug, PartialEq, Eq)]\n",
+      "pub(crate) struct PickerProvider {\n",
+      "    pub(crate) id: String,\n",
+      "    pub(crate) name: String,\n",
+      "    pub(crate) account: Option<(String, String)>,\n",
+      "}\n",
+      "\n",
+      "#[derive(Clone, Debug)]\n",
+      "pub(crate) enum ProviderPage {\n",
+      "    Providers,\n",
+      "    Accounts(String),\n",
+      "    Models(String),\n",
+      "}\n",
+      "\n"
+    ],
+    "upstream": [
+      "pub(crate) type CloudReadRoute =\n",
+      "    Result<Option<(OriginRequestHandle, std::sync::Weak<()>)>, &'static str>;\n",
+      "\n"
+    ],
+    "after": [
+      "pub(crate) struct OriginRequestHandle(pub(crate) codex_app_server_client::AppServerRequestHandle);\n",
+      "\n",
+      "impl std::fmt::Debug for OriginRequestHandle {\n"
+    ]
+  },
+  "replacement": [
+    "#[derive(Clone, Debug, PartialEq, Eq)]\n",
+    "pub(crate) struct PickerProvider {\n",
+    "    pub(crate) id: String,\n",
+    "    pub(crate) name: String,\n",
+    "    pub(crate) account: Option<(String, String)>,\n",
+    "}\n",
+    "\n",
+    "#[derive(Clone, Debug)]\n",
+    "pub(crate) enum ProviderPage {\n",
+    "    Providers,\n",
+    "    Accounts(String),\n",
+    "    Models(String),\n",
+    "}\n",
+    "pub(crate) type CloudReadRoute =\n",
+    "    Result<Option<(OriginRequestHandle, std::sync::Weak<()>)>, &'static str>;\n",
+    "\n"
+  ]
+}

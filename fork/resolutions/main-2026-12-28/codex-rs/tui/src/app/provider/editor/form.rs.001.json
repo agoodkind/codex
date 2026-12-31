@@ -1,0 +1,30 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/provider/editor/form.rs",
+    "before": [
+      "\n",
+      "#[derive(Clone, Default)]\n",
+      "pub(crate) struct Draft {\n"
+    ],
+    "base": [
+      "    pub(super) provider: Option<ModelProviderSummary>,\n"
+    ],
+    "fork": [
+      "    pub(super) provider: Option<ModelProviderSummary>,\n",
+      "    model_list: Option<String>,\n"
+    ],
+    "upstream": [
+      "    pub(in crate::app::provider) provider: Option<ModelProviderSummary>,\n"
+    ],
+    "after": [
+      "    pub(super) changes: BTreeMap<Field, String>,\n",
+      "    pub(super) variables: BTreeSet<String>,\n",
+      "    pub(super) selected: usize,\n"
+    ]
+  },
+  "replacement": [
+    "    pub(in crate::app::provider) provider: Option<ModelProviderSummary>,\n",
+    "    model_list: Option<String>,\n"
+  ]
+}

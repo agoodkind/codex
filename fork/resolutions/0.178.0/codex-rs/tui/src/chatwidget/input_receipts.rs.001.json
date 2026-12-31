@@ -1,0 +1,56 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/input_receipts.rs",
+    "before": [
+      "    }\n",
+      "\n",
+      "    pub(crate) fn restore_rejected_user_message(&mut self, client_id: &str, message: String) {\n"
+    ],
+    "base": [
+      "        if let Some((draft, history, _)) = self.take_submitted_message(client_id) {\n"
+    ],
+    "fork": [
+      "        self.restore_rejected_draft(client_id);\n",
+      "        self.add_error_message(message);\n",
+      "    }\n",
+      "\n",
+      "    // [ag] An update notice already explains why the server refused a turn.\n",
+      "    pub(crate) fn restore_rejected_draft(&mut self, client_id: &str) {\n",
+      "        if let Some((draft, history, _)) = self.take_submitted_message(client_id) {\n"
+    ],
+    "upstream": [
+      "        if self.thread_params_mode == crate::ThreadParamsMode::Cloud\n",
+      "            && !self.composer_is_empty()\n",
+      "            && self.queue_submitted_message(client_id, MessageDelivery::Unsent)\n",
+      "        {\n",
+      "            self.input_queue.recovered_queue = true;\n",
+      "            if let Some(queued) = self.input_queue.queued_user_messages.front_mut() {\n",
+      "                queued.action = QueuedInputAction::Literal;\n",
+      "            }\n",
+      "        } else if let Some((draft, history, _)) = self.take_submitted_message(client_id) {\n"
+    ],
+    "after": [
+      "            // A rejected model turn (e.g. a /side question) is not a shell command on retry.\n",
+      "            let mut composer =\n",
+      "                self.composer_state_with_user_message(user_message_for_restore(draft, &history));\n"
+    ]
+  },
+  "replacement": [
+    "        self.restore_rejected_draft(client_id);\n",
+    "        self.add_error_message(message);\n",
+    "    }\n",
+    "\n",
+    "    // [ag] An update notice already explains why the server refused a turn.\n",
+    "    pub(crate) fn restore_rejected_draft(&mut self, client_id: &str) {\n",
+    "        if self.thread_params_mode == crate::ThreadParamsMode::Cloud\n",
+    "            && !self.composer_is_empty()\n",
+    "            && self.queue_submitted_message(client_id, MessageDelivery::Unsent)\n",
+    "        {\n",
+    "            self.input_queue.recovered_queue = true;\n",
+    "            if let Some(queued) = self.input_queue.queued_user_messages.front_mut() {\n",
+    "                queued.action = QueuedInputAction::Literal;\n",
+    "            }\n",
+    "        } else if let Some((draft, history, _)) = self.take_submitted_message(client_id) {\n"
+  ]
+}

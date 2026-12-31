@@ -1,0 +1,50 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/startup.rs",
+    "before": [
+      "                {\n",
+      "                    Ok(Ok(resumed)) => Ok(resumed),\n",
+      "                    Ok(Err(err))\n"
+    ],
+    "base": [
+      "                        if !permissions.confirm_preset\n",
+      "                            && let Some(restriction) =\n",
+      "                                ThreadOpenState::from_error(&err, target_session.thread_id)\n"
+    ],
+    "fork": [
+      "                        if !permissions.confirm_preset\n",
+      "                            && let Some(restriction) = ThreadOpenState::from_error(\n",
+      "                                &err,\n",
+      "                                target_session.thread_id,\n",
+      "                                &app_server,\n",
+      "                                &app_event_tx,\n",
+      "                                &model_settings,\n",
+      "                                permissions,\n",
+      "                            )\n"
+    ],
+    "upstream": [
+      "                        if additions.is_empty()\n",
+      "                            && !permissions.confirm_preset\n",
+      "                            && let Some(restriction) =\n",
+      "                                ThreadOpenState::from_error(&err, target_session.thread_id)\n"
+    ],
+    "after": [
+      "                            && (app_server.thread_params_mode()\n",
+      "                                == crate::ThreadParamsMode::Cloud\n",
+      "                                || !crate::session_start::is_archived_session_error(\n"
+    ]
+  },
+  "replacement": [
+    "                        if additions.is_empty()\n",
+    "                            && !permissions.confirm_preset\n",
+    "                            && let Some(restriction) = ThreadOpenState::from_error(\n",
+    "                                &err,\n",
+    "                                target_session.thread_id,\n",
+    "                                &app_server,\n",
+    "                                &app_event_tx,\n",
+    "                                &model_settings,\n",
+    "                                permissions,\n",
+    "                            )\n"
+  ]
+}

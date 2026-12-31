@@ -1,0 +1,37 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app_server_session/cloud_project_tests.rs",
+    "before": [
+      "                    local_settings: &local_settings,\n",
+      "                    config: &config,\n",
+      "                },\n"
+    ],
+    "base": [
+      "                crate::app_server_session::ThreadStartChoices::Session {\n",
+      "                    additional_dirs: &[],\n",
+      "                    persistent_available: false,\n",
+      "                },\n"
+    ],
+    "fork": [
+      "                crate::app_server_session::ThreadStartChoices::Session(&[]),\n"
+    ],
+    "upstream": [
+      "                crate::app_server_session::ThreadStartChoices::Session {\n",
+      "                    additional_dirs: &[],\n",
+      "                    execution: &Default::default(),\n",
+      "                },\n"
+    ],
+    "after": [
+      "                /*session_start_source*/ None,\n",
+      "                /*remote_cwd_override*/ None,\n",
+      "                /*selected_profile*/ None,\n"
+    ]
+  },
+  "replacement": [
+    "                crate::app_server_session::ThreadStartChoices::Session {\n",
+    "                    additional_dirs: &[],\n",
+    "                    execution: &Default::default(),\n",
+    "                },\n"
+  ]
+}

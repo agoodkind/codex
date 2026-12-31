@@ -1,0 +1,57 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/interaction.rs",
+    "before": [
+      "        key_event: KeyEvent,\n",
+      "        activation_key: Option<crate::key_hint::KeyBinding>,\n",
+      "    ) -> KeyEventAction {\n"
+    ],
+    "base": [],
+    "fork": [
+      "        // [ag] Interrupt the running turn directly so Ctrl+C cannot clear the hidden draft.\n",
+      "        if self.update_blocks_composer() {\n",
+      "            let interrupt = self.chat_keymap.interrupt_turn.is_pressed(key_event)\n",
+      "                || key_hint::ctrl(KeyCode::Char('c')).is_press(key_event);\n",
+      "            if interrupt && self.is_cancellable_work_active() {\n",
+      "                if self.submit_op(AppCommand::interrupt()) {\n",
+      "                    self.pause_active_goal_for_interrupt();\n",
+      "                }\n",
+      "            } else {\n",
+      "                self.handle_question_key(key_event);\n",
+      "            }\n",
+      "            return KeyEventAction::None;\n",
+      "        }\n"
+    ],
+    "upstream": [
+      "        if self.cloud_connection_pending() && !self.bottom_pane.has_active_view() {\n",
+      "            let mode = crate::bottom_pane::RestrictedInputMode::DraftHandoff;\n",
+      "            return self.handle_restricted_key(key_event, mode);\n",
+      "        }\n"
+    ],
+    "after": [
+      "        if self.handle_quick_dial_menu(key_event) {\n",
+      "            return KeyEventAction::None;\n",
+      "        }\n"
+    ]
+  },
+  "replacement": [
+    "        // [ag] Interrupt the running turn directly so Ctrl+C cannot clear the hidden draft.\n",
+    "        if self.update_blocks_composer() {\n",
+    "            let interrupt = self.chat_keymap.interrupt_turn.is_pressed(key_event)\n",
+    "                || key_hint::ctrl(KeyCode::Char('c')).is_press(key_event);\n",
+    "            if interrupt && self.is_cancellable_work_active() {\n",
+    "                if self.submit_op(AppCommand::interrupt()) {\n",
+    "                    self.pause_active_goal_for_interrupt();\n",
+    "                }\n",
+    "            } else {\n",
+    "                self.handle_question_key(key_event);\n",
+    "            }\n",
+    "            return KeyEventAction::None;\n",
+    "        }\n",
+    "        if self.cloud_connection_pending() && !self.bottom_pane.has_active_view() {\n",
+    "            let mode = crate::bottom_pane::RestrictedInputMode::DraftHandoff;\n",
+    "            return self.handle_restricted_key(key_event, mode);\n",
+    "        }\n"
+  ]
+}

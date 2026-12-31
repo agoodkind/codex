@@ -1,0 +1,37 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/turn_lifecycle.rs",
+    "before": [
+      "    pub(super) sleep_inhibitor: SleepInhibitor,\n",
+      "    /// Tracks whether codex-core currently considers an agent turn to be in progress.\n",
+      "    pub(super) agent_turn_running: bool,\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Track suggestion requests and the current turn's answer.\n",
+      "    pub(super) received_live_answer: bool,\n",
+      "    pub(super) suggestion_requested: bool,\n",
+      "    pub(super) suggestion_summary: Option<codex_protocol::config_types::ReasoningSummary>,\n"
+    ],
+    "upstream": [
+      "    /// Pin the running turn's behavior even if the next turn's settings change.\n",
+      "    pub(super) persistent_turn: bool,\n",
+      "    pub(super) sleep_item_id: Option<String>,\n"
+    ],
+    "after": [
+      "    pub(super) running_from_history: bool,\n",
+      "    pub(super) elapsed_at_idle: Option<(String, std::time::Duration)>,\n",
+      "    pub(super) last_turn_id: Option<String>,\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Track suggestion requests and the current turn's answer.\n",
+    "    pub(super) received_live_answer: bool,\n",
+    "    pub(super) suggestion_requested: bool,\n",
+    "    pub(super) suggestion_summary: Option<codex_protocol::config_types::ReasoningSummary>,\n",
+    "    /// Pin the running turn's behavior even if the next turn's settings change.\n",
+    "    pub(super) persistent_turn: bool,\n",
+    "    pub(super) sleep_item_id: Option<String>,\n"
+  ]
+}

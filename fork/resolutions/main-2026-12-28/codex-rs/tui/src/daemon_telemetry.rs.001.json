@@ -1,0 +1,38 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/daemon_telemetry.rs",
+    "before": [
+      "    // Failure can happen before normal TUI telemetry is initialized. This short-lived\n",
+      "    // provider uses exactly the same consent and identity construction as TUI startup.\n",
+      "    let Ok(Ok(Some(otel))) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n"
+    ],
+    "base": [
+      "        codex_app_server_client::build_otel_provider(\n",
+      "            config,\n",
+      "            env!(\"CARGO_PKG_VERSION\"),\n",
+      "            /*service_name_override*/ None,\n",
+      "            /*default_analytics_enabled*/ true,\n",
+      "        )\n"
+    ],
+    "fork": [
+      "        codex_app_server_client::build_otel_provider(\n",
+      "            config,\n",
+      "            codex_build_info::runtime_version(),\n",
+      "            /*service_name_override*/ None,\n",
+      "            /*default_analytics_enabled*/ true,\n",
+      "        )\n"
+    ],
+    "upstream": [
+      "        startup_orchestration::build_tui_otel_provider(config, analytics_enabled)\n"
+    ],
+    "after": [
+      "    })) else {\n",
+      "        return;\n",
+      "    };\n"
+    ]
+  },
+  "replacement": [
+    "        startup_orchestration::build_tui_otel_provider(config, analytics_enabled)\n"
+  ]
+}

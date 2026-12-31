@@ -1,0 +1,49 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/tests/startup.rs",
+    "before": [
+      "    crossterm::event::buffer_input(b\"\\x1b]10;\")?;\n",
+      "    app.render_startup_frame(&mut tui, &app_event_rx)?;\n",
+      "    assert!(app.begin_reconnect());\n"
+    ],
+    "base": [
+      "    let connected = super::super::reconnect::reconnect(\n",
+      "        app_server.backend_id(),\n",
+      "        app.app_server_target.clone(),\n",
+      "        app.config.clone(),\n",
+      "        app.local_settings.clone(),\n",
+      "        /*thread_id*/ None,\n",
+      "        /*remote_cwd*/ None,\n",
+      "        app_server.thread_tool_transport(),\n",
+      "        super::super::reconnect::ReconnectPresentation::Overview,\n",
+      "    )\n",
+      "    .await?;\n"
+    ],
+    "fork": [
+      "    let connected = super::super::reconnect::reconnect(\n",
+      "        app_server.backend_id(),\n",
+      "        app.app_server_target.clone(),\n",
+      "        app.config.clone(),\n",
+      "        app.local_settings.clone(),\n",
+      "        /*thread_id*/ None,\n",
+      "        /*remote_cwd*/ None,\n",
+      "        app_server.thread_tool_transport(),\n",
+      "        super::super::reconnect::ReconnectPresentation::Overview,\n",
+      "        Arc::clone(&app.reconnect.retry_now),\n",
+      "    )\n",
+      "    .await?;\n"
+    ],
+    "upstream": [
+      "    let connected = app.prepare_reconnect(&app_server).await?;\n"
+    ],
+    "after": [
+      "    app.finish_reconnect(\n",
+      "        &mut tui,\n",
+      "        &mut app_server,\n"
+    ]
+  },
+  "replacement": [
+    "    let connected = app.prepare_reconnect(&app_server).await?;\n"
+  ]
+}

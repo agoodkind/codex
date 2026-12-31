@@ -1,0 +1,46 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/core/src/session/daemon_recovery.rs",
+    "before": [
+      "        if !running.is_recovery_candidate() {\n",
+      "            return None;\n",
+      "        }\n"
+    ],
+    "base": [
+      "        let context = &task.turn_context;\n",
+      "        let settings = context.next_step_settings.load();\n"
+    ],
+    "fork": [
+      "        self.recovery_input(&task.turn_context)\n",
+      "    }\n",
+      "\n",
+      "    // [ag] Both live transfer and history recovery must enforce the local environment check.\n",
+      "    pub(crate) fn recovery_input(\n",
+      "        &self,\n",
+      "        context: &crate::TurnContext,\n",
+      "    ) -> Option<(String, crate::TurnStartOptions, TurnEnvironmentSelection)> {\n",
+      "        let settings = context.next_step_settings.load();\n"
+    ],
+    "upstream": [
+      "        let context = &running.turn_context;\n",
+      "        let settings = context.next_step_settings();\n"
+    ],
+    "after": [
+      "        let environments = self.services.turn_environments.snapshot_now();\n",
+      "        // Remote identities/configuration are not persisted across daemon restarts.\n",
+      "        // TODO(anp): Persist and restore the full selection when recovering interrupted turns.\n"
+    ]
+  },
+  "replacement": [
+    "        self.recovery_input(&running.turn_context)\n",
+    "    }\n",
+    "\n",
+    "    // [ag] Both live transfer and history recovery must enforce the local environment check.\n",
+    "    pub(crate) fn recovery_input(\n",
+    "        &self,\n",
+    "        context: &crate::TurnContext,\n",
+    "    ) -> Option<(String, crate::TurnStartOptions, TurnEnvironmentSelection)> {\n",
+    "        let settings = context.next_step_settings();\n"
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/tasks/mod.rs",
+    "before": [
+      "                &turn_context,\n",
+      "            );\n",
+      "        }\n"
+    ],
+    "base": [],
+    "fork": [
+      "        // [ag] A later launch must not change credentials between requests in this turn.\n",
+      "        let task_future = turn_context.launch_environment.clone().scope(task_future);\n"
+    ],
+    "upstream": [
+      "        // Publish selection identity under the same active-turn lock as live changes.\n",
+      "        self.services\n",
+      "            .thread_extension_data\n",
+      "            .insert_arc(turn_context.capture_current_model_info());\n"
+    ],
+    "after": [
+      "        let handle = tokio::spawn(storage_originator.scope(task_future));\n",
+      "        let timer = turn_context\n",
+      "            .session_telemetry\n"
+    ]
+  },
+  "replacement": [
+    "        // Publish selection identity under the same active-turn lock as live changes.\n",
+    "        self.services\n",
+    "            .thread_extension_data\n",
+    "            .insert_arc(turn_context.capture_current_model_info());\n",
+    "        // [ag] A later launch must not change credentials between requests in this turn.\n",
+    "        let task_future = turn_context.launch_environment.clone().scope(task_future);\n"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/cli/tests/daemon_startup.rs",
+    "before": [
+      "        } else {\n",
+      "            None\n",
+      "        };\n"
+    ],
+    "base": [
+      "        let expected = if command == \"restore\" {\n",
+      "            \"GPT-5.6-Terra\"\n"
+    ],
+    "fork": [
+      "        let expected = if full_access_restore {\n",
+      "            \"FullAccess\"\n",
+      "        } else if restore {\n",
+      "            \"GPT-5.6-Terra\"\n"
+    ],
+    "upstream": [
+      "        let expected = if command == \"restore\" {\n",
+      "            MODEL_LABEL\n"
+    ],
+    "after": [
+      "        } else if matches!(command, \"missing-resume\" | \"db-recovery\") {\n",
+      "            if command == \"db-recovery\" {\n",
+      "                let sqlite = codex_state::SqliteConfig::new_for_testing(\n"
+    ]
+  },
+  "replacement": [
+    "        let expected = if full_access_restore {\n",
+    "            \"FullAccess\"\n",
+    "        } else if restore {\n",
+    "            MODEL_LABEL\n"
+  ]
+}

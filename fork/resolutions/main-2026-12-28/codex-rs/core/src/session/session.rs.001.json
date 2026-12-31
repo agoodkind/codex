@@ -1,0 +1,61 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/core/src/session/session.rs",
+    "before": [
+      "}\n",
+      "\n",
+      "impl SessionConfiguration {\n"
+    ],
+    "base": [],
+    "fork": [
+      "    pub(super) fn model_client<'a>(&'a self, session: &'a Session) -> &'a ModelClient {\n",
+      "        self.provider_update\n",
+      "            .as_ref()\n",
+      "            .map_or(&session.services.model_client, |update| &update.client)\n",
+      "    }\n",
+      "\n",
+      "    pub(super) fn models_manager<'a>(&'a self, session: &'a Session) -> &'a SharedModelsManager {\n",
+      "        self.provider_update\n",
+      "            .as_ref()\n",
+      "            .map_or(&session.services.models_manager, |update| &update.catalog)\n",
+      "    }\n",
+      "\n"
+    ],
+    "upstream": [
+      "    pub(super) fn environment_defaults(&self) -> ThreadEnvironmentDefaults {\n",
+      "        ThreadEnvironmentDefaults::new(\n",
+      "            self.inferred_environment_config(),\n",
+      "            self.windows_sandbox_type,\n",
+      "        )\n",
+      "    }\n",
+      "\n"
+    ],
+    "after": [
+      "    pub(super) fn cwd(&self) -> &AbsolutePathBuf {\n",
+      "        &self.legacy_fallback_cwd\n",
+      "    }\n"
+    ]
+  },
+  "replacement": [
+    "    pub(super) fn model_client<'a>(&'a self, session: &'a Session) -> &'a ModelClient {\n",
+    "        self.provider_update\n",
+    "            .as_ref()\n",
+    "            .map_or(&session.services.model_client, |update| &update.client)\n",
+    "    }\n",
+    "\n",
+    "    pub(super) fn models_manager<'a>(&'a self, session: &'a Session) -> &'a SharedModelsManager {\n",
+    "        self.provider_update\n",
+    "            .as_ref()\n",
+    "            .map_or(&session.services.models_manager, |update| &update.catalog)\n",
+    "    }\n",
+    "\n",
+    "    pub(super) fn environment_defaults(&self) -> ThreadEnvironmentDefaults {\n",
+    "        ThreadEnvironmentDefaults::new(\n",
+    "            self.inferred_environment_config(),\n",
+    "            self.windows_sandbox_type,\n",
+    "        )\n",
+    "    }\n",
+    "\n"
+  ]
+}

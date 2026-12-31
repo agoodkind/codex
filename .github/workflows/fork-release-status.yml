@@ -32,6 +32,10 @@ jobs:
         with:
           ref: ${{ env.RELEASE_COMMIT }}
           persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.5"
+          enable-cache: false
       - id: jobs
         if: env.RELEASE_RESULT != 'success'
         uses: octokit/request-action@v3.x

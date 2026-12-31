@@ -1,0 +1,74 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/codex-mcp/src/binding.rs",
+    "before": [
+      "                        self.server_environment_id(),\n",
+      "                        meta,\n",
+      "                    );\n"
+    ],
+    "base": [
+      "                    self.client\n",
+      "                        .call_tool(\n",
+      "                            tool_name.clone(),\n",
+      "                            arguments,\n",
+      "                            policy_meta,\n",
+      "                            remaining_timeout,\n",
+      "                            admit,\n",
+      "                        )\n"
+    ],
+    "fork": [
+      "                    self.connections\n",
+      "                        .dispatch_tool(\n",
+      "                            self.server_key(),\n",
+      "                            &self.client,\n",
+      "                            tool_name.clone(),\n",
+      "                            arguments,\n",
+      "                            policy_meta,\n",
+      "                            remaining_timeout,\n",
+      "                            admit,\n",
+      "                        )\n"
+    ],
+    "upstream": [
+      "                    // Keep the catalog pinned through every tools/call attempt. Once the\n",
+      "                    // server accepts a task, polling by ID no longer uses its tool definition.\n",
+      "                    let admit = move || {\n",
+      "                        let _catalog_permit = &permit;\n",
+      "                        admit()\n",
+      "                    };\n",
+      "                    let options = ToolCallOptions {\n",
+      "                        timeout,\n",
+      "                        on_progress,\n",
+      "                    };\n",
+      "                    self.client\n",
+      "                        .call_tool(tool_name.clone(), arguments, policy_meta, options, admit)\n"
+    ],
+    "after": [
+      "                        .await\n",
+      "                        .with_context(|| {\n",
+      "                            format!(\"tool call failed for `{server_name}/{tool_name}`\")\n"
+    ]
+  },
+  "replacement": [
+    "                    // Keep the catalog pinned through every tools/call attempt. Once the\n",
+    "                    // server accepts a task, polling by ID no longer uses its tool definition.\n",
+    "                    let admit = move || {\n",
+    "                        let _catalog_permit = &permit;\n",
+    "                        admit()\n",
+    "                    };\n",
+    "                    let options = ToolCallOptions {\n",
+    "                        timeout,\n",
+    "                        on_progress,\n",
+    "                    };\n",
+    "                    self.connections\n",
+    "                        .dispatch_tool(\n",
+    "                            self.server_key(),\n",
+    "                            &self.client,\n",
+    "                            tool_name.clone(),\n",
+    "                            arguments,\n",
+    "                            policy_meta,\n",
+    "                            options,\n",
+    "                            admit,\n",
+    "                        )\n"
+  ]
+}

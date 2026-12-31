@@ -1,0 +1,27 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/startup.rs",
+    "before": [
+      "        // Let the pending terminal poll unwind while the app server shuts down.\n",
+      "        tui.pause_events();\n",
+      "        update_shutdown.cancel();\n"
+    ],
+    "base": [
+      "        drop(cloud_discovery);\n"
+    ],
+    "fork": [
+      "        drop(cloud_discovery);\n",
+      "        restart.stop_voice(&mut app, &mut backends).await;\n"
+    ],
+    "upstream": [],
+    "after": [
+      "        app.chat_widget.cancel_image_paste();\n",
+      "        app.reconnect.cloud_resume = None;\n",
+      "        app.agents_overview.cloud_rows.reset();\n"
+    ]
+  },
+  "replacement": [
+    "        restart.stop_voice(&mut app, &mut backends).await;\n"
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/tests/model_catalog.rs",
+    "before": [
+      "    .await?;\n",
+      "    assert_eq!(app.model_catalog.models(), vec![alternate]);\n",
+      "\n"
+    ],
+    "base": [
+      "    Arc::make_mut(&mut app.model_catalog).backend = Some(app_server.backend_id());\n",
+      "    let cfg = serde_json::from_value(serde_json::json!({\"config\":{\"model_provider\":\"alternate\"}}))?;\n",
+      "    let mut destination = app.config.clone();\n",
+      "    let prefs = &app.local_settings;\n",
+      "    let choices = app.new_session_execution(&mut destination, &app_server, prefs, Some(&cfg));\n",
+      "    assert!(choices.persistent_available);\n",
+      "\n"
+    ],
+    "fork": [],
+    "upstream": [
+      "    Arc::make_mut(&mut app.model_catalog).backend = Some(app_server.backend_id());\n",
+      "    let cfg = serde_json::from_value(serde_json::json!({\"config\":{\"model_provider\":\"alternate\"}}))?;\n",
+      "    let mut destination = app.config.clone();\n",
+      "    let prefs = &app.local_settings;\n",
+      "    let choices = app\n",
+      "        .new_session_execution(&mut destination, &app_server, prefs, Some(&cfg))\n",
+      "        .await?;\n",
+      "    assert!(choices.persistent_available);\n",
+      "\n",
+      "    // Neither a different file catalog nor an unscoped picker can establish\n",
+      "    // that the destination provider supports Persistent.\n",
+      "    let mut changed = destination.clone();\n",
+      "    changed.model_catalog = Some(Default::default());\n",
+      "    assert!(!app_server.persistent_available_for_new_chat(\n",
+      "        &changed,\n",
+      "        \"alternate\",\n",
+      "        changed.model.as_deref(),\n",
+      "    ));\n",
+      "    let mut unscoped = app_server.request_view();\n",
+      "    unscoped.catalogs = crate::model_catalog::ProviderCatalogs::new(\n",
+      "        /*provider*/ None,\n",
+      "        app.model_catalog.models().to_vec(),\n",
+      "        /*definition*/ None,\n",
+      "    );\n",
+      "    assert!(!unscoped.persistent_available_for_new_chat(\n",
+      "        &destination,\n",
+      "        \"alternate\",\n",
+      "        destination.model.as_deref(),\n",
+      "    ));\n",
+      "\n"
+    ],
+    "after": [
+      "    let mut config = app.config.clone();\n",
+      "    config.service_tier = None;\n",
+      "    config.features.enable(Feature::FastMode)?;\n"
+    ]
+  },
+  "replacement": []
+}

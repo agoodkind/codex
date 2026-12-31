@@ -1,0 +1,39 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/thread_events.rs",
+    "before": [
+      "                saved(&n.turn_id).is_some_and(|turn| settled_mcp(turn, n.item.id()))\n",
+      "            }\n",
+      "            ServerNotification::ItemCompleted(n) => saved(&n.turn_id).is_some_and(|turn| {\n"
+    ],
+    "base": [
+      "                if let ThreadItemPayload::AgentMessage { questions, .. } = &mut n.item.payload\n",
+      "                    && turn.status != TurnStatus::InProgress\n",
+      "                {\n",
+      "                    *questions = None;\n",
+      "                }\n"
+    ],
+    "fork": [],
+    "upstream": [
+      "                if let ThreadItemPayload::AgentMessage { questions, .. } = &mut n.item.payload\n",
+      "                    && turn.status != TurnStatus::InProgress\n",
+      "                {\n",
+      "                    *questions = None;\n",
+      "                }\n",
+      "                if matches!(n.item.payload, ThreadItemPayload::McpToolCall { .. }) {\n",
+      "                    return settled_mcp(turn, n.item.id());\n",
+      "                }\n"
+    ],
+    "after": [
+      "                matches!(n.item.payload, ThreadItemPayload::UserMessage { .. })\n",
+      "                    && turn.items.iter().any(|item| item.id() == n.item.id())\n",
+      "            }),\n"
+    ]
+  },
+  "replacement": [
+    "                if matches!(n.item.payload, ThreadItemPayload::McpToolCall { .. }) {\n",
+    "                    return settled_mcp(turn, n.item.id());\n",
+    "                }\n"
+  ]
+}

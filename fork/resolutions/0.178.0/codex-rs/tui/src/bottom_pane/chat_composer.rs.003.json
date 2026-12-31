@@ -1,0 +1,48 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "    /// so a live remap cannot leave submit keys updated while cursor/editing keys\n",
+      "    /// still use old defaults. Derived footer hints refresh in the same handoff.\n",
+      "    pub(crate) fn set_keymap_bindings(&mut self, keymap: &RuntimeKeymap) {\n"
+    ],
+    "base": [
+      "        self.submit_keys = keymap.composer.submit.clone();\n",
+      "        self.queue_keys = keymap.composer.queue.clone();\n",
+      "        self.toggle_shortcuts_keys = keymap.composer.toggle_shortcuts.clone();\n",
+      "        self.history_search_previous_keys = keymap.composer.history_search_previous.clone();\n",
+      "        self.history_search_next_keys = keymap.composer.history_search_next.clone();\n",
+      "        self.undo_keys = keymap.composer.undo.clone();\n",
+      "        self.redo_keys = keymap.composer.redo.clone();\n",
+      "        self.editor_keymap = keymap.editor.clone();\n",
+      "        self.vim_normal_keymap = keymap.vim_normal.clone();\n"
+    ],
+    "fork": [
+      "        // [ag] Respect existing bindings when accepting suggestions.\n",
+      "        self.update_suggestion_bindings(keymap);\n",
+      "        self.submit_keys = keymap.composer.submit.clone();\n",
+      "        self.queue_keys = keymap.composer.queue.clone();\n",
+      "        self.toggle_shortcuts_keys = keymap.composer.toggle_shortcuts.clone();\n",
+      "        self.history_search_previous_keys = keymap.composer.history_search_previous.clone();\n",
+      "        self.history_search_next_keys = keymap.composer.history_search_next.clone();\n",
+      "        self.undo_keys = keymap.composer.undo.clone();\n",
+      "        self.redo_keys = keymap.composer.redo.clone();\n",
+      "        self.editor_keymap = keymap.editor.clone();\n",
+      "        self.vim_normal_keymap = keymap.vim_normal.clone();\n"
+    ],
+    "upstream": [
+      "        self.keymap = keymap.clone();\n"
+    ],
+    "after": [
+      "        self.draft.textarea.set_keymap_bindings(keymap);\n",
+      "        self.footer.external_editor_key =\n",
+      "            keymap.primary_hint(KeymapContext::Global, \"open_external_editor\");\n"
+    ]
+  },
+  "replacement": [
+    "        // [ag] Respect existing bindings when accepting suggestions.\n",
+    "        self.update_suggestion_bindings(keymap);\n",
+    "        self.keymap = keymap.clone();\n"
+  ]
+}

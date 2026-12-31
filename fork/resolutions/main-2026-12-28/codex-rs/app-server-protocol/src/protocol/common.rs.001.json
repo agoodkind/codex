@@ -1,0 +1,31 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/app-server-protocol/src/protocol/common.rs",
+    "before": [
+      "    GatewayOAuthChanged => \"account/gatewayOAuth/changed\" (v2::GatewayOAuthChangedNotification),\n",
+      "    AccountRateLimitsUpdated => \"account/rateLimits/updated\" (v2::AccountRateLimitsUpdatedNotification),\n",
+      "    AppListUpdated => \"app/list/updated\" (v2::AppListUpdatedNotification),\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Tell connected clients when a scheduled daemon update pauses new turns.\n",
+      "    ThreadServerChanged => \"thread/server/changed\" (v2::ThreadServerChangedNotification),\n",
+      "    DaemonUpdateStatusChanged => \"daemon/update/status/changed\" (v2::DaemonUpdateStatusChangedNotification),\n"
+    ],
+    "upstream": [
+      "    ModelListChanged => \"model/list/changed\" (v2::ModelListChangedNotification),\n"
+    ],
+    "after": [
+      "    RemoteControlStatusChanged => \"remoteControl/status/changed\" (v2::RemoteControlStatusChangedNotification),\n",
+      "    ExternalAgentConfigImportProgress => \"externalAgentConfig/import/progress\" (v2::ExternalAgentConfigImportProgressNotification),\n",
+      "    ExternalAgentConfigImportCompleted => \"externalAgentConfig/import/completed\" (v2::ExternalAgentConfigImportCompletedNotification),\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Tell connected clients when a scheduled daemon update pauses new turns.\n",
+    "    ThreadServerChanged => \"thread/server/changed\" (v2::ThreadServerChangedNotification),\n",
+    "    DaemonUpdateStatusChanged => \"daemon/update/status/changed\" (v2::DaemonUpdateStatusChangedNotification),\n",
+    "    ModelListChanged => \"model/list/changed\" (v2::ModelListChangedNotification),\n"
+  ]
+}

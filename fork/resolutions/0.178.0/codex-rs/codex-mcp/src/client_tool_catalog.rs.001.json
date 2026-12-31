@@ -1,0 +1,29 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/codex-mcp/src/client_tool_catalog.rs",
+    "before": [
+      "}\n",
+      "\n",
+      "pub(crate) struct ClientToolCatalog {\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Each chat gets its own catalog even when several chats share a connection.\n",
+      "    pub(crate) skill_files: crate::resource_client::commands::SkillFiles,\n"
+    ],
+    "upstream": [
+      "    pub(crate) search_listing: ArcSwapOption<SearchListing>,\n"
+    ],
+    "after": [
+      "    current: RwLock<CatalogState>,\n",
+      "    /// A hard refresh waits for every admitted call before publishing.\n",
+      "    calls: Semaphore,\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Each chat gets its own catalog even when several chats share a connection.\n",
+    "    pub(crate) skill_files: crate::resource_client::commands::SkillFiles,\n",
+    "    pub(crate) search_listing: ArcSwapOption<SearchListing>,\n"
+  ]
+}

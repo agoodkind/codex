@@ -1,0 +1,42 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/app-server/src/request_processors/thread_processor.rs",
+    "before": [
+      "        let source_multi_agent_version = InitialHistory::Resumed(ResumedHistory {\n",
+      "            history_revision: None,\n",
+      "            conversation_id: source_thread_id,\n"
+    ],
+    "base": [
+      "            history: Arc::clone(latest_context.as_ref().unwrap_or(&source_history_items)),\n",
+      "            rollout_path: source_thread.rollout_path.clone(),\n"
+    ],
+    "fork": [
+      "            history: Arc::clone(latest_context.as_ref().unwrap_or(&source_history_items)),\n",
+      "            // [ag] Allow live history without a rollout path.\n",
+      "            rollout_path: source_path.clone(),\n"
+    ],
+    "upstream": [
+      "            history: Arc::clone(\n",
+      "                latest_settings_history\n",
+      "                    .as_ref()\n",
+      "                    .unwrap_or(&source_history_items),\n",
+      "            ),\n",
+      "            rollout_path: source_thread.rollout_path.clone(),\n"
+    ],
+    "after": [
+      "        })\n",
+      "        .get_multi_agent_version()\n",
+      "        .or_else(|| {\n"
+    ]
+  },
+  "replacement": [
+    "            history: Arc::clone(\n",
+    "                latest_settings_history\n",
+    "                    .as_ref()\n",
+    "                    .unwrap_or(&source_history_items),\n",
+    "            ),\n",
+    "            // [ag] Allow live history without a rollout path.\n",
+    "            rollout_path: source_path.clone(),\n"
+  ]
+}

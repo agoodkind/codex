@@ -1,0 +1,58 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/app-server/src/request_processors/catalog_processor.rs",
+    "before": [
+      "            include_hidden,\n",
+      "            model_provider: _,\n",
+      "        } = params;\n"
+    ],
+    "base": [
+      "        let presets = self\n",
+      "            .model_catalog\n",
+      "            .list_models_from_snapshot(\n",
+      "                config,\n",
+      "                models_manager,\n",
+      "                codex_models_manager::manager::RefreshStrategy::OnlineIfUncached,\n",
+      "            )\n",
+      "            .await\n",
+      "            .map_err(|err| config_load_error(&err))?;\n",
+      "        let models = supported_models(presets, include_hidden.unwrap_or(false));\n",
+      "        let total = models.len();\n"
+    ],
+    "fork": [
+      "        let presets = self\n",
+      "            .model_catalog\n",
+      "            .list_models_from_snapshot(\n",
+      "                config,\n",
+      "                models_manager,\n",
+      "                codex_models_manager::manager::RefreshStrategy::OnlineIfUncached,\n",
+      "            )\n",
+      "            .await\n",
+      "            .map_err(|err| config_load_error(&err))?;\n",
+      "        let mut models = supported_models(presets, include_hidden.unwrap_or(false));\n",
+      "        // [ag] A provider can disable summaries even when the model supports them.\n",
+      "        for model in &mut models {\n",
+      "            model.supports_reasoning_summary &= provider_supports_summaries;\n",
+      "        }\n",
+      "        let total = models.len();\n"
+    ],
+    "upstream": [
+      "        let filtered = models\n",
+      "            .iter()\n",
+      "            .filter(|model| include_hidden.unwrap_or(false) || !model.hidden);\n",
+      "        let total = filtered.clone().count();\n"
+    ],
+    "after": [
+      "\n",
+      "        if total == 0 {\n",
+      "            return Ok(ModelListResponse {\n"
+    ]
+  },
+  "replacement": [
+    "        let filtered = models\n",
+    "            .iter()\n",
+    "            .filter(|model| include_hidden.unwrap_or(false) || !model.hidden);\n",
+    "        let total = filtered.clone().count();\n"
+  ]
+}

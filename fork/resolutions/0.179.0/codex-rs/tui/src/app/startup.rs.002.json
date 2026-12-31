@@ -1,0 +1,63 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/startup.rs",
+    "before": [
+      "                    app.can_read_terminal_after_thread_switch(tui, &app_event_rx);\n",
+      "                let thread_view = app.thread_views.current_mut();\n",
+      "                let control = select! {\n"
+    ],
+    "base": [],
+    "fork": [
+      "                    // [ag] An active daemon turn alone never delays a terminal update.\n",
+      "                    () = updates.tick() => {\n",
+      "                        let safe = can_read_terminal && !has_pending_app_events\n",
+      "                            && !waiting_for_initial_session_configured && pending_startup_draft.is_none()\n",
+      "                            && !app.pending_startup_thread_start && app.pending_input_drain.is_none();\n",
+      "                        let focused = tui.is_terminal_focused();\n",
+      "                        if let Some(restart) = updates.update(&mut app, !tui.is_owned_screen(), safe, focused, tui.terminal_resume.as_deref())\n",
+      "                            && app_event_rx.is_empty()\n",
+      "                            && !tui_events.restart_input_pending()\n",
+      "                            && focused == tui.is_terminal_focused()\n",
+      "                        {\n",
+      "                            cli_restart = Some(restart);\n",
+      "                            break Ok(ExitReason::UserRequested);\n",
+      "                        }\n",
+      "                        AppRunControl::Continue\n",
+      "                    }\n"
+    ],
+    "upstream": [
+      "                    (key, result) = app.agents_overview.cloud_rows.next() => {\n",
+      "                        crate::boxed_future!(app.finish_cloud_row(tui, &mut backends, key, result)).await;\n",
+      "                        AppRunControl::Continue\n",
+      "                    }\n"
+    ],
+    "after": [
+      "                    // Leave the previous frame visible and let other app work run between batches.\n",
+      "                    Some(transition) = std::future::ready(app.pending_input_drain), if app.pending_input_drain.is_some() => {\n",
+      "                        app.finish_thread_input_drain(tui, transition);\n"
+    ]
+  },
+  "replacement": [
+    "                    // [ag] An active daemon turn alone never delays a terminal update.\n",
+    "                    () = updates.tick() => {\n",
+    "                        let safe = can_read_terminal && !has_pending_app_events\n",
+    "                            && !waiting_for_initial_session_configured && pending_startup_draft.is_none()\n",
+    "                            && !app.pending_startup_thread_start && app.pending_input_drain.is_none();\n",
+    "                        let focused = tui.is_terminal_focused();\n",
+    "                        if let Some(restart) = updates.update(&mut app, !tui.is_owned_screen(), safe, focused, tui.terminal_resume.as_deref())\n",
+    "                            && app_event_rx.is_empty()\n",
+    "                            && !tui_events.restart_input_pending()\n",
+    "                            && focused == tui.is_terminal_focused()\n",
+    "                        {\n",
+    "                            cli_restart = Some(restart);\n",
+    "                            break Ok(ExitReason::UserRequested);\n",
+    "                        }\n",
+    "                        AppRunControl::Continue\n",
+    "                    }\n",
+    "                    (key, result) = app.agents_overview.cloud_rows.next() => {\n",
+    "                        crate::boxed_future!(app.finish_cloud_row(tui, &mut backends, key, result)).await;\n",
+    "                        AppRunControl::Continue\n",
+    "                    }\n"
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/reconnect.rs",
+    "before": [
+      "            self.reconnect.interrupted_daybreak_switch.clone(),\n",
+      "            session.remote_cwd_override().map(Path::to_path_buf),\n",
+      "            session.thread_tool_transport(),\n"
+    ],
+    "base": [
+      "            self.reconnect.presentation,\n",
+      "        )\n"
+    ],
+    "fork": [
+      "            self.reconnect.presentation.clone(),\n",
+      "            Arc::clone(&self.reconnect.fork.retry_now),\n",
+      "            self.open_daemon_chats(),\n",
+      "        )\n"
+    ],
+    "upstream": [
+      "            self.reconnect.presentation,\n",
+      "            session.model_provider_override.clone(),\n",
+      "        );\n",
+      "        with_network_policy(session, attempt)\n"
+    ],
+    "after": [
+      "    }\n",
+      "\n",
+      "    pub(crate) fn is_offline(&self) -> bool {\n"
+    ]
+  },
+  "replacement": [
+    "            self.reconnect.presentation.clone(),\n",
+    "            Arc::clone(&self.reconnect.fork.retry_now),\n",
+    "            self.open_daemon_chats(),\n",
+    "            session.model_provider_override.clone(),\n",
+    "        );\n",
+    "        with_network_policy(session, attempt)\n"
+  ]
+}

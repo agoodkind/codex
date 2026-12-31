@@ -1,0 +1,79 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/working_directory.rs",
+    "before": [
+      "                )\n",
+      "                .await\n",
+      "        } else {\n"
+    ],
+    "base": [
+      "            let choices = &mut Default::default();\n",
+      "            let prefs = destination_defaults.as_ref();\n",
+      "            self.stage_new_model(app_server, &mut config, choices, &local_settings, prefs);\n",
+      "            let destination_defaults =\n",
+      "                destination_defaults.map(|d| (d.config.model_provider, d.config.model));\n",
+      "            // Evaluate the actual destination after applying managed model defaults.\n",
+      "            let destination_allows_persistent =\n",
+      "                destination_defaults.is_some_and(|(default_provider, default_model)| {\n",
+      "                    let provider = app_server.explicit_model_provider(&config);\n",
+      "                    app_server.persistent_available_for_new_chat(\n",
+      "                        &config,\n",
+      "                        provider\n",
+      "                            .as_deref()\n",
+      "                            .or(default_provider.as_deref())\n",
+      "                            .unwrap_or(codex_model_provider_info::OPENAI_PROVIDER_ID),\n",
+      "                        config.model.as_deref().or(default_model.as_deref()),\n",
+      "                        Some(&self.model_catalog),\n",
+      "                    )\n",
+      "                });\n"
+    ],
+    "fork": [
+      "            let choices = &mut Default::default();\n",
+      "            let prefs = destination_defaults.as_ref();\n",
+      "            self.stage_new_model(app_server, &mut config, choices, &local_settings, prefs);\n"
+    ],
+    "upstream": [
+      "            if !is_new_worktree {\n",
+      "                let prefs = destination_defaults.as_ref();\n",
+      "                self.stage_new_model(\n",
+      "                    app_server,\n",
+      "                    &mut config,\n",
+      "                    &mut choices,\n",
+      "                    &local_settings,\n",
+      "                    prefs,\n",
+      "                );\n",
+      "                choices.persistent_available = prefs.is_some_and(|defaults| {\n",
+      "                    let provider = app_server.explicit_model_provider(&config);\n",
+      "                    app_server.persistent_available_for_new_chat(\n",
+      "                        &config,\n",
+      "                        provider\n",
+      "                            .as_deref()\n",
+      "                            .or(defaults.config.model_provider.as_deref())\n",
+      "                            .unwrap_or(codex_model_provider_info::OPENAI_PROVIDER_ID),\n",
+      "                        config.model.as_deref().or(defaults.config.model.as_deref()),\n",
+      "                    )\n",
+      "                });\n",
+      "            }\n",
+      "            choices.persistent_available &= self.chat_widget.persistent_mode_available()\n",
+      "                && !self.chat_widget.waiting_for_luna_reserve();\n"
+    ],
+    "after": [
+      "            app_server\n",
+      "                .start_thread_in_directory(\n",
+      "                    &local_settings,\n"
+    ]
+  },
+  "replacement": [
+    "            if !is_new_worktree {\n",
+    "                let prefs = destination_defaults.as_ref();\n",
+    "                self.stage_new_model(\n",
+    "                    app_server,\n",
+    "                    &mut config,\n",
+    "                    &mut choices,\n",
+    "                    &local_settings,\n",
+    "                    prefs,\n",
+    "                );\n",
+    "            }\n"
+  ]
+}

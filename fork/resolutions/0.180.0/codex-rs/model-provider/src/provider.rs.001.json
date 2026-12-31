@@ -1,0 +1,27 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/model-provider/src/provider.rs",
+    "before": [
+      "use codex_protocol::account::ProviderAccount;\n",
+      "use codex_protocol::auth::RefreshTokenFailedError;\n",
+      "use codex_protocol::error::CodexErr;\n"
+    ],
+    "base": [
+      "use codex_protocol::models::ResponseItem;\n"
+    ],
+    "fork": [
+      "use codex_protocol::models::ResponseItem;\n",
+      "use codex_protocol::openai_models::ModelInfo;\n"
+    ],
+    "upstream": [],
+    "after": [
+      "use codex_protocol::openai_models::ModelsResponse;\n",
+      "use codex_protocol::openai_models::ReasoningEffortPreset;\n",
+      "use codex_runtime_agent_instance::RuntimeAuthManager;\n"
+    ]
+  },
+  "replacement": [
+    "use codex_protocol::openai_models::ModelInfo;\n"
+  ]
+}

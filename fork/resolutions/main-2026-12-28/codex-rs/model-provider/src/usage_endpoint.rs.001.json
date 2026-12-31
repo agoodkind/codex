@@ -1,0 +1,64 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/model-provider/src/usage_endpoint.rs",
+    "before": [
+      "        .as_deref()\n",
+      "        .ok_or(\"missing usage_url\")?\n",
+      "        .clone();\n"
+    ],
+    "base": [
+      "    tokio::time::timeout(USAGE_TIMEOUT, async {\n",
+      "        let provider = create_model_provider(info.clone(), Some(Arc::clone(&owner)));\n"
+    ],
+    "fork": [
+      "    let request = async {\n",
+      "        let provider = create_model_provider(info.clone(), Some(Arc::clone(&owner)));\n"
+    ],
+    "upstream": [
+      "    // With named sign-ins, the gateway needs only `gateway_sso` to report usage.\n",
+      "    // Keep tokens for ChatGPT and other gateways out of this request.\n",
+      "    let usage_provider = if let Some(GatewayOAuthConfig::Named(sign_ins)) = &info.gateway_oauth {\n",
+      "        let mut sso = sign_ins[GatewayOAuthConfig::GATEWAY_SSO].clone();\n",
+      "        sso.openai_delivery = None;\n",
+      "        ModelProviderInfo {\n",
+      "            name: info.name.clone(),\n",
+      "            base_url: info.base_url.clone(),\n",
+      "            query_params: info.query_params.clone(),\n",
+      "            gateway_oauth: Some(GatewayOAuthConfig::OAuth(sso)),\n",
+      "            ..Default::default()\n",
+      "        }\n",
+      "    } else {\n",
+      "        info.clone()\n",
+      "    };\n",
+      "    tokio::time::timeout(USAGE_TIMEOUT, async {\n",
+      "        let provider = create_model_provider(usage_provider, Some(Arc::clone(&owner)));\n",
+      "        let info = provider.info();\n"
+    ],
+    "after": [
+      "        let manager = provider\n",
+      "            .gateway_auth_manager()\n",
+      "            .map_err(|_| \"Could not initialize gateway authentication\")?\n"
+    ]
+  },
+  "replacement": [
+    "    // With named sign-ins, the gateway needs only `gateway_sso` to report usage.\n",
+    "    // Keep tokens for ChatGPT and other gateways out of this request.\n",
+    "    let usage_provider = if let Some(GatewayOAuthConfig::Named(sign_ins)) = &info.gateway_oauth {\n",
+    "        let mut sso = sign_ins[GatewayOAuthConfig::GATEWAY_SSO].clone();\n",
+    "        sso.openai_delivery = None;\n",
+    "        ModelProviderInfo {\n",
+    "            name: info.name.clone(),\n",
+    "            base_url: info.base_url.clone(),\n",
+    "            query_params: info.query_params.clone(),\n",
+    "            gateway_oauth: Some(GatewayOAuthConfig::OAuth(sso)),\n",
+    "            ..Default::default()\n",
+    "        }\n",
+    "    } else {\n",
+    "        info.clone()\n",
+    "    };\n",
+    "    let request = async {\n",
+    "        let provider = create_model_provider(usage_provider, Some(Arc::clone(&owner)));\n",
+    "        let info = provider.info();\n"
+  ]
+}

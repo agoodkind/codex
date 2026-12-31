@@ -1,0 +1,58 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/mention_codec.rs",
+    "before": [
+      "    if mentions.is_empty() || text.is_empty() {\n",
+      "        return text.to_string();\n",
+      "    }\n"
+    ],
+    "base": [
+      "    let plugin_uses_span = |path| match mode {\n",
+      "        HistoryMentionMode::Standard => {\n",
+      "            is_account_plugin_mention_path(path)\n",
+      "                || (is_cloud_plugin_mention_path(path) && path.contains('?'))\n",
+      "        }\n",
+      "        HistoryMentionMode::Cloud => is_cloud_plugin_mention_path(path),\n"
+    ],
+    "fork": [
+      "    // [ag] Preserve the server and original target even when two entries share a label.\n",
+      "    let uses_span = |path| {\n",
+      "        is_mcp_command_path(path)\n",
+      "            || match mode {\n",
+      "                HistoryMentionMode::Standard => {\n",
+      "                    is_account_plugin_mention_path(path)\n",
+      "                        || (is_cloud_plugin_mention_path(path) && path.contains('?'))\n",
+      "                }\n",
+      "                HistoryMentionMode::Cloud => is_cloud_plugin_mention_path(path),\n",
+      "            }\n"
+    ],
+    "upstream": [
+      "    let uses_span = |path| match mode {\n",
+      "        HistoryMentionMode::Standard => {\n",
+      "            is_cloud_skill_uri(path)\n",
+      "                || is_account_plugin_mention_path(path)\n",
+      "                || (is_cloud_plugin_mention_path(path) && path.contains('?'))\n",
+      "        }\n",
+      "        HistoryMentionMode::Cloud => is_cloud_mention_path(path),\n"
+    ],
+    "after": [
+      "    };\n",
+      "    let mut mentions_by_token: HashMap<(char, &str), VecDeque<&str>> = HashMap::new();\n",
+      "    for mention in mentions {\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Preserve the server and original target even when two entries share a label.\n",
+    "    let uses_span = |path| {\n",
+    "        is_mcp_command_path(path)\n",
+    "            || match mode {\n",
+    "                HistoryMentionMode::Standard => {\n",
+    "                    is_cloud_skill_uri(path)\n",
+    "                        || is_account_plugin_mention_path(path)\n",
+    "                        || (is_cloud_plugin_mention_path(path) && path.contains('?'))\n",
+    "                }\n",
+    "                HistoryMentionMode::Cloud => is_cloud_mention_path(path),\n",
+    "            }\n"
+  ]
+}

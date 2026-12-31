@@ -1,0 +1,38 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/session_model_selection.rs",
+    "before": [
+      "}\n",
+      "\n",
+      "impl ChatWidget {\n"
+    ],
+    "base": [
+      "    pub(super) fn provider_requires_session_selection(&self) -> bool {\n",
+      "        !self.model_catalog.is_default_provider()\n"
+    ],
+    "fork": [
+      "    pub(super) fn requires_session_model_selection(&self) -> bool {\n",
+      "        // [ag] A side chat can change its model without changing the default for new chats.\n",
+      "        self.side_conversation_active()\n",
+      "            || !self.model_catalog.is_default_provider()\n"
+    ],
+    "upstream": [
+      "    pub(super) fn provider_requires_session_selection(&self) -> bool {\n",
+      "        !self.model_catalog.is_default_provider()\n",
+      "            || self.model_catalog.source_changed(&self.config)\n"
+    ],
+    "after": [
+      "            || (self.model_catalog.provider().is_none()\n",
+      "                && self.thread_params_mode != crate::ThreadParamsMode::Cloud)\n",
+      "    }\n"
+    ]
+  },
+  "replacement": [
+    "    pub(super) fn requires_session_model_selection(&self) -> bool {\n",
+    "        // [ag] A side chat can change its model without changing the default for new chats.\n",
+    "        self.side_conversation_active()\n",
+    "            || !self.model_catalog.is_default_provider()\n",
+    "            || self.model_catalog.source_changed(&self.config)\n"
+  ]
+}

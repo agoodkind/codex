@@ -1,0 +1,41 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/app-server/src/request_processors/catalog_processor.rs",
+    "before": [
+      "            .map_err(|err| internal_error(format!(\"failed to reload config: {err}\")))\n",
+      "    }\n",
+      "\n"
+    ],
+    "base": [
+      "    async fn list_models(\n",
+      "        &self,\n",
+      "        params: ModelListParams,\n",
+      "        config: Arc<Config>,\n",
+      "        models_manager: codex_models_manager::manager::SharedModelsManager,\n"
+    ],
+    "fork": [
+      "    async fn list_models(\n",
+      "        &self,\n",
+      "        params: ModelListParams,\n",
+      "        config: Arc<Config>,\n",
+      "        models_manager: codex_models_manager::manager::SharedModelsManager,\n",
+      "        provider_supports_summaries: bool,\n"
+    ],
+    "upstream": [
+      "    fn model_page(\n",
+      "        params: &ModelListParams,\n",
+      "        models: &[Model],\n"
+    ],
+    "after": [
+      "    ) -> Result<ModelListResponse, JSONRPCErrorError> {\n",
+      "        let ModelListParams {\n",
+      "            limit,\n"
+    ]
+  },
+  "replacement": [
+    "    fn model_page(\n",
+    "        params: &ModelListParams,\n",
+    "        models: &[Model],\n"
+  ]
+}

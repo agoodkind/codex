@@ -1,0 +1,27 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/user_turn_submission.rs",
+    "before": [
+      "        turn_trigger,\n",
+      "        items,\n",
+      "        cloud_submission,\n"
+    ],
+    "base": [],
+    "fork": [
+      "        handoff,\n"
+    ],
+    "upstream": [
+      "        daybreak_paused,\n"
+    ],
+    "after": [
+      "        client_user_message_id,\n",
+      "        selected_cloud_threads,\n",
+      "        ..\n"
+    ]
+  },
+  "replacement": [
+    "        handoff,\n",
+    "        daybreak_paused,\n"
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/status/card.rs",
+    "before": [
+      "    collaboration_mode: Option<String>,\n",
+      "    model_provider: Option<String>,\n",
+      "    remote_connection: Option<RemoteConnectionStatus>,\n"
+    ],
+    "base": [
+      "    show_chatgpt_usage_link: bool,\n"
+    ],
+    "fork": [
+      "    // [ag] Keep disk access outside rendering and copy operations.\n",
+      "    #[cfg(any(target_os = \"macos\", target_os = \"linux\"))]\n",
+      "    versions: RwLock<super::updates::Versions>,\n",
+      "    show_chatgpt_usage_link: bool,\n"
+    ],
+    "upstream": [
+      "    uses_chatgpt_quota: bool,\n"
+    ],
+    "after": [
+      "    thread_name: Option<String>,\n",
+      "    session_id: Option<String>,\n",
+      "    pub(crate) session_id_label: &'static str,\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Keep disk access outside rendering and copy operations.\n",
+    "    #[cfg(any(target_os = \"macos\", target_os = \"linux\"))]\n",
+    "    versions: RwLock<super::updates::Versions>,\n",
+    "    uses_chatgpt_quota: bool,\n"
+  ]
+}

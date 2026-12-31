@@ -1,0 +1,83 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/keymap.rs",
+    "before": [
+      "            (\"composer.undo\", self.composer.undo.as_slice()),\n",
+      "            (\"composer.redo\", self.composer.redo.as_slice()),\n",
+      "        ];\n"
+    ],
+    "base": [
+      "        validate_unique(\"app\", main_bindings)?;\n"
+    ],
+    "fork": [
+      "        // [ag] Only history search accepts Next. Only the ordinary composer accepts Stash.\n",
+      "        for inactive in [\"composer.stash\", \"composer.history_search_next\"] {\n",
+      "            validate_unique(\n",
+      "                \"app\",\n",
+      "                main_bindings\n",
+      "                    .into_iter()\n",
+      "                    .filter(|(action, _)| *action != inactive),\n",
+      "            )?;\n",
+      "        }\n"
+    ],
+    "upstream": [
+      "        let navigation = [\n",
+      "            (\"global.back\", self.app.back.as_slice()),\n",
+      "            (\"global.forward\", self.app.forward.as_slice()),\n",
+      "        ];\n",
+      "        // An idle transcript gives chords a chance before jumping, but always\n",
+      "        // owns a direct jump key before Back or Forward can use it.\n",
+      "        for (action, bindings) in navigation {\n",
+      "            for binding in bindings {\n",
+      "                let (code, modifiers) = binding.parts();\n",
+      "                if crate::transcript_view::JumpTarget::from_key(KeyEvent::new(code, modifiers))\n",
+      "                    .is_some()\n",
+      "                {\n",
+      "                    let key = binding.display_label();\n",
+      "                    return Err(format!(\n",
+      "                        \"tui.keymap.{action}: {key} is reserved for transcript jumps\"\n",
+      "                    ));\n",
+      "                }\n",
+      "            }\n",
+      "        }\n",
+      "        validate_unique(\"app\", main_bindings.into_iter().chain(navigation))?;\n"
+    ],
+    "after": [
+      "\n",
+      "        validate_no_reserved(\n",
+      "            \"main\",\n"
+    ]
+  },
+  "replacement": [
+    "        let navigation = [\n",
+    "            (\"global.back\", self.app.back.as_slice()),\n",
+    "            (\"global.forward\", self.app.forward.as_slice()),\n",
+    "        ];\n",
+    "        // An idle transcript gives chords a chance before jumping, but always\n",
+    "        // owns a direct jump key before Back or Forward can use it.\n",
+    "        for (action, bindings) in navigation {\n",
+    "            for binding in bindings {\n",
+    "                let (code, modifiers) = binding.parts();\n",
+    "                if crate::transcript_view::JumpTarget::from_key(KeyEvent::new(code, modifiers))\n",
+    "                    .is_some()\n",
+    "                {\n",
+    "                    let key = binding.display_label();\n",
+    "                    return Err(format!(\n",
+    "                        \"tui.keymap.{action}: {key} is reserved for transcript jumps\"\n",
+    "                    ));\n",
+    "                }\n",
+    "            }\n",
+    "        }\n",
+    "        // [ag] Only history search accepts Next. Only the ordinary composer accepts Stash.\n",
+    "        for inactive in [\"composer.stash\", \"composer.history_search_next\"] {\n",
+    "            validate_unique(\n",
+    "                \"app\",\n",
+    "                main_bindings\n",
+    "                    .into_iter()\n",
+    "                    .chain(navigation)\n",
+    "                    .filter(|(action, _)| *action != inactive),\n",
+    "            )?;\n",
+    "        }\n"
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/codex-mcp/src/runtime.rs",
+    "before": [
+      "        }\n",
+      "    }\n",
+      "\n"
+    ],
+    "base": [
+      "    async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) {\n"
+    ],
+    "fork": [
+      "    async fn publish(&self, mut input: McpRuntimeInput, reuse_previous: bool) {\n",
+      "        input.runtime_context.launch_environment =\n",
+      "            self.launch_environment.load_full().as_ref().clone();\n"
+    ],
+    "upstream": [
+      "    /// Called under the host's refresh permit before the first model binding of a turn.\n",
+      "    pub async fn retry_failed_http_startups(&self) {\n",
+      "        let current = self.current.load_full();\n",
+      "        if let Some(input) = &current.startup_input\n",
+      "            && current.connections.has_due_http_retry()\n",
+      "        {\n",
+      "            let mut input = input.as_ref().clone();\n",
+      "            input.startup_policy = McpStartupPolicy::RetryFailedHttp;\n",
+      "            self.publish(input, /*reuse_previous*/ true).await;\n",
+      "        }\n",
+      "    }\n",
+      "\n",
+      "    async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) {\n"
+    ],
+    "after": [
+      "        // Also cover callers which replace the runtime without Core's dirty-state machinery.\n",
+      "        self.invalidate_apps_tool_refresh();\n",
+      "        let current = self.current.load_full();\n"
+    ]
+  },
+  "replacement": [
+    "    /// Called under the host's refresh permit before the first model binding of a turn.\n",
+    "    pub async fn retry_failed_http_startups(&self) {\n",
+    "        let current = self.current.load_full();\n",
+    "        if let Some(input) = &current.startup_input\n",
+    "            && current.connections.has_due_http_retry()\n",
+    "        {\n",
+    "            let mut input = input.as_ref().clone();\n",
+    "            input.startup_policy = McpStartupPolicy::RetryFailedHttp;\n",
+    "            self.publish(input, /*reuse_previous*/ true).await;\n",
+    "        }\n",
+    "    }\n",
+    "\n",
+    "    async fn publish(&self, mut input: McpRuntimeInput, reuse_previous: bool) {\n",
+    "        input.runtime_context.launch_environment =\n",
+    "            self.launch_environment.load_full().as_ref().clone();\n"
+  ]
+}

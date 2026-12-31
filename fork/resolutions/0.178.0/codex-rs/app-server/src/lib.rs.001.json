@@ -1,0 +1,29 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/app-server/src/lib.rs",
+    "before": [
+      "                                let Some(session) = connections.remove(&connection_id) else {\n",
+      "                                    continue;\n",
+      "                                };\n"
+    ],
+    "base": [],
+    "fork": [
+      "                                // [ag] Closing the public connection also closes its private connection.\n",
+      "                                if managed_daemon {router.close(connection_id).await;}\n"
+    ],
+    "upstream": [
+      "                                session.disconnect.cancel();\n"
+    ],
+    "after": [
+      "                                let stdio_closed = session.origin == ConnectionOrigin::Stdio;\n",
+      "                                session.rpc_gate.close().await;\n",
+      "                                let outbound_closed = outbound_control_tx\n"
+    ]
+  },
+  "replacement": [
+    "                                session.disconnect.cancel();\n",
+    "                                // [ag] Release buffered requests and the private connection.\n",
+    "                                if managed_daemon { router.close(connection_id).await; }\n"
+  ]
+}

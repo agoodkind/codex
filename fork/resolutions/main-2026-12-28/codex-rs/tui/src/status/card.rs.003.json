@@ -1,0 +1,62 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/status/card.rs",
+    "before": [
+      "        if self.token_usage.context_window.is_some() {\n",
+      "            push_label(&mut labels, &mut seen, \"Context window\");\n",
+      "        }\n"
+    ],
+    "base": [
+      "        self.collect_rate_limit_labels(&rate_limit_state, &mut seen, &mut labels);\n",
+      "        self.thread_usage.push_labels(&mut labels, &mut seen);\n"
+    ],
+    "fork": [
+      "        let active_provider = rate_limit_state\n",
+      "            .provider_sections\n",
+      "            .first()\n",
+      "            .filter(|_| rate_limit_state.active_is_third_party);\n",
+      "        if let Some(provider) = active_provider {\n",
+      "            for (label, _) in &provider.fields {\n",
+      "                push_label(&mut labels, &mut seen, label);\n",
+      "            }\n",
+      "        } else {\n",
+      "            self.collect_rate_limit_labels(&rate_limit_state, &mut seen, &mut labels);\n",
+      "            self.thread_usage.push_labels(&mut labels, &mut seen);\n",
+      "        }\n"
+    ],
+    "upstream": [
+      "        let show_member_usage = !crate::analytics::member_usage_hidden();\n",
+      "        let show_rate_limits = !self.uses_chatgpt_quota || show_member_usage;\n",
+      "        if show_rate_limits {\n",
+      "            self.collect_rate_limit_labels(&rate_limit_state, &mut seen, &mut labels);\n",
+      "        }\n",
+      "        if show_member_usage {\n",
+      "            self.thread_usage.push_labels(&mut labels, &mut seen);\n",
+      "        }\n"
+    ],
+    "after": [
+      "\n",
+      "        // The panel supplies its own gutter and limits long labels to leave room for values.\n",
+      "        let (max_label_width, field_indent) = if tabbed {\n"
+    ]
+  },
+  "replacement": [
+    "        let show_member_usage = !crate::analytics::member_usage_hidden();\n",
+    "        let show_rate_limits = !self.uses_chatgpt_quota || show_member_usage;\n",
+    "        let active_provider = rate_limit_state\n",
+    "            .provider_sections\n",
+    "            .first()\n",
+    "            .filter(|_| rate_limit_state.active_is_third_party);\n",
+    "        if let Some(provider) = active_provider {\n",
+    "            for (label, _) in &provider.fields {\n",
+    "                push_label(&mut labels, &mut seen, label);\n",
+    "            }\n",
+    "        } else if show_rate_limits {\n",
+    "            self.collect_rate_limit_labels(&rate_limit_state, &mut seen, &mut labels);\n",
+    "        }\n",
+    "        if show_member_usage {\n",
+    "            self.thread_usage.push_labels(&mut labels, &mut seen);\n",
+    "        }\n"
+  ]
+}

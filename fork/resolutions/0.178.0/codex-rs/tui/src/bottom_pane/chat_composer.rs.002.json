@@ -1,0 +1,27 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "            queue_submissions: false,\n",
+      "            pending_slash_command_history: None,\n",
+      "            skills: None,\n"
+    ],
+    "base": [],
+    "fork": [
+      "            mcp_commands: None,\n"
+    ],
+    "upstream": [
+      "            cloud_account_skills: Vec::new(),\n"
+    ],
+    "after": [
+      "            plugins: None,\n",
+      "            task_mentions: None,\n",
+      "            connectors_snapshot: None,\n"
+    ]
+  },
+  "replacement": [
+    "            mcp_commands: None,\n",
+    "            cloud_account_skills: Vec::new(),\n"
+  ]
+}

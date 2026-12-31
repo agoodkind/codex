@@ -1,0 +1,27 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/mod.rs",
+    "before": [
+      "\n",
+      "    /// Stack of views displayed instead of the composer (e.g. popups/modals).\n",
+      "    view_stack: Vec<Box<dyn BottomPaneView>>,\n"
+    ],
+    "base": [],
+    "fork": [
+      "    restart_forms: Vec<RestartForm>,\n"
+    ],
+    "upstream": [
+      "    pub(crate) archive_prompt_needs_redraw: bool,\n"
+    ],
+    "after": [
+      "    pub(crate) key_chord_reset_requested: bool,\n",
+      "    pub(crate) key_chord_pending: bool,\n",
+      "    warnings_view: Option<warnings_view::WarningsView>,\n"
+    ]
+  },
+  "replacement": [
+    "    restart_forms: Vec<RestartForm>,\n",
+    "    pub(crate) archive_prompt_needs_redraw: bool,\n"
+  ]
+}

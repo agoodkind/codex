@@ -1,0 +1,49 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/tests/disconnect_tests.rs",
+    "before": [
+      "        let mut launch_choices = crate::app_server_session::StartupLaunchChoices::default();\n",
+      "        launch_choices.model = Some(\"gpt-retry\".into());\n",
+      "        launch_choices.effort = Some(json!(\"high\"));\n"
+    ],
+    "base": [
+      "        let connected = reconnect(\n",
+      "            app_server.backend_id(),\n",
+      "            AppServerTarget::Remote { endpoint },\n",
+      "            app.config.clone(),\n",
+      "            app.local_settings.clone(),\n",
+      "            /*thread_id*/ None,\n",
+      "            /*remote_cwd*/ None,\n",
+      "            crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,\n",
+      "            app.reconnect.presentation,\n",
+      "        )\n",
+      "        .await?;\n"
+    ],
+    "fork": [
+      "        let connected = reconnect(\n",
+      "            app_server.backend_id(),\n",
+      "            AppServerTarget::Remote { endpoint },\n",
+      "            app.config.clone(),\n",
+      "            app.local_settings.clone(),\n",
+      "            /*thread_id*/ None,\n",
+      "            /*remote_cwd*/ None,\n",
+      "            crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,\n",
+      "            app.reconnect.presentation.clone(),\n",
+      "            Arc::clone(&app.reconnect.retry_now),\n",
+      "        )\n",
+      "        .await?;\n"
+    ],
+    "upstream": [
+      "        let connected = app.prepare_reconnect(&app_server).await?;\n"
+    ],
+    "after": [
+      "        app.finish_reconnect(\n",
+      "            &mut tui,\n",
+      "            &mut app_server,\n"
+    ]
+  },
+  "replacement": [
+    "        let connected = app.prepare_reconnect(&app_server).await?;\n"
+  ]
+}

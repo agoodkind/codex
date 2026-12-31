@@ -1,0 +1,32 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/task_mentions_tests.rs",
+    "before": [
+      "    let epoch = std::sync::Arc::downgrade(&owner);\n",
+      "    let cloud = AppServerClient::Cloud(client);\n",
+      "    search.spawn(\n"
+    ],
+    "base": [
+      "        handle.clone(),\n"
+    ],
+    "fork": [
+      "        handle.clone(),\n",
+      "        ThreadToolTransport::Dynamic,\n"
+    ],
+    "upstream": [
+      "        vec![handle.clone(), cloud.request_handle()],\n",
+      "        epoch.clone(),\n"
+    ],
+    "after": [
+      "        \"needle\".into(),\n",
+      "        current,\n",
+      "        std::env::temp_dir(),\n"
+    ]
+  },
+  "replacement": [
+    "        vec![handle.clone(), cloud.request_handle()],\n",
+    "        epoch.clone(),\n",
+    "        ThreadToolTransport::Dynamic,\n"
+  ]
+}

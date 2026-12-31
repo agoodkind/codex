@@ -1,0 +1,52 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/compact_remote_v2_installation.rs",
+    "before": [
+      "    candidate: Option<BackgroundCompactionCandidate>,\n",
+      "    fallback: CompactionFallback,\n",
+      ") -> CodexResult<bool> {\n"
+    ],
+    "base": [
+      "    let mut installed_prefix = false;\n"
+    ],
+    "fork": [
+      "    let mut retention = crate::compact_keep::Retention::new(&replacement_step_context.turn);\n"
+    ],
+    "upstream": [
+      "    let candidate = if candidate.is_none() && fallback != CompactionFallback::Skip {\n",
+      "        let pending = crate::session::async_compaction::wait_for_pending(sess, step_context);\n",
+      "        // Let the turn runner record the initial prompt before interrupt cleanup.\n",
+      "        let prepared = if matches!(compaction_metadata.phase(), CompactionPhase::PreTurn) {\n",
+      "            pending.or_cancel(&step_context.turn_cancellation).await?\n",
+      "        } else {\n",
+      "            pending.await\n",
+      "        };\n",
+      "        prepared.map(|candidate| *candidate)\n",
+      "    } else {\n",
+      "        candidate\n",
+      "    };\n",
+      "    let mut installed_prefix = false;\n"
+    ],
+    "after": [
+      "    if let Some(candidate) = candidate {\n",
+      "        let installed = build_and_install_compaction(\n",
+      "            sess,\n"
+    ]
+  },
+  "replacement": [
+    "    let candidate = if candidate.is_none() && fallback != CompactionFallback::Skip {\n",
+    "        let pending = crate::session::async_compaction::wait_for_pending(sess, step_context);\n",
+    "        // Let the turn runner record the initial prompt before interrupt cleanup.\n",
+    "        let prepared = if matches!(compaction_metadata.phase(), CompactionPhase::PreTurn) {\n",
+    "            pending.or_cancel(&step_context.turn_cancellation).await?\n",
+    "        } else {\n",
+    "            pending.await\n",
+    "        };\n",
+    "        prepared.map(|candidate| *candidate)\n",
+    "    } else {\n",
+    "        candidate\n",
+    "    };\n",
+    "    let mut retention = crate::compact_keep::Retention::new(&replacement_step_context.turn);\n"
+  ]
+}

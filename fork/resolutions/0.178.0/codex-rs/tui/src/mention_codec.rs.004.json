@@ -1,0 +1,28 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/mention_codec.rs",
+    "before": [
+      "            let start = out.len();\n",
+      "            out.push(sigil);\n",
+      "            out.push_str(name);\n"
+    ],
+    "base": [
+      "            if is_cloud_plugin_mention_path(path) {\n"
+    ],
+    "fork": [
+      "            if is_cloud_plugin_mention_path(path) || is_mcp_command_path(path) {\n"
+    ],
+    "upstream": [
+      "            if is_cloud_mention_path(path) {\n"
+    ],
+    "after": [
+      "                linked_mention_ranges.push(start..out.len());\n",
+      "            }\n",
+      "            mentions.push(LinkedMention {\n"
+    ]
+  },
+  "replacement": [
+    "            if is_cloud_mention_path(path) || is_mcp_command_path(path) {\n"
+  ]
+}

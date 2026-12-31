@@ -1,0 +1,32 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "    command_prefix: CommandPrefixHandling,\n",
+      "    pub(super) text: String,\n",
+      "    text_elements: Vec<TextElement>,\n"
+    ],
+    "base": [
+      "    local_image_paths: Vec<PathBuf>,\n",
+      "    remote_image_urls: Vec<String>,\n"
+    ],
+    "fork": [
+      "    pub(crate) local_image_paths: Vec<PathBuf>,\n",
+      "    remote_image_urls: Vec<String>,\n"
+    ],
+    "upstream": [
+      "    local_image_paths: Vec<PathBuf>,\n",
+      "    remote_image_urls: Vec<Arc<str>>,\n"
+    ],
+    "after": [
+      "    mention_bindings: Vec<MentionBinding>,\n",
+      "    mention_ranges: Vec<Range<usize>>,\n",
+      "    pending_pastes: Vec<(String, String)>,\n"
+    ]
+  },
+  "replacement": [
+    "    pub(crate) local_image_paths: Vec<PathBuf>,\n",
+    "    remote_image_urls: Vec<Arc<str>>,\n"
+  ]
+}

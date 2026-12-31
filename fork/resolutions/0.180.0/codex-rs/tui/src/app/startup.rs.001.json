@@ -1,0 +1,37 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/startup.rs",
+    "before": [
+      "                            }\n",
+      "                            AppRunControl::Continue\n",
+      "                        } else if let Some(crate::tui::TerminalInput::Event(event)) = event {\n"
+    ],
+    "base": [],
+    "fork": [
+      "                            // [ag] F6 postpones only a pending update. Other keys retain their actions.\n",
+      "                            if updates.input(&event) {\n",
+      "                                continue;\n",
+      "                            }\n"
+    ],
+    "upstream": [
+      "                            if matches!(&event, TuiEvent::FocusGained) {\n",
+      "                                notice_poll_at = tokio::time::Instant::now();\n",
+      "                            }\n"
+    ],
+    "after": [
+      "                            let is_input = matches!(\n",
+      "                                &event,\n",
+      "                                TuiEvent::Key(key)\n"
+    ]
+  },
+  "replacement": [
+    "                            if matches!(&event, TuiEvent::FocusGained) {\n",
+    "                                notice_poll_at = tokio::time::Instant::now();\n",
+    "                            }\n",
+    "                            // [ag] F6 postpones only a pending update. Other keys retain their actions.\n",
+    "                            if updates.input(&event) {\n",
+    "                                continue;\n",
+    "                            }\n"
+  ]
+}

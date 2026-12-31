@@ -1,0 +1,31 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/core/src/session/turn_suspension.rs",
+    "before": [
+      "use super::handlers;\n",
+      "use super::input_queue::PendingInputInFlight;\n",
+      "use super::session::Session;\n"
+    ],
+    "base": [],
+    "fork": [
+      "use super::turn_context::TurnContext;\n",
+      "use crate::agent::control::AgentTreeShutdownState;\n",
+      "use crate::codex_thread::CodexThread;\n"
+    ],
+    "upstream": [
+      "use crate::state::RunningTask;\n"
+    ],
+    "after": [
+      "use crate::state::TaskKind;\n",
+      "use crate::thread_manager::AgentTreeShutdownFailure;\n",
+      "use codex_protocol::error::CodexErr;\n"
+    ]
+  },
+  "replacement": [
+    "use super::turn_context::TurnContext;\n",
+    "use crate::agent::control::AgentTreeShutdownState;\n",
+    "use crate::codex_thread::CodexThread;\n",
+    "use crate::state::RunningTask;\n"
+  ]
+}

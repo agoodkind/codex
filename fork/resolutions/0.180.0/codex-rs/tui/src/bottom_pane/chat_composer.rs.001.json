@@ -1,0 +1,50 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "//! Numeric Vim prefixes stay in the textarea and keep counted operators in one undo transaction.\n",
+      "//! Explicit paste and removing the shell prefix cancel bare counts before starting their edits.\n",
+      "//! The chat composer is the bottom-pane text input state machine.\n"
+    ],
+    "base": [
+      "//! Opening an editable Cloud mention query requests a background plugin catalog refresh.\n"
+    ],
+    "fork": [
+      "//! [ag] Ctrl+S stashes the complete draft for this chat without submitting it or adding it to\n",
+      "//! history. Only an empty composer can restore the stash. History search handles Ctrl+S first.\n",
+      "//! The empty composer shows \"1 message stashed\" in place of automatic suggestions.\n",
+      "//! [ag] The composer shows progress while Codex generates a visible suggestion.\n",
+      "//! While `/rename` generates a title, the empty composer shows its progress in place of the\n",
+      "//! suggestion. Keys and taps cannot accept the hidden suggestion.\n",
+      "//! The user accepts automatic suggestions by key or tap. `/suggest` inserts its own result as an\n",
+      "//! unsent draft. Typing, pasting, or pressing Escape cancels a pending manual request.\n",
+      "//! Clearing the draft reveals any earlier automatic suggestion.\n",
+      "//! Opening an editable Cloud mention query requests a background plugin catalog refresh.\n"
+    ],
+    "upstream": [
+      "//! A Cloud editor uses its connection's last skill list immediately. Opening a `$` query\n",
+      "//! also requests a background refresh, even when the list is empty. A draft-only handoff\n",
+      "//! defers the picker until the first frame where the user can accept a suggestion.\n"
+    ],
+    "after": [
+      "//! Rich registers retain original payloads across draft clears and composer replacement;\n",
+      "//! only the live register transfers, not undo or repeat history. Copies receive fresh IDs and labels\n",
+      "//! before ordinary attachment pruning, including after each semantic repeat action.\n"
+    ]
+  },
+  "replacement": [
+    "//! [ag] Ctrl+S stashes the complete draft for this chat without submitting it or adding it to\n",
+    "//! history. Only an empty composer can restore the stash. History search handles Ctrl+S first.\n",
+    "//! The empty composer shows \"1 message stashed\" in place of automatic suggestions.\n",
+    "//! [ag] The composer shows progress while Codex generates a visible suggestion.\n",
+    "//! While `/rename` generates a title, the empty composer shows its progress in place of the\n",
+    "//! suggestion. Keys and taps cannot accept the hidden suggestion.\n",
+    "//! The user accepts automatic suggestions by key or tap. `/suggest` inserts its own result as an\n",
+    "//! unsent draft. Typing, pasting, or pressing Escape cancels a pending manual request.\n",
+    "//! Clearing the draft reveals any earlier automatic suggestion.\n",
+    "//! A Cloud editor uses its connection's last skill list immediately. Opening a `$` query\n",
+    "//! also requests a background refresh, even when the list is empty. A draft-only handoff\n",
+    "//! defers the picker until the first frame where the user can accept a suggestion.\n"
+  ]
+}

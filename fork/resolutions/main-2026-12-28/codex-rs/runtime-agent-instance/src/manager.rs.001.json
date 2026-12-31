@@ -1,0 +1,32 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/runtime-agent-instance/src/manager.rs",
+    "before": [
+      "            chatgpt_base_url.to_owned(),\n",
+      "            RuntimeRegistrationMetadata {\n",
+      "                harness: Some(\"codex\".to_string()),\n"
+    ],
+    "base": [
+      "                harness_version: Some(env!(\"CARGO_PKG_VERSION\").to_string()),\n",
+      "                role: crate::RuntimeRole::Orchestrator,\n"
+    ],
+    "fork": [
+      "                harness_version: Some(codex_build_info::runtime_version().to_string()),\n",
+      "                role: crate::RuntimeRole::Orchestrator,\n"
+    ],
+    "upstream": [
+      "                harness_version: Some(env!(\"CARGO_PKG_VERSION\").to_string()),\n",
+      "                role,\n"
+    ],
+    "after": [
+      "            },\n",
+      "        )\n",
+      "    }\n"
+    ]
+  },
+  "replacement": [
+    "                harness_version: Some(codex_build_info::runtime_version().to_string()),\n",
+    "                role,\n"
+  ]
+}

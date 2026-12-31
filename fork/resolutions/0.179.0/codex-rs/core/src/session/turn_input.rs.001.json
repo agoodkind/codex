@@ -1,0 +1,30 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/core/src/session/turn_input.rs",
+    "before": [
+      "        Ok(Self {\n",
+      "            thread_settings_update,\n",
+      "            start_options,\n"
+    ],
+    "base": [
+      "            goal_daybreak: None,\n"
+    ],
+    "fork": [
+      "            recovery_environment,\n",
+      "            goal_daybreak: None,\n"
+    ],
+    "upstream": [
+      "            goal_admission: None,\n"
+    ],
+    "after": [
+      "        })\n",
+      "    }\n",
+      "\n"
+    ]
+  },
+  "replacement": [
+    "            recovery_environment,\n",
+    "            goal_admission: None,\n"
+  ]
+}

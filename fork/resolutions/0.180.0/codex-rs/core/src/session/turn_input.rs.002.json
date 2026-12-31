@@ -1,0 +1,43 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/session/turn_input.rs",
+    "before": [
+      "        let Some((turn_context, settings_snapshot)) = turn_context else {\n",
+      "            return Ok(None);\n",
+      "        };\n"
+    ],
+    "base": [],
+    "fork": [
+      "        if kind == TurnStartKind::User {\n",
+      "            session.apply_plan_reentry_preference(&turn_context);\n",
+      "        }\n"
+    ],
+    "upstream": [
+      "        // Both queue dispatchers remove the item on Started. Reject it before\n",
+      "        // recording any input so the user can retry it with a compatible model.\n",
+      "        if queued_input\n",
+      "            && let Some(saved) = turn_context.extension_data.get::<SavedProgramResolution>()\n",
+      "        {\n",
+      "            saved.validate()?;\n",
+      "        }\n"
+    ],
+    "after": [
+      "        if kind == TurnStartKind::Recovery {\n",
+      "            // Recovered prompts are already in model history, but their live provenance\n",
+      "            // cannot be renewed. A later steer must not reinterpret the recovered input.\n"
+    ]
+  },
+  "replacement": [
+    "        // Both queue dispatchers remove the item on Started. Reject it before\n",
+    "        // recording any input so the user can retry it with a compatible model.\n",
+    "        if queued_input\n",
+    "            && let Some(saved) = turn_context.extension_data.get::<SavedProgramResolution>()\n",
+    "        {\n",
+    "            saved.validate()?;\n",
+    "        }\n",
+    "        if kind == TurnStartKind::User {\n",
+    "            session.apply_plan_reentry_preference(&turn_context);\n",
+    "        }\n"
+  ]
+}

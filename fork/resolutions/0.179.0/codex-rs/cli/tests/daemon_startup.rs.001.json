@@ -1,0 +1,38 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/cli/tests/daemon_startup.rs",
+    "before": [
+      "            )\n",
+      "        })\n",
+      "        .await;\n"
+    ],
+    "base": [
+      "        if matches!(command, \"restore\" | \"mismatch-cancel\") && matches!(result, Ok(Ok(()))) {\n"
+    ],
+    "fork": [
+      "        if (restore || command == \"mismatch-cancel\") && matches!(result, Ok(Ok(()))) {\n"
+    ],
+    "upstream": [
+      "        if matches!(\n",
+      "            command,\n",
+      "            \"restore\" | \"mismatch-cancel\" | \"missing-resume\" | \"db-recovery\" | \"invalid-add-dir\"\n",
+      "        ) && matches!(result, Ok(Ok(())))\n",
+      "        {\n"
+    ],
+    "after": [
+      "            let status = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), exit).await??;\n",
+      "            ensure!((status == 0) == restore, \"{command} exited with {status}\");\n",
+      "        }\n"
+    ]
+  },
+  "replacement": [
+    "        if (restore\n",
+    "            || matches!(\n",
+    "                command,\n",
+    "                \"mismatch-cancel\" | \"missing-resume\" | \"db-recovery\" | \"invalid-add-dir\"\n",
+    "            ))\n",
+    "            && matches!(result, Ok(Ok(())))\n",
+    "        {\n"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/input_restore.rs",
+    "before": [
+      "                    .as_ref()\n",
+      "                    .is_some_and(|state| state.agent_turn_running));\n",
+      "        if let Some(input_state) = input_state {\n"
+    ],
+    "base": [
+      "            self.bottom_pane.restore_questions(input_state.questions);\n"
+    ],
+    "fork": [
+      "            if !input_state.restart_forms.is_empty() {\n",
+      "                self.bottom_pane\n",
+      "                    .restore_restart_forms(input_state.restart_forms);\n",
+      "            }\n",
+      "            self.bottom_pane.restore_questions(input_state.questions);\n"
+    ],
+    "upstream": [
+      "            self.restore_replayed_questions(input_state.questions);\n"
+    ],
+    "after": [
+      "            self.initial_user_message = input_state.initial_user_message;\n",
+      "            self.input_queue.startup_submission = input_state.startup_submission;\n",
+      "            if self.input_queue.startup_submission.is_some() {\n"
+    ]
+  },
+  "replacement": [
+    "            if !input_state.restart_forms.is_empty() {\n",
+    "                self.bottom_pane\n",
+    "                    .restore_restart_forms(input_state.restart_forms);\n",
+    "            }\n",
+    "            self.bottom_pane.restore_questions(input_state.questions);\n"
+  ]
+}

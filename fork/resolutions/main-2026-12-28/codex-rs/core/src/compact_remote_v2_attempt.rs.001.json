@@ -1,0 +1,32 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/core/src/compact_remote_v2_attempt.rs",
+    "before": [
+      "}\n",
+      "\n",
+      "pub(super) enum RemoteCompactV2AttemptInput<'a> {\n"
+    ],
+    "base": [
+      "    Foreground(Option<&'a mut ModelClientSession>),\n",
+      "    Background(BackgroundCompactionInput),\n"
+    ],
+    "fork": [
+      "    Foreground(Option<&'a mut ModelClientSession>, &'a ContextManager),\n",
+      "    Background(BackgroundCompactionInput),\n"
+    ],
+    "upstream": [
+      "    Foreground(Option<&'a mut ModelClientSession>),\n",
+      "    Background(Box<BackgroundCompactionInput>),\n"
+    ],
+    "after": [
+      "}\n",
+      "\n",
+      "pub(crate) struct BackgroundCompactionCandidate {\n"
+    ]
+  },
+  "replacement": [
+    "    Foreground(Option<&'a mut ModelClientSession>, &'a ContextManager),\n",
+    "    Background(Box<BackgroundCompactionInput>),\n"
+  ]
+}

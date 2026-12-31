@@ -1,0 +1,28 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/keymap.rs",
+    "before": [
+      "                });\n",
+      "            }\n",
+      "        }\n"
+    ],
+    "base": [
+      "        resolved.configure_transcript_and_vim_defaults(keymap)?;\n"
+    ],
+    "fork": [
+      "        resolved.configure_action_defaults(keymap)?;\n"
+    ],
+    "upstream": [
+      "        resolved.configure_fallback_bindings(keymap, &pane_chords)?;\n"
+    ],
+    "after": [
+      "        if !pane_chords.is_empty() {\n",
+      "            Arc::make_mut(&mut resolved.chords)\n",
+      "                .bindings\n"
+    ]
+  },
+  "replacement": [
+    "        resolved.configure_fallback_bindings(keymap, &pane_chords)?;\n"
+  ]
+}

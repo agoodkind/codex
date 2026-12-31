@@ -1,0 +1,39 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/startup.rs",
+    "before": [
+      "        let (app_event_tx, mut app_event_rx) = unbounded_channel();\n",
+      "        let saved_openings = super::sidebar_loading::Openings::default();\n",
+      "        let app_event_tx = AppEventSender::for_app(app_event_tx);\n"
+    ],
+    "base": [],
+    "fork": [
+      "        for server in std::iter::once(&mut app_server).chain(&mut other_backends) {\n",
+      "            server.request_status = app_event_tx.request_status.clone();\n",
+      "        }\n"
+    ],
+    "upstream": [
+      "        #[cfg(target_os = \"linux\")]\n",
+      "        {\n",
+      "            tui.suspend_context.sleep = app_event_tx.system_sleep.linux.clone();\n",
+      "        }\n",
+      "        let _system_sleep_monitor = crate::system_sleep::start(app_event_tx.system_sleep.clone());\n"
+    ],
+    "after": [
+      "        if let Some(message) = project_config_warning(&config) {\n",
+      "            app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(\n",
+      "                history_cell::StartupWarningsCell::new(vec![message]),\n"
+    ]
+  },
+  "replacement": [
+    "        for server in std::iter::once(&mut app_server).chain(&mut other_backends) {\n",
+    "            server.request_status = app_event_tx.request_status.clone();\n",
+    "        }\n",
+    "        #[cfg(target_os = \"linux\")]\n",
+    "        {\n",
+    "            tui.suspend_context.sleep = app_event_tx.system_sleep.linux.clone();\n",
+    "        }\n",
+    "        let _system_sleep_monitor = crate::system_sleep::start(app_event_tx.system_sleep.clone());\n"
+  ]
+}
