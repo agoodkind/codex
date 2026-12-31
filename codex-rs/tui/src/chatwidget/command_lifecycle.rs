@@ -265,7 +265,7 @@ impl ChatWidget {
 
     pub(super) fn sync_unified_exec_footer(&mut self) {
         let processes = self
-            .unified_exec_processes
+            .footer_processes()
             .iter()
             .map(|process| process.command_display.clone())
             .collect();

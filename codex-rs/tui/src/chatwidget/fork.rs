@@ -23,6 +23,14 @@ mod continuation;
 mod coordination;
 
 impl ChatWidget {
+    /// Keep active commands available to /ps while hiding the count during a turn.
+    pub(super) fn footer_processes(&self) -> &[UnifiedExecProcessSummary] {
+        if self.turn_lifecycle.is_running_or_admitted() {
+            return &[];
+        }
+        &self.unified_exec_processes
+    }
+
     pub(super) fn tick_fork(&mut self) {
         self.tick_continuation();
         self.tick_provider_limits();

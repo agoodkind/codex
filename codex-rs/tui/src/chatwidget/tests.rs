@@ -231,6 +231,7 @@ mod approval_requests;
 // [ag] Exercise the Delegation picker through the composer.
 #[path = "tests/backend_banners_tests.rs"]
 mod backend_banners_tests;
+mod background_terminals; // [ag]
 #[path = "tests/bedrock_catalog_tests.rs"]
 mod bedrock_catalog_tests;
 #[path = "tests/cloud_skill_tests.rs"]
