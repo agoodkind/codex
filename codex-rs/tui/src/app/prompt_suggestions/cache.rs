@@ -6,33 +6,15 @@ use crate::app::resume_preparation::BackendSettings;
 use crate::backend_id::BackendId;
 use crate::chatwidget::ChatWidget;
 use codex_app_server_client::RemoteAppServerEndpoint;
-use serde::Deserialize;
+use codex_prompt_suggestions::Finish;
+use codex_prompt_suggestions::Start;
+pub(in crate::app) use codex_prompt_suggestions::TurnSuggestion;
 use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
-
-#[derive(Serialize, Deserialize)]
-pub(in crate::app) struct TurnSuggestion {
-    turn_id: Option<String>,
-    // The cache stores only automatic results. Manual drafts never overwrite them.
-    result: Option<SuggestionResult>,
-    #[serde(skip)]
-    pending: Option<SuggestionRequest>,
-    #[serde(skip)]
-    path: Option<PathBuf>,
-    // A reattached composer can display a cached result under a new request ID.
-    #[serde(skip)]
-    request_id: Option<uuid::Uuid>,
-}
-
-#[derive(Serialize, Deserialize)]
-enum SuggestionResult {
-    Ready(String),
-    Dismissed,
-}
 
 // BackendId changes on restart. Local daemon and embedded clients share saved threads.
 pub(in crate::app) fn namespace(target: &AppServerTarget) -> String {
@@ -53,62 +35,20 @@ pub(in crate::app) fn namespace(target: &AppServerTarget) -> String {
     }
 }
 
-impl Drop for TurnSuggestion {
-    fn drop(&mut self) {
-        if let Some(request) = &self.pending {
-            request.cancellation.cancel();
-        }
+async fn read(path: &Path) -> io::Result<Option<TurnSuggestion>> {
+    match tokio::fs::read(path).await {
+        Ok(bytes) => TurnSuggestion::decode(path, &bytes).map(Some),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
     }
 }
 
-impl TurnSuggestion {
-    pub(super) fn pending_for(&self, turn_id: Option<&str>) -> Option<SuggestionRequest> {
-        self.pending
-            .as_ref()
-            .filter(|request| {
-                !request.manual
-                    && self.turn_id.as_deref() == turn_id
-                    && !request.cancellation.is_cancelled()
-            })
-            .cloned()
-    }
-
-    fn start(&mut self, request: &SuggestionRequest) {
-        if let Some(previous) = self.pending.replace(request.clone()) {
-            previous.cancellation.cancel();
-        }
-        if !request.manual {
-            self.request_id = Some(request.id);
-        }
-    }
-
-    async fn read(path: &Path) -> io::Result<Option<Self>> {
-        match tokio::fs::read(path).await {
-            Ok(bytes) => {
-                let mut saved: Self = serde_json::from_slice(&bytes)?;
-                if let Some(SuggestionResult::Ready(text)) = &saved.result
-                    && crate::prompt_suggestions::validate_suggestion(text).is_none()
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "invalid saved suggestion",
-                    ));
-                }
-                saved.path = Some(path.to_owned());
-                Ok(Some(saved))
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err),
-        }
-    }
-
-    async fn save(&self) {
-        let Some(path) = self.path.clone() else {
-            return;
-        };
-        if let Err(err) = write_cache(path, self).await {
-            tracing::warn!(%err, "could not save prompt suggestion for resume");
-        }
+async fn save(saved: &TurnSuggestion) {
+    let Some(path) = saved.path() else {
+        return;
+    };
+    if let Err(err) = write_cache(path.to_owned(), saved).await {
+        tracing::warn!(%err, "could not save prompt suggestion for resume");
     }
 }
 
@@ -168,7 +108,7 @@ impl App {
             && !self.threads.fork.suggestions.contains_key(&key)
             && let Some(path) = &path
         {
-            match TurnSuggestion::read(path).await {
+            match read(path).await {
                 Ok(Some(saved)) => {
                     self.threads.fork.suggestions.insert(key, saved);
                 }
@@ -181,40 +121,14 @@ impl App {
             .fork
             .suggestions
             .entry(key)
-            .or_insert_with(|| TurnSuggestion {
-                turn_id: request.turn_id.clone(),
-                result: None,
-                pending: None,
-                path,
-                request_id: None,
-            });
-        if saved.turn_id != request.turn_id {
-            saved.turn_id.clone_from(&request.turn_id);
-            saved.result = None;
-            saved.request_id = None;
+            .or_insert_with(|| TurnSuggestion::new(request, path));
+        match saved.begin(request) {
+            Start::Generate => return Some(widget),
+            Start::Attach(pending) => widget.attach_prompt_suggestion(pending),
+            Start::Cached(text) => widget.apply_prompt_suggestion(request, text),
+            Start::Wait => {}
         }
-        if !request.manual {
-            if let Some(pending) = &saved.pending
-                && !pending.cancellation.is_cancelled()
-                && pending.turn_id == request.turn_id
-            {
-                if !pending.manual {
-                    widget.attach_prompt_suggestion(pending.clone());
-                }
-                return None;
-            }
-            if let Some(result) = &saved.result {
-                let text = match result {
-                    SuggestionResult::Ready(text) => Some(text.clone()),
-                    SuggestionResult::Dismissed => None,
-                };
-                saved.request_id = Some(request.id);
-                widget.apply_prompt_suggestion(request, text);
-                return None;
-            }
-        }
-        saved.start(request);
-        Some(widget)
+        None
     }
 
     pub(in crate::app) async fn dismiss_prompt_suggestion(
@@ -227,19 +141,9 @@ impl App {
             .fork
             .suggestions
             .get_mut(&backend.thread(request.thread_id))
-            && saved.turn_id == request.turn_id
-            && saved.request_id == Some(request.id)
+            && saved.dismiss(request)
         {
-            if saved
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.id == request.id)
-                && let Some(pending) = saved.pending.take()
-            {
-                pending.cancellation.cancel();
-            }
-            saved.result = Some(SuggestionResult::Dismissed);
-            saved.save().await;
+            save(saved).await;
         }
     }
 
@@ -253,23 +157,10 @@ impl App {
         let Some(saved) = self.threads.fork.suggestions.get_mut(&key) else {
             return;
         };
-        if saved.turn_id != request.turn_id
-            || !saved
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.id == request.id)
-        {
-            return;
-        }
-        saved.pending = None;
-        if request.cancellation.is_cancelled() {
-            return;
-        }
-        if !request.manual
-            && let Some(text) = &text
-        {
-            saved.result = Some(SuggestionResult::Ready(text.clone()));
-            saved.save().await;
+        match saved.finish(request, text.as_deref()) {
+            Finish::Ignore => return,
+            Finish::Save => save(saved).await,
+            Finish::Apply => {}
         }
         if let Some(view) = self.thread_views.get_mut(key) {
             view.chat_widget.apply_prompt_suggestion(request, text);

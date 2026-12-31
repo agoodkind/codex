@@ -1,0 +1,48 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/mod.rs",
+    "before": [
+      "                );\n",
+      "            }\n",
+      "            let has_pending_thread_approvals = !self.pending_thread_approvals.is_empty();\n"
+    ],
+    "base": [
+      "            let has_questions = self\n",
+      "                .questions\n",
+      "                .as_ref()\n",
+      "                .is_some_and(|q| q.unanswered_count() > 0);\n",
+      "            let has_pending_input = has_questions\n",
+      "                || !self.pending_input_preview.queued_messages.is_empty()\n"
+    ],
+    "fork": [
+      "            let has_questions = self\n",
+      "                .questions\n",
+      "                .as_ref()\n",
+      "                .is_some_and(|q| q.unanswered_count() > 0);\n",
+      "            // [ag] The draft can change without a queue update.\n",
+      "            self.update_empty_queue_hints();\n",
+      "            let has_pending_input = has_questions\n",
+      "                || !self.pending_input_preview.queued_messages.is_empty()\n"
+    ],
+    "upstream": [
+      "            let question_editor = self.questions.as_ref().filter(|q| q.expanded);\n",
+      "            let question_summary = self.question_summary(options);\n",
+      "            options.question_preview = question_summary.is_some();\n",
+      "            let has_outgoing = !self.pending_input_preview.queued_messages.is_empty()\n"
+    ],
+    "after": [
+      "                || !self.pending_input_preview.pending_steers.is_empty()\n",
+      "                || !self.pending_input_preview.rejected_steers.is_empty();\n",
+      "            let needs_question_gap = options.question_preview && options.composer_gap.is_none();\n"
+    ]
+  },
+  "replacement": [
+    "            // [ag] The draft can change without a queue update.\n",
+    "            self.update_empty_queue_hints();\n",
+    "            let question_editor = self.questions.as_ref().filter(|q| q.expanded);\n",
+    "            let question_summary = self.question_summary(options);\n",
+    "            options.question_preview = question_summary.is_some();\n",
+    "            let has_outgoing = !self.pending_input_preview.queued_messages.is_empty()\n"
+  ]
+}

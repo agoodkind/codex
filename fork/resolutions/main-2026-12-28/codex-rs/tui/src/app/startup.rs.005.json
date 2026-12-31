@@ -1,0 +1,55 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/startup.rs",
+    "before": [
+      "                            continue;\n",
+      "                        }\n",
+      "                        let event_session = match &event {\n"
+    ],
+    "base": [],
+    "fork": [
+      "                            event if let Some(owner) = app.fork_event_backend(event) => {\n",
+      "                                let Some(slot) = backends.slot(owner) else { continue };\n",
+      "                                slot\n",
+      "                            }\n"
+    ],
+    "upstream": [
+      "                            // Account-wide reports use the local server even while viewing a Cloud thread.\n",
+      "                            AppEvent::OpenAnalytics { .. } => local_session.unwrap_or(displayed_session),\n",
+      "                            AppEvent::RunAgentsOverviewAction { thread_id, action: AgentsOverviewAction::Archive } => {\n",
+      "                                match app.overview_archive_session(&backends, *thread_id).await {\n",
+      "                                    Ok(slot) => slot,\n",
+      "                                    Err(message) => {\n",
+      "                                        app.add_agents_overview_error(message.into());\n",
+      "                                        tui.frame_requester().schedule_frame();\n",
+      "                                        continue;\n",
+      "                                    }\n",
+      "                                }\n",
+      "                            }\n"
+    ],
+    "after": [
+      "                            AppEvent::SideCreated { backend_id, .. } if *backend_id != displayed_owner => {\n",
+      "                                parked_side_completions.entry(*backend_id).or_default().push(event);\n",
+      "                                continue;\n"
+    ]
+  },
+  "replacement": [
+    "                            event if let Some(owner) = app.fork_event_backend(event) => {\n",
+    "                                let Some(slot) = backends.slot(owner) else { continue };\n",
+    "                                slot\n",
+    "                            }\n",
+    "                            // Account-wide reports use the local server even while viewing a Cloud thread.\n",
+    "                            AppEvent::OpenAnalytics { .. } => local_session.unwrap_or(displayed_session),\n",
+    "                            AppEvent::RunAgentsOverviewAction { thread_id, action: AgentsOverviewAction::Archive } => {\n",
+    "                                match app.overview_archive_session(&backends, *thread_id).await {\n",
+    "                                    Ok(slot) => slot,\n",
+    "                                    Err(message) => {\n",
+    "                                        app.add_agents_overview_error(message.into());\n",
+    "                                        tui.frame_requester().schedule_frame();\n",
+    "                                        continue;\n",
+    "                                    }\n",
+    "                                }\n",
+    "                            }\n"
+  ]
+}

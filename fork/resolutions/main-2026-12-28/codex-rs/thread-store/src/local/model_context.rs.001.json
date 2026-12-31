@@ -1,0 +1,44 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/thread-store/src/local/model_context.rs",
+    "before": [
+      "                Some(end) => ReverseJsonlScanner::new_at(file, end.end_byte_offset)?,\n",
+      "                None => ReverseJsonlScanner::new(file)?,\n",
+      "            };\n"
+    ],
+    "base": [
+      "            while let Some(outcome) = scanner.scan_next_rollout_line()? {\n",
+      "                let ScanOutcome::Parsed(line) = outcome else {\n",
+      "                    continue;\n"
+    ],
+    "fork": [
+      "            while let Some(outcome) = scanner.scan_next_rollout_line()? {\n",
+      "                let line = match outcome {\n",
+      "                    ScanOutcome::Parsed(line) => line,\n",
+      "                    ScanOutcome::Rejected(err) if require_complete => {\n",
+      "                        return Err(io::Error::other(err));\n",
+      "                    }\n",
+      "                    ScanOutcome::Rejected(_) => continue,\n"
+    ],
+    "upstream": [
+      "            while let Some(outcome) = scanner.scan_next_model_context_item()? {\n",
+      "                let ScanOutcome::Parsed(item) = outcome else {\n",
+      "                    continue;\n"
+    ],
+    "after": [
+      "                };\n",
+      "                if matches!(item, RolloutItem::SessionMeta(_)) {\n",
+      "                    break;\n"
+    ]
+  },
+  "replacement": [
+    "            while let Some(outcome) = scanner.scan_next_model_context_item()? {\n",
+    "                let item = match outcome {\n",
+    "                    ScanOutcome::Parsed(item) => item,\n",
+    "                    ScanOutcome::Rejected(err) if require_complete => {\n",
+    "                        return Err(io::Error::other(err));\n",
+    "                    }\n",
+    "                    ScanOutcome::Rejected(_) => continue,\n"
+  ]
+}

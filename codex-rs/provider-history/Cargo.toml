@@ -1,0 +1,21 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-provider-history"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_provider_history"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-context-fragments = { workspace = true }
+codex-history = { workspace = true }
+codex-protocol = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

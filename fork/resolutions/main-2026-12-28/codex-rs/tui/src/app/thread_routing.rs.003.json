@@ -1,0 +1,29 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/thread_routing.rs",
+    "before": [
+      "                editor.record_cloud_interrupt(&id);\n",
+      "            }\n",
+      "            if editor.thread_stream_disconnected || editor.needs_question_answer_history() {\n"
+    ],
+    "base": [
+      "                let ended = owner.is_none_or(|t| t.status != TurnStatus::InProgress);\n",
+      "                editor.recover_questions(&snapshot.turns, ended);\n"
+    ],
+    "fork": [
+      "                editor.recover_questions(&snapshot.turns);\n"
+    ],
+    "upstream": [
+      "                saved_questions = editor.prepare_question_replay(&snapshot.turns);\n"
+    ],
+    "after": [
+      "            }\n",
+      "        } else if let Some(input) = snapshot.input_state.as_mut() {\n",
+      "            input.reconcile_reopened_queue(turns.clone());\n"
+    ]
+  },
+  "replacement": [
+    "                editor.recover_questions(&snapshot.turns);\n"
+  ]
+}

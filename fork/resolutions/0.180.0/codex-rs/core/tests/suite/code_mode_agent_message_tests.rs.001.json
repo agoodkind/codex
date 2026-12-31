@@ -1,0 +1,45 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/tests/suite/code_mode_agent_message_tests.rs",
+    "before": [
+      "\n",
+      "#[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]\n",
+      "async fn yielded_code_mode_spawn_preserves_metadata_and_plaintext() -> Result<()> {\n"
+    ],
+    "base": [],
+    "fork": [
+      "    completed_child(false).await\n",
+      "}\n",
+      "\n",
+      "// [ag] An observer can remain subscribed after the parent leaves the registry.\n",
+      "#[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]\n",
+      "async fn ag_completed_child_releases_only_after_the_successor_accepts_its_store() -> Result<()> {\n",
+      "    completed_child(true).await\n",
+      "}\n",
+      "\n",
+      "async fn completed_child(updating: bool) -> Result<()> {\n"
+    ],
+    "upstream": [
+      "    const SPAWN_ID: &str = \"resp_11111111111111111111111111111111\";\n"
+    ],
+    "after": [
+      "    skip_if_no_network!(Ok(()));\n",
+      "\n",
+      "    let server = start_mock_server().await;\n"
+    ]
+  },
+  "replacement": [
+    "    completed_child(false).await\n",
+    "}\n",
+    "\n",
+    "// [ag] An observer can remain subscribed after the parent leaves the registry.\n",
+    "#[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]\n",
+    "async fn ag_completed_child_releases_only_after_the_successor_accepts_its_store() -> Result<()> {\n",
+    "    completed_child(true).await\n",
+    "}\n",
+    "\n",
+    "async fn completed_child(updating: bool) -> Result<()> {\n",
+    "    const SPAWN_ID: &str = \"resp_11111111111111111111111111111111\";\n"
+  ]
+}

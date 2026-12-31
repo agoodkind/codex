@@ -1,0 +1,26 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/session/turn.rs",
+    "before": [
+      "    } else {\n",
+      "        None\n",
+      "    };\n"
+    ],
+    "base": [
+      "    let base_instructions = sess.get_prompt_base_instructions().await;\n"
+    ],
+    "fork": [
+      "    let base_instructions = sess\n",
+      "        .instructions_for_turn(&turn_context, &step_context.settings.model_info)\n",
+      "        .await;\n"
+    ],
+    "upstream": [],
+    "after": [
+      "\n",
+      "    let mut tool_runtime = ToolCallRuntime::new(\n",
+      "        Arc::clone(&sess),\n"
+    ]
+  },
+  "replacement": []
+}

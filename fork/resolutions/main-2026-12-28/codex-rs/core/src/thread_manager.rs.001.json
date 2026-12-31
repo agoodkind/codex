@@ -1,0 +1,41 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/core/src/thread_manager.rs",
+    "before": [
+      "                    &config.workspace_roots,\n",
+      "                )\n",
+      "            });\n"
+    ],
+    "base": [
+      "        let is_resumed_thread = matches!(&initial_history, InitialHistory::Resumed(_));\n"
+    ],
+    "fork": [
+      "        let is_resumed_thread = matches!(&initial_history, InitialHistory::Resumed(_));\n",
+      "        let cli_version = if is_resumed_thread {\n",
+      "            initial_history\n",
+      "                .resumed_cli_version()\n",
+      "                .unwrap_or_default()\n",
+      "                .to_owned()\n",
+      "        } else {\n",
+      "            codex_build_info::runtime_version().to_owned()\n",
+      "        };\n"
+    ],
+    "upstream": [],
+    "after": [
+      "        if reserved_thread_id.is_some() && matches!(&initial_history, InitialHistory::Resumed(_)) {\n",
+      "            return Err(CodexErr::InvalidRequest(\n",
+      "                \"reserved thread ID cannot be used when resuming a thread\".to_string(),\n"
+    ]
+  },
+  "replacement": [
+    "        let cli_version = if is_resumed_thread {\n",
+    "            initial_history\n",
+    "                .resumed_cli_version()\n",
+    "                .unwrap_or_default()\n",
+    "                .to_owned()\n",
+    "        } else {\n",
+    "            codex_build_info::runtime_version().to_owned()\n",
+    "        };\n"
+  ]
+}

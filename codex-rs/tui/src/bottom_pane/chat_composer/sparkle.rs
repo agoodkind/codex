@@ -146,11 +146,11 @@ impl BottomPane {
         }
         sparkle.terminal_focused = focused;
         // [ag] Refresh the Rex pane owner when the terminal gains focus.
-        if focused && let Some(suggestion) = &mut self.composer.fork.prompt_suggestion {
-            suggestion
-                .request
-                .keys
-                .refresh_owner(suggestion.request.cancellation.clone());
+        if focused && let Some(request) = self.composer.fork.suggestions.automatic_mut() {
+            crate::prompt_suggestions::refresh_owner(
+                &mut request.keys,
+                request.cancellation.clone(),
+            );
         }
         // Focus gain already draws. Focus loss needs a frame when stars may need clearing.
         if !focused && matches!(sparkle.phase.get(), Phase::Visible(_)) {

@@ -1,0 +1,70 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/model-provider/src/gateway_auth.rs",
+    "before": [
+      "        credentials.iter().map(|sign_in| &sign_in.session)\n",
+      "    }\n",
+      "\n"
+    ],
+    "base": [
+      "    pub async fn resolve_access_token(&self) -> Result<Arc<str>> {\n",
+      "        match &self.0 {\n",
+      "            GatewayCredentialSource::Export(export) => export.token().await,\n",
+      "            GatewayCredentialSource::OAuth(session) => session\n",
+      "                .resolve_access_token()\n",
+      "                .await\n",
+      "                .map(Arc::from)\n",
+      "                .map_err(gateway_auth_error),\n",
+      "        }\n"
+    ],
+    "fork": [
+      "    pub(crate) fn cached_export(&self) -> Option<Arc<str>> {\n",
+      "        match &self.0 {\n",
+      "            GatewayCredentialSource::Export(export) => export.cached(),\n",
+      "            GatewayCredentialSource::OAuth(_) => None,\n",
+      "        }\n",
+      "    }\n",
+      "\n",
+      "    pub async fn resolve_access_token(&self) -> Result<Arc<str>> {\n",
+      "        match &self.0 {\n",
+      "            GatewayCredentialSource::Export(export) => export.token().await,\n",
+      "            GatewayCredentialSource::OAuth(session) => session\n",
+      "                .resolve_access_token()\n",
+      "                .await\n",
+      "                .map(Arc::from)\n",
+      "                .map_err(gateway_auth_error),\n",
+      "        }\n"
+    ],
+    "upstream": [
+      "    pub(crate) fn without_interactive_login(&self) -> Arc<Self> {\n",
+      "        // The catalog can't open a browser, but it still needs to see sign-ins\n",
+      "        // completed elsewhere. Keep sharing the same sessions with inference.\n",
+      "        Arc::new(Self {\n",
+      "            source: self.source.clone(),\n",
+      "            allow_interactive_login: false,\n",
+      "        })\n"
+    ],
+    "after": [
+      "    }\n",
+      "\n",
+      "    /// Check credentials even when a cached catalog avoids the network request.\n"
+    ]
+  },
+  "replacement": [
+    "    pub(crate) fn cached_export(&self) -> Option<Arc<str>> {\n",
+    "        match &self.source {\n",
+    "            GatewayCredentialSource::Export(export, _) => export.cached(),\n",
+    "            GatewayCredentialSource::OAuth(_) => None,\n",
+    "        }\n",
+    "    }\n",
+    "\n",
+    "    pub(crate) fn without_interactive_login(&self) -> Arc<Self> {\n",
+    "        // The catalog can't open a browser, but it still needs to see sign-ins\n",
+    "        // completed elsewhere. Keep sharing the same sessions with inference.\n",
+    "        Arc::new(Self {\n",
+    "            source: self.source.clone(),\n",
+    "            allow_interactive_login: false,\n",
+    "        })\n"
+  ]
+}

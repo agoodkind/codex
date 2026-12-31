@@ -49,49 +49,6 @@ async fn ag_recovery_rechecks_user_interruption_on_retry() {
     assert_eq!(attempts, 2);
 }
 
-#[test]
-fn ag_declined_update_recovery_records_update_interruption_notice() {
-    let update_turn = InterruptedTurn {
-        turn_id: "first".into(),
-        client_turn_id: None,
-        output_schema: None,
-        service_tier: None,
-        cyber_access_program: None,
-        local_environment: None,
-        upgrade: Some(UpgradeContext {
-            update_id: "10-20".into(),
-            thread_id: "thread".into(),
-            settings: serde_json::Value::Null,
-            operations: Vec::new(),
-            children: Vec::new(),
-        }),
-    };
-    let plain_turn = InterruptedTurn {
-        upgrade: None,
-        ..update_turn.clone()
-    };
-    assert!(should_record_declined_interruption(
-        &RecoveryOutcome::Ineligible,
-        &update_turn
-    ));
-    assert!(should_record_declined_interruption(
-        &RecoveryOutcome::PermanentFailure,
-        &update_turn
-    ));
-    assert!(!should_record_declined_interruption(
-        &RecoveryOutcome::UserInterrupted,
-        &update_turn
-    ));
-    assert!(!should_record_declined_interruption(
-        &RecoveryOutcome::Completed,
-        &update_turn
-    ));
-    assert!(!should_record_declined_interruption(
-        &RecoveryOutcome::Ineligible,
-        &plain_turn
-    ));
-}
-
 #[tokio::test(start_paused = true)]
 async fn ag_recovery_stops_retrying_after_success() {
     let mut attempts = 0;

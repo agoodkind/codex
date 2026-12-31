@@ -1,0 +1,32 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/mod.rs",
+    "before": [
+      "        Self {\n",
+      "            composer,\n",
+      "            view_stack: Vec::new(),\n"
+    ],
+    "base": [
+      "            archive_prompt_needs_redraw: false,\n"
+    ],
+    "fork": [
+      "            restart_forms: Vec::new(),\n",
+      "            archive_prompt_needs_redraw: false,\n"
+    ],
+    "upstream": [
+      "            drawn_sign_in: None,\n",
+      "            prompt_needs_redraw: false,\n"
+    ],
+    "after": [
+      "            key_chord_reset_requested: false,\n",
+      "            key_chord_pending: false,\n",
+      "            warnings_view: None,\n"
+    ]
+  },
+  "replacement": [
+    "            restart_forms: Vec::new(),\n",
+    "            drawn_sign_in: None,\n",
+    "            prompt_needs_redraw: false,\n"
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/reconnect.rs",
+    "before": [
+      "        self.agents_mut().picker_refresh = None;\n",
+      "        self.agents_mut().backfilled = false;\n",
+      "        self.rate_limit_refresh_state.invalidate_recovery();\n"
+    ],
+    "base": [
+      "        session.inherit_task_tool_capabilities(app_server);\n",
+      "        *app_server = session;\n"
+    ],
+    "fork": [
+      "        session.inherit_task_tool_capabilities(app_server);\n",
+      "        *app_server = session;\n",
+      "        app_server.fork.request_status = self.app_event_tx.request_status.clone();\n"
+    ],
+    "upstream": [
+      "        self.install_reconnected_session(app_server, session, archived_thread)\n",
+      "            .await;\n"
+    ],
+    "after": [
+      "        #[cfg(any(target_os = \"windows\", test))]\n",
+      "        let interrupted_windows_setup = self.windows_sandbox.pending_setup.take().is_some();\n",
+      "        #[cfg(any(target_os = \"windows\", test))]\n"
+    ]
+  },
+  "replacement": [
+    "        self.install_reconnected_session(app_server, session, read_only)\n",
+    "            .await;\n"
+  ]
+}

@@ -13,10 +13,9 @@ use std::fs;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::Duration;
 use std::time::SystemTime;
 
-pub const INTERVAL: Duration = Duration::from_secs(60);
+pub use codex_daemon_updates::check::INTERVAL;
 
 pub fn package_root() -> Result<PathBuf> {
     Ok(std::env::home_dir()

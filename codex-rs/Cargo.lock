@@ -2242,6 +2242,7 @@ dependencies = [
  "codex-state",
  "codex-thread-store",
  "codex-tools",
+ "codex-turn-recovery",
  "codex-uds",
  "codex-user-verification",
  "codex-utils-absolute-path",
@@ -2348,6 +2349,7 @@ dependencies = [
  "codex-app-server-transport",
  "codex-build-info",
  "codex-config",
+ "codex-daemon-updates",
  "codex-exec-server",
  "codex-features",
  "codex-http-client",
@@ -3172,6 +3174,7 @@ dependencies = [
  "codex-prompts",
  "codex-protocol",
  "codex-protocol-test-support",
+ "codex-provider-history",
  "codex-response-debug-context",
  "codex-rmcp-client",
  "codex-rollout",
@@ -3373,6 +3376,18 @@ dependencies = [
  "uuid",
  "wiremock",
  "zip",
+]
+
+[[package]]
+name = "codex-daemon-updates"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "codex-build-info",
+ "pretty_assertions",
+ "semver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4207,6 +4222,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-image-preview"
+version = "0.180.0"
+dependencies = [
+ "base64 0.22.1",
+ "crossterm",
+ "ratatui",
+ "serde",
+ "unicode-width 0.2.1",
+]
+
+[[package]]
 name = "codex-install-context"
 version = "0.180.0"
 dependencies = [
@@ -4961,6 +4987,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-prompt-suggestions"
+version = "0.180.0"
+dependencies = [
+ "codex-app-server-protocol",
+ "codex-config",
+ "codex-protocol",
+ "crossterm",
+ "serde",
+ "serde_json",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "codex-prompts"
 version = "0.180.0"
 dependencies = [
@@ -5034,6 +5074,16 @@ name = "codex-protocol-test-support"
 version = "0.180.0"
 dependencies = [
  "codex-protocol",
+]
+
+[[package]]
+name = "codex-provider-history"
+version = "0.180.0"
+dependencies = [
+ "codex-context-fragments",
+ "codex-history",
+ "codex-protocol",
+ "serde_json",
 ]
 
 [[package]]
@@ -5317,6 +5367,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-settings"
+version = "0.180.0"
+dependencies = [
+ "codex-config",
+ "codex-protocol",
+ "color-eyre",
+ "serde_json",
+ "tokio",
+ "toml_edit 0.24.0+spec-1.1.0",
+]
+
+[[package]]
 name = "codex-shell-command"
 version = "0.180.0"
 dependencies = [
@@ -5454,6 +5516,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-status-format"
+version = "0.180.0"
+dependencies = [
+ "codex-build-info",
+ "codex-protocol",
+ "ratatui",
+]
+
+[[package]]
 name = "codex-tcp-tunnel"
 version = "0.180.0"
 dependencies = [
@@ -5486,6 +5557,18 @@ dependencies = [
  "pretty_assertions",
  "supports-color 3.0.2",
  "tracing",
+]
+
+[[package]]
+name = "codex-terminal-resume"
+version = "0.180.0"
+dependencies = [
+ "base64 0.22.1",
+ "codex-protocol",
+ "codex-utils-absolute-path",
+ "codex-utils-path-uri",
+ "derive_more 2.1.1",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -5592,6 +5675,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-transcript-format"
+version = "0.180.0"
+dependencies = [
+ "codex-command-results",
+ "itertools 0.14.0",
+ "ratatui",
+ "serde_json",
+ "unicode-width 0.2.1",
+]
+
+[[package]]
 name = "codex-tui"
 version = "0.180.0"
 dependencies = [
@@ -5629,6 +5723,7 @@ dependencies = [
  "codex-git-utils",
  "codex-history",
  "codex-http-client",
+ "codex-image-preview",
  "codex-install-context",
  "codex-login",
  "codex-mermaid",
@@ -5638,6 +5733,7 @@ dependencies = [
  "codex-models-manager",
  "codex-otel",
  "codex-plugin",
+ "codex-prompt-suggestions",
  "codex-prompts",
  "codex-protocol",
  "codex-protocol-test-support",
@@ -5646,12 +5742,16 @@ dependencies = [
  "codex-rollout",
  "codex-sandboxing",
  "codex-secrets",
+ "codex-settings",
  "codex-shell-command",
  "codex-skills",
  "codex-state",
  "codex-statsig",
+ "codex-status-format",
  "codex-terminal-detection",
+ "codex-terminal-resume",
  "codex-thread-store",
+ "codex-transcript-format",
  "codex-uds",
  "codex-user-input",
  "codex-utils-absolute-path",
@@ -5756,6 +5856,23 @@ version = "0.180.0"
 dependencies = [
  "codex-protocol",
  "pretty_assertions",
+]
+
+[[package]]
+name = "codex-turn-recovery"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "codex-app-server-protocol",
+ "codex-app-server-transport",
+ "codex-exec-server",
+ "codex-history",
+ "codex-protocol",
+ "codex-secrets",
+ "codex-utils-absolute-path",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

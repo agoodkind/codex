@@ -1,0 +1,33 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/input_flow.rs",
+    "before": [
+      "\n",
+      "    /// Submit one follow-up or transfer it to the retiring server's queue.\n",
+      "    pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {\n"
+    ],
+    "base": [
+      "        if !self.app_event_tx.view_focused() {\n"
+    ],
+    "fork": [
+      "        // [ag] Do not remove a queued prompt until this backend can start a turn.\n",
+      "        if self.daemon_updating() || !self.app_event_tx.view_focused() {\n"
+    ],
+    "upstream": [
+      "        if self.cloud_connection_pending() || !self.app_event_tx.view_focused() {\n"
+    ],
+    "after": [
+      "            return false;\n",
+      "        }\n",
+      "        if self.thread_stream_disconnected\n"
+    ]
+  },
+  "replacement": [
+    "        // [ag] Do not remove a queued prompt until this backend can start a turn.\n",
+    "        if self.daemon_updating()\n",
+    "            || self.cloud_connection_pending()\n",
+    "            || !self.app_event_tx.view_focused()\n",
+    "        {\n"
+  ]
+}

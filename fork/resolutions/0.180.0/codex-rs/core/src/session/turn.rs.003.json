@@ -1,0 +1,32 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/session/turn.rs",
+    "before": [
+      "                Some((_, true)) | None => None,\n",
+      "            };\n",
+      "            break Ok(SamplingRequestResult {\n"
+    ],
+    "base": [
+      "                needs_follow_up: needs_follow_up || mailbox_preempted,\n"
+    ],
+    "fork": [
+      "                needs_follow_up: needs_follow_up || mailbox_preempted,\n",
+      "                completed_for_update: !*draining_for_mailbox && !tool_cancellation.is_cancelled(),\n"
+    ],
+    "upstream": [
+      "                lineage,\n",
+      "                needs_follow_up,\n"
+    ],
+    "after": [
+      "                worker_self_stop: false,\n",
+      "                mailbox_preempted,\n",
+      "                last_agent_message,\n"
+    ]
+  },
+  "replacement": [
+    "                lineage,\n",
+    "                needs_follow_up,\n",
+    "                completed_for_update: !*draining_for_mailbox && !tool_cancellation.is_cancelled(),\n"
+  ]
+}

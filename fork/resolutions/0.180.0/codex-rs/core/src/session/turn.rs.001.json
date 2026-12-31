@@ -1,0 +1,34 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/session/turn.rs",
+    "before": [
+      "    turn_context: &Arc<TurnContext>,\n",
+      "    client_session: &mut ModelClientSession,\n",
+      "    cancellation_token: &CancellationToken,\n"
+    ],
+    "base": [
+      ") -> CodexResult<()> {\n"
+    ],
+    "fork": [
+      ") -> CodexResult<()> {\n",
+      "    if turn_context.model_client.pending_provider_change() {\n",
+      "        return Ok(());\n",
+      "    }\n"
+    ],
+    "upstream": [
+      ") -> CodexResult<bool> {\n"
+    ],
+    "after": [
+      "    let Some(previous_turn_settings) = sess.previous_turn_settings().await else {\n",
+      "        return Ok(false);\n",
+      "    };\n"
+    ]
+  },
+  "replacement": [
+    ") -> CodexResult<bool> {\n",
+    "    if turn_context.model_client.pending_provider_change() {\n",
+    "        return Ok(false);\n",
+    "    }\n"
+  ]
+}

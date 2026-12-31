@@ -1,0 +1,34 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/config/src/loader/mod.rs",
+    "before": [
+      "                    config_error_from_toml(toml_file.as_path(), &contents, err.clone());\n",
+      "                io_error_from_config_error(io::ErrorKind::InvalidData, config_error, Some(err))\n",
+      "            })?;\n"
+    ],
+    "base": [
+      "            if strict_config {\n"
+    ],
+    "fork": [
+      "            let mut config = config;\n",
+      "            crate::config_toml::index_provider_entries(&mut config)?;\n",
+      "            reject_removed_fork_settings(&config, toml_file.as_path())?;\n",
+      "            if strict_config {\n"
+    ],
+    "upstream": [
+      "            if options.strict_config {\n"
+    ],
+    "after": [
+      "                validate_config_toml_strictly(\n",
+      "                    toml_file.as_path(),\n",
+      "                    &contents,\n"
+    ]
+  },
+  "replacement": [
+    "            let mut config = config;\n",
+    "            crate::config_toml::index_provider_entries(&mut config)?;\n",
+    "            reject_removed_fork_settings(&config, toml_file.as_path())?;\n",
+    "            if options.strict_config {\n"
+  ]
+}

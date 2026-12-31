@@ -1,0 +1,38 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/status/card.rs",
+    "before": [
+      "            collaboration_mode: collaboration_mode.map(ToString::to_string),\n",
+      "            model_provider,\n",
+      "            remote_connection: remote_connection.cloned(),\n"
+    ],
+    "base": [
+      "            show_chatgpt_usage_link,\n"
+    ],
+    "fork": [
+      "            #[cfg(any(target_os = \"macos\", target_os = \"linux\"))]\n",
+      "            versions: RwLock::new(super::updates::Versions::read(\n",
+      "                config.codex_home.as_path(),\n",
+      "                remote_connection.cloned(),\n",
+      "            )),\n",
+      "            show_chatgpt_usage_link,\n"
+    ],
+    "upstream": [
+      "            uses_chatgpt_quota,\n"
+    ],
+    "after": [
+      "            thread_name,\n",
+      "            session_id,\n",
+      "            session_id_label: \"Session\",\n"
+    ]
+  },
+  "replacement": [
+    "            #[cfg(any(target_os = \"macos\", target_os = \"linux\"))]\n",
+    "            versions: RwLock::new(super::updates::Versions::read(\n",
+    "                config.codex_home.as_path(),\n",
+    "                remote_connection.cloned(),\n",
+    "            )),\n",
+    "            uses_chatgpt_quota,\n"
+  ]
+}

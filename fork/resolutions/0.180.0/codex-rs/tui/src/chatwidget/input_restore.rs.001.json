@@ -1,0 +1,57 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/input_restore.rs",
+    "before": [
+      "        self.recover_interrupted_input(retry);\n",
+      "    }\n",
+      "\n"
+    ],
+    "base": [
+      "    fn show_interrupt(&mut self, reason: TurnAbortReason, turn_id: Option<&str>, steer: bool) {\n",
+      "        if self.interrupted_turn_notice_mode != InterruptedTurnNoticeMode::Suppress {\n",
+      "            if steer && !self.thread_stream_disconnected {\n"
+    ],
+    "fork": [
+      "    fn show_interrupt(&mut self, reason: TurnAbortReason, turn_id: Option<&str>, steer: bool) {\n",
+      "        if self.interrupted_turn_notice_mode == InterruptedTurnNoticeMode::Suppress {\n",
+      "            return;\n",
+      "        }\n",
+      "        match reason {\n",
+      "            TurnAbortReason::DaemonUpdate => {}\n",
+      "            _ if steer && !self.thread_stream_disconnected => {\n"
+    ],
+    "upstream": [
+      "    fn show_interrupt(\n",
+      "        &mut self,\n",
+      "        reason: TurnAbortReason,\n",
+      "        turn_id: Option<&str>,\n",
+      "        steer_notice: Option<&str>,\n",
+      "    ) {\n",
+      "        if self.interrupted_turn_notice_mode != InterruptedTurnNoticeMode::Suppress {\n",
+      "            if let Some(message) = steer_notice\n",
+      "                && !self.thread_stream_disconnected\n",
+      "            {\n"
+    ],
+    "after": [
+      "                self.add_to_history(history_cell::new_info_event(\n",
+      "                    message.to_owned(),\n",
+      "                    /*hint*/ None,\n"
+    ]
+  },
+  "replacement": [
+    "    fn show_interrupt(\n",
+    "        &mut self,\n",
+    "        reason: TurnAbortReason,\n",
+    "        turn_id: Option<&str>,\n",
+    "        steer_notice: Option<&str>,\n",
+    "    ) {\n",
+    "        if self.interrupted_turn_notice_mode == InterruptedTurnNoticeMode::Suppress {\n",
+    "            return;\n",
+    "        }\n",
+    "        let steer_notice = steer_notice.filter(|_| !self.thread_stream_disconnected);\n",
+    "        match reason {\n",
+    "            TurnAbortReason::DaemonUpdate => {}\n",
+    "            _ if let Some(message) = steer_notice => {\n"
+  ]
+}

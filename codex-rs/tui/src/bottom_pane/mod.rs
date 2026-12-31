@@ -145,11 +145,7 @@ pub(crate) use view_stack::CenteredView;
 pub(crate) use view_stack::DialogOverlay;
 
 // [ag] A CLI restart restores image placeholders and mention targets with the draft.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct LocalImageAttachment {
-    pub(crate) placeholder: String,
-    pub(crate) path: PathBuf,
-}
+pub(crate) use codex_image_preview::LocalImageAttachment;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MentionBinding {

@@ -1,0 +1,38 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/mod.rs",
+    "before": [
+      "            flex2.push(/*flex*/ 1, RenderableItem::Owned(above_composer));\n",
+      "            let composer: RenderableItem<'_> = if let Some(questions) = question_editor {\n",
+      "                RenderableItem::Borrowed(questions.as_ref())\n"
+    ],
+    "base": [
+      "            } else if options.max_height.is_none()\n"
+    ],
+    "fork": [
+      "            // [ag] Replace only the composer so approvals and question replies remain available.\n",
+      "            } else if let Some(notice) = composer_notice {\n",
+      "                notice\n",
+      "            } else if options.max_height.is_none()\n"
+    ],
+    "upstream": [
+      "            } else if !options.question_preview\n",
+      "                && !options.unfocused\n",
+      "                && options.max_height.is_none()\n"
+    ],
+    "after": [
+      "                && options.stream_interrupt_key.is_none()\n",
+      "                && options.image_previews.is_none()\n",
+      "                && options.textarea_right_reserve == 0\n"
+    ]
+  },
+  "replacement": [
+    "            // [ag] Replace only the composer so approvals and question replies remain available.\n",
+    "            } else if let Some(notice) = composer_notice {\n",
+    "                notice\n",
+    "            } else if !options.question_preview\n",
+    "                && !options.unfocused\n",
+    "                && options.max_height.is_none()\n"
+  ]
+}

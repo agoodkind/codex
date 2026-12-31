@@ -1,0 +1,59 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/reconnect.rs",
+    "before": [
+      "    }\n",
+      "    // Connecting already has transport deadlines. Give healthy history/inventory hydration one\n",
+      "    // shared budget instead of repeatedly discarding its progress on a short per-attempt timer.\n"
+    ],
+    "base": [
+      "    let deadline = match presentation {\n",
+      "        ReconnectPresentation::Startup(deadline) => deadline,\n",
+      "        ReconnectPresentation::Conversation | ReconnectPresentation::Overview => {\n",
+      "            tokio::time::Instant::now() + Duration::from_secs(/*secs*/ 120)\n"
+    ],
+    "fork": [
+      "    let retry_budget = Duration::from_secs(120);\n",
+      "    let deadline = match presentation {\n",
+      "        ReconnectPresentation::Startup(deadline) => deadline,\n",
+      "        ReconnectPresentation::Conversation\n",
+      "        | ReconnectPresentation::Handoff(_)\n",
+      "        | ReconnectPresentation::Resume(_)\n",
+      "        | ReconnectPresentation::Overview => tokio::time::Instant::now() + retry_budget,\n",
+      "    };\n",
+      "    // [ag] A previous writer can still be closing while the new daemon accepts connections.\n",
+      "    let mut handoff = match &presentation {\n",
+      "        ReconnectPresentation::Handoff(key)\n",
+      "        | ReconnectPresentation::Resume(DeferredResume { key, .. }) => {\n",
+      "            key.backend_id == backend_id && Some(key.thread_id) == thread_id\n"
+    ],
+    "upstream": [
+      "    let hydration_deadline =\n",
+      "        || tokio::time::Instant::now() + Duration::from_secs(/*secs*/ 120);\n",
+      "    let foreground_deadline = match presentation {\n",
+      "        ReconnectPresentation::Startup(deadline) => Some(deadline),\n",
+      "        ReconnectPresentation::Conversation | ReconnectPresentation::Overview => {\n",
+      "            Some(hydration_deadline())\n"
+    ],
+    "after": [
+      "        }\n"
+    ]
+  },
+  "replacement": [
+    "    let retry_budget = Duration::from_secs(120);\n",
+    "    let foreground_deadline = match presentation {\n",
+    "        ReconnectPresentation::Startup(deadline) => Some(deadline),\n",
+    "        ReconnectPresentation::Background => None,\n",
+    "        ReconnectPresentation::Conversation\n",
+    "        | ReconnectPresentation::Handoff(_)\n",
+    "        | ReconnectPresentation::Resume(_)\n",
+    "        | ReconnectPresentation::Overview => Some(tokio::time::Instant::now() + retry_budget),\n",
+    "    };\n",
+    "    // [ag] A previous writer can still be closing while the new daemon accepts connections.\n",
+    "    let mut handoff = match &presentation {\n",
+    "        ReconnectPresentation::Handoff(key)\n",
+    "        | ReconnectPresentation::Resume(DeferredResume { key, .. }) => {\n",
+    "            key.backend_id == backend_id && Some(key.thread_id) == thread_id\n"
+  ]
+}

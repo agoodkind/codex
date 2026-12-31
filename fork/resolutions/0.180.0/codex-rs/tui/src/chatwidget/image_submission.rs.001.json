@@ -1,0 +1,36 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/image_submission.rs",
+    "before": [
+      "        // [ag] Retain one cancellable draft while the server and image decoder work.\n",
+      "        let id = uuid::Uuid::new_v4();\n",
+      "        let images = message.local_images.clone();\n"
+    ],
+    "base": [
+      "        let remote_bytes = message.remote_image_urls.iter().map(String::len).sum();\n"
+    ],
+    "fork": [
+      "        let remote_bytes = message.remote_image_urls.iter().map(String::len).sum();\n",
+      "        let snapshot = self.snapshot_local_images;\n",
+      "        let handle = self.mcp_commands.handle.clone();\n",
+      "\n",
+      "        let has_commands = !matches!(&requests, Ok(entries) if entries.is_empty());\n"
+    ],
+    "upstream": [
+      "        let remote_bytes = message.remote_image_urls.iter().map(|url| url.len()).sum();\n"
+    ],
+    "after": [
+      "        let (mut tx, result) = oneshot::channel();\n",
+      "        let events = self.app_event_tx.clone();\n",
+      "        tokio::spawn(async move {\n"
+    ]
+  },
+  "replacement": [
+    "        let remote_bytes = message.remote_image_urls.iter().map(|url| url.len()).sum();\n",
+    "        let snapshot = self.snapshot_local_images;\n",
+    "        let handle = self.mcp_commands.handle.clone();\n",
+    "\n",
+    "        let has_commands = !matches!(&requests, Ok(entries) if entries.is_empty());\n"
+  ]
+}

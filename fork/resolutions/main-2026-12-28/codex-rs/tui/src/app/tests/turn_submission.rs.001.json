@@ -1,0 +1,46 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/tests/turn_submission.rs",
+    "before": [
+      "        display_label: \"Read only\".into(),\n",
+      "    };\n",
+      "    let fresh = server\n"
+    ],
+    "base": [
+      "        .start_thread_in_directory(\n",
+      "            &app.local_settings,\n",
+      "            &app.config,\n",
+      "            Some(&selected),\n",
+      "            &[],\n",
+      "            /*persistent_available*/ false,\n",
+      "        )\n"
+    ],
+    "fork": [
+      "        .start_thread_in_directory(&app.local_settings, &app.config, Some(&selected), &[])\n"
+    ],
+    "upstream": [
+      "        .start_thread_in_directory(\n",
+      "            &app.local_settings,\n",
+      "            &app.config,\n",
+      "            Some(&selected),\n",
+      "            &[],\n",
+      "            &Default::default(),\n",
+      "        )\n"
+    ],
+    "after": [
+      "        .await?;\n",
+      "    let confirmed = fresh.session.confirmed_permissions.unwrap();\n",
+      "    assert_eq!(confirmed.active, Some(ActivePermissionProfile::read_only()));\n"
+    ]
+  },
+  "replacement": [
+    "        .start_thread_in_directory(\n",
+    "            &app.local_settings,\n",
+    "            &app.config,\n",
+    "            Some(&selected),\n",
+    "            &[],\n",
+    "            &Default::default(),\n",
+    "        )\n"
+  ]
+}

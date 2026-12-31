@@ -1,0 +1,80 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/session/turn_suspension.rs",
+    "before": [
+      "        {\n",
+      "            return Ok(SuspendTurnOutcome::UnsupportedTask);\n",
+      "        }\n"
+    ],
+    "base": [
+      "        active.take().ok_or_else(|| {\n"
+    ],
+    "fork": [
+      "        // [ag] Only an approved in-memory checkpoint can replace a durable writer.\n",
+      "        if live_thread.is_none()\n",
+      "            && (!task.turn_context.config.ephemeral\n",
+      "                || task\n",
+      "                    .turn_context\n",
+      "                    .extension_data\n",
+      "                    .get::<CommittedUpdate>()\n",
+      "                    .is_none())\n",
+      "        {\n",
+      "            return Err(CodexErr::Fatal(\n",
+      "                \"Cannot suspend a turn without a writer or temporary checkpoint\".into(),\n",
+      "            ));\n",
+      "        }\n",
+      "        // [ag] Close admission last. Every earlier refusal leaves the task runnable.\n",
+      "        if let Some(pause) = &update\n",
+      "            && (!pause.matches(active_turn)\n",
+      "                || task.turn_context.launch_environment.vars()\n",
+      "                    != codex_protocol::launch_environment::EnvironmentSnapshot::current().vars()\n",
+      "                || !session.approval_publications.is_empty()\n",
+      "                || !active_turn.turn_state.lock().await.can_suspend_for_update()\n",
+      "                || session.input_queue.has_pending_mailbox_items().await\n",
+      "                || *session.subscribe_elicitation_pause_state().borrow()\n",
+      "                || !session.services.local_agent_runtime.close_for_root_update())\n",
+      "        {\n",
+      "            return Ok(SuspendTurnOutcome::UnsupportedTask);\n",
+      "        }\n",
+      "        active.take().ok_or_else(|| {\n"
+    ],
+    "upstream": [
+      "        let turn = active.take().ok_or_else(|| {\n"
+    ],
+    "after": [
+      "            CodexErr::Fatal(\"accepted root turn suspension had no running turn\".to_string())\n",
+      "        })?;\n",
+      "        // A late reply can wake an idle root while we save the suspended prompt.\n"
+    ]
+  },
+  "replacement": [
+    "        // [ag] Only an approved in-memory checkpoint can replace a durable writer.\n",
+    "        if live_thread.is_none()\n",
+    "            && (!task.turn_context.config.ephemeral\n",
+    "                || task\n",
+    "                    .turn_context\n",
+    "                    .extension_data\n",
+    "                    .get::<CommittedUpdate>()\n",
+    "                    .is_none())\n",
+    "        {\n",
+    "            return Err(CodexErr::Fatal(\n",
+    "                \"Cannot suspend a turn without a writer or temporary checkpoint\".into(),\n",
+    "            ));\n",
+    "        }\n",
+    "        // [ag] Close admission last. Every earlier refusal leaves the task runnable.\n",
+    "        if let Some(pause) = &update\n",
+    "            && (!pause.matches(active_turn)\n",
+    "                || task.turn_context.launch_environment.vars()\n",
+    "                    != codex_protocol::launch_environment::EnvironmentSnapshot::current().vars()\n",
+    "                || !session.approval_publications.is_empty()\n",
+    "                || !active_turn.turn_state.lock().await.can_suspend_for_update()\n",
+    "                || session.input_queue.has_pending_mailbox_items().await\n",
+    "                || *session.subscribe_elicitation_pause_state().borrow()\n",
+    "                || !session.services.local_agent_runtime.close_for_root_update())\n",
+    "        {\n",
+    "            return Ok(SuspendTurnOutcome::UnsupportedTask);\n",
+    "        }\n",
+    "        let turn = active.take().ok_or_else(|| {\n"
+  ]
+}

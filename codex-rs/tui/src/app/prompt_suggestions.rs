@@ -24,13 +24,14 @@ use codex_app_server_protocol::ThreadSampleCancelResponse;
 use codex_app_server_protocol::ThreadSampleParams;
 use codex_app_server_protocol::ThreadSampleResponse;
 use codex_app_server_protocol::ThreadSource;
+use codex_prompt_suggestions::Generation;
+use codex_prompt_suggestions::SUGGESTION_TIMEOUT;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
+#[cfg(test)]
 use serde_json::json;
 
 pub(super) mod cache;
 pub(super) use cache::TurnSuggestion;
-
-const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) enum Sample<'a> {
     Suggestion,
@@ -52,28 +53,6 @@ impl Sample<'_> {
                 .as_ref()
                 .map(|_| widget.current_model().to_owned())
         })
-    }
-}
-
-impl SuggestionRequest {
-    pub(super) fn for_title(
-        thread_id: ThreadId,
-        turn_id: Option<String>,
-        id: uuid::Uuid,
-        cancellation: &tokio_util::sync::CancellationToken,
-    ) -> Self {
-        Self {
-            thread_id,
-            turn_id,
-            id,
-            cancellation: cancellation.child_token(),
-            manual: false,
-            guidance: None,
-            empty_history: false,
-            summary: None,
-            generating: Default::default(),
-            keys: Default::default(),
-        }
     }
 }
 
@@ -357,11 +336,7 @@ impl App {
             && let Some(channel) = self.threads.thread_event_channels.get(&request.thread_id)
         {
             let store = channel.store.lock().await;
-            request.turn_id = store
-                .active_turn_id()
-                .map(str::to_owned)
-                .or_else(|| store.latest_turn_id.clone());
-            request.empty_history &= request.turn_id.is_none();
+            request.retarget(store.active_turn_id(), store.latest_turn_id.as_deref());
         }
 
         // Temporary chats can fork only their current model context.
@@ -428,19 +403,29 @@ impl App {
                 });
             }
         };
-        if provider.is_some() && matches!(&handle, AppServerRequestHandle::Cloud(_)) {
-            tracing::warn!("Configured background providers require a local or remote app server.");
-            finish(request, None, None);
-            return;
-        }
-        if !temporary_side && let Some(turn_id) = request.turn_id.clone() {
-            tokio::spawn(async move {
-                let text =
-                    sample_suggestion(&handle, &request, &turn_id, kind, model, provider, usage)
-                        .await;
-                finish(request, None, text);
-            });
-            return;
+        match request.generation(
+            temporary_side,
+            matches!(&handle, AppServerRequestHandle::Cloud(_)),
+            provider.is_some(),
+        ) {
+            Generation::UnsupportedProvider => {
+                tracing::warn!(
+                    "Configured background providers require a local or remote app server."
+                );
+                finish(request, None, None);
+                return;
+            }
+            Generation::Sample(turn_id) => {
+                tokio::spawn(async move {
+                    let text = sample_suggestion(
+                        &handle, &request, &turn_id, kind, model, provider, usage,
+                    )
+                    .await;
+                    finish(request, None, text);
+                });
+                return;
+            }
+            Generation::Temporary => {}
         }
 
         // [ag] Keep the original workspace and provider for both generation tasks.
@@ -544,14 +529,7 @@ impl App {
                 let (prompt, schema) = if let Sample::Rename(prompt) = kind {
                     (prompt, super::thread_title::thread_title_output_schema())
                 } else {
-                    let prompt = request.prompt("Return the message in the suggestion field.");
-                    let schema = json!({
-                        "type": "object",
-                        "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},
-                        "required": ["suggestion"],
-                        "additionalProperties": false,
-                    });
-                    (prompt, schema)
+                    request.structured_prompt()
                 };
                 let mut turn = TemporaryThreadKind::PromptSuggestion
                     .turn_params(thread, prompt, schema, effort);

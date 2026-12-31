@@ -1,0 +1,91 @@
+//! [ag] Manage attachment identity, selection and terminal preview layout.
+use base64::Engine;
+use ratatui::layout::Rect;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+mod controls;
+mod sizing;
+#[cfg(test)]
+mod tests;
+mod viewer;
+
+pub use controls::Corners;
+pub use controls::Lightbox;
+pub use controls::TRASH;
+pub use sizing::Layout;
+pub use sizing::Surface;
+pub use sizing::Tile;
+pub use sizing::WIDTH;
+pub use viewer::Effect;
+pub use viewer::Event;
+pub use viewer::Fullscreen;
+pub use viewer::Viewer;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LocalImageAttachment {
+    pub placeholder: String,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Attachment {
+    // Multiple placeholders can refer to the same file.
+    Draft(Arc<LocalImageAttachment>),
+    File(Arc<Path>),
+    Data(Arc<str>),
+}
+
+impl Attachment {
+    pub fn viewer_source(self) -> Self {
+        match self {
+            Self::Draft(image) => Self::File(image.path.as_path().into()),
+            source => source,
+        }
+    }
+
+    pub fn embedded_bytes(&self) -> Option<Vec<u8>> {
+        let Self::Data(data) = self else { return None };
+        // Tool results can supply raw base64 instead of a data URL.
+        let encoded = if let Some(url) = data.strip_prefix("data:image/") {
+            let (mime, payload) = url.split_once(";base64,")?;
+            if mime.is_empty() {
+                return None;
+            }
+            payload
+        } else {
+            data.as_ref()
+        };
+        if encoded.len() > base64::encoded_len(32 * 1024 * 1024, true)? {
+            return None;
+        }
+        base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .ok()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Remove,
+    Toggle,
+    Fullscreen,
+    External,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Owner {
+    // Live tool groups do not have a history cell yet.
+    pub cell: Option<usize>,
+    pub slot: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub owner: Option<Owner>,
+    pub area: Rect,
+    pub attachment: Attachment,
+    pub action: Action,
+    pub hover: Rect,
+}

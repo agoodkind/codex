@@ -1,0 +1,42 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/updates.rs",
+    "before": [
+      "\n",
+      "pub(crate) use crate::updates_cache::dismiss_version;\n",
+      "\n"
+    ],
+    "base": [
+      "pub fn get_upgrade_version(config: &Config) -> Option<String> {\n",
+      "    if !config.check_for_update_on_startup || is_source_build_version(CODEX_CLI_VERSION) {\n"
+    ],
+    "fork": [
+      "pub fn get_upgrade_version(config: &Config) -> Option<String> {\n",
+      "    if !config.check_for_update_on_startup\n",
+      "        || is_source_build_version(codex_build_info::UPSTREAM_VERSION)\n",
+      "    {\n"
+    ],
+    "upstream": [
+      "pub fn get_upgrade_version(\n",
+      "    config: &LocalSettings,\n",
+      "    policy: &codex_http_client::NetworkPolicy,\n",
+      ") -> Option<String> {\n",
+      "    if !config.check_for_update_on_startup || is_source_build_version(CODEX_CLI_VERSION) {\n"
+    ],
+    "after": [
+      "        return None;\n",
+      "    }\n",
+      "\n"
+    ]
+  },
+  "replacement": [
+    "pub fn get_upgrade_version(\n",
+    "    config: &LocalSettings,\n",
+    "    policy: &codex_http_client::NetworkPolicy,\n",
+    ") -> Option<String> {\n",
+    "    if !config.check_for_update_on_startup\n",
+    "        || is_source_build_version(codex_build_info::UPSTREAM_VERSION)\n",
+    "    {\n"
+  ]
+}

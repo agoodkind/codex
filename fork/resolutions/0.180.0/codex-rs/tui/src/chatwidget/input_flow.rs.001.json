@@ -1,0 +1,40 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/input_flow.rs",
+    "before": [
+      "\n",
+      "    /// Submit one follow-up or transfer it to the retiring server's queue.\n",
+      "    pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {\n"
+    ],
+    "base": [
+      "        if self.cloud_connection_pending() || !self.app_event_tx.view_focused() {\n"
+    ],
+    "fork": [
+      "        // [ag] Do not remove a queued prompt until this backend can start a turn.\n",
+      "        if self.daemon_updating()\n",
+      "            || self.cloud_connection_pending()\n",
+      "            || !self.app_event_tx.view_focused()\n",
+      "        {\n"
+    ],
+    "upstream": [
+      "        self.input_queue.wait_for_picker &=\n",
+      "            self.has_active_modal() || self.input_queue.picker_handoff.strong_count() > 0;\n",
+      "        if self.cloud_connection_pending() || !self.app_event_tx.view_focused() {\n"
+    ],
+    "after": [
+      "            return false;\n",
+      "        }\n",
+      "        if self.thread_stream_disconnected\n"
+    ]
+  },
+  "replacement": [
+    "        self.input_queue.wait_for_picker &=\n",
+    "            self.has_active_modal() || self.input_queue.picker_handoff.strong_count() > 0;\n",
+    "        // [ag] Do not remove a queued prompt until this backend can start a turn.\n",
+    "        if self.daemon_updating()\n",
+    "            || self.cloud_connection_pending()\n",
+    "            || !self.app_event_tx.view_focused()\n",
+    "        {\n"
+  ]
+}

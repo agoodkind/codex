@@ -285,9 +285,8 @@ impl ChatWidget {
             quota_request.is_some(),
         );
         // [ag] Identify the side chat in the Session tab and copy feedback.
-        if self.side_conversation_active() {
-            report.session_id_label = "Side chat ID";
-        }
+        report.session_id_label =
+            codex_status_format::session_label(self.side_conversation_active());
         report.provider_usage = self.fork.background_usage.rows(&self.fork.provider_usage);
         let report = Arc::new(report);
         self.dismiss_status_view();

@@ -1,0 +1,29 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app_command.rs",
+    "before": [
+      "    UserTurn {\n",
+      "        turn_trigger: &'static str,\n",
+      "        cloud_submission: CloudSubmissionIntent,\n"
+    ],
+    "base": [],
+    "fork": [
+      "        handoff: Option<HandoffInput>,\n"
+    ],
+    "upstream": [
+      "        /// A faster-model retry must preserve Standard access across the fork.\n",
+      "        daybreak_paused: bool,\n"
+    ],
+    "after": [
+      "        client_user_message_id: String,\n",
+      "        /// TUI-only picker selections. Never reconstructed from app-server input.\n",
+      "        selected_cloud_threads: Vec<ThreadId>,\n"
+    ]
+  },
+  "replacement": [
+    "        handoff: Option<HandoffInput>,\n",
+    "        /// A faster-model retry must preserve Standard access across the fork.\n",
+    "        daybreak_paused: bool,\n"
+  ]
+}

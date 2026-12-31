@@ -1,0 +1,24 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/mod.rs",
+    "before": [
+      "            {\n",
+      "                flex.push(/*flex*/ 0, RenderableItem::Owned(\"\".into()));\n",
+      "            }\n"
+    ],
+    "base": [
+      "            let question_summary = self.question_summary(Instant::now());\n"
+    ],
+    "fork": [
+      "            let question_summary = self.question_summary();\n"
+    ],
+    "upstream": [],
+    "after": [
+      "            // History overlays must not clear the status and previews above this composer.\n",
+      "            if options.command_popup_placement == CommandPopupPlacement::Overlay\n",
+      "                && (has_status_or_footer || has_inline_previews || self.inline_banner.is_some())\n"
+    ]
+  },
+  "replacement": []
+}

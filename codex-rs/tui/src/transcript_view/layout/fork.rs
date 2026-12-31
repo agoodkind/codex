@@ -5,7 +5,6 @@ use super::TextLayout;
 use super::bidi;
 use crate::history_cell::HookCell;
 use crate::history_cell::InlineReasoning;
-use ratatui::style::Color;
 
 pub(super) fn reasoning(
     summaries: &[&InlineReasoning],
@@ -36,11 +35,8 @@ pub(super) fn blocked_hook(
     let label = cell.as_any().downcast_ref::<HookCell>()?.block_label()?;
     let (arrow, lines) = if presentation.expanded {
         let mut details = cell.expanded_hyperlink_lines(Detail::Result.body_width(width));
-        // Hook output can specify its own foreground color on individual spans.
         for detail in &mut details {
-            for span in &mut detail.line.spans {
-                span.style = span.style.fg(Color::Red);
-            }
+            codex_transcript_format::style_blocked_hook(&mut detail.line);
         }
         ("▾", bidi::session_lines(details, presentation.bidi_layout))
     } else {

@@ -1,0 +1,85 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/questions.rs",
+    "before": [
+      "            .as_ref()\n"
+    ],
+    "base": [
+      "            .filter(|q| !q.expanded && q.unanswered_count() > 0)?;\n",
+      "        let count = questions.unanswered_count();\n",
+      "        let countdown = questions\n",
+      "            .countdown(now)\n",
+      "            .map(|text| format!(\" · {text}\"))\n",
+      "            .unwrap_or_default();\n",
+      "        let mut lines = vec![Line::from(vec![\n",
+      "            \"  ? \".dim(),\n",
+      "            Span::styled(\n",
+      "                format!(\"{count} question{}\", if count == 1 { \"\" } else { \"s\" }),\n",
+      "                crate::style::accent_style(),\n",
+      "            )\n",
+      "            .bold(),\n",
+      "            countdown.dim(),\n",
+      "        ])];\n",
+      "        if let Some(binding) = self.pending_input_preview.edit_binding {\n",
+      "            let mut hint = Line::from(\"    \");\n",
+      "            hint.spans.extend(binding.spans());\n",
+      "            hint.spans.push(\" to answer\".dim());\n",
+      "            lines.push(hint);\n"
+    ],
+    "fork": [
+      "            .filter(|q| !q.expanded && q.unanswered_count() > 0)?;\n",
+      "        let count = questions.unanswered_count();\n",
+      "        let mut lines = vec![Line::from(vec![\n",
+      "            \"  ? \".dim(),\n",
+      "            Span::styled(\n",
+      "                format!(\"{count} question{}\", if count == 1 { \"\" } else { \"s\" }),\n",
+      "                crate::style::accent_style(),\n",
+      "            )\n",
+      "            .bold(),\n",
+      "        ])];\n",
+      "        if let Some(binding) = self.pending_input_preview.edit_binding {\n",
+      "            let mut hint = Line::from(\"    \");\n",
+      "            hint.spans.extend(binding.spans());\n",
+      "            hint.spans.push(\" to answer\".dim());\n",
+      "            lines.push(hint);\n"
+    ],
+    "upstream": [
+      "            .is_some_and(|q| q.unanswered_count() > 0)\n",
+      "    }\n",
+      "\n",
+      "    pub(super) fn question_summary<'a>(\n",
+      "        &'a self,\n",
+      "        options: ComposerRenderOptions<'a>,\n",
+      "    ) -> Option<QuestionSummary<'a>> {\n",
+      "        let questions = self.questions.as_deref()?;\n",
+      "        if questions.expanded\n",
+      "            || options.unfocused\n",
+      "            || options.hide_questions\n",
+      "            || !self.question_input_enabled()\n",
+      "        {\n",
+      "            return None;\n"
+    ],
+    "after": [
+      "        }\n",
+      "        Some(QuestionSummary {\n",
+      "            questions,\n"
+    ]
+  },
+  "replacement": [
+    "            .is_some_and(|q| q.unanswered_count() > 0)\n",
+    "    }\n",
+    "\n",
+    "    pub(super) fn question_summary<'a>(\n",
+    "        &'a self,\n",
+    "        options: ComposerRenderOptions<'a>,\n",
+    "    ) -> Option<QuestionSummary<'a>> {\n",
+    "        let questions = self.questions.as_deref()?;\n",
+    "        if questions.expanded\n",
+    "            || options.unfocused\n",
+    "            || options.hide_questions\n",
+    "            || !self.question_input_enabled()\n",
+    "        {\n",
+    "            return None;\n"
+  ]
+}

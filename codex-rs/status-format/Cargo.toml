@@ -1,0 +1,18 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-status-format"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_status_format"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-build-info = { workspace = true }
+codex-protocol = { workspace = true }
+ratatui = { workspace = true }

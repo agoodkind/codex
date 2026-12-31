@@ -2,74 +2,32 @@
 //! Drafts hide both progress and completed suggestions until the composer is empty.
 
 use super::*;
-use crate::prompt_suggestions::PromptSuggestion;
 use crate::prompt_suggestions::SuggestionRequest;
-
-enum ComposerHint<'a> {
-    GeneratingTitle,
-    GeneratingSuggestion,
-    Suggestion(&'a str),
-}
+use codex_prompt_suggestions::ComposerHint;
 
 impl ChatComposer {
     pub(crate) fn set_prompt_suggestion(&mut self, request: SuggestionRequest) {
-        if request.manual {
-            if self
-                .fork
-                .prompt_suggestion
-                .as_ref()
-                .is_some_and(|previous| previous.text.is_none())
-            {
-                self.clear_prompt_suggestion();
-            } else {
-                self.cancel_manual_suggestion();
-            }
-            self.fork.manual_suggestion = Some(Box::new(PromptSuggestion {
-                request,
-                text: None,
-            }));
-            return;
-        }
-        self.fork.prompt_suggestion = Some(PromptSuggestion {
-            request,
-            text: None,
-        });
-    }
-
-    fn active_suggestion(&self) -> Option<&PromptSuggestion> {
-        self.fork
-            .manual_suggestion
-            .as_deref()
-            .into_iter()
-            .chain(self.fork.prompt_suggestion.as_ref())
-            .find(|suggestion| !suggestion.request.cancellation.is_cancelled())
+        self.fork.suggestions.set_prompt_suggestion(request);
     }
 
     pub(crate) fn has_prompt_suggestion(&self) -> bool {
-        self.active_suggestion().is_some()
+        self.fork.suggestions.has_prompt_suggestion()
     }
 
     pub(crate) fn has_manual_suggestion(&self) -> bool {
-        self.active_suggestion()
-            .is_some_and(|suggestion| suggestion.request.manual)
+        self.fork.suggestions.has_manual_suggestion()
     }
 
     pub(super) fn cancel_manual_suggestion(&mut self) {
-        if let Some(suggestion) = self.fork.manual_suggestion.take() {
-            suggestion.request.cancellation.cancel();
-        }
+        self.fork.suggestions.cancel_manual_suggestion();
     }
 
     pub(crate) fn clear_prompt_suggestion(&mut self) {
-        self.cancel_manual_suggestion();
-        if let Some(suggestion) = self.fork.prompt_suggestion.take() {
-            suggestion.request.cancellation.cancel();
-        }
+        self.fork.suggestions.clear_prompt_suggestion();
     }
 
     pub(crate) fn detach_prompt_suggestion(&mut self) {
-        self.cancel_manual_suggestion();
-        self.fork.prompt_suggestion = None;
+        self.fork.suggestions.detach_prompt_suggestion();
     }
 
     pub(crate) fn apply_prompt_suggestion(
@@ -77,32 +35,11 @@ impl ChatComposer {
         request: &SuggestionRequest,
         text: Option<String>,
     ) {
-        if request.manual {
-            if self
-                .fork
-                .manual_suggestion
-                .as_deref()
-                .is_some_and(|pending| pending.request.id == request.id)
-            {
-                self.fork.manual_suggestion = None;
-                if let Some(text) = text
-                    && !request.cancellation.is_cancelled()
-                    && self.is_empty()
-                    && !self.is_in_paste_burst()
-                {
-                    self.insert_str(&text);
-                }
-            }
-            return;
-        }
-        if let Some(suggestion) = &mut self.fork.prompt_suggestion
-            && suggestion.request.id == request.id
-            && !request.cancellation.is_cancelled()
+        if let Some(draft) = self.fork.suggestions.apply(request, text)
+            && self.is_empty()
+            && !self.is_in_paste_burst()
         {
-            suggestion.text = text;
-            if suggestion.text.is_none() {
-                self.clear_prompt_suggestion();
-            }
+            self.insert_str(&draft);
         }
     }
 
@@ -118,25 +55,13 @@ impl ChatComposer {
         {
             return None;
         }
-        if self.fork.generating_title {
-            return Some(ComposerHint::GeneratingTitle);
-        }
-        let suggestion = self.active_suggestion()?;
-        if !suggestion.request.manual
-            && (self.fork.stashed_draft.is_some()
-                || (self.is_task_running && !self.fork.mcp_startup_only)
-                || self.queue_submissions)
-        {
-            return None;
-        }
-        if let Some(text) = suggestion.text.as_deref() {
-            return Some(ComposerHint::Suggestion(text));
-        }
-        suggestion
-            .request
-            .generating
-            .load(std::sync::atomic::Ordering::Relaxed)
-            .then_some(ComposerHint::GeneratingSuggestion)
+
+        let hide_automatic = self.fork.stashed_draft.is_some()
+            || (self.is_task_running && !self.fork.mcp_startup_only)
+            || self.queue_submissions;
+        self.fork
+            .suggestions
+            .hint(self.fork.generating_title, hide_automatic)
     }
 
     pub(super) fn visible_prompt_suggestion(&self) -> Option<&str> {
@@ -175,20 +100,19 @@ impl ChatComposer {
         if key.code == KeyCode::Esc
             && !self.fork.generating_title
             && self.has_prompt_suggestion()
-            && let Some(suggestion) = &self.fork.prompt_suggestion
+            && let Some(request) = self.fork.suggestions.automatic()
         {
-            self.app_event_tx.send(AppEvent::DismissPromptSuggestion(
-                suggestion.request.clone(),
-            ));
+            self.app_event_tx
+                .send(AppEvent::DismissPromptSuggestion(request.clone()));
             self.clear_prompt_suggestion();
             return true;
         }
         if key.kind == KeyEventKind::Press
             && self
                 .fork
-                .prompt_suggestion
-                .as_ref()
-                .is_some_and(|suggestion| suggestion.request.keys.accepts(key.code))
+                .suggestions
+                .automatic()
+                .is_some_and(|suggestion| suggestion.keys.accepts(key.code))
             && !self
                 .fork
                 .suggestion_reserved

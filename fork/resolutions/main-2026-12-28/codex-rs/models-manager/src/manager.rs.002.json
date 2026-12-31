@@ -1,0 +1,48 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/models-manager/src/manager.rs",
+    "before": [
+      "            codex_otel::start_global_timer(\"codex.remote_models.load_cache.duration_ms\", &[]);\n",
+      "        let client_version = crate::client_version_to_whole();\n",
+      "        info!(client_version, \"models cache: evaluating cache eligibility\");\n"
+    ],
+    "base": [
+      "        let identity = self.endpoint_client.identity()?;\n",
+      "        {\n",
+      "            let current = self.remote_models.read().await;\n",
+      "            // An access rejection must not be replaced by stale cache data if invalidation failed.\n",
+      "            if current.entry.fetched_at == DateTime::<Utc>::MIN_UTC\n",
+      "                && current.entry.identity.as_ref() == Some(&identity)\n",
+      "            {\n",
+      "                return None;\n",
+      "            }\n"
+    ],
+    "fork": [
+      "        {\n",
+      "            let current = self.remote_models.read().await;\n",
+      "            // An access rejection must not be replaced by stale cache data if invalidation failed.\n",
+      "            if current.entry.fetched_at == DateTime::<Utc>::MIN_UTC\n",
+      "                && current.entry.identity.as_ref() == Some(&identity)\n",
+      "            {\n",
+      "                return None;\n",
+      "            }\n"
+    ],
+    "upstream": [
+      "        let identity = self.endpoint_client.identity()?;\n",
+      "        // A client may reread the list while we're still clearing the disk cache.\n",
+      "        if self.remote_models.read().await.denied_identity.as_ref() == Some(&identity) {\n",
+      "            return None;\n"
+    ],
+    "after": [
+      "        }\n",
+      "        let (cache_entry, layer) = match cache.load_with_source(&client_version).await {\n",
+      "            Ok(Some(cache_entry)) => cache_entry,\n"
+    ]
+  },
+  "replacement": [
+    "        // A client may reread the list while we're still clearing the disk cache.\n",
+    "        if self.remote_models.read().await.denied_identity.as_ref() == Some(&identity) {\n",
+    "            return None;\n"
+  ]
+}

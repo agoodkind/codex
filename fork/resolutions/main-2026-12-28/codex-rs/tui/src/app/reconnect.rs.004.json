@@ -1,0 +1,43 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/reconnect.rs",
+    "before": [
+      "    };\n",
+      "    // Track only the stage. Transport errors can contain endpoint credentials.\n",
+      "    let mut stage = \"connecting to the server\";\n"
+    ],
+    "base": [
+      "    for delay in [0, 1, 2, 4].into_iter().chain(std::iter::repeat(/*elt*/ 8)) {\n"
+    ],
+    "fork": [
+      "    let mut refused = None;\n",
+      "    let max_delay = Duration::from_secs(8);\n",
+      "    for delay in [0, 1, 2, 4]\n",
+      "        .into_iter()\n",
+      "        .map(Duration::from_secs)\n",
+      "        .chain(std::iter::repeat(max_delay))\n",
+      "    {\n"
+    ],
+    "upstream": [
+      "    for delay in [0, 1, 2, 4].into_iter().chain(std::iter::repeat(/*elt*/ 8)) {\n",
+      "        let deadline = foreground_deadline.unwrap_or_else(hydration_deadline);\n"
+    ],
+    "after": [
+      "        let attempt = async {\n",
+      "            if !delay.is_zero() {\n",
+      "                tokio::select! {\n"
+    ]
+  },
+  "replacement": [
+    "    let mut refused = None;\n",
+    "    let max_delay = Duration::from_secs(8);\n",
+    "    for delay in [0, 1, 2, 4]\n",
+    "        .into_iter()\n",
+    "        .map(Duration::from_secs)\n",
+    "        .chain(std::iter::repeat(max_delay))\n",
+    "    {\n",
+    "        let deadline =\n",
+    "            foreground_deadline.unwrap_or_else(|| tokio::time::Instant::now() + retry_budget);\n"
+  ]
+}

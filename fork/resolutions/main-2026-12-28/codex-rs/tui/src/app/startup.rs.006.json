@@ -1,0 +1,33 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/startup.rs",
+    "before": [
+      "                                    app.provider_fallback = None;\n",
+      "                                    let server = backends.session_at(displayed_session);\n",
+      "                                    let config = scoped.as_deref().unwrap_or(&app.config);\n"
+    ],
+    "base": [
+      "                                    launch_choices.persistent_available = server.persistent_available_for_new_chat(\n",
+      "                                        config,\n",
+      "                                        &launch_provider,\n",
+      "                                        launch_choices.model.as_deref(),\n",
+      "                                        /*catalog*/ None,\n",
+      "                                    );\n"
+    ],
+    "fork": [],
+    "upstream": [
+      "                                    launch_choices.persistent_available = server.persistent_available_for_new_chat(\n",
+      "                                        config,\n",
+      "                                        &launch_provider,\n",
+      "                                        launch_choices.model.as_deref(),\n",
+      "                                    );\n"
+    ],
+    "after": [
+      "                                    spawn_startup_thread_start(\n",
+      "                                        server,\n",
+      "                                        app.local_settings.clone(),\n"
+    ]
+  },
+  "replacement": []
+}

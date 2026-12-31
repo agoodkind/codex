@@ -1,0 +1,69 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/tui/src/config_panel/mod.rs",
+    "before": [
+      "            },\n",
+      "        });\n",
+      "    }\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Only local sessions can request access to this Mac's saved MCP logins.\n",
+      "    #[cfg(target_os = \"macos\")]\n",
+      "    if status.keychain_access {\n",
+      "        settings.push(ConfigSetting {\n",
+      "            section: ConfigSection::Sessions,\n",
+      "            label: \"Keychain access\",\n",
+      "            description: \"Request access to saved MCP logins or change the startup reminder\",\n",
+      "            keywords: \"macos codex permission credentials oauth\",\n",
+      "            value: ConfigEditor::KeychainAccess.value(tui, status),\n",
+      "        });\n",
+      "    }\n"
+    ],
+    "upstream": [
+      "    if status.workspace_enabled {\n",
+      "        settings.push(ConfigSetting {\n",
+      "            section: ConfigSection::Sessions,\n",
+      "            label: \"Auto-close Command Center\",\n",
+      "            description: \"Close the sidebar after you switch chats in /agents\",\n",
+      "            keywords: \"close_command_center_on_chat_switch agents sidebar auto close task\",\n",
+      "            value: ConfigSettingValue::Toggle {\n",
+      "                setting: ConfigToggle::AutoCloseCommandCenter,\n",
+      "                enabled: ConfigToggle::AutoCloseCommandCenter.enabled(tui),\n",
+      "            },\n",
+      "        });\n",
+      "    }\n"
+    ],
+    "after": [
+      "    settings\n",
+      "}\n",
+      "\n"
+    ]
+  },
+  "replacement": [
+    "    if status.workspace_enabled {\n",
+    "        settings.push(ConfigSetting {\n",
+    "            section: ConfigSection::Sessions,\n",
+    "            label: \"Auto-close Command Center\",\n",
+    "            description: \"Close the sidebar after you switch chats in /agents\",\n",
+    "            keywords: \"close_command_center_on_chat_switch agents sidebar auto close task\",\n",
+    "            value: ConfigSettingValue::Toggle {\n",
+    "                setting: ConfigToggle::AutoCloseCommandCenter,\n",
+    "                enabled: ConfigToggle::AutoCloseCommandCenter.enabled(tui),\n",
+    "            },\n",
+    "        });\n",
+    "    }\n",
+    "    // [ag] Only local sessions can request access to this Mac's saved MCP logins.\n",
+    "    #[cfg(target_os = \"macos\")]\n",
+    "    if status.keychain_access {\n",
+    "        settings.push(ConfigSetting {\n",
+    "            section: ConfigSection::Sessions,\n",
+    "            label: \"Keychain access\",\n",
+    "            description: \"Request access to saved MCP logins or change the startup reminder\",\n",
+    "            keywords: \"macos codex permission credentials oauth\",\n",
+    "            value: ConfigEditor::KeychainAccess.value(tui, status),\n",
+    "        });\n",
+    "    }\n"
+  ]
+}

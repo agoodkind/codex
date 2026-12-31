@@ -1,0 +1,30 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/exec-server-cli/tests/standalone.rs",
+    "before": [
+      "        assert_eq!(response[\"id\"], 1);\n",
+      "        assert!(response[\"result\"][\"sessionId\"].is_string(), \"{response}\");\n",
+      "        let environment = response[\"result\"][\"environmentInfo\"].clone();\n"
+    ],
+    "base": [
+      "        assert_eq!(environment[\"executorVersion\"], env!(\"CARGO_PKG_VERSION\"));\n"
+    ],
+    "fork": [
+      "        assert_eq!(environment[\"executorVersion\"], expected);\n"
+    ],
+    "upstream": [
+      "        assert!(environment[\"capabilities\"].get(\"pluginReconcile\").is_none());\n",
+      "        assert_eq!(environment[\"executorVersion\"], env!(\"CARGO_PKG_VERSION\"));\n"
+    ],
+    "after": [
+      "        let initialized = json!({\"method\": \"initialized\", \"params\": {}});\n",
+      "        let info = json!({\"id\": 2, \"method\": \"environment/info\", \"params\": {}});\n",
+      "        stdin\n"
+    ]
+  },
+  "replacement": [
+    "        assert!(environment[\"capabilities\"].get(\"pluginReconcile\").is_none());\n",
+    "        assert_eq!(environment[\"executorVersion\"], expected);\n"
+  ]
+}

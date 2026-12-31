@@ -1,0 +1,32 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/working_directory.rs",
+    "before": [
+      "        idle_message: &str,\n",
+      "    ) -> Option<String> {\n",
+      "        let active = &self.transcript.active_cell;\n"
+    ],
+    "base": [
+      "        self.thread_id == Some(thread_id)\n",
+      "            && !self.active_side_conversation\n"
+    ],
+    "fork": [
+      "        self.thread_id == Some(thread_id)\n",
+      "            && !self.side_conversation_active()\n"
+    ],
+    "upstream": [
+      "        let idle = self.thread_id == Some(thread_id)\n",
+      "            && !self.active_side_conversation\n"
+    ],
+    "after": [
+      "            && !self.blocks_direct_input\n",
+      "            && !self.config.ephemeral\n",
+      "            && !self.is_user_turn_pending_or_running()\n"
+    ]
+  },
+  "replacement": [
+    "        let idle = self.thread_id == Some(thread_id)\n",
+    "            && !self.side_conversation_active()\n"
+  ]
+}

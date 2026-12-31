@@ -16,8 +16,10 @@ use crate::transcript_image::background::ImageLoader;
 use crate::tui::FrameRequester;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
-use crossterm::event::KeyCode;
-use crossterm::event::KeyEventKind;
+use codex_image_preview::Effect;
+use codex_image_preview::Event;
+use codex_image_preview::Fullscreen;
+use codex_image_preview::Lightbox;
 use crossterm::event::MouseButton;
 use crossterm::event::MouseEventKind;
 use ratatui::layout::Position;
@@ -28,23 +30,19 @@ use ratatui::widgets::Widget;
 use std::sync::Arc;
 
 mod external;
-mod lightbox;
-use lightbox::Lightbox;
 #[cfg(test)]
 mod tests;
 
 #[derive(Default)]
 pub(crate) struct Viewer {
     overlay: Overlay,
-    selection: Option<Hit>,
-    fullscreen: Option<Fullscreen>,
-    pressed: Option<Hit>,
+    state: codex_image_preview::Viewer,
+    image: FullscreenImage,
 }
 
 impl Viewer {
     pub(super) fn selected_image(&self) -> Option<(Owner, Attachment)> {
-        let hit = self.selection.as_ref()?;
-        Some((hit.owner?, hit.attachment.clone()))
+        self.state.selected_image()
     }
 }
 
@@ -57,10 +55,8 @@ struct FullscreenSize {
 
 type FullscreenFrame = (FullscreenSize, Option<ImagePlacement>);
 
-struct Fullscreen {
-    source: Attachment,
-    lightbox: Option<Lightbox>,
-    pressed: Option<Action>,
+#[derive(Default)]
+struct FullscreenImage {
     loading: ImageLoader<FullscreenFrame>,
     ready: Option<FullscreenFrame>,
 }
@@ -70,15 +66,13 @@ impl App {
         let chat = &mut self.chat_widget;
         let rows = chat.local_settings.tui.image_preview_size.rows();
         let viewer = &mut chat.fork.previews;
-        let selected = viewer.selection.as_ref();
+        let selected = viewer.state.selected_draft();
         let sent = viewer.selected_image();
         if let Some(images) = &mut chat.composer_images {
             images.draft.preferred = rows;
             images.draft.interactive = interactive;
-            images.draft.expanded = selected
-                .filter(|hit| hit.owner.is_none())
-                .map(|hit| hit.attachment.clone());
-        } else if selected.is_some_and(|hit| hit.owner.is_none()) {
+            images.draft.expanded = selected.cloned();
+        } else if selected.is_some() {
             *viewer = Viewer::default();
         }
         self.transcript_view.configure_previews(rows, sent);
@@ -106,14 +100,8 @@ impl App {
             && self.chat_widget.remove_draft_image(image, mouse)
         {
             let viewer = &mut self.chat_widget.fork.previews;
-            viewer.fullscreen = None;
-            if viewer
-                .selection
-                .as_ref()
-                .is_some_and(|hit| hit.attachment == *source)
-            {
-                viewer.selection = None;
-            }
+            viewer.state.removed(source);
+            viewer.image = FullscreenImage::default();
             if let Some(images) = &self.chat_widget.composer_images {
                 images.draft.hits.borrow_mut().clear();
             }
@@ -144,104 +132,49 @@ impl App {
         {
             return false;
         }
-        let viewer = &mut self.chat_widget.fork.previews;
-        let escape = matches!(event, TuiEvent::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Esc);
-        if let Some(view) = &mut viewer.fullscreen {
-            let arrow = match event {
-                TuiEvent::Key(key)
-                    if key.kind == KeyEventKind::Press && key.modifiers.is_empty() =>
-                {
-                    Some(key.code)
-                }
-                _ => None,
-            };
-            if escape || arrow == Some(KeyCode::Left) {
-                viewer.fullscreen = None;
-                tui.frame_requester().schedule_frame();
-            } else if arrow == Some(KeyCode::Right) {
-                view.pressed = None;
-                let source = view.source.clone().viewer_source();
-                open(self, source);
-            } else if let TuiEvent::Mouse(mouse) = event {
-                let action = view.action_at(mouse.column, mouse.row);
-                match mouse.kind {
-                    MouseEventKind::Down(MouseButton::Left) => {
-                        view.pressed = mouse.modifiers.is_empty().then_some(action);
-                    }
-                    MouseEventKind::Up(MouseButton::Left) => {
-                        if view.pressed.take() == Some(action) {
-                            let source = view.source.clone();
-                            match action {
-                                Action::Remove => self.remove_preview(&source, *mouse),
-                                Action::External => open(self, source.viewer_source()),
-                                Action::Toggle | Action::Fullscreen => viewer.fullscreen = None,
-                            }
-                        }
-                        tui.frame_requester().schedule_frame();
-                    }
-                    _ => {}
-                }
-            }
-            return matches!(
-                event,
-                TuiEvent::Key(_) | TuiEvent::Mouse(_) | TuiEvent::Paste(_)
-            );
-        }
-        if escape && viewer.selection.take().is_some() {
-            tui.frame_requester().schedule_frame();
-            return true;
-        }
-        let TuiEvent::Mouse(mouse) = event else {
-            return false;
-        };
-        match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) if mouse.modifiers.is_empty() => {
-                let hit = self.attachment_hit(mouse.column, mouse.row);
-                let consumed = hit.is_some();
-                self.chat_widget.fork.previews.pressed = hit;
-                consumed
-            }
-            MouseEventKind::Drag(MouseButton::Left) => viewer.pressed.is_some(),
-            MouseEventKind::Up(MouseButton::Left) => {
-                let Some(press) = viewer.pressed.take() else {
-                    return false;
+        let fullscreen = self.chat_widget.fork.previews.state.fullscreen.is_some();
+        let (input, hit) = match event {
+            TuiEvent::Mouse(mouse) => {
+                let hit = if !fullscreen
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::Down(MouseButton::Left)
+                            | MouseEventKind::Up(MouseButton::Left)
+                    ) {
+                    self.attachment_hit(mouse.column, mouse.row)
+                } else {
+                    None
                 };
-                if let Some(hit) = self.attachment_hit(mouse.column, mouse.row)
-                    && press.attachment == hit.attachment
-                    && press.owner == hit.owner
-                    && press.action == hit.action
-                {
-                    match hit.action {
-                        Action::Toggle => {
-                            let viewer = &mut self.chat_widget.fork.previews;
-                            let selected = viewer.selection.as_ref().is_some_and(|old| {
-                                old.owner == hit.owner && old.attachment == hit.attachment
-                            });
-                            viewer.selection = (!selected).then_some(hit);
-                        }
-                        Action::Fullscreen => {
-                            self.chat_widget.fork.previews.fullscreen = Some(Fullscreen {
-                                source: hit.attachment,
-                                lightbox: None,
-                                pressed: None,
-                                loading: ImageLoader::default(),
-                                ready: None,
-                            })
-                        }
-                        Action::External => open(self, hit.attachment.viewer_source()),
-                        Action::Remove => self.remove_preview(&hit.attachment, *mouse),
-                    }
-                    tui.frame_requester().schedule_frame();
-                }
-                true
+                (Event::Mouse(*mouse), hit)
             }
-            _ => false,
+            TuiEvent::Key(key) => (Event::Key(*key), None),
+            TuiEvent::Paste(_) => (Event::Paste, None),
+            _ => return false,
+        };
+        let viewer = &mut self.chat_widget.fork.previews;
+        let effect = viewer.state.input(input, hit);
+        if fullscreen != viewer.state.fullscreen.is_some() {
+            viewer.image = FullscreenImage::default();
         }
+        match effect {
+            Effect::Ignored => return false,
+            Effect::Consumed => return true,
+            Effect::Open(source) => {
+                open(self, source);
+                if matches!(event, TuiEvent::Key(_)) {
+                    return true;
+                }
+            }
+            Effect::Remove(source, mouse) => self.remove_preview(&source, mouse),
+            Effect::Redraw => {}
+        }
+        tui.frame_requester().schedule_frame();
+        true
     }
 
     pub(super) fn hovered_preview(&self, point: Option<Position>) -> Option<Rect> {
         let point = point?;
-        if let Some(view) = &self.chat_widget.fork.previews.fullscreen {
+        if let Some(view) = &self.chat_widget.fork.previews.state.fullscreen {
             return view
                 .lightbox
                 .map(|layout| layout.viewport)
@@ -279,8 +212,8 @@ impl App {
         let cell_size = self.transcript_view.cell_size;
         let point = mouse.map(|mouse| Position::new(mouse.column, mouse.row));
         let viewer = &mut self.chat_widget.fork.previews;
-        if let Some(view) = &mut viewer.fullscreen {
-            view.paint(frame, frames, protocol, cell_size);
+        if let Some(view) = &mut viewer.state.fullscreen {
+            viewer.image.paint(view, frame, frames, protocol, cell_size);
         } else if let Some(point) = point
             && let Some(hit) = self.attachment_hit(point.x, point.y)
         {
@@ -312,27 +245,18 @@ impl App {
     }
 }
 
-impl Fullscreen {
-    fn action_at(&self, x: u16, y: u16) -> Action {
-        self.lightbox
-            .and_then(|layout| {
-                layout
-                    .buttons()
-                    .find(|(rect, _, _)| rect.contains((x, y).into()))
-            })
-            .map_or(Action::Toggle, |(_, _, action)| action)
-    }
-
+impl FullscreenImage {
     fn paint(
         &mut self,
+        view: &mut Fullscreen,
         frame: &mut Frame<'_>,
         frames: &FrameRequester,
         protocol: ImageProtocol,
         cell_size: Option<(u32, u32)>,
     ) {
         let viewport = frame.area();
-        self.lightbox = None;
-        let layout = Lightbox::new(viewport, matches!(self.source, Attachment::Draft(_)));
+        view.lightbox = None;
+        let layout = Lightbox::new(viewport, matches!(view.source, Attachment::Draft(_)));
         let requested = FullscreenSize {
             area: viewport,
             protocol,
@@ -367,23 +291,24 @@ impl Fullscreen {
                         crate::style::footer_hint_label_style(),
                     );
                 }
-                self.lightbox = Some(layout);
+                view.lightbox = Some(layout);
                 return;
             } else {
                 hint = "Cannot load image   Esc to return";
             }
         } else if !self.loading.is_loading() {
-            let source = self.source.clone();
+            let source = view.source.clone();
             self.loading.start(frames, async { true }, move || {
-                let image = source.preview().and_then(|preview| {
-                    crate::transcript_image::attachments::render_attachment(
-                        &preview,
-                        protocol,
-                        cell_size,
-                        layout.image,
-                        Surface::Lightbox,
-                    )
-                });
+                let image =
+                    crate::transcript_image::attachments::preview(&source).and_then(|preview| {
+                        crate::transcript_image::attachments::render_attachment(
+                            &preview,
+                            protocol,
+                            cell_size,
+                            layout.image,
+                            Surface::Lightbox,
+                        )
+                    });
                 (
                     requested,
                     image.map(|image| ImagePlacement {

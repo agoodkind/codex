@@ -1,0 +1,31 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/core/src/agent/child_config.rs",
+    "before": [
+      "    if options.version == SpawnConfigVersion::V1 && options.full_history_fork {\n",
+      "        reject_full_fork_agent_type_override(options.role_name)?;\n",
+      "    }\n"
+    ],
+    "base": [
+      "    apply_requested_spawn_agent_model_overrides(\n",
+      "        session,\n"
+    ],
+    "fork": [
+      "    apply_requested_spawn_agent_model_overrides(\n"
+    ],
+    "upstream": [
+      "    if let Some((model, effort)) = resolve_spawn_agent_model_overrides(\n",
+      "        session,\n"
+    ],
+    "after": [
+      "        step_context,\n",
+      "        &config,\n",
+      "        options.model,\n"
+    ]
+  },
+  "replacement": [
+    "    if let Some((model, effort)) = resolve_spawn_agent_model_overrides(\n",
+    "        session,\n"
+  ]
+}

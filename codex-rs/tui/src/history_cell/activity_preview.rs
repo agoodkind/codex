@@ -6,9 +6,7 @@ use ratatui::text::Line;
 
 pub(crate) const DETAIL_PREVIEW_LINES: usize = 3;
 
-pub(crate) fn disclosure_indent(width: u16) -> u16 {
-    (width / 4).min(4)
-}
+pub(crate) use codex_transcript_format::disclosure_indent;
 
 /// Details an activity can reveal without materializing its expanded transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

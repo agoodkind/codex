@@ -1,0 +1,31 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/codex-mcp/src/connection_manager.rs",
+    "before": [
+      "//! events, keeps server metadata, and aggregates tools and resources across\n",
+      "//! running RMCP clients.\n",
+      "\n"
+    ],
+    "base": [
+      "#[path = \"connection_manager/catalog_telemetry.rs\"]\n",
+      "mod catalog_telemetry;\n"
+    ],
+    "fork": [
+      "#[path = \"connection_manager/browser_host.rs\"]\n",
+      "mod browser_host;\n",
+      "#[path = \"connection_manager/catalog_telemetry.rs\"]\n",
+      "mod catalog_telemetry;\n"
+    ],
+    "upstream": [],
+    "after": [
+      "#[path = \"connection_manager/network_policy.rs\"]\n",
+      "mod network_policy;\n",
+      "#[path = \"connection_manager/required.rs\"]\n"
+    ]
+  },
+  "replacement": [
+    "#[path = \"connection_manager/browser_host.rs\"]\n",
+    "mod browser_host;\n"
+  ]
+}

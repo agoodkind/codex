@@ -1,0 +1,47 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/thread_title_tests.rs",
+    "before": [
+      "    }\n",
+      "}\n",
+      "\n"
+    ],
+    "base": [
+      "fn title_agent_message(id: &str, text: &str, phase: Option<MessagePhase>) -> ThreadItemPayload {\n",
+      "    ThreadItemPayload::AgentMessage {\n",
+      "        moderation: None,\n",
+      "        id: id.to_string(),\n",
+      "        text: text.to_string(),\n",
+      "        phase,\n",
+      "        memory_citation: None,\n",
+      "        delivery: None,\n",
+      "        questions: None,\n",
+      "    }\n",
+      "}\n",
+      "\n"
+    ],
+    "fork": [],
+    "upstream": [
+      "fn title_agent_message(id: &str, text: &str, phase: Option<MessagePhase>) -> ThreadItemPayload {\n",
+      "    ThreadItemPayload::AgentMessage {\n",
+      "        file_environment: None,\n",
+      "        moderation: None,\n",
+      "        id: id.to_string(),\n",
+      "        text: text.to_string(),\n",
+      "        phase,\n",
+      "        memory_citation: None,\n",
+      "        delivery: None,\n",
+      "        questions: None,\n",
+      "    }\n",
+      "}\n",
+      "\n"
+    ],
+    "after": [
+      "#[tokio::test]\n",
+      "async fn failed_thread_title_requests_are_removed() -> color_eyre::Result<()> {\n",
+      "    let mut app = make_test_app().await;\n"
+    ]
+  },
+  "replacement": []
+}

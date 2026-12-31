@@ -1,110 +1,28 @@
-//! [ag] Fork additions to `client`.
+//! [ag] Supply the active client's request settings to the provider history filter.
 
 use super::*;
+use codex_analytics::CompactionImplementation;
+use codex_provider_history::LocalOutputs;
+use codex_provider_history::RequestFilter;
 
-/// [ag] Strip provider-owned artifacts from request copies, preserving call IDs and tool results.
 pub(crate) fn filter_inherited_items(
     input: &mut Vec<ResponseItem>,
-    local: &HashSet<ResponseItemId>,
+    outputs: &LocalOutputs,
     lite: bool,
     request_kind: Option<CodexResponsesRequestKind>,
 ) -> Result<()> {
-    use codex_analytics::CompactionImplementation;
-    use codex_protocol::models::FunctionCallOutputContentItem;
-    use codex_protocol::models::plaintext_agent_message_content;
-
-    // The current request adds a final trigger without an ID. Only filter the history before it.
-    let trigger = match request_kind {
-        Some(CodexResponsesRequestKind::Compaction(metadata))
-            if matches!(
-                metadata.implementation(),
-                CompactionImplementation::ResponsesCompactionV2
-            ) =>
-        {
-            let Some(trigger @ ResponseItem::CompactionTrigger {}) = input.pop() else {
-                return Err(CodexErr::InvalidRequest(
-                    "Remote compaction v2 requires a final compaction trigger.".into(),
-                ));
-            };
-            Some(trigger)
-        }
-        _ => None,
-    };
-    input.retain_mut(|item| {
-        if item.id().is_some_and(|id| local.contains(id)) {
-            return true;
-        }
-        if !lite
-            && matches!(item, ResponseItem::Message { role, .. } if role == "developer")
-            && let Some(mut content) = codex_context_fragments::to_annotated_content(item)
-        {
-            content.retain(|part| {
-                !matches!(
-                    part.kind().as_str(),
-                    BaseInstructionsFragment::KIND
-                        | crate::context::world_state::IncrementalToolsUpdate::KIND
-                        | "model_switch.instructions"
-                        | "model.instructions"
-                        | "tools.deferred_namespaces"
-                )
-            });
-            if content.is_empty()
-                || codex_context_fragments::set_annotated_content(item, content).is_none()
-            {
-                return false;
-            }
-        }
-        item.set_id(None);
-        item.clear_tool_result_ids();
-        item.clear_tool_result_metadata();
-        item.clear_encrypted_content();
-        item.clear_internal_chat_message_metadata_passthrough();
-        match item {
-            // [ag] Standard requests already supply the active tools and base instructions.
-            ResponseItem::AdditionalTools { .. } | ResponseItem::ConfigurationUpdate { .. } => lite,
-            ResponseItem::Reasoning { .. }
-            | ResponseItem::Compaction { .. }
-            | ResponseItem::ContextCompaction { .. }
-            | ResponseItem::CompactionTrigger {}
-            | ResponseItem::Other => false,
-            ResponseItem::Message { content, .. } => !content.is_empty(),
-            ResponseItem::AgentMessage { content, .. } => {
-                plaintext_agent_message_content(content).is_some()
-            }
-            ResponseItem::FunctionCall {
-                encrypted_function_args,
-                ..
-            } => {
-                *encrypted_function_args = None;
-                true
-            }
-            ResponseItem::FunctionCallOutput { output, .. }
-            | ResponseItem::CustomToolCallOutput { output, .. } => {
-                if let Some(parts) = output.content_items_mut() {
-                    parts.retain(|entry| {
-                        !matches!(
-                            entry,
-                            FunctionCallOutputContentItem::EncryptedContent { .. }
-                        )
-                    });
-                    if parts.is_empty() {
-                        *output = codex_protocol::models::FunctionCallOutputPayload::from_text(
-                            "The previous provider encrypted this tool result.".into(),
-                        );
-                    }
-                }
-                true
-            }
-            ResponseItem::LocalShellCall { .. }
-            | ResponseItem::ToolSearchCall { .. }
-            | ResponseItem::ToolSearchOutput { .. }
-            | ResponseItem::CustomToolCall { .. }
-            | ResponseItem::WebSearchCall { .. }
-            | ResponseItem::ImageGenerationCall { .. } => true,
-        }
-    });
-    input.extend(trigger);
-    Ok(())
+    RequestFilter {
+        lite,
+        compaction_v2: matches!(
+            request_kind,
+            Some(CodexResponsesRequestKind::Compaction(metadata))
+                if matches!(metadata.implementation(), CompactionImplementation::ResponsesCompactionV2)
+        ),
+        instruction_kinds: [
+            BaseInstructionsFragment::KIND,
+            crate::context::world_state::IncrementalToolsUpdate::KIND,
+        ],
+    }.apply(input, outputs)
 }
 
 impl ModelClient {
@@ -126,7 +44,7 @@ impl ModelClient {
         if let Some(ids) = outputs {
             self.state
                 .local_outputs
-                .get_or_init(|| Arc::new(StdMutex::new(ids)));
+                .get_or_init(|| Arc::new(LocalOutputs::from(ids)));
         }
         self
     }
@@ -140,18 +58,7 @@ impl ModelClient {
         let Some(outputs) = self.state.local_outputs.get() else {
             return;
         };
-        let outputs = outputs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for entry in items {
-            let local_output = entry.item.id().is_some_and(|id| outputs.contains(id));
-            entry.metadata.get_or_insert_default().provider_replay =
-                Some(Box::new(codex_history::ProviderReplay {
-                    thread_id: self.state.thread_id,
-                    provider: provider.to_owned(),
-                    local_output,
-                }));
-        }
+        outputs.record_replay(self.state.thread_id, provider, items);
     }
 
     pub(crate) fn crossed_provider_boundary(&self) -> bool {
@@ -160,12 +67,10 @@ impl ModelClient {
 
     /// A newly selected provider cannot compact using the previous provider's model.
     pub(crate) fn pending_provider_change(&self) -> bool {
-        self.state.local_outputs.get().is_some_and(|outputs| {
-            outputs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_empty()
-        })
+        self.state
+            .local_outputs
+            .get()
+            .is_some_and(|outputs| outputs.pending_provider_change())
     }
 
     /// [ag] Start a fresh connection without inheriting provider credentials or routing headers.

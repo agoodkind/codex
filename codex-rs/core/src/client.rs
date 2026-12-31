@@ -242,7 +242,7 @@ struct ModelClientState {
     /// Last full tool list used for sampling, retained across turns and connection resets.
     last_inference_tools: StdMutex<Option<Arc<[ToolSpec]>>>,
     /// [ag] After a provider switch, only replay opaque outputs from this client.
-    local_outputs: OnceLock<Arc<StdMutex<HashSet<ResponseItemId>>>>,
+    local_outputs: OnceLock<Arc<codex_provider_history::LocalOutputs>>,
 }
 
 impl std::fmt::Debug for ModelClientState {
@@ -1442,12 +1442,9 @@ impl ModelClient {
     ) -> Result<ResponsesApiRequest> {
         let mut input = prompt.get_formatted_input_for_request(model_info);
         if let Some(outputs) = self.state.local_outputs.get() {
-            let outputs = outputs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
             filter_inherited_items(
                 &mut input,
-                &outputs,
+                outputs,
                 model_info.use_responses_lite,
                 responses_metadata.request_kind,
             )?;
@@ -3568,10 +3565,7 @@ where
                     }
                     active_item_id = None;
                     if let (Some(outputs), Some(id)) = (&local_outputs, item.id()) {
-                        outputs
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .insert(id.clone());
+                        outputs.remember(id);
                     }
                     if collect_output_items {
                         items_added.push(item.clone());

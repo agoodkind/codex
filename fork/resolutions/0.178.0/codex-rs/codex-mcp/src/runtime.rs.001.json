@@ -1,0 +1,29 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/codex-mcp/src/runtime.rs",
+    "before": [
+      "/// environment registry, captured thread selections, and the host-local cwd used by MCP processes.\n",
+      "#[derive(Clone)]\n",
+      "pub struct McpRuntimeContext {\n"
+    ],
+    "base": [],
+    "fork": [
+      "    pub(crate) launch_environment: EnvironmentSnapshot,\n"
+    ],
+    "upstream": [
+      "    /// Hint for the initial hosted Apps listing. The sampling step can override it.\n",
+      "    pub apps_discovery_model: Option<String>,\n"
+    ],
+    "after": [
+      "    pub(crate) connection_pool: Option<McpConnectionPool>,\n",
+      "    environment_manager: Arc<EnvironmentManager>,\n",
+      "    environment_selections: Arc<[TurnEnvironmentSelection]>,\n"
+    ]
+  },
+  "replacement": [
+    "    pub(crate) launch_environment: EnvironmentSnapshot,\n",
+    "    /// Hint for the initial hosted Apps listing. The sampling step can override it.\n",
+    "    pub apps_discovery_model: Option<String>,\n"
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/questions.rs",
+    "before": [
+      "        self.request_redraw();\n",
+      "    }\n",
+      "\n"
+    ],
+    "base": [
+      "    pub(super) fn question_summary(&self, now: Instant) -> Option<Vec<Line<'static>>> {\n",
+      "        let questions = self\n",
+      "            .questions\n"
+    ],
+    "fork": [
+      "    pub(super) fn question_summary(&self) -> Option<Vec<Line<'static>>> {\n",
+      "        let questions = self\n",
+      "            .questions\n"
+    ],
+    "upstream": [
+      "    pub(crate) fn question_input_enabled(&self) -> bool {\n",
+      "        self.composer.input_enabled() && !self.composer.blocks_direct_input()\n",
+      "    }\n",
+      "\n",
+      "    pub(crate) fn has_pending_questions(&self) -> bool {\n",
+      "        self.questions\n"
+    ],
+    "after": [
+      "            .as_ref()\n"
+    ]
+  },
+  "replacement": [
+    "    pub(crate) fn question_input_enabled(&self) -> bool {\n",
+    "        self.composer.input_enabled() && !self.composer.blocks_direct_input()\n",
+    "    }\n",
+    "\n",
+    "    pub(crate) fn has_pending_questions(&self) -> bool {\n",
+    "        self.questions\n"
+  ]
+}

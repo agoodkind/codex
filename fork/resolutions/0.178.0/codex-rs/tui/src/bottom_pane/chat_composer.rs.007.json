@@ -1,0 +1,27 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "                let binding = self.draft.mention_bindings.get(&element.id)?;\n",
+      "                if element.text != format!(\"{}{}\", binding.sigil, binding.mention)\n",
+      "                    || (crate::task_mentions::valid_thread_path(&binding.path).is_none()\n"
+    ],
+    "base": [],
+    "fork": [
+      "                        && !crate::mention_codec::is_mcp_command_path(&binding.path)\n"
+    ],
+    "upstream": [
+      "                        && !crate::mention_codec::is_cloud_plugin_mention_path(&binding.path)\n"
+    ],
+    "after": [
+      "                        && Self::mention_token_from_insert_text(&element.text).is_none())\n",
+      "                {\n",
+      "                    return None;\n"
+    ]
+  },
+  "replacement": [
+    "                        && !crate::mention_codec::is_mcp_command_path(&binding.path)\n",
+    "                        && !crate::mention_codec::is_cloud_plugin_mention_path(&binding.path)\n"
+  ]
+}

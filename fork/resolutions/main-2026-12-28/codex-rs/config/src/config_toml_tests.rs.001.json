@@ -1,0 +1,40 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/config/src/config_toml_tests.rs",
+    "before": [
+      "        cfg.tools,\n",
+      "        Some(ToolsToml {\n",
+      "            web_search: None,\n"
+    ],
+    "base": [
+      "            experimental_request_user_input: Some(ExperimentalRequestUserInput { enabled: true }),\n",
+      "            update_plan: None,\n",
+      "            image_generation: None,\n"
+    ],
+    "fork": [
+      "            experimental_request_user_input: Some(ExperimentalRequestUserInput {\n",
+      "                enabled: true,\n",
+      "                mode: crate::config_toml::QuestionMode::Wait\n",
+      "            }),\n",
+      "            update_plan: None,\n",
+      "            image_generation: None,\n"
+    ],
+    "upstream": [
+      "            experimental_request_user_input: Some(ExperimentalRequestUserInput { enabled: true }),\n",
+      "            ..ToolsToml::default()\n"
+    ],
+    "after": [
+      "        })\n",
+      "    );\n",
+      "}\n"
+    ]
+  },
+  "replacement": [
+    "            experimental_request_user_input: Some(ExperimentalRequestUserInput {\n",
+    "                enabled: true,\n",
+    "                mode: crate::config_toml::QuestionMode::Wait\n",
+    "            }),\n",
+    "            ..ToolsToml::default()\n"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/reconnect.rs",
+    "before": [
+      "                .with_local_config(&config)\n",
+      "                .with_remote_cwd_override(remote_cwd.clone())\n",
+      "                .with_thread_tool_transport(task_tools.clone());\n"
+    ],
+    "base": [],
+    "fork": [
+      "            session.fork.recovery_turns.extend(active.clone());\n",
+      "            let deferred = match &presentation {\n",
+      "                ReconnectPresentation::Resume(resume)\n",
+      "                    if resume.key.backend_id == backend_id\n",
+      "                        && Some(resume.key.thread_id) == thread_id =>\n",
+      "                {\n",
+      "                    session.model_provider_override.clone_from(&resume.provider);\n",
+      "                    Some(resume)\n",
+      "                }\n",
+      "                _ => None,\n",
+      "            };\n"
+    ],
+    "upstream": [
+      "            session.model_provider_override = model_provider_override.clone();\n"
+    ],
+    "after": [
+      "            stage = \"loading session settings\";\n",
+      "            let bootstrap = session.bootstrap(&config).await?;\n",
+      "            let mut provider_view = None;\n"
+    ]
+  },
+  "replacement": [
+    "            session.fork.recovery_turns.extend(active.clone());\n",
+    "            session.model_provider_override = model_provider_override.clone();\n",
+    "            let deferred = match &presentation {\n",
+    "                ReconnectPresentation::Resume(resume)\n",
+    "                    if resume.key.backend_id == backend_id\n",
+    "                        && Some(resume.key.thread_id) == thread_id =>\n",
+    "                {\n",
+    "                    session.model_provider_override.clone_from(&resume.provider);\n",
+    "                    Some(resume)\n",
+    "                }\n",
+    "                _ => None,\n",
+    "            };\n"
+  ]
+}

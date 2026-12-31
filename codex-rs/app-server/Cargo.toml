@@ -25,6 +25,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+codex-turn-recovery = { workspace = true }
 codex-app-server-remote-client = { workspace = true }
 codex-agent-message-board-host = { workspace = true }
 codex-build-info = { workspace = true }

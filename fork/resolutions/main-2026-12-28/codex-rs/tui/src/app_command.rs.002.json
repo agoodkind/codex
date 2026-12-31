@@ -1,0 +1,27 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app_command.rs",
+    "before": [
+      "        Self::UserTurn {\n",
+      "            turn_trigger,\n",
+      "            cloud_submission,\n"
+    ],
+    "base": [],
+    "fork": [
+      "            handoff: None,\n"
+    ],
+    "upstream": [
+      "            daybreak_paused: false,\n"
+    ],
+    "after": [
+      "            client_user_message_id,\n",
+      "            selected_cloud_threads,\n",
+      "            items,\n"
+    ]
+  },
+  "replacement": [
+    "            handoff: None,\n",
+    "            daybreak_paused: false,\n"
+  ]
+}

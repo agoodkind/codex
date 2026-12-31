@@ -43,5 +43,17 @@ pub(crate) use thread_usage::format_credit_micros;
 pub(crate) use thread_usage::format_estimated_usd_micros;
 pub(crate) use thread_usage::thread_cost_micros;
 
+// [ag] Use matching colors for the session header and the Updates tab.
+pub(crate) fn update_palette() -> codex_status_format::Palette {
+    use crate::style::StatusTone;
+    use crate::style::status_style;
+    codex_status_format::Palette {
+        attention: status_style(StatusTone::Attention),
+        success: status_style(StatusTone::Success),
+        failure: status_style(StatusTone::Failure),
+        accent: crate::style::accent_color(),
+    }
+}
+
 #[cfg(test)]
 mod tests;

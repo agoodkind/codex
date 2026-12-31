@@ -1,0 +1,80 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/task_mentions_tests.rs",
+    "before": [
+      "    let (client, mut commands, _events) = CloudClient::channel(/*capacity*/ 1);\n",
+      "    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();\n",
+      "    let mut search = TaskSearch::default();\n"
+    ],
+    "base": [
+      "    search.spawn(\n",
+      "        AppServerClient::Cloud(client).request_handle(),\n",
+      "        \"needle\".to_string(),\n",
+      "        ThreadId::new(),\n",
+      "        std::env::temp_dir(),\n",
+      "        AppEventSender::new(tx),\n",
+      "    );\n"
+    ],
+    "fork": [
+      "    search.spawn(\n",
+      "        AppServerClient::Cloud(client).request_handle(),\n",
+      "        ThreadToolTransport::Dynamic,\n",
+      "        \"needle\".to_string(),\n",
+      "        ThreadId::new(),\n",
+      "        std::env::temp_dir(),\n",
+      "        AppEventSender::new(tx),\n",
+      "    );\n"
+    ],
+    "upstream": [
+      "    let cloud = AppServerClient::Cloud(client);\n",
+      "    let run = |search: &mut TaskSearch| {\n",
+      "        search.spawn(\n",
+      "            vec![cloud.request_handle()],\n",
+      "            std::sync::Weak::new(),\n",
+      "            \"needle\".into(),\n",
+      "            ThreadId::new(),\n",
+      "            std::env::temp_dir(),\n",
+      "            AppEventSender::new(tx.clone()),\n",
+      "        )\n",
+      "    };\n",
+      "    // A channel client has no saved login. It cannot list even the recent page.\n",
+      "    run(&mut search);\n",
+      "    let page = tokio::time::timeout(SEARCH_TIMEOUT, events.recv())\n",
+      "        .await\n",
+      "        .unwrap();\n",
+      "    assert!(matches!(page, Some(AppEvent::TaskSearchResult { matches, .. }) if matches.is_empty()));\n",
+      "    assert!(commands.try_recv().is_err());\n",
+      "    search.verify_login = Some(|_, _| Box::pin(async { true }));\n",
+      "    run(&mut search);\n"
+    ],
+    "after": [
+      "    let command = tokio::time::timeout(SEARCH_TIMEOUT, commands.recv())\n",
+      "        .await\n",
+      "        .expect(\"task search request timed out\")\n"
+    ]
+  },
+  "replacement": [
+    "    let cloud = AppServerClient::Cloud(client);\n",
+    "    let run = |search: &mut TaskSearch| {\n",
+    "        search.spawn(\n",
+    "            vec![cloud.request_handle()],\n",
+    "            std::sync::Weak::new(),\n",
+    "            ThreadToolTransport::Dynamic,\n",
+    "            \"needle\".into(),\n",
+    "            ThreadId::new(),\n",
+    "            std::env::temp_dir(),\n",
+    "            AppEventSender::new(tx.clone()),\n",
+    "        )\n",
+    "    };\n",
+    "    // A channel client has no saved login. It cannot list even the recent page.\n",
+    "    run(&mut search);\n",
+    "    let page = tokio::time::timeout(SEARCH_TIMEOUT, events.recv())\n",
+    "        .await\n",
+    "        .unwrap();\n",
+    "    assert!(matches!(page, Some(AppEvent::TaskSearchResult { matches, .. }) if matches.is_empty()));\n",
+    "    assert!(commands.try_recv().is_err());\n",
+    "    search.verify_login = Some(|_, _| Box::pin(async { true }));\n",
+    "    run(&mut search);\n"
+  ]
+}

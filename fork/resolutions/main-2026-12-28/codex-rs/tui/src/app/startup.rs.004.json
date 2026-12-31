@@ -1,0 +1,56 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/startup.rs",
+    "before": [
+      "                    app.can_read_terminal_after_thread_switch(tui, &app_event_rx);\n",
+      "                let current_root = app.task_root;\n",
+      "                let thread_view = app.thread_views.current_mut();\n"
+    ],
+    "base": [
+      "                let control = select! {\n",
+      "                    (key, result) = app.agents_overview.cloud_rows.next() => {\n"
+    ],
+    "fork": [
+      "                let control = select! {\n",
+      "                    () = restart.tick() => {\n",
+      "                        let safe = can_read_terminal && !has_pending_app_events\n",
+      "                            && !waiting_for_initial_session_configured && pending_startup_draft.is_none()\n",
+      "                            && !app.pending_startup_thread_start && app.pending_input_drain.is_none();\n",
+      "                        if restart.ready(&mut app, tui, safe, || app_event_rx.is_empty() && !tui_events.restart_input_pending()) {\n",
+      "                            break Ok(ExitReason::UserRequested);\n",
+      "                        }\n",
+      "                        AppRunControl::Continue\n",
+      "                    }\n",
+      "                    (key, result) = app.agents_overview.cloud_rows.next() => {\n"
+    ],
+    "upstream": [
+      "                let control = wait::select! {\n",
+      "                    () = blank_release(&mut app.threads.overview, current_root) => {\n",
+      "                        AppRunControl::Continue\n",
+      "                    }\n",
+      "                    (key, result) = rows(&mut app.agents_overview.cloud_rows) => {\n"
+    ],
+    "after": [
+      "                        crate::boxed_future!(app.finish_cloud_row(tui, &mut backends, key, result)).await;\n",
+      "                        AppRunControl::Continue\n",
+      "                    }\n"
+    ]
+  },
+  "replacement": [
+    "                let control = wait::select! {\n",
+    "                    () = restart_tick(&mut restart) => {\n",
+    "                        let safe = can_read_terminal && !has_pending_app_events\n",
+    "                            && !waiting_for_initial_session_configured && pending_startup_draft.is_none()\n",
+    "                            && !app.pending_startup_thread_start && app.pending_input_drain.is_none();\n",
+    "                        if restart.ready(&mut app, tui, safe, || app_event_rx.is_empty() && !tui_events.restart_input_pending()) {\n",
+    "                            break Ok(ExitReason::UserRequested);\n",
+    "                        }\n",
+    "                        AppRunControl::Continue\n",
+    "                    }\n",
+    "                    () = blank_release(&mut app.threads.overview, current_root) => {\n",
+    "                        AppRunControl::Continue\n",
+    "                    }\n",
+    "                    (key, result) = rows(&mut app.agents_overview.cloud_rows) => {\n"
+  ]
+}

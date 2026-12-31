@@ -1,0 +1,29 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/reconnect.rs",
+    "before": [
+      "    remote_cwd: Option<PathBuf>,\n",
+      "    task_tools: ThreadToolTransport,\n",
+      "    presentation: ReconnectPresentation,\n"
+    ],
+    "base": [],
+    "fork": [
+      "    retry_now: Arc<tokio::sync::Notify>,\n",
+      "    open_chats: Vec<turns::OpenChat>,\n"
+    ],
+    "upstream": [
+      "    model_provider_override: Option<String>,\n"
+    ],
+    "after": [
+      ") -> Result<Reconnected> {\n",
+      "    if matches!(target, AppServerTarget::Cloud) {\n",
+      "        color_eyre::eyre::bail!(\"Reopen Codex to reconnect the cloud backend.\");\n"
+    ]
+  },
+  "replacement": [
+    "    retry_now: Arc<tokio::sync::Notify>,\n",
+    "    open_chats: Vec<turns::OpenChat>,\n",
+    "    model_provider_override: Option<String>,\n"
+  ]
+}

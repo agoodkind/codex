@@ -1,0 +1,44 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/core/src/session/handlers.rs",
+    "before": [
+      "/// Marks the turn created by `Op::Compact`. Inline compaction stays on the original turn.\n",
+      "pub(super) struct StandaloneCompaction;\n",
+      "\n"
+    ],
+    "base": [
+      "pub async fn compact(sess: &Arc<Session>, sub_id: String) {\n",
+      "    let local_reset = sess.enabled(Feature::TokenBudget);\n"
+    ],
+    "fork": [
+      "pub async fn compact(sess: &Arc<Session>, sub_id: String, keep_percent: Option<u8>) {\n",
+      "    let local_reset = sess.enabled(Feature::TokenBudget);\n"
+    ],
+    "upstream": [
+      "pub async fn compact(sess: &Arc<Session>, sub_id: String) {\n",
+      "    // Validate the same compaction path the selected turn will run.\n",
+      "    let mut config = sess.get_config().await;\n",
+      "    let model = sess.selected_model_info().await;\n",
+      "    if let Some(budget) = super::token_budget::model_defaults(&config, &model) {\n",
+      "        super::token_budget::apply_model_defaults(Arc::make_mut(&mut config), budget);\n",
+      "    }\n",
+      "    let local_reset = config.features.enabled(Feature::TokenBudget);\n"
+    ],
+    "after": [
+      "    // Reject invalid settings before interrupting. Ordinary turn construction\n",
+      "    // validates again after teardown, when a Guardian refresh may have landed.\n",
+      "    let admission = if matches!(keep_percent, Some(100..)) {\n"
+    ]
+  },
+  "replacement": [
+    "pub async fn compact(sess: &Arc<Session>, sub_id: String, keep_percent: Option<u8>) {\n",
+    "    // Validate the same compaction path the selected turn will run.\n",
+    "    let mut config = sess.get_config().await;\n",
+    "    let model = sess.selected_model_info().await;\n",
+    "    if let Some(budget) = super::token_budget::model_defaults(&config, &model) {\n",
+    "        super::token_budget::apply_model_defaults(Arc::make_mut(&mut config), budget);\n",
+    "    }\n",
+    "    let local_reset = config.features.enabled(Feature::TokenBudget);\n"
+  ]
+}

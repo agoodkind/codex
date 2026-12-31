@@ -1,0 +1,24 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/keymap/vim_search.rs",
+    "before": [],
+    "base": [
+      "//! Defaults for transcript actions and Vim search yield to explicit bindings.\n"
+    ],
+    "fork": [
+      "//! Defaults for transcript actions, draft stashing, and Vim search yield to explicit bindings.\n"
+    ],
+    "upstream": [
+      "//! Fallback shortcuts yield to explicit bindings in overlapping contexts.\n"
+    ],
+    "after": [
+      "\n",
+      "use super::bindings::configured_binding_for_action;\n",
+      "use super::*;\n"
+    ]
+  },
+  "replacement": [
+    "//! Defaults for transcript actions, draft stashing, and Vim search yield to explicit bindings.\n"
+  ]
+}

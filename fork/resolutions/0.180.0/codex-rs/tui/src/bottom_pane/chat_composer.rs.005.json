@@ -1,0 +1,39 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "                .connectors_snapshot\n",
+      "                .as_ref()\n",
+      "                .is_some_and(|snapshot| !snapshot.connectors.is_empty());\n"
+    ],
+    "base": [
+      "        skills_ready || plugins_ready || connectors_ready || !self.cloud_account_skills.is_empty()\n"
+    ],
+    "fork": [
+      "        skills_ready\n",
+      "            || plugins_ready\n",
+      "            || connectors_ready\n",
+      "            || !self.cloud_account_skills.is_empty()\n",
+      "            || self.mcp_commands.is_some()\n"
+    ],
+    "upstream": [
+      "        skills_ready\n",
+      "            || plugins_ready\n",
+      "            || connectors_ready\n",
+      "            || !self.cloud_account_skills.entries.is_empty()\n"
+    ],
+    "after": [
+      "    }\n",
+      "\n",
+      "    fn current_prefixed_token(\n"
+    ]
+  },
+  "replacement": [
+    "        skills_ready\n",
+    "            || plugins_ready\n",
+    "            || connectors_ready\n",
+    "            || !self.cloud_account_skills.entries.is_empty()\n",
+    "            || self.mcp_commands.is_some()\n"
+  ]
+}

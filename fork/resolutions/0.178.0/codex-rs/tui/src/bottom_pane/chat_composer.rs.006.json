@@ -1,0 +1,32 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "            .into_iter()\n",
+      "            .filter_map(|snapshot| {\n",
+      "                if let Some(binding) = self.draft.mention_bindings.get(&snapshot.id)\n"
+    ],
+    "base": [
+      "                    && crate::task_mentions::valid_thread_path(&binding.path).is_some()\n"
+    ],
+    "fork": [
+      "                    && (crate::task_mentions::valid_thread_path(&binding.path).is_some()\n",
+      "                        || crate::mention_codec::is_mcp_command_path(&binding.path))\n"
+    ],
+    "upstream": [
+      "                    && (crate::task_mentions::valid_thread_path(&binding.path).is_some()\n",
+      "                        || crate::mention_codec::is_cloud_plugin_mention_path(&binding.path))\n"
+    ],
+    "after": [
+      "                    && snapshot.text == format!(\"{}{}\", binding.sigil, binding.mention)\n",
+      "                {\n",
+      "                    return Some((snapshot.id, binding.sigil, binding.mention.clone()));\n"
+    ]
+  },
+  "replacement": [
+    "                    && (crate::task_mentions::valid_thread_path(&binding.path).is_some()\n",
+    "                        || crate::mention_codec::is_mcp_command_path(&binding.path)\n",
+    "                        || crate::mention_codec::is_cloud_plugin_mention_path(&binding.path))\n"
+  ]
+}

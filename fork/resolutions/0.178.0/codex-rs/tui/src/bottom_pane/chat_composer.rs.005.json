@@ -1,0 +1,43 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer.rs",
+    "before": [
+      "\n",
+      "        let inserted_space = self.advance_past_completion_separator();\n",
+      "        let is_skill = path.is_some_and(|path| {\n"
+    ],
+    "base": [
+      "            self.skills\n",
+      "                .as_deref()\n",
+      "                .is_some_and(|skills| skills.iter().any(|skill| skill.path.as_str() == path))\n"
+    ],
+    "fork": [
+      "            crate::mention_codec::is_mcp_command_path(path)\n",
+      "                || self\n",
+      "                    .skills\n",
+      "                    .as_deref()\n",
+      "                    .is_some_and(|skills| skills.iter().any(|skill| skill.path.as_str() == path))\n"
+    ],
+    "upstream": [
+      "            codex_core_plugins::remote::is_cloud_skill_uri(path)\n",
+      "                || self\n",
+      "                    .skills\n",
+      "                    .as_deref()\n",
+      "                    .is_some_and(|skills| skills.iter().any(|skill| skill.path.as_str() == path))\n"
+    ],
+    "after": [
+      "        });\n",
+      "        self.draft.skill_completion_space = inserted_space.filter(|_| is_skill);\n",
+      "        if let Some(sigil) = insert_text.chars().next()\n"
+    ]
+  },
+  "replacement": [
+    "            crate::mention_codec::is_mcp_command_path(path)\n",
+    "                || codex_core_plugins::remote::is_cloud_skill_uri(path)\n",
+    "                || self\n",
+    "                    .skills\n",
+    "                    .as_deref()\n",
+    "                    .is_some_and(|skills| skills.iter().any(|skill| skill.path.as_str() == path))\n"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/reconnect.rs",
+    "before": [
+      "                    .to_string(),\n",
+      "            );\n",
+      "        }\n"
+    ],
+    "base": [
+      "        // Only accept fresh task-tool calls once this connection and its event queue are adopted.\n",
+      "        let sender = self.backend_completion_sender(app_server.backend_id());\n",
+      "        if let ThreadToolTransport::Mcp(server) = app_server.thread_tool_transport() {\n",
+      "            server.reconnect(app_server.request_handle(), sender);\n",
+      "        }\n"
+    ],
+    "fork": [
+      "        // Only accept fresh task-tool calls once this connection and its event queue are adopted.\n",
+      "        let sender = self.backend_completion_sender(app_server.backend_id());\n",
+      "        if let ThreadToolTransport::Mcp(server) = app_server.thread_tool_transport() {\n",
+      "            server.reconnect(app_server.request_handle(), sender);\n",
+      "        }\n",
+      "        // [ag] The new connection receives fresh assignments from the router.\n",
+      "        self.app_event_tx\n",
+      "            .clear_thread_servers(app_server.backend_id());\n",
+      "        // [ag] The replacement connection can now accept queued prompts.\n",
+      "        self.app_event_tx\n",
+      "            .set_daemon_updating(app_server.backend_id(), false);\n"
+    ],
+    "upstream": [],
+    "after": [
+      "        self.reconnect.interrupted_daybreak_switch = None;\n",
+      "        self.reconnect.offline = false;\n",
+      "        self.reconnect.fork.recovering = None;\n"
+    ]
+  },
+  "replacement": [
+    "        // [ag] The new connection receives fresh assignments from the router.\n",
+    "        self.app_event_tx\n",
+    "            .clear_thread_servers(app_server.backend_id());\n",
+    "        // [ag] The replacement connection can now accept queued prompts.\n",
+    "        self.app_event_tx\n",
+    "            .set_daemon_updating(app_server.backend_id(), false);\n"
+  ]
+}

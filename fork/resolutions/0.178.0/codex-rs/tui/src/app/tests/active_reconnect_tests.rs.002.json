@@ -1,0 +1,49 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/tests/active_reconnect_tests.rs",
+    "before": [
+      "        .await?;\n",
+      "    }\n",
+      "    assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains(\"› /config\"));\n"
+    ],
+    "base": [
+      "    let connected = reconnect(\n",
+      "        session.backend_id(),\n",
+      "        app.app_server_target.clone(),\n",
+      "        app.config.clone(),\n",
+      "        app.local_settings.clone(),\n",
+      "        Some(displayed),\n",
+      "        /*remote_cwd*/ None,\n",
+      "        session.thread_tool_transport(),\n",
+      "        ReconnectPresentation::Conversation,\n",
+      "    )\n",
+      "    .await?;\n"
+    ],
+    "fork": [
+      "    let connected = reconnect(\n",
+      "        session.backend_id(),\n",
+      "        app.app_server_target.clone(),\n",
+      "        app.config.clone(),\n",
+      "        app.local_settings.clone(),\n",
+      "        Some(displayed),\n",
+      "        /*remote_cwd*/ None,\n",
+      "        session.thread_tool_transport(),\n",
+      "        ReconnectPresentation::Conversation,\n",
+      "        Arc::clone(&app.reconnect.retry_now),\n",
+      "    )\n",
+      "    .await?;\n"
+    ],
+    "upstream": [
+      "    let connected = app.prepare_reconnect(&session).await?;\n"
+    ],
+    "after": [
+      "    app.finish_reconnect(\n",
+      "        &mut tui,\n",
+      "        &mut session,\n"
+    ]
+  },
+  "replacement": [
+    "    let connected = app.prepare_reconnect(&session).await?;\n"
+  ]
+}

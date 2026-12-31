@@ -1,0 +1,27 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/app_event_sender.rs",
+    "before": [
+      "use crate::backend_id::BackendId;\n",
+      "use crate::backend_id::ThreadKey;\n",
+      "use crate::backend_id::ThreadViewId;\n"
+    ],
+    "base": [
+      "use crate::session_log;\n"
+    ],
+    "fork": [
+      "use crate::session_log;\n",
+      "use codex_app_server_protocol::ThreadServerChangedNotification;\n"
+    ],
+    "upstream": [],
+    "after": [
+      "\n",
+      "#[derive(Clone, Copy, Debug, Eq, PartialEq)]\n",
+      "enum ViewRouting {\n"
+    ]
+  },
+  "replacement": [
+    "use codex_app_server_protocol::ThreadServerChangedNotification;\n"
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/clipboard.rs",
+    "before": [
+      "                self.refresh_startup_recovery();\n",
+      "                true\n",
+      "            }\n"
+    ],
+    "base": [
+      "            Err(error) => self.add_error_message(format!(\"Failed to paste image: {error}\")),\n",
+      "        }\n"
+    ],
+    "fork": [
+      "            Ok(_) => false,\n",
+      "            Err(error) => {\n",
+      "                self.add_error_message(format!(\"Failed to paste image: {error}\"));\n",
+      "                false\n",
+      "            }\n",
+      "        };\n"
+    ],
+    "upstream": [
+      "            Err(_) if context == ClipboardPasteContext::EmptyPaste => {}\n",
+      "            Err(error) => self.add_error_message(format!(\"Failed to paste image: {error}\")),\n",
+      "        }\n"
+    ],
+    "after": [
+      "        self.cancel_image_paste();\n",
+      "        accepted\n",
+      "    }\n"
+    ]
+  },
+  "replacement": [
+    "            Ok(_) => false,\n",
+    "            Err(_) if context == ClipboardPasteContext::EmptyPaste => false,\n",
+    "            Err(error) => {\n",
+    "                self.add_error_message(format!(\"Failed to paste image: {error}\"));\n",
+    "                false\n",
+    "            }\n",
+    "        };\n"
+  ]
+}

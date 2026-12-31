@@ -14,9 +14,17 @@ runs:
         git fetch --no-tags --depth=90 origin
         624304a63ec7ec12b868b3cc880fc0e2b640afd5
         6ba7bf2967f8a4b2d26290d67a1b553c867f20eb
-    - name: Test upstream integration
+    - name: Fetch the first import and the OpenAI main and keyboard merges
       shell: bash
-      run: uv run --project fork --locked python -m unittest discover -s fork
+      run: >-
+        git fetch --no-tags --depth=5 origin
+        c85614329dcfa141ee2b036fb981a86b1563cbf9
+        269e7772d6c87af8ddba5938b2bd9e2513266c5c
+        1f2c6ba61ed17275740b31ea0f56c174dcf3c427
+        0950ffccea32ca9e37f161a45230bfb88eb39f94
+    - name: Check Python types and test upstream integration
+      shell: bash
+      run: make -C fork check
     - uses: ./.github/actions/fork-rust-cache
     - uses: actions/cache@v6
       if: github.ref == 'refs/heads/main'

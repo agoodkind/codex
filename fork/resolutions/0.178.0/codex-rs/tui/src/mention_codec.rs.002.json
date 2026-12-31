@@ -1,0 +1,28 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/mention_codec.rs",
+    "before": [
+      "                    .get_mut(&(sigil, name))\n",
+      "                    .and_then(VecDeque::pop_front)\n",
+      "            {\n"
+    ],
+    "base": [
+      "                if plugin_uses_span(path) {\n"
+    ],
+    "fork": [
+      "                if uses_span(path) {\n"
+    ],
+    "upstream": [
+      "                if sigil == TOOL_MENTION_SIGIL {\n"
+    ],
+    "after": [
+      "                    out.push_str(&format!(\"[{sigil}{name}]({path})\"));\n",
+      "                } else {\n",
+      "                    out.push_str(&format_at_mention_link(name, path));\n"
+    ]
+  },
+  "replacement": [
+    "                if sigil == TOOL_MENTION_SIGIL {\n"
+  ]
+}

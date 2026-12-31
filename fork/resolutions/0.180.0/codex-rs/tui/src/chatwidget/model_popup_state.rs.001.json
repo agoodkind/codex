@@ -1,0 +1,65 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/chatwidget/model_popup_state.rs",
+    "before": [
+      "        }\n",
+      "    }\n",
+      "\n"
+    ],
+    "base": [
+      "    pub(super) fn set_model_provider(&mut self, provider: &str) {\n",
+      "        self.config.model_provider_id = provider.to_owned();\n"
+    ],
+    "fork": [
+      "    pub(crate) fn set_model_provider(&mut self, provider: &str) {\n",
+      "        if self.config.model_provider_id != provider\n",
+      "            && let Some(info) = self.config.model_providers.get(provider)\n",
+      "        {\n",
+      "            self.config.model_provider = info.clone();\n",
+      "        }\n",
+      "        let changed = self.config.model_provider_id != provider;\n",
+      "        self.config.model_provider_id = provider.to_owned();\n",
+      "        if changed {\n",
+      "            // [ag] A provider ID can also be a ChatGPT bucket ID.\n",
+      "            self.rate_limit_snapshots_by_limit_id.clear();\n",
+      "            self.provider_usage_unavailable_for = None;\n",
+      "            self.usage_notice_state.spend_notice = None;\n",
+      "            self.refresh_backend_banner_visibility();\n",
+      "            self.refresh_status_surfaces();\n",
+      "        }\n"
+    ],
+    "upstream": [
+      "    pub(super) fn set_model_provider(&mut self, provider: &str) {\n",
+      "        if self.config.model_provider_id != provider {\n",
+      "            // A menu or reset request from the previous provider may no longer apply.\n",
+      "            self.clear_pending_rate_limit_reset_requests();\n",
+      "            self.config.model_provider_id = provider.to_owned();\n",
+      "        }\n",
+      "        self.sync_usage_command_enabled();\n"
+    ],
+    "after": [
+      "        if self.thread_params_mode == crate::ThreadParamsMode::Cloud\n",
+      "            || self.model_catalog.provider().is_none()\n",
+      "            || self.model_catalog.provider() == Some(provider)\n"
+    ]
+  },
+  "replacement": [
+    "    pub(crate) fn set_model_provider(&mut self, provider: &str) {\n",
+    "        if self.config.model_provider_id != provider {\n",
+    "            // A menu or reset request from the previous provider may no longer apply.\n",
+    "            self.clear_pending_rate_limit_reset_requests();\n",
+    "            if let Some(info) = self.config.model_providers.get(provider) {\n",
+    "                self.config.model_provider = info.clone();\n",
+    "            }\n",
+    "            self.config.model_provider_id = provider.to_owned();\n",
+    "            // [ag] A provider ID can also be a ChatGPT bucket ID.\n",
+    "            self.rate_limit_snapshots_by_limit_id.clear();\n",
+    "            self.provider_usage_unavailable_for = None;\n",
+    "            self.usage_notice_state.spend_notice = None;\n",
+    "            self.refresh_backend_banner_visibility();\n",
+    "            self.refresh_status_surfaces();\n",
+    "        }\n",
+    "        self.sync_usage_command_enabled();\n"
+  ]
+}

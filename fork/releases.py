@@ -6,8 +6,16 @@ import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from reviewed import Resolution
 
 MARKER = "fork/upstream.txt"
+RESOLUTIONS = "fork/resolutions"
+RESOLUTION_FILE = re.compile(
+    rf"{RESOLUTIONS}/[\w.-]+/(?P<source>[\w./-]+\.rs)\.\d{{3,}}\.json", re.ASCII
+)
 WORKFLOWS = ".github/workflows"
 MERGE_CONFLICT_EXIT_CODE = 1
 GENERATED = (
@@ -19,7 +27,27 @@ GENERATED = (
     "sdk/python/src/openai_codex/generated/",
 )
 
+REGULAR_MODE = "100644"
+DIFF3 = "merge.conflictStyle=diff3"
+RUST_PATH = re.compile(r"[\w./-]+\.rs", re.ASCII)
+RELEASE_PREFIX = "rust-v"
+IMPORT_PREFIX = f"Import OpenAI Codex {RELEASE_PREFIX}"
+VERSION_PATTERN = r"(\d+\.\d+\.\d+)"
+BLOB_TYPE = b"blob"
+BLOB_HEADER_FIELDS = 3
+STAGE_BASE = 1
+STAGE_FORK = 2
+STAGE_UPSTREAM = 3
+NUL = "\0"
+GIT_ENCODING = "utf-8"
+MERGE_OPTIONS = ("merge-tree", "--write-tree")
+UNMERGED_ENTRIES = ("ls-files", "--unmerged", "-z")
+LITERAL_PATHS = "--literal-pathspecs"
+
 Version = tuple[int, int, int]
+StageEntries = dict[str, dict[int, str]]
+FileContents = dict[str, bytes]
+MergeResult = tuple[str, FileContents, list[str]]
 
 
 def git(*args: str, stdin: str | None = None) -> str:
@@ -27,7 +55,7 @@ def git(*args: str, stdin: str | None = None) -> str:
         ["git", *args],
         input=stdin,
         stdout=subprocess.PIPE,
-        encoding="utf-8",
+        encoding=GIT_ENCODING,
         errors="replace",
         check=True,
     )
@@ -48,11 +76,11 @@ def match_version(pattern: str, text: str) -> str:
 
 def version_of(ref: str) -> str:
     subject = git("show", "-s", "--format=%s", ref)
-    return match_version(r"Import OpenAI Codex rust-v(\d+\.\d+\.\d+)", subject)
+    return match_version(IMPORT_PREFIX + VERSION_PATTERN, subject)
 
 
 def newer_release(tag: str, current: str) -> str | None:
-    version = match_version(r"rust-v(\d+\.\d+\.\d+)", tag)
+    version = match_version(RELEASE_PREFIX + VERSION_PATTERN, tag)
     if version_key(version) > version_key(current):
         return version
     return None
@@ -67,7 +95,7 @@ def import_release(previous: str, version: str, source: str) -> str:
         "-p",
         previous,
         "-m",
-        f"Import OpenAI Codex rust-v{version}",
+        f"{IMPORT_PREFIX}{version}",
         "-m",
         f"Upstream-Commit: {commit}",
     )
@@ -88,8 +116,7 @@ def conflict_files(base: str, main: str, incoming: str) -> list[str]:
     """List files that conflict against the previous stable snapshot."""
     try:
         git(
-            "merge-tree",
-            "--write-tree",
+            *MERGE_OPTIONS,
             "--name-only",
             "--no-messages",
             f"--merge-base={base}",
@@ -106,24 +133,19 @@ def conflict_files(base: str, main: str, incoming: str) -> list[str]:
     return []
 
 
-REGULAR_MODE = "100644"
-DIFF3 = "merge.conflictStyle=diff3"
-RUST_PATH = re.compile(r"[\w./-]+\.rs", re.ASCII)
-
-
-def read_blobs(refs: list[str]) -> dict[str, bytes]:
+def read_blobs(refs: list[str]) -> FileContents:
     """Read exact file bytes without starting a Git process for every version."""
     if not refs:
         return {}
     data = subprocess.check_output(
         ["git", "cat-file", "--batch"], input=("\n".join(refs) + "\n").encode()
     )
-    contents: dict[str, bytes] = {}
+    contents: FileContents = {}
     offset = 0
     for ref in refs:
         header = data.index(b"\n", offset)
         fields = data[offset:header].split()
-        if len(fields) != 3 or fields[1] != b"blob":
+        if len(fields) != BLOB_HEADER_FIELDS or fields[1] != BLOB_TYPE:
             raise RuntimeError(f"Cannot read Git blob {ref}.")
         size = int(fields[2])
         offset = header + 1
@@ -132,88 +154,159 @@ def read_blobs(refs: list[str]) -> dict[str, bytes]:
     return contents
 
 
-def resolve_files(
-    stages: str, main: str, snapshot: str, tree: str | None = None
-) -> tuple[dict[str, bytes], list[str]]:
-    """Reject path or mode changes before attempting a content merge."""
-    # Status reporting and footprint measurements run without the Rust parser.
-    from rust_conflicts import resolve_rust
+def reviewed_records(main: str) -> list[Resolution]:
+    """Read only regular JSON files from the trusted integration base."""
+    from reviewed import Resolution
 
-    entries: dict[str, dict[str, str]] = defaultdict(dict)
-    for record in stages.rstrip("\0").split("\0"):
+    listing = git("ls-tree", "-r", "-z", main, "--", RESOLUTIONS)
+    sources: dict[str, str] = {}
+    for entry in listing.split(NUL):
+        if not entry:
+            continue
+        metadata, path = entry.split("\t", 1)
+        match = RESOLUTION_FILE.fullmatch(path)
+        if not metadata.startswith(f"{REGULAR_MODE} blob ") or not match:
+            raise RuntimeError(f"Expected a regular resolution file at {path}.")
+        sources[f"{main}:{path}"] = match.group("source")
+    blobs = read_blobs(list(sources))
+    records: list[Resolution] = []
+    for ref, content in blobs.items():
+        try:
+            record = Resolution.model_validate_json(content, strict=True)
+        except ValueError as error:
+            raise ValueError(f"Check the resolution in {ref}: {error}") from error
+        if record.conflict.path != sources[ref]:
+            raise ValueError(f"Correct the source path in {ref}.")
+        records.append(record)
+    return records
+
+
+def protect_resolutions(snapshot: str) -> None:
+    if git("diff", "--name-only", f"{snapshot}^", snapshot, "--", RESOLUTIONS):
+        raise RuntimeError(f"Upstream changed {RESOLUTIONS}. Review the import manually.")
+
+
+def parse_stages(stages: str) -> StageEntries:
+    """Group each path's index entries by Git's base, fork and upstream stages."""
+    entries: StageEntries = defaultdict(dict)
+    for record in stages.split(NUL):
         if not record:
             continue
         metadata, path = record.split("\t", 1)
-        mode, oid, stage = metadata.split()
-        entries[path][stage] = f"{mode} blob {oid}\t{path}"
-    paths: set[str] = {
-        path for path in entries if RUST_PATH.fullmatch(path) and not is_generated(path)
-    }
-    refs = (f"{snapshot}^", main, snapshot)
-    for number, ref in enumerate(refs, start=1):
+        mode, blob, stage = metadata.split()
+        entries[path][int(stage)] = f"{mode} blob {blob}\t{path}"
+    return entries
+
+
+def regular_sources(entries: StageEntries, refs: dict[int, str]) -> set[str]:
+    """Require a regular Rust file at the original path in all three trees."""
+    paths: set[str] = set()
+    for path in entries:
+        if RUST_PATH.fullmatch(path) and not is_generated(path):
+            paths.add(path)
+    for stage, ref in refs.items():
         if not paths:
             break
-        files = git("--literal-pathspecs", "ls-tree", "-z", ref, "--", *sorted(paths))
-        regular = {
-            line for line in files.split("\0") if line.startswith(REGULAR_MODE + " ")
-        }
-        paths = {path for path in paths if entries[path].get(str(number)) in regular}
+        listing = git(LITERAL_PATHS, "ls-tree", "-z", ref, "--", *sorted(paths))
+        regular: set[str] = set()
+        for line in listing.split(NUL):
+            if line.startswith(REGULAR_MODE + " "):
+                regular.add(line)
+        paths = {path for path in paths if entries[path].get(stage) in regular}
+    return paths
 
-    versions = list(refs)
+
+def resolve_files(
+    stages: str,
+    main: str,
+    snapshot: str,
+    tree: str | None = None,
+    *,
+    manual: FileContents | None = None,
+) -> tuple[FileContents, list[str]]:
+    """Resolve the complete file or leave every conflict in it for review."""
+    # The footprint job reads Git metadata without installing the Rust parser.
+    from reviewed import Reviewed
+    from rust_conflicts import clean_source, resolve_rust
+
+    entries = parse_stages(stages)
+    base = f"{snapshot}^"
+    refs = {STAGE_BASE: base, STAGE_FORK: main, STAGE_UPSTREAM: snapshot}
+    paths = regular_sources(entries, refs)
+    versions = list(refs.values())
     if tree is not None:
         versions.append(tree)
     requests: list[str] = []
     for path in paths:
         requests.extend(f"{ref}:{path}" for ref in versions)
     blobs = read_blobs(requests)
-    resolved: dict[str, bytes] = {}
+    reviewed = Reviewed(reviewed_records(main))
+    resolved: FileContents = {}
+    reused = 0
     for path in sorted(paths):
+        # Local imports write markers to the worktree. Automation reads a Git tree.
         if tree is None:
             marked = Path(path).read_bytes()
         else:
             marked = blobs[f"{tree}:{path}"]
-        result = resolve_rust(
-            blobs[f"{snapshot}^:{path}"],
-            blobs[f"{main}:{path}"],
-            blobs[f"{snapshot}:{path}"],
-            marked,
-        )
+        original = blobs[f"{base}:{path}"]
+        fork = blobs[f"{main}:{path}"]
+        upstream = blobs[f"{snapshot}:{path}"]
+        if not all(clean_source(blob) for blob in (original, fork, upstream)):
+            continue
+        result = resolve_rust(original, fork, upstream, marked)
+        if result is None:
+            result = reviewed.replay(path, marked)
+            if result is not None:
+                reused += 1
         if result is not None:
             resolved[path] = result
-    return resolved, sorted(entries.keys() - resolved.keys())
+        elif manual is not None:
+            manual[path] = marked
+    pending = sorted(entries.keys() - resolved.keys())
+    remaining = sum(not is_generated(path) for path in pending)
+    print(
+        f"Rust rules resolved {len(resolved) - reused} files. "
+        f"Reviewed edits resolved {reused} files. {remaining} files require review."
+    )
+    return resolved, pending
 
 
 def merge_files(
-    snapshot: str, main: str, candidate: str
-) -> tuple[str, dict[str, bytes], list[str]]:
+    snapshot: str,
+    main: str,
+    candidate: str,
+    *,
+    manual: FileContents | None = None,
+) -> MergeResult:
     try:
         merged = git(
             "-c",
             DIFF3,
-            "merge-tree",
-            "--write-tree",
+            *MERGE_OPTIONS,
             "--no-messages",
             "-z",
             f"--merge-base={snapshot}^",
             main,
             candidate,
-        ).removesuffix("\0")
+        ).removesuffix(NUL)
     except subprocess.CalledProcessError as error:
         if error.returncode != MERGE_CONFLICT_EXIT_CODE:
             raise
         output: str = error.stdout
-        merged, stages = output.split("\0", 1)
-        if not stages.strip("\0"):
+        merged, stages = output.split(NUL, 1)
+        if not stages.strip(NUL):
             raise RuntimeError(
                 "Git reported a conflict without unmerged files."
             ) from error
-        resolved, pending = resolve_files(stages, main, snapshot, merged)
+        resolved, pending = resolve_files(stages, main, snapshot, merged, manual=manual)
         return merged, resolved, pending
     return merged, {}, []
 
 
 def release_tree(snapshot: str, main: str, version: str) -> tuple[str | None, list[str]]:
     """Apply the stable release delta and keep the fork workflows."""
+    protect_resolutions(snapshot)
     git("read-tree", snapshot)
     git("restore", f"--source={main}", "--staged", "--", WORKFLOWS)
     tree = git("write-tree")
@@ -229,5 +322,5 @@ def release_tree(snapshot: str, main: str, version: str) -> tuple[str | None, li
         )
         git("update-index", "--cacheinfo", REGULAR_MODE, oid.decode().strip(), path)
     marker = git("hash-object", "-w", "--stdin", stdin=f"{snapshot}\n")
-    git("update-index", "--add", "--cacheinfo", f"100644,{marker},{MARKER}")
+    git("update-index", "--add", "--cacheinfo", f"{REGULAR_MODE},{marker},{MARKER}")
     return git("write-tree"), []

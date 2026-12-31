@@ -1,0 +1,21 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-terminal-resume"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_terminal_resume"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+codex-protocol = { workspace = true }
+codex-utils-absolute-path = { workspace = true }
+codex-utils-path-uri = { workspace = true }
+derive_more = { workspace = true, features = ["debug"] }
+sha2 = { workspace = true }

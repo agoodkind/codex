@@ -1,0 +1,36 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/tests/suite/hooks.rs",
+    "before": [
+      "    // The hook rejects the four-token prompt before it can use the remaining budget.\n",
+      "    test.submit_text_turn(\"blocked prompt\").await?;\n",
+      "\n"
+    ],
+    "base": [
+      "    let requests = responses.requests();\n"
+    ],
+    "fork": [
+      "    let inputs = read_user_prompt_submit_hook_inputs(test.codex_home_path())?;\n",
+      "    assert_eq!(inputs.len(), 2);\n",
+      "    assert_eq!(inputs[0][\"client_context\"], json!({\"pane\": \"pane-first\"}));\n",
+      "    assert!(inputs[1].get(\"client_context\").is_none());\n",
+      "    let requests = responses.requests();\n"
+    ],
+    "upstream": [
+      "    let requests = responses::received_responses_requests(&server).await;\n"
+    ],
+    "after": [
+      "    assert_eq!(requests.len(), 2);\n",
+      "    for request in requests {\n",
+      "        assert!(!request.body_json().to_string().contains(\"pane-first\"));\n"
+    ]
+  },
+  "replacement": [
+    "    let inputs = read_user_prompt_submit_hook_inputs(test.codex_home_path())?;\n",
+    "    assert_eq!(inputs.len(), 2);\n",
+    "    assert_eq!(inputs[0][\"client_context\"], json!({\"pane\": \"pane-first\"}));\n",
+    "    assert!(inputs[1].get(\"client_context\").is_none());\n",
+    "    let requests = responses::received_responses_requests(&server).await;\n"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app_event_sender.rs",
+    "before": [
+      "    pub(crate) supports_model_provider_selector: bool,\n",
+      "    pub(crate) ambiguous_width: crate::width::AmbiguousWidth,\n",
+      "    pub(crate) voice_only: Arc<AtomicBool>,\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Parked views and request handlers share server assignments and update notices.\n",
+      "    pub(crate) request_status: RequestStatus,\n"
+    ],
+    "upstream": [
+      "    /// A hint for task tools created before Cloud discovery. The app still authorizes each read.\n",
+      "    pub(crate) cloud_task_routing: Arc<AtomicBool>,\n"
+    ],
+    "after": [
+      "    pub(crate) backend_id: Option<crate::backend_id::BackendId>,\n",
+      "    generation: Option<uuid::Uuid>,\n",
+      "    view_routing: ViewRouting,\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Parked views and request handlers share server assignments and update notices.\n",
+    "    pub(crate) request_status: RequestStatus,\n",
+    "    /// A hint for task tools created before Cloud discovery. The app still authorizes each read.\n",
+    "    pub(crate) cloud_task_routing: Arc<AtomicBool>,\n"
+  ]
+}

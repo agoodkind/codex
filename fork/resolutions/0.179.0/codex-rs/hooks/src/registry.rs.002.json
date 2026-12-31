@@ -1,0 +1,30 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/hooks/src/registry.rs",
+    "before": [
+      "            .legacy_notify_argv\n"
+    ],
+    "base": [
+      "            .filter(|argv| !argv.is_empty() && !argv[0].is_empty())\n"
+    ],
+    "fork": [
+      "            .filter(|argv| !argv.is_empty() && !argv[0].is_empty());\n",
+      "        let after_agent = notify_argv\n",
+      "            .clone()\n"
+    ],
+    "upstream": [
+      "            .filter(|argv| !config.managed_only && !argv.is_empty() && !argv[0].is_empty())\n"
+    ],
+    "after": [
+      "            .map(|argv| crate::legacy_notify::notify_hook(argv, Arc::clone(&environment)))\n",
+      "            .into_iter()\n",
+      "            .collect();\n"
+    ]
+  },
+  "replacement": [
+    "            .filter(|argv| !config.managed_only && !argv.is_empty() && !argv[0].is_empty());\n",
+    "        let after_agent = notify_argv\n",
+    "            .clone()\n"
+  ]
+}

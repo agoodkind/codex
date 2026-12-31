@@ -1,0 +1,69 @@
+{
+  "snapshot": "c545ff7e6f08b91f46f2b5f534c7e5bade45d368",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/app_server_events.rs",
+    "before": [
+      "        app_server_client: &AppServerSession,\n",
+      "        event: AppServerEvent,\n",
+      "    ) {\n"
+    ],
+    "base": [
+      "        self.observe_parked_root_event(app_server_client.backend_id(), &event)\n",
+      "            .await;\n"
+    ],
+    "fork": [
+      "        // [ag] Update state belongs to a server and never appears in thread history.\n",
+      "        if let AppServerEvent::ServerNotification(notification) = &event\n",
+      "            && let ServerNotification::DaemonUpdateStatusChanged(status) = notification.as_ref()\n",
+      "        {\n",
+      "            self.set_daemon_updating(app_server_client.backend_id(), status.updating);\n",
+      "            return;\n",
+      "        }\n",
+      "        // [ag] Record the server assignment independently of the displayed thread.\n",
+      "        if let AppServerEvent::ServerNotification(notification) = &event\n",
+      "            && self.handle_thread_server_event(app_server_client.backend_id(), notification)\n",
+      "        {\n",
+      "            return;\n",
+      "        }\n",
+      "        // [ag] Handle suggestion events outside the conversation history.\n",
+      "        if let AppServerEvent::ServerNotification(notification) = &event\n",
+      "            && self.route_prompt_notification(app_server_client.backend_id(), notification)\n",
+      "        {\n",
+      "            return;\n",
+      "        }\n",
+      "        self.observe_parked_root_event(app_server_client.backend_id(), &event)\n",
+      "            .await;\n"
+    ],
+    "upstream": [
+      "        let owner = app_server_client.backend_id();\n",
+      "        if self.observe_rename(owner, &event).await {\n",
+      "            return;\n",
+      "        }\n",
+      "        self.observe_parked_root_event(owner, &event).await;\n"
+    ],
+    "after": [
+      "        match event {\n",
+      "            AppServerEvent::CloudInventoryChanged(lifecycle) => {\n",
+      "                self.invalidate_cloud_inventory(app_server_client, lifecycle.as_deref());\n"
+    ]
+  },
+  "replacement": [
+    "        let owner = app_server_client.backend_id();\n",
+    "        // [ag] Daemon and suggestion events do not belong in conversation history.\n",
+    "        if let AppServerEvent::ServerNotification(notification) = &event {\n",
+    "            if let ServerNotification::DaemonUpdateStatusChanged(status) = notification.as_ref() {\n",
+    "                self.set_daemon_updating(owner, status.updating);\n",
+    "                return;\n",
+    "            }\n",
+    "            if self.handle_thread_server_event(owner, notification)\n",
+    "                || self.route_prompt_notification(owner, notification)\n",
+    "            {\n",
+    "                return;\n",
+    "            }\n",
+    "        }\n",
+    "        if self.observe_rename(owner, &event).await {\n",
+    "            return;\n",
+    "        }\n",
+    "        self.observe_parked_root_event(owner, &event).await;\n"
+  ]
+}

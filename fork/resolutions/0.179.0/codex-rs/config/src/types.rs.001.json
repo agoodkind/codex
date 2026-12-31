@@ -1,0 +1,49 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/config/src/types.rs",
+    "before": [
+      "    #[serde(default = \"default_true\")]\n",
+      "    pub auto_recap: bool,\n",
+      "\n"
+    ],
+    "base": [],
+    "fork": [
+      "    // [ag] Configure prompt suggestions and the acceptance key.\n",
+      "    /// Choose the key that accepts a suggestion for editing. Auto uses Tab and also accepts Space when a Rex mobile app owns the pane.\n",
+      "    #[serde(default)]\n",
+      "    pub prompt_suggestion_key: TuiPromptSuggestionKey,\n",
+      "\n",
+      "    /// Suggest a next message after successful turns. Defaults to `true`.\n",
+      "    #[schemars(default = \"default_true\")]\n",
+      "    pub prompt_suggestions: Option<bool>,\n",
+      "\n"
+    ],
+    "upstream": [
+      "    /// The 2026 recap has been watched or explicitly dismissed on this device.\n",
+      "    #[serde(default)]\n",
+      "    pub recap_2026_seen: bool,\n",
+      "\n"
+    ],
+    "after": [
+      "    /// When true, disables burst-paste detection for typed input entirely.\n",
+      "    /// All characters are inserted as they are received, and no buffering\n",
+      "    /// or placeholder replacement will occur for fast keypress bursts.\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] Configure prompt suggestions and the acceptance key.\n",
+    "    /// Choose the key that accepts a suggestion for editing. Auto uses Tab and also accepts Space when a Rex mobile app owns the pane.\n",
+    "    #[serde(default)]\n",
+    "    pub prompt_suggestion_key: TuiPromptSuggestionKey,\n",
+    "\n",
+    "    /// Suggest a next message after successful turns. Defaults to `true`.\n",
+    "    #[schemars(default = \"default_true\")]\n",
+    "    pub prompt_suggestions: Option<bool>,\n",
+    "\n",
+    "    /// The 2026 recap has been watched or explicitly dismissed on this device.\n",
+    "    #[serde(default)]\n",
+    "    pub recap_2026_seen: bool,\n",
+    "\n"
+  ]
+}

@@ -1,6 +1,8 @@
 //! [ag] Exercise scheduled release discovery with a controlled clock.
 use super::*;
 
+use crate::fork_release::VerificationFailure;
+use codex_daemon_updates::check::retry_delay;
 use pretty_assertions::assert_eq;
 use tokio::time::advance;
 

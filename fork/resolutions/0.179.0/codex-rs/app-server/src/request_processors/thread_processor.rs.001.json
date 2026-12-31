@@ -1,0 +1,72 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/app-server/src/request_processors/thread_processor.rs",
+    "before": [
+      "        };\n",
+      "\n",
+      "        if let Some((existing_thread_id, existing_thread, mut source_thread)) = running_thread {\n"
+    ],
+    "base": [
+      "            thread_resume_account::check(\n",
+      "                &self.config.features,\n",
+      "                app_server_client_name.as_deref(),\n",
+      "                &self.auth_manager,\n",
+      "                &source_thread,\n",
+      "            )?;\n",
+      "            let paginated_resume =\n",
+      "                matches!(source_thread.history_mode, ThreadHistoryMode::Paginated);\n",
+      "            let existing_thread_rollout_path = existing_thread.rollout_path();\n",
+      "            let active_path = existing_thread_rollout_path\n"
+    ],
+    "fork": [
+      "            if let Some(stored) = source_thread.as_ref() {\n",
+      "                thread_resume_account::check(\n",
+      "                    &self.config.features,\n",
+      "                    app_server_client_name.as_deref(),\n",
+      "                    &self.auth_manager,\n",
+      "                    stored,\n",
+      "                )?;\n",
+      "            }\n",
+      "            let paginated_resume = source_thread\n"
+    ],
+    "upstream": [
+      "            thread_resume_account::check(\n",
+      "                &self.config.features,\n",
+      "                app_server_client_name.as_deref(),\n",
+      "                &self.auth_manager,\n",
+      "                &source_thread,\n",
+      "            )?;\n",
+      "            if existing_thread.session_isolation() == SessionIsolation::Explicit {\n",
+      "                return Err(invalid_request(\n",
+      "                    \"cannot resume an explicitly isolated thread\",\n",
+      "                ));\n",
+      "            }\n",
+      "            let paginated_resume =\n",
+      "                matches!(source_thread.history_mode, ThreadHistoryMode::Paginated);\n",
+      "            let existing_thread_rollout_path = existing_thread.rollout_path();\n",
+      "            let active_path = existing_thread_rollout_path\n"
+    ],
+    "after": [
+      "                .as_ref()\n",
+      "                .is_some_and(|stored| matches!(stored.history_mode, ThreadHistoryMode::Paginated));\n",
+      "            let existing_thread_rollout_path = existing_thread.rollout_path();\n"
+    ]
+  },
+  "replacement": [
+    "            if let Some(stored) = source_thread.as_ref() {\n",
+    "                thread_resume_account::check(\n",
+    "                    &self.config.features,\n",
+    "                    app_server_client_name.as_deref(),\n",
+    "                    &self.auth_manager,\n",
+    "                    stored,\n",
+    "                )?;\n",
+    "            }\n",
+    "            if existing_thread.session_isolation() == SessionIsolation::Explicit {\n",
+    "                return Err(invalid_request(\n",
+    "                    \"cannot resume an explicitly isolated thread\",\n",
+    "                ));\n",
+    "            }\n",
+    "            let paginated_resume = source_thread\n"
+  ]
+}

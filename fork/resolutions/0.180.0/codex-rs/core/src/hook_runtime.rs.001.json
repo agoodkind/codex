@@ -1,0 +1,64 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/core/src/hook_runtime.rs",
+    "before": [
+      "    interrupted: bool,\n",
+      ") -> HookRuntimeOutcome {\n",
+      "    match pending_input_item {\n"
+    ],
+    "base": [
+      "        TurnInput::UserInput { content, .. } => {\n"
+    ],
+    "fork": [
+      "        TurnInput::UserInput {\n",
+      "            content, metadata, ..\n",
+      "        } => {\n"
+    ],
+    "upstream": [
+      "        TurnInput::UserInput { content, .. } => {\n",
+      "            let current_hooks = || {\n",
+      "                with_environment_hooks(\n",
+      "                    sess,\n",
+      "                    turn_context,\n",
+      "                    &turn_context.initial_environments.refresh_readiness(),\n",
+      "                )\n",
+      "            };\n",
+      "            if interrupted {\n",
+      "                // The caller must resubmit a prompt with an unrun hook.\n",
+      "                return HookRuntimeOutcome {\n",
+      "                    should_stop: current_hooks()\n",
+      "                        .execution_mode_for_event(HookEventName::UserPromptSubmit)\n",
+      "                        .is_some(),\n",
+      "                    ..Default::default()\n",
+      "                };\n",
+      "            }\n"
+    ],
+    "after": [
+      "            let request = UserPromptSubmitRequest {\n",
+      "                // [ag] Only this submission supplies the hook context.\n",
+      "                client_context: metadata.client_context.clone(),\n"
+    ]
+  },
+  "replacement": [
+    "        TurnInput::UserInput {\n",
+    "            content, metadata, ..\n",
+    "        } => {\n",
+    "            let current_hooks = || {\n",
+    "                with_environment_hooks(\n",
+    "                    sess,\n",
+    "                    turn_context,\n",
+    "                    &turn_context.initial_environments.refresh_readiness(),\n",
+    "                )\n",
+    "            };\n",
+    "            if interrupted {\n",
+    "                // The caller must resubmit a prompt with an unrun hook.\n",
+    "                return HookRuntimeOutcome {\n",
+    "                    should_stop: current_hooks()\n",
+    "                        .execution_mode_for_event(HookEventName::UserPromptSubmit)\n",
+    "                        .is_some(),\n",
+    "                    ..Default::default()\n",
+    "                };\n",
+    "            }\n"
+  ]
+}

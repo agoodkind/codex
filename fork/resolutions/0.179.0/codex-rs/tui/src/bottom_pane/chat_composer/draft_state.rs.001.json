@@ -1,0 +1,40 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/chat_composer/draft_state.rs",
+    "before": [
+      "            let token = format!(\"{}{}\", binding.sigil, binding.mention);\n",
+      "            let task_mention = crate::task_mentions::valid_thread_path(&binding.path).is_some();\n",
+      "            let mut range = None;\n"
+    ],
+    "base": [
+      "            if task_mention || crate::mention_codec::is_cloud_mention_path(&binding.path) {\n"
+    ],
+    "fork": [
+      "            // [ag] Match the exact MCP span when the draft also includes a literal example.\n",
+      "            if task_mention\n",
+      "                || crate::mention_codec::is_cloud_mention_path(&binding.path)\n",
+      "                || crate::mention_codec::is_mcp_command_path(&binding.path)\n",
+      "            {\n"
+    ],
+    "upstream": [
+      "            if task_mention\n",
+      "                || plugin_tokens.contains(&token)\n",
+      "                || crate::mention_codec::is_cloud_mention_path(&binding.path)\n",
+      "            {\n"
+    ],
+    "after": [
+      "                let mut matching = self\n",
+      "                    .textarea\n",
+      "                    .text_element_snapshots()\n"
+    ]
+  },
+  "replacement": [
+    "            // [ag] Match the exact MCP span when the draft also includes a literal example.\n",
+    "            if task_mention\n",
+    "                || plugin_tokens.contains(&token)\n",
+    "                || crate::mention_codec::is_cloud_mention_path(&binding.path)\n",
+    "                || crate::mention_codec::is_mcp_command_path(&binding.path)\n",
+    "            {\n"
+  ]
+}

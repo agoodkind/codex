@@ -45,39 +45,9 @@ use tokio::time::timeout_at;
 const RETIRE: Duration = Duration::from_millis(900);
 const FORCE: Duration = Duration::from_millis(300);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Phase {
-    Starting,
-    Routing,
-    Restarting,
-    Promoted,
-    Reverting,
-    Reverted,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Recovery {
-    RetryForward,
-    ResumePromotion,
-    Rollback,
-}
-
-impl Phase {
-    fn recovery(self, live: bool, canceled: bool, attempts: u64) -> Recovery {
-        if !live || matches!(self, Self::Starting | Self::Reverting | Self::Reverted) {
-            return Recovery::Rollback;
-        }
-        if !canceled && attempts < 2 {
-            return Recovery::RetryForward;
-        }
-        match self {
-            // A lost promotion reply does not authorize draining the new public server.
-            Self::Promoted | Self::Restarting => Recovery::ResumePromotion,
-            _ => Recovery::Rollback,
-        }
-    }
-}
+use codex_daemon_updates::handoff::Phase;
+use codex_daemon_updates::handoff::Recovery;
+use codex_daemon_updates::handoff::supports_handoff;
 
 pub(super) struct Handoff<'a> {
     pub(super) daemon: &'a Daemon,
@@ -594,7 +564,7 @@ pub(crate) async fn recover(
     };
     journal.record("recover");
     ensure!(
-        super::supports_handoff(&journal.original) && super::supports_handoff(&journal.release),
+        supports_handoff(&journal.original) && supports_handoff(&journal.release),
         "Unexpected release name in the interrupted daemon update"
     );
     let releases = root.join("releases").canonicalize()?;
@@ -661,11 +631,8 @@ pub(crate) async fn recover(
 
 #[cfg(test)]
 mod tests {
-    use super::Phase;
-    use super::Recovery;
     use super::VerifiedExecutable;
     use super::executable_identity;
-    use pretty_assertions::assert_eq;
     use std::fs;
 
     #[tokio::test]
@@ -708,28 +675,5 @@ mod tests {
         );
         assert!(checked.check_file(&original).await.is_err());
         Ok(())
-    }
-
-    #[test]
-    fn ag_failed_promotion_keeps_the_successor_available_after_retries() {
-        for phase in [Phase::Restarting, Phase::Promoted] {
-            assert_eq!(phase.recovery(true, false, 0), Recovery::RetryForward);
-            assert_eq!(phase.recovery(true, false, 2), Recovery::ResumePromotion);
-            assert_eq!(phase.recovery(true, true, 0), Recovery::ResumePromotion);
-        }
-    }
-
-    #[test]
-    fn ag_partial_handoff_retries_before_reversing_without_restart_loops() {
-        assert_eq!(
-            Phase::Routing.recovery(true, false, 0),
-            Recovery::RetryForward
-        );
-        assert_eq!(Phase::Routing.recovery(true, false, 2), Recovery::Rollback);
-        assert_eq!(Phase::Routing.recovery(true, true, 0), Recovery::Rollback);
-        assert_eq!(Phase::Routing.recovery(false, false, 0), Recovery::Rollback);
-        for phase in [Phase::Starting, Phase::Reverting, Phase::Reverted] {
-            assert_eq!(phase.recovery(true, false, 0), Recovery::Rollback);
-        }
     }
 }

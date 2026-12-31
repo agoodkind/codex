@@ -1,0 +1,33 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/app/backend_events.rs",
+    "before": [
+      "    }\n",
+      "\n",
+      "    pub(super) fn disconnect_backend(&mut self, owner: BackendId) {\n"
+    ],
+    "base": [],
+    "fork": [
+      "        if self.selected_backend_id() != owner {\n",
+      "            self.app_event_tx.clear_thread_servers(owner);\n",
+      "            self.app_event_tx.set_daemon_updating(owner, false);\n",
+      "        }\n"
+    ],
+    "upstream": [
+      "        self.cloud_account_access_lost(owner);\n"
+    ],
+    "after": [
+      "        self.backend_registry.disconnect(owner);\n",
+      "        self.agents_overview\n",
+      "            .pending_pin_change\n"
+    ]
+  },
+  "replacement": [
+    "        if self.selected_backend_id() != owner {\n",
+    "            self.app_event_tx.clear_thread_servers(owner);\n",
+    "            self.app_event_tx.set_daemon_updating(owner, false);\n",
+    "        }\n",
+    "        self.cloud_account_access_lost(owner);\n"
+  ]
+}

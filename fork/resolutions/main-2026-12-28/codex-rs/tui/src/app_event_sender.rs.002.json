@@ -1,0 +1,31 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app_event_sender.rs",
+    "before": [
+      "            voice_only: Arc::default(),\n",
+      "            cloud_task_routing: Arc::default(),\n",
+      "            pasted_images: Arc::default(),\n"
+    ],
+    "base": [],
+    "fork": [
+      "            request_status: RequestStatus::default(),\n"
+    ],
+    "upstream": [
+      "            background_resumes: Arc::default(),\n",
+      "            supports_model_provider_selector: false,\n",
+      "            ambiguous_width: crate::width::AmbiguousWidth::Narrow,\n"
+    ],
+    "after": [
+      "            backend_id: None,\n",
+      "            generation: None,\n",
+      "            view_routing: ViewRouting::Direct,\n"
+    ]
+  },
+  "replacement": [
+    "            request_status: RequestStatus::default(),\n",
+    "            background_resumes: Arc::default(),\n",
+    "            supports_model_provider_selector: false,\n",
+    "            ambiguous_width: crate::width::AmbiguousWidth::Narrow,\n"
+  ]
+}

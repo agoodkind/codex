@@ -26,9 +26,8 @@ use crate::pets::ImageProtocol;
 use crate::tui::FrameRequester;
 
 // Six columns by three rows is square with typical 8 × 16 pixel cells.
-const WIDTH: u16 = 6;
+use codex_image_preview::WIDTH;
 const HEIGHT: u16 = 3;
-const MAX_ATTACHMENT_PIXELS: u32 = 8_000_000;
 
 #[cfg(test)]
 mod tests;
@@ -251,60 +250,16 @@ impl ComposerImages {
 }
 
 impl TileStyle {
-    fn native_size(&self) -> Option<(u32, u32)> {
-        let width = u32::from(self.extent.0).checked_mul(self.cell_size.0)?;
-        let height = u32::from(self.extent.1).checked_mul(self.cell_size.1)?;
-        (width >= 3 && height >= 3).then_some((width, height))
-    }
-
-    // Use the original dimensions even when the decoder sampled a large file.
-    fn content_size((w, h): (u32, u32), width: u32, height: u32) -> (u32, u32) {
-        let scale = (f64::from(width - 2) / f64::from(w))
-            .min(f64::from(height - 2) / f64::from(h))
-            .min(1.0);
-        let fit = |axis: u32| ((f64::from(axis) * scale).round() as u32).max(1);
-        (fit(w), fit(h))
-    }
-
-    fn fit_tile(&mut self, source: (u32, u32), surface: Surface) -> Option<(u32, u32)> {
-        let (width, height) = self.native_size()?;
-        let budget = u64::from(MAX_ATTACHMENT_PIXELS);
-        if surface == Surface::Lightbox && u64::from(width) * u64::from(height) <= budget {
-            return Some((width, height));
-        }
-
-        // Discard unused margins before sacrificing image detail.
-        let (w, h) = Self::content_size(source, width, height);
-        let cells = |pixels: u32, cell: u32| (pixels + 2).div_ceil(cell) as u16;
-        let (cell_width, cell_height) = self.cell_size;
-        let mut extent = (cells(w, cell_width), cells(h, cell_height));
-        if surface == Surface::Inline {
-            // Keep the controls usable even when the source is smaller than one cell.
-            extent.0 = extent.0.max(WIDTH.min(self.extent.0));
-            extent.1 = extent.1.max(2.min(self.extent.1));
-        }
-        self.extent = extent;
-        let (width, height) = self.native_size()?;
-        let count = u64::from(width) * u64::from(height);
-        if count <= budget {
-            return Some((width, height));
-        }
-
-        let ratio = (f64::from(MAX_ATTACHMENT_PIXELS) / count as f64).sqrt();
-        let width = ((f64::from(width) * ratio) as u32).clamp(3, MAX_ATTACHMENT_PIXELS / 3);
-        let height = ((f64::from(height) * ratio) as u32).clamp(3, MAX_ATTACHMENT_PIXELS / width);
-        // Kitty scales a placement. Sixel needs an exact number of cells.
-        if self.protocol == ImageProtocol::Sixel {
-            self.extent = ((width / cell_width) as u16, (height / cell_height) as u16);
-            return self.native_size();
-        }
-        Some((width, height))
-    }
-
     fn make_tile(mut self, preview: &Preview, surface: Surface) -> Tile {
-        let (width, height) = self.fit_tile(preview.size, surface)?;
+        let mut size = codex_image_preview::Tile {
+            extent: self.extent,
+            cell_size: self.cell_size,
+            sixel: self.protocol == ImageProtocol::Sixel,
+        };
+        let (width, height) = size.fit_tile(preview.size, surface)?;
+        self.extent = size.extent;
         let (cell_width, cell_height) = self.cell_size;
-        let (w, h) = Self::content_size(preview.size, width, height);
+        let (w, h) = codex_image_preview::Tile::content_size(preview.size, width, height);
         let pixels = preview.image.thumbnail_exact(w, h).into_rgba8();
         let mut tile = if surface == Surface::Lightbox {
             RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 255]))

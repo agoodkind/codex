@@ -1,0 +1,36 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/config/src/loader/mod.rs",
+    "before": [
+      "                    }\n",
+      "                };\n",
+      "                let mut config = config;\n"
+    ],
+    "base": [
+      "                if disabled_reason.is_none() && strict_config {\n"
+    ],
+    "fork": [
+      "                if disabled_reason.is_none() {\n",
+      "                    crate::config_toml::index_provider_entries(&mut config)?;\n",
+      "                    reject_removed_fork_settings(&config, config_file.as_path())?;\n",
+      "                }\n",
+      "                if disabled_reason.is_none() && strict_config {\n"
+    ],
+    "upstream": [
+      "                if disabled_reason.is_none() && options.strict_config {\n"
+    ],
+    "after": [
+      "                    validate_config_toml_strictly(\n",
+      "                        config_file.as_path(),\n",
+      "                        &contents,\n"
+    ]
+  },
+  "replacement": [
+    "                if disabled_reason.is_none() {\n",
+    "                    crate::config_toml::index_provider_entries(&mut config)?;\n",
+    "                    reject_removed_fork_settings(&config, config_file.as_path())?;\n",
+    "                }\n",
+    "                if disabled_reason.is_none() && options.strict_config {\n"
+  ]
+}

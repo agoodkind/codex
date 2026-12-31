@@ -1,0 +1,54 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/rollout/src/policy.rs",
+    "before": [
+      "            // equivalent.\n",
+      "            match &event.item {\n",
+      "                TurnItem::FunctionCallOutput(_)\n"
+    ],
+    "base": [
+      "                    | TurnItem::Plan(_)\n",
+      "                    | TurnItem::Extension(ExtensionItem::Sleep(_))\n",
+      "            ) || matches!(\n",
+      "                &event.item,\n",
+      "                TurnItem::SubAgentActivity(item)\n",
+      "                    if item.kind == SubAgentActivityKind::Completed\n",
+      "            ))\n"
+    ],
+    "fork": [
+      "                    | TurnItem::Plan(_)\n",
+      "                    | TurnItem::Extension(ExtensionItem::Sleep(_))\n",
+      "            ) || matches!(\n",
+      "                &event.item,\n",
+      "                TurnItem::SubAgentActivity(item)\n",
+      "                    if item.kind == SubAgentActivityKind::Completed\n",
+      "            ) || matches!(\n",
+      "                &event.item,\n",
+      "                TurnItem::AgentMessage(message) if message.questions.is_some()\n",
+      "            ))\n"
+    ],
+    "upstream": [
+      "                | TurnItem::Plan(_)\n",
+      "                | TurnItem::Extension(ExtensionItem::Sleep(_)) => true,\n",
+      "                TurnItem::ImageView(image) => image.environment_id.is_some(),\n",
+      "                TurnItem::SubAgentActivity(item) => item.kind == SubAgentActivityKind::Completed,\n",
+      "                _ => false,\n",
+      "            }\n"
+    ],
+    "after": [
+      "            .then_some(Cow::Borrowed(ev))\n",
+      "        }\n",
+      "        ThreadHistoryMode::Paginated => match &event.item {\n"
+    ]
+  },
+  "replacement": [
+    "                | TurnItem::Plan(_)\n",
+    "                | TurnItem::Extension(ExtensionItem::Sleep(_)) => true,\n",
+    "                TurnItem::ImageView(image) => image.environment_id.is_some(),\n",
+    "                TurnItem::SubAgentActivity(item) => item.kind == SubAgentActivityKind::Completed,\n",
+    "                TurnItem::AgentMessage(message) => message.questions.is_some(),\n",
+    "                _ => false,\n",
+    "            }\n"
+  ]
+}

@@ -23,6 +23,15 @@ readonly BUILD_ARGS=(
     -p codex-utils-cli
     -p codex-config
     -p codex-tui
+    -p codex-daemon-updates
+    -p codex-image-preview
+    -p codex-prompt-suggestions
+    -p codex-provider-history
+    -p codex-settings
+    -p codex-status-format
+    -p codex-terminal-resume
+    -p codex-transcript-format
+    -p codex-turn-recovery
     -p codex-app-server
     -p codex-app-server-daemon
     -p codex-app-server-transport

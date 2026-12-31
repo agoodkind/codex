@@ -39,6 +39,15 @@ members = [
     "cli",
     "collaboration-mode-templates",
     "command-results",
+    "daemon-updates",
+    "image-preview",
+    "prompt-suggestions",
+    "provider-history",
+    "settings",
+    "status-format",
+    "terminal-resume",
+    "transcript-format",
+    "turn-recovery",
     "connectors",
     "config",
     "config-schema",
@@ -233,6 +242,15 @@ codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
+codex-daemon-updates = { path = "daemon-updates" }
+codex-image-preview = { path = "image-preview" }
+codex-prompt-suggestions = { path = "prompt-suggestions" }
+codex-provider-history = { path = "provider-history" }
+codex-settings = { path = "settings" }
+codex-status-format = { path = "status-format" }
+codex-terminal-resume = { path = "terminal-resume" }
+codex-transcript-format = { path = "transcript-format" }
+codex-turn-recovery = { path = "turn-recovery" }
 codex-config = { path = "config" }
 codex-connectors = { path = "connectors" }
 codex-agent-message-board-client = { path = "agent-message-board-client" }

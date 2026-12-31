@@ -1,0 +1,52 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/updates.rs",
+    "before": [
+      "\n",
+      "/// Returns the latest version to show in a popup, if it should be shown.\n",
+      "/// This respects the user's dismissal choice for the current latest version.\n"
+    ],
+    "base": [
+      "pub fn get_upgrade_version_for_popup(config: &Config) -> Option<String> {\n",
+      "    if !config.check_for_update_on_startup || is_source_build_version(CODEX_CLI_VERSION) {\n",
+      "        return None;\n",
+      "    }\n",
+      "\n",
+      "    let version_file = version_filepath(config);\n",
+      "    let latest = get_upgrade_version(config)?;\n"
+    ],
+    "fork": [
+      "pub fn get_upgrade_version_for_popup(config: &Config) -> Option<String> {\n",
+      "    if !config.check_for_update_on_startup\n",
+      "        || is_source_build_version(codex_build_info::UPSTREAM_VERSION)\n",
+      "    {\n",
+      "        return None;\n",
+      "    }\n",
+      "\n",
+      "    let version_file = version_filepath(config);\n",
+      "    let latest = get_upgrade_version(config)?;\n"
+    ],
+    "upstream": [
+      "pub fn get_upgrade_version_for_popup(\n",
+      "    config: &LocalSettings,\n",
+      "    policy: &codex_http_client::NetworkPolicy,\n",
+      ") -> Option<String> {\n",
+      "    let latest = get_upgrade_version(config, policy)?;\n",
+      "    let version_file = version_filepath(&config.codex_home);\n"
+    ],
+    "after": [
+      "    // If the user dismissed this exact version previously, do not show the popup.\n",
+      "    if let Ok(info) = read_version_info(&version_file)\n",
+      "        && info.dismissed_version.as_deref() == Some(latest.as_str())\n"
+    ]
+  },
+  "replacement": [
+    "pub fn get_upgrade_version_for_popup(\n",
+    "    config: &LocalSettings,\n",
+    "    policy: &codex_http_client::NetworkPolicy,\n",
+    ") -> Option<String> {\n",
+    "    let latest = get_upgrade_version(config, policy)?;\n",
+    "    let version_file = version_filepath(&config.codex_home);\n"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "conflict": {
+    "path": "codex-rs/tui/src/app_server_session/prompt_history_tests.rs",
+    "before": [
+      "                &config,\n",
+      "                /*selected_profile*/ None,\n",
+      "                &[],\n"
+    ],
+    "base": [
+      "                /*persistent_available*/ false,\n"
+    ],
+    "fork": [],
+    "upstream": [
+      "                &Default::default(),\n"
+    ],
+    "after": [
+      "            )\n",
+      "            .await?;\n",
+      "        assert_eq!(started.session.message_history, expected);\n"
+    ]
+  },
+  "replacement": [
+    "                &Default::default(),\n"
+  ]
+}

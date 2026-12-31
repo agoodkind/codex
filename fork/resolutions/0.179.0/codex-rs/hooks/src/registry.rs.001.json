@@ -1,0 +1,36 @@
+{
+  "snapshot": "4726df1be92eef773d705e36c679500c653ec5d9",
+  "conflict": {
+    "path": "codex-rs/hooks/src/registry.rs",
+    "before": [
+      "        environment: Arc<Vec<(OsString, OsString)>>,\n",
+      "        build_runtime: impl FnOnce(CommandShell) -> CommandHookRuntime,\n",
+      "    ) -> Self {\n"
+    ],
+    "base": [
+      "        let after_agent = config\n"
+    ],
+    "fork": [
+      "        let notify_argv = config\n"
+    ],
+    "upstream": [
+      "        let command_runtime = build_runtime(CommandShell {\n",
+      "            program: config.shell_program.take().unwrap_or_default(),\n",
+      "            args: std::mem::take(&mut config.shell_args),\n",
+      "        });\n",
+      "        let engine = ClaudeHooksEngine::from_config(&config, command_runtime, mcp_executor);\n",
+      "        let after_agent = config\n"
+    ],
+    "after": [
+      "            .legacy_notify_argv\n"
+    ]
+  },
+  "replacement": [
+    "        let command_runtime = build_runtime(CommandShell {\n",
+    "            program: config.shell_program.take().unwrap_or_default(),\n",
+    "            args: std::mem::take(&mut config.shell_args),\n",
+    "        });\n",
+    "        let engine = ClaudeHooksEngine::from_config(&config, command_runtime, mcp_executor);\n",
+    "        let notify_argv = config\n"
+  ]
+}

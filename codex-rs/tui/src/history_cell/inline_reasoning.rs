@@ -4,46 +4,30 @@ use super::*;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct InlineReasoning {
-    parts: Vec<String>,
-    cwd: PathBuf,
-    started_at_ms: Option<i64>,
-    completed_at_ms: Option<i64>,
-    finished: bool,
+    summary: codex_transcript_format::Summary,
     pub(crate) position: Option<uuid::Uuid>,
     source_item_id: Option<String>,
 }
 
 impl InlineReasoning {
     pub(crate) fn timing(&mut self, start: Option<i64>, end: Option<i64>) {
-        self.started_at_ms = start.filter(|ms| *ms > 0).or(self.started_at_ms);
-        self.completed_at_ms = end.filter(|ms| *ms > 0);
+        self.summary.timing(start, end);
     }
 
     pub(crate) fn replace(&mut self, cwd: &Path, summary: &[String]) {
-        if summary.iter().any(|part| !part.is_empty()) {
-            self.cwd = cwd.to_owned();
-            self.parts = summary.to_vec();
-        }
+        self.summary.replace(cwd, summary);
     }
 
     pub(crate) fn append(&mut self, cwd: &Path, text: &str) {
-        if self.parts.is_empty() {
-            self.cwd = cwd.to_owned();
-            self.parts.push(String::new());
-        }
-        if let Some(last) = self.parts.last_mut() {
-            last.push_str(text);
-        }
+        self.summary.append(cwd, text);
     }
 
     pub(crate) fn section(&mut self) {
-        if self.parts.last().is_some_and(|part| !part.is_empty()) {
-            self.parts.push(String::new());
-        }
+        self.summary.section();
     }
 
     pub(crate) fn live(&self) -> Option<&dyn HistoryCell> {
-        (!self.parts.is_empty()).then_some(self)
+        (!self.summary.parts().is_empty()).then_some(self)
     }
 
     pub(crate) fn uncommitted(&self) -> Option<&dyn HistoryCell> {
@@ -51,7 +35,10 @@ impl InlineReasoning {
     }
 
     pub(crate) fn reserve(&mut self, item_id: &str) -> bool {
-        if self.position.is_some() || self.parts.is_empty() || self.body().trim().is_empty() {
+        if self.position.is_some()
+            || self.summary.parts().is_empty()
+            || self.body().trim().is_empty()
+        {
             return false;
         }
         self.position = Some(uuid::Uuid::new_v4());
@@ -68,24 +55,11 @@ impl InlineReasoning {
     }
 
     pub(crate) fn heading(summaries: &[&Self]) -> String {
-        if summaries.iter().any(|summary| !summary.finished) {
-            return "Thinking".into();
-        }
-        let elapsed = summaries.iter().try_fold(0_i64, |total, summary| {
-            let duration = summary
-                .completed_at_ms?
-                .checked_sub(summary.started_at_ms?)?;
-            total.checked_add(duration).filter(|_| duration >= 0)
-        });
-        match elapsed {
-            Some(ms) if ms < 1_000 => "Thought for <1s".into(),
-            Some(ms) => format!("Thought for {}s", ms / 1_000),
-            None => "Thought".into(),
-        }
+        codex_transcript_format::Summary::heading(&mut summaries.iter().map(|s| &s.summary))
     }
 
     fn body(&self) -> String {
-        split_reasoning_summary_parts(&self.parts).1
+        split_reasoning_summary_parts(self.summary.parts()).1
     }
 
     pub(crate) fn body_lines(summaries: &[&Self], width: u16) -> Vec<HyperlinkLine> {
@@ -100,7 +74,7 @@ impl InlineReasoning {
             }
             lines.extend(ReasoningSummaryCell::render_body(
                 body.trim(),
-                &summary.cwd,
+                summary.summary.cwd(),
                 width,
                 Style::default().dim(),
             ));
@@ -169,7 +143,7 @@ impl ReasoningSummaryCell {
 
     pub(crate) fn finish_inline(&mut self, mut inline: InlineReasoning) {
         if !inline.body().trim().is_empty() {
-            inline.finished = true;
+            inline.summary.finish();
             self.inline = Some(inline);
         }
     }

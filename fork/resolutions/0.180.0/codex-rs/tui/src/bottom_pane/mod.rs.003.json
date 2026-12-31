@@ -1,0 +1,54 @@
+{
+  "snapshot": "6ba7bf2967f8a4b2d26290d67a1b553c867f20eb",
+  "conflict": {
+    "path": "codex-rs/tui/src/bottom_pane/mod.rs",
+    "before": [
+      "        }\n",
+      "    }\n",
+      "\n"
+    ],
+    "base": [
+      "    pub(crate) fn set_cloud_account_skills(\n",
+      "        &mut self,\n",
+      "        skills: Vec<codex_core_plugins::remote::AccountSkill>,\n",
+      "    ) {\n"
+    ],
+    "fork": [
+      "    // [ag] The dollar picker lists commands from the active thread's MCP servers.\n",
+      "    pub(crate) fn set_mcp_commands(&mut self, commands: Vec<McpCommand>) {\n",
+      "        self.composer.set_mcp_commands(commands);\n",
+      "        self.request_redraw();\n",
+      "    }\n",
+      "\n",
+      "    pub(crate) fn mcp_commands(&self) -> &[McpCommand] {\n",
+      "        self.composer.mcp_commands()\n",
+      "    }\n",
+      "\n",
+      "    pub(crate) fn set_cloud_account_skills(\n",
+      "        &mut self,\n",
+      "        skills: Vec<codex_core_plugins::remote::AccountSkill>,\n",
+      "    ) {\n"
+    ],
+    "upstream": [
+      "    pub(crate) fn set_cloud_account_skills(&mut self, skills: CloudSkillList) {\n"
+    ],
+    "after": [
+      "        self.composer.set_cloud_account_skills(skills);\n",
+      "        self.request_redraw();\n",
+      "    }\n"
+    ]
+  },
+  "replacement": [
+    "    // [ag] The dollar picker lists commands from the active thread's MCP servers.\n",
+    "    pub(crate) fn set_mcp_commands(&mut self, commands: Vec<McpCommand>) {\n",
+    "        self.composer.set_mcp_commands(commands);\n",
+    "        self.request_redraw();\n",
+    "    }\n",
+    "\n",
+    "    pub(crate) fn mcp_commands(&self) -> &[McpCommand] {\n",
+    "        self.composer.mcp_commands()\n",
+    "    }\n",
+    "\n",
+    "    pub(crate) fn set_cloud_account_skills(&mut self, skills: CloudSkillList) {\n"
+  ]
+}
