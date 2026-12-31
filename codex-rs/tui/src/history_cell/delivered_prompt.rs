@@ -10,7 +10,7 @@ mod claude;
 
 #[derive(Debug)]
 pub(crate) struct DeliveredPromptCell {
-    message_id: Option<String>,
+    message_id: Option<(String, super::thread_message::Message)>,
     heading: String,
     markdown: String,
 }
@@ -45,13 +45,25 @@ impl DeliveredPromptCell {
             });
         }
         if let Some((source, prompt)) = crate::dynamic_tools::parse_delegated_tool_output(item) {
-            if let ThreadItemPayload::FunctionCallOutput { id, name, .. } = item
+            if let ThreadItemPayload::FunctionCallOutput {
+                id, name, output, ..
+            } = item
                 && name == "send_message_to_thread"
                 && let Some(peer) = super::thread_message::peer(&source)
             {
+                let text = output.to_text()?;
+                let (_, fields) = text.split_once("</source_thread_id>")?;
+                let (relation, _) =
+                    codex_protocol::chat_relation::split_source_chat(fields.trim_start());
+                let message = super::thread_message::Message {
+                    id: codex_protocol::ThreadId::from_string(&source).ok()?,
+                    action: "Received message from",
+                    label: relation.map_or_else(|| peer.clone(), |role| format!("{peer} ({role})")),
+                    body: prompt.clone(),
+                };
                 return Some(Self {
-                    message_id: Some(id.clone()),
-                    heading: format!("Received a message from {peer}"),
+                    heading: message.heading(),
+                    message_id: Some((id.clone(), message)),
                     markdown: prompt,
                 });
             }
@@ -66,6 +78,10 @@ impl DeliveredPromptCell {
         })
     }
 
+    pub(super) fn chat_message(&self) -> Option<&super::thread_message::Message> {
+        self.message_id.as_ref().map(|(_, message)| message)
+    }
+
     pub(crate) fn is_thread_message(&self) -> bool {
         self.message_id.is_some()
     }
@@ -75,6 +91,12 @@ impl DeliveredPromptCell {
             return Vec::new();
         }
 
+        if let Some(message) = self.chat_message() {
+            return crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
+                &message.lines(),
+                RtOptions::new(usize::from(width)),
+            );
+        }
         let body_width = width.saturating_sub(2).max(1);
         let indent = "  ";
         let mut lines = crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
@@ -109,7 +131,7 @@ impl HistoryCell for DeliveredPromptCell {
     fn activity_ids(&self) -> Vec<String> {
         self.message_id
             .iter()
-            .map(|id| format!("thread-message:{id}"))
+            .map(|(id, _)| format!("thread-message:{id}"))
             .collect()
     }
 

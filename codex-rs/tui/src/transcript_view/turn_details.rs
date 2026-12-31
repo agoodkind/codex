@@ -66,6 +66,24 @@ impl TurnRow {
             Self::Member { command, .. } => (None, command),
             _ => return TextLayout::new(auxiliary, width),
         };
+        if let Some(message) =
+            cell.and_then(crate::history_cell::thread_message::Message::from_cell)
+        {
+            let mut lines = message.lines().into_iter();
+            let mut title = lines.next().expect("chat message title");
+            title.line.spans[0] = if expanded { "▾ " } else { "▸ " }.into();
+            let mut body = if expanded {
+                crate::markdown::render_markdown_for_viewport_with_list_spacing(
+                    &message.body,
+                    width.saturating_sub(4).max(1),
+                    crate::markdown_render::ListSpacing::Uniform,
+                )
+            } else {
+                lines.collect()
+            };
+            body.extend(auxiliary);
+            return TextLayout::new(body, width).with_chat_header(title);
+        }
         let first_open = self.first_command().is_some_and(|id| opened.contains(id));
         if command.is_some()
             && let Some(cell) = cell

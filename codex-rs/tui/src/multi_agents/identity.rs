@@ -109,5 +109,24 @@ pub(super) fn activity(
     Some((collab_event(title, Vec::new()), missing))
 }
 
+pub(crate) fn chat_message(
+    id: ThreadId,
+    action: &str,
+    peer: String,
+    prompt: &str,
+) -> Vec<HyperlinkLine> {
+    let mut title = title_text(format!("{action} "));
+    title.line.spans.extend(styled(id, peer).spans);
+    let mut lines = vec![title];
+    if let Some(preview) = prompt_line(&prompt.split_whitespace().collect::<Vec<_>>().join(" ")) {
+        lines.extend(prefix_hyperlink_lines(
+            vec![preview.into()],
+            "  └ ".dim(),
+            "    ".into(),
+        ));
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests;

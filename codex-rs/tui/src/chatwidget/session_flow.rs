@@ -249,6 +249,10 @@ impl ChatWidget {
         self.safety_recourse = None;
         self.clear_safety_buffering();
         self.thread_name = session.thread_name.clone();
+        crate::history_cell::thread_message::remember_title(
+            session.thread_id,
+            self.thread_name.as_deref(),
+        );
         self.current_goal_status_indicator = None;
         self.current_goal_status = None;
         self.update_collaboration_mode_indicator();
@@ -549,6 +553,7 @@ impl ChatWidget {
     pub(crate) fn display_thread_name(&mut self, id: ThreadId, name: impl Into<Option<String>>) {
         if self.thread_id() == Some(id) {
             self.thread_name = name.into();
+            crate::history_cell::thread_message::remember_title(id, self.thread_name.as_deref());
             self.refresh_status_surfaces();
             self.request_redraw();
         }
@@ -562,6 +567,10 @@ impl ChatWidget {
     ) {
         if self.thread_id == Some(thread_id) {
             self.thread_name = thread_name;
+            crate::history_cell::thread_message::remember_title(
+                thread_id,
+                self.thread_name.as_deref(),
+            );
             self.refresh_status_surfaces();
             self.request_redraw();
             self.maybe_send_next_queued_input();

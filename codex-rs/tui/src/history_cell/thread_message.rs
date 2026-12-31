@@ -1,7 +1,56 @@
 //! [ag] Attribute local Codex messages without changing their input or output.
+use super::HistoryCell;
+use crate::terminal_hyperlinks::HyperlinkLine;
 use codex_protocol::ThreadId;
 use codex_utils_cli::sanitize_terminal_text;
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::LazyLock;
+use std::sync::Mutex;
+
+#[derive(Debug, Clone)]
+pub(crate) struct Message {
+    pub(super) id: ThreadId,
+    pub(super) action: &'static str,
+    pub(super) label: String,
+    pub(crate) body: String,
+}
+
+impl Message {
+    pub(crate) fn heading(&self) -> String {
+        format!("{} {}", self.action, self.label)
+    }
+
+    pub(crate) fn lines(&self) -> Vec<HyperlinkLine> {
+        crate::multi_agents::identity::chat_message(
+            self.id,
+            self.action,
+            self.label.clone(),
+            &self.body,
+        )
+    }
+
+    pub(crate) fn from_cell(cell: &dyn HistoryCell) -> Option<&Self> {
+        let any = cell.as_any();
+        if let Some(sent) = any.downcast_ref::<super::McpToolCallCell>() {
+            return sent.chat_message();
+        }
+        any.downcast_ref::<super::DeliveredPromptCell>()?
+            .chat_message()
+    }
+}
+
+// Temporary chats can have a display name without a saved index entry.
+static LIVE_TITLES: LazyLock<Mutex<HashMap<ThreadId, String>>> = LazyLock::new(Mutex::default);
+
+pub(crate) fn remember_title(id: ThreadId, title: Option<&str>) {
+    let mut titles = LIVE_TITLES.lock().expect("chat title lock");
+    if let Some(title) = title.filter(|name| !name.trim().is_empty()) {
+        titles.insert(id, title.to_owned());
+    } else {
+        titles.remove(&id);
+    }
+}
 
 pub(super) fn peer(raw: &str) -> Option<String> {
     let id = ThreadId::from_string(raw).ok()?;
@@ -17,7 +66,13 @@ fn display_name(home: Option<&Path>, id: ThreadId) -> String {
             None
         }
     });
-    if let Some(name) = name {
+    if let Some(name) = name.or_else(|| {
+        LIVE_TITLES
+            .lock()
+            .expect("chat title lock")
+            .get(&id)
+            .cloned()
+    }) {
         let text = sanitize_terminal_text(name.into())
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -57,7 +112,7 @@ mod tests {
         let lines = received.raw_lines();
         assert_eq!(
             lines[0].to_string(),
-            format!("Received a message from {}", peer(&id).unwrap())
+            format!("Received message from {}", peer(&id).unwrap())
         );
         assert_eq!(lines[1].to_string(), "Build & test");
         let initial = DeliveredPromptCell::from_tool_output(&item("create_thread")).unwrap();
@@ -73,6 +128,9 @@ mod tests {
         let id = ThreadId::new();
         let title = || display_name(Some(home.path()), id);
         assert!(title().starts_with("thread …"));
+        remember_title(id, Some("temporary chat"));
+        assert_eq!(title(), "temporary chat");
+        remember_title(id, None);
         for name in ["first", "release\nreview"] {
             codex_rollout::append_thread_name(home.path(), id, name)
                 .await

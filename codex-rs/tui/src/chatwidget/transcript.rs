@@ -38,6 +38,8 @@ pub(super) struct PendingMcpCall {
 
 #[derive(Default)]
 pub(super) struct TranscriptState {
+    // [ag] A live message appears once, even if recording finishes later.
+    pub(super) announced_messages: std::collections::HashSet<String>,
     pub(super) automations: crate::automation_cards::Turns, // [ag] Keep results separate by turn.
     // [ag] Keep the streaming summary separate from active tools.
     pub(super) reasoning: crate::history_cell::InlineReasoning,

@@ -50,7 +50,7 @@ impl LocalAgentRuntime {
                 .trim()
                 .strip_prefix("<source_thread_id>")?
                 .split_once("</source_thread_id>")?;
-            let input = input.trim();
+            let (_, input) = codex_protocol::chat_relation::split_source_chat(input.trim()); // [ag]
             // Cloud deliveries include Dot attribution, but authority comes from the source thread.
             let input = if let Some(rest) = input.strip_prefix("<source_orbit_id>") {
                 let (orbit_id, input) = rest.split_once("</source_orbit_id>")?;

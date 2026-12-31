@@ -1274,6 +1274,7 @@ impl Session {
                     .on_user_steer(&running.turn_context.retained_prompts),
             );
         }
+        super::chat_message::announce(self, active_turn_id, &input); // [ag]
         self.input_queue.enqueue_and_notify(
             queue,
             [InputQueueEntry {

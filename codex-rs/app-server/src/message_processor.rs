@@ -635,7 +635,6 @@ impl MessageProcessor {
                 thread_processor: thread_processor.clone(),
                 thread_watch_manager: thread_watch_manager.clone(),
                 outgoing: outgoing.clone(),
-                queue_service: thread_queue_processor.service.clone(),
                 turn_admission: turn_admission.clone(),
             });
         let turn_processor = TurnRequestProcessor::new(
