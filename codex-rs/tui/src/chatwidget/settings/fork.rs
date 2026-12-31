@@ -3,6 +3,37 @@
 use super::*;
 
 impl ChatWidget {
+    pub(in crate::chatwidget) fn apply_provider_reasoning(&self, mask: &mut CollaborationModeMask) {
+        let Some(mode) = mask.mode else { return };
+        if mode == ModeKind::Default && self.active_mode_kind() != ModeKind::Plan {
+            return;
+        }
+        let model = mask
+            .model
+            .as_deref()
+            .unwrap_or_else(|| self.current_model());
+        let configured = self
+            .local_settings
+            .provider_reasoning
+            .effort(&self.config.model_provider_id, model, mode)
+            .filter(|effort| {
+                self.model_catalog.models().iter().any(|preset| {
+                    preset.model == model
+                        && preset
+                            .supported_reasoning_efforts
+                            .iter()
+                            .any(|level| &level.effort == *effort)
+                })
+            });
+        if let Some(effort) = configured {
+            mask.reasoning_effort = Some(Some(effort.clone()));
+        } else if mode == ModeKind::Plan
+            && let Some(effort) = self.config.plan_mode_reasoning_effort.clone()
+        {
+            mask.reasoning_effort = Some(Some(effort));
+        }
+    }
+
     pub(crate) fn finish_mode_switch(&mut self, mode: ModeKind, result: color_eyre::Result<()>) {
         let accepted = result.is_ok();
         if self.turn_lifecycle.fork.pending_mode == Some(mode) {

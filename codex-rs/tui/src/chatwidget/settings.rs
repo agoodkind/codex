@@ -983,11 +983,7 @@ impl ChatWidget {
         let previous_model = self.current_model().to_string();
         let was_paused = self.paused_daybreak_model().is_some();
         let previous_effort = self.effective_reasoning_effort();
-        if mask.mode == Some(ModeKind::Plan)
-            && let Some(effort) = self.config.plan_mode_reasoning_effort.clone()
-        {
-            mask.reasoning_effort = Some(Some(effort));
-        }
+        self.apply_provider_reasoning(&mut mask);
         self.active_collaboration_mask = Some(mask);
         self.update_collaboration_mode_indicator();
         self.notify_daybreak_change(was_paused);

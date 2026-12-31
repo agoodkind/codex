@@ -375,6 +375,7 @@ async fn new_config(
         zsh_path: None,
         model_reasoning_effort: None,
         plan_mode_reasoning_effort: None,
+        provider_reasoning: Default::default(),
         model_reasoning_summary: None,
         model_catalog: None,
         model_verbosity: None,

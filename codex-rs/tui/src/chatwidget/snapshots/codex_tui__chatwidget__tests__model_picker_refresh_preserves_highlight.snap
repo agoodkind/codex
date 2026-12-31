@@ -8,4 +8,6 @@ expression: "render_bottom_popup(&chat, 80)"
 › 1. Renamed model                  Legacy balanced model for agentic coding.
   2. Shared display name (current)  Legacy coding model.
 
+  Reasoning levels: Low, Medium, High, Extra high, Max, Ultra · Reasoning
+  summaries: Supported
   enter select · esc back

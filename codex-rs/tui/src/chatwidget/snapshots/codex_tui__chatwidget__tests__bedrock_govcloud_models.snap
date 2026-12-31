@@ -8,4 +8,5 @@ expression: "render_bottom_popup(&chat, 100)"
 › 1. GPT-5.6 Terra (current)  Legacy balanced model for agentic coding.
   2. GPT-5.6 Luna             Legacy fast model for simpler tasks.
 
+  Reasoning levels: Low, Medium, High, Extra high, Max, Ultra · Reasoning summaries: Supported
   enter select · esc back

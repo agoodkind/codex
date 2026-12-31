@@ -135,14 +135,19 @@ In `/config`, select **Models > Current model** to open the picker. After a sele
 
 Choose a provider, account, and model. Codex skips a level when only one choice exists. Search at the top to find a model across providers, or search inside an account to narrow the results. Press **Esc** to go back without changing the selection.
 
-Open **Models > Model preferences** in `/config`. Choose an account, a model, and a reasoning effort. **Use model preset** keeps the model preference and lets the catalog set the effort. **Automatic** clears the account preference.
+Open **Models > Model preferences** in `/config`. Choose an account and a model, then choose the normal reasoning level and the account’s Plan mode level. **Use catalog default** follows the model catalog. **Use global Plan mode default** follows the global Plan setting. **Automatic** clears both account settings.
 
-The picker highlights the last choice for this chat first. Otherwise it highlights the preference when the account offers that model and effort. For example, these settings highlight Neon and Medium for the provider ID `gemini` without switching new chats to Gemini.
+The model list still highlights the last model for this chat first. The reasoning picker highlights the default for the active mode and marks the chat’s level with `(current)`. Pressing **Enter** applies the highlighted level to this chat. Pressing **Esc** keeps the current level.
+
+In this example, Neon uses Medium when leaving Plan mode. The Gemini account uses High when entering Plan mode. These settings do not switch new chats to Gemini.
 
 ```toml
 [model_picker.gemini]
 model = "Neon"
 reasoning_effort = "medium"
+
+[plan_mode_reasoning_effort_by_provider]
+gemini = "high"
 ```
 
 In local chats, changing the model, account, reasoning effort, or speed stops the current reply. Codex lets running tools finish and skips pending tool calls. The selected provider receives the chat history and tool results on the next request. Codex continues the task automatically, even if the previous model was writing its final answer.
@@ -242,9 +247,7 @@ The model lookup tool `list_agent_models` groups choices by provider ID. Use `pr
 
 Codex uses the public OpenAI model list without requiring additional capability fields. For an unfamiliar model, Codex omits reasoning effort and model-specific instructions unless the provider supplies a template or the configuration specifies an override. Explicit user instructions and workspace rules still apply.
 
-Highlight a model in `/model` to inspect its supported reasoning levels, preset, and summary support. Configure these under the model’s `reasoning` table. The preset must appear in `levels`. Omit the preset to let the provider choose.
-
-**Default** lets the provider choose. **None** sends the explicit value `none` when available. Codex remembers effort choices separately for each provider and model in the current chat.
+Highlight a model in `/model` to inspect its supported reasoning levels and summary support. Configure these under the model’s `reasoning` table. Include the catalog default in `levels`. Codex uses that default when the account lacks a supported normal level. If the provider does not list any levels, Codex skips the picker and lets the provider choose. **None** explicitly disables reasoning when available.
 
 If a provider accepts summary requests but its catalog omits that capability, set `supports_summary = true` for that model. Include its supported effort levels and default in the same table. Set `model_reasoning_summary` at the top level to choose the level of detail.
 
@@ -865,9 +868,10 @@ Fork Rust tests:
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
 | Side chat sessions | `ag_session_command_matches_the_active_chat`, `ag_queued_side_chat_fork_with_title_shows_continue_hint`, `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
 | Terminal launch | `ag_terminal_launch_uses_the_source_and_keeps_paths_intact`, `ag_unknown_terminal_stays_in_place`, `ag_only_the_requested_session_confirms_startup`, `ag_failed_launcher_and_missing_confirmation_have_distinct_outcomes` |
-| Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
+| Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_uses_catalog_default_over_previous_effort` |
 | [Subagent runtime](../codex-rs/core/tests/suite/unified_agent_tests.rs) | `ag_new_chat_tools`, `ag_resume_preserves_v3_tools`, `ag_legacy_chat_restores_named_worker_on_second_resume` |
 | [Subagent provider selection](../codex-rs/core/tests/suite/subagent_providers.rs) | `ag_subagent_provider`, `ag_subagent_legacy_rules`, `ag_subagent_rejects_invalid_selection`, `ag_subagent_model_saves_each_rule_and_restores_automatic` |
+| Reasoning defaults | `ag_model_picker_separates_the_default_from_the_current_level`, `ag_plan_mode_uses_provider_effort_and_restores_normal_default`, `ag_active_turn_uses_provider_defaults_for_both_modes` |
 | Model preferences and loading | `ag_fork_settings_save_and_clear_provider_preference`, `ag_fork_model_search_matches_name_id_and_automatic`, `ag_model_picker_highlights_preferences_without_switching_until_acceptance`, `ag_picker_preserves_chat_choices_and_ignores_other_accounts_and_missing_models`, `ag_pending_provider_shows_loading_until_discovery_fails` |
 | Git co-authors by provider | `ag_git_co_author_preserves_builtin_provider_settings`, `ag_git_co_author_rejects_invalid_identities`, `ag_git_attribution_follows_the_selected_provider`, `ag_git_attribution_refreshes_retained_instructions_after_compaction` |
 | Provider request history | `ag_provider_switch_removes_only_generated_legacy_instructions` |

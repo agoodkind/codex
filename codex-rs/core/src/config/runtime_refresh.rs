@@ -31,6 +31,8 @@ pub(crate) enum RuntimeConfigRefresh {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct McpRefreshToml {
+    #[serde(flatten)]
+    provider_reasoning: Box<codex_config::config_toml::ProviderReasoning>, // [ag]
     subagent_model: Option<codex_config::config_toml::SubagentModel>, // [ag]
     compaction: Option<codex_config::config_toml::Compaction>,
     tools: Option<codex_config::config_toml::ToolsToml>,
@@ -227,6 +229,7 @@ impl Config {
                 ));
             }
             config.compact_keep_percent = percent;
+            config.provider_reasoning = cfg.provider_reasoning; // [ag]
             config.subagent_model = cfg.subagent_model; // [ag]
             let questions = cfg
                 .tools

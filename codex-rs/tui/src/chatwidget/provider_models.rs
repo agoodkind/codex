@@ -57,20 +57,11 @@ pub(super) struct ProviderPicker {
     labels: Vec<PickerProvider>,
     pages: HashMap<&'static str, PickerPage>,
     last_models: HashMap<String, String>,
-    efforts: HashMap<(String, String), Option<ReasoningEffortConfig>>,
     // Pending providers do not participate in selection until their own request completes.
     results: HashMap<String, Result<(), String>>,
 }
 
 impl ProviderPicker {
-    pub(super) fn previous_effort(
-        &self,
-        provider: &str,
-        model: &str,
-    ) -> Option<&Option<ReasoningEffortConfig>> {
-        self.efforts.get(&(provider.to_owned(), model.to_owned()))
-    }
-
     pub(super) fn reset(&mut self) {
         self.request = None;
         self.results.clear();
@@ -94,15 +85,11 @@ impl ChatWidget {
             && (self.can_replace_missing_provider() || self.model_catalog.provider().is_some())
             && !self.restrict_model_picker_to_luna_reserve()
         {
-            let (model, effort) = self.selected_model_and_effort();
+            let model = self.selected_model();
             self.fork
                 .provider_picker
                 .last_models
-                .insert(self.config.model_provider_id.clone(), model.clone());
-            self.fork
-                .provider_picker
-                .efforts
-                .insert((self.config.model_provider_id.clone(), model), effort);
+                .insert(self.config.model_provider_id.clone(), model);
             self.fork.provider_picker.request = Some(request_id);
         }
     }
@@ -198,6 +185,28 @@ impl ChatWidget {
         }
     }
 
+    pub(super) fn picker_default_effort(
+        &self,
+        provider: Option<&str>,
+        preset: &ModelPreset,
+        choices: &[ReasoningEffortConfig],
+    ) -> Option<ReasoningEffortConfig> {
+        let id = provider.unwrap_or(&self.config.model_provider_id);
+        let mode = self.active_mode_kind();
+        let configured = self
+            .local_settings
+            .provider_reasoning
+            .effort(id, &preset.model, mode);
+        let plan = (mode == ModeKind::Plan && provider.is_some())
+            .then_some(self.config.plan_mode_reasoning_effort.as_ref())
+            .flatten();
+        [configured, plan, Some(&preset.default_reasoning_effort)]
+            .into_iter()
+            .flatten()
+            .find(|effort| choices.contains(effort))
+            .cloned()
+    }
+
     pub(super) fn model_details(preset: &ModelPreset) -> String {
         let levels = preset
             .supported_reasoning_efforts
@@ -210,17 +219,12 @@ impl ChatWidget {
         } else {
             &levels
         };
-        let default = if preset.default_reasoning_effort == ReasoningEffortConfig::None {
-            "Provider default".into()
-        } else {
-            Self::reasoning_effort_label(&preset.default_reasoning_effort)
-        };
         let summaries = if preset.supports_reasoning_summary {
             "Supported"
         } else {
             "Not advertised"
         };
-        format!("Reasoning levels: {levels} · Preset: {default} · Reasoning summaries: {summaries}")
+        format!("Reasoning levels: {levels} · Reasoning summaries: {summaries}")
     }
 
     pub(super) fn refresh_provider_picker(&mut self) {
@@ -395,6 +399,7 @@ impl ChatWidget {
                 let previous = self.fork.provider_picker.last_models.get(provider);
                 let preferred = self
                     .local_settings
+                    .provider_reasoning
                     .model_picker
                     .get(provider)
                     .map(|p| &p.model);

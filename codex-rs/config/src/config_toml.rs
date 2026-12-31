@@ -68,6 +68,7 @@ use serde_json::Value as JsonValue;
 mod fork;
 pub use fork::Compaction;
 pub use fork::ModelPickerPreference;
+pub use fork::ProviderReasoning;
 pub use fork::QuestionMode;
 pub use fork::SubagentModel;
 pub use fork::SubagentModelMode;
@@ -358,7 +359,11 @@ pub struct ConfigToml {
     #[serde(default, deserialize_with = "deserialize_model_providers")]
     pub model_providers: HashMap<String, ModelProviderInfo>,
 
-    /// [ag] Highlight a model and optional reasoning effort for each provider in /model.
+    /// [ag] Set the Plan mode reasoning level for each provider.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub plan_mode_reasoning_effort_by_provider: HashMap<String, ReasoningEffort>,
+
+    /// [ag] Set the preferred model and normal reasoning default for each provider.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub model_picker: HashMap<String, ModelPickerPreference>,
 

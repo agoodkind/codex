@@ -3,7 +3,6 @@
 use super::*;
 use codex_config::config_toml::ModelPickerPreference;
 use codex_protocol::openai_models::ReasoningEffort::High;
-use codex_protocol::openai_models::ReasoningEffort::Low;
 use codex_protocol::openai_models::ReasoningEffort::Medium;
 use codex_protocol::openai_models::ReasoningEffortPreset;
 use pretty_assertions::assert_eq;
@@ -98,7 +97,7 @@ async fn ag_picker_preserves_chat_choices_and_ignores_other_accounts_and_missing
     );
     assert_eq!(
         confirm_highlight("gemini", "Neon", Medium, true).await,
-        ("gpt-5.5".into(), Some(Low))
+        ordinary
     );
 }
 
@@ -126,7 +125,7 @@ async fn confirm_highlight(
         vec![preset.clone()],
         Some("openai".into()),
     ));
-    chat.local_settings.model_picker.insert(
+    chat.local_settings.provider_reasoning.model_picker.insert(
         account.into(),
         ModelPickerPreference {
             model: preferred.into(),
@@ -185,4 +184,79 @@ async fn confirm_highlight(
             _ => None,
         })
         .expect("Enter confirms the highlighted model and effort")
+}
+
+#[tokio::test]
+async fn ag_model_picker_separates_the_default_from_the_current_level() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let preset = get_available_model(&chat, "gpt-5.5");
+    chat.config.model_provider_id = "gemini".into();
+    chat.local_settings.provider_reasoning.model_picker.insert(
+        "gemini".into(),
+        ModelPickerPreference {
+            model: preset.model.clone(),
+            reasoning_effort: Some(Medium),
+        },
+    );
+    chat.set_reasoning_effort(Some(High));
+    chat.open_provider_reasoning_popup(preset.clone(), Some("gemini".into()));
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(
+        popup.contains("Medium (default)") && popup.contains("High (current)"),
+        "{popup}"
+    );
+    assert!(
+        !popup.contains("(preset)") && !popup.contains("Let the provider choose"),
+        "{popup}"
+    );
+    chat.handle_key_event(KeyCode::Esc.into());
+    assert_eq!(chat.effective_reasoning_effort(), Some(High));
+    chat.open_provider_reasoning_popup(preset.clone(), Some("gemini".into()));
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::SelectProviderModel {
+                effort: Some(Medium),
+                ..
+            }
+        ))
+    );
+    chat.set_reasoning_effort(Some(Medium));
+    chat.open_provider_reasoning_popup(preset, Some("gemini".into()));
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(popup.contains("Medium (default) (current)"), "{popup}");
+}
+
+#[tokio::test]
+async fn ag_plan_mode_uses_provider_effort_and_restores_normal_default() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.set_feature_enabled(Feature::CollaborationModes, true);
+    chat.config.model_provider_id = "gemini".into();
+    chat.set_reasoning_effort(Some(High));
+    chat.set_plan_mode_reasoning_effort(Some(ReasoningEffortConfig::Low));
+    chat.local_settings.provider_reasoning.model_picker.insert(
+        "gemini".into(),
+        ModelPickerPreference {
+            model: "gpt-5.5".into(),
+            reasoning_effort: Some(Medium),
+        },
+    );
+    chat.local_settings
+        .provider_reasoning
+        .plan
+        .insert("gemini".into(), High);
+    let plan = collaboration_modes::plan_mask(&chat.model_catalog).unwrap();
+    let normal = collaboration_modes::default_mode_mask(&chat.model_catalog).unwrap();
+    chat.set_collaboration_mask(plan.clone());
+    assert_eq!(chat.effective_reasoning_effort(), Some(High));
+    chat.set_collaboration_mask(normal);
+    assert_eq!(chat.effective_reasoning_effort(), Some(Medium));
+    chat.config.model_provider_id = "other".into();
+    chat.set_collaboration_mask(plan);
+    assert_eq!(
+        chat.effective_reasoning_effort(),
+        Some(ReasoningEffortConfig::Low)
+    );
 }
