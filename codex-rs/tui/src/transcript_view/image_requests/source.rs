@@ -72,7 +72,7 @@ impl Request {
         let tile = Rect::new(0, 0, self.columns, rows);
         let fitted = self
             .attachment()
-            .and_then(|attachment| attachment.preview())
+            .and_then(|attachment| crate::transcript_image::attachments::preview(&attachment))
             .and_then(|preview| {
                 render_attachment(
                     &preview,

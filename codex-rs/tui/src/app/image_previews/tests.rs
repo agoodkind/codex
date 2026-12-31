@@ -6,6 +6,8 @@ use crate::custom_terminal::test_support::last_rendered_buffer;
 use crate::pets::PetImageSupport;
 use crate::transcript_image::attachments::Layout;
 use codex_config::types::ImagePreviewSize;
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEventKind;
 
 #[path = "chat_tests.rs"]
 mod chat_tests;
@@ -30,7 +32,7 @@ fn click_at(app: &mut App, tui: &Tui, point: Position) -> Vec<Attachment> {
 }
 
 fn click(app: &mut App, tui: &Tui, area: Rect, action: Action) -> Vec<Attachment> {
-    let target = if let Some(view) = &app.chat_widget.fork.previews.fullscreen {
+    let target = if let Some(view) = &app.chat_widget.fork.previews.state.fullscreen {
         let layout = view.lightbox.expect("visible lightbox");
         assert_eq!(layout.image, area);
         let (button, _, _) = layout
@@ -52,47 +54,6 @@ fn click(app: &mut App, tui: &Tui, area: Rect, action: Action) -> Vec<Attachment
     };
     assert_eq!(area.intersection(target), target);
     click_at(app, tui, center(target))
-}
-
-#[test]
-fn ag_lightbox_keeps_compact_controls_separate_from_the_photo() {
-    for draft in [false, true] {
-        for width in [4, 26, 27] {
-            let viewport = Rect::new(3, 2, width, 10);
-            let layout = Lightbox::new(viewport, draft);
-            let buttons = layout.buttons().collect::<Vec<_>>();
-            assert_eq!(buttons.len(), if draft { 3 } else { 2 });
-            for (rect, _, _) in &buttons {
-                assert_eq!(rect.intersection(viewport), *rect);
-                assert!(!rect.intersects(layout.image));
-            }
-            let [
-                (left, close, Action::Toggle),
-                (right, open, Action::External),
-                ..,
-            ] = buttons.as_slice()
-            else {
-                panic!("expected close and open controls");
-            };
-            assert!(left.right() <= right.left());
-            let expected = if width < 27 {
-                ("←", "→")
-            } else {
-                ("← Close", "Open externally →")
-            };
-            assert_eq!((*close, *open), expected);
-            if draft {
-                assert_eq!(
-                    buttons[2].1,
-                    if width < 10 {
-                        "🗑\u{fe0e}"
-                    } else {
-                        "🗑\u{fe0e} Remove"
-                    }
-                );
-            }
-        }
-    }
 }
 
 #[tokio::test]

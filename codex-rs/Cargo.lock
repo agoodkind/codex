@@ -4207,6 +4207,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-image-preview"
+version = "0.180.0"
+dependencies = [
+ "base64 0.22.1",
+ "crossterm",
+ "ratatui",
+ "serde",
+ "unicode-width 0.2.1",
+]
+
+[[package]]
 name = "codex-install-context"
 version = "0.180.0"
 dependencies = [
@@ -5649,6 +5660,7 @@ dependencies = [
  "codex-git-utils",
  "codex-history",
  "codex-http-client",
+ "codex-image-preview",
  "codex-install-context",
  "codex-login",
  "codex-mermaid",

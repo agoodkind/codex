@@ -1,59 +1,11 @@
 //! [ag] Keep inline controls in terminal cells at the corners of the preview.
-use super::Action;
+use super::Corners;
 use super::TranscriptImage;
 use crate::custom_terminal::Frame;
 use crate::transcript_image::ImagePlacement;
 use ratatui::layout::Rect;
 use std::sync::Arc;
 use std::sync::Weak;
-use unicode_width::UnicodeWidthStr;
-
-// Request text presentation even when the terminal has an emoji font.
-pub(crate) const TRASH: &str = "🗑\u{fe0e}";
-pub(crate) const REMOVE: &str = "🗑\u{fe0e} Remove";
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Corners {
-    Hidden,
-    Draft,
-    Preview,
-}
-
-impl Corners {
-    fn buttons(self, area: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
-        let visible = self != Self::Hidden && !area.is_empty();
-        let draft = self == Self::Draft;
-        let (remove, external, fullscreen) = if area.width >= 27 && area.height >= 4 {
-            (REMOVE, "Open externally ↗\u{fe0e}", "Lightbox ⛶")
-        } else {
-            (TRASH, "↗\u{fe0e}", "⛶")
-        };
-        let left = Rect::new(area.x, area.y, remove.width() as u16, 1);
-        let right = |y, label: &str| {
-            let width = label.width() as u16;
-            Rect::new(area.right().saturating_sub(width), y, width, 1)
-        };
-        let top = right(area.y, external);
-        let bottom = right(area.bottom().saturating_sub(1), fullscreen);
-        [
-            (visible && draft && !left.intersects(top)).then_some((left, remove, Action::Remove)),
-            visible.then_some((top, external, Action::External)),
-            (visible && !bottom.intersects(top)).then_some((
-                bottom,
-                fullscreen,
-                Action::Fullscreen,
-            )),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
-    pub(crate) fn targets(self, area: Rect) -> impl Iterator<Item = (Rect, Action)> {
-        self.buttons(area)
-            .map(|(rect, _, action)| (rect, action))
-            .chain([(area, Action::Toggle)])
-    }
-}
 
 #[derive(Default)]
 pub(crate) struct Overlay {
@@ -115,22 +67,7 @@ impl Overlay {
     // rows with controls. The terminal can draw the middle from the source.
     fn prepare(&mut self, image: &Arc<TranscriptImage>, area: Rect, corners: Corners) {
         self.strips.clear();
-        let mut top = Rect { height: 1, ..area };
-        let mut bottom = Rect {
-            y: area.height - 1,
-            ..top
-        };
-        for (rect, _, action) in corners.buttons(area) {
-            match action {
-                Action::Remove => {
-                    top.x = rect.right();
-                    top.width -= rect.width;
-                }
-                Action::External => top.width -= rect.width,
-                Action::Fullscreen => bottom.width -= rect.width,
-                Action::Toggle => {}
-            }
-        }
+        let (top, bottom) = corners.strips(area);
         self.push_row(image, top);
         if area.height > 2 {
             self.strips.push(ImagePlacement {

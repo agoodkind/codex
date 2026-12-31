@@ -45,7 +45,7 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
         let mut frame = tui.terminal.get_frame();
         let view = &mut app.transcript_view;
         view.render(frame.area(), frame.buffer, cells);
-        if app.chat_widget.fork.previews.fullscreen.is_none() {
+        if app.chat_widget.fork.previews.state.fullscreen.is_none() {
             frame.image_placements = app.transcript_view.image_placements();
             if frame.image_placements.is_empty() {
                 app.transcript_view
@@ -55,7 +55,7 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
         app.paint_attachment_controls(&mut frame, &frames, None);
         if let [image] = frame.image_placements.as_slice() {
             let area = image.area;
-            if app.chat_widget.fork.previews.fullscreen.is_none() {
+            if app.chat_widget.fork.previews.state.fullscreen.is_none() {
                 let hits = app.transcript_view.preview_hits();
                 assert_eq!(hits.len(), 3);
                 assert!(
@@ -63,7 +63,7 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                         .all(|hit| hit.hover == area && hit.action != Action::Remove)
                 );
             }
-            if app.chat_widget.fork.previews.fullscreen.is_some() {
+            if app.chat_widget.fork.previews.state.fullscreen.is_some() {
                 let viewport = frame.area();
                 assert_eq!(
                     area,
