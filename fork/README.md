@@ -1172,6 +1172,8 @@ Fork Rust tests:
 | [Reasoning status](../codex-rs/tui/src/chatwidget/tests/reasoning_status_modes.rs) | The test checks all four status options, reconnects, and the interrupt shortcut. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Background terminals](../codex-rs/tui/src/chatwidget/tests/background_terminals.rs) | The test checks the count across turns, interruptions, restored terminals, and command exits. |
+| [Command associations](../codex-rs/command-results/src/group/tests.rs) | The tests check failed commands, worktree associations and separate review rows. |
+| [Transcript controls](../codex-rs/transcript-format/src/disclosure/tests.rs) | The tests check link priority and navigation between groups and individual tools. |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check command order, failure totals, counter growth, rapid updates and the position of earlier text. |
 | [Group replay](../codex-rs/tui/src/transcript_view/turn_details/brief/replay.rs) | The optional local replay measures row height, width, abbreviated targets and counter changes at three terminal widths. |

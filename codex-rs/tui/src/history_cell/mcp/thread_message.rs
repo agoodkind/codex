@@ -29,13 +29,10 @@ impl McpToolCallCell {
                     text = serde_json::from_str::<Value>(result.content.first()?.text()?).ok()?;
                     &text
                 };
-                if receipt.get("threadId")?.as_str()? != id {
-                    return None;
-                }
-                match receipt.get("queued") {
-                    Some(Value::Bool(true)) => Some(format!("Sent a message to {peer} (queued)")),
-                    Some(Value::Bool(false)) | None => Some(format!("Sent a message to {peer}")),
-                    _ => None,
+                if codex_command_results::thread_receipt(id, receipt)? {
+                    Some(format!("Sent a message to {peer} (queued)"))
+                } else {
+                    Some(format!("Sent a message to {peer}"))
                 }
             }
         }
