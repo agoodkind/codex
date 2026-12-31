@@ -429,8 +429,8 @@ impl TranscriptView {
             .keymap
             .primary_hint(KeymapContext::Global, "open_transcript");
         let dot_cell_size = self.cache.cell_size();
-        let follows_prompt = (is_rich_user_prompt(cell.as_ref(), mode)
-            || matches!(tool_row, Some(turn_details::TurnRow::Tools(_))))
+        let tool_group = matches!(tool_row, Some(turn_details::TurnRow::Tools(_)));
+        let needs_gap = (is_rich_user_prompt(cell.as_ref(), mode) || tool_group)
             && (0..index)
                 .rev()
                 .find(|&previous_index| {
@@ -460,10 +460,17 @@ impl TranscriptView {
                             )
                         })
                 })
-                .is_some_and(|previous| is_rich_user_prompt(cells[previous].as_ref(), mode));
+                .is_some_and(|previous| {
+                    let previous = cells[previous].as_ref();
+                    is_rich_user_prompt(previous, mode)
+                        || (tool_group
+                            && previous
+                                .as_any()
+                                .is::<crate::history_cell::InterruptionNotice>())
+                });
         if let Some(row) = tool_row {
-            // Keep tools compact under commentary and separate the group from a shaded prompt.
-            presentation.separated = follows_prompt;
+            // Keep tools compact under commentary.
+            presentation.separated = needs_gap;
             return Some(self.cache.get(cell, width, presentation, || {
                 row.layout(
                     width,
@@ -475,7 +482,7 @@ impl TranscriptView {
                 )
             }));
         }
-        let shares_prompt_background = follows_prompt;
+        let shares_prompt_background = needs_gap;
         presentation.separated =
             index > 0 && !cell.is_stream_continuation() && !shares_prompt_background;
         presentation.shares_prompt_background = shares_prompt_background;
