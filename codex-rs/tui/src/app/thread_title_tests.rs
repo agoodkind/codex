@@ -597,12 +597,8 @@ async fn check_thread_title_generation(scenario: TitleScenario) -> color_eyre::R
     } else {
         assert_eq!(request.body_json()["model"], "gpt-5.2");
     }
-    assert!(
-        request
-            .message_input_texts("user")
-            .iter()
-            .any(|prompt| prompt.contains(user_message))
-    );
+    let inputs = request.message_input_texts("user");
+    assert!(inputs.contains(&thread_title_prompt(user_message)));
 
     app_server.shutdown().await?;
     Ok(())
