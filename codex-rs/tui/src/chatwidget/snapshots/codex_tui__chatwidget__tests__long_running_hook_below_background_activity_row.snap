@@ -6,7 +6,7 @@ expression: "format!(\"80 columns:\\n{}\\n120 columns:\\n{}\", hook_status_frame
 "                                                                                "
 "• Running sleep 2                                                               "
 "                                                                                "
-"• Working (0s • esc to interrupt) · 1 background terminal running · /ps to view…"
+"• Working (0s • esc to interrupt)                                               "
 "  └ checking command policy for deployment commands, production credentials, an…"
 "                                                                                "
 "                                                                                "
@@ -18,7 +18,7 @@ expression: "format!(\"80 columns:\\n{}\\n120 columns:\\n{}\", hook_status_frame
 "                                                                                                                        "
 "• Running sleep 2                                                                                                       "
 "                                                                                                                        "
-"• Working (0s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close                        "
+"• Working (0s • esc to interrupt)                                                                                       "
 "  └ checking command policy for deployment commands, production credentials, and paths containing 日本語 before continu…" Hidden by multi-width symbols: [(99, " "), (101, " "), (103, " ")]
 "                                                                                                                        "
 "                                                                                                                        "

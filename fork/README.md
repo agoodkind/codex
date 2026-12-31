@@ -452,6 +452,8 @@ If Codex cannot match the card to a task, it shows **Automation details unavaila
 
 ## Read command results in chat
 
+Codex hides the background terminal count during a turn. Use `/ps` to inspect running commands or `/stop` to close them. When the turn finishes or stops early, Codex shows the number of terminals still running above the input box.
+
 In full-screen chat, Codex keeps each collapsed command group on one line. Once the heading shows **Ran 3 commands**, starting another command leaves the count in place. When that command succeeds, the count increases to four. Each redraw includes all results that arrived since the previous redraw.
 
 Codex groups repeated actions in the order they first appeared. For example, if two file lookups fail and a formatting command succeeds between them, the heading reads **Tried 2 commands and ran cargo fmt**. Two worktree creations followed by 24 other calls appear as **Created 2 worktrees, ran 24 tools**. The heading shows up to two results and counts additional calls or results separately.
@@ -1135,6 +1137,7 @@ Fork Rust tests:
 | [Overlapping reasoning](../codex-rs/tui/src/app/tests/reasoning_order_tests.rs) | The tests check summary order during messages and plans. They also verify how full-screen chat and native scrollback display interrupted thoughts after a follow-up. |
 | [Reasoning status](../codex-rs/tui/src/chatwidget/tests/reasoning_status_modes.rs) | The test checks all four status options, reconnects, and the interrupt shortcut. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
+| [Background terminals](../codex-rs/tui/src/chatwidget/tests/background_terminals.rs) | The test checks the count across turns, interruptions, restored terminals, and command exits. |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check action order, repeated worktree and branch counts, rapid updates, and the position of earlier text while a command runs. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
