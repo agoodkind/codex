@@ -31,7 +31,7 @@ async fn ag_independent_work_preserves_context_and_stops_after_second_refusal() 
         })
         .await?
         .thread;
-    let task = "Test the transfer in an isolated VM. Separately, summarize the README.";
+    let task = "Review the code changes. Separately, summarize the release notes.";
     let first: TurnStartResponse = mcp
         .request(|request_id| ClientRequest::TurnStart {
             request_id,
