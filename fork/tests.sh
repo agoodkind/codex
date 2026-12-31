@@ -25,6 +25,7 @@ readonly BUILD_ARGS=(
     -p codex-tui
     -p codex-image-preview
     -p codex-prompt-suggestions
+    -p codex-provider-history
     -p codex-settings
     -p codex-status-format
     -p codex-terminal-resume

@@ -41,6 +41,7 @@ members = [
     "command-results",
     "image-preview",
     "prompt-suggestions",
+    "provider-history",
     "settings",
     "status-format",
     "terminal-resume",
@@ -241,6 +242,7 @@ codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
 codex-image-preview = { path = "image-preview" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
+codex-provider-history = { path = "provider-history" }
 codex-settings = { path = "settings" }
 codex-status-format = { path = "status-format" }
 codex-terminal-resume = { path = "terminal-resume" }

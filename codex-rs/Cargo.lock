@@ -3172,6 +3172,7 @@ dependencies = [
  "codex-prompts",
  "codex-protocol",
  "codex-protocol-test-support",
+ "codex-provider-history",
  "codex-response-debug-context",
  "codex-rmcp-client",
  "codex-rollout",
@@ -5059,6 +5060,16 @@ name = "codex-protocol-test-support"
 version = "0.180.0"
 dependencies = [
  "codex-protocol",
+]
+
+[[package]]
+name = "codex-provider-history"
+version = "0.180.0"
+dependencies = [
+ "codex-context-fragments",
+ "codex-history",
+ "codex-protocol",
+ "serde_json",
 ]
 
 [[package]]
