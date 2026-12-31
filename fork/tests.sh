@@ -22,6 +22,8 @@ readonly BUILD_ARGS=(
     -p codex-utils-cli
     -p codex-config
     -p codex-tui
+    -p codex-cli-replacement
+    -p codex-daemon-cutover
     -p codex-daemon-updates
     -p codex-handoff-policy
     -p codex-image-preview
@@ -33,6 +35,7 @@ readonly BUILD_ARGS=(
     -p codex-reconnect-policy
     -p codex-release-policy
     -p codex-release-status
+    -p codex-restart-policy
     -p codex-settings
     -p codex-status-format
     -p codex-suggestion-policy

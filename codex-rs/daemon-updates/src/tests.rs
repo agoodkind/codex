@@ -1,6 +1,4 @@
 use super::*;
-use crate::handoff::Phase;
-use crate::handoff::Recovery;
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -68,27 +66,4 @@ fn ag_selects_fork_revisions_numerically_and_checks_the_tag() {
     release.sha256 = "a".repeat(64);
     release.tag = "v0.177.3+ag.9".into();
     assert!(newer_release("0.177.3+ag.9", &release).is_err());
-}
-
-#[test]
-fn ag_failed_promotion_keeps_the_successor_available_after_retries() {
-    for phase in [Phase::Restarting, Phase::Promoted] {
-        assert_eq!(phase.recovery(true, false, 0), Recovery::RetryForward);
-        assert_eq!(phase.recovery(true, false, 2), Recovery::ResumePromotion);
-        assert_eq!(phase.recovery(true, true, 0), Recovery::ResumePromotion);
-    }
-}
-
-#[test]
-fn ag_partial_handoff_retries_before_reversing_without_restart_loops() {
-    assert_eq!(
-        Phase::Routing.recovery(true, false, 0),
-        Recovery::RetryForward
-    );
-    assert_eq!(Phase::Routing.recovery(true, false, 2), Recovery::Rollback);
-    assert_eq!(Phase::Routing.recovery(true, true, 0), Recovery::Rollback);
-    assert_eq!(Phase::Routing.recovery(false, false, 0), Recovery::Rollback);
-    for phase in [Phase::Starting, Phase::Reverting, Phase::Reverted] {
-        assert_eq!(phase.recovery(true, false, 0), Recovery::Rollback);
-    }
 }

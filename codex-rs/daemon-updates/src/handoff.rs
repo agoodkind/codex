@@ -1,4 +1,4 @@
-//! [ag] Decide whether the active update can promote the new daemon or must roll back.
+//! [ag] Identify the update source and check whether both releases support handoff.
 
 use crate::FORK_TARGET;
 use codex_build_info::release_version;
@@ -46,38 +46,4 @@ pub fn supports_pair(previous: &Path, name: &str) -> bool {
         .and_then(|release| release.to_str())
         .is_some_and(supports_handoff)
         && supports_handoff(name)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Phase {
-    Starting,
-    Routing,
-    Restarting,
-    Promoted,
-    Reverting,
-    Reverted,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Recovery {
-    RetryForward,
-    ResumePromotion,
-    Rollback,
-}
-
-impl Phase {
-    pub fn recovery(self, live: bool, canceled: bool, attempts: u64) -> Recovery {
-        if !live || matches!(self, Self::Starting | Self::Reverting | Self::Reverted) {
-            return Recovery::Rollback;
-        }
-        if !canceled && attempts < 2 {
-            return Recovery::RetryForward;
-        }
-        match self {
-            // A lost promotion reply does not authorize draining the new public server.
-            Self::Promoted | Self::Restarting => Recovery::ResumePromotion,
-            _ => Recovery::Rollback,
-        }
-    }
 }

@@ -7,87 +7,50 @@ use crate::cli_restart::Restart;
 use crate::cli_restart::RestartNotice;
 use crate::cli_restart::Session;
 use crate::cli_restart::SideDraft;
+use codex_restart_policy::Input;
+use codex_restart_policy::POLL_INTERVAL;
+use codex_restart_policy::Status;
+use codex_restart_policy::TICKET_LIFETIME;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-const QUIET: Duration = Duration::from_secs(10);
-const LATER: Duration = Duration::from_secs(15 * 60);
-
 struct Countdown {
     path: PathBuf,
-    deadline: Instant,
-    postponed: bool,
-    unfocused: bool,
+    timer: codex_restart_policy::Countdown,
 }
 
 impl Countdown {
     fn start(path: PathBuf, now: Instant) -> Self {
         Self {
             path,
-            deadline: now + QUIET,
-            postponed: false,
-            unfocused: false,
+            timer: codex_restart_policy::Countdown::start(now.into_std()),
         }
     }
 
     fn input(&mut self, event: &TuiEvent, now: Instant) -> bool {
-        if self.postponed {
-            return false;
-        }
-        match event {
+        let input = match event {
             TuiEvent::Key(KeyEvent {
                 code: KeyCode::F(6),
                 modifiers: KeyModifiers::NONE,
                 kind: KeyEventKind::Press,
                 ..
-            }) => {
-                self.deadline = now + LATER;
-                self.postponed = true;
-                return true;
-            }
+            }) => Input::Postpone,
             TuiEvent::Key(KeyEvent {
                 kind: KeyEventKind::Press | KeyEventKind::Repeat,
                 ..
             })
-            | TuiEvent::Paste(_) => {
-                self.deadline = now + QUIET;
-            }
-            TuiEvent::FocusLost => self.unfocused = true,
-            TuiEvent::FocusGained => self.focus(now, true),
-            _ => {}
-        }
-        false
-    }
-
-    fn focus(&mut self, now: Instant, focused: bool) {
-        if focused && self.unfocused && !self.postponed {
-            self.deadline = now + QUIET;
-        }
-        self.unfocused = !focused;
-    }
-
-    fn ready(&mut self, now: Instant, focused: bool) -> bool {
-        self.focus(now, focused);
-        let remaining = self.remaining(now);
-        !self.postponed && (!focused || remaining == 0)
-    }
-
-    fn remaining(&mut self, now: Instant) -> u64 {
-        if self.postponed && now >= self.deadline {
-            self.postponed = false;
-            self.deadline = now + QUIET;
-        }
-        self.deadline
-            .saturating_duration_since(now)
-            .as_millis()
-            .div_ceil(1000) as u64
+            | TuiEvent::Paste(_) => Input::Activity,
+            TuiEvent::FocusLost => Input::FocusLost,
+            TuiEvent::FocusGained => Input::FocusGained,
+            _ => return false,
+        };
+        self.timer.input(input, now.into_std())
     }
 }
 
@@ -166,7 +129,7 @@ impl Updates {
             } => {
                 self.reservation = None;
                 if let Ok((id, ticket)) = result {
-                    let until = Instant::now() + Duration::from_secs(45);
+                    let until = Instant::now() + TICKET_LIFETIME;
                     if let Some(ticket) = ticket {
                         self.temporary.insert(id, (ticket, until));
                     }
@@ -214,10 +177,12 @@ impl Updates {
     ) -> Option<Restart> {
         let countdown = self.countdown.as_mut()?;
         let now = Instant::now();
-        let ready = countdown.ready(now, focused);
+        let progress = countdown.timer.poll(now.into_std(), focused);
+        let postponed = progress.status == Status::Postponed;
+        let ready = progress.status == Status::Ready;
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        crate::fork_update::defer_completion(!countdown.postponed);
-        self.wake = Some(now + Duration::from_secs(1));
+        crate::fork_update::defer_completion(!postponed);
+        self.wake = Some(now + POLL_INTERVAL);
         if app.reconnect.offline {
             self.temporary.clear();
             self.reservation = None;
@@ -238,12 +203,11 @@ impl Updates {
             return None;
         }
         // The countdown continues while the daemon reconnects. Only the restart must wait.
-        let remaining = countdown.remaining(now);
-        if !focused || countdown.postponed {
+        if !focused || postponed {
             notice(app, None);
-        } else if remaining > 0 {
-            self.wake = Some(countdown.deadline.min(now + Duration::from_secs(1)));
-            notice(app, Some(RestartNotice::Countdown(remaining)));
+        } else if let Status::Counting { wake_at } = progress.status {
+            self.wake = Some(Instant::from_std(wake_at));
+            notice(app, Some(RestartNotice::Countdown(progress.remaining)));
         } else if app.reconnect.offline || self.reservation.is_some() {
             notice(app, Some(RestartNotice::Waiting));
         }
@@ -258,12 +222,10 @@ impl Updates {
             .find(|id| !self.temporary.contains_key(id))
             .or_else(|| needs_persistence(app));
         #[cfg(any(unix, windows))]
-        if !countdown.postponed
-            && let Some(id) = waiting
-        {
+        if !postponed && let Some(id) = waiting {
             if self
                 .last_save
-                .is_none_or(|(previous, at)| previous != id || now >= at + Duration::from_secs(1))
+                .is_none_or(|(previous, at)| previous != id || now >= at + POLL_INTERVAL)
             {
                 self.last_save = Some((id, now));
                 let home = app.config.codex_home.to_path_buf();
@@ -309,7 +271,7 @@ impl Updates {
             ) {
                 Ok(Some(restart)) => return Some(restart),
                 Ok(None) => {
-                    self.wake = Some(now + Duration::from_secs(1));
+                    self.wake = Some(now + POLL_INTERVAL);
                     notice(app, focused.then_some(RestartNotice::Waiting));
                 }
                 Err(error) => {
@@ -836,28 +798,37 @@ mod handoff_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codex_restart_policy::POSTPONEMENT;
+    use codex_restart_policy::QUIET;
     use pretty_assertions::assert_eq;
+    use std::time::Duration;
 
     #[test]
     fn ag_background_restart_respects_focus_return_and_postponement() {
         let start = Instant::now();
         let mut countdown = Countdown::start("candidate".into(), start);
-        let background_ready_at_zero = countdown.ready(start, false);
-        assert!(background_ready_at_zero);
+        assert_eq!(
+            countdown.timer.poll(start.into_std(), false).status,
+            Status::Ready
+        );
         let regained = start + QUIET;
-        assert!(!countdown.ready(regained, true));
-        let focused_ready_at_four_seconds =
-            countdown.ready(regained + Duration::from_secs(4), true);
-        assert!(!focused_ready_at_four_seconds);
-        assert!(countdown.ready(regained + QUIET, true));
+        let mut focused = |now: Instant| countdown.timer.poll(now.into_std(), true);
+        assert_eq!(focused(regained).remaining, QUIET.as_secs());
+        assert_ne!(
+            focused(regained + Duration::from_secs(4)).status,
+            Status::Ready
+        );
+        assert_eq!(focused(regained + QUIET).status, Status::Ready);
         let postpone = TuiEvent::Key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
         let later = regained + QUIET;
         assert!(countdown.input(&postpone, later));
         countdown.input(&TuiEvent::FocusLost, later);
-        let postponed_ready_at_fourteen_minutes =
-            countdown.ready(later + Duration::from_secs(14 * 60), false);
-        assert!(!postponed_ready_at_fourteen_minutes);
-        assert!(countdown.ready(later + LATER, false));
+        let mut background = |now: Instant| countdown.timer.poll(now.into_std(), false).status;
+        assert_eq!(
+            background(later + Duration::from_secs(14 * 60)),
+            Status::Postponed
+        );
+        assert_eq!(background(later + POSTPONEMENT), Status::Ready);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1130,13 +1101,20 @@ mod tests {
         let key = |code| TuiEvent::Key(KeyEvent::new(code, KeyModifiers::NONE));
         let typing = start + Duration::from_secs(4);
         assert!(!countdown.input(&key(KeyCode::Char('x')), typing));
-        assert_eq!(countdown.remaining(start + QUIET), 4);
+        assert_eq!(
+            countdown
+                .timer
+                .poll((start + QUIET).into_std(), true)
+                .remaining,
+            4
+        );
         assert!(!countdown.input(&key(KeyCode::Esc), typing));
         assert!(!countdown.input(&TuiEvent::Paste("draft".into()), typing));
         assert!(countdown.input(&key(KeyCode::F(6)), typing));
         assert!(!countdown.input(&key(KeyCode::Char('y')), typing + QUIET));
-        assert_eq!(countdown.remaining(typing + QUIET), 890);
-        assert_eq!(countdown.remaining(typing + LATER), 10);
-        assert_eq!(countdown.remaining(typing + LATER + QUIET), 0);
+        let mut remaining = |now: Instant| countdown.timer.poll(now.into_std(), true).remaining;
+        assert_eq!(remaining(typing + QUIET), 890);
+        assert_eq!(remaining(typing + POSTPONEMENT), 10);
+        assert_eq!(remaining(typing + POSTPONEMENT + QUIET), 0);
     }
 }

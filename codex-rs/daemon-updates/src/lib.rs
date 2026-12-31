@@ -1,4 +1,4 @@
-//! [ag] Select release packages and decide when to promote or restore a daemon.
+//! [ag] Select release packages and schedule daemon update checks.
 
 use anyhow::Context;
 use anyhow::Result;

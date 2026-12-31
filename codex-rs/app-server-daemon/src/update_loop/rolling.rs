@@ -45,8 +45,8 @@ use tokio::time::timeout_at;
 const RETIRE: Duration = Duration::from_millis(900);
 const FORCE: Duration = Duration::from_millis(300);
 
-use codex_daemon_updates::handoff::Phase;
-use codex_daemon_updates::handoff::Recovery;
+use codex_daemon_cutover::Phase;
+use codex_daemon_cutover::Recovery;
 use codex_daemon_updates::handoff::supports_handoff;
 
 pub(super) struct Handoff<'a> {
@@ -425,12 +425,12 @@ impl Handoff<'_> {
                         stopped || operation == "check_policy",
                         attempts,
                     );
-                    if recovery != Recovery::RetryForward {
+                    let Recovery::RetryForward(delay) = recovery else {
                         break (error, recovery);
-                    }
+                    };
                     attempts += 1;
                     journal.record("retry_forward");
-                    tokio::time::sleep(Duration::from_millis(250 * attempts)).await;
+                    tokio::time::sleep(delay).await;
                 }
             }
         };

@@ -2352,6 +2352,7 @@ dependencies = [
  "codex-app-server-transport",
  "codex-build-info",
  "codex-config",
+ "codex-daemon-cutover",
  "codex-daemon-updates",
  "codex-exec-server",
  "codex-features",
@@ -2810,6 +2811,10 @@ dependencies = [
  "wiremock",
  "zstd 0.13.3",
 ]
+
+[[package]]
+name = "codex-cli-replacement"
+version = "0.180.0"
 
 [[package]]
 name = "codex-client"
@@ -3379,6 +3384,14 @@ dependencies = [
  "uuid",
  "wiremock",
  "zip",
+]
+
+[[package]]
+name = "codex-daemon-cutover"
+version = "0.180.0"
+dependencies = [
+ "pretty_assertions",
+ "serde",
 ]
 
 [[package]]
@@ -5254,6 +5267,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-restart-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-rmcp-client"
 version = "0.180.0"
 dependencies = [
@@ -5814,6 +5831,7 @@ dependencies = [
  "codex-arg0",
  "codex-backend-client",
  "codex-build-info",
+ "codex-cli-replacement",
  "codex-cloud-config",
  "codex-command-results",
  "codex-config",
@@ -5847,6 +5865,7 @@ dependencies = [
  "codex-realtime-webrtc",
  "codex-reconnect-policy",
  "codex-release-status",
+ "codex-restart-policy",
  "codex-rmcp-client",
  "codex-rollout",
  "codex-sandboxing",
