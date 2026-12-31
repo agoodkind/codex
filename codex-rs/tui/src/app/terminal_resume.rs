@@ -3,7 +3,6 @@
 
 use std::io::Write;
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,48 +10,13 @@ use super::thread_events::ThreadEventAttachment;
 use crate::reactive::Task;
 use crate::session_state::ConfirmedPermissions;
 use crate::session_state::ThreadSessionState;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use codex_protocol::ThreadId;
 use codex_protocol::models::PermissionProfile;
-use codex_utils_absolute_path::AbsolutePathBuf;
+use codex_terminal_resume::Installation;
+pub(crate) use codex_terminal_resume::Launch;
+use codex_terminal_resume::Probe;
+use codex_terminal_resume::Registration;
 use codex_utils_path_uri::PathUri;
-use sha2::Digest as _;
-use sha2::Sha256;
-
-// Stay within the minimum full sequence size supported by OSC 7577 terminals.
-const MAX_REPORT_BYTES: usize = 2048;
-const FRAMING_BYTES: usize = "\x1b]7577;:mac=\x1b\\".len() + 64;
-const MANAGED_CLI_FROM_HOME: &str = ".codex/packages/agoodkind/current/bin/codex";
-
-#[derive(Clone, derive_more::Debug)]
-#[debug("Launch([redacted])")]
-pub(crate) struct Launch {
-    token: String,
-    executable: AbsolutePathBuf,
-    user_home: Option<PathBuf>,
-    no_daemon: bool,
-}
-
-impl Launch {
-    fn new(token: String, executable: &AbsolutePathBuf, no_daemon: bool) -> Option<Self> {
-        if !cfg!(unix)
-            || executable.as_path().to_str()?.contains(char::is_control)
-            || !(22..=64).contains(&token.len())
-            || !token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        {
-            return None;
-        }
-        Some(Self {
-            token,
-            executable: executable.clone(),
-            user_home: dirs::home_dir(),
-            no_daemon,
-        })
-    }
-}
 
 impl crate::Cli {
     /// Use the same canonical executable the CLI retained for daemon management.
@@ -60,7 +24,12 @@ impl crate::Cli {
         self.terminal_resume = token
             .filter(|_| crate::terminal_capabilities::can_report_program_resume())
             .and_then(|token| {
-                Launch::new(token, self.daemon_cli_executable.as_ref()?, self.no_daemon)
+                Launch::new(
+                    token,
+                    self.daemon_cli_executable.as_ref()?,
+                    self.no_daemon,
+                    dirs::home_dir(),
+                )
             });
     }
 }
@@ -97,17 +66,8 @@ impl WriteAccess {
     fn allows_installation(&self, exe: &Path, user_home: Option<&Path>) -> Option<()> {
         let cwd = std::fs::canonicalize(self.server.cwd.to_abs_path().ok()?).ok()?;
         let project = codex_git_utils::get_git_repo_root(&cwd);
-        if project.as_ref().is_some_and(|root| exe.starts_with(root)) {
-            return None;
-        }
-        // At home, only the managed CLI can share the chat's working directory.
-        let managed_home_session = exe == cwd.join(MANAGED_CLI_FROM_HOME)
-            && user_home
-                .and_then(|home| std::fs::canonicalize(home).ok())
-                .is_some_and(|home| home == cwd);
-        if !managed_home_session && exe.starts_with(&cwd) {
-            return None;
-        }
+        let home = user_home.and_then(|home| std::fs::canonicalize(home).ok());
+        let policy = Installation::check(exe, &cwd, project.as_deref(), home.as_deref())?;
         for root in &self.server.roots {
             // Optional workspace directories may not exist yet.
             let root = root.to_abs_path().ok()?;
@@ -117,67 +77,34 @@ impl WriteAccess {
                 .ok()?
                 .then(|| root.canonicalize());
             let canonical_root = canonical_root.transpose().ok()?;
-            if managed_home_session
-                && (root.as_path() == cwd || canonical_root.as_deref() == Some(cwd.as_path()))
-            {
-                continue;
-            }
-            if exe.starts_with(&root) || canonical_root.is_some_and(|root| exe.starts_with(root)) {
-                return None;
-            }
+            policy.check_root(root.as_path(), canonical_root.as_deref())?;
         }
-        // [ag] Report a full-access chat only when both permission profiles agree.
-        if self.server.profile == PermissionProfile::Disabled && self.local.is_none() {
-            return Some(());
-        }
-        for profile in std::iter::once(&self.server.profile).chain(&self.local) {
-            let policy = profile.file_system_sandbox_policy();
-            if policy.has_full_disk_write_access()
-                || policy.can_write_local_path_with_cwd(exe, &cwd)
-                || policy.can_write_local_path_with_cwd(exe.parent()?, &cwd)
-            {
-                return None;
-            }
-        }
-        Some(())
+        policy.check_permissions(&self.server.profile, self.local.as_ref())
     }
 }
 
 pub(crate) struct Reporter {
-    launch: Launch,
-    path: Option<PathBuf>,
+    registration: Registration,
     grants: Vec<WriteAccess>,
-    watching: bool,
     probe: Option<Task<bool>>,
-    eligible: bool,
-    reported: Option<(ThreadId, PathUri)>,
-    invalidated: bool,
 }
 
 impl Reporter {
     pub(crate) fn new(launch: Launch) -> Box<Self> {
         Box::new(Self {
-            launch,
-            path: None,
+            registration: Registration::new(launch),
             grants: Vec::new(),
-            watching: false,
             probe: None,
-            eligible: false,
-            reported: None,
-            invalidated: false,
         })
     }
 
-    // [ag] Only the private restart socket may transfer this pane's credential.
     pub(super) fn restart_token(&self) -> String {
-        self.launch.token.clone()
+        self.registration.restart_token()
     }
 
     pub(crate) fn invalidate(&mut self) {
-        self.invalidated = true;
-        self.path = None;
+        self.registration.invalidate();
         self.probe = None;
-        self.eligible = false;
     }
 
     pub(super) async fn update_from_app(&mut self, app: &super::App, writer: &mut impl Write) {
@@ -195,13 +122,9 @@ impl Reporter {
                 running |= store.active_turn_id().is_some();
                 grants.push(WriteAccess::for_session(store.session.as_ref()?)?);
             }
-            // A running turn can still write to roots removed from the next turn.
-            // Only keep an existing registration with unchanged grants.
-            let registered = self.reported.as_ref().map(|(id, _)| *id);
-            if running && (self.grants != grants || registered != Some(parent.thread_id)) {
-                return None;
-            }
-            Some(parent)
+            self.registration
+                .accepts(parent.thread_id, running, self.grants != grants)
+                .then_some(parent)
         });
         if self.grants != grants {
             self.grants = grants;
@@ -221,16 +144,14 @@ impl Reporter {
         writer: &mut impl Write,
     ) {
         let path = session.and_then(|s| s.rollout_path.as_deref());
-        if path != self.path.as_deref() || (!self.eligible && !self.watching && has_activity) {
-            self.path = path.map(Path::to_owned);
-            self.watching = has_activity;
-            self.eligible = false;
-            // Drop the previous result and clear its record while checking the new context.
-            self.probe = self.path.clone().map(|path| {
-                let executable = self.launch.executable.clone();
-                let user_home = self.launch.user_home.clone();
+        match self.registration.probe(path, has_activity) {
+            Probe::Keep => {}
+            Probe::Cancel => self.probe = None,
+            Probe::Check(path) => {
+                let executable = self.registration.executable().to_owned();
+                let user_home = self.registration.user_home().map(Path::to_owned);
                 let grants = self.grants.clone();
-                Task::spawn(async move {
+                self.probe = Some(Task::spawn(async move {
                     // A blank composer needs just one check. Once the first
                     // turn or rename arrives the writer may still be flushing.
                     let mut delay = Duration::from_millis(100);
@@ -258,17 +179,18 @@ impl Reporter {
                         tokio::time::sleep(delay).await;
                         delay = (delay * 2).min(Duration::from_secs(30));
                     }
-                })
-            });
+                }));
+            }
         }
         let desired = session
-            .filter(|_| self.eligible)
+            .filter(|_| self.registration.eligible())
             .map(|s| (s.thread_id, &s.cwd));
         self.publish(desired, writer);
     }
 
     pub(super) async fn check_save(&mut self) -> Option<()> {
-        self.eligible = Task::take(&mut self.probe).await?;
+        self.registration
+            .checked(Task::take(&mut self.probe).await?);
         Some(())
     }
 
@@ -277,54 +199,13 @@ impl Reporter {
     }
 
     fn publish(&mut self, target: Option<(ThreadId, &PathUri)>, writer: &mut impl Write) {
-        let reported = self.reported.as_ref().map(|(target, cwd)| (*target, cwd));
-        if reported == target && (!self.invalidated || target.is_none()) {
-            return;
-        }
-        let time = chrono::Utc::now().timestamp();
-        if time <= 0 {
-            return;
-        }
-        let pid = std::process::id();
-        let mut body = format!("pid={pid}:time={time}:");
-        if let Some((thread_id, cwd)) = target {
-            // Let resume choose its backend again unless the launch disabled the daemon.
-            let id = thread_id.to_string();
-            body.push_str("argv=");
-            // [ag] The terminal can match the program name against its resume rules.
-            STANDARD.encode_string("codex", &mut body);
-            let flag = self.launch.no_daemon.then_some("--no-daemon");
-            for arg in ["resume", &id].into_iter().chain(flag) {
-                body.push(',');
-                STANDARD.encode_string(arg, &mut body);
-            }
-            // The UUID is sufficient to resume. Omit the optional directory if
-            // it cannot be represented or would make the terminal drop the report.
-            if let Ok(path) = cwd.to_abs_path()
-                && let Some(path) = path.as_path().to_str()
-                && !path.contains(char::is_control)
-            {
-                let encoded = STANDARD.encode(path);
-                if FRAMING_BYTES + body.len() + ":cwd=".len() + encoded.len() <= MAX_REPORT_BYTES {
-                    body.push_str(":cwd=");
-                    body.push_str(&encoded);
-                }
-            }
-        } else {
-            body.push_str("clear=1");
-        }
-        // Only the SHA-256 digest of "body:token" goes on the terminal with the body.
-        let mac = Sha256::new_with_prefix(&body)
-            .chain_update(b":")
-            .chain_update(&self.launch.token)
-            .finalize();
-        let report = format!("\x1b]7577;{body}:mac={mac:x}\x1b\\");
-        if report.len() <= MAX_REPORT_BYTES
+        if let Some(report) =
+            self.registration
+                .report(target, chrono::Utc::now().timestamp(), std::process::id())
             && writer.write_all(report.as_bytes()).is_ok()
             && writer.flush().is_ok()
         {
-            self.reported = target.map(|(target, cwd)| (target, cwd.clone()));
-            self.invalidated = false;
+            self.registration.published(target);
         }
     }
 }

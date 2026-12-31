@@ -41,6 +41,7 @@ members = [
     "command-results",
     "image-preview",
     "status-format",
+    "terminal-resume",
     "transcript-format",
     "connectors",
     "config",
@@ -238,6 +239,7 @@ codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
 codex-image-preview = { path = "image-preview" }
 codex-status-format = { path = "status-format" }
+codex-terminal-resume = { path = "terminal-resume" }
 codex-transcript-format = { path = "transcript-format" }
 codex-config = { path = "config" }
 codex-connectors = { path = "connectors" }

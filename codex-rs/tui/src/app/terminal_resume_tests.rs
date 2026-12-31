@@ -4,15 +4,27 @@ use super::*;
 #[cfg(unix)]
 use crate::app::tests::test_thread_session;
 #[cfg(unix)]
+use base64::Engine;
+#[cfg(unix)]
+use base64::engine::general_purpose::STANDARD;
+#[cfg(unix)]
+use codex_terminal_resume::MANAGED_CLI_FROM_HOME;
+#[cfg(unix)]
+use codex_terminal_resume::MAX_REPORT_BYTES;
+#[cfg(unix)]
+use codex_utils_absolute_path::AbsolutePathBuf;
+#[cfg(unix)]
 use futures::FutureExt;
 #[cfg(unix)]
 use pretty_assertions::assert_eq;
 
+#[cfg(unix)]
 const TOKEN: &str = "test-pane-token-0123456789";
 
+#[cfg(unix)]
 fn launch(token: String, path: &Path) -> Option<Launch> {
     let exe = AbsolutePathBuf::from_absolute_path_checked(path).unwrap();
-    Launch::new(token, &exe, /*no_daemon*/ true)
+    Launch::new(token, &exe, /*no_daemon*/ true, None)
 }
 
 #[test]
@@ -21,27 +33,6 @@ fn restore_requires_the_default_codex_home() -> std::io::Result<()> {
     assert!(uses_default_home(&home.path().join(".codex"), home.path()));
     assert!(!uses_default_home(&home.path().join("other"), home.path()));
     Ok(())
-}
-
-#[cfg(not(unix))]
-#[test]
-fn resume_requires_platform_executable_checks() {
-    assert!(launch(TOKEN.into(), &std::env::current_exe().unwrap()).is_none());
-}
-
-#[cfg(unix)]
-#[test]
-fn validates_the_native_path_and_redacts_the_token() {
-    use std::os::unix::ffi::OsStrExt;
-    let exe = Path::new("/opt/installed cli/codex");
-    for value in ["short".into(), "a".repeat(65), format!("{TOKEN}:")] {
-        assert!(launch(value, exe).is_none());
-    }
-    assert!(launch(TOKEN.into(), Path::new("/opt/invalid\npath")).is_none());
-    let invalid = std::ffi::OsStr::from_bytes(b"/opt/\xff");
-    assert!(launch(TOKEN.into(), Path::new(invalid)).is_none());
-    let valid = launch(TOKEN.into(), exe).unwrap();
-    assert!(!format!("{valid:?}").contains(TOKEN));
 }
 
 #[cfg(unix)]
@@ -81,8 +72,8 @@ async fn ag_osc_7577_reports_saved_threads_per_full_access_pane() -> color_eyre:
     let project = tempfile::tempdir()?;
     let bin = tempfile::tempdir()?;
     let exe = bin.path().canonicalize()?.join("codex");
-    let mut client = launch(TOKEN.into(), &exe).unwrap();
-    client.no_daemon = false;
+    let exe = AbsolutePathBuf::from_absolute_path_checked(&exe).unwrap();
+    let client = Launch::new(TOKEN.into(), &exe, /*no_daemon*/ false, None).unwrap();
     let mut left = Reporter::new(client.clone());
     let mut right = Reporter::new(client);
     let first = full_access_chat(project.path()).await?;
@@ -142,9 +133,15 @@ async fn ag_resume_reports_a_saved_home_chat_from_the_managed_cli() -> color_eyr
         Arc::make_mut(chat.confirmed_permissions.as_mut().unwrap()).roots = roots;
         chat.thread_id.to_string()
     };
-    let mut client = launch(TOKEN.into(), &home.join(MANAGED_CLI_FROM_HOME)).unwrap();
-    client.user_home = Some(home.clone());
-    client.no_daemon = false;
+    let exe =
+        AbsolutePathBuf::from_absolute_path_checked(home.join(MANAGED_CLI_FROM_HOME)).unwrap();
+    let client = Launch::new(
+        TOKEN.into(),
+        &exe,
+        /*no_daemon*/ false,
+        Some(home.clone()),
+    )
+    .unwrap();
     let mut reporter = Reporter::new(client);
     let mut output = Vec::new();
     reporter.update_from_app(&app, &mut output).await;

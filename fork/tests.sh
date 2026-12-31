@@ -25,6 +25,7 @@ readonly BUILD_ARGS=(
     -p codex-tui
     -p codex-image-preview
     -p codex-status-format
+    -p codex-terminal-resume
     -p codex-transcript-format
     -p codex-app-server
     -p codex-app-server-daemon

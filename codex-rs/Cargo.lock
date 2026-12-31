@@ -5509,6 +5509,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-terminal-resume"
+version = "0.180.0"
+dependencies = [
+ "base64 0.22.1",
+ "codex-protocol",
+ "codex-utils-absolute-path",
+ "codex-utils-path-uri",
+ "derive_more 2.1.1",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "codex-test-binary-support"
 version = "0.180.0"
 dependencies = [
@@ -5684,6 +5696,7 @@ dependencies = [
  "codex-statsig",
  "codex-status-format",
  "codex-terminal-detection",
+ "codex-terminal-resume",
  "codex-thread-store",
  "codex-transcript-format",
  "codex-uds",
