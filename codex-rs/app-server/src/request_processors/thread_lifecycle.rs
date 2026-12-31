@@ -656,7 +656,7 @@ async fn start_listener(
                         None
                     };
                     let follow_up = independent_work::candidate(
-                        &event.msg, &thread_state, &outgoing_for_task, conversation_id,
+                        &event.msg, &outgoing_for_task, conversation_id,
                     ).await;
                     apply_bespoke_event_handling(
                         event,
