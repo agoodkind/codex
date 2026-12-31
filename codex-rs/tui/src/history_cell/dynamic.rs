@@ -52,6 +52,15 @@ impl DynamicToolCallCell {
         &self.call_id
     }
 
+    // [ag] Read status and interruption together for transcript counters.
+    pub(crate) fn completion(&self) -> (DynamicToolCallStatus, bool) {
+        let data = self
+            .data
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (data.status.clone(), data.interrupted)
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.data
             .read()

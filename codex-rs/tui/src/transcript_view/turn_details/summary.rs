@@ -32,6 +32,12 @@ impl ToolGroup {
     }
 
     pub(super) fn header(&self, arrow: &str) -> HyperlinkLine {
+        if arrow == "▾"
+            && self.call_count > 1
+            && let Some(line) = self.brief.as_ref().and_then(|b| b.expanded())
+        {
+            return line;
+        }
         self.render_header(arrow, false)
     }
 
@@ -63,6 +69,12 @@ impl ToolGroup {
             line.push_span(Span::raw(label.clone()).bold().underlined(), Some(url));
         }
         Some(Box::new(line))
+    }
+
+    pub(super) fn result_line(&self, numbers_only: bool) -> HyperlinkLine {
+        let mut line = HyperlinkLine::default();
+        self.heading().write(&mut line, "▸", numbers_only);
+        line
     }
 
     fn render_header(&self, arrow: &str, numbers_only: bool) -> HyperlinkLine {

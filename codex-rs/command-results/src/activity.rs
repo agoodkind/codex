@@ -279,9 +279,49 @@ fn describe(argv: &[&str], depth: u8) -> Option<Outcome> {
         "curl" => read("ran curl"),
         "pgrep" => read("searched processes"),
         "ps" => read("listed processes"),
+        "df" if matches!(args,[path] | ["-h",path] if identifier(path) && path.starts_with('/')) => {
+            read("checked disk space").shortened(
+                read("checked")
+                    .name(args.last()?.rsplit('/').next()?)
+                    .text(" space"),
+            )
+        }
         "df" => read("checked disk space"),
+        "which"
+            if !args.is_empty() && args.iter().all(|s| identifier(s) && !s.starts_with('-')) =>
+        {
+            read("looked up executable").shortened(
+                read(if args.len() == 1 {
+                    "located"
+                } else {
+                    "checked"
+                })
+                .name(&args.join(", ")),
+            )
+        }
         "which" => read("looked up executable"),
+        "ffprobe"
+            if args
+                .last()
+                .is_some_and(|s| identifier(s) && !s.starts_with('-')) =>
+        {
+            read("inspected media")
+                .shortened(read("inspected").name(args.last()?.rsplit('/').next()?))
+        }
         "ffprobe" => read("inspected media"),
+        "ffmpeg"
+            if option(args, &["-frames:v"]) == Some("1")
+                && let Some(input) = option(args, &["-i"]).filter(|s| identifier(s))
+                && let Some(at) = option(args, &["-ss"]).filter(|s| s.parse::<f64>().is_ok()) =>
+        {
+            read("processed media").shortened(
+                read("extracted")
+                    .name(input.rsplit('/').next()?)
+                    .text(" frame at ")
+                    .name(at)
+                    .text("s"),
+            )
+        }
         "ffmpeg" => read("processed media"),
         "cargo" | "go" | "npm" | "pnpm" | "yarn" | "bun" | "docker" | "tofu" | "terraform"
             if matches!(
@@ -305,6 +345,21 @@ fn describe(argv: &[&str], depth: u8) -> Option<Outcome> {
             ) =>
         {
             read("ran").name(&format!("{program} {op}"))
+        }
+        "rustfmt"
+            if args.iter().filter(|s| s.ends_with(".rs")).count() == 1
+                && args
+                    .last()
+                    .is_some_and(|s| s.ends_with(".rs") && identifier(s)) =>
+        {
+            read("ran").name("rustfmt").shortened(
+                read(if args.contains(&"--check") {
+                    "checked formatting of"
+                } else {
+                    "formatted"
+                })
+                .name(args.last()?.rsplit('/').next()?),
+            )
         }
         "rustfmt" | "gofmt" | "tflint" | "actionlint" | "ruff" | "eslint" => {
             read("ran").name(program)

@@ -460,19 +460,19 @@ If Codex cannot match the card to a task, it shows **Automation details unavaila
 
 Codex hides the background terminal count during a turn. Use `/ps` to inspect running commands or `/stop` to close them. When the turn finishes or stops early, Codex shows the number of terminals still running above the input box.
 
-In full-screen chat, Codex keeps each collapsed command group on one line. Once the heading shows **Ran 3 commands**, starting another command leaves the count in place. When that command succeeds, the count increases to four. Each redraw includes all results that arrived since the previous redraw.
+In full-screen chat, Codex keeps each collapsed command group on one line. Starting another command leaves the completed summary in place. Each redraw includes the results that arrived since the previous redraw.
 
-Codex groups repeated actions in the order they first appeared. For example, if two file lookups fail and a formatting command succeeds between them, the heading reads **Tried 2 commands and ran cargo fmt**. Two worktree creations followed by 24 other calls appear as **Created 2 worktrees, ran 24 tools**. The heading shows up to two results and counts additional calls or results separately.
+Codex displays actions in order and reserves room for counts. When another target would wrap the row, Codex adds a count such as **Read chatwidget.rs, +10 more**. A failure count includes failures among those additional calls. If two Git lookups fail and a formatting command succeeds between them, the heading reads **Ran 3 commands, 2 failed**. Codex reports rejected and interrupted calls separately.
 
 Open a group to see the command count and each action. Open an action to see the original command. Open the command to read its output. Codex omits the last arrow when a successful command prints nothing or repeats the action label, including quotes around a branch name. Extra lines and errors remain available.
 
-When a command fails without a more specific result, open the group to see what Codex tried to do and the exit code. For example, **Tried to view missing-demo-file.txt at HEAD (exit 128)** means Git could not read that file at the current commit. Open the command to read Git's error.
+When a group includes failures, open it to see which commands succeeded and which failed. Open a failed command to read its output and exit status.
 
-Some commands use nonzero exit codes for ordinary results. A collapsed heading shows the action, such as **Searched files** or **Checked CI**. When GitHub cannot identify a pull request for the current branch, Codex shows `gh pr view`. Open the group to see the result. A diagnostic can include a short reason such as **path not found** or **permission denied**.
+Some commands use nonzero exit codes for ordinary results. Codex excludes empty searches, pending checks and differences between files from the failure count. When GitHub reports that a branch lacks a pull request, Codex shows the branch, as in **Checked PR for feat/delegation-mode**. If the output omits the branch, Codex keeps `gh pr view`.
 
 Codex reads literal parts of a command without expanding wildcards or evaluating shell expressions. If a command redirects output, the heading can show the log filename. Codex does not read that file to guess why the command failed.
 
-When a wrapper identifies the operation, Codex can show it alongside the environment. For example, a command inside a Parallels VM can show **Tried to run PowerShell in a Parallels VM**. A Ruff report from `uv run` can show **Ruff found 2 errors**.
+Expanded details can identify the environment and the reported error. For example, a Ruff report from `uv run` can show **Ruff found 2 errors**.
 
 Codex recognizes renamed Rust test programs when the reported totals agree with the number of tests that started. It also distinguishes a shell permission error from a program that started and then reported a panic, an exception or a missing library. If the command stops without an explanation, the heading shows only what Codex can verify.
 
@@ -483,8 +483,8 @@ Codex combines related actions in the heading. For example, when Git creates a d
 | Operation | Example heading |
 | --- | --- |
 | Commit | Committed **a1b2c3** to **feature/login** |
-| GitHub push with one open pull request | Pushed to **#42 Add login**, ran 6 tools |
-| GitHub push when the title would wrap | Pushed to **PR #42**, ran 6 tools |
+| GitHub push with one open pull request | Pushed to **#42 Add login**, +6 more |
+| GitHub push when the title would wrap | Pushed to **PR #42**, +6 more |
 | GitHub push without a unique match | Pushed to **feature/login** |
 | Merge | Merged **origin/main** into **feature/login** |
 | Rebase | Rebased **feature/login** from **develop** onto **main** |
@@ -494,8 +494,8 @@ Codex combines related actions in the heading. For example, when Git creates a d
 | Rex capture | Read terminal output |
 | File copy | Copied **before.json** to **after.json** |
 | Pull request edit | Added label to **acme/widgets#42** |
-| Two pull request edits | Updated the descriptions of **acme/widgets#42** and **#43**, ran 6 tools |
-| Pull request lookup | Viewed **acme/widgets#42** |
+| Two pull request edits | Updated **acme/widgets#42**, **#43**, +6 more |
+| Pull request lookup | Viewed PR **#42** |
 | GitHub stack submission | Created PR **#41** in **acme/widgets** from branch **auth**, created PR **#42** in **acme/widgets** from branch **api** |
 | GitHub merge queue | Added PRs **#41** and **#42** to the merge queue for **main** |
 | GitHub checks | Checked **acme/widgets#42** |
@@ -503,7 +503,7 @@ Codex combines related actions in the heading. For example, when Git creates a d
 | GitHub issues and releases | Published release **acme/widgets v1.4.0** |
 | Graphite submission | Updated PR **acme/widgets#42** from branch **api** |
 | GitLab merge request | Created MR **acme/widgets!42** from branch **api** |
-| Test run | Ran **18** tests in **widgets** (17 passed, 1 failed), command failed (exit **101**) |
+| Failed test command | Ran **1** command, **1** failed |
 | Make build | Running **make build** in **widgets** |
 | Make dry run | Previewed **make check** in **widgets** |
 | Just recipe | Completed Just recipe **check** |
@@ -514,7 +514,7 @@ Codex combines related actions in the heading. For example, when Git creates a d
 
 Codex reads the command arguments and saved output. It links GitHub reviews when the result or repository option identifies the repository. It also recognizes GitHub REST API changes to pull requests. Reopening a chat uses the branch and any pull request details that Codex saved for that push. Codex does not contact GitHub when it reopens a chat.
 
-GitHub stack submissions can create pull requests, change their base branches, disable automatic merges, or mark drafts ready for review. Codex shows each confirmed change once. If a later step fails, the heading keeps the confirmed results and includes the command's exit code.
+GitHub stack submissions can create pull requests, change their base branches, disable automatic merges, or mark drafts ready for review. Codex shows each confirmed change once. If a later step fails, the heading keeps the confirmed results and counts the failed command once.
 
 Repeated lookups of one pull request share a single link in each group. When two results report matching pull request actions, Codex shows the action once and links both pull requests. Codex repeats the repository name only when the second pull request belongs to a different repository.
 
@@ -524,7 +524,7 @@ Codex uses pull request details from the current turn before checking its local 
 
 Make and Git worktree headings show the directory name. When two directories share a name in one turn, Codex adds parent directories unless the branch already distinguishes the worktrees. On narrow screens, Codex shortens the middle of long names. Click a directory to open it in the file viewer. Expand the group to see the original paths and arguments.
 
-Make headings show the targets while the command runs and the result when it finishes. A failed command includes the exit code. For test and check targets, Codex includes counts when it recognizes a test summary.
+Make headings show the targets while the command runs and the result when it finishes. Open a failed command to see its exit code. For test and check targets, Codex includes counts when it recognizes a test summary.
 
 Codex recognizes build and test results from Cargo, Go, Swift, npm, pnpm, Yarn, and Bun. It also recognizes pytest summaries. Test totals exclude skipped tests. Go reports package counts and identifies cached results separately. When Codex cannot identify a result, it keeps the ordinary command heading.
 
@@ -1154,7 +1154,8 @@ Fork Rust tests:
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Background terminals](../codex-rs/tui/src/chatwidget/tests/background_terminals.rs) | The test checks the count across turns, interruptions, restored terminals, and command exits. |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
-| [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check action order, repeated worktree and branch counts, rapid updates, and the position of earlier text while a command runs. |
+| [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check command order, failure totals, counter growth, rapid updates and the position of earlier text. |
+| [Group replay](../codex-rs/tui/src/transcript_view/turn_details/brief/replay.rs) | The optional local replay measures row height, width, abbreviated targets and counter changes at three terminal widths. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
 | [Command reports](../codex-rs/command-results/src/activity/reports.rs) | Tests check tool-specific diagnostics, test counts and stack overflows. |
 | [Runtime errors](../codex-rs/command-results/src/activity/reports/runtime.rs) | Tests cover process failures, missing packages, workspace dependency errors and incomplete startup reports. |

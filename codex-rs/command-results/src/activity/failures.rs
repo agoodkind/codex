@@ -6,7 +6,7 @@ pub(super) fn label(argv: &[&str], exit: i32, output: &str) -> Option<Outcome> {
     let (program, args) = argv.split_first()?;
     let program = program.rsplit('/').next()?;
     let output = output.trim();
-    let result = |verb| Outcome::new(Kind::Attempt, verb);
+    let result = |verb| Outcome::new(Kind::Observation, verb);
     let args = if program == "git" {
         git_args(args)?
     } else {
@@ -43,19 +43,35 @@ pub(super) fn label(argv: &[&str], exit: i32, output: &str) -> Option<Outcome> {
             );
         }
         ("gh", ["pr", "view", ..], 1) if output.starts_with("no pull requests found") => {
-            return Some(
-                result("found no matching pull request").shortened(read("").text("gh pr view")),
-            );
+            let branch = output
+                .lines()
+                .next()?
+                .strip_prefix("no pull requests found for branch \"")
+                .and_then(|s| s.strip_suffix('"'))
+                .filter(|s| identifier(s));
+            let heading = match branch {
+                Some(name) => read("checked PR for").name(name),
+                None => read("").text("gh pr view"),
+            };
+            return Some(result("found no matching pull request").shortened(heading));
         }
         ("gh", ["pr", "checks", ..], 8) => "pull request checks pending",
         ("gh", ["pr", "checks", ..], 1) if output.starts_with("no checks reported") => {
             "GitHub reported no checks"
         }
-        (_, _, 130) => "interrupted",
+        (_, _, 130) => return Some(Outcome::new(Kind::Attempt, "interrupted")),
         _ => "",
     };
     if !status.is_empty() {
         let detail = result(status);
+        if program == "which"
+            && !args.is_empty()
+            && args
+                .iter()
+                .all(|arg| identifier(arg) && !arg.starts_with('-'))
+        {
+            return Some(detail.shortened(read("checked").name(&args.join(", "))));
+        }
         let action = match status {
             "found no files" | "found no matches" => "searched files",
             "found no matching processes" => "checked processes",

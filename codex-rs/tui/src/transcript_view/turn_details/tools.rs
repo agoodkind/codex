@@ -101,7 +101,16 @@ impl TurnRow {
                 .cloned()
                 .unwrap_or(label);
             let title = label.clone();
-            let label = format!("{arrow} {}", label.replace(char::is_control, " "));
+            let state = self.marks().get(index).copied();
+            let label = if let (Some(call), Some(brief::State::Failed)) = (shell, state) {
+                crate::exec_command::strip_bash_lc_and_escape(&call.command).to_string()
+            } else if shell.is_some() && state == Some(brief::State::Done) {
+                label.strip_prefix("Ran ").unwrap_or(&label).to_owned()
+            } else {
+                label
+            };
+            let marker = state.map_or("", brief::State::mark);
+            let label = format!("{arrow} {marker}{}", label.replace(char::is_control, " "));
             if index != 0 {
                 body.control(key.clone(), label);
             } else if nested {
@@ -115,6 +124,18 @@ impl TurnRow {
             let input_id = format!("input:{key}");
             let show_input = opened.contains(&input_id);
             if let Some(call) = shell {
+                if state == Some(brief::State::Failed) && (nested || group.is_none()) {
+                    if let Some(details) = cell.tool_details(index, body_width, true) {
+                        // A clipped control alone cannot show the complete command.
+                        if let Some(input) = details.input
+                            && input.len() > 1
+                        {
+                            body.append(input, bidi_layout);
+                        }
+                        body.append(details.output, bidi_layout);
+                    }
+                    continue;
+                }
                 let raw = crate::exec_command::strip_bash_lc_and_escape(&call.command);
                 let hidden = call.duration.is_some()
                     && call.output.as_ref().is_some_and(|o| {

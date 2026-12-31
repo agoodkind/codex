@@ -63,7 +63,7 @@ fn ag_tool_updates_keep_the_command_count_in_place() {
         );
     }
     assert_eq!(pending, before);
-    assert!(after.contains("called"), "{after}");
+    assert!(after.contains("+1 more"), "{after}");
 }
 
 #[test]
@@ -71,8 +71,8 @@ fn ag_closed_lookups_show_the_action_or_command() {
     for (script, output, heading) in [
         (
             "gh pr view",
-            "no pull requests found for branch topic",
-            "gh pr view",
+            "no pull requests found for branch \"feat/delegation-mode\"",
+            "Checked PR for feat/delegation-mode",
         ),
         ("rg needle src", "", "Searched files"),
         ("pgrep missing", "", "Checked processes"),
@@ -92,17 +92,16 @@ fn ag_closed_lookups_show_the_action_or_command() {
         ));
         let mut cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(lookup)];
         let mut view = TranscriptView::default();
+        view.sync_turn_details(&cells, true, None);
         assert_eq!(
-            parked_screen(&mut view, &cells, None).trim(),
+            text(&render(&mut view, &cells, 90, 8)).trim(),
             format!("▸ {heading}")
         );
         cells.insert(0, command("pwd", "pwd", ""));
         let mut group = TranscriptView::default();
-        let mixed = parked_screen(&mut group, &cells, None);
-        assert!(
-            mixed.contains(&format!("Ran pwd and {}", heading.to_ascii_lowercase())),
-            "{mixed}"
-        );
+        group.sync_turn_details(&cells, true, None);
+        let mixed = text(&render(&mut group, &cells, 90, 8));
+        assert!(mixed.contains(&format!("Ran pwd, {heading}")), "{mixed}");
     }
     let searches = [command("search", "gh search prs widgets", "[]")];
     let mut view = TranscriptView::default();
@@ -110,6 +109,114 @@ fn ag_closed_lookups_show_the_action_or_command() {
         parked_screen(&mut view, &searches, None).trim(),
         "▸ Searched PRs"
     );
+}
+
+#[test]
+fn ag_active_reads_and_committed_history_show_the_same_targets_and_counters() {
+    use codex_shell_command::parse_command::parse_command;
+    let read = |name: &str| vec!["cat".to_string(), name.to_string()];
+    let command = read("README.md");
+    let mut cell = new_active_exec_command(
+        "0".into(),
+        command.clone(),
+        parse_command(&command),
+        CommandExecutionSource::Agent,
+        None,
+        false,
+    );
+    let mut view = TranscriptView::default();
+    for i in 0..=10 {
+        let id = i.to_string();
+        if i > 0 {
+            let command = read(&format!("file-{i}.md"));
+            assert!(cell.add_call(
+                id.clone(),
+                command.clone(),
+                parse_command(&command),
+                CommandExecutionSource::Agent,
+                None
+            ));
+            let pending = parked_screen(&mut view, &[], Some(&cell));
+            if i == 10 {
+                assert_eq!(pending.trim(), "▸ Read README.md, +9 more");
+            }
+        }
+        assert!(cell.complete_call(&id, CommandOutput::new(0, "content".into()), Duration::ZERO));
+    }
+    let complete = parked_screen(&mut view, &[], Some(&cell));
+    assert_eq!(complete.trim(), "▸ Read README.md, +10 more");
+    assert_eq!(parked_screen(&mut view, &[Arc::new(cell)], None), complete);
+}
+
+#[test]
+fn ag_ordinary_exit_codes_keep_the_lookup_target() {
+    for (command, code, output, expected) in [
+        (
+            "gh pr checks 42",
+            8,
+            "test\tpending\t0\thttps://example.org",
+            "Checked PR #42",
+        ),
+        (
+            "which vhs ffmpeg ttyd",
+            1,
+            "/bin/vhs\n/bin/ffmpeg\nttyd not found",
+            "Checked vhs, ffmpeg, ttyd",
+        ),
+        ("git diff --quiet", 1, "", "Compared files"),
+        (
+            "git show HEAD:missing",
+            128,
+            "fatal: missing path",
+            "Ran 1 command, 1 failed",
+        ),
+    ] {
+        let mut cell = new_active_exec_command(
+            "id".into(),
+            vec!["zsh".into(), "-lc".into(), command.into()],
+            Vec::new(),
+            CommandExecutionSource::Agent,
+            None,
+            false,
+        );
+        assert!(cell.complete_call(
+            "id",
+            CommandOutput::new(code, output.into()),
+            Duration::ZERO
+        ));
+        let cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(cell)];
+        let mut view = TranscriptView::default();
+        view.sync_turn_details(&cells, true, None);
+        assert_eq!(
+            text(&render(&mut view, &cells, 80, 6)).trim(),
+            format!("▸ {expected}")
+        );
+    }
+}
+
+#[test]
+fn ag_later_failure_keeps_the_visible_prefix_and_counts_once() {
+    let mut cells = vec![command(
+        "long",
+        &format!("tool {}", "長い名前".repeat(24)),
+        "",
+    )];
+    for i in 0..9 {
+        cells.push(command(&i.to_string(), "cat other.txt", ""));
+    }
+    cells.push(failed("missing", "one"));
+    for width in [48, 80, 120] {
+        let mut view = TranscriptView::default();
+        view.sync_turn_details(&cells[..10], true, None);
+        let before = text(&render(&mut view, &cells[..10], width, 8));
+        let prefix = before
+            .trim_end()
+            .strip_suffix(", +9 more")
+            .expect("counter after the original command");
+        view.sync_turn_details(&cells, true, None);
+        let after = text(&render(&mut view, &cells, width, 8));
+        assert_eq!(after.trim_end(), format!("{prefix}, +10 more, 1 failed"));
+    }
 }
 
 #[test]
@@ -157,7 +264,7 @@ fn ag_completed_runs_increment_in_place() {
 }
 
 #[test]
-fn ag_count_repeated_changes_in_their_first_slot() {
+fn ag_repeated_worktrees_keep_their_targets_and_count_hidden_commands() {
     let mut cells = vec![
         command(
             "tree1",
@@ -176,7 +283,7 @@ fn ag_count_repeated_changes_in_their_first_slot() {
     view.sync_turn_details(&cells, true, None);
     let mixed = text(&render(&mut view, &cells, 92, 16));
     assert!(
-        mixed.contains("Created 2 worktrees and 2 branches"),
+        mixed.contains("Created worktree rust-drain, Created branch example, +2 more"),
         "{mixed}"
     );
     let mut hidden = vec![
@@ -186,8 +293,8 @@ fn ag_count_repeated_changes_in_their_first_slot() {
     hidden.extend([cells[1].clone(), cells[3].clone()]);
     let mut more = TranscriptView::default();
     more.sync_turn_details(&hidden, true, None);
-    let screen = text(&render(&mut more, &hidden, 100, 16));
-    assert!(screen.contains("ran 2 tools"), "{screen}");
+    let screen = text(&render(&mut more, &hidden, 81, 16));
+    assert!(screen.contains("+2 more"), "{screen}");
     cells.remove(3);
     cells.remove(1);
     for index in 0..24 {
@@ -195,9 +302,9 @@ fn ag_count_repeated_changes_in_their_first_slot() {
     }
     let mut view = TranscriptView::default();
     view.sync_turn_details(&cells, true, None);
-    let closed = text(&render(&mut view, &cells, 70, 36));
+    let closed = text(&render(&mut view, &cells, 80, 36));
     assert!(
-        closed.contains("Created 2 worktrees, ran 24 tools"),
+        closed.contains("Created worktrees rust-drain, rust-transfer, +24 more"),
         "{closed}"
     );
     let pending = new_active_exec_command(
@@ -213,7 +320,7 @@ fn ag_count_repeated_changes_in_their_first_slot() {
     assert_eq!(parked_screen(&mut live, &cells, Some(&pending)), before);
     let y = closed
         .lines()
-        .position(|s| s.contains("Created 2"))
+        .position(|s| s.contains("Created worktrees"))
         .unwrap();
     assert!(view.toggle_disclosure_at(&cells, 4, y as u16));
     let open = text(&render(&mut view, &cells, 90, 36));
@@ -235,10 +342,10 @@ fn ag_command_groups_update_in_first_seen_order() {
     ];
     let mut view = TranscriptView::default();
     for (n, expected) in [
-        (1, "Tried to view one at HEAD"),
-        (2, "Tried to view one at HEAD and ran cargo fmt"),
-        (3, "Tried 2 commands and ran cargo fmt"),
-        (4, "Tried 2 commands and ran 2 commands"),
+        (1, "Ran 1 command, 1 failed"),
+        (2, "Ran 2 commands, 1 failed"),
+        (3, "Ran 3 commands, 2 failed"),
+        (4, "Ran 4 commands, 2 failed"),
     ] {
         view.sync_turn_details(&cells[..n], true, None);
         let screen = text(&render(&mut view, &cells[..n], 90, 15));
@@ -253,20 +360,16 @@ fn ag_command_groups_update_in_first_seen_order() {
     let order = vec![cells[1].clone(), cells[0].clone(), cells[3].clone()];
     reverse.sync_turn_details(&order, true, None);
     let closed = text(&render(&mut reverse, &order, 90, 15));
-    assert!(
-        closed.contains("Ran 2 commands and tried to view one at HEAD"),
-        "{closed}"
-    );
-    let row = closed.lines().position(|s| s.contains("Ran 2")).unwrap() as u16;
+    assert!(closed.contains("Ran 3 commands, 1 failed"), "{closed}");
+    let row = closed.lines().position(|s| s.contains("Ran 3")).unwrap() as u16;
     assert!(reverse.toggle_disclosure_at(&order, 4, row));
     let open = text(&render(&mut reverse, &order, 90, 15));
     assert!(
-        open.find("Ran cargo fmt").unwrap()
-            < open.find("Tried to view one at HEAD (exit 128)").unwrap(),
+        open.find("✓ cargo fmt").unwrap() < open.find("✗ git show HEAD:one").unwrap(),
         "{open}"
     );
     assert!(
-        open.find("Tried to view").unwrap() < open.find("Ran cargo check").unwrap(),
+        open.find("✗ git show HEAD:one").unwrap() < open.find("✓ cargo check").unwrap(),
         "{open}"
     );
 }
@@ -282,14 +385,11 @@ fn ag_queued_results_match_individual_updates_on_the_next_frame() {
     let mut view = TranscriptView::default();
     view.sync_turn_details(&cells[..2], true, None);
     let first = text(&render(&mut view, &cells[..2], 42, 14));
-    assert!(first.contains("Tried to view one"), "{first}");
+    assert!(first.contains("Ran 1 command, 1 failed"), "{first}");
     view.sync_turn_details(&cells[..3], true, None);
     view.sync_turn_details(&cells, true, None);
     let combined = text(&render(&mut view, &cells, 42, 14));
-    assert!(
-        combined.contains("Tried 2 commands and ran cargo fmt"),
-        "{combined}"
-    );
+    assert!(combined.contains("Ran 3 commands, 2 failed"), "{combined}");
     assert_eq!(
         first.lines().position(|s| s.contains("Previous answer")),
         combined.lines().position(|s| s.contains("Previous answer"))
@@ -297,4 +397,114 @@ fn ag_queued_results_match_individual_updates_on_the_next_frame() {
     let mut replay = TranscriptView::default();
     replay.sync_turn_details(&cells, true, None);
     assert_eq!(text(&render(&mut replay, &cells, 42, 14)), combined);
+}
+
+#[test]
+fn ag_both_counters_grow_without_displacing_the_first_target() {
+    let mut cells = vec![command("first", "cat ClusterStatePathService.java", "")];
+    let mut view = TranscriptView::default();
+    let mut first = Vec::new();
+    for i in 0usize..=1000 {
+        if i > 0 {
+            cells.push(failed(&format!("bad-{i}"), "missing"));
+        }
+        if !matches!(i, 0 | 1 | 9 | 10 | 99 | 100 | 999 | 1000) {
+            continue;
+        }
+        view.sync_turn_details(&cells, true, None);
+        for (j, w) in [48, 80, 120].into_iter().enumerate() {
+            let frame = text(&render(&mut view, &cells, w, 5));
+            let heading = frame.trim_end();
+            if i == 0 {
+                assert!(heading.starts_with("    ▸ Read Cluste"), "{frame}");
+                assert!(heading.ends_with(".java"), "{frame}");
+                first.push(heading.to_owned());
+            } else {
+                let n = if i == 1000 {
+                    "1k".to_owned()
+                } else {
+                    i.to_string()
+                };
+                let hidden = if j == 0 {
+                    i
+                } else {
+                    i.saturating_sub(if j == 1 { 1 } else { 3 })
+                };
+                if hidden > 0 {
+                    let hidden = if hidden == 1000 {
+                        "1k".to_owned()
+                    } else {
+                        hidden.to_string()
+                    };
+                    assert!(heading.contains(&format!(", +{hidden} more")), "{heading}");
+                }
+                assert!(
+                    heading.starts_with(&first[j]) && heading.ends_with(&format!(", {n} failed")),
+                    "{frame}"
+                );
+            }
+            assert_eq!(heading.lines().count(), 1);
+        }
+    }
+}
+
+#[test]
+fn ag_rejected_and_interrupted_calls_are_separate_from_failure_totals() {
+    let mut cells = vec![failed("bad", "missing")];
+    for (id, status, exit) in [
+        (
+            "denied",
+            codex_app_server_protocol::CommandExecutionStatus::Declined,
+            1,
+        ),
+        (
+            "stop",
+            codex_app_server_protocol::CommandExecutionStatus::Failed,
+            130,
+        ),
+    ] {
+        let mut cell = new_active_exec_command(
+            id.into(),
+            vec!["pwd".into()],
+            vec![],
+            CommandExecutionSource::Agent,
+            None,
+            false,
+        );
+        assert!(cell.complete_call(
+            id,
+            CommandOutput::from_execution(status, Some(exit), CommandExecutionSource::Agent, None),
+            Duration::ZERO
+        ));
+        cells.push(Arc::new(cell));
+    }
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    assert_eq!(
+        text(&render(&mut view, &cells, 100, 8)).trim(),
+        "▸ Ran 1 command, 1 rejected, 1 interrupted, 1 failed"
+    );
+}
+
+#[test]
+fn ag_mcp_failure_is_counted_once_and_keeps_its_tool_name() {
+    let mut tool = crate::history_cell::McpToolCallCell::new(
+        "call".into(),
+        crate::history_cell::McpInvocation {
+            server: "demo".into(),
+            tool: "lookup".into(),
+            arguments: None,
+            environment_id: None,
+        },
+        false,
+    );
+    tool.complete(Duration::ZERO, Err("unavailable".into()));
+    let cells: Vec<Arc<dyn HistoryCell>> = vec![command("pwd", "pwd", ""), Arc::new(tool)];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    let frame = text(&render(&mut view, &cells, 100, 8));
+    assert!(
+        frame.contains("Ran pwd, Called demo.lookup, 1 failed"),
+        "{frame}"
+    );
 }

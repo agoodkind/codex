@@ -12,7 +12,7 @@ use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
 use codex_protocol::models::MessagePhase;
 
-mod brief; // [ag] Update one compact row in first-seen action order.
+pub(super) mod brief; // [ag] Update one compact row in first-seen action order.
 pub(super) mod directories; // [ag] Show the shortest distinct directory labels.
 mod related; // [ag] Combine confirmed operations in collapsed headings.
 mod summary; // [ag] Format tool names and command results.
@@ -27,6 +27,7 @@ pub(crate) enum TurnRow {
     Tools(Arc<ToolGroup>),
     Member {
         distance: usize,
+        marks: Vec<brief::State>,
         command: Option<String>,
         additional: Vec<String>,
     },
@@ -69,7 +70,7 @@ impl TurnRow {
         if command.is_some()
             && let Some(cell) = cell
             && (expanded || group.is_none())
-            && tools::uses_details(cell)
+            && (tools::uses_details(cell) || !self.marks().is_empty())
         {
             return self.tool_layout(cell, width, expanded, auxiliary, bidi_layout, opened);
         }
@@ -125,16 +126,14 @@ impl TurnRow {
         if expanded {
             return layout.with_group_header(group.header("▾"), !group.summary.outcomes.is_empty());
         }
+        if let Some(brief) = &group.brief {
+            return layout.with_command_summary(Arc::clone(brief));
+        }
         let heading = group.collapsed_heading();
-        if group.brief.is_none()
-            && let Some(short) = group.short_push_header("▸")
-        {
+        if let Some(short) = group.short_push_header("▸") {
             return layout.with_push_header(heading, short);
         }
-        layout.with_group_header(
-            heading,
-            group.brief.is_some() || !group.summary.outcomes.is_empty(),
-        )
+        layout.with_group_header(heading, !group.summary.outcomes.is_empty())
     }
 }
 
@@ -162,7 +161,9 @@ struct Entry {
 
 #[derive(Clone, Default)]
 pub(crate) struct ToolGroup {
-    brief: Option<String>,
+    brief: Option<Arc<brief::Brief>>,
+    slots: Vec<Option<usize>>,
+    worktrees: Vec<related::Checkout>,
     anchor: Option<usize>,
     members: Vec<(usize, usize)>,
     command: Option<String>,
@@ -193,9 +194,6 @@ fn summary_ids(cell: &dyn HistoryCell) -> Vec<String> {
 
 impl ToolGroup {
     fn collapsed_heading(&self) -> HyperlinkLine {
-        if let Some(label) = &self.brief {
-            return format!("▸ {label}").into();
-        }
         let search = self
             .last_call
             .as_deref()
@@ -237,7 +235,6 @@ impl ToolGroup {
             if group.ids.is_empty() {
                 group.ids.push("work:Live".into());
             }
-            group.brief = brief::collect(&group, cells);
             group.reconcile(cells);
             rows[anchor].row = Some(TurnRow::Tools(Arc::new(group)));
         }
@@ -259,6 +256,7 @@ impl TurnDetails {
         &mut self,
         cells: &[Arc<dyn HistoryCell>],
         latest: bool,
+        active: Option<&dyn HistoryCell>,
         links: &mut push_links::Links,
         snapshot: Option<&ViewSnapshot>,
     ) {
@@ -426,6 +424,16 @@ impl TurnDetails {
                         .summary
                         .record(names, calls.last().filter(|_| running));
                 }
+                if exec.is_some() {
+                    let mut slot = group.summary.outcomes.len();
+                    group.slots.extend((0..calls.len()).rev().map(|i| {
+                        summarized.contains(&i).then(|| {
+                            let current = slot;
+                            slot += 1;
+                            current
+                        })
+                    }));
+                }
                 group.summary.outcomes.extend(outcomes.into_iter().rev());
                 group.declined += exec.map_or(0, ExecCell::declined_count);
                 if let Some(exec) = exec
@@ -458,6 +466,7 @@ impl TurnDetails {
                 continue;
             };
             let group = Arc::make_mut(group);
+            let mut marks = brief::collect(group, cells, active);
             for id in group.ids.iter_mut().rev() {
                 if !id.starts_with("summary:") {
                     continue;
@@ -501,6 +510,7 @@ impl TurnDetails {
                 let command = command_id((member, id));
                 tail[member - index - 1].row = Some(TurnRow::Member {
                     distance: member - index,
+                    marks: marks.remove(&member).unwrap_or_default(),
                     command,
                     additional: additional((member, id)),
                 });
@@ -655,6 +665,7 @@ impl TranscriptView {
             details.index_turn(
                 &cells[start..end],
                 end == cells.len(),
+                active,
                 &mut self.push_links,
                 snapshot,
             );

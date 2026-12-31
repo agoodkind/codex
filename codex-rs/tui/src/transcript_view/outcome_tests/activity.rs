@@ -25,11 +25,9 @@ fn ag_failed_lookup_identifies_the_file_and_revision() {
     let mut view = TranscriptView::default();
     view.sync_turn_details(&cells, true, None);
     let screen = |view: &mut TranscriptView| strip_osc8(&text(&render(view, &cells, 112, 16)));
-    let title = "Tried to view missing-demo-file.txt at HEAD (exit 128)";
     for needle in [
-        "Ran cargo fmt and tried to view missing-demo-file.txt at HEAD",
-        title,
-        "git show HEAD:missing-demo-file.txt",
+        "Ran 2 commands, 1 failed",
+        "✗ git show HEAD:missing-demo-file.txt",
     ] {
         let s = screen(&mut view);
         assert!(!s.contains("fatal:"), "{s}");
@@ -112,7 +110,10 @@ fn ag_count_inspections_individually_when_the_heading_shows_a_change() {
     let mut view = TranscriptView::default();
     view.sync_turn_details(&cells, true, None);
     let screen = strip_osc8(&text(&render(&mut view, &cells, 112, 15)));
-    assert!(screen.contains("Copied a to b, ran 2 tools"), "{screen}");
+    assert!(
+        screen.contains("Checked for whitespace errors, Checked src status, Copied a to b"),
+        "{screen}"
+    );
 }
 
 #[test]
@@ -195,4 +196,46 @@ fn ag_preserves_extra_output() {
         label,
         "Switched to branch 'other'"
     ));
+}
+
+#[test]
+fn ag_checkout_keeps_the_visible_worktree_when_the_branch_is_hidden() {
+    let cells = vec![
+        in_dir(
+            "add",
+            "git worktree add --detach ../widgets HEAD",
+            "/work/src",
+            "",
+        ),
+        in_dir(
+            "branch",
+            "git branch demo/coverage HEAD",
+            "/work/widgets",
+            "",
+        ),
+        in_dir(
+            "switch",
+            "git switch demo/coverage",
+            "/work/widgets",
+            "Switched to branch 'demo/coverage'",
+        ),
+    ];
+    for width in [48, 80] {
+        let mut view = TranscriptView::default();
+        view.sync_turn_details(&cells[..2], true, None);
+        let before = strip_osc8(&text(&render(&mut view, &cells[..2], width, 8)));
+        assert!(before.contains(", +1 more"), "{before}");
+        view.sync_turn_details(&cells, true, None);
+        let after = strip_osc8(&text(&render(&mut view, &cells, width, 8)));
+        assert_eq!(after, before.replace("+1 more", "+2 more"));
+        let wide = strip_osc8(&text(&render(&mut view, &cells, 120, 8)));
+        assert!(
+            wide.contains("Created worktree widgets for new branch demo/coverage"),
+            "{wide}"
+        );
+        assert_eq!(
+            strip_osc8(&text(&render(&mut view, &cells, width, 8))),
+            after
+        );
+    }
 }

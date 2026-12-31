@@ -86,7 +86,7 @@ impl Turn {
     }
 }
 
-fn label(op: &Outcome) -> String {
+pub(super) fn label(op: &Outcome) -> String {
     let mut title = op.verb.to_owned();
     if !title.is_empty() && !op.parts.is_empty() {
         title.push(' ')

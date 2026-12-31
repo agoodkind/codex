@@ -23,6 +23,7 @@ fn tool_group_keeps_only_the_last_label_from_the_newest_cell() {
         details.index_turn(
             cells,
             /*latest*/ true,
+            /*active*/ None,
             &mut Default::default(),
             /*snapshot*/ None,
         );

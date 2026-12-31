@@ -3,6 +3,21 @@ pub(super) fn label(args: &[&str]) -> Option<Outcome> {
     let (op, args) = args.split_first()?;
     Some(match *op {
         "status" => read("checked working tree status"),
+        "diff" if matches!(args, [range] if range.ends_with("...HEAD") && identifier(range)) => {
+            read("viewed changes")
+                .shortened(read("compared HEAD with").name(args[0].trim_end_matches("...HEAD")))
+        }
+        "diff" if matches!(args, ["--", path] | ["--check" | "--stat", "--", path] if identifier(path)) =>
+        {
+            let name = args.last()?.rsplit('/').next()?;
+            match args[0] {
+                "--check" => read("checked for whitespace errors")
+                    .shortened(read("checked").name(name).text(" whitespace")),
+                "--stat" => read("viewed change statistics")
+                    .shortened(read("summarized").name(name).text(" changes")),
+                _ => read("viewed changes").shortened(read("diffed").name(name)),
+            }
+        }
         "diff" => read(if args.contains(&"--check") {
             "checked for whitespace errors"
         } else if args.contains(&"--stat") {
@@ -26,6 +41,11 @@ pub(super) fn label(args: &[&str]) -> Option<Outcome> {
                 read("viewed Git object")
             }
         }
+        "log" if matches!(args,[range, "--oneline"] | ["--oneline",range] | [range] if range.ends_with("..HEAD") && identifier(range)) =>
+        {
+            let base = args.iter().find_map(|s| s.strip_suffix("..HEAD"))?;
+            read("viewed commit history").shortened(read("listed commits since").name(base))
+        }
         "log" => read(if args.contains(&"-1") {
             "viewed latest commit"
         } else {
@@ -33,7 +53,12 @@ pub(super) fn label(args: &[&str]) -> Option<Outcome> {
         }),
         "add" if !args.is_empty() && !args.contains(&"-n") => {
             let paths = operands(args, &[]);
-            if paths.len() > 1 && paths.iter().all(|p| !p.contains(['*', '?']) && *p != ".") {
+            if let [path] = paths.as_slice()
+                && identifier(path)
+            {
+                change("staged changes").shortened(change("staged").name(path))
+            } else if paths.len() > 1 && paths.iter().all(|p| !p.contains(['*', '?']) && *p != ".")
+            {
                 change("staged").name(&format!("{} paths", paths.len()))
             } else {
                 change("staged changes")

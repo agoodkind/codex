@@ -7,17 +7,22 @@ use super::command_results::Kind;
 use super::command_results::Part;
 use std::path::PathBuf;
 
+#[derive(Clone)]
+pub(super) struct Checkout {
+    pub tree: usize,
+    pub branch: Option<usize>,
+    pub switch: usize,
+    pub relation: &'static str,
+    pub name: String,
+}
+
 impl ToolGroup {
     pub(super) fn reconcile(&mut self, cells: &[Arc<dyn HistoryCell>]) {
         let results = &mut self.summary.outcomes;
         if results.is_empty() || self.call_count < 2 {
             return;
         }
-        let has_result = results
-            .iter()
-            .flatten()
-            .any(|op| op.kind != Kind::Inspection);
-        let mut slots = (0..results.len()).rev();
+        let mut slots = self.slots.iter().rev().copied();
         let mut detached: Option<(usize, PathBuf)> = None;
         let mut created: Option<(usize, String)> = None;
         let mut previous = None;
@@ -33,9 +38,7 @@ impl ToolGroup {
             };
             for call in exec.iter_calls().filter(|c| !c.is_user_shell_command()) {
                 let output = call.output.as_ref();
-                let slot = output
-                    .and_then(|o| o.activity.label.get())
-                    .and_then(|_| slots.next());
+                let slot = slots.next().flatten();
                 let Some(o) = output.filter(|o| o.exit_code == Some(0)) else {
                     detached = None;
                     created = None;
@@ -50,10 +53,6 @@ impl ToolGroup {
                     previous = None;
                     continue;
                 };
-                if has_result && op.kind == Kind::Inspection {
-                    previous = None;
-                    continue;
-                }
                 let Some(cwd) = o.activity.cwd.as_ref() else {
                     previous = None;
                     continue;
@@ -106,13 +105,13 @@ impl ToolGroup {
                         } else {
                             " for branch "
                         };
-                        results[tree][0]
-                            .parts
-                            .extend([Part::Text(relation), Part::Name(branch)]);
-                        results[i].clear();
-                        if let Some((j, _)) = prior {
-                            results[j].clear()
-                        }
+                        self.worktrees.push(Checkout {
+                            tree,
+                            branch: prior.map(|(slot, _)| slot),
+                            switch: i,
+                            relation,
+                            name: branch,
+                        });
                     }
                     ("removed worktree" | "moved worktree", _) => {
                         detached = None;
@@ -135,13 +134,6 @@ impl ToolGroup {
                 }
                 previous = Some((i, cwd));
             }
-        }
-        // Count routine lookups separately when the group reports a confirmed result.
-        if has_result {
-            results.retain(|r| r.first().is_none_or(|op| op.kind != Kind::Inspection));
-        }
-        if self.brief.is_none() {
-            super::brief::combine_changes(results);
         }
     }
 }
@@ -247,6 +239,19 @@ fn join_inspections(
 ) -> Option<super::command_results::Outcome> {
     let (verb, mut parts, first) = inspection(left)?;
     let (other, second, last) = inspection(right)?;
+    if left.compact.is_some()
+        || right.compact.is_some()
+        || matches!(
+            left.verb,
+            "checked working tree status" | "listed worktrees"
+        )
+        || matches!(
+            right.verb,
+            "checked working tree status" | "listed worktrees"
+        )
+    {
+        return None;
+    }
     if verb != other || (parts == second && first == last) {
         return None;
     }
