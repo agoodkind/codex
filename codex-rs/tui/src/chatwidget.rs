@@ -701,7 +701,6 @@ pub(crate) struct ChatWidget {
     running_commands: HashMap<String, RunningCommand>,
     pub(crate) collab_agent_metadata: Arc<HashMap<ThreadId, AgentMetadata>>,
     pending_collab_spawn_requests: HashMap<String, multi_agents::SpawnRequestSummary>,
-    pub(crate) live_pushes: HashSet<String>, // [ag] Only live commands can trigger GitHub requests.
     suppressed_exec_calls: HashSet<String>,
     skills_all: Vec<SkillMetadata>,
     skills_initial_state: Option<HashMap<PathUri, bool>>,
@@ -1346,8 +1345,7 @@ impl ChatWidget {
         {
             self.refresh_terminal_title();
         }
-        self.tick_continuation();
-        self.tick_provider_limits();
+        self.tick_fork();
         self.refresh_status_line_if_workspace_headline_due();
         self.refresh_thread_usage_if_settlement_due();
         self.refresh_terminal_program_status();
@@ -1745,11 +1743,8 @@ impl ChatWidget {
     }
 
     /// Merge the real session info cell with any placeholder header to avoid double boxes.
-    fn apply_session_info_cell(&mut self, mut cell: history_cell::SessionInfoCell) {
-        // [ag] Scope the header to the server and conversation that created it.
-        if let (Some(owner), Some(id)) = (self.view_id().backend_id, self.thread_id()) {
-            cell.set_update_status(self.app_event_tx.header_update_status(owner.thread(id)));
-        }
+    fn apply_session_info_cell(&mut self, cell: history_cell::SessionInfoCell) {
+        let cell = self.scope_session_header(cell);
         let mut session_info_cell = Some(Box::new(cell) as Box<dyn HistoryCell>);
         let merged_header = if let Some(active) = self.transcript.take_active_cell() {
             if active

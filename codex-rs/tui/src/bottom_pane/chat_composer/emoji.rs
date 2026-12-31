@@ -9,7 +9,7 @@ use crate::dot::reactions::CHOICES;
 use crate::keymap::ListAction;
 use crate::style::selection_style;
 use crate::style::shortcut_hud_style;
-use codex_utils_fuzzy_match::fuzzy_match;
+use codex_emoji_completion::search;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -31,57 +31,15 @@ pub(super) struct EmojiPopup {
 }
 
 fn token(textarea: &TextArea) -> Option<(Range<usize>, &str)> {
-    let end = textarea.cursor();
-    let word = textarea.text()[..end].rsplit(char::is_whitespace).next()?;
-    let query = word.strip_prefix(':')?;
-    let range = end - word.len()..end;
-    if textarea.is_vim_normal_mode()
-        || !query
-            .bytes()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'+' | b'-'))
-        || textarea
-            .text_element_ranges_overlapping(range.clone())
-            .next()
-            .is_some()
-    {
+    if textarea.is_vim_normal_mode() {
         return None;
     }
-    Some((range, query))
-}
-
-fn search(query: &str) -> Vec<&'static Emoji> {
-    if query.is_empty() {
-        return CHOICES
-            .iter()
-            .filter_map(|(glyph, ..)| emojis::get(glyph))
-            .collect();
-    }
-    let mut matches = Vec::new();
-    for emoji in emojis::iter() {
-        let variants = emoji.skin_tones().into_iter().flatten().skip(1);
-        for entry in std::iter::once(emoji).chain(variants) {
-            let common = CHOICES.iter().find(|(glyph, ..)| *glyph == entry.as_str());
-            let aliases = common.into_iter().flat_map(|(_, label, aliases)| {
-                std::iter::once(*label).chain(aliases.split_whitespace())
-            });
-            let terms = entry
-                .shortcodes()
-                .chain(std::iter::once(entry.name()))
-                .chain(aliases);
-            let best = terms
-                .filter(|term| term.len() >= query.len())
-                .filter_map(|term| {
-                    fuzzy_match(term, query)
-                        .map(|(_, score)| (!term.eq_ignore_ascii_case(query), score))
-                })
-                .min();
-            if let Some(score) = best {
-                matches.push((score, common.is_none(), entry));
-            }
-        }
-    }
-    matches.sort_by_key(|&(score, uncommon, _)| (score, uncommon));
-    matches.into_iter().map(|(_, _, entry)| entry).collect()
+    codex_emoji_completion::token(&textarea.text()[..textarea.cursor()], |range| {
+        textarea
+            .text_element_ranges_overlapping(range)
+            .next()
+            .is_some()
+    })
 }
 
 impl ChatComposer {
@@ -105,7 +63,7 @@ impl ChatComposer {
         {
             return;
         }
-        let matches = search(query);
+        let matches = search(query, CHOICES);
         let mut state = ScrollState::new();
         state.clamp_selection(matches.len());
         self.popups.active = if matches.is_empty() {

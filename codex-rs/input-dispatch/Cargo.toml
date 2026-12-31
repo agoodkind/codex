@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-input-dispatch"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_input_dispatch"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

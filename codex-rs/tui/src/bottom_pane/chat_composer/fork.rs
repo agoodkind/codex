@@ -23,6 +23,7 @@
 use super::*;
 use codex_app_server_protocol::McpCommand;
 use codex_prompt_suggestions::ComposerSuggestions;
+use codex_prompt_suggestions::RepeatGuard;
 
 #[derive(Default)]
 pub(in crate::bottom_pane) struct ForkState {
@@ -32,7 +33,7 @@ pub(in crate::bottom_pane) struct ForkState {
     // Tap targets for the visible suggestion.
     pub(super) suggestion_rows: std::cell::RefCell<Vec<Rect>>,
     pub(super) suggestion_reserved: HashMap<KeyCode, KeymapContextSet>,
-    pub(super) suggestion_accepted: Option<KeyCode>,
+    pub(super) suggestion_repeat: RepeatGuard,
     // Only the main composer receives a thread's MCP catalog.
     pub(super) mcp_commands: Option<Vec<McpCommand>>,
     pub(in crate::bottom_pane) stashed_draft: Option<ComposerDraft>,
@@ -40,25 +41,32 @@ pub(in crate::bottom_pane) struct ForkState {
 
 impl ForkState {
     pub(super) fn release_key(&mut self, key: KeyEvent) {
-        if self.suggestion_accepted == Some(key.code) {
-            self.suggestion_accepted = None;
-        }
+        self.suggestion_repeat
+            .release(crate::prompt_suggestions::accept_key(key.code));
     }
 
-    /// Ignore repeats of the key that accepted a suggestion.
     pub(super) fn ignores_repeat(&mut self, key: KeyEvent) -> bool {
-        if self.suggestion_accepted == Some(key.code)
-            && key.modifiers.is_empty()
-            && (key.kind == KeyEventKind::Repeat || key.code == KeyCode::Tab)
-        {
-            return true;
-        }
-        self.suggestion_accepted = None;
-        false
+        let unmodified =
+            crate::prompt_suggestions::accept_key(key.code).filter(|_| key.modifiers.is_empty());
+        self.suggestion_repeat
+            .suppress(unmodified, key.kind == KeyEventKind::Repeat)
     }
 }
 
 impl ChatComposer {
+    /// [ag] Integrate an asynchronous response to an Up/Down lookup.
+    pub(crate) fn on_thread_history_response(
+        &mut self,
+        thread_id: ThreadId,
+        log_id: u64,
+        entries: Option<Vec<(usize, String)>>,
+    ) -> bool {
+        let response =
+            self.history
+                .on_thread_entries_response(thread_id, log_id, entries, &self.app_event_tx);
+        self.apply_history_response(response)
+    }
+
     /// Remove the attached element, leaving typed text that resembles its label intact.
     pub(in crate::bottom_pane) fn remove_draft_image(
         &mut self,

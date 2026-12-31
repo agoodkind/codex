@@ -39,3 +39,24 @@ fn ag_stale_mobile_owner_cannot_enable_space_for_a_new_request() {
     second.store(true, Ordering::Relaxed);
     assert!(keys.accepts(AcceptKey::Space));
 }
+
+#[test]
+fn ag_suggestion_repeat_guard_preserves_fresh_keystrokes() {
+    let mut guard = RepeatGuard::default();
+    guard.accept(AcceptKey::Tab);
+    assert!(guard.suppress(Some(AcceptKey::Tab), false));
+    guard.release(Some(AcceptKey::Right));
+    assert!(guard.suppress(Some(AcceptKey::Tab), true));
+    guard.release(Some(AcceptKey::Tab));
+    assert!(!guard.suppress(Some(AcceptKey::Tab), false));
+
+    for key in [AcceptKey::Right, AcceptKey::Space] {
+        guard.accept(key);
+        assert!(guard.suppress(Some(key), true));
+        assert!(!guard.suppress(Some(key), false));
+        assert!(!guard.suppress(Some(key), true));
+        guard.accept(key);
+        assert!(!guard.suppress(None, false));
+        assert!(!guard.suppress(Some(key), true));
+    }
+}

@@ -1297,19 +1297,6 @@ impl ChatComposer {
         self.apply_history_response(response)
     }
 
-    /// [ag] Integrate an asynchronous response to an Up/Down lookup.
-    pub(crate) fn on_thread_history_response(
-        &mut self,
-        thread_id: ThreadId,
-        log_id: u64,
-        entries: Option<Vec<(usize, String)>>,
-    ) -> bool {
-        let response =
-            self.history
-                .on_thread_entries_response(thread_id, log_id, entries, &self.app_event_tx);
-        self.apply_history_response(response)
-    }
-
     /// Recalled entries use [`Self::apply_history_entry`] so cursor placement remains aligned with
     /// keyboard history recall semantics.
     fn apply_history_response(&mut self, response: HistoryEntryResponse) -> bool {
@@ -3030,9 +3017,7 @@ impl ChatComposer {
         let id = self.draft.textarea.insert_element(insert_text);
 
         let mention = if path.is_some_and(crate::mention_codec::is_mcp_command_path) {
-            insert_text
-                .strip_prefix('$')
-                .map(|name| ('$', name.to_string()))
+            mcp_picker::mention_token(insert_text)
         } else if path
             .and_then(crate::task_mentions::valid_thread_path)
             .is_some()
@@ -3700,8 +3685,7 @@ impl ChatComposer {
         if self.handle_empty_prompt_shortcut(&key_event) {
             return (InputResult::None, true);
         }
-        if key_hint::plain(KeyCode::Esc).is_press(key_event) && self.has_manual_suggestion() {
-            self.cancel_manual_suggestion();
+        if self.cancel_manual_on_escape(key_event) {
             return (InputResult::None, true);
         }
         if self.draft.is_bash_mode && key_event.code == KeyCode::Esc {
@@ -5097,9 +5081,10 @@ impl ChatComposer {
                 textarea_is_empty = false;
             }
         }
-        if self.render_prompt_suggestion(textarea_rect, buf, options) {
-            // [ag] The suggestion replaces the placeholder.
-        } else if !options.unfocused && (!self.draft.input_enabled || textarea_is_empty) {
+        if !self.render_prompt_suggestion(textarea_rect, buf, options)
+            && !options.unfocused
+            && (!self.draft.input_enabled || textarea_is_empty)
+        {
             let text = if self.draft.input_enabled {
                 self.empty_placeholder().to_string()
             } else {

@@ -7,6 +7,7 @@ pub use cache::Start;
 pub use cache::TurnSuggestion;
 use codex_protocol::ThreadId;
 pub use codex_suggestion_input::AcceptKey;
+pub use codex_suggestion_input::RepeatGuard;
 pub use codex_suggestion_input::SuggestionKeys;
 pub use codex_suggestion_input::mobile_block_owner;
 pub use codex_suggestion_policy::Eligibility;

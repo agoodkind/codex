@@ -26,7 +26,7 @@ impl ChatWidget {
         } = item
             && command.contains("push")
         {
-            self.live_pushes.insert(id.clone());
+            self.fork.live_pushes.insert(id.clone());
         }
     }
 }
@@ -73,7 +73,7 @@ impl TranscriptView {
                 receive,
             });
         }
-        links.live.extend(chat.live_pushes.drain());
+        links.live.extend(chat.fork.live_pushes.drain());
         let mut changed = false;
         if let Some(ctx) = &mut links.context {
             while let Ok((key, review)) = ctx.receive.try_recv() {

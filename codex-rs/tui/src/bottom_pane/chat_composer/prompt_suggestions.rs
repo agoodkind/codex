@@ -18,6 +18,14 @@ impl ChatComposer {
         self.fork.suggestions.has_manual_suggestion()
     }
 
+    pub(super) fn cancel_manual_on_escape(&mut self, key: KeyEvent) -> bool {
+        if !key_hint::plain(KeyCode::Esc).is_press(key) || !self.has_manual_suggestion() {
+            return false;
+        }
+        self.cancel_manual_suggestion();
+        true
+    }
+
     pub(super) fn cancel_manual_suggestion(&mut self) {
         self.fork.suggestions.cancel_manual_suggestion();
     }
@@ -108,9 +116,12 @@ impl ChatComposer {
             return true;
         }
         if key.kind == KeyEventKind::Press
-            && self.fork.suggestions.automatic().is_some_and(|suggestion| {
-                crate::prompt_suggestions::accepts(&suggestion.keys, key.code)
-            })
+            && let Some(accepted) = crate::prompt_suggestions::accept_key(key.code)
+            && self
+                .fork
+                .suggestions
+                .automatic()
+                .is_some_and(|suggestion| suggestion.keys.accepts(accepted))
             && !self
                 .fork
                 .suggestion_reserved
@@ -128,7 +139,7 @@ impl ChatComposer {
                 })
             && self.accept_visible_prompt_suggestion()
         {
-            self.fork.suggestion_accepted = Some(key.code);
+            self.fork.suggestion_repeat.accept(accepted);
             return true;
         }
         false

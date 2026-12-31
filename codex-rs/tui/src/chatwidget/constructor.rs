@@ -280,7 +280,6 @@ impl ChatWidget {
             running_commands: HashMap::new(),
             collab_agent_metadata: Arc::default(),
             pending_collab_spawn_requests: HashMap::new(),
-            live_pushes: HashSet::new(),
             suppressed_exec_calls: HashSet::new(),
             last_unified_wait: None,
             unified_exec_wait_streak: None,

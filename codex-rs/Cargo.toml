@@ -43,8 +43,10 @@ members = [
     "daemon-cutover",
     "daemon-lifecycle",
     "daemon-updates",
+    "emoji-completion",
     "handoff-policy",
     "image-preview",
+    "input-dispatch",
     "offline-input",
     "pane-policy",
     "prompt-suggestions",
@@ -269,8 +271,10 @@ codex-cli-replacement = { path = "cli-replacement" }
 codex-daemon-cutover = { path = "daemon-cutover" }
 codex-daemon-lifecycle = { path = "daemon-lifecycle" }
 codex-daemon-updates = { path = "daemon-updates" }
+codex-emoji-completion = { path = "emoji-completion" }
 codex-handoff-policy = { path = "handoff-policy" }
 codex-image-preview = { path = "image-preview" }
+codex-input-dispatch = { path = "input-dispatch" }
 codex-offline-input = { path = "offline-input" }
 codex-pane-policy = { path = "pane-policy" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
