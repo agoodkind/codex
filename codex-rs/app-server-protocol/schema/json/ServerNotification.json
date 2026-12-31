@@ -3501,6 +3501,9 @@
       "description": "Initial collaboration mode to use when the TUI starts.",
       "enum": [
         "plan",
+        "delegation",
+        "delegation_files",
+        "delegation_web",
         "default"
       ],
       "type": "string"

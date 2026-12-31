@@ -31,12 +31,11 @@ impl Session {
             return;
         }
         let data = &self.services.thread_extension_data;
-        match mode {
-            ModeKind::Default => self.require_plan_reentry_confirmation(),
-            ModeKind::Plan => {
-                data.remove::<ConfirmPlanReentry>();
-                data.insert(DefaultEffort(previous.reasoning_effort()));
-            }
+        if mode == ModeKind::Plan {
+            data.remove::<ConfirmPlanReentry>();
+            data.insert(DefaultEffort(previous.reasoning_effort()));
+        } else {
+            self.require_plan_reentry_confirmation();
         }
     }
 
@@ -126,7 +125,7 @@ impl Session {
                     .insert(DefaultEffort(live.reasoning_effort()));
                 self.remember_mode_change(chat, mode);
             }
-            ModeKind::Default => {
+            _ if live.mode == ModeKind::Plan => {
                 mask.reasoning_effort = Some(thread_data.get::<DefaultEffort>().map_or_else(
                     || {
                         config
@@ -143,6 +142,7 @@ impl Session {
                     .or_else(|| mask.reasoning_effort.clone());
                 turn.extension_data.insert(ConfirmPlanReentry);
             }
+            _ => self.remember_mode_change(chat, mode),
         }
         let source = &config.original_config_do_not_use;
         let configured = |model: &str| {

@@ -60,7 +60,7 @@ where
         configured_cwd: None,
         pending_paste_newline: None,
         submission_pending: false,
-        mode_toggle: false,
+        mode_presses: 0,
         key_chord_matcher: Default::default(),
         key_chords: crate::keymap::RuntimeKeymap::defaults().chords.clone(),
     }
@@ -1088,7 +1088,7 @@ async fn startup_draft_waits_for_session_picker_before_accepting_input() {
     pump.flush_pending_events(&mut tui)
         .await
         .expect("ignore input before the session picker owns the screen");
-    assert!(!pump.mode_toggle);
+    assert_eq!(pump.mode_presses, 0);
     assert!(pump.bottom_pane.composer_is_empty());
     assert!(tui.terminal.viewport_area.is_empty());
 

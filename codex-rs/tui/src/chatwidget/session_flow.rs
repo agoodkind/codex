@@ -178,6 +178,7 @@ impl ChatWidget {
         let connector_scope_changed = previous_thread_id != Some(session.thread_id) || cwd_changed;
         self.thread_id = Some(session.thread_id);
         if previous_thread_id != self.thread_id {
+            self.restore_coordination();
             let storage = (!self.config.ephemeral).then(|| {
                 self.local_settings
                     .codex_home

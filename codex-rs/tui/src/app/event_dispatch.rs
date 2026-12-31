@@ -2161,6 +2161,11 @@ impl App {
             AppEvent::OpenReviewCustomPrompt => {
                 self.chat_widget.show_review_custom_prompt();
             }
+            AppEvent::SelectCoordination { thread_id, mask } => {
+                if self.chat_widget.thread_id() == Some(thread_id) {
+                    self.chat_widget.set_collaboration_mask_from_user_action(mask);
+                }
+            }
             AppEvent::SubmitUserMessageWithMode {
                 text,
                 collaboration_mode,

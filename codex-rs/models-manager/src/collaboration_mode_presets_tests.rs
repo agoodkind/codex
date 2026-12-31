@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 #[test]
 fn preset_names_use_mode_display_names() {
     let presets = builtin_collaboration_mode_presets();
-    let [plan, default] = presets.as_slice() else {
+    let [plan, default, ..] = presets.as_slice() else {
         panic!("expected Plan and Default presets");
     };
     assert_eq!(plan.name, ModeKind::Plan.display_name());

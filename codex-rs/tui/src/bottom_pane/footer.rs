@@ -76,6 +76,7 @@ pub(crate) struct FooterProps {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CollaborationModeIndicator {
     Plan,
+    Delegation(codex_protocol::config_types::ModeKind),
     Pending(codex_protocol::config_types::ModeKind),
 }
 
@@ -148,6 +149,9 @@ impl CollaborationModeIndicator {
         };
         match self {
             CollaborationModeIndicator::Plan => format!("Plan mode{suffix}"),
+            CollaborationModeIndicator::Delegation(mode) => {
+                format!("{}{suffix}", mode.display_name())
+            }
             CollaborationModeIndicator::Pending(mode) => {
                 format!("{} mode pending", mode.display_name())
             }

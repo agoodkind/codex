@@ -96,7 +96,7 @@ agent_reactions = false
 
 ### Questions
 
-Choose how Codex asks for a decision. These settings enable questions in both Plan and Default modes.
+Choose how Codex asks for a decision. These settings enable questions in Default, Plan, and Delegation modes.
 
 ```toml
 [tools.experimental_request_user_input]
@@ -117,15 +117,27 @@ Use **Shift+Left** or **Alt+Up** by default to open pending questions. Codex kee
 
 The waiting mode disables separate asynchronous messages. Progress updates remain available. Codex always waits for secret answers.
 
-## Switch between Plan and Default
+## Switch collaboration modes
 
-Press **Shift+Tab** in the composer to switch modes. During startup, Codex remembers each press and shows a pending selection. When a chat reopens, one press switches its saved mode. Two presses keep it. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
+Press **Shift+Tab** in the composer to cycle from Default to Plan to Delegation and back to Default. During startup, Codex counts each press and shows a pending selection. When a chat reopens, Codex starts the cycle from its saved mode. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
 
-During a turn, **Shift+Tab** switches either way. Enter `/plan` to select Plan directly. Tools already running finish. Codex skips calls from the previous reply that have not started and tells the model why. The next model request uses the selected mode. If the reply finishes the turn, Codex waits for another message.
+Enter `/plan` to select Plan directly or `/coordination` to choose a Delegation setting. Both commands and **Shift+Tab** work during a turn. Tools already running finish. Codex skips calls from the previous reply that have not started and tells the model why. The next model request uses the selected mode. If the reply finishes the turn, Codex waits for another message.
 
 If a prompt after `/plan` exceeds the input limit, Codex restores the draft with its plugin references. Shorten the prompt and press **Enter** to retry.
 
 An agent can call `enter_plan_mode` to start planning. Only the operator can switch back to Default. After the operator selects Default or approves implementation, Codex asks before the agent can return to Plan during that turn. Select **Enter Plan mode** or **Stay in Default**. Codex waits for this decision even when other questions run in the background.
+
+### Choose the main agent's tools
+
+Enter `/coordination` and select a setting to start Delegation. The main agent assigns substantial work to subagents, runs independent assignments in parallel, and reviews their results. Subagents use their normal tools and permissions. Only subagents can edit files or run commands in this mode.
+
+| Setting | What the main agent can do |
+| --- | --- |
+| Coordination only | Manage subagents, update the plan, and ask questions. |
+| File inspection | Also read text files, list directories, and search file contents. |
+| Web research | Also search the web when the provider and settings allow it. |
+
+New chats start with **Coordination only** when entering Delegation. The terminal remembers the selection for each saved chat, including after switching to another mode. If the model cannot start subagents, switch to Default or enable subagents.
 
 ## Choose a provider and model
 
@@ -1113,6 +1125,8 @@ Fork Rust tests:
 | [Steering with attachments](../codex-rs/tui/src/chatwidget/image_submission.rs) | `ag_handoff_preserves_a_late_image_steer`, `ag_handoff_preserves_image_steer_after_server_replacement` |
 | [Status menu](../codex-rs/tui/src/chatwidget/tests/status_command_tests.rs) | `ag_status_labels_the_side_chat_id_on_the_session_tab`, `ag_status_shows_the_server_running_this_conversation`, `ag_status_uses_rendered_usage_link_and_scrolls_wrapped_rows` |
 | [Status clicks and text selection](../codex-rs/tui/src/app/owned_transcript_tests.rs) | `ag_status_clicks_switch_tabs_and_copy_fields_while_drags_select_text` |
+| [Delegation tools](../codex-rs/core/src/tools/spec_plan/delegation/tests.rs) | `ag_delegation_limits_the_registry_even_with_code_mode` |
+| [Coordination picker](../codex-rs/tui/src/chatwidget/tests/coordination.rs) | `ag_coordination_remembers_the_choice_for_only_this_chat` |
 | [Startup mode selection](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_startup_shift_tab_applies_to_first_turn_in_restored_mode`, `ag_failed_live_startup_switch_keeps_cli_prompt_and_pending_draft` |
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |

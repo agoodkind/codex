@@ -120,6 +120,9 @@ use std::collections::btree_map::Entry;
 use std::sync::Arc;
 use tracing::instrument;
 
+// [ag] Build a separate registry for the coordinator.
+mod delegation;
+
 const IMAGEGEN_TOOL_NAME: &str = "imagegen";
 
 #[derive(Clone, Copy)]
@@ -198,6 +201,10 @@ pub(crate) fn build_tool_router(
     };
     step_store.insert_arc(Arc::clone(&tool_policy));
     let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&tool_policy));
+    let delegation = delegation::selection(turn_context, step_store);
+    if delegation.is_some() && tool_policy.dynamic_tools_only {
+        return Err(delegation::unavailable());
+    }
     if tool_policy.dynamic_tools_only {
         // Removing a built-in at runtime could expose a previously shadowed client handler.
         if !session.tool_policy.dynamic_tools_only {
@@ -235,6 +242,9 @@ pub(crate) fn build_tool_router(
         default_agent_type_description: &default_agent_type_description,
         wait_agent_timeouts: wait_agent_timeout_options(turn_context),
     };
+    if let Some(mode) = delegation {
+        return delegation::build(mode, session, step_store, context, registry);
+    }
     add_core_tool_sources(&context, &mut registry);
 
     let registered_mcp_tools = session.services.mcp_handler_cache.append_mcp_tools(
@@ -1476,8 +1486,19 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
         registry.add(EnvironmentInfoHandler);
     }
 
-    // The startup ceiling applies to the thread and every selected environment.
-    if context.tool_policy.require_managed_sandbox
+    if violates_sandbox_requirement(context) {
+        return;
+    }
+
+    add_shell_tools(context, registry);
+    add_mcp_resource_tools(context, registry);
+    add_core_utility_tools(context, registry, id_only_context);
+    add_collaboration_tools(context, registry);
+}
+
+// [ag] Apply the startup policy to both ordinary and coordinator tools.
+fn violates_sandbox_requirement(context: &CoreToolPlanContext<'_>) -> bool {
+    context.tool_policy.require_managed_sandbox
         && (!matches!(
             context.turn_context.permission_profile(),
             PermissionProfile::Managed { .. }
@@ -1487,14 +1508,6 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
                 PermissionProfile::Managed { .. }
             )
         }))
-    {
-        return;
-    }
-
-    add_shell_tools(context, registry);
-    add_mcp_resource_tools(context, registry);
-    add_core_utility_tools(context, registry, id_only_context);
-    add_collaboration_tools(context, registry);
 }
 
 fn suppress_native_search(turn: &TurnContext, apps_enabled: bool) -> bool {

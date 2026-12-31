@@ -792,6 +792,7 @@ impl ChatWidget {
 
     pub(crate) fn set_effective_collaboration_mode(&mut self, mode: CollaborationMode) {
         let mode_kind = mode.mode;
+        self.remember_coordination(mode_kind);
         let settings = mode.settings;
         if mode_kind == ModeKind::Default {
             self.current_collaboration_mode = CollaborationMode {
@@ -843,6 +844,7 @@ impl ChatWidget {
         match self.active_mode_kind() {
             ModeKind::Plan => Some(CollaborationModeIndicator::Plan),
             ModeKind::Default => None,
+            mode => Some(CollaborationModeIndicator::Delegation(mode)),
         }
     }
 
@@ -917,7 +919,7 @@ impl ChatWidget {
         self.update_collaboration_mode_indicator();
     }
 
-    /// Cycle to the next collaboration mode variant (Plan -> Default -> Plan).
+    /// Cycle through the available collaboration modes.
     pub(super) fn cycle_collaboration_mode(&mut self) {
         if !self.collaboration_modes_enabled() {
             return;
@@ -930,7 +932,11 @@ impl ChatWidget {
             .and_then(|mode| collaboration_modes::mask_for_kind(&self.model_catalog, mode));
         if let Some(next_mask) = collaboration_modes::next_mask(
             self.model_catalog.as_ref(),
-            pending.as_ref().or(self.active_collaboration_mask.as_ref()),
+            pending
+                .as_ref()
+                .or(self.active_collaboration_mask.as_ref())
+                .and_then(|mask| mask.mode),
+            self.coordination_choice(),
         ) {
             self.set_collaboration_mask_from_user_action(next_mask);
         }
@@ -985,6 +991,7 @@ impl ChatWidget {
         let previous_effort = self.effective_reasoning_effort();
         self.apply_provider_reasoning(&mut mask);
         self.active_collaboration_mask = Some(mask);
+        self.remember_coordination(self.active_mode_kind());
         self.update_collaboration_mode_indicator();
         self.notify_daybreak_change(was_paused);
         self.refresh_model_dependent_surfaces();

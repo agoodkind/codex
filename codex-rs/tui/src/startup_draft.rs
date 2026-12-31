@@ -125,7 +125,7 @@ pub(crate) struct StartupDraftPump {
     configured_cwd: Option<PathBuf>,
     pending_paste_newline: Option<(Instant, String)>,
     submission_pending: bool,
-    mode_toggle: bool,
+    mode_presses: usize,
     key_chord_matcher: crate::keymap::KeyChordMatcher,
     key_chords: std::sync::Arc<crate::keymap::RuntimeChordKeymap>,
 }
@@ -249,7 +249,7 @@ impl StartupDraftPump {
             resolved_selection: None,
             configured_cwd: None,
             submission_pending: false,
-            mode_toggle: false,
+            mode_presses: 0,
             key_chord_matcher: Default::default(),
             key_chords: RuntimeKeymap::defaults().chords.clone(),
         }
@@ -423,7 +423,7 @@ impl StartupDraftPump {
                 SessionSelection::AgentsOverview | SessionSelection::Exit
             )
         {
-            self.mode_toggle = false;
+            self.mode_presses = 0;
             self.submission_pending = false;
             self.refresh_pending_hint();
         }
@@ -541,7 +541,7 @@ impl StartupDraftPump {
 
     // [ag] Resolve the toggle against the destination's saved mode after startup.
     pub(crate) fn handoff_mode(&mut self, chat_widget: &mut crate::chatwidget::ChatWidget) {
-        chat_widget.finish_startup_mode_input(std::mem::take(&mut self.mode_toggle));
+        chat_widget.finish_startup_mode_input(std::mem::take(&mut self.mode_presses));
     }
 
     fn cancel_submission(&mut self) {
@@ -552,10 +552,14 @@ impl StartupDraftPump {
 
     fn refresh_pending_hint(&mut self) {
         let mut items = Vec::new();
-        if self.mode_toggle {
+        if self.mode_presses > 0 {
             let label = match self.session_action {
                 StartupDraftSessionAction::New | StartupDraftSessionAction::NewWhileRunning => {
-                    "Plan pending"
+                    match self.mode_presses % 3 {
+                        1 => "Plan pending",
+                        2 => "Delegation pending",
+                        _ => "Default pending",
+                    }
                 }
                 StartupDraftSessionAction::Resume | StartupDraftSessionAction::Fork => {
                     "Mode switch pending"

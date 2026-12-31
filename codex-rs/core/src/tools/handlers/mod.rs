@@ -9,6 +9,8 @@ pub(crate) mod extension_tools;
 pub(crate) mod get_additional_context;
 mod get_context_remaining;
 pub(crate) mod get_context_remaining_spec;
+// [ag] Read-only tools for Delegation mode.
+pub(crate) mod inspection;
 pub(crate) mod list_agent_models;
 mod list_available_plugins_to_install;
 pub(crate) mod list_available_plugins_to_install_spec;

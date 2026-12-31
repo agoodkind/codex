@@ -115,7 +115,7 @@ impl StartupDraftPump {
                 if key.kind == KeyEventKind::Press
                     && key_hint::plain(KeyCode::BackTab).is_press(key)
                 {
-                    self.mode_toggle = !self.mode_toggle;
+                    self.mode_presses += 1;
                     self.refresh_pending_hint();
                     self.draw(tui, screen_size)?;
                     return Ok(());

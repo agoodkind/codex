@@ -146,6 +146,14 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
         return None;
     }
 
+    // [ag] The operator already requested delegation.
+    if step_context.mode().is_delegation()
+        && turn_context.session_source.parent_thread_id().is_none()
+    {
+        return Some(MultiAgentMode::Custom(
+            "Delegate substantive work to subagents now. Use parallel workers for independent tasks.".into(),
+        ));
+    }
     let config = &turn_context.config.multi_agent_v2;
     let model_messages = if config.disable_native_tools {
         ResolvedModelMessages::bundled()

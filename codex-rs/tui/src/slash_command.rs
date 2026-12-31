@@ -48,6 +48,8 @@ pub enum SlashCommand {
     Config,
     Recap,
     Plan,
+    // [ag] Select the tools available to the coordinator.
+    Coordination,
     Voice,
     Goal,
     Persistent,
@@ -163,6 +165,7 @@ impl SlashCommand {
                 "include current selection, open files, and other context from your IDE"
             }
             SlashCommand::Plan => "switch to Plan mode",
+            SlashCommand::Coordination => "choose the main agent's tools in Delegation mode",
             SlashCommand::Voice => "start or stop voice; use /voice settings to choose a voice",
             SlashCommand::Persistent => "enable persistent mode",
             SlashCommand::Goal => "set or view the goal for a long-running task",
@@ -324,6 +327,7 @@ impl SlashCommand {
             | SlashCommand::MemoryUpdate => DuringTask::Disable,
             SlashCommand::Diff
             | SlashCommand::Plan
+            | SlashCommand::Coordination
             | SlashCommand::Archive
             | SlashCommand::Delete
             | SlashCommand::Logout

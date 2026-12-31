@@ -2193,6 +2193,12 @@ pub(crate) enum AppEvent {
         mode: codex_protocol::config_types::ModeKind,
     },
 
+    // [ag] Apply the picker selection only to its original chat.
+    SelectCoordination {
+        thread_id: ThreadId,
+        mask: CollaborationModeMask,
+    },
+
     /// Submit a user message with an explicit collaboration mask.
     SubmitUserMessageWithMode {
         text: String,

@@ -227,8 +227,8 @@ impl ChatWidget {
     pub(super) fn show_startup_submission_hint(&mut self) {
         let (label, cancel) = if self.cloud_submission_pending() {
             ("Queued for Cloud", "edit/cancel")
-        } else if self.input_queue.startup_mode == StartupMode::Toggle {
-            ("Plan pending · Waiting for startup", "cancel")
+        } else if matches!(self.input_queue.startup_mode, StartupMode::Cycle(_)) {
+            ("Mode switch pending · Waiting for startup", "cancel")
         } else {
             ("Waiting for startup", "cancel")
         };

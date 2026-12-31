@@ -5,7 +5,7 @@ use codex_protocol::openai_models::ReasoningEffort;
 
 pub fn builtin_collaboration_mode_presets() -> Vec<CollaborationModeMask> {
     let messages = ResolvedModelMessages::bundled().collaboration_modes();
-    vec![
+    let mut presets = vec![
         CollaborationModeMask {
             name: ModeKind::Plan.display_name().to_string(),
             mode: Some(ModeKind::Plan),
@@ -20,7 +20,18 @@ pub fn builtin_collaboration_mode_presets() -> Vec<CollaborationModeMask> {
             reasoning_effort: None,
             developer_instructions: Some(Some(messages.default.text().to_string())),
         },
-    ]
+    ];
+    // [ag] Core selects the coordinator instructions for each model request.
+    presets.extend(
+        ModeKind::DELEGATION_MODES.map(|mode| CollaborationModeMask {
+            name: mode.display_name().to_string(),
+            mode: Some(mode),
+            model: None,
+            reasoning_effort: None,
+            developer_instructions: Some(None),
+        }),
+    );
+    presets
 }
 
 #[cfg(test)]
