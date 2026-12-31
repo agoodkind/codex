@@ -88,8 +88,11 @@ impl ChatWidget {
         self.bottom_pane.chat_search_open(query)
     }
 
-    pub(crate) fn set_chat_unavailable(&mut self, unavailable: bool) {
-        self.bottom_pane.set_chat_unavailable(unavailable);
+    pub(crate) fn set_chat_search_status(
+        &mut self,
+        status: crate::task_mentions::ChatSearchStatus,
+    ) {
+        self.bottom_pane.set_chat_search_status(status);
     }
 }
 

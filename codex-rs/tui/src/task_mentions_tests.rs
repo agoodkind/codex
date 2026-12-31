@@ -144,9 +144,16 @@ async fn remote_task_search_uses_indexed_title_listing() {
         .await
         .unwrap()
         .unwrap();
-    let AppEvent::TaskSearchResult { query, matches, .. } = event else {
+    let AppEvent::TaskSearchResult {
+        query,
+        matches,
+        status,
+        ..
+    } = event
+    else {
         panic!("expected task search results");
     };
+    assert_eq!(status, ChatSearchStatus::Searching);
     assert_eq!(query, "needle");
     assert_eq!(matches.len(), MAX_SEARCH_RESULTS as usize + 1);
     let expected = TaskMention {
@@ -176,11 +183,13 @@ async fn remote_task_search_uses_indexed_title_listing() {
     let Some(AppEvent::TaskSearchResult {
         matches,
         cloud_epoch,
+        status,
         ..
     }) = events.recv().await
     else {
         panic!("expected Cloud matches");
     };
+    assert_eq!(status, ChatSearchStatus::Complete);
     assert!(cloud_epoch.unwrap().ptr_eq(&epoch));
     assert!(
         matches!(matches.as_slice(), [task] if task.thread_id == target.to_string()

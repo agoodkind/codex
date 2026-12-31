@@ -8,6 +8,13 @@ use codex_app_server_protocol::McpServerStatusDetail;
 use codex_app_server_protocol::McpServerToolCallParams;
 use codex_app_server_protocol::McpServerToolCallResponse;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChatSearchStatus {
+    Searching,
+    Complete,
+    Unavailable,
+}
+
 // A single check covers both lists. Dropping the open search cancels this wait.
 pub(super) async fn wait_for_task_tools(
     transport: ThreadToolTransport,
@@ -27,7 +34,7 @@ pub(super) async fn wait_for_task_tools(
                 cloud_epoch: None,
                 query,
                 matches: Vec::new(),
-                unavailable: true,
+                status: ChatSearchStatus::Unavailable,
             });
         },
     )

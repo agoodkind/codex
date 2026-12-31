@@ -26,7 +26,7 @@ pub(crate) struct Popup {
     rows: Vec<SearchResult>,
     search_mode: SearchMode,
     state: ScrollState,
-    chat_unavailable: bool,
+    chat_status: Option<crate::task_mentions::ChatSearchStatus>,
 }
 
 impl Popup {
@@ -44,7 +44,7 @@ impl Popup {
                 SearchMode::Results
             },
             state: ScrollState::new(),
-            chat_unavailable: false,
+            chat_status: chats_enabled.then_some(crate::task_mentions::ChatSearchStatus::Searching),
         };
         popup.refresh_rows();
         popup
@@ -67,6 +67,7 @@ impl Popup {
         if self.query == query {
             return;
         }
+        self.restart_chat_search();
         self.query = query.to_string();
         self.file_search.set_query(query);
         self.refresh_rows();

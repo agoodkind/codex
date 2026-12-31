@@ -36,6 +36,53 @@ fn ag_remove_draft_image_preserves_caption_and_undo_restores_the_attachment() {
 }
 
 #[test]
+fn ag_chat_mentions_search_until_all_sources_reply() {
+    use crate::task_mentions::ChatSearchStatus;
+    use ratatui::widgets::WidgetRef;
+
+    let (mut composer, _events) = new_test_composer();
+    composer.set_mentions_v2_enabled(true);
+    composer.set_task_mentions_enabled(true);
+    let render = |composer: &ChatComposer| {
+        let ActivePopup::MentionV2(popup) = &composer.popups.active else {
+            panic!("expected the mention picker");
+        };
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 80, popup.calculate_required_height(80)));
+        popup.render_ref(buffer.area, &mut buffer);
+        buffer
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect::<String>()
+    };
+    composer.insert_str("@");
+    assert!(render(&composer).contains("Searching…"));
+    composer.set_chat_search_status(ChatSearchStatus::Searching);
+    composer.on_task_search_result(Some(""), false, Vec::new());
+    assert!(render(&composer).contains("Searching…"));
+    composer.set_chat_search_status(ChatSearchStatus::Complete);
+    composer.on_task_search_result(Some(""), true, Vec::new());
+    assert!(render(&composer).contains("No matches"));
+
+    composer.insert_str("resume");
+    assert!(render(&composer).contains("Searching…"));
+    composer.on_task_search_result(
+        Some("resume"),
+        false,
+        vec![crate::task_mentions::TaskMention {
+            updated_at: None,
+            thread_id: "destination".into(),
+            title: "resume-engine".into(),
+            label_style: crate::thread_label::ThreadLabelStyle::Plain,
+            cwd: String::new(),
+        }],
+    );
+    let results = render(&composer);
+    assert!(results.contains("resume-engine"));
+    assert!(!results.contains("Searching…"));
+}
+
+#[test]
 fn ag_chat_mentions_browse_and_filter_the_same_chat() {
     for query in ["", "resume-engi"] {
         let (mut composer, mut events) = new_test_composer();

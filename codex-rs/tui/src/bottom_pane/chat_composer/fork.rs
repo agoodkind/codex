@@ -131,9 +131,12 @@ impl ChatComposer {
         self.task_mentions_enabled() && !self.new_chat_query(query)
     }
 
-    pub(in crate::bottom_pane) fn set_chat_unavailable(&mut self, unavailable: bool) {
+    pub(in crate::bottom_pane) fn set_chat_search_status(
+        &mut self,
+        status: crate::task_mentions::ChatSearchStatus,
+    ) {
         if let ActivePopup::MentionV2(popup) = &mut self.popups.active {
-            popup.set_chat_unavailable(unavailable);
+            popup.set_chat_search_status(status);
         }
     }
 

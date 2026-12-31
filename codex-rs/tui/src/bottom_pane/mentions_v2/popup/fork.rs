@@ -2,6 +2,8 @@
 
 use super::Popup;
 use crate::bottom_pane::mentions_v2::candidate::MentionType;
+use crate::bottom_pane::mentions_v2::search_mode::SearchMode;
+use crate::task_mentions::ChatSearchStatus;
 
 pub(in crate::bottom_pane::mentions_v2) enum SearchStatus {
     Normal(&'static str),
@@ -18,15 +20,28 @@ impl SearchStatus {
 }
 
 impl Popup {
-    pub(crate) fn set_chat_unavailable(&mut self, unavailable: bool) {
-        self.chat_unavailable = unavailable;
+    pub(crate) fn set_chat_search_status(&mut self, status: ChatSearchStatus) {
+        self.chat_status = Some(status);
+    }
+
+    pub(super) fn restart_chat_search(&mut self) {
+        if self.chat_status.is_some() {
+            self.chat_status = Some(ChatSearchStatus::Searching);
+        }
     }
 
     pub(super) fn search_status(&self) -> SearchStatus {
-        if self.chat_unavailable && self.search_mode.accepts(MentionType::Task) {
-            SearchStatus::ChatsUnavailable
-        } else {
-            SearchStatus::Normal(self.file_search.empty_message())
+        match self.chat_status {
+            Some(ChatSearchStatus::Unavailable) if self.search_mode.accepts(MentionType::Task) => {
+                SearchStatus::ChatsUnavailable
+            }
+            Some(ChatSearchStatus::Searching) if self.search_mode == SearchMode::Chats => {
+                SearchStatus::Normal("Searching…")
+            }
+            Some(ChatSearchStatus::Complete) if self.search_mode == SearchMode::Chats => {
+                SearchStatus::Normal("No matches")
+            }
+            _ => SearchStatus::Normal(self.file_search.empty_message()),
         }
     }
 }
