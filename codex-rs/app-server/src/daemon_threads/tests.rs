@@ -184,6 +184,55 @@ fn ag_pending_chat_approval_extraction_and_decisions() {
 }
 
 #[test]
+fn ag_question_recovery_checks_the_writer_and_claims_the_original_turn_once() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let thread = ThreadId::new();
+    let path = dir.path().join("daemon-pending-chat-approvals.json");
+    let question = json!({
+        "id": uuid::Uuid::new_v4(),
+        "turn_id": "turn",
+        "call_id": "question",
+        "args": {"questions": [], "isBlocking": true},
+        "verify": false,
+    });
+    let data = serde_json::to_vec(&json!({
+        "writer": "previous",
+        "approvals": [],
+        "questions": [[thread, question]],
+    }))?;
+    let runtime = DaemonThreadsRuntime::default();
+    std::fs::write(&path, &data)?;
+    assert!(
+        runtime
+            .load_and_consume_pending_approvals(dir.path(), Some("other"))
+            .is_empty()
+    );
+    assert_eq!(
+        runtime.claim_approval_recovery(thread, "turn"),
+        ApprovalRecovery::Continue
+    );
+    std::fs::write(&path, &data)?;
+    assert_eq!(
+        runtime.load_and_consume_pending_approvals(dir.path(), Some("previous")),
+        vec![thread.to_string()]
+    );
+    assert_eq!(
+        runtime.claim_approval_recovery(thread, "newer"),
+        ApprovalRecovery::Continue
+    );
+    assert_eq!(
+        runtime.claim_approval_recovery(thread, "turn"),
+        ApprovalRecovery::Question(serde_json::from_value(question)?)
+    );
+    assert_eq!(
+        runtime.claim_approval_recovery(thread, "turn"),
+        ApprovalRecovery::Claimed
+    );
+    Ok(())
+}
+
+#[test]
 fn ag_pending_approvals_file_rejects_mismatched_writer_and_consumes_once() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let thread_id = ThreadId::new();

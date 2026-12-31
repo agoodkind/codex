@@ -170,13 +170,13 @@ impl ChatWidget {
                     if self.only_user_shell_commands_running()
                         && !user_message.text.starts_with('!')
                     {
-                        self.queue_user_message(user_message);
+                        self.queue_composer_message(user_message); // [ag]
                         return;
                     }
                     self.prepare_reasoning_for_submission();
-                    self.submit_prompt(user_message, UserMessageSource::DirectEnter);
+                    self.submit_composer_message(user_message); // [ag]
                 } else {
-                    self.queue_user_message(user_message);
+                    self.queue_composer_message(user_message); // [ag]
                 }
             }
             InputResult::Queued {
@@ -191,7 +191,8 @@ impl ChatWidget {
                 } else {
                     self.user_message_from_submission(text, text_elements)
                 };
-                if self.queue_user_message_with_options(user_message, action, pending_pastes) {
+                if self.queue_composer_input(user_message, action, pending_pastes) {
+                    // [ag]
                     self.app_event_tx.send(AppEvent::FollowTranscript);
                 }
             }

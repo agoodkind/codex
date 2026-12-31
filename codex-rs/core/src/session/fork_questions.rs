@@ -98,6 +98,56 @@ impl PendingRequestPermissions {
     }
 }
 
+/// Only an unanswered input request can wait for an answer after history recovery.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UpdateQuestion {
+    pub turn_id: String,
+    pub call_id: String,
+    pub id: Uuid,
+    args: RequestUserInputArgs,
+    verify: bool,
+}
+
+impl UpdateQuestion {
+    pub(super) fn pending(&self, turn: &str) -> Option<PendingQuestion> {
+        if self.turn_id != turn || !codex_question_policy::can_transfer_input(&self.args) {
+            return None;
+        }
+        Some(PendingQuestion {
+            turn_id: self.turn_id.clone(),
+            id: self.id,
+            call_id: self.call_id.clone(),
+            action: PendingAction::Input {
+                args: self.args.clone(),
+                verify: self.verify,
+            },
+        })
+    }
+}
+
+impl crate::CodexThread {
+    pub async fn pending_update_question(&self) -> Option<UpdateQuestion> {
+        let active = self.session.active_turn.lock().await;
+        let active = active.as_ref()?;
+        let context = &active.running()?.turn_context;
+        let question = context.extension_data.get::<PendingQuestion>()?;
+        if question.turn_id != context.sub_id
+            || !active.prompts.questions.contains_only(question.id)
+            || !question.transferable()
+        {
+            return None;
+        }
+        let (_, args, verify) = question.input_parts()?;
+        Some(UpdateQuestion {
+            turn_id: question.turn_id.clone(),
+            call_id: question.call_id.clone(),
+            id: question.id,
+            args,
+            verify,
+        })
+    }
+}
+
 impl PendingQuestion {
     pub(super) fn input(
         turn: &TurnContext,

@@ -209,6 +209,13 @@ pub(in crate::session) async fn restore(
         .services
         .thread_extension_data
         .remove::<PendingQuestion>()
+        .or_else(|| {
+            context
+                .extension_data
+                .get::<crate::UpdateQuestion>()?
+                .pending(&context.sub_id)
+                .map(Arc::new)
+        })
     else {
         return Ok(());
     };

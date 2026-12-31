@@ -64,9 +64,8 @@ impl ChatComposer {
             return None;
         }
 
-        let hide_automatic = self.fork.stashed_draft.is_some()
-            || (self.is_task_running && !self.fork.mcp_startup_only)
-            || self.queue_submissions;
+        let hide_automatic =
+            (self.is_task_running && !self.fork.mcp_startup_only) || self.queue_submissions;
         self.fork
             .suggestions
             .hint(self.fork.generating_title, hide_automatic)
@@ -93,8 +92,13 @@ impl ChatComposer {
             ComposerHint::GeneratingSuggestion => "Generating suggestion…",
             ComposerHint::Suggestion(text) => text,
         };
+        let text = if self.fork.stashed_draft.is_some() {
+            std::borrow::Cow::Owned(format!("1 message stashed · {text}"))
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
         Some(
-            textwrap::wrap(text, usize::from(width.max(1)))
+            textwrap::wrap(text.as_ref(), usize::from(width.max(1)))
                 .into_iter()
                 .map(|line| Line::from(line.into_owned().dim()))
                 .collect(),

@@ -81,6 +81,45 @@ impl codex_input_dispatch::Queue for ChatWidget {
 }
 
 impl ChatWidget {
+    pub(super) fn submit_composer_message(&mut self, message: UserMessage) {
+        let preparing = self.pending_image_submission.is_some();
+        let accepted = self.submit_prompt(message, UserMessageSource::DirectEnter);
+        self.finish_composer_send(accepted, preparing);
+    }
+
+    pub(super) fn queue_composer_message(&mut self, message: UserMessage) {
+        self.queue_composer_input(message, QueuedInputAction::Plain, Vec::new());
+    }
+
+    pub(super) fn queue_composer_input(
+        &mut self,
+        message: UserMessage,
+        action: QueuedInputAction,
+        pastes: Vec<(String, String)>,
+    ) -> bool {
+        let preparing = self.pending_image_submission.is_some();
+        let accepted = self.queue_user_message_with_options(message, action, pastes);
+        if matches!(
+            action,
+            QueuedInputAction::Plain | QueuedInputAction::Literal
+        ) {
+            self.finish_composer_send(accepted, preparing);
+        }
+        accepted
+    }
+
+    // Only a new composer submission can consume the stash. Draining a queue cannot.
+    fn finish_composer_send(&mut self, accepted: bool, preparing: bool) {
+        if !accepted || !self.bottom_pane.has_stashed_draft() {
+            return;
+        }
+        if !preparing && let Some(pending) = self.pending_image_submission.as_mut() {
+            pending.restore_stash = true;
+            return;
+        }
+        self.bottom_pane.restore_stash_after_send();
+    }
+
     pub(super) fn clear_suggestion_on_input(&mut self, input: &InputResult) {
         // Commands such as /side can switch views without starting a new turn.
         if matches!(

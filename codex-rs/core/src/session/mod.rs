@@ -489,6 +489,7 @@ use codex_utils_stream_parser::ProposedPlanSegment;
 mod fork;
 // [ag] Preserve pending questions across daemon updates.
 mod fork_questions;
+pub use fork_questions::UpdateQuestion; // [ag] Restore a blocking question on the original turn.
 // [ag] Keep the provider settings and model catalog together.
 mod provider;
 // [ag] Restore the provider filter before assembling the next request.

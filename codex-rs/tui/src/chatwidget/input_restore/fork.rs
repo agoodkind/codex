@@ -16,13 +16,70 @@ impl ChatWidget {
         self.bottom_pane.set_stashed_draft(Some(draft));
     }
 
+    pub(in crate::chatwidget) fn update_forms(&self) -> Vec<RestartForm> {
+        let mut forms = self.bottom_pane.restart_forms();
+        if let Some(selected) = self
+            .bottom_pane
+            .selected_index_for_active_view(PLAN_VIEW_ID)
+        {
+            forms.push(RestartForm::Plan {
+                turn: self.last_turn_id().map(str::to_owned),
+                markdown: self.transcript.latest_proposed_plan_markdown.clone(),
+                selected,
+            });
+        }
+        forms
+    }
+
+    pub(in crate::chatwidget) fn restore_update_forms(&mut self, forms: Vec<RestartForm>) {
+        let mut requests = Vec::new();
+        for form in forms {
+            let RestartForm::Plan {
+                turn,
+                markdown,
+                selected,
+            } = form
+            else {
+                requests.push(form);
+                continue;
+            };
+            // A completed decision must never reopen over a later turn.
+            if self.active_mode_kind() != ModeKind::Plan
+                || self.is_user_turn_pending_or_running()
+                || self.has_queued_follow_up_messages()
+                || self.is_read_only_view()
+                || self.bottom_pane.has_active_view()
+                || self
+                    .last_turn_id()
+                    .is_some_and(|id| Some(id) != turn.as_deref())
+                || self
+                    .transcript
+                    .latest_proposed_plan_markdown
+                    .as_ref()
+                    .is_some_and(|plan| Some(plan) != markdown.as_ref())
+            {
+                continue;
+            }
+            let mut params = plan_implementation::selection_view_params(
+                collaboration_modes::default_mode_mask(self.model_catalog.as_ref()),
+                markdown.as_deref(),
+                self.plan_implementation_context_usage_label().as_deref(),
+            );
+            params.initial_selected_idx = Some(selected);
+            self.bottom_pane.show_selection_view(params);
+        }
+        if !requests.is_empty() {
+            self.bottom_pane.restore_restart_forms(requests);
+        }
+    }
+
     pub(super) fn restore_editor_forms(
         &mut self,
         forms: Vec<RestartForm>,
         questions: Option<QuestionState>,
     ) {
         if !forms.is_empty() {
-            self.bottom_pane.restore_restart_forms(forms);
+            self.restore_update_forms(forms);
         }
         self.bottom_pane.restore_questions(questions);
     }

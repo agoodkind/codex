@@ -627,9 +627,19 @@ pub(super) async fn restore(
     tui: &mut crate::tui::Tui,
     server: &mut crate::app_server_session::AppServerSession,
 ) -> color_eyre::Result<()> {
-    let Some(mut session) = crate::cli_restart::take_session() else {
+    let Some(session) = crate::cli_restart::take_session() else {
         return Ok(());
     };
+    restore_session(app, tui, server, session).await
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+async fn restore_session(
+    app: &mut App,
+    tui: &mut crate::tui::Tui,
+    server: &mut crate::app_server_session::AppServerSession,
+    mut session: Session,
+) -> color_eyre::Result<()> {
     let root = session.root();
     color_eyre::eyre::ensure!(
         matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
@@ -648,6 +658,11 @@ pub(super) async fn restore(
                 .await?;
         }
     }
+    let visible = session
+        .sides
+        .iter()
+        .find(|side| side.parent == root && side.visible)
+        .map(|side| side.id);
     for side in session.sides {
         let mut started = server
             .resume_thread(
@@ -707,6 +722,9 @@ pub(super) async fn restore(
             app.current_displayed_thread_id() == Some(session.thread),
             "Cannot restore the active side chat"
         );
+    }
+    if let Some(child) = visible {
+        restore_split(app, tui, root, child).await?;
     }
     app.sync_side_thread_ui();
     let mut active = session.input;
@@ -770,6 +788,61 @@ pub(super) async fn restore(
         view.transcript_view
             .restore_restart_transcript(&view.transcript_cells, session.transcript);
     }
+    Ok(())
+}
+
+// The split renderer needs both editors, even before the first focus change.
+async fn restore_split(
+    app: &mut App,
+    tui: &mut crate::tui::Tui,
+    parent: codex_protocol::ThreadId,
+    child: codex_protocol::ThreadId,
+) -> color_eyre::Result<()> {
+    use super::sidebar::PaneFocus;
+    use super::sidebar::SidebarContent;
+    let (peer, focus) = if app.current_displayed_thread_id() == Some(child) {
+        (parent, PaneFocus::Sidebar)
+    } else {
+        (child, PaneFocus::Main)
+    };
+    app.threads
+        .sidebars
+        .entry(Some(parent))
+        .or_default()
+        .show(SidebarContent::Chat(child), focus);
+    if !app.side_retention_enabled(tui) || app.view_for_thread(peer).is_some() {
+        return Ok(());
+    }
+    let snapshot = app.snapshot_for_replay(peer).await.ok_or_else(|| {
+        color_eyre::eyre::eyre!("Cannot restore the other chat in the split view")
+    })?;
+    let session = snapshot
+        .session
+        .ok_or_else(|| color_eyre::eyre::eyre!("Missing split chat session"))?;
+    let key = app.thread_view_key(peer);
+    let init = app.chatwidget_init_for_forked_or_resumed_thread(tui, app.config.clone(), None);
+    let mut widget = crate::chatwidget::ChatWidget::new_with_app_event(init);
+    widget.park_view(key);
+    widget.set_queue_autosend_suppressed(true);
+    if peer == child {
+        widget.handle_side_thread_session(session);
+    } else {
+        widget.handle_thread_session_quiet(session);
+    }
+    widget.replay_backend_thread_turns(
+        snapshot.turns,
+        crate::chatwidget::ReplayKind::ThreadSnapshot,
+        &app.app_server_target,
+    );
+    widget.restore_thread_input_state(
+        snapshot.input_state,
+        crate::chatwidget::ThreadInputStateRestoreMode {
+            preserve_in_flight_turn: true,
+        },
+    );
+    // Selecting the passive chat must replay any events received during startup.
+    app.thread_views
+        .insert(key, super::thread_views::ThreadView::new(widget));
     Ok(())
 }
 

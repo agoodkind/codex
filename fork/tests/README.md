@@ -41,6 +41,12 @@ The focused terminal opens side chats and restores its draft after each restart.
 - Use `--smoke` to run the commands and finish the operations on package A without an update.
 - Use `--legacy --daemon-only --foreground` with packages A and B to test a source that cannot provide recovery context. This test verifies interruption and checks for duplicate operations. It does not require automatic continuation.
 
+## Test open editors during updates
+
+Run `node fork/tests/live-updates.mjs --editors` with packages that support question recovery. The test keeps separate drafts and stashes in two visible chats, selects **No, stay in Plan mode**, and types a partial answer in another terminal. It checks the open editors after each update and submits the answer once. This test does not require Docker.
+
+Add `--daemon-only` to keep the original CLI running. Omit `CODEX_BUILD_C` to test one replacement. Use `--smoke` to check the interactions on package A without updating.
+
 ## Test chat mentions and side chat messaging
 
 The test checks that the first model request after recovery includes both chat tools. The interrupted side chat asks for approval to send a message to its parent during that turn. The test verifies that the parent receives exactly one message.

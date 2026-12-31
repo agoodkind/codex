@@ -11,6 +11,10 @@ impl ChatWidget {
         !self.workspace_pending() && !self.has_provider_error()
     }
 
+    pub(crate) fn take_stash_refresh(&mut self) -> bool {
+        self.bottom_pane.take_stash_refresh()
+    }
+
     pub(crate) fn has_prompt_suggestion(&self) -> bool {
         self.bottom_pane.has_prompt_suggestion()
     }
@@ -41,10 +45,11 @@ impl ChatWidget {
         status: Option<TurnStatus>,
         pending: Option<SuggestionRequest>,
     ) {
+        let refresh = self.bottom_pane.stash_refresh_pending();
         let eligibility = codex_prompt_suggestions::Eligibility {
             inherited: self.has_inherited_prompt_context(),
             workspace_pending: self.workspace_pending(),
-            requested: self.turn_lifecycle.fork.suggestion_requested,
+            requested: self.turn_lifecycle.fork.suggestion_requested && !refresh,
             has_suggestion: self.has_prompt_suggestion(),
             enabled: self.local_settings.tui.prompt_suggestions_enabled(),
             composer_enabled: self.bottom_pane.composer_input_enabled(),
@@ -61,7 +66,7 @@ impl ChatWidget {
         if !eligibility.can_suggest(turn_id.as_deref(), phase) {
             return;
         }
-        if let Some(request) = pending {
+        if let Some(request) = pending.filter(|_| !refresh) {
             self.attach_prompt_suggestion(request);
         } else {
             self.request_prompt_suggestion(turn_id, /*manual*/ false, None);

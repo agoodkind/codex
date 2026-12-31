@@ -139,7 +139,7 @@ export function createModel({
         : recovery
           ? recovery.prompt(payload.input)
           : (latest?.match(
-              /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|command|permission|parent|pause|(?:active|mention|message|received|target)-[a-z0-9]+)/i,
+              /probe-(?:cut-[12]|store|read-[012]|side-[a-z0-9]+|question|plan|command|permission|parent|pause|(?:active|mention|message|received|target)-[a-z0-9]+)/i,
             )?.[0] ??
             (latest?.includes("Continue the unfinished work")
               ? [...holding].find((prompt) =>
@@ -381,6 +381,9 @@ export function createModel({
           trace("recovery verified receipt", { prompt });
           reply();
         }
+      } else if (prompt === "probe-plan") {
+        assert.equal(index, 0, "The update submitted a plan decision");
+        reply("<proposed_plan>\nKeep both drafts.\n</proposed_plan>");
       } else if (prompt === "probe-question") {
         if (!index)
           call("request_user_input", {

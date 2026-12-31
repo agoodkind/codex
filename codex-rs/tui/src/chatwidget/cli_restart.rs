@@ -350,7 +350,7 @@ impl ChatWidget {
                 .draft
                 .ok_or_else(|| io::Error::other("Missing active draft in CLI restart"))?,
         );
-        self.bottom_pane.restore_restart_forms(input.forms);
+        self.restore_update_forms(input.forms);
         let mut saved = input.state;
         self.bottom_pane.set_stashed_draft(saved.stashed_draft);
         self.bottom_pane.restore_questions(saved.questions.take());
@@ -412,6 +412,99 @@ mod tests {
     use crossterm::event::KeyEvent;
     use crossterm::event::KeyModifiers;
     use pretty_assertions::assert_eq;
+
+    #[tokio::test]
+    async fn ag_stash_returns_once_after_send_or_queue() {
+        for queued in [false, true] {
+            let (mut chat, _tx, _events, mut ops) = make_chatwidget_manual_with_sender().await;
+            if !queued {
+                chat.thread_id = Some(codex_protocol::ThreadId::new());
+            }
+            chat.apply_external_edit("original draft".into());
+            chat.bottom_pane.set_composer_cursor(3);
+            chat.handle_key_event(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+            chat.apply_external_edit("second".into());
+            chat.handle_key_event(KeyCode::Enter.into());
+            let restored = chat.composer_draft_snapshot();
+            assert_eq!(restored.text, "original draft");
+            assert_eq!(restored.cursor, 3);
+            assert!(chat.stashed_draft().is_none());
+            if queued {
+                assert_eq!(
+                    chat.input_queue.queued_user_messages[0].user_message.text,
+                    "second"
+                );
+            } else {
+                assert!(
+                    std::iter::from_fn(|| ops.try_recv().ok())
+                        .any(|op| matches!(op, crate::app_command::AppCommand::UserTurn { .. }))
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn ag_stash_survives_a_rejected_send() {
+        let (mut chat, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+        chat.thread_id = Some(codex_protocol::ThreadId::new());
+        chat.apply_external_edit("first".into());
+        let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        chat.handle_key_event(stash);
+        chat.set_model("");
+        chat.apply_external_edit("second".into());
+        chat.handle_key_event(KeyCode::Enter.into());
+        assert_eq!(chat.composer_text_with_pending(), "second");
+        chat.apply_external_edit(String::new());
+        chat.handle_key_event(stash);
+        assert_eq!(chat.composer_text_with_pending(), "first");
+    }
+
+    #[tokio::test]
+    async fn ag_reconnect_keeps_cursor_and_stash_together() {
+        let (mut chat, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+        chat.apply_external_edit("saved".into());
+        let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        chat.handle_key_event(stash);
+        chat.apply_external_edit("unsent".into());
+        chat.bottom_pane.set_composer_cursor(2);
+        let input = chat.capture_thread_input_state();
+        let (mut resumed, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+        resumed.restore_reconnected_input(input, &[]);
+        let draft = resumed.composer_draft_snapshot();
+        assert_eq!(draft.text, "unsent");
+        assert_eq!(draft.cursor, 2);
+        resumed.apply_external_edit(String::new());
+        resumed.handle_key_event(stash);
+        assert_eq!(resumed.composer_draft_snapshot().text, "saved");
+    }
+
+    #[tokio::test]
+    async fn ag_update_keeps_the_open_plan_choice() -> io::Result<()> {
+        use crate::app_event::AppEvent;
+        use crate::slash_command::SlashCommand;
+        let (mut chat, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+        chat.dispatch_command(SlashCommand::Plan);
+        chat.on_plan_item_completed("Keep this plan".into());
+        chat.open_plan_implementation_prompt();
+        chat.handle_key_event(KeyCode::Down.into());
+        let forms = chat.reconnect_forms();
+        let saved = chat.capture_restart_input(Vec::new())?.expect("open plan");
+        for restart in [true, false] {
+            let (mut resumed, _tx, mut events, _ops) = make_chatwidget_manual_with_sender().await;
+            resumed.dispatch_command(SlashCommand::Plan);
+            if restart {
+                resumed
+                    .restore_restart_input(serde_json::from_slice(&serde_json::to_vec(&saved)?)?)?;
+            } else {
+                resumed.restore_reconnect_forms(forms.clone());
+            }
+            assert!(resumed.bottom_pane.has_active_view());
+            resumed.handle_key_event(KeyCode::Enter.into());
+            assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event|
+                matches!(event, AppEvent::ImplementPlanInFreshSession { plan } if plan == "Keep this plan")));
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn ag_cli_restart_restores_stashed_images_in_active_and_parked_chats() -> io::Result<()> {
