@@ -41,21 +41,20 @@ pub(crate) fn mask_for_kind(
         .find(|mask| mask.mode == Some(kind))
 }
 
-/// Cycle to the next collaboration mode preset in list order.
+/// [ag] Each chat contributes one Delegation choice to the cycle.
 pub(crate) fn next_mask(
     model_catalog: &ModelCatalog,
-    current: Option<&CollaborationModeMask>,
+    current: Option<ModeKind>,
+    preferred: ModeKind,
 ) -> Option<CollaborationModeMask> {
-    let presets = filtered_presets(model_catalog);
-    if presets.is_empty() {
-        return None;
-    }
-    let current_kind = current.and_then(|mask| mask.mode);
-    let next_index = presets
-        .iter()
-        .position(|mask| mask.mode == current_kind)
-        .map_or(0, |idx| (idx + 1) % presets.len());
-    presets.get(next_index).cloned()
+    let mut cycle = vec![ModeKind::Default, ModeKind::Plan, preferred];
+    cycle.retain(|kind| mask_for_kind(model_catalog, *kind).is_some());
+    let index = cycle.iter().position(|kind| {
+        Some(*kind) == current
+            || (kind.is_delegation() && current.is_some_and(ModeKind::is_delegation))
+    });
+    let next = index.map_or(0, |index| (index + 1) % cycle.len());
+    mask_for_kind(model_catalog, *cycle.get(next)?)
 }
 
 pub(crate) fn default_mode_mask(model_catalog: &ModelCatalog) -> Option<CollaborationModeMask> {

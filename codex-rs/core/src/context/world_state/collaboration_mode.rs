@@ -46,6 +46,8 @@ impl CollaborationModeState {
             None => None,
             Some(ModeKind::Default) => messages.default.catalog_override(),
             Some(ModeKind::Plan) => messages.plan.catalog_override(),
+            // [ag] This mode authorizes proactive delegation at every reasoning effort.
+            Some(_) => Some(include_str!("delegation.md")),
         };
         let instructions = catalog_instructions.or(supplied).map(str::to_string);
         let instructions = instructions.map(|instructions| {

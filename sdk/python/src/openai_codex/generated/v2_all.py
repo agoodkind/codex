@@ -3232,6 +3232,9 @@ class MisalignmentSteer(BaseModel):
 
 class ModeKind(Enum):
     plan = "plan"
+    delegation = "delegation"
+    delegation_files = "delegation_files"
+    delegation_web = "delegation_web"
     default = "default"
 
 

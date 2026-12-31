@@ -4290,6 +4290,9 @@ fn collaboration_mode_mode(mode: ModeKind) -> &'static str {
     match mode {
         ModeKind::Plan => "plan",
         ModeKind::Default => "default",
+        ModeKind::Delegation => "delegation",
+        ModeKind::DelegationFiles => "delegation_files",
+        ModeKind::DelegationWeb => "delegation_web",
     }
 }
 

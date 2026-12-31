@@ -250,8 +250,9 @@ async fn rejected_initial_prompt_is_not_recorded_in_recall_history() {
 async fn ag_startup_shift_tab_applies_to_first_turn_in_restored_mode() {
     for (saved, presses, expected) in [
         (ModeKind::Default, 1, ModeKind::Plan),
-        (ModeKind::Plan, 1, ModeKind::Default),
-        (ModeKind::Default, 2, ModeKind::Default),
+        (ModeKind::Plan, 1, ModeKind::Delegation),
+        (ModeKind::Default, 2, ModeKind::Delegation),
+        (ModeKind::Default, 3, ModeKind::Default),
     ] {
         let mut tui = crate::tui::test_support::make_test_tui().unwrap();
         let key = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
@@ -306,7 +307,7 @@ async fn ag_shift_tab_after_startup_enter_preserves_confirmation_or_draft() {
         let mut confirmed = true;
         chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
         chat.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        assert!(render_bottom_popup(&chat, 100).contains("Plan pending"));
+        assert!(render_bottom_popup(&chat, 100).contains("Mode switch pending"));
         chat.handle_thread_session(super::app_server::configured_thread_session(ThreadId::new()));
         chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
         if available {
@@ -358,7 +359,7 @@ async fn ag_failed_live_startup_switch_keeps_cli_prompt_and_pending_draft() {
     chat.defer_prompt_for_startup_mode();
     chat.handle_thread_session(super::app_server::configured_thread_session(ThreadId::new()));
     handle_turn_started(&mut chat, "active");
-    chat.finish_startup_mode_input(true);
+    chat.finish_startup_mode_input(1);
     assert_no_submit_op(&mut ops);
     chat.finish_mode_switch(ModeKind::Plan, Err(color_eyre::eyre::eyre!("turn ended")));
     handle_turn_completed(&mut chat, "active", /*duration_ms*/ None);

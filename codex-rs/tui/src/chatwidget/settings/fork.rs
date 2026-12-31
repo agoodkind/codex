@@ -5,7 +5,7 @@ use super::*;
 impl ChatWidget {
     pub(in crate::chatwidget) fn apply_provider_reasoning(&self, mask: &mut CollaborationModeMask) {
         let Some(mode) = mask.mode else { return };
-        if mode == ModeKind::Default && self.active_mode_kind() != ModeKind::Plan {
+        if mode != ModeKind::Plan && self.active_mode_kind() != ModeKind::Plan {
             return;
         }
         let model = mask

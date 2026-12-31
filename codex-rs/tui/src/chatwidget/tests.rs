@@ -228,6 +228,7 @@ fn next_goal_draft(
 
 mod app_server;
 mod approval_requests;
+// [ag] Exercise the Delegation picker through the composer.
 #[path = "tests/backend_banners_tests.rs"]
 mod backend_banners_tests;
 #[path = "tests/bedrock_catalog_tests.rs"]
@@ -245,6 +246,7 @@ mod composer_submission;
 mod computer_activity_tests;
 #[path = "tests/config_errors_tests.rs"]
 mod config_errors;
+mod coordination;
 #[path = "tests/copy_export_picker_tests.rs"]
 mod copy_export_picker_tests;
 #[path = "tests/dynamic_activity_tests.rs"]

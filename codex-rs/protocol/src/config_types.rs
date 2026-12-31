@@ -703,6 +703,10 @@ pub enum AltScreenMode {
 #[serde(rename_all = "snake_case")]
 pub enum ModeKind {
     Plan,
+    // [ag] Each Delegation selection survives a live mode change and resume.
+    Delegation,
+    DelegationFiles,
+    DelegationWeb,
     #[default]
     #[serde(
         alias = "code",
@@ -713,22 +717,42 @@ pub enum ModeKind {
     Default,
 }
 
-pub const TUI_VISIBLE_COLLABORATION_MODES: [ModeKind; 2] = [ModeKind::Default, ModeKind::Plan];
+pub const TUI_VISIBLE_COLLABORATION_MODES: [ModeKind; 5] = [
+    ModeKind::Default,
+    ModeKind::Plan,
+    ModeKind::Delegation,
+    ModeKind::DelegationFiles,
+    ModeKind::DelegationWeb,
+];
 
 impl ModeKind {
+    // [ag] The composer cycles through these selections as one mode.
+    pub const DELEGATION_MODES: [Self; 3] =
+        [Self::Delegation, Self::DelegationFiles, Self::DelegationWeb];
+
+    pub const fn is_delegation(self) -> bool {
+        matches!(
+            self,
+            Self::Delegation | Self::DelegationFiles | Self::DelegationWeb
+        )
+    }
+
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Plan => "Plan",
+            Self::Delegation => "Delegation (Coordination only)",
+            Self::DelegationFiles => "Delegation (File inspection)",
+            Self::DelegationWeb => "Delegation (Web research)",
             Self::Default => "Default",
         }
     }
 
     pub const fn is_tui_visible(self) -> bool {
-        matches!(self, Self::Plan | Self::Default)
+        matches!(self, Self::Plan | Self::Default) || self.is_delegation()
     }
 
     pub const fn allows_request_user_input(self) -> bool {
-        matches!(self, Self::Plan)
+        matches!(self, Self::Plan) || self.is_delegation()
     }
 }
 
@@ -938,7 +962,13 @@ mod tests {
 
     #[test]
     fn tui_visible_collaboration_modes_match_mode_kind_visibility() {
-        let expected = [ModeKind::Default, ModeKind::Plan];
+        let expected = [
+            ModeKind::Default,
+            ModeKind::Plan,
+            ModeKind::Delegation,
+            ModeKind::DelegationFiles,
+            ModeKind::DelegationWeb,
+        ];
         assert_eq!(expected, TUI_VISIBLE_COLLABORATION_MODES);
 
         for mode in TUI_VISIBLE_COLLABORATION_MODES {

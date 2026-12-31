@@ -1443,12 +1443,14 @@ async fn ag_shift_tab_cycles_idle_and_running_modes() {
     assert_eq!(chat.current_collaboration_mode(), &initial);
 
     chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
+    assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Delegation);
+    chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Default);
     assert_eq!(chat.current_collaboration_mode(), &initial);
 
     chat.on_task_started();
     chat.turn_lifecycle.last_turn_id = Some("running".into());
-    for target in [ModeKind::Plan, ModeKind::Default] {
+    for target in [ModeKind::Plan, ModeKind::Delegation, ModeKind::Default] {
         let before = chat.active_collaboration_mode_kind();
         chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
         assert_eq!(chat.active_collaboration_mode_kind(), before);

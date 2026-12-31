@@ -6,6 +6,8 @@ use codex_protocol::config_types::TUI_VISIBLE_COLLABORATION_MODES;
 pub fn request_user_input_available_modes(features: &Features) -> Vec<ModeKind> {
     TUI_VISIBLE_COLLABORATION_MODES
         .into_iter()
+        // [ag] Delegation registers its own question tool for the active selection.
+        .filter(|mode| !mode.is_delegation())
         .filter(|mode| {
             mode.allows_request_user_input()
                 || (features.enabled(Feature::DefaultModeRequestUserInput)

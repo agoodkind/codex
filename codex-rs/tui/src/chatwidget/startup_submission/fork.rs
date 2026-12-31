@@ -8,7 +8,7 @@ pub(in crate::chatwidget) enum StartupMode {
     #[default]
     Unchanged,
     ReadingKeys,
-    Toggle,
+    Cycle(usize),
     Switching,
     Rejected,
 }
@@ -20,13 +20,13 @@ impl ChatWidget {
         }
     }
 
-    pub(crate) fn finish_startup_mode_input(&mut self, toggle: bool) {
+    pub(crate) fn finish_startup_mode_input(&mut self, presses: usize) {
         let deferred = self.input_queue.startup_mode == StartupMode::ReadingKeys;
         if deferred {
             self.input_queue.startup_mode = StartupMode::Unchanged;
         }
-        if toggle {
-            self.toggle_startup_mode();
+        if presses > 0 {
+            self.stage_startup_mode(presses);
         }
         if deferred {
             self.submit_initial_user_message_if_pending();
@@ -34,12 +34,15 @@ impl ChatWidget {
     }
 
     pub(crate) fn toggle_startup_mode(&mut self) {
-        if self.input_queue.startup_mode == StartupMode::Toggle {
-            self.input_queue.startup_mode = StartupMode::Unchanged;
-            self.refresh_startup_hint();
-            return;
-        }
-        self.input_queue.startup_mode = StartupMode::Toggle;
+        self.stage_startup_mode(1);
+    }
+
+    fn stage_startup_mode(&mut self, presses: usize) {
+        let previous = match self.input_queue.startup_mode {
+            StartupMode::Cycle(count) => count,
+            _ => 0,
+        };
+        self.input_queue.startup_mode = StartupMode::Cycle(previous + presses);
         if self.is_session_configured() {
             self.apply_startup_mode();
         } else {
@@ -48,15 +51,28 @@ impl ChatWidget {
     }
 
     pub(in crate::chatwidget) fn apply_startup_mode(&mut self) {
-        if self.input_queue.startup_mode != StartupMode::Toggle {
+        let StartupMode::Cycle(presses) = self.input_queue.startup_mode else {
             return;
-        }
+        };
         self.input_queue.startup_mode = StartupMode::Unchanged;
         self.refresh_startup_hint();
-        let target = match self.active_mode_kind() {
-            ModeKind::Plan => ModeKind::Default,
-            ModeKind::Default => ModeKind::Plan,
-        };
+        let mut target = self.active_mode_kind();
+        for _ in 0..presses {
+            let Some(next) = collaboration_modes::next_mask(
+                &self.model_catalog,
+                Some(target),
+                self.coordination_choice(),
+            )
+            .and_then(|mask| mask.mode) else {
+                self.reject_startup_mode();
+                self.add_error_message("The server did not offer collaboration modes. Check the mode before submitting.".into());
+                return;
+            };
+            target = next;
+        }
+        if target == self.active_mode_kind() {
+            return;
+        }
         if !self.blocks_direct_input
             && !self.read_only_history
             && !self.is_read_only_view()
@@ -102,9 +118,11 @@ impl ChatWidget {
     pub(in crate::chatwidget) fn refresh_startup_hint(&mut self) {
         if self.input_queue.startup_submission.is_some() {
             self.show_startup_submission_hint();
-        } else if self.input_queue.startup_mode == StartupMode::Toggle {
-            self.bottom_pane
-                .set_footer_hint_override(Some(vec![("Plan pending".into(), String::new())]));
+        } else if matches!(self.input_queue.startup_mode, StartupMode::Cycle(_)) {
+            self.bottom_pane.set_footer_hint_override(Some(vec![(
+                "Mode switch pending".into(),
+                String::new(),
+            )]));
         } else {
             self.bottom_pane.set_footer_hint_override(None);
         }

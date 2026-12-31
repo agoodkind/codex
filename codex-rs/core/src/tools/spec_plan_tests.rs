@@ -4056,7 +4056,7 @@ async fn search_mcp_plan(
     Ok(step)
 }
 
-struct NativeSearchPlanContributor;
+pub(super) struct NativeSearchPlanContributor;
 
 impl codex_extension_api::ToolContributor for NativeSearchPlanContributor {
     fn tools(

@@ -5573,6 +5573,8 @@ impl Session {
             }
             drop(catalogs);
             extension_data.insert(selected_plugins);
+            // [ag] Use the captured selection even if the operator switches during discovery.
+            extension_data.insert(settings.selected_collaboration_mode().mode);
             let tool_router = turn::built_tools(
                 self.as_ref(),
                 turn_context.as_ref(),

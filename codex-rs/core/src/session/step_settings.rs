@@ -131,7 +131,7 @@ impl ResolvedStepSettings {
         previous: Option<&TurnContextItem>,
     ) -> Option<ModeKind> {
         let mode = self.selected.collaboration_mode.mode;
-        (mode == ModeKind::Plan
+        (mode != ModeKind::Default
             || self.mode_revision > 0
             || previous.is_some_and(|item| item.collaboration_mode.is_some()))
         .then_some(mode)

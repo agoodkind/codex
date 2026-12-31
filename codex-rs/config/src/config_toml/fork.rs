@@ -36,7 +36,7 @@ impl ProviderReasoning {
     pub fn effort(&self, provider: &str, model: &str, mode: ModeKind) -> Option<&ReasoningEffort> {
         match mode {
             ModeKind::Plan => self.plan.get(provider),
-            ModeKind::Default => self
+            _ => self
                 .model_picker
                 .get(provider)
                 .filter(|pref| pref.model == model)

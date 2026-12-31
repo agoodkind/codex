@@ -20,6 +20,7 @@ impl<'a> ComposerRenderOptions<'a> {
 }
 
 mod continuation;
+mod coordination;
 
 impl ChatWidget {
     pub(super) fn tick_fork(&mut self) {
@@ -90,6 +91,7 @@ pub(crate) struct WidgetForkState {
     continuation: continuation::State,
     // Only a live push can trigger a GitHub request.
     pub(crate) live_pushes: HashSet<String>,
+    coordination: Option<ModeKind>,
     pub(super) mcp_menu: super::mcp_menu::Menu,
     pub(crate) previews: crate::app::image_previews::Viewer,
     pub(super) offline: offline::Offline,

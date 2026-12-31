@@ -559,6 +559,7 @@ impl ChatWidget {
             SlashCommand::Presets => {
                 self.open_quick_dial_menu();
             }
+            SlashCommand::Coordination => self.open_coordination_picker(),
             SlashCommand::Plan => {
                 self.apply_plan_slash_command();
             }
@@ -1605,6 +1606,7 @@ impl ChatWidget {
             | SlashCommand::Model
             | SlashCommand::Presets
             | SlashCommand::Plan
+            | SlashCommand::Coordination
             | SlashCommand::Goal
             | SlashCommand::Persistent
             | SlashCommand::Side
