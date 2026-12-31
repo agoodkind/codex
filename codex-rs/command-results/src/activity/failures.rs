@@ -43,7 +43,9 @@ pub(super) fn label(argv: &[&str], exit: i32, output: &str) -> Option<Outcome> {
             );
         }
         ("gh", ["pr", "view", ..], 1) if output.starts_with("no pull requests found") => {
-            "found no matching pull request"
+            return Some(
+                result("found no matching pull request").shortened(read("").text("gh pr view")),
+            );
         }
         ("gh", ["pr", "checks", ..], 8) => "pull request checks pending",
         ("gh", ["pr", "checks", ..], 1) if output.starts_with("no checks reported") => {
@@ -53,7 +55,18 @@ pub(super) fn label(argv: &[&str], exit: i32, output: &str) -> Option<Outcome> {
         _ => "",
     };
     if !status.is_empty() {
-        return Some(result(status));
+        let detail = result(status);
+        let action = match status {
+            "found no files" | "found no matches" => "searched files",
+            "found no matching processes" => "checked processes",
+            "found no matching open files" => "checked open files",
+            "environment variable is unset" => "checked environment variable",
+            "could not locate executable" => "checked executable",
+            "files differ" | "found differences" => "compared files",
+            "pull request checks pending" | "GitHub reported no checks" => "checked CI",
+            _ => return Some(detail),
+        };
+        return Some(detail.shortened(read(action)));
     }
     let mut action = super::intent(argv)?;
     if let Some(reason) = diagnostic(program, exit, output) {

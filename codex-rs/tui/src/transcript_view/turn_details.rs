@@ -12,6 +12,7 @@ use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
 use codex_protocol::models::MessagePhase;
 
+mod brief; // [ag] Update one compact row in first-seen action order.
 pub(super) mod directories; // [ag] Show the shortest distinct directory labels.
 mod related; // [ag] Combine confirmed operations in collapsed headings.
 mod summary; // [ag] Format tool names and command results.
@@ -121,21 +122,19 @@ impl TurnRow {
         let Some(group) = group else { return layout };
         layout.first_command = first;
 
-        let arrow = if expanded {
-            "▾"
-        } else if group
-            .last_call
-            .as_ref()
-            .is_some_and(|call| call.starts_with("Search"))
-        {
-            "⌕"
-        } else {
-            "▸"
-        };
-        if let Some(short) = group.short_push_header(arrow) {
-            return layout.with_push_header(group.header(arrow), short);
+        if expanded {
+            return layout.with_group_header(group.header("▾"), !group.summary.outcomes.is_empty());
         }
-        layout.with_group_header(group.header(arrow), !group.summary.outcomes.is_empty())
+        let heading = group.collapsed_heading();
+        if group.brief.is_none()
+            && let Some(short) = group.short_push_header("▸")
+        {
+            return layout.with_push_header(heading, short);
+        }
+        layout.with_group_header(
+            heading,
+            group.brief.is_some() || !group.summary.outcomes.is_empty(),
+        )
     }
 }
 
@@ -163,6 +162,7 @@ struct Entry {
 
 #[derive(Clone, Default)]
 pub(crate) struct ToolGroup {
+    brief: Option<String>,
     anchor: Option<usize>,
     members: Vec<(usize, usize)>,
     command: Option<String>,
@@ -192,6 +192,17 @@ fn summary_ids(cell: &dyn HistoryCell) -> Vec<String> {
 }
 
 impl ToolGroup {
+    fn collapsed_heading(&self) -> HyperlinkLine {
+        if let Some(label) = &self.brief {
+            return format!("▸ {label}").into();
+        }
+        let search = self
+            .last_call
+            .as_deref()
+            .is_some_and(|label| label.starts_with("Search"));
+        self.header(if search { "⌕" } else { "▸" })
+    }
+
     // Walk backwards so completion and phase information are known before folding a row.
     fn push(&mut self, rows: &mut [Entry], index: usize, ids: Vec<String>, mut calls: Vec<String>) {
         self.anchor = Some(index);
@@ -226,6 +237,7 @@ impl ToolGroup {
             if group.ids.is_empty() {
                 group.ids.push("work:Live".into());
             }
+            group.brief = brief::collect(&group, cells);
             group.reconcile(cells);
             rows[anchor].row = Some(TurnRow::Tools(Arc::new(group)));
         }

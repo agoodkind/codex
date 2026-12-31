@@ -434,13 +434,15 @@ Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from
 
 ## Read command results in chat
 
-In full-screen chat, Codex shows up to two results in a group heading. For example, **Added label to acme/widgets#42, checked acme/widgets#42, ran 6 tools** counts six additional calls. When a single command returns more than two results, Codex counts the additional results separately.
+In full-screen chat, Codex keeps each collapsed command group on one line. Once the heading shows **Ran 3 commands**, starting another command leaves the count in place. When that command succeeds, the count increases to four. Each redraw includes all results that arrived since the previous redraw.
+
+Codex groups repeated actions in the order they first appeared. For example, if two file lookups fail and a formatting command succeeds between them, the heading reads **Tried 2 commands and ran cargo fmt**. Two worktree creations followed by 24 other calls appear as **Created 2 worktrees, ran 24 tools**. The heading shows up to two results and counts additional calls or results separately.
 
 Open a group to see the command count and each action. Open an action to see the original command. Open the command to read its output. Codex omits the last arrow when a successful command prints nothing or repeats the action label, including quotes around a branch name. Extra lines and errors remain available.
 
-When a command fails without a more specific result, Codex shows what it tried to do and the exit code. For example, **Tried to view missing-demo-file.txt at HEAD (exit 128)** means Git could not read that file at the current commit. Open the command to read Git's error.
+When a command fails without a more specific result, open the group to see what Codex tried to do and the exit code. For example, **Tried to view missing-demo-file.txt at HEAD (exit 128)** means Git could not read that file at the current commit. Open the command to read Git's error.
 
-Some commands use nonzero exit codes for ordinary results. Codex distinguishes empty searches, pending pull request checks, missing pull requests, ancestry checks and file differences from execution errors. When a diagnostic identifies a cause, the heading can include a short reason such as **path not found** or **permission denied**.
+Some commands use nonzero exit codes for ordinary results. A collapsed heading shows the action, such as **Searched files** or **Checked CI**. When GitHub cannot identify a pull request for the current branch, Codex shows `gh pr view`. Open the group to see the result. A diagnostic can include a short reason such as **path not found** or **permission denied**.
 
 Codex reads literal parts of a command without expanding wildcards or evaluating shell expressions. If a command redirects output, the heading can show the log filename. Codex does not read that file to guess why the command failed.
 
@@ -633,7 +635,7 @@ The terminal decides whether to run the reported command on restart. The report 
 
 With **Collapse turn details** enabled, Codex keeps the group for new pull requests and merge requests visible after the turn collapses. Click a linked repository and number to open that review. Click the arrow to inspect all results, including any additional review links.
 
-Mixed groups list the first three distinct tools and count any others. Repeated calls to one tool appear together, such as **Called web search 6 times**.
+Groups that contain only tool calls list the first three distinct tools and count any others. Repeated calls to one tool appear together, such as **Called web search 6 times**.
 
 When `tui.collapse_turn_details` is enabled, click the arrow beside a tool call to read its output or error. Open a group to see its calls, then expand any number of them independently. Select **Input** to inspect the arguments separately. Press **F4** to focus activity, use the arrow keys to select a row, and press **Enter** to toggle it.
 
@@ -1080,6 +1082,7 @@ Fork Rust tests:
 | [Reasoning status](../codex-rs/tui/src/chatwidget/tests/reasoning_status_modes.rs) | The test checks all four status options, reconnects, and the interrupt shortcut. |
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
+| [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check action order, repeated worktree and branch counts, rapid updates, and the position of earlier text while a command runs. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
 | [Command reports](../codex-rs/command-results/src/activity/reports.rs) | Tests check tool-specific diagnostics, test counts and stack overflows. |
 | [Runtime errors](../codex-rs/command-results/src/activity/reports/runtime.rs) | Tests cover process failures, missing packages, workspace dependency errors and incomplete startup reports. |

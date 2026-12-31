@@ -1766,8 +1766,10 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
     let cells: &[Arc<dyn HistoryCell>] = &[Arc::new(first), Arc::new(*reasoning)];
     next.append_output("test", "running tests\n");
     let mut view = TranscriptView::default();
+    let completed = parked_screen(&mut view, cells, None);
     let screen = parked_screen(&mut view, cells, Some(&next));
-    insta::assert_snapshot!(screen, @"    ▸ Called task 2 times · Running task");
+    assert_eq!(screen, completed);
+    insta::assert_snapshot!(screen, @"    ▸ Ran task lint");
     assert!(view.toggle_disclosure_at(cells, /*column*/ 4, /*row*/ 0));
     let list = parked_screen(&mut view, cells, Some(&next));
     view.handle_key(KeyCode::Down.into(), cells);

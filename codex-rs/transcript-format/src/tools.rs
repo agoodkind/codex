@@ -274,21 +274,19 @@ impl Header<'_> {
             clause(line, format!("{extra_results} more {noun}"));
         }
         let text = if compact {
-            let remaining = self.call_count - calls_shown;
+            // [ag] A pending call has no outcome yet. Its input stays in the expanded group.
+            let pending = usize::from(self.summary.active.is_some());
+            let remaining = (self.call_count - calls_shown).saturating_sub(pending);
             let mut suffix = match remaining {
                 0 => String::new(),
                 1 => "1 tool".into(),
                 n => format!("{n} tools"),
             };
-            if remaining > 0 && self.declined == 0 && self.summary.active.is_none() {
+            if remaining > 0 && self.declined == 0 {
                 suffix.insert_str(0, "ran ");
             }
             if self.declined > 0 {
                 suffix.push_str(&format!(" · {} declined", self.declined));
-            }
-            if let Some(active) = &self.summary.active {
-                suffix.push_str(" · ");
-                suffix.push_str(&single_line(active));
             }
             suffix
         } else {
