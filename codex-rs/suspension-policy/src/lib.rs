@@ -1,5 +1,9 @@
 //! [ag] Decide whether a server update can preserve pending prompts and agent mail.
 
+pub mod checkpoint;
+pub mod terminal;
+pub mod tree;
+
 #[cfg(test)]
 mod tests;
 

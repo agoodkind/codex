@@ -8,6 +8,8 @@ use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 
+pub mod command;
+
 #[cfg(test)]
 mod tests;
 
@@ -57,9 +59,7 @@ impl ReviewContext<'_> {
             &command.turn_id,
             command.environment_id.as_deref(),
             Some(&command.cwd),
-        ) && command.approval_id.is_none()
-            && command.network_approval_context.is_none()
-            && command.additional_permissions.is_none()
+        ) && command::initial_request(command)
     }
 
     pub fn can_transfer_permissions(&self, permissions: &RequestPermissionsEvent) -> bool {

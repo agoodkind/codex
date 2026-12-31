@@ -1047,8 +1047,11 @@ Fork Rust tests:
 | [Daemon handoff](../codex-rs/handoff-policy/src/tests.rs) | The tests check inspection order, ownership and thread ID validation. |
 | [Resume decisions](../codex-rs/recovery-policy/src/tests.rs) | The tests cover exclusive resume, cleared effort, checkpoint eligibility and temporary tickets. |
 | [Turn recovery](../codex-rs/turn-recovery/src/tests.rs) | The tests verify previous writer identity, pending operations and interruption notices. |
-| [Question transfer](../codex-rs/question-policy/src/tests.rs) | The tests check which approvals and input requests can resume and when a legacy event would duplicate a question. |
+| [Question transfer](../codex-rs/question-policy/src/tests.rs) | The tests check which approvals and input requests can resume and when a legacy event would duplicate a question. They also check proposal eligibility and command identity. |
 | [Turn suspension](../codex-rs/suspension-policy/src/tests.rs) | The tests check pending prompts, unread agent reports and child shutdown during an update. |
+| [Tree suspension](../codex-rs/suspension-policy/src/tree/tests.rs) | The tests check child membership and outstanding writes before shutdown. |
+| [Terminal transfer](../codex-rs/suspension-policy/src/terminal/tests.rs) | The tests check when an update can preserve completed commands. |
+| [Temporary checkpoints](../codex-rs/suspension-policy/src/checkpoint/tests.rs) | The tests check whether a temporary session can resume. |
 | [Turn completion](../codex-rs/turn-stream/src/tests.rs) | The tests check summary delivery, pending questions and when a turn can pause or publish a reaction. |
 | [Turn evidence](../codex-rs/turn-evidence/src/tests.rs) | The tests check credential redaction, output limits and the order of pending requests, running terminals and recent messages. |
 | [Unattended chat lock scan](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts` |

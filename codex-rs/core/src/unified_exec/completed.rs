@@ -14,20 +14,19 @@ use crate::CodexThread;
 use crate::tools::context::ExecCommandToolOutput;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
+use codex_suspension_policy::terminal::Snapshot;
+use codex_suspension_policy::terminal::Terminal;
+use codex_suspension_policy::terminal::valid_frame;
 use codex_utils_output_truncation::approx_tokens_from_byte_count;
 use codex_utils_path_uri::PathUri;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Weak;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::MutexGuard;
-
-// The private socket frames each completed terminal separately.
-const MAX_COMMAND_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CompletedCommand {
@@ -54,11 +53,14 @@ impl std::fmt::Debug for CompletedCommand {
 
 impl ProcessEntry {
     fn can_transfer(&self) -> bool {
-        self.process.has_exited()
-            && self.process.exit_published.is_cancelled()
-            && self.process.output_handles().output_closed.is_cancelled()
-            && !self.initial_exec_command_active.load(Ordering::Acquire)
-            && self.network_approval.is_none()
+        Terminal {
+            exited: self.process.has_exited(),
+            exit_published: self.process.exit_published.is_cancelled(),
+            output_closed: self.process.output_handles().output_closed.is_cancelled(),
+            initial_call_active: self.initial_exec_command_active.load(Ordering::Acquire),
+            network_approval: self.network_approval.is_some(),
+        }
+        .can_transfer()
     }
 
     fn snapshot(&self) -> Option<CompletedCommand> {
@@ -113,9 +115,7 @@ impl TerminalProcess {
 #[derive(Default)]
 pub(super) struct Transfer {
     completed: HashMap<i32, Arc<CompletedCommand>>,
-    // The live terminals at the time of the copy. Any other set needs a new copy.
-    captured: Option<HashMap<i32, Weak<UnifiedExecProcess>>>,
-    transferred: bool,
+    snapshot: Snapshot<UnifiedExecProcess>,
 }
 
 impl Transfer {
@@ -135,10 +135,10 @@ impl Transfer {
 
     /// Require a new copy because a poll can change the output.
     pub(super) fn begin_poll(&mut self) -> Result<(), UnifiedExecError> {
-        if self.transferred {
+        if self.snapshot.transferred() {
             return Err(UnifiedExecError::Cancelled);
         }
-        self.captured = None;
+        self.snapshot.invalidate();
         Ok(())
     }
 
@@ -156,11 +156,11 @@ impl Transfer {
 
     pub(super) fn clear(&mut self) {
         self.completed.clear();
-        self.captured = None;
+        self.snapshot.invalidate();
     }
 
     fn remove(&mut self, id: i32) {
-        self.captured = None;
+        self.snapshot.invalidate();
         self.completed.remove(&id);
     }
 }
@@ -170,7 +170,7 @@ pub(crate) struct ReservedCommands<'a>(MutexGuard<'a, ProcessStore>);
 
 impl ReservedCommands<'_> {
     pub(crate) fn commit_transfer(&mut self) {
-        self.0.fork.transferred = true;
+        self.0.fork.snapshot.commit();
     }
 }
 
@@ -180,17 +180,6 @@ impl ProcessStore {
             .iter()
             .map(|(id, entry)| (*id, Arc::downgrade(&entry.process)))
             .collect()
-    }
-
-    fn copy_is_current(&self) -> bool {
-        self.fork.captured.as_ref().is_some_and(|captured| {
-            captured.len() == self.processes.len()
-                && self.processes.iter().all(|(id, entry)| {
-                    captured
-                        .get(id)
-                        .is_some_and(|process| process.as_ptr() == Arc::as_ptr(&entry.process))
-                })
-        })
     }
 
     fn id_in_use(&self, id: i32) -> bool {
@@ -240,15 +229,22 @@ impl UnifiedExecProcessManager {
 
     pub(crate) async fn begin_command_transfer(&self) -> bool {
         let mut store = self.process_store.lock().await;
-        store.fork.captured = store.empty().then(HashMap::new);
-        !store.fork.transferred && store.processes.values().all(ProcessEntry::can_transfer)
+        let empty = store.empty();
+        store.fork.snapshot.begin(empty);
+        !store.fork.snapshot.transferred()
+            && store.processes.values().all(ProcessEntry::can_transfer)
     }
 
     // Core checks the same store again after the host has copied the results.
     // A poll, process start or deletion invalidates an earlier copy.
     pub(crate) fn reserve_completed_commands(&self) -> Option<ReservedCommands<'_>> {
         let store = self.process_store.try_lock().ok()?;
-        if store.fork.transferred || !store.copy_is_current() {
+        if !store.fork.snapshot.can_commit(
+            store
+                .processes
+                .iter()
+                .map(|(id, entry)| (*id, &entry.process)),
+        ) {
             return None;
         }
         Some(ReservedCommands(store))
@@ -256,14 +252,15 @@ impl UnifiedExecProcessManager {
 
     pub(super) async fn capture_completed(&self) -> Option<Vec<CompletedCommand>> {
         let mut store = self.process_store.lock().await;
-        if store.fork.transferred
-            || store.processes.len() + store.fork.completed.len() > MAX_UNIFIED_EXEC_PROCESSES
-        {
+        if !store.fork.snapshot.can_capture(
+            store.processes.len() + store.fork.completed.len(),
+            MAX_UNIFIED_EXEC_PROCESSES,
+        ) {
             return None;
         }
         let mut captured = Vec::new();
         let mut record = |command: CompletedCommand| {
-            if serde_json::to_vec(&command).ok()?.len() > MAX_COMMAND_BYTES {
+            if !valid_frame(serde_json::to_vec(&command).ok()?.len()) {
                 return None;
             }
             captured.push(command);
@@ -275,7 +272,8 @@ impl UnifiedExecProcessManager {
         for entry in store.processes.values() {
             record(entry.snapshot()?)?;
         }
-        store.fork.captured = Some(store.live());
+        let live = store.live();
+        store.fork.snapshot.record(live);
         Some(captured)
     }
 
@@ -285,7 +283,7 @@ impl UnifiedExecProcessManager {
     ) -> CodexResult<()> {
         if commands.len() > MAX_UNIFIED_EXEC_PROCESSES
             || commands.iter().any(|command| {
-                !serde_json::to_vec(command).is_ok_and(|bytes| bytes.len() <= MAX_COMMAND_BYTES)
+                !serde_json::to_vec(command).is_ok_and(|bytes| valid_frame(bytes.len()))
             })
         {
             return Err(CodexErr::InvalidRequest(
@@ -293,21 +291,17 @@ impl UnifiedExecProcessManager {
             ));
         }
         let mut store = self.process_store.lock().await;
-        let mut ids = HashSet::new();
-        if store.fork.transferred
-            || store.processes.len() + store.fork.completed.len() + commands.len()
-                > MAX_UNIFIED_EXEC_PROCESSES
-            || commands.iter().any(|command| {
-                !(1_000..100_000).contains(&command.process_id)
-                    || store.id_in_use(command.process_id)
-                    || !ids.insert(command.process_id)
-            })
-        {
+        if !store.fork.snapshot.can_restore(
+            store.processes.len() + store.fork.completed.len(),
+            MAX_UNIFIED_EXEC_PROCESSES,
+            commands.iter().map(|command| command.process_id),
+            |id| store.id_in_use(id),
+        ) {
             return Err(CodexErr::InvalidRequest(
                 "Invalid or duplicate terminal ID in update".into(),
             ));
         }
-        store.fork.captured = None;
+        store.fork.snapshot.invalidate();
         for command in commands {
             store
                 .fork
@@ -328,7 +322,7 @@ impl UnifiedExecProcessManager {
         }
         let process_id = command.process_id;
         let mut store = self.process_store.lock().await;
-        if store.fork.transferred
+        if store.fork.snapshot.transferred()
             || context.cancellation_token.is_cancelled()
             || context.step_context.turn_cancellation.is_cancelled()
         {
