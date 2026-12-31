@@ -9,7 +9,7 @@ mod tests;
 
 pub(super) struct Notice {
     message: Paragraph<'static>,
-    updating: bool,
+    pub(super) updating: bool,
 }
 
 pub(super) fn current() -> Option<Notice> {
@@ -28,6 +28,13 @@ pub(super) fn current() -> Option<Notice> {
             .wrap(Wrap { trim: true }),
         updating: notice == RestartNotice::Updating,
     })
+}
+
+pub(crate) fn activity(frames: &crate::tui::FrameRequester) -> Option<Paragraph<'static>> {
+    if let Some(notice) = current() {
+        return (!notice.updating).then_some(notice.message);
+    }
+    crate::fork_update::activity(frames).map(|line| Paragraph::new(line).wrap(Wrap { trim: true }))
 }
 
 impl Notice {

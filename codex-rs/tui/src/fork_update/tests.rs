@@ -677,12 +677,12 @@ fn ag_session_header_refreshes_the_status_and_links_the_pull_request() -> Result
     health.status.state = State::Published;
     health.latest = Some("v0.178.0+ag.1".into());
     *banner.write().unwrap() = health.banner(now(), running, Mode::Startup);
-    let ready = header.display_hyperlink_lines(100);
-    assert_eq!(
-        ready[2].line.to_string(),
-        "     ✓ Next update installed (v0.178.0+ag.1) · Applies on next launch"
+    assert!(
+        !header
+            .display_hyperlink_lines(100)
+            .iter()
+            .any(|row| row.line.to_string().contains("Next update installed"))
     );
-    assert!(ready[2].hyperlinks.is_empty());
     let older = health.banner(now(), "v0.178.0+ag.2", Mode::Inspect);
     assert_eq!(older.notice, ForkNotice::Outdated);
     Ok(())

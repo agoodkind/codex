@@ -42,12 +42,16 @@ impl SessionHeaderHistoryCell {
             return Some(HyperlinkLine::new(notice.dim().into()));
         }
         let mut line = HyperlinkLine::default();
-        status
+        let status = status
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .write_header(&crate::status::update_palette(), &mut |span, url| {
-                line.push_span(span, url)
-            });
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if crate::fork_update::is_local_result(&status.notice) {
+            return None;
+        }
+        status.write_header(&crate::status::update_palette(), &mut |span, url| {
+            line.push_span(span, url)
+        });
         Some(line)
     }
 }

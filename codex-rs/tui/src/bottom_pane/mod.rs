@@ -2873,6 +2873,12 @@ impl BottomPane {
                     RenderableItem::Borrowed(&self.unified_exec_footer),
                 );
             }
+            // [ag] Keep update notices beside the background terminal count.
+            let update = self.update_activity();
+            let has_update = update.is_some();
+            if let Some(message) = update {
+                flex.push(/*flex*/ 0, RenderableItem::Owned(Box::new(message)));
+            }
             let has_pending_thread_approvals = !self.pending_thread_approvals.is_empty();
             // [ag] The draft can change without a queue update.
             self.update_empty_queue_hints();
@@ -2884,7 +2890,8 @@ impl BottomPane {
                 || !self.pending_input_preview.rejected_steers.is_empty();
             let needs_question_gap = options.question_preview && options.composer_gap.is_none();
             let has_pending_input = has_outgoing || needs_question_gap;
-            let has_status_or_footer = status_row.is_some()
+            let has_status_or_footer = has_update
+                || status_row.is_some()
                 || has_stop_hint
                 || self.hook_status_message.is_some()
                 || !self.unified_exec_footer.is_empty();

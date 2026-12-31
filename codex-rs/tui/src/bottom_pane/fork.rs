@@ -28,6 +28,13 @@ impl std::fmt::Debug for RestartForm {
 }
 
 impl BottomPane {
+    pub(super) fn update_activity(&self) -> Option<ratatui::widgets::Paragraph<'static>> {
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        return crate::chatwidget::update_activity(&self.frame_requester);
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        None
+    }
+
     pub(crate) fn remove_draft_image(&mut self, image: &super::LocalImageAttachment) -> bool {
         if !self.composer.remove_draft_image(image) {
             return false;

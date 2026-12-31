@@ -728,6 +728,21 @@ impl ChatWidget {
                 if reason == TurnAbortReason::DaemonUpdate
                     && let Some(cell) = self.update_interruption_cell(&notification.turn)
                 {
+                    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+                    if replay_kind.is_none()
+                        || self
+                            .thread_id()
+                            .and_then(crate::fork_update::reconnecting_turn)
+                            .as_ref()
+                            == cell.0.as_ref()
+                    {
+                        crate::fork_update::show_completion(cell, &self.frame_requester);
+                    }
+                    #[cfg(not(any(
+                        target_os = "macos",
+                        target_os = "linux",
+                        target_os = "windows"
+                    )))]
                     self.add_to_history(cell);
                 }
             }

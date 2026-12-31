@@ -400,6 +400,8 @@ use self::realtime::RealtimeConversationUiState;
 mod read_only;
 mod rendering;
 pub(crate) use read_only::ReadOnlyThread;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) use rendering::update_notice::activity as update_activity; // [ag]
 mod replay;
 pub(crate) use replay::CloudReplayCorrections;
 mod review;
