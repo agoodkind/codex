@@ -3,11 +3,18 @@
 use super::BottomPane;
 use super::BottomPaneView;
 use super::ComposerDraft;
+use super::SelectionViewParams;
 use super::mcp_server_elicitation;
 use super::request_user_input;
+use crate::keymap::KeymapContext;
+use crate::keymap::RuntimeKeymap;
+use crate::render::renderable::FlexRenderable;
+use crate::render::renderable::Renderable;
+use crate::render::renderable::RenderableItem;
 use crate::status_indicator_widget::StatusIndicator;
 use codex_app_server_protocol::McpCommand;
 use codex_config::types::ReasoningStatusMode;
+use codex_pane_policy::QueueActions;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
@@ -27,7 +34,26 @@ impl std::fmt::Debug for RestartForm {
     }
 }
 
+/// Stop hints and update notices each reserve a fixed row above the composer.
+pub(super) fn push_notice<'a>(
+    column: &mut FlexRenderable<'a>,
+    notice: Option<impl Renderable + 'a>,
+) -> bool {
+    let Some(notice) = notice else {
+        return false;
+    };
+    column.push(0, RenderableItem::Owned(Box::new(notice)));
+    true
+}
+
 impl BottomPane {
+    pub(super) fn agent_label(&self, label: Option<String>) -> Option<Line<'static>> {
+        label.map(|label| match self.thread_id {
+            Some(id) => crate::multi_agents::identity::styled(id, label),
+            None => label.into(),
+        })
+    }
+
     pub(super) fn update_activity(&self) -> Option<ratatui::widgets::Paragraph<'static>> {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         return crate::chatwidget::update_activity(&self.frame_requester);
@@ -96,6 +122,12 @@ impl BottomPane {
         !self.shortcut_overlay_visible() && self.composer.moves_above_first_line(key)
     }
 
+    pub(super) fn set_queue_bindings(&mut self, keymap: &RuntimeKeymap) {
+        let hints = &mut self.pending_input_preview.queue_hints;
+        hints.take_back = keymap.primary_hint(KeymapContext::Editor, "move_up");
+        hints.send_now = keymap.primary_hint(KeymapContext::Chat, "send_queued_now");
+    }
+
     pub(super) fn update_empty_queue_hints(&self) {
         let empty = self.composer_is_empty()
             && !self.is_in_paste_burst()
@@ -108,10 +140,11 @@ impl BottomPane {
     }
 
     pub(crate) fn set_queue_hints(&mut self, take_back: bool, send_now: bool, edit_last: bool) {
-        let hints = &mut self.pending_input_preview.queue_hints;
-        hints.can_take_back = take_back;
-        hints.can_send_now = send_now;
-        hints.can_edit_last = edit_last;
+        self.pending_input_preview.queue_hints.actions = QueueActions {
+            take_back,
+            send_now,
+            edit_last,
+        };
     }
 
     pub(crate) fn submit_draft(&mut self, queue: bool) -> super::InputResult {
@@ -197,6 +230,28 @@ impl BottomPane {
     ) {
         self.composer.apply_prompt_suggestion(request, text);
         self.request_redraw();
+    }
+
+    pub(super) fn preserve_search(
+        &self,
+        index: usize,
+        view_id: &str,
+        params: &mut SelectionViewParams,
+    ) {
+        codex_pane_policy::refresh_search(
+            view_id,
+            params.is_searchable,
+            &mut params.initial_search_query,
+            || self.view_stack[index].search_query(),
+        );
+    }
+
+    /// A server details view can cover the menu during a background refresh.
+    pub(crate) fn present_tab(&self, view_id: &'static str) -> Option<&str> {
+        self.view_stack
+            .iter()
+            .rfind(|view| view.view_id() == Some(view_id))?
+            .active_tab_id()
     }
 
     /// Preserve the correct highlighted row when a search uses its own flat list.

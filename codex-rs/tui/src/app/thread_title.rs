@@ -87,19 +87,9 @@ impl App {
             return;
         }
         let request_handle = app_server.request_handle();
-        let background_provider = self
-            .chat_widget
-            .local_settings
-            .tui
-            .background
-            .provider
-            .clone();
-        if background_provider.is_some()
-            && matches!(&request_handle, AppServerRequestHandle::Cloud(_))
-        {
-            tracing::warn!("Configured background providers require a local or remote app server.");
+        let Some(target) = self.title_target(&request_handle) else {
             return;
-        }
+        };
         let std::collections::hash_map::Entry::Vacant(entry) = self
             .threads
             .pending_thread_titles
@@ -108,10 +98,8 @@ impl App {
             return;
         };
         let cancellation = entry.insert(CancellationToken::new()).clone();
-        let model = if let Some(model) = self.chat_widget.local_settings.tui.title_model() {
-            model.to_owned()
-        } else if background_provider.is_some() {
-            self.chat_widget.current_model().to_owned()
+        let model = if let Some(model) = target.model {
+            model
         } else if (matches!(&request_handle, AppServerRequestHandle::Cloud(_))
             || self.chat_widget.config_ref().model_provider_id == "openai")
             && self.chat_widget.has_chatgpt_account()
@@ -213,7 +201,7 @@ impl App {
         let options = TemporaryStructuredThreadOptions {
             kind: TemporaryThreadKind::Title,
             model,
-            model_provider: background_provider.unwrap_or_else(|| config.model_provider_id.clone()),
+            model_provider: target.provider.unwrap_or_else(|| config.model_provider_id.clone()),
             cwd: config.cwd.display().to_string(),
             active_permission_profile: config
                 .permissions
@@ -421,7 +409,7 @@ pub(super) fn thread_title_output_schema() -> Value {
         "properties": {
             "title": {
                 "type": "string",
-                "pattern": "^[a-z0-9]+(-[a-z0-9]+){2,4}$",
+                "pattern": codex_title_policy::TITLE_PATTERN,
                 "maxLength": THREAD_TITLE_MAX_CHARS,
             },
         },
@@ -431,12 +419,7 @@ pub(super) fn thread_title_output_schema() -> Value {
 }
 
 fn thread_title_instructions() -> String {
-    format!(
-        "Write a title for the main task. Use 3 to 5 words and separate them with single hyphens. \
-         Use only lowercase letters a-z and digits 0-9. Keep the title within \
-         {THREAD_TITLE_MAX_CHARS} characters, including hyphens. Examples include fix-login-timeout, \
-         debug-ipv6-dns-failures, and fix-duplicate-email-delivery-bug. Do not answer the request."
-    )
+    codex_title_policy::instructions(THREAD_TITLE_MAX_CHARS)
 }
 
 /// Desktop shows a single line from the first message until a generated title is available.
@@ -501,21 +484,7 @@ pub(super) fn parse_thread_title(response: &str) -> Option<String> {
         .ok()?
         .title;
 
-    if title.chars().count() > THREAD_TITLE_MAX_CHARS {
-        return None;
-    }
-    let mut word_count = 0;
-    for word in title.split('-') {
-        word_count += 1;
-        if word.is_empty()
-            || !word
-                .chars()
-                .all(|c| c.is_alphanumeric() && !c.is_uppercase())
-        {
-            return None;
-        }
-    }
-    (3..=5).contains(&word_count).then_some(title)
+    codex_title_policy::validate(title, THREAD_TITLE_MAX_CHARS)
 }
 
 #[cfg(test)]

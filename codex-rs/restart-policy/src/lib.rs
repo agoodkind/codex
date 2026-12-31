@@ -11,6 +11,33 @@ pub const POSTPONEMENT: Duration = Duration::from_secs(15 * 60);
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub const TICKET_LIFETIME: Duration = Duration::from_secs(45);
 
+/// The event loop samples these conditions before it waits for the next event.
+pub struct Readiness {
+    pub can_read_terminal: bool,
+    pub draw_only: bool,
+    pub startup_input_blocked: bool,
+    pub has_pending_app_events: bool,
+    pub waiting_for_initial_session_configured: bool,
+    pub pending_draft: bool,
+}
+
+impl Readiness {
+    /// End the restart pause only when the restored chat can accept input.
+    pub fn accepts_input(&self, offline: bool) -> bool {
+        self.can_read_terminal && !self.draw_only && !self.startup_input_blocked && !offline
+    }
+
+    /// A pending draft, session change or input drain can invalidate a restart snapshot.
+    pub fn can_snapshot(&self, starting_thread: bool, draining_input: bool) -> bool {
+        self.can_read_terminal
+            && !self.has_pending_app_events
+            && !self.waiting_for_initial_session_configured
+            && !self.pending_draft
+            && !starting_thread
+            && !draining_input
+    }
+}
+
 pub enum Input {
     Postpone,
     Activity,

@@ -1,7 +1,8 @@
 use super::*;
 use crate::app_server_session::AppServerStartedThread;
-use crate::continue_session::LaunchError;
 use crate::continue_session::Request;
+use codex_side_chat_policy::Continuation;
+use codex_side_chat_policy::Handoff;
 
 pub(super) enum Destination {
     InPlace(Option<String>),
@@ -9,6 +10,35 @@ pub(super) enum Destination {
 }
 
 impl App {
+    pub(super) fn prepare_continuation(&mut self, event: &mut AppEvent) -> bool {
+        let AppEvent::ContinueSideChat { source, name } = event else {
+            return true;
+        };
+        let status = Continuation::check(
+            *source,
+            self.current_displayed_thread_id(),
+            self.chat_widget.side_conversation_active(),
+            || {
+                self.chat_widget.is_user_turn_pending_or_running()
+                    || self.chat_widget.has_unsent_input()
+            },
+        );
+        match status {
+            Continuation::Stale => false,
+            Continuation::Busy => {
+                self.chat_widget.add_info_message(
+                    "Side chat input changed. Enter /continue again when ready.".into(),
+                    None,
+                );
+                false
+            }
+            Continuation::Ready => {
+                *event = AppEvent::ForkCurrentSession { name: name.take() };
+                true
+            }
+        }
+    }
+
     pub(super) async fn continue_in_terminal(
         &mut self,
         tui: &mut tui::Tui,
@@ -30,21 +60,16 @@ impl App {
             Ok(None) => return Destination::InPlace(None),
             Err(error) => return Destination::InPlace(Some(error)),
         };
-        // Keep the attachment for an in-place fallback until the launcher accepts the request.
-        let launch = request.launch().await;
-        if let Err(LaunchError::Rejected(reason)) = launch {
-            return Destination::InPlace(Some(reason));
-        }
+        let handoff = match Handoff::after_launch(request.launch().await) {
+            Ok(handoff) => handoff,
+            Err(reason) => return Destination::InPlace(Some(reason)),
+        };
         let result = match server.thread_unsubscribe(id).await {
             Err(error) => Err(format!("Cannot detach the saved session: {error}")),
             Ok(()) => request.confirm().await,
         };
         self.chat_widget.fork_in_progress = false;
-        if let Err(reason) = result {
-            let message = match launch {
-                Err(LaunchError::Unconfirmed(error)) => error,
-                _ => reason,
-            };
+        if let Err(message) = handoff.finish(result) {
             self.chat_widget.add_error_message(format!(
                 "{message} To open it manually, run codex resume {id}."
             ));

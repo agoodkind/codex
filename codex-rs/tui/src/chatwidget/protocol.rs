@@ -1,5 +1,7 @@
 use super::*;
 
+mod fork; // [ag] Handle fork actions on turn and item completion.
+
 impl ChatWidget {
     pub(crate) fn set_awaiting_cloud_turn(&mut self, awaiting: bool) {
         // Live activity changes the queue gate but cannot settle the saved
@@ -640,15 +642,7 @@ impl ChatWidget {
         // Finish its existing row before processing the turn's final answer.
         if replay_kind.is_none() && notification.turn.status != TurnStatus::InProgress {
             for item in notification.turn.item_payloads() {
-                // A completion may be the first notification containing these questions.
-                if let ThreadItemPayload::AgentMessage {
-                    id,
-                    questions: Some(questions),
-                    ..
-                } = item
-                {
-                    self.restore_async_questions(&notification.turn.id, id, questions);
-                }
+                self.restore_completed_questions(&notification.turn.id, item);
                 if let ThreadItemPayload::CommandExecution { id, status, .. } = item
                     && *status != codex_app_server_protocol::CommandExecutionStatus::InProgress
                     && self.running_commands.contains_key(id)
@@ -691,21 +685,7 @@ impl ChatWidget {
                 }
                 self.last_non_retry_error = None;
                 self.flush_generated_images(&notification.turn.id);
-                if live_turn
-                    && !self.is_read_only_view()
-                    && let Some(thread_id) = self.thread_id()
-                {
-                    let proposed_plan = self.transcript.saw_plan_item_this_turn
-                        || notification
-                            .turn
-                            .item_payloads()
-                            .any(|item| matches!(item, ThreadItemPayload::Plan { .. }));
-                    self.app_event_tx.send(AppEvent::TitleTurnCompleted {
-                        thread_id,
-                        turn_id: notification.turn.id.clone(),
-                        proposed_plan,
-                    });
-                }
+                self.notify_title_review(&notification.turn, live_turn);
                 let completion = self.completion_cell(&notification.turn, replay_kind);
                 self.on_task_complete(
                     last_agent_message.map(|(_, text)| text.to_owned()),
@@ -728,26 +708,7 @@ impl ChatWidget {
                     TurnAbortReason::Interrupted
                 };
                 self.on_interrupted_server_turn(reason, &notification.turn.id);
-                if reason == TurnAbortReason::DaemonUpdate
-                    && let Some(cell) = self.update_interruption_cell(&notification.turn)
-                {
-                    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-                    if replay_kind.is_none()
-                        || self
-                            .thread_id()
-                            .and_then(crate::fork_update::reconnecting_turn)
-                            .as_ref()
-                            == cell.0.as_ref()
-                    {
-                        crate::fork_update::show_completion(cell, &self.frame_requester);
-                    }
-                    #[cfg(not(any(
-                        target_os = "macos",
-                        target_os = "linux",
-                        target_os = "windows"
-                    )))]
-                    self.add_to_history(cell);
-                }
+                self.show_update_interruption(reason, &notification.turn, replay_kind);
             }
             TurnStatus::Failed => {
                 self.flush_generated_images(&notification.turn.id);
@@ -794,14 +755,7 @@ impl ChatWidget {
         }
         self.turn_lifecycle.completing_turn_id = previous_completion;
         self.thread_usage.replaying_turn_completion = was_replaying_turn_completion;
-        // [ag] Background chats use the same policy as the displayed conversation.
-        if live_turn {
-            self.reconcile_prompt_suggestion(
-                Some(notification.turn.id),
-                Some(notification.turn.status),
-                None,
-            );
-        }
+        self.finish_turn_suggestion(live_turn, notification.turn.id, notification.turn.status);
     }
 
     fn handle_item_started_notification(
@@ -993,15 +947,7 @@ impl ChatWidget {
         {
             return;
         }
-        if matches!(
-            notification.item.payload,
-            ThreadItemPayload::Reasoning { .. }
-        ) {
-            self.transcript.reasoning.timing(
-                notification.item.started_at_ms,
-                Some(notification.completed_at_ms),
-            );
-        }
+        self.finish_reasoning_timing(&notification);
         let was_finished =
             std::mem::replace(&mut self.transcript.recording_finished_cloud_text, true);
         match notification.item.payload {

@@ -1,6 +1,7 @@
 //! [ag] Launch a saved side chat from the foreground CLI and confirm writable startup.
 
 use codex_protocol::ThreadId;
+pub(crate) use codex_side_chat_policy::LaunchError;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -10,11 +11,6 @@ use tokio::time::timeout;
 mod launcher;
 #[cfg(test)]
 mod tests;
-
-pub(crate) enum LaunchError {
-    Rejected(String),
-    Unconfirmed(String),
-}
 
 pub(crate) struct Request {
     launch: launcher::Launch,
