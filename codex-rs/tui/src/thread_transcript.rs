@@ -190,6 +190,7 @@ pub(crate) fn thread_entries_to_transcript_cells(
     config: Option<&Config>,
 ) -> TranscriptCells {
     let visualizations = MessageVisualizations::new(config, thread_id);
+    let mut automations = crate::automation_cards::Cards::default();
     let mut cells: TranscriptCells = Vec::new();
     let mut pending = None;
     for entry in items {
@@ -213,6 +214,7 @@ pub(crate) fn thread_entries_to_transcript_cells(
                 cwd,
                 raw_reasoning_visibility,
                 &visualizations,
+                &automations,
                 Some(inline),
             ) {
                 if !is_hidden_activity_detail(&cell) {
@@ -236,6 +238,9 @@ pub(crate) fn thread_entries_to_transcript_cells(
         }
         match item {
             item @ ThreadItemPayload::McpToolCall { .. } => {
+                if let Some(tasks) = crate::automation_cards::tasks(&item) {
+                    automations.record(tasks);
+                }
                 let Some(call) = tools::McpHistory::from_item(item) else {
                     PendingActivity::flush(&mut pending, &mut cells);
                     continue;
@@ -280,8 +285,14 @@ pub(crate) fn thread_entries_to_transcript_cells(
                 }
             }
             item => {
-                let projected =
-                    item_to_cells(item, cwd, raw_reasoning_visibility, &visualizations, None);
+                let projected = item_to_cells(
+                    item,
+                    cwd,
+                    raw_reasoning_visibility,
+                    &visualizations,
+                    &automations,
+                    None,
+                );
                 if !projected.is_empty() {
                     PendingActivity::flush(&mut pending, &mut cells);
                     cells.extend(projected);
@@ -299,6 +310,7 @@ fn item_to_cells(
     cwd: &Path,
     raw_reasoning_visibility: RawReasoningVisibility,
     visualizations: &MessageVisualizations<'_>,
+    automations: &crate::automation_cards::Cards,
     inline: Option<crate::history_cell::InlineReasoning>,
 ) -> TranscriptCells {
     let mut cells: TranscriptCells = Vec::new();
@@ -367,6 +379,7 @@ fn item_to_cells(
                         cwd,
                         inline_visualization_context,
                     )
+                    .with_automations(automations.clone())
                     .with_completed_item(Some(id), file_environment.map(|env| Arc::new(env.into())))
                     .with_phase(phase)
                     .with_questions(questions),

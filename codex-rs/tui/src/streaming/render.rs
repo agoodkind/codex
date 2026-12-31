@@ -26,6 +26,7 @@ use std::sync::Arc;
 /// The prefix before both boundaries is immutable; only the final top-level Markdown block is
 /// re-rendered as committed source arrives.
 pub(super) struct StreamingRender {
+    pub(super) automations: crate::automation_cards::Cards, // [ag] Snapshot at message start.
     pub(super) list_spacing: ListSpacing,
     pub(super) lines: Vec<HyperlinkLine>,
     pub(super) pending_math_start: Option<usize>,
@@ -51,6 +52,7 @@ pub(super) struct StreamingRender {
 impl StreamingRender {
     pub(super) fn new() -> Self {
         Self {
+            automations: Default::default(),
             list_spacing: ListSpacing::AfterMultiline,
             lines: Vec::with_capacity(64),
             pending_math_start: None,
@@ -116,7 +118,8 @@ impl StreamingRender {
         self.pending_math_start = None;
         self.mutable_fence_start = None;
         self.completed_source_len = 0;
-        self.has_inline_visualization_directive = contains_inline_visualization(source);
+        self.has_inline_visualization_directive =
+            contains_inline_visualization(source) || crate::automation_cards::contains(source);
         let mut lines = match (render_mode, inline_visualization_context) {
             (HistoryRenderMode::Rich, None) if !self.has_inline_visualization_directive => {
                 let rendered = render_streaming_markdown_agent_with_links_and_cwd(
@@ -145,7 +148,7 @@ impl StreamingRender {
                     self.pending_math_start = rendered.pending_math_start;
                     self.mutable_fence_start = rendered.mutable_fence_start;
                 }
-                render_source_with_list_spacing(
+                self.automations.render(
                     source,
                     width,
                     cwd,
@@ -185,7 +188,8 @@ impl StreamingRender {
             return;
         }
 
-        self.has_inline_visualization_directive |= contains_inline_visualization(committed_source);
+        self.has_inline_visualization_directive |= contains_inline_visualization(committed_source)
+            || crate::automation_cards::contains(committed_source);
         if self.has_inline_visualization_directive {
             self.recompute(
                 raw_source,

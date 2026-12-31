@@ -46,7 +46,6 @@ use crate::history_cell::HistoryCell;
 use crate::history_cell::HistoryRenderMode;
 use crate::history_cell::{self};
 use crate::inline_visualization::InlineVisualizationContext;
-use crate::markdown::render_markdown_agent_with_list_spacing;
 use crate::markdown_render::ListSpacing;
 use crate::style::proposed_plan_style;
 use crate::terminal_hyperlinks::HyperlinkLine;
@@ -64,7 +63,6 @@ use super::prose_preview::ProsePreview;
 use super::render::StreamingRender;
 #[cfg(test)]
 use super::render::render_source;
-use super::render::render_source_with_list_spacing;
 use super::table_holdback::TableHoldbackScanner;
 use super::table_holdback::TableHoldbackState;
 #[cfg(test)]
@@ -217,7 +215,7 @@ impl StreamCore {
     /// `reset()` can accidentally replay a finished stream into the next answer.
     fn finalize_remaining(&mut self) -> (Vec<HyperlinkLine>, String) {
         let source = self.state.collector.finalize_and_take_source();
-        let mut rendered = render_source_with_list_spacing(
+        let mut rendered = self.render.automations.render(
             &source,
             self.width,
             self.cwd.as_path(),
@@ -400,15 +398,17 @@ impl StreamCore {
         if let Some(start) = previous_tail_start.or(self.active_tail_source_start(self.render_mode))
         {
             let prefix_len = |width, mode| {
-                render_source_with_list_spacing(
-                    &source[..start],
-                    width,
-                    self.cwd.as_path(),
-                    mode,
-                    self.inline_visualization_context.as_ref(),
-                    self.render.list_spacing,
-                )
-                .len()
+                self.render
+                    .automations
+                    .render(
+                        &source[..start],
+                        width,
+                        self.cwd.as_path(),
+                        mode,
+                        self.inline_visualization_context.as_ref(),
+                        self.render.list_spacing,
+                    )
+                    .len()
             };
             let previous_prefix_len = prefix_len(previous_width, previous_render_mode);
             let prefix_len = prefix_len(self.width, self.render_mode);
@@ -568,10 +568,11 @@ impl StreamCore {
 
         let render_start = Instant::now();
         let source = self.state.collector.committed_source();
-        let stable_prefix_render = render_markdown_agent_with_list_spacing(
+        let stable_prefix_render = self.render.automations.render(
             &source[..source_start.min(source.len())],
             self.width,
-            Some(self.cwd.as_path()),
+            self.cwd.as_path(),
+            HistoryRenderMode::Rich,
             self.inline_visualization_context.as_ref(),
             self.render.list_spacing,
         );
@@ -602,6 +603,15 @@ pub(crate) struct StreamController {
 }
 
 impl StreamController {
+    pub(crate) fn with_automations(mut self, cards: crate::automation_cards::Cards) -> Self {
+        self.core.render.automations = cards;
+        self
+    }
+
+    pub(crate) fn automations(&self) -> crate::automation_cards::Cards {
+        self.core.render.automations.clone()
+    }
+
     /// Select spacing before the first delta; final source-backed cells choose their own layout.
     pub(crate) fn with_list_spacing(mut self, list_spacing: ListSpacing) -> Self {
         self.core.render.list_spacing = list_spacing;

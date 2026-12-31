@@ -38,6 +38,7 @@ pub(super) struct PendingMcpCall {
 
 #[derive(Default)]
 pub(super) struct TranscriptState {
+    pub(super) automations: crate::automation_cards::Turns, // [ag] Keep results separate by turn.
     // [ag] Keep the streaming summary separate from active tools.
     pub(super) reasoning: crate::history_cell::InlineReasoning,
     pub(super) active_cell: Option<Box<dyn HistoryCell>>,

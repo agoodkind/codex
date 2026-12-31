@@ -959,6 +959,7 @@ impl ChatWidget {
                     .get(item.id())
                     .is_none_or(|pending| pending.turn_id == turn_id)
                 {
+                    self.transcript.automations.record(&turn_id, &item);
                     self.on_mcp_tool_call_completed(item);
                 }
             }

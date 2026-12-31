@@ -181,6 +181,7 @@ impl ChatWidget {
                     phase,
                     interrupted_item,
                     completed_item_id,
+                    automations: controller.automations(),
                     file_environment: controller.file_environment,
                     source,
                     copy_source,
@@ -739,6 +740,7 @@ impl ChatWidget {
                     .for_message(&parsed.visible_markdown, questions),
                 questions,
             )
+            .with_automations(self.transcript.automations.snapshot(turn_id))
             .with_phase(item.phase.clone());
             cell.file_environment = file_environment;
             if parsed.visible_markdown.is_empty() {
@@ -931,6 +933,15 @@ impl ChatWidget {
             let inline_visualization_context = self
                 .thread_id
                 .and_then(|id| InlineVisualizationContext::from_config(&self.config, id));
+            let turn = self
+                .transcript
+                .active_streamed_agent_message
+                .as_ref()
+                .map(|(turn, _)| turn.as_str())
+                .or_else(|| self.last_turn_id());
+            let cards = turn
+                .map(|id| self.transcript.automations.snapshot(id))
+                .unwrap_or_default();
             let controller = self.stream_controller.insert(
                 StreamController::new_with_inline_visualizations(
                     self.current_stream_width(/*reserved_cols*/ 2),
@@ -938,6 +949,7 @@ impl ChatWidget {
                     self.history_render_mode(),
                     inline_visualization_context,
                 )
+                .with_automations(cards)
                 .with_list_spacing(
                     if self.local_settings.transcript_mode.is_owned() {
                         ListSpacing::Compact
