@@ -30,6 +30,7 @@ codex-release-status = { workspace = true }
 codex-settings = { workspace = true }
 codex-status-format = { workspace = true }
 codex-terminal-resume = { workspace = true }
+codex-tool-output-json = { workspace = true }
 codex-transcript-format = { workspace = true }
 codex-build-info = { workspace = true }
 anyhow = { workspace = true }

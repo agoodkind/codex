@@ -1,0 +1,23 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-turn-evidence"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_turn_evidence"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-app-server-protocol = { workspace = true }
+codex-protocol = { workspace = true }
+codex-secrets = { workspace = true }
+codex-utils-path-uri = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }

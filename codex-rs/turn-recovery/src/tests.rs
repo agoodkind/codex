@@ -1,5 +1,4 @@
 use super::*;
-use codex_app_server_protocol::ThreadItemPayload;
 use codex_protocol::protocol::TurnEnvironmentRequest;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -70,21 +69,6 @@ fn ag_pull_recovery_registers_saved_chats_and_skips_subagents_and_ephemeral() {
             agent_role: None,
         })
     ));
-}
-
-#[test]
-fn ag_command_evidence_limits_output_and_excludes_credentials() {
-    let item: ThreadItemPayload = serde_json::from_value(json!({
-        "type":"commandExecution","id":"command-1","command":"curl -H 'Authorization: private'",
-        "cwd":"/work","status":"inProgress","processId":"128",
-        "commandActions":[],"aggregatedOutput":"é".repeat(1024)
-    }))
-    .expect("command");
-    let evidence = evidence::observed(&item).expect("command evidence");
-    assert_eq!(evidence["id"], "command-1");
-    assert_eq!(evidence["command"], "[redacted]");
-    assert_eq!(evidence["terminal"], "128");
-    assert_eq!(evidence["output"], format!("{}…", "é".repeat(256)));
 }
 
 #[test]

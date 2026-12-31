@@ -859,11 +859,11 @@ Sigstore signs each Windows archive. The workflow updates the voice manifest wit
 
 LLD runs ThinLTO for all five release targets. It caches each optimized module, and the next release reuses the modules that did not change. The `codex-release-stamp` crate compiles the version and commit ID into `codex`. In the executable crate, those values would make LLD optimize its four large modules again in every Linux release. The `codex-allocator` crate selects the memory allocator because LLD copies allocator functions into most modules.
 
-The `codex-command-results` crate parses command output for chat headings. When only a parser rule changes, the linker can reuse optimized terminal UI and CLI modules. The `codex-push-links` crate looks up pull requests for GitHub pushes and caches each result. The terminal UI decides when to request a lookup and renders the link.
+The `codex-command-results` crate parses command output for chat headings. When only a parser rule changes, the linker can reuse optimized terminal UI and CLI modules. The `codex-push-policy` crate decides when a GitHub push needs a fresh pull request lookup. The `codex-push-links` crate supplies the clock, disk cache and GitHub client. The terminal UI decides when to request a lookup and renders the link.
 
-The terminal UI also calls separate crates for transcript formatting, status displays, image previews, terminal resume, prompt suggestions and settings. The offline input crate locks and saves each chat’s queue. The terminal UI decides when to send each message.
+The terminal UI also calls separate crates for transcript formatting, status displays, image previews, terminal resume, prompt suggestions and settings. The JSON formatter splits tool output into sections. The terminal UI supplies the size limits and draws each section. The offline input crate locks and saves each chat’s queue. The terminal UI decides when to send each message.
 
-Core filters inherited provider history in a separate crate. The app server calls separate crates to select recent messages for chat titles and to decide when to recover a turn. The release status crate checks build reports and selects the update notice. The daemon separates update policy from downloading, verifying and installing packages.
+Core filters inherited provider history in a separate crate. The app server calls separate crates to select recent messages for chat titles and to decide when to recover a turn. The turn evidence crate selects and redacts observations before the server saves them. The release status crate checks build reports and selects the update notice. The daemon separates update policy from downloading, verifying and installing packages.
 
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
@@ -885,7 +885,8 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
-| Tool output and reasoning duration | `ag_nested_tool_json_keeps_plain_lines_and_deduplicates_the_result`, `ag_group_duration_waits_for_the_last_summary` |
+| [Tool output](../codex-rs/tool-output-json/src/tests.rs) | `ag_nested_tool_json_keeps_plain_lines_and_deduplicates_the_result` |
+| Reasoning duration | `ag_group_duration_waits_for_the_last_summary` |
 | Release links and provider quotas | `ag_header_selects_the_release_list_and_links_the_upstream_version`, `ag_older_reading_cannot_replace_a_newer_provider_limit` |
 | Image controls and attachment selection | `ag_lightbox_keeps_compact_controls_separate_from_the_photo`, `ag_release_over_another_attachment_does_not_expand_it` |
 | Terminal resume permissions and token redaction | `ag_resume_requires_platform_executable_checks`, `ag_validates_the_native_path_and_redacts_the_token` |
@@ -991,7 +992,8 @@ Fork Rust tests:
 | [Messages from other sessions](../codex-rs/rollout/src/active_turn_record/tests.rs) | `ag_resume_turn_started_by_another_session` checks that recovery recognizes the original delivery and rejects unrelated tool results. |
 | [CLI restart and reconnect](../codex-rs/tui/src/app/tests/update_resume_tests.rs) | `ag_cli_restart_remembers_only_working_saved_chats_on_the_local_daemon`, `ag_reconnect_requests_only_the_unfinished_turn` |
 | [Recovery from saved history](../codex-rs/rollout/src/active_turn_record/tests.rs) | `ag_recovery_metadata_stays_on_the_original_turn_start`, `ag_recovery_requires_the_latest_unfinished_turn_with_its_own_input` |
-| [Turn recovery](../codex-rs/turn-recovery/src/tests.rs) | The tests verify previous writer identity, pending operations, interruption notices and credential redaction. |
+| [Turn recovery](../codex-rs/turn-recovery/src/tests.rs) | The tests verify previous writer identity, pending operations and interruption notices. |
+| [Turn evidence](../codex-rs/turn-evidence/src/tests.rs) | The tests check credential redaction, output limits and the order of pending requests, running terminals and recent messages. |
 | [Unattended chat lock scan](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts` |
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
 | [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_counts_only_time_spent_waiting`, `ag_update_interruption_replays_the_recorded_version`, `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_history_reload_and_overlapping_pages_do_not_repeat_update_notices`, `ag_restart_defers_only_the_reconnecting_turn_until_completion`, `ag_daemon_reconnect_keeps_the_open_chat_until_replay` |
@@ -1089,7 +1091,8 @@ Fork Rust tests:
 | [Shell syntax](../codex-rs/command-results/src/activity/shell.rs) | Tests check redirection, filtering, nested commands and sensitive arguments. |
 | [Saved command comparison](../codex-rs/tui/src/transcript_view/command_results/tests/replay.rs) | The optional local test compares headings by call identity and times parsing and heading rendering separately. |
 | [Command details](../codex-rs/tui/src/transcript_view/outcome_tests/activity.rs) | Tests check worktree paths, separate command and output controls, and repeated confirmations. |
-| [GitHub push links](../codex-rs/push-links/src/tests.rs) | Tests cover branch matching, login selection, shared requests, cache expiration, rate limits, and offline replay. |
+| [GitHub push links](../codex-rs/push-links/src/tests.rs) | Tests cover branch matching, login selection, shared requests, rate limits and offline replay. |
+| [Push lookup policy](../codex-rs/push-policy/src/tests.rs) | An in-memory cache and a test clock check when a branch match expires and when GitHub requests can resume. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests check that one blank row separates a prompt or manual interruption from a tool group as it finishes and expands. They also open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |

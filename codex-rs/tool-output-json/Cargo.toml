@@ -1,0 +1,17 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-tool-output-json"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_tool_output_json"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+unicode-width = { workspace = true }

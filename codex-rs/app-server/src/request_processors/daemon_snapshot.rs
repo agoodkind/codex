@@ -156,8 +156,7 @@ impl ThreadRequestProcessor {
         let state = self.thread_state_manager.thread_state(id).await;
         let turn = state.lock().await.active_turn_snapshot();
         let requests = self.outgoing.pending_requests_for_thread(id).await;
-        let mut operations = evidence::operations(thread, turn.as_ref(), &requests).await;
-        operations.truncate(evidence::MAX_OPERATIONS);
+        let operations = evidence::operations(thread, turn.as_ref(), &requests).await;
         UpgradeContext {
             update_id: update_id.to_owned(),
             thread_id: id.to_string(),

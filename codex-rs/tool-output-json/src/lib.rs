@@ -1,7 +1,10 @@
-//! Split tool logs at complete JSON values and fit decoded sections to the available width.
+//! [ag] Split tool logs at complete JSON values and fit decoded sections to the available width.
 use serde_json::Deserializer;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
+
+#[cfg(test)]
+mod tests;
 
 // Nested strings can start another parser with a fresh recursion limit.
 const MAX_DEPTH: usize = 32;

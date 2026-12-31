@@ -1,5 +1,5 @@
-use super::github::Reply;
 use super::*;
+use codex_push_policy::Reply;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::atomic::AtomicUsize;
@@ -112,44 +112,23 @@ async fn ag_pushes_share_a_request_and_resume_without_network() {
 }
 
 #[tokio::test]
-async fn ag_push_cache_expires_and_observes_shared_retry_time() {
-    let dir = tempfile::tempdir().unwrap();
+async fn ag_github_retry_deadline_applies_to_other_branches() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
     let root = dir.path();
-    let branch = root.join("branch");
-    let check = |now, answer| {
-        cache::cached(
-            root,
-            branch.clone(),
-            None,
-            move || async move { Ok(answer) },
-            move || now,
-        )
+    let first = key("one");
+    let second = Key {
+        branch: "feature/logout".into(),
+        ..key("two")
     };
-    assert_eq!(check(0, Reply::Found(None)).await.unwrap(), None);
-    assert_eq!(check(29, Reply::Found(Some(review()))).await.unwrap(), None);
+    let limited = || async { Ok(Reply::Limited(i64::MAX)) };
     assert_eq!(
-        check(30, Reply::Found(Some(review()))).await.unwrap(),
-        Some(review())
-    );
-    assert_eq!(
-        check(329, Reply::Found(None)).await.unwrap(),
-        Some(review())
-    );
-    assert_eq!(check(330, Reply::Limited(400)).await.unwrap(), None);
-    assert_eq!(
-        cache::cached(
-            root,
-            root.join("other"),
-            None,
-            || async { panic!("rate limited") },
-            || 399
-        )
-        .await
-        .unwrap(),
+        cache::resolve(root, "a", &first, true, None, limited).await?,
         None
     );
+    let unexpected = || async { panic!("another branch requested a lookup during a rate limit") };
     assert_eq!(
-        check(400, Reply::Found(Some(review()))).await.unwrap(),
-        Some(review())
+        cache::resolve(root, "b", &second, true, None, unexpected).await?,
+        None
     );
+    Ok(())
 }

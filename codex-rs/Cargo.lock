@@ -2243,6 +2243,7 @@ dependencies = [
  "codex-thread-store",
  "codex-title-history",
  "codex-tools",
+ "codex-turn-evidence",
  "codex-turn-recovery",
  "codex-uds",
  "codex-user-verification",
@@ -2994,9 +2995,9 @@ version = "0.180.0"
 name = "codex-command-results"
 version = "0.180.0"
 dependencies = [
+ "codex-push-policy",
  "codex-shell-command",
  "regex-lite",
- "serde",
  "serde_json",
  "url",
 ]
@@ -5105,14 +5106,22 @@ version = "0.180.0"
 dependencies = [
  "anyhow",
  "chrono",
- "codex-command-results",
  "codex-http-client",
- "serde",
+ "codex-push-policy",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "codex-push-policy"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "tokio",
 ]
 
 [[package]]
@@ -5702,6 +5711,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-tool-output-json"
+version = "0.180.0"
+dependencies = [
+ "serde_json",
+ "unicode-width 0.2.1",
+]
+
+[[package]]
 name = "codex-tools"
 version = "0.180.0"
 dependencies = [
@@ -5734,8 +5751,6 @@ dependencies = [
  "codex-command-results",
  "itertools 0.14.0",
  "ratatui",
- "serde_json",
- "unicode-width 0.2.1",
 ]
 
 [[package]]
@@ -5807,6 +5822,7 @@ dependencies = [
  "codex-terminal-detection",
  "codex-terminal-resume",
  "codex-thread-store",
+ "codex-tool-output-json",
  "codex-transcript-format",
  "codex-uds",
  "codex-user-input",
@@ -5907,6 +5923,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-turn-evidence"
+version = "0.180.0"
+dependencies = [
+ "codex-app-server-protocol",
+ "codex-protocol",
+ "codex-secrets",
+ "codex-utils-path-uri",
+ "pretty_assertions",
+ "serde_json",
+]
+
+[[package]]
 name = "codex-turn-milestones"
 version = "0.180.0"
 dependencies = [
@@ -5924,7 +5952,7 @@ dependencies = [
  "codex-exec-server",
  "codex-history",
  "codex-protocol",
- "codex-secrets",
+ "codex-turn-evidence",
  "codex-utils-absolute-path",
  "pretty_assertions",
  "serde",

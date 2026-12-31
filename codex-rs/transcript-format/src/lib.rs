@@ -4,7 +4,6 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::text::Span;
 
-pub mod json;
 mod reasoning;
 pub mod tools;
 pub use reasoning::Summary;
