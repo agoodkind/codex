@@ -24,6 +24,11 @@ use ratatui::text::Line;
 /// Only the local terminal knows what the user has typed into an open form.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RestartForm {
+    Plan {
+        turn: Option<String>,
+        markdown: Option<String>,
+        selected: usize,
+    },
     Questions(request_user_input::SavedForm),
     Mcp(mcp_server_elicitation::SavedForm),
 }
@@ -163,6 +168,24 @@ impl BottomPane {
         self.composer.mcp_commands()
     }
 
+    pub(crate) fn restore_stash_after_send(&mut self) {
+        if self.has_stashed_draft()
+            && self.composer.is_empty()
+            && !self.composer.is_in_paste_burst()
+        {
+            self.composer.toggle_stash();
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn stash_refresh_pending(&self) -> bool {
+        self.composer.fork.refresh_after_stash
+    }
+
+    pub(crate) fn take_stash_refresh(&mut self) -> bool {
+        std::mem::take(&mut self.composer.fork.refresh_after_stash)
+    }
+
     pub(crate) fn has_stashed_draft(&self) -> bool {
         self.composer.fork.stashed_draft.is_some()
     }
@@ -280,6 +303,9 @@ impl BottomPane {
     }
 
     pub(crate) fn restore_restart_forms(&mut self, mut forms: Vec<RestartForm>) {
+        if let Some(view) = self.delayed_user_input.as_mut() {
+            forms.retain(|form| !view.restore_restart_form(form));
+        }
         for view in &mut self.view_stack {
             forms.retain(|form| !view.restore_restart_form(form));
         }
@@ -299,10 +325,11 @@ impl BottomPane {
             && !self.key_chord_pending
             && !self.composer.is_in_paste_burst()
             && !self.composer.query_active()
-            && self
-                .view_stack
-                .iter()
-                .all(|view| !view.is_in_paste_burst() && view.can_replay_after_restart())
+            && self.view_stack.iter().all(|view| {
+                !view.is_in_paste_burst()
+                    && (view.can_replay_after_restart()
+                        || view.view_id() == Some(crate::chatwidget::PLAN_VIEW_ID))
+            })
     }
 
     // [ag] Only the top view can register a selectable panel.

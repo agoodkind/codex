@@ -106,15 +106,14 @@ impl ChatWidget {
 
     // [ag] Capture local edits before disconnect dismisses the old request.
     pub(crate) fn reconnect_forms(&self) -> Vec<crate::bottom_pane::RestartForm> {
-        self.bottom_pane
-            .restart_forms()
+        self.update_forms()
             .into_iter()
-            .filter(|form| matches!(form, crate::bottom_pane::RestartForm::Questions(_)))
+            .filter(|form| !matches!(form, crate::bottom_pane::RestartForm::Mcp(_)))
             .collect()
     }
 
     pub(crate) fn restore_reconnect_forms(&mut self, forms: Vec<crate::bottom_pane::RestartForm>) {
-        self.bottom_pane.restore_restart_forms(forms);
+        self.restore_update_forms(forms);
     }
 
     pub(crate) fn pause_for_disconnect(&mut self) {

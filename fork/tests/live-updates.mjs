@@ -12,6 +12,8 @@ import pty from "node-pty";
 import xterm from "@xterm/headless";
 
 const args = process.argv.slice(2);
+const editors = args.includes("--editors");
+if (editors) args.splice(args.indexOf("--editors"), 1);
 const messaging = args.includes("--messaging");
 if (messaging) args.splice(args.indexOf("--messaging"), 1);
 const daemonOnly = args.includes("--daemon-only");
@@ -23,7 +25,7 @@ if (decisions) args.splice(args.indexOf("--decisions"), 1);
 assert(
   args.length <= 1 &&
     ["--smoke", "--foreground", "--background", undefined].includes(args[0]),
-  "Use [--legacy] [--decisions] [--messaging] [--daemon-only] [--smoke|--foreground|--background]",
+  "Use [--legacy] [--decisions] [--messaging|--editors] [--daemon-only] [--smoke|--foreground|--background]",
 );
 const smoke = args[0] === "--smoke";
 assert(
@@ -34,16 +36,21 @@ assert(
   !messaging || (!legacy && !decisions && (!args.length || smoke)),
   "Use --messaging alone or with --smoke or --daemon-only.",
 );
-const modes = messaging
-  ? ["messaging"]
-  : args.length && !smoke
-    ? [args[0].slice(2)]
-    : ["foreground", "background"];
+assert(
+  !editors || (!messaging && !legacy && !decisions && (!args.length || smoke)),
+);
+const modes = editors
+  ? ["split", "plan", "background"]
+  : messaging
+    ? ["messaging"]
+    : args.length && !smoke
+      ? [args[0].slice(2)]
+      : ["foreground", "background"];
 const key = randomBytes(8).toString("hex");
 const names = ["1", "2"].map((size) => "codex-" + key + "-" + size);
 const runtime = managedTest(
   smoke,
-  legacy || (messaging && !process.env.CODEX_BUILD_C),
+  legacy || ((editors || messaging) && !process.env.CODEX_BUILD_C),
   legacy,
 );
 const {
@@ -83,7 +90,7 @@ function prepare() {
     ),
     0o700,
   );
-  if (!messaging) {
+  if (!messaging && !editors) {
     const host = execFileSync(
       "docker",
       ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
@@ -117,7 +124,7 @@ function cliChild(pid) {
 const terminals = [];
 async function launch(mode, name = "test-" + mode) {
   const screen = new xterm.Terminal({
-    cols: 116,
+    cols: editors ? 180 : 116,
     rows: 36,
     allowProposedApi: true,
     scrollback: 1000,
@@ -137,7 +144,9 @@ async function launch(mode, name = "test-" + mode) {
     [
       "--remote",
       "unix://" + socket,
-      "--no-alt-screen",
+      ...(editors
+        ? ["-c", "features.tui_workspace=true"]
+        : ["--no-alt-screen"]),
       ...(daemonOnly ? ["-c", "check_for_update_on_startup=false"] : []),
       ...(mode === "messaging" ? ["--ask-for-approval", "on-request"] : []),
     ],
@@ -215,7 +224,11 @@ async function verifyRestart(terminal, next) {
   const launcher = inspect(client.pid);
   assert.equal(child.bin, cliPath(next));
   assert.equal(launcher.bin, cliPath(next));
-  assert.equal(terminal.countdown, mode !== "background", mode + " countdown");
+  assert.equal(
+    terminal.countdown,
+    mode !== "background" || terminal.refocused === true,
+    mode + " countdown",
+  );
   if (mode === "background") {
     // The picker replaces the status line that displays the thread ID.
     execFileSync(observe, ["resume", String(child.pid), terminal.thread], opts);
@@ -229,6 +242,8 @@ async function verifyRestart(terminal, next) {
     assert.equal(pending.id, terminal.questionTurn);
     assert.equal(pending.status, "inProgress");
     assert.equal(counts.get("probe-question"), 1);
+  } else if (editors) {
+    await checkEditor(terminal);
   } else if (mode === "messaging") {
     await until("restored side chat", () => panel().includes(terminal.side));
   } else if (mode === "mentions" || mode === "recipient") {
@@ -659,7 +674,7 @@ async function upgrade(index, exits) {
   const previous = inspectDaemon();
   const exited = await watchProcess(previous, "exit");
   const workerExits = [];
-  for (const line of messaging
+  for (const line of messaging || editors
     ? []
     : execFileSync(observe, ["children", String(previous.pid)], opts).split(
         "\n",
@@ -692,7 +707,7 @@ async function upgrade(index, exits) {
     signal();
   }, fail);
   try {
-    if (!legacy && !messaging) {
+    if (!legacy && !messaging && !editors) {
       await until("verified cutover", () => {
         if (completed) throw Error("Missed the cutover window");
         try {
@@ -733,6 +748,13 @@ async function upgrade(index, exits) {
   await verifyCut(previous, exited, next);
   await Promise.all(workerExits.map((wait) => wait()));
   observer = await connect();
+  if (editors) {
+    for (const terminal of terminals) {
+      if (daemonOnly) await checkEditor(terminal);
+      else await verifyRestart(terminal, next);
+    }
+    return;
+  }
   if (messenger) {
     const active = "probe-active-" + index;
     await until("main chat recovery", () => counts.get(active) === 2);
@@ -810,6 +832,103 @@ async function upgrade(index, exits) {
   capture("restarted-" + index);
 }
 
+async function checkEditor({ mode, panel }) {
+  const expected = {
+    split: ["main-draft", "side-draft"],
+    plan: ["Implement this plan?", "› 3. No, stay in Plan mode"],
+    background: [question, "Boston", "Dallas", answer],
+  }[mode];
+  await until(
+    mode + " editor",
+    () => {
+      const screen = panel();
+      return (
+        expected.every((text) => screen.includes(text)) &&
+        !screen.includes("Reconnecting to server") &&
+        !screen.includes("Updating Codex")
+      );
+    },
+    20000,
+  );
+}
+
+async function checkEditors() {
+  const split = await launch("split");
+  const { client, panel } = split;
+  client.write("probe-parent\r");
+  await until(
+    "parent reply",
+    () => panel().includes("reply-probe-parent"),
+    20000,
+  );
+  client.write("/side probe-side-ptyeditor\r");
+  await until(
+    "side reply",
+    () => panel().includes("reply-probe-side-ptyeditor"),
+    20000,
+  );
+  client.write("side-stash\x13side-draft");
+  await until("side draft", () => panel().includes("side-draft"), 10000);
+  client.write("\x1f");
+  await until("parent focus", () => panel().includes(split.thread), 10000);
+  client.write("main-stash\x13main-draft");
+  await checkEditor(split);
+  const plan = await launch("plan");
+  plan.client.write("/plan probe-plan\r");
+  await until(
+    "plan decision",
+    () => plan.panel().includes("Implement this plan?"),
+    20000,
+  );
+  plan.client.write("\x1b[B\x1b[B");
+  await checkEditor(plan);
+  const form = await launch("background");
+  for (let index = 1; index < builds.length; index++) {
+    if (index === 2) {
+      form.client.write("\x1b[I");
+      form.refocused = true;
+    }
+    await upgrade(index);
+    const pending = (await observer.turns(form.thread)).at(-1);
+    assert.equal(pending.id, form.questionTurn);
+    assert.equal(pending.status, "inProgress");
+    assert.equal(counts.get("probe-question"), 1);
+    capture("editors-" + index);
+  }
+  client.write("\x15probe-target-editor\r");
+  await until(
+    "main stash",
+    () => panel().includes("main-stash") && panel().includes("side-draft"),
+    10000,
+  );
+  client.write("\x1f\x15\x13");
+  await until(
+    "side stash",
+    () => panel().includes("side-stash") && panel().includes("main-stash"),
+    10000,
+  );
+  await until(
+    "single follow-up",
+    () => counts.get("probe-target-editor") === 1,
+    10000,
+  );
+  plan.client.write("\r");
+  await until(
+    "plan declined",
+    () => !plan.panel().includes("Implement this plan?"),
+    10000,
+  );
+  assert.equal(counts.get("probe-plan"), 1);
+  fixture.submitAnswer();
+  form.client.write("\x1b[I\r");
+  await until(
+    "accepted answer",
+    () => form.panel().includes("reply-probe-question"),
+    20000,
+  );
+  assert.equal(counts.get("probe-question"), 2);
+}
+
 async function main() {
   if (process.env.CODEX_TEST_CAPTURE_DIR) {
     assert(
@@ -844,6 +963,7 @@ async function main() {
   await verifyInstallation(activeBuild);
   observer = await connect();
 
+  if (editors) return checkEditors();
   if (messaging) {
     messenger = await launch("messaging");
     const { client, panel } = messenger;
@@ -957,7 +1077,7 @@ async function cleanup() {
     const stop = await daemonRun(activeBuild, "stop");
     trace("isolated daemon stopped", { status: stop.status });
   }
-  if (activeBuild && !messaging) {
+  if (activeBuild && !messaging && !editors) {
     const existing = runDocker(
       "ps",
       "-a",
@@ -977,7 +1097,7 @@ try {
   await main();
 } finally {
   try {
-    if (messaging) capture("final");
+    if (messaging || editors) capture("final");
   } finally {
     await cleanup();
   }

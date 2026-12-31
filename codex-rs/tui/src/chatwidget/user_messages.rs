@@ -212,6 +212,8 @@ pub(super) enum QueueDrain {
 
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct ThreadComposerState {
+    #[serde(default)]
+    pub(super) cursor: Option<usize>, // [ag] Older clients only saved the text.
     pub(super) text: String,
     pub(super) command_prefix: CommandPrefixHandling,
     #[serde(skip)]

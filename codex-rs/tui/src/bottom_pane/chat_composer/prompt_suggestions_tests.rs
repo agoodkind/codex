@@ -136,7 +136,7 @@ fn ag_manual_suggestion_failure_restores_ready_suggestion() {
 }
 
 #[test]
-fn ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input() {
+fn ag_stash_cancels_the_old_suggestion_without_accepting_late_text() {
     let (mut composer, _rx) = new_test_composer();
     let stash = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
     let suggestion = request();
@@ -160,10 +160,16 @@ fn ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input() 
         composer.handle_key_event(KeyCode::Tab.into());
         assert!(composer.is_empty());
     }
+    assert!(suggestion.cancellation.is_cancelled());
+    let fresh = request();
+    composer.set_prompt_suggestion(fresh.clone());
+    composer.apply_prompt_suggestion(&fresh, Some("Check formatting".into()));
+    assert_eq!(
+        composer.visible_prompt_suggestion(),
+        Some("Check formatting")
+    );
     composer.handle_key_event(stash);
     assert_eq!(composer.current_text(), "Review this");
-    composer.clear_for_ctrl_c();
-    assert_eq!(composer.visible_prompt_suggestion(), Some("Run tests"));
 }
 
 #[test]

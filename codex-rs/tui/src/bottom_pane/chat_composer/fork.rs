@@ -2,7 +2,7 @@
 //!
 //! Ctrl+S stashes the complete draft for this chat without submitting it or adding it to
 //! history. Only an empty composer can restore the stash. History search handles Ctrl+S first.
-//! The empty composer shows "1 message stashed" in place of automatic suggestions.
+//! Stashing requests a fresh suggestion when the chat becomes idle.
 //! The composer shows progress while Codex generates a visible suggestion.
 //! While `/rename` generates a title, the empty composer shows its progress in place of the
 //! suggestion. Keys and taps cannot accept the hidden suggestion.
@@ -37,6 +37,7 @@ pub(in crate::bottom_pane) struct ForkState {
     // Only the main composer receives a thread's MCP catalog.
     pub(super) mcp_commands: Option<Vec<McpCommand>>,
     pub(in crate::bottom_pane) stashed_draft: Option<ComposerDraft>,
+    pub(in crate::bottom_pane) refresh_after_stash: bool,
 }
 
 impl ForkState {
@@ -211,7 +212,7 @@ impl ChatComposer {
     }
 
     /// Keep the stash separate from recall and from the next draft's undo history.
-    fn toggle_stash(&mut self) {
+    pub(in crate::bottom_pane) fn toggle_stash(&mut self) {
         self.flush_pending_input();
         if self.guard_pending_image() {
             return;
@@ -229,6 +230,8 @@ impl ChatComposer {
             return;
         } else {
             self.fork.stashed_draft = Some(self.snapshot_draft());
+            self.clear_prompt_suggestion();
+            self.fork.refresh_after_stash = true;
             ComposerDraft::default()
         };
         self.history.reset_navigation();

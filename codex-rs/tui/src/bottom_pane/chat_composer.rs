@@ -1,5 +1,6 @@
 //! Numeric Vim prefixes stay in the textarea and keep counted operators in one undo transaction.
 //! Explicit paste and removing the shell prefix cancel bare counts before starting their edits.
+//! [ag] Ctrl+S saves a draft separately until manual restoration or the next accepted message.
 //! The chat composer is the bottom-pane text input state machine.
 //! A Cloud editor uses its connection's last skill list immediately. Opening a `$` query
 //! also requests a background refresh, even when the list is empty. A draft-only handoff

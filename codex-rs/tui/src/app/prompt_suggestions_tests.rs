@@ -287,6 +287,27 @@ async fn ag_manual_requests_supersede_each_other_without_replacing_the_cached_su
             .is_none()
     );
     assert!(render_bottom_popup(&app.chat_widget, 80).contains("Original"));
+
+    app.chat_widget.apply_external_edit("private draft".into());
+    app.chat_widget
+        .handle_key_event(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('s'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+    app.suggest_when_idle(id).await;
+    let fresh = next_request();
+    assert_eq!(fresh.guidance, None);
+    assert!(
+        app.begin_suggestion(backend, &fresh, true, None)
+            .await
+            .is_some()
+    );
+    app.finish_prompt_suggestion(backend, &fresh, Some("Fresh suggestion".into()))
+        .await;
+    let rendered = render_bottom_popup(&app.chat_widget, 80);
+    assert!(rendered.contains("1 message stashed"));
+    assert!(rendered.contains("Fresh suggestion"));
+    assert!(!rendered.contains("Original"));
     Ok(())
 }
 

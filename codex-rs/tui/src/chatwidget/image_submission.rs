@@ -19,6 +19,7 @@ use fork::assert_image_steer_restored;
 static IMAGE_PREPARATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(super) struct PendingImageSubmission {
+    pub(super) restore_stash: bool, // [ag] Wait until preparation succeeds.
     id: uuid::Uuid,
     pub(super) message: UserMessage,
     pub(super) has_commands: bool,
@@ -88,6 +89,7 @@ impl ChatWidget {
             }
         });
         self.pending_image_submission = Some(PendingImageSubmission {
+            restore_stash: false,
             id,
             message,
             has_commands,
@@ -143,6 +145,9 @@ impl ChatWidget {
                     Some(images),
                     pending.retry,
                 );
+                if accepted && pending.restore_stash {
+                    self.bottom_pane.restore_stash_after_send();
+                }
                 if !accepted {
                     self.input_queue.recovered_queue |=
                         self.input_queue.has_queued_follow_up_messages();
@@ -190,6 +195,9 @@ impl ChatWidget {
             self.input_queue
                 .queued_user_message_history_records
                 .push_front(pending.history_record);
+            if pending.restore_stash {
+                self.bottom_pane.restore_stash_after_send();
+            }
             self.refresh_pending_input_preview();
             self.request_redraw();
         }

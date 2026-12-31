@@ -420,8 +420,8 @@ impl ChatWidget {
                         questions.remove_questions(&submission.question_ids);
                     }
                 } else if self.bottom_pane.composer_draft_snapshot() != main {
-                    let cursor = main.cursor;
                     self.restore_composer_state(ThreadComposerState {
+                        cursor: Some(main.cursor),
                         text: main.text,
                         command_prefix: main.command_prefix.unwrap_or_default(),
                         disconnected_command: None,
@@ -431,7 +431,6 @@ impl ChatWidget {
                         mention_bindings: main.mention_bindings,
                         pending_pastes: main.pending_pastes,
                     });
-                    self.bottom_pane.set_composer_cursor(cursor);
                 }
             }
         }

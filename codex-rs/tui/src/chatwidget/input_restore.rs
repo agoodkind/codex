@@ -999,6 +999,7 @@ impl ChatWidget {
 
     pub(super) fn restore_composer_state(&mut self, composer: ThreadComposerState) {
         let ThreadComposerState {
+            cursor,
             text,
             command_prefix,
             disconnected_command,
@@ -1018,6 +1019,9 @@ impl ChatWidget {
             command_prefix,
         );
         self.bottom_pane.set_composer_pending_pastes(pending_pastes);
+        if let Some(cursor) = cursor {
+            self.bottom_pane.set_composer_cursor(cursor);
+        }
         if let Some(command) = disconnected_command {
             self.bottom_pane.restore_disconnected_command(command);
         }
@@ -1035,6 +1039,7 @@ impl ChatWidget {
             mention_bindings,
         } = user_message;
         ThreadComposerState {
+            cursor: None,
             text,
             command_prefix: CommandPrefixHandling::default(),
             disconnected_command: None,
@@ -1050,6 +1055,7 @@ impl ChatWidget {
         self.cancel_image_submission();
         let draft = self.bottom_pane.composer_recovery_snapshot();
         let composer = ThreadComposerState {
+            cursor: Some(draft.cursor),
             text: draft.text,
             disconnected_command: self.bottom_pane.disconnected_command_state(),
             // A disabled shell composer also treats a leading bang literally.
@@ -1066,7 +1072,7 @@ impl ChatWidget {
         let mut prompt = self.safety_buffering_prompt.clone();
         queue.recover_undispatched(&mut prompt, self.safety_buffering_source);
         Some(ThreadInputState {
-            restart_forms: self.bottom_pane.restart_forms(),
+            restart_forms: self.update_forms(),
             provider_error: self.provider_error.clone(),
             questions: self.capture_questions(),
             pending_thread_settings: None,
@@ -1146,7 +1152,6 @@ impl ChatWidget {
                     .as_ref()
                     .is_some_and(|state| state.agent_turn_running));
         if let Some(input_state) = input_state {
-            self.restore_editor_forms(input_state.restart_forms, input_state.questions);
             self.initial_user_message = input_state.initial_user_message;
             self.input_queue.startup_submission = input_state.startup_submission;
             if self.input_queue.startup_submission.is_some() {
@@ -1156,6 +1161,7 @@ impl ChatWidget {
             self.input_queue.recovered_answers = input_state.recovered_answers;
             self.current_collaboration_mode = input_state.current_collaboration_mode;
             self.active_collaboration_mask = input_state.active_collaboration_mask;
+            self.restore_editor_forms(input_state.restart_forms, input_state.questions);
             self.effort_before_persistent = input_state.effort_before_persistent;
             self.config.plan_mode_reasoning_effort = input_state.plan_mode_reasoning_effort;
             self.restore_status_surface_overrides(input_state.status_surface_overrides);

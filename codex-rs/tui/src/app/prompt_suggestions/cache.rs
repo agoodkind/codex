@@ -104,7 +104,13 @@ impl App {
                 .join(namespace(target))
                 .join(format!("{}.json", request.thread_id))
         });
-        if !request.manual
+        if !request.manual && widget.take_stash_refresh() {
+            // [ag] A stash requests a new sample even when this turn has a saved result.
+            self.threads
+                .fork
+                .suggestions
+                .insert(key, TurnSuggestion::new(request, path.clone()));
+        } else if !request.manual
             && !self.threads.fork.suggestions.contains_key(&key)
             && let Some(path) = &path
         {
