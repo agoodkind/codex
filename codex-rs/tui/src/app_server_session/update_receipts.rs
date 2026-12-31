@@ -8,44 +8,17 @@ use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadQueueListParams;
 use codex_app_server_protocol::ThreadQueueListResponse;
 use codex_app_server_protocol::ThreadStatus;
-use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnItemsView;
 use codex_app_server_protocol::TurnStatus;
 use codex_protocol::ThreadId;
+pub(crate) use codex_update_receipts::LocalUpdateReceipts;
+use codex_update_receipts::Queue;
+use codex_update_receipts::ThreadState;
+use codex_update_receipts::Turn;
+use codex_update_receipts::TurnState;
 use color_eyre::eyre::Result;
 use color_eyre::eyre::ensure;
-use std::collections::HashMap;
 use std::collections::HashSet;
-
-#[derive(Debug, Default)]
-pub(crate) struct LocalUpdateReceipts {
-    pub(crate) confirmed: HashSet<String>,
-    pub(crate) missing: HashSet<String>,
-    pub(crate) continuations: HashMap<String, String>,
-    pub(crate) retry_later: bool,
-}
-
-// Repeated updates can share a root. The daemon records the exact source ID.
-fn active_continuation(latest: &[Turn]) -> Option<(&str, &str)> {
-    let [active, interrupted] = latest else {
-        return None;
-    };
-    let source = active
-        .client_turn_id
-        .as_deref()?
-        .strip_prefix("daemon_recovery:")?;
-    let root = active.root_turn_id.as_deref()?;
-    (active.status == TurnStatus::InProgress
-        && !active.id.is_empty()
-        && !source.is_empty()
-        && !root.is_empty()
-        && active.id != source
-        && interrupted.id == source
-        && interrupted.root_turn_id.as_deref() == Some(root)
-        && interrupted.status == TurnStatus::Interrupted
-        && InterruptionNotice::is_update(interrupted))
-    .then_some((source, active.id.as_str()))
-}
 
 impl AppServerSession {
     /// A client ID identifies a receipt. Resubmitting that ID can still execute the prompt twice.
@@ -54,11 +27,10 @@ impl AppServerSession {
         thread_id: ThreadId,
         pending: &[(String, Option<String>)],
     ) -> Result<LocalUpdateReceipts> {
-        let mut result = LocalUpdateReceipts::default();
         if pending.is_empty() || self.uses_remote_workspace() || self.uses_embedded_app_server() {
-            return Ok(result);
+            return Ok(LocalUpdateReceipts::default());
         }
-        let wanted: HashSet<_> = pending.iter().map(|(id, _)| id.as_str()).collect();
+        let mut queue = Queue::new(pending);
         // A queued submission disappears from the server queue when its turn starts.
         // Check the queue first so a newly started turn can still confirm receipt.
         let mut cursor = None;
@@ -77,12 +49,10 @@ impl AppServerSession {
                 })
                 .await?;
             for item in page.data {
-                if wanted.contains(item.client_user_message_id.as_str()) {
-                    result.confirmed.insert(item.client_user_message_id);
-                }
+                queue.record(item.client_user_message_id);
             }
-            if result.confirmed.len() == wanted.len() {
-                return Ok(result);
+            if queue.all_confirmed() {
+                return Ok(queue.into_receipts());
             }
             let Some(next) = page.next_cursor else {
                 break;
@@ -94,29 +64,19 @@ impl AppServerSession {
             cursor = Some(next);
         }
 
-        let mut unseen = HashSet::new();
-        let mut needs_idle = false;
-        for (id, turn) in pending {
-            if !result.confirmed.contains(id) {
-                if let Some(turn) = turn {
-                    unseen.insert(turn.as_str());
-                } else {
-                    needs_idle = true;
-                }
-            }
-        }
         let status = self
             .thread_read(thread_id, /*include_turns*/ false)
             .await?
             .status;
-        let idle = status == ThreadStatus::Idle;
+        let mut history = queue.history(match status {
+            ThreadStatus::Idle => ThreadState::Idle,
+            ThreadStatus::Active { .. } => ThreadState::Active,
+            _ => ThreadState::Other,
+        });
         // Full pages include all item pages for each turn. A viewport, summary or
         // checkpoint cannot establish whether a particular steer was consumed.
         let mut cursor = None;
         let mut seen = HashSet::new();
-        let mut ambiguous = HashSet::new();
-        let mut running = HashSet::new();
-        let mut latest = Vec::new();
         loop {
             let page = self
                 .thread_turns_page_with_view(
@@ -126,37 +86,36 @@ impl AppServerSession {
                     TurnItemsView::Full,
                 )
                 .await?;
-            for mut turn in page.data {
+            for turn in page.data {
                 ensure!(
                     turn.items_view == TurnItemsView::Full,
                     "Incomplete turn history"
                 );
-                unseen.remove(turn.id.as_str());
-                if turn.status == TurnStatus::InProgress {
-                    running.insert(turn.id.clone());
-                }
-                for item in turn.item_payloads() {
-                    if let ThreadItemPayload::UserMessage { client_id, .. } = item {
-                        match client_id {
-                            Some(id) if wanted.contains(id.as_str()) => {
-                                result.confirmed.insert(id.clone());
-                            }
-                            Some(id) if !id.is_empty() => {}
-                            _ => {
-                                ambiguous.insert(turn.id.clone());
-                            }
-                        }
+                let state = match turn.status {
+                    TurnStatus::InProgress => TurnState::Running,
+                    TurnStatus::Interrupted if InterruptionNotice::is_update(&turn) => {
+                        TurnState::InterruptedByUpdate
                     }
-                }
-                if latest.len() < 2 {
-                    turn.items = Vec::new();
-                    latest.push(turn);
-                }
+                    _ => TurnState::Other,
+                };
+                let messages = turn
+                    .items
+                    .into_iter()
+                    .filter_map(|item| match item.payload {
+                        ThreadItemPayload::UserMessage { client_id, .. } => Some(client_id),
+                        _ => None,
+                    });
+                history.record(
+                    Turn {
+                        id: turn.id,
+                        root_turn_id: turn.root_turn_id,
+                        client_turn_id: turn.client_turn_id,
+                        state,
+                    },
+                    messages,
+                );
             }
-            if result.confirmed.len() == wanted.len() {
-                return Ok(result);
-            }
-            if unseen.is_empty() && (!needs_idle || !idle || !running.is_empty()) {
+            if !history.needs_more() {
                 break;
             }
             let Some(next) = page.next_cursor else {
@@ -169,40 +128,7 @@ impl AppServerSession {
             cursor = Some(next);
         }
 
-        let continuation = active_continuation(&latest).filter(|(_, active)| {
-            matches!(status, ThreadStatus::Active { .. })
-                && running.len() == 1
-                && !ambiguous.contains(*active)
-        });
-        for (id, turn) in pending {
-            if id.is_empty() || result.confirmed.contains(id) {
-                continue;
-            }
-            if let Some(turn) = turn {
-                if ambiguous.contains(turn) {
-                    continue;
-                }
-                if let Some((source, active)) = continuation
-                    && turn == source
-                {
-                    result.continuations.insert(id.clone(), active.to_owned());
-                    result.missing.insert(id.clone());
-                    continue;
-                }
-                if unseen.contains(turn.as_str()) {
-                    result.retry_later = true;
-                    continue;
-                }
-            } else if !ambiguous.is_empty() {
-                continue;
-            }
-            if idle && running.is_empty() {
-                result.missing.insert(id.clone());
-            } else {
-                result.retry_later = true;
-            }
-        }
-        Ok(result)
+        Ok(history.finish())
     }
 }
 

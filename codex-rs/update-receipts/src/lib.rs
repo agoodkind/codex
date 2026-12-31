@@ -1,0 +1,206 @@
+//! [ag] Match restored messages against the server queue and complete turns.
+
+use std::collections::HashMap;
+use std::collections::HashSet;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Default)]
+pub struct LocalUpdateReceipts {
+    pub confirmed: HashSet<String>,
+    pub missing: HashSet<String>,
+    pub continuations: HashMap<String, String>,
+    pub retry_later: bool,
+}
+
+impl LocalUpdateReceipts {
+    pub fn should_retry(&self) -> bool {
+        self.retry_later && self.confirmed.is_empty() && self.missing.is_empty()
+    }
+}
+
+pub struct Queue<'a> {
+    pending: &'a [(String, Option<String>)],
+    wanted: HashSet<&'a str>,
+    result: LocalUpdateReceipts,
+}
+
+impl<'a> Queue<'a> {
+    pub fn new(pending: &'a [(String, Option<String>)]) -> Self {
+        let wanted = pending.iter().map(|(id, _)| id.as_str()).collect();
+        Self {
+            pending,
+            wanted,
+            result: LocalUpdateReceipts::default(),
+        }
+    }
+
+    pub fn record(&mut self, id: String) {
+        if self.wanted.contains(id.as_str()) {
+            self.result.confirmed.insert(id);
+        }
+    }
+
+    pub fn all_confirmed(&self) -> bool {
+        self.result.confirmed.len() == self.wanted.len()
+    }
+
+    pub fn into_receipts(self) -> LocalUpdateReceipts {
+        self.result
+    }
+
+    pub fn history(self, status: ThreadState) -> History<'a> {
+        let mut unseen = HashSet::new();
+        let mut needs_idle = false;
+        for (id, turn) in self.pending {
+            if !self.result.confirmed.contains(id) {
+                if let Some(turn) = turn {
+                    unseen.insert(turn.as_str());
+                } else {
+                    needs_idle = true;
+                }
+            }
+        }
+        History {
+            queue: self,
+            status,
+            unseen,
+            needs_idle,
+            running: HashSet::new(),
+            ambiguous: HashSet::new(),
+            latest: Vec::new(),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub enum ThreadState {
+    Active,
+    Idle,
+    Other,
+}
+
+pub enum TurnState {
+    Running,
+    InterruptedByUpdate,
+    Other,
+}
+
+pub struct Turn {
+    pub id: String,
+    pub root_turn_id: Option<String>,
+    pub client_turn_id: Option<String>,
+    pub state: TurnState,
+}
+
+// Repeated updates can share a root. The daemon records the exact source ID.
+fn active_continuation(latest: &[Turn]) -> Option<(&str, &str)> {
+    let [active, interrupted] = latest else {
+        return None;
+    };
+    let source = active
+        .client_turn_id
+        .as_deref()?
+        .strip_prefix("daemon_recovery:")?;
+    let root = active.root_turn_id.as_deref()?;
+    (matches!(active.state, TurnState::Running)
+        && !active.id.is_empty()
+        && !source.is_empty()
+        && !root.is_empty()
+        && active.id != source
+        && interrupted.id == source
+        && interrupted.root_turn_id.as_deref() == Some(root)
+        && matches!(interrupted.state, TurnState::InterruptedByUpdate))
+    .then_some((source, active.id.as_str()))
+}
+
+pub struct History<'a> {
+    queue: Queue<'a>,
+    status: ThreadState,
+    unseen: HashSet<&'a str>,
+    needs_idle: bool,
+    ambiguous: HashSet<String>,
+    running: HashSet<String>,
+    latest: Vec<Turn>,
+}
+
+impl History<'_> {
+    /// Supply full turns newest first. A missing client ID makes delivery ambiguous.
+    pub fn record(&mut self, turn: Turn, messages: impl Iterator<Item = Option<String>>) {
+        self.unseen.remove(turn.id.as_str());
+        if matches!(turn.state, TurnState::Running) {
+            self.running.insert(turn.id.clone());
+        }
+        for id in messages {
+            match id {
+                Some(id) if self.queue.wanted.contains(id.as_str()) => {
+                    self.queue.result.confirmed.insert(id);
+                }
+                Some(id) if !id.is_empty() => {}
+                _ => {
+                    self.ambiguous.insert(turn.id.clone());
+                }
+            }
+        }
+        if self.latest.len() < 2 {
+            self.latest.push(turn);
+        }
+    }
+
+    pub fn needs_more(&self) -> bool {
+        !self.queue.all_confirmed()
+            && (!self.unseen.is_empty()
+                || (self.needs_idle && self.status == ThreadState::Idle && self.running.is_empty()))
+    }
+
+    pub fn finish(self) -> LocalUpdateReceipts {
+        let Self {
+            queue,
+            status,
+            unseen,
+            running,
+            ambiguous,
+            latest,
+            ..
+        } = self;
+        let Queue {
+            pending,
+            mut result,
+            ..
+        } = queue;
+        let idle = status == ThreadState::Idle;
+        let continuation = active_continuation(&latest).filter(|(_, active)| {
+            status == ThreadState::Active && running.len() == 1 && !ambiguous.contains(*active)
+        });
+        for (id, turn) in pending {
+            if id.is_empty() || result.confirmed.contains(id) {
+                continue;
+            }
+            if let Some(turn) = turn {
+                if ambiguous.contains(turn) {
+                    continue;
+                }
+                if let Some((source, active)) = continuation
+                    && turn == source
+                {
+                    result.continuations.insert(id.clone(), active.to_owned());
+                    result.missing.insert(id.clone());
+                    continue;
+                }
+                if unseen.contains(turn.as_str()) {
+                    result.retry_later = true;
+                    continue;
+                }
+            } else if !ambiguous.is_empty() {
+                continue;
+            }
+            if idle && running.is_empty() {
+                result.missing.insert(id.clone());
+            } else {
+                result.retry_later = true;
+            }
+        }
+        result
+    }
+}

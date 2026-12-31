@@ -25,6 +25,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+codex-handoff-policy = { workspace = true }
 codex-title-history = { workspace = true }
 codex-turn-evidence = { workspace = true }
 codex-turn-recovery = { workspace = true }

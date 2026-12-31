@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-update-receipts"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_update_receipts"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

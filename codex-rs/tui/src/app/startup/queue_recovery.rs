@@ -67,13 +67,7 @@ impl Recovery {
                 loop {
                     let lookup = reader.local_update_receipts(thread, &messages);
                     match tokio::time::timeout(Duration::from_secs(30), lookup).await {
-                        Ok(Ok(result))
-                            if !result.retry_later
-                                || !result.confirmed.is_empty()
-                                || !result.missing.is_empty() =>
-                        {
-                            return result;
-                        }
+                        Ok(Ok(result)) if !result.should_retry() => return result,
                         Ok(Ok(_)) => {}
                         Ok(Err(error)) => {
                             tracing::warn!(%thread, %error, "Could not check queued messages")

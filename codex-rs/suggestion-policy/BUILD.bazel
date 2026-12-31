@@ -1,0 +1,7 @@
+load("//:defs.bzl", "codex_rust_crate")
+
+codex_rust_crate(
+    name = "suggestion-policy",
+    compile_data = ["assets/prompt_suggestion.txt"],
+    crate_name = "codex_suggestion_policy",
+)

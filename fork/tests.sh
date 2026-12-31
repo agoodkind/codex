@@ -23,22 +23,26 @@ readonly BUILD_ARGS=(
     -p codex-config
     -p codex-tui
     -p codex-daemon-updates
+    -p codex-handoff-policy
     -p codex-image-preview
     -p codex-offline-input
     -p codex-prompt-suggestions
     -p codex-provider-history
     -p codex-push-links
     -p codex-push-policy
+    -p codex-reconnect-policy
     -p codex-release-policy
     -p codex-release-status
     -p codex-settings
     -p codex-status-format
+    -p codex-suggestion-policy
     -p codex-terminal-resume
     -p codex-title-history
     -p codex-tool-output-json
     -p codex-transcript-format
     -p codex-turn-evidence
     -p codex-turn-recovery
+    -p codex-update-receipts
     -p codex-app-server
     -p codex-app-server-daemon
     -p codex-app-server-transport

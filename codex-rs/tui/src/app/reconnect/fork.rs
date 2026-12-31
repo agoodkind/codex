@@ -1,6 +1,7 @@
 //! [ag] Fork additions to `reconnect`.
 
 use super::*;
+use codex_reconnect_policy::OwnerChange;
 
 /// Fork state while a chat reconnects after a server update.
 #[derive(Default)]
@@ -36,14 +37,19 @@ pub(in crate::app) async fn wait_for_owner(refused: Option<(Box<AppServerSession
     let id = id.to_string();
     while let Some(event) = session.next_event().await {
         if let codex_app_server_client::AppServerEvent::ServerNotification(notice) = event.event {
-            match notice.as_ref() {
-                ServerNotification::DaemonUpdateStatusChanged(status) if !status.updating => return,
-                ServerNotification::ThreadServerChanged(status)
-                    if status.thread_id == id && !status.updating && !status.retiring =>
-                {
-                    return;
-                }
-                _ => {}
+            let change = match notice.as_ref() {
+                ServerNotification::DaemonUpdateStatusChanged(status) => OwnerChange::Daemon {
+                    updating: status.updating,
+                },
+                ServerNotification::ThreadServerChanged(status) => OwnerChange::Thread {
+                    id: &status.thread_id,
+                    updating: status.updating,
+                    retiring: status.retiring,
+                },
+                _ => continue,
+            };
+            if change.ready_for(&id) {
+                return;
             }
         }
     }
