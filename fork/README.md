@@ -482,7 +482,9 @@ Codex groups related commands in the order each group first appears. If Codex re
 
 Codex lists pull request numbers before the details it inspected, as in **Viewed PR #285, #284, reviews, comments, and commits**. Each number links to its own pull request when Codex knows the repository. Expand the group to see which details Codex read for each pull request.
 
-Codex uses commas when a longer list would hide a target. Once the heading shows **+N more**, later commands update the counts without rearranging visible targets. For `ls ../..`, Codex shows the directory two levels above the command’s working directory.
+Codex can replace “and” with a comma in an earlier list to fit another action on one line. Repeated reads of one file can show a count such as **Read README.md ×3**. Codex drops the count if another action needs the space. Once the heading shows **+N more**, later commands update the counters without rearranging visible targets.
+
+When files share a name, Codex includes enough parent directories to distinguish them. On narrower terminals, **Read assets/query.graphql and src/query.graphql** can become **Read query.graphql (assets, src)**. For `ls ../..`, Codex shows the directory two levels above the command’s working directory.
 
 Codex combines related actions in the heading. For example, when Git creates a detached worktree, creates a branch there and switches to it, the heading shows the worktree and its new branch together. Opening the group reveals all three commands.
 
@@ -1199,7 +1201,7 @@ Fork Rust tests:
 | [Transcript controls](../codex-rs/transcript-format/src/disclosure/tests.rs) | The tests check link priority and navigation between groups and individual tools. |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check command order, failure totals, counter growth, rapid updates and the position of earlier text. |
-| [Command targets](../codex-rs/tui/src/transcript_view/outcome_tests/context.rs) | Tests check grouping across intervening actions, link destinations, expanded command order, narrow rows, relative directories, clock formats and Git revisions. |
+| [Command targets](../codex-rs/tui/src/transcript_view/outcome_tests/context.rs) | Tests check grouping across intervening actions, link destinations, expanded command order, list shortening, duplicate filenames, repetition counts, relative directories, clock formats and Git revisions. |
 | [Group replay](../codex-rs/tui/src/transcript_view/turn_details/brief/replay.rs) | The optional local replay measures row height, width, abbreviated targets and counter changes at three terminal widths. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
 | [Command reports](../codex-rs/command-results/src/activity/reports.rs) | Tests check tool-specific diagnostics, test counts and stack overflows. |

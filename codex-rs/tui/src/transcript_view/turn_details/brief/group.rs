@@ -1,6 +1,7 @@
 //! [ag] Match actions by operation and scope, then list their targets in first-seen order.
 use super::HyperlinkLine;
 use super::layout::append;
+use std::path::Path;
 use std::path::PathBuf;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -40,7 +41,8 @@ pub(super) struct Phrase {
     pub targets: Vec<HyperlinkLine>,
     pub details: Vec<&'static str>,
     pub qualify: bool,
-    pub paths: Vec<PathBuf>,
+    pub paths: Vec<Option<PathBuf>>,
+    pub calls: usize,
 }
 
 impl Phrase {
@@ -54,6 +56,7 @@ impl Phrase {
             details: Vec::new(),
             qualify: false,
             paths: Vec::new(),
+            calls: 1,
         }
     }
 
@@ -76,18 +79,27 @@ impl Phrase {
     }
 
     pub fn extend(&mut self, other: &Self) {
-        if self.family == Family::Files
-            && let [path] = other.paths.as_slice()
-        {
-            if self.paths.contains(path) {
-                return;
+        self.calls += other.calls;
+        if self.family == Family::Files {
+            for (path, target) in other.paths.iter().zip(&other.targets) {
+                if let Some(index) =
+                    self.paths
+                        .iter()
+                        .zip(&self.targets)
+                        .position(|(existing, label)| match (existing, path) {
+                            (Some(a), Some(b)) => a == b,
+                            _ => label == target,
+                        })
+                {
+                    if self.paths[index].is_none() {
+                        self.paths[index] = path.clone();
+                    }
+                } else {
+                    self.paths.push(path.clone());
+                    self.targets.push(target.clone());
+                }
             }
-            self.paths.push(path.clone());
-            if self.targets.contains(&other.targets[0]) {
-                self.targets
-                    .push(HyperlinkLine::from(super::clean(&path.to_string_lossy())));
-                return;
-            }
+            return;
         }
         if self.scope.repo.is_none() {
             self.scope.repo.clone_from(&other.scope.repo);
@@ -127,8 +139,10 @@ impl Phrase {
             HyperlinkLine::from(format!("{heading} "))
         };
         let review = self.family == Family::Review;
-        let length = self.targets.len() + self.details.len();
-        for (index, target) in self.targets.iter().enumerate() {
+        let files = self.file_labels(compact);
+        let targets = files.as_deref().unwrap_or(&self.targets);
+        let length = targets.len() + self.details.len();
+        for (index, target) in targets.iter().enumerate() {
             if index > 0 {
                 let sep = if compact || review || index + 1 < length {
                     ", "
@@ -153,6 +167,70 @@ impl Phrase {
         if !self.suffix.is_empty() {
             line.push_span(self.suffix.clone().into(), None);
         }
+        if !compact && self.calls > 1 && self.targets.len() == 1 && !review {
+            line.push_span(format!(" ×{}", self.calls).into(), None);
+        }
         line
     }
+
+    // Only qualify colliding names. Keep aliases such as skill names intact.
+    fn file_labels(&self, compact: bool) -> Option<Vec<HyperlinkLine>> {
+        if self.paths.len() < 2
+            || !self
+                .targets
+                .iter()
+                .enumerate()
+                .any(|(i, name)| self.targets[..i].contains(name))
+        {
+            return None;
+        }
+        let mut labels = Vec::new();
+        for (i, name) in self.targets.iter().enumerate() {
+            let matches: Vec<_> = self
+                .paths
+                .iter()
+                .zip(&self.targets)
+                .filter(|(_, other)| *other == name)
+                .filter_map(|(path, _)| path.as_deref())
+                .collect();
+            if matches.len() < 2 {
+                labels.push(name.clone());
+                continue;
+            }
+            if compact {
+                if self.targets[..i].contains(name) {
+                    continue;
+                }
+                let parents = matches
+                    .iter()
+                    .map(|path| {
+                        let suffix = distinct_suffix(path, &matches);
+                        suffix
+                            .parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .map_or_else(|| ".".to_owned(), |p| super::clean(&p.to_string_lossy()))
+                    })
+                    .collect::<Vec<_>>();
+                labels.push(format!("{} ({})", name.line, parents.join(", ")).into());
+            } else {
+                let suffix = distinct_suffix(self.paths[i].as_deref()?, &matches);
+                labels.push(super::clean(&suffix.to_string_lossy()).into());
+            }
+        }
+        Some(labels)
+    }
+}
+
+fn distinct_suffix<'a>(path: &'a Path, paths: &[&Path]) -> &'a Path {
+    path.ancestors()
+        .skip(1)
+        .filter_map(|parent| path.strip_prefix(parent).ok())
+        .find(|suffix| {
+            paths
+                .iter()
+                .filter(|candidate| candidate.ends_with(suffix))
+                .count()
+                == 1
+        })
+        .unwrap_or(path)
 }

@@ -168,21 +168,23 @@ impl Brief {
                 && !counting
                 && !failed_read
             {
-                let (group, line) = &mut groups[i];
-                let mut combined = group.as_ref().expect("matched phrase").clone();
+                let mut combined = groups[i].0.as_ref().expect("matched phrase").clone();
                 combined.extend(incoming);
-                let other_width = used - line.width();
+                let other_width = used - groups[i].1.width();
                 let mut next = combined.line(false);
                 if other_width + next.width() > limit {
-                    next = combined.line(true);
+                    let compact = combined.line(true);
+                    if compact.width() < next.width() {
+                        next = compact;
+                    }
                 }
-                let width = other_width + next.width();
-                if width > limit {
-                    row.hidden = 1;
-                } else {
+                if let Some(width) =
+                    fit_row(&mut groups, Some(i), other_width + next.width(), limit)
+                {
                     used = width;
-                    *line = next;
-                    *group = Some(combined);
+                    groups[i] = (Some(combined), next);
+                } else {
+                    row.hidden = 1;
                 }
                 if reads > 0 && matches!(action, Action::Read(_)) {
                     reads += 1;
@@ -270,12 +272,13 @@ impl Brief {
                     next = shorten(next, room);
                 }
                 groups.clear();
-                used = 0;
-            } else if used + 2 + next.width() > limit {
+                used = next.width();
+            } else if let Some(width) = fit_row(&mut groups, None, used + 2 + next.width(), limit) {
+                used = width;
+            } else {
                 row.hidden = 1;
                 continue;
             }
-            used += next.width() + if groups.is_empty() { 0 } else { 2 };
             let mut topic = if replace { None } else { phrase.clone() };
             if let Some(topic) = &mut topic
                 && key == "viewed PR"
@@ -308,6 +311,40 @@ impl Brief {
         row.line.push_span(suffix.into(), None);
         row
     }
+}
+
+// Try later lists first. Commit shorter labels only when the whole row fits.
+fn fit_row(
+    groups: &mut [(Option<Phrase>, HyperlinkLine)],
+    replacing: Option<usize>,
+    mut width: usize,
+    limit: usize,
+) -> Option<usize> {
+    if width <= limit {
+        return Some(width);
+    }
+    let mut replacements = Vec::new();
+    for (index, (phrase, line)) in groups.iter().enumerate().rev() {
+        let Some(phrase) = phrase else {
+            continue;
+        };
+        if Some(index) == replacing || phrase.calls < 2 {
+            continue;
+        }
+        let shorter = phrase.line(true);
+        if shorter.width() >= line.width() {
+            continue;
+        }
+        width -= line.width() - shorter.width();
+        replacements.push((index, shorter));
+        if width <= limit {
+            for (slot, label) in replacements {
+                groups[slot].1 = label;
+            }
+            return Some(width);
+        }
+    }
+    None
 }
 
 fn named(verb: &'static str, target: &str) -> HyperlinkLine {
