@@ -21,14 +21,13 @@
 //! Interactive transcript footers hide the suggestion and its reserved height until editing resumes.
 
 use super::*;
-use crate::prompt_suggestions::PromptSuggestion;
 use codex_app_server_protocol::McpCommand;
+use codex_prompt_suggestions::ComposerSuggestions;
 
 #[derive(Default)]
 pub(in crate::bottom_pane) struct ForkState {
     pub(in crate::bottom_pane) generating_title: bool,
-    pub(super) prompt_suggestion: Option<PromptSuggestion>,
-    pub(super) manual_suggestion: Option<Box<PromptSuggestion>>,
+    pub(super) suggestions: ComposerSuggestions,
     pub(in crate::bottom_pane) mcp_startup_only: bool,
     // Tap targets for the visible suggestion.
     pub(super) suggestion_rows: std::cell::RefCell<Vec<Rect>>,
@@ -150,7 +149,8 @@ impl ChatComposer {
 
     /// A paste burst can buffer the first character before the textarea changes.
     pub(super) fn cancel_suggestion_for_typing(&mut self) {
-        if self.fork.manual_suggestion.is_some() && (!self.is_empty() || self.is_in_paste_burst()) {
+        if self.fork.suggestions.pending_manual() && (!self.is_empty() || self.is_in_paste_burst())
+        {
             self.cancel_manual_suggestion();
         }
     }

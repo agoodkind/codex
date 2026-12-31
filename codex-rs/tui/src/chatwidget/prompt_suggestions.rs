@@ -40,22 +40,19 @@ impl ChatWidget {
         status: Option<TurnStatus>,
         pending: Option<SuggestionRequest>,
     ) {
-        let eligible = match (&turn_id, status) {
-            (Some(_), Some(TurnStatus::Completed | TurnStatus::Failed)) => true,
-            (None, None) => self.has_inherited_prompt_context(),
-            _ => false,
+        let eligibility = codex_prompt_suggestions::Eligibility {
+            inherited: self.has_inherited_prompt_context(),
+            workspace_pending: self.workspace_pending(),
+            requested: self.turn_lifecycle.fork.suggestion_requested,
+            has_suggestion: self.has_prompt_suggestion(),
+            enabled: self.local_settings.tui.prompt_suggestions_enabled(),
+            composer_enabled: self.bottom_pane.composer_input_enabled(),
+            busy: self.is_user_turn_pending_or_running(),
+            read_only: self.is_read_only_view(),
+            blocks_direct_input: self.blocks_direct_input,
+            queued: self.has_queued_follow_up_messages(),
         };
-        if !eligible
-            || self.workspace_pending()
-            || self.turn_lifecycle.fork.suggestion_requested
-            || self.has_prompt_suggestion()
-            || !self.local_settings.tui.prompt_suggestions_enabled()
-            || !self.bottom_pane.composer_input_enabled()
-            || self.is_user_turn_pending_or_running()
-            || self.is_read_only_view()
-            || self.blocks_direct_input
-            || self.has_queued_follow_up_messages()
-        {
+        if !eligibility.can_suggest(turn_id.as_deref(), status) {
             return;
         }
         if let Some(request) = pending {
@@ -97,7 +94,7 @@ impl ChatWidget {
             keys: if manual {
                 Default::default()
             } else {
-                crate::prompt_suggestions::SuggestionKeys::resolve(
+                crate::prompt_suggestions::resolve_keys(
                     self.local_settings.tui.suggestions.accept_key,
                     cancellation.clone(),
                 )

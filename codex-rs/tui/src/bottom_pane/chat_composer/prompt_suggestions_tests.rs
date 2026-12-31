@@ -197,10 +197,8 @@ fn ag_backspace_restores_the_same_suggestion_for_keys_and_taps() {
         let (mut composer, _rx) = new_test_composer();
         composer.set_disable_paste_burst(true);
         let mut pending = request();
-        pending.keys = crate::prompt_suggestions::SuggestionKeys::resolve(
-            setting,
-            pending.cancellation.clone(),
-        );
+        pending.keys =
+            crate::prompt_suggestions::resolve_keys(setting, pending.cancellation.clone());
         composer.set_prompt_suggestion(pending.clone());
         composer.apply_prompt_suggestion(&pending, Some("Run tests".into()));
         composer.handle_key_event(KeyCode::Char('x').into());
@@ -255,10 +253,8 @@ fn ag_title_progress_hides_suggestions_without_accepting_or_canceling_them() {
         let (mut composer, _rx) = new_test_composer();
         composer.set_disable_paste_burst(true);
         let mut pending = request();
-        pending.keys = crate::prompt_suggestions::SuggestionKeys::resolve(
-            setting,
-            pending.cancellation.clone(),
-        );
+        pending.keys =
+            crate::prompt_suggestions::resolve_keys(setting, pending.cancellation.clone());
         composer.set_prompt_suggestion(pending.clone());
         let area = Rect::new(0, 0, 60, 8);
         let (x, y) = composer.cursor_pos(area).expect("composer cursor");

@@ -1,0 +1,23 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-prompt-suggestions"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_prompt_suggestions"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-app-server-protocol = { workspace = true }
+codex-config = { workspace = true }
+codex-protocol = { workspace = true }
+crossterm = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio-util = { workspace = true }
+uuid = { workspace = true }

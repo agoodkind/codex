@@ -4972,6 +4972,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-prompt-suggestions"
+version = "0.180.0"
+dependencies = [
+ "codex-app-server-protocol",
+ "codex-config",
+ "codex-protocol",
+ "crossterm",
+ "serde",
+ "serde_json",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "codex-prompts"
 version = "0.180.0"
 dependencies = [
@@ -5682,6 +5696,7 @@ dependencies = [
  "codex-models-manager",
  "codex-otel",
  "codex-plugin",
+ "codex-prompt-suggestions",
  "codex-prompts",
  "codex-protocol",
  "codex-protocol-test-support",

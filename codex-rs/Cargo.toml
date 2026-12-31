@@ -40,6 +40,7 @@ members = [
     "collaboration-mode-templates",
     "command-results",
     "image-preview",
+    "prompt-suggestions",
     "status-format",
     "terminal-resume",
     "transcript-format",
@@ -238,6 +239,7 @@ codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
 codex-image-preview = { path = "image-preview" }
+codex-prompt-suggestions = { path = "prompt-suggestions" }
 codex-status-format = { path = "status-format" }
 codex-terminal-resume = { path = "terminal-resume" }
 codex-transcript-format = { path = "transcript-format" }
