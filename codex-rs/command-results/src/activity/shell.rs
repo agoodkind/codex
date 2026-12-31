@@ -1,4 +1,6 @@
 //! [ag] Extract display hints without changing the shell policy parser.
+use super::Kind;
+use super::Outcome;
 use super::bash;
 
 #[derive(Default)]
@@ -168,4 +170,177 @@ pub(super) fn invocation(command: &[String]) -> Option<Invocation> {
         words: command.to_vec(),
         ..Default::default()
     })
+}
+
+pub(super) fn summarize(command: &[String], exit: i32, output: &str) -> Option<Outcome> {
+    if matches!(exit, 0 | 130) {
+        return None;
+    }
+    let parsed = invocation(command)?;
+    let words = parsed.words.iter().map(String::as_str).collect::<Vec<_>>();
+    let inner = super::invocation::Command::resolve(&words)?;
+    let program = inner.program;
+    let args = inner.args;
+    let attempt = |verb| Outcome::new(Kind::Attempt, "tried to").text(verb);
+    let mut action = if parsed.filtered {
+        match (program, args) {
+            ("git", ["branch", flags @ ..])
+                if flags.is_empty() || matches!(flags, ["-a" | "-r" | "--list"]) =>
+            {
+                attempt("search Git branches")
+            }
+            ("git", ["log", ..]) => attempt("search commit history"),
+            ("git", ["status", ..]) => attempt("search Git status output"),
+            ("gh", ["api", ..]) => attempt("search GitHub API output"),
+            ("op", ["item", "list", ..]) => attempt("filter a 1Password item list"),
+            ("ps", _) => attempt("search the process list"),
+            ("ls", _) => attempt("search a directory listing"),
+            _ => return None,
+        }
+    } else {
+        inner.action(0)?
+    };
+    if !parsed.filtered && parsed.redirects.is_empty() && matches!(program, "rg" | "grep" | "ls") {
+        if program != "ls" && exit == 1 && output.trim().is_empty() {
+            let mut result = Outcome::new(
+                Kind::Attempt,
+                if args.contains(&"--files") {
+                    "found no files"
+                } else {
+                    "found no matches"
+                },
+            );
+            if let Some(pattern) = &parsed.pattern
+                && matches!(args,[query,""]|["-F"|"-n"|"-i",query,""] if !query.is_empty() && !query.starts_with('-'))
+            {
+                result = result.text("in ").name(pattern);
+            }
+            return Some(result);
+        }
+        let prefix = format!("{program}: ");
+        let reason = output
+            .lines()
+            .filter(|line| line.starts_with(&prefix))
+            .find_map(|line| {
+                if line.contains("No such file or directory") {
+                    Some("path not found")
+                } else if line.contains("Is a directory") {
+                    Some("expected a file, found a directory")
+                } else if line.contains("Permission denied") {
+                    Some("permission denied")
+                } else {
+                    None
+                }
+            });
+        if let Some(reason) = reason {
+            return Some(
+                action
+                    .text(" (")
+                    .text(reason)
+                    .text(", exit ")
+                    .name(&exit.to_string())
+                    .text(")"),
+            );
+        }
+    }
+    for (stream, path) in &parsed.redirects {
+        let Some(path) = path
+            .as_ref()
+            .filter(|_| !matches!(program, "op" | "bao") && !args.contains(&"secret"))
+        else {
+            action = action.text(", redirected ").text(stream);
+            continue;
+        };
+        action = action
+            .text(", ")
+            .text(stream)
+            .text(if *stream == "input" {
+                " from "
+            } else {
+                " redirected to "
+            })
+            .name(path);
+    }
+    Some(action.text(" (exit ").name(&exit.to_string()).text(")"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::Part;
+    use super::super::attempt;
+    #[test]
+    fn ag_redirects_and_wrappers_do_not_disclose_secret_paths() {
+        for script in [
+            "env PRIVATE=value bao kv metadata get private/path > credentials.json 2>&1",
+            "LC_ALL=C gh secret set API_KEY < private.txt",
+            "ssh user@host 'cat /private/path' 2> token.log",
+        ] {
+            let op = attempt(&[script.to_owned()], 1, "").expect("safe operation");
+            let text = format!("{op:?}");
+            for hidden in [
+                "PRIVATE",
+                "value",
+                "API_KEY",
+                "credentials",
+                "private",
+                "user@",
+                "token.log",
+            ] {
+                assert!(!text.contains(hidden));
+            }
+        }
+    }
+
+    #[test]
+    fn ag_pipeline_does_not_attribute_the_exit_to_a_stage() {
+        let pipeline = attempt(&["git status --short | grep item".into()], 1, "").unwrap();
+        assert_eq!(pipeline.verb, "tried to");
+        assert!(
+            pipeline
+                .parts
+                .contains(&Part::Text("search Git status output"))
+        );
+        assert!(attempt(&["MODE=$(tool) make test".into()], 1, "").is_none());
+        assert!(attempt(&["foo && bar".into()], 1, "").is_none());
+    }
+
+    #[test]
+    fn ag_wrapped_attempts_hide_assignments_and_arguments() {
+        let action = attempt(
+            &["MODE=hidden docker exec -i app env DEBUG=true cargo test".into()],
+            1,
+            "",
+        )
+        .expect("nested operation");
+        assert_eq!(
+            &action.parts[..2],
+            &[
+                Part::Text("run Rust tests"),
+                Part::Text(" in Docker container")
+            ]
+        );
+        assert!(action.parts.contains(&Part::Name("app".to_owned())));
+        let redirected = attempt(
+            &["MODE=hidden make -C project test > suite.log 2>&1".into()],
+            2,
+            "",
+        )
+        .expect("redirected test");
+        assert!(redirected.parts.contains(&Part::Text("output and errors")));
+        assert!(
+            redirected
+                .parts
+                .contains(&Part::Name("suite.log".to_string()))
+        );
+        assert!(!format!("{redirected:?}").contains("hidden"));
+    }
+
+    #[test]
+    fn ag_display_handles_patterns_and_ambiguous_pipelines() {
+        let label = |script: &str| attempt(&[script.into()], 1, "");
+        assert_eq!(label("rg needle *.txt").unwrap().verb, "found no matches");
+        assert_eq!(label("ps aux | grep needle").unwrap().verb, "tried to");
+        assert!(label("git push | grep done").is_none());
+        assert!(label("rg needle $(command)").is_none());
+    }
 }
