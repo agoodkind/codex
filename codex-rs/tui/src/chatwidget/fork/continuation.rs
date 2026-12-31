@@ -26,13 +26,24 @@ impl ChatWidget {
         };
         self.fork.continuation.pending = Some(Pending { source, title });
         self.dispatch_ready_continuation();
-        if self.fork.continuation.pending.is_some() {
-            self.add_info_message(
-                "Waiting for the reply and queued messages before opening the saved session."
-                    .into(),
-                Some("Enter /continue again to cancel the wait.".into()),
-            );
+        self.request_redraw();
+    }
+
+    pub(in crate::chatwidget) fn continuation_notice(
+        &self,
+    ) -> Option<ratatui::widgets::Paragraph<'static>> {
+        let request = self.fork.continuation.pending.as_ref()?;
+        if !self.side_conversation_active() || self.thread_id() != Some(request.source) {
+            return None;
         }
+        Some(
+            ratatui::widgets::Paragraph::new(ratatui::text::Line::from(vec![
+                "• Waiting for the reply and queued messages before opening the saved session. "
+                    .into(),
+                "Enter /continue again to cancel the wait.".dim(),
+            ]))
+            .wrap(ratatui::widgets::Wrap { trim: true }),
+        )
     }
 
     pub(in crate::chatwidget) fn tick_continuation(&mut self) {

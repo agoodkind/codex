@@ -431,6 +431,13 @@ impl ChatWidget {
             let pane = notice.with_composer(self.composer_pane_renderable(options));
             return options.separate_from_transcript(pane);
         }
+        // [ag] Reserve the waiting notice above the composer while /continue is pending.
+        if let Some(notice) = self.continuation_notice() {
+            let mut column = FlexRenderable::new();
+            column.push(0, RenderableItem::Owned(Box::new(notice)));
+            column.push(1, self.composer_pane_renderable(options));
+            return options.separate_from_transcript(RenderableItem::Owned(Box::new(column)));
+        }
         if let Some(opening) = &self.opening_dot
             && self.no_modal_or_popup_active()
         {
