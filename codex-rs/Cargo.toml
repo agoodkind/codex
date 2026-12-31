@@ -52,6 +52,7 @@ members = [
     "pane-policy",
     "prompt-suggestions",
     "provider-history",
+    "provider-request",
     "push-links",
     "push-policy",
     "question-policy",
@@ -284,6 +285,7 @@ codex-offline-input = { path = "offline-input" }
 codex-pane-policy = { path = "pane-policy" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
 codex-provider-history = { path = "provider-history" }
+codex-provider-request = { path = "provider-request" }
 codex-push-links = { path = "push-links" }
 codex-push-policy = { path = "push-policy" }
 codex-question-policy = { path = "question-policy" }
