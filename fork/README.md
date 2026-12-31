@@ -784,16 +784,22 @@ The importer records the stable snapshot ID in [upstream.txt](upstream.txt). It 
 
 Each sync run verifies the integration branch, its parents and the files it would merge. After the required checks pass, the bot requests a merge for the exact commit it verified. Each merge triggers one release regardless of how many upstream commits it includes.
 
-The bot compares both sides of a Rust conflict with the previous release. It can combine independent imports, modules, methods and event alternatives. It also recognizes separate fields with matching defaults and resets. It accepts a file only when every conflict qualifies and the result parses as Rust.
+The bot compares both sides of a Rust conflict with the previous release. It checks whether imports, methods, fields and event alternatives change independently. For example, the fork can add a validation step before an existing condition while upstream changes where the condition reads a flag. The bot also checks for overlapping names and changes to the enclosing method. It accepts a file only when every conflict qualifies and the result parses as Rust.
+
+When those rules cannot resolve a file, both import commands check [reviewed resolutions](resolutions/) from the integration base. The file path, all three versions of each conflict and the surrounding lines must match exactly. The resolver leaves the entire file for manual review if a match is missing or ambiguous, or if the result fails to parse. An upstream change to the resolution registry stops the import.
+
+Each import has a directory under its release version or the date of the OpenAI main import. Each JSON file mirrors the Rust source path and numbers one conflict in file order. For example, [lib.rs.001.json](resolutions/0.178.0/codex-rs/app-server/src/lib.rs.001.json) records the first conflict in the app server library for 0.178.0. Every array element preserves one source line and its original ending.
 
 If any conflict remains, the bot keeps the current files and lists the remaining work on the pull request. The repository owner needs [uv](https://docs.astral.sh/uv/) and a worktree on the integration branch.
 
 1. Run `uv run --project fork --locked python fork/resolve.py start`. The command applies the release snapshot, keeps the fork workflows and records the new snapshot ID. It stages the Rust files that qualify, accepts upstream versions of generated files and lists the remaining conflicts.
 2. Resolve and stage the listed files.
-3. Run `python3 fork/resolve.py finish`. The command updates `Cargo.lock` and writes the protocol, configuration, hook, and Python SDK schemas again.
-4. Review the staged changes, sign one resolution commit and push it to the integration branch.
+3. Run `uv run --project fork --locked python fork/resolve.py finish`. The command updates `Cargo.lock` and writes the protocol, configuration, hook, and Python SDK schemas again. It stages reusable edits only when the unchanged lines between conflicts fit the resolved file in exactly one order and position. A repeated closing brace can qualify when the surrounding code determines which occurrence belongs between the edits.
+4. Review each recorded replacement alongside its Rust diff. Sign one resolution commit and push it to the integration branch.
 
-The fork tests replay three stable imports using the original Git history. They compare automatic resolutions with the files the fork merged and check that 13 conflicts that needed manual edits still require review. The tests also cover history restoration, partial resolutions, retries and the exact commit the bot requests to merge.
+Run `make -C fork check` from the repository root to check Python formatting, lint, types and upstream integration. The fork test job runs this command before compiling Rust. Both the status reporter and the syncer validate nested GitHub responses before acting on them.
+
+The fork tests compare the initial fork tree with its release and replay the stable imports, the OpenAI main import and the keyboard fix. They verify that the history repair left files unchanged. Each replay checks automatic resolutions against the original merged files and keeps cases that require human judgment pending. Separate tests verify recorded edits, reject changed inputs and check which commit the bot asks GitHub to merge.
 
 The hourly sync does not write generated files because that step compiles upstream code. The sync job has a token that can push to this repository.
 
@@ -843,6 +849,8 @@ LLD runs ThinLTO for all five release targets. It caches each optimized module, 
 
 The `codex-command-results` crate parses command output for chat headings. When only a parser rule changes, the linker can reuse optimized terminal UI and CLI modules. The terminal UI still handles rendering and GitHub lookups.
 
+The terminal UI also calls separate crates for transcript formatting, status displays, image previews, terminal resume, prompt suggestions and settings. Core filters inherited provider history in a separate crate. The app server separates turn recovery decisions from storage and execution. The daemon separates update policy from downloading, verifying and installing packages. Each caller keeps access to its private state and performs the requested operations.
+
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
 An ARM64 call instruction can jump at most 128 MB, and the macOS executable contains more code than that. LLD adds small jumps called thunks for the longer calls. The release workflow sets `--slop_scale` to reserve more room for thunks. With LLD's default, the link can fail with `thunk range overrun`.
@@ -863,6 +871,12 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| Tool output and reasoning duration | `ag_nested_tool_json_keeps_plain_lines_and_deduplicates_the_result`, `ag_group_duration_waits_for_the_last_summary` |
+| Release links and provider quotas | `ag_header_selects_the_release_list_and_links_the_upstream_version`, `ag_older_reading_cannot_replace_a_newer_provider_limit` |
+| Image controls and attachment selection | `ag_lightbox_keeps_compact_controls_separate_from_the_photo`, `ag_release_over_another_attachment_does_not_expand_it` |
+| Terminal resume permissions and token redaction | `ag_resume_requires_platform_executable_checks`, `ag_validates_the_native_path_and_redacts_the_token` |
+| Settings validation and selection | `ag_compaction_and_hooks_validate_input_before_writing`, `ag_menu_selects_the_configured_accept_key` |
+| Provider history during compaction | `ag_compaction_keeps_local_reasoning_and_the_current_trigger` |
 | Model commands and selection in Configuration | `ag_model_commands_open_the_picker_with_one_enter`, `ag_current_model_returns_to_the_opening_command`, `ag_disconnect_disables_current_model_in_an_open_panel`, `ag_side_chat_picker_only_offers_supported_session_choices` |
 | Configuration | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
 | [Emoji picker](../codex-rs/tui/src/bottom_pane/chat_composer/emoji_tests.rs) | The tests check search, selection, literal colons, and placement above the draft. |
@@ -941,7 +955,7 @@ Fork Rust tests:
 | [Stash after clearing a chat](../codex-rs/tui/src/app/tests/view_routing_tests.rs) | `ag_clear_keeps_independent_stashes_in_both_chats` |
 | [Stash shortcut](../codex-rs/tui/src/keymap/conflict_tests.rs) | `ag_stash_shares_a_shortcut_only_with_forward_history_search`, `ag_stash_default_yields_to_custom_editor_bindings` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input`, `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_title_progress_hides_suggestions_without_accepting_or_canceling_them`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
-| [Rex mobile detection](../codex-rs/tui/src/prompt_suggestions.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
+| [Rex mobile detection](../codex-rs/prompt-suggestions/src/tests.rs) | `ag_auto_accepts_space_only_for_the_connected_mobile_owner` |
 | [Workspace checks during startup](../codex-rs/app-server/src/request_processors/account_processor/workspace_routing/ag_network_tests.rs) | Codex shares retry deadlines, separates workspaces and credentials, and resets the delay after recovery. |
 | [Background verification](../codex-rs/tui/src/startup_draft/workspace_retry/tests.rs) | Codex opens a local chat before verification finishes and rejects unexpected identities and invalid retry delays. |
 | [Offline input](../codex-rs/tui/src/chatwidget/offline/tests.rs) | Codex restores the draft and queue, checks ownership, and reconciles delivery after a restart. |
@@ -962,7 +976,7 @@ Fork Rust tests:
 | [Recovery during reconnect](../codex-rs/app-server/src/request_processors/thread_processor/pending_recovery.rs) | `ag_recovery_waits_for_only_the_requested_chat` |
 | [CLI restart and reconnect](../codex-rs/tui/src/app/tests/update_resume_tests.rs) | `ag_cli_restart_remembers_only_working_saved_chats_on_the_local_daemon`, `ag_reconnect_requests_only_the_unfinished_turn` |
 | [Recovery from saved history](../codex-rs/rollout/src/active_turn_record/tests.rs) | `ag_recovery_metadata_stays_on_the_original_turn_start`, `ag_recovery_requires_the_latest_unfinished_turn_with_its_own_input` |
-| [Previous writer verification](../codex-rs/app-server/src/handoff/offline/tests.rs) | `ag_pull_recovery_requires_matching_writer_chat_and_turn`, `ag_pull_recovery_registers_saved_chats_and_skips_subagents_and_ephemeral` |
+| [Turn recovery](../codex-rs/turn-recovery/src/tests.rs) | The tests verify previous writer identity, pending operations, interruption notices and credential redaction. |
 | [Unattended chat lock scan](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts` |
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
 | [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_counts_only_time_spent_waiting`, `ag_update_interruption_replays_the_recorded_version`, `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_update_interruption_survives_history_reload_and_overlapping_pages`, `ag_restart_defers_only_the_reconnecting_turn_until_completion`, `ag_daemon_reconnect_keeps_the_open_chat_until_replay` |
@@ -1014,8 +1028,9 @@ Fork Rust tests:
 | [Shared GitHub requests](../codex-rs/app-server-daemon/src/fork_release/shared/tests.rs) | `ag_terminals_and_daemon_share_one_manifest_per_minute`, `ag_failed_checks_share_retry_after_and_recover`, `ag_interrupted_check_releases_lock_but_preserves_attempt` |
 | [Release requests](../codex-rs/app-server-daemon/src/fork_release/request_failure.rs) | `ag_release_check_classifies_transport_errors`, `ag_release_check_honors_retry_after`, `ag_release_check_rejects_invalid_retry_after` |
 | [Release checks](../codex-rs/app-server-daemon/src/update_loop/check_tests.rs) | `ag_fork_schedule_respects_custom_intervals_and_disabled_updates`, `ag_manifest_timeout_backs_off_and_recovers_once`, `ag_only_transient_manifest_failures_schedule_early_checks`, `ag_release_rate_limit_survives_restart`, `ag_thousand_failed_checks_bound_state_and_log_volume`, `ag_release_retry_survives_restart_and_manual_failure` |
-| [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_selects_fork_revisions_numerically_and_checks_the_tag`, `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update`, `ag_manual_updates_use_handoff_without_enabling_scheduled_updates`, `ag_daemon_updates_exclude_a_second_installer_until_release` |
-| [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_failed_promotion_keeps_the_successor_available_after_retries`, `ag_partial_handoff_retries_before_reversing_without_restart_loops`, `ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest`, `ag_handoff_rejects_a_retargeted_previous_path_before_confirmation` |
+| [Daemon update policy](../codex-rs/daemon-updates/src/tests.rs) | The tests verify revision selection, manifest targets and recovery after failed promotion. |
+| [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update`, `ag_manual_updates_use_handoff_without_enabling_scheduled_updates`, `ag_daemon_updates_exclude_a_second_installer_until_release` |
+| [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest`, `ag_handoff_rejects_a_retargeted_previous_path_before_confirmation` |
 | [Updater scheduling](../codex-rs/app-server-daemon/src/update_loop_tests.rs) | `ag_recovery_backs_off_after_repeated_failures`, `ag_manual_update_can_run_during_manifest_backoff`, `background_request_advances_first_check_and_coalesces_launches` |
 | [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update`, `ag_offline_recovery_checks_writer_phase_and_owner` |
 | [Unresponsive daemon on Apple silicon](../codex-rs/app-server-daemon/src/update_loop/offline_live_tests.rs) | `ag_offline_live_update` runs the updater with two isolated packages and a separate client that controls the original daemon. |
@@ -1028,9 +1043,7 @@ Fork Rust tests:
 | [Drafts and approvals during updates](../codex-rs/tui/src/chatwidget/rendering_tests.rs) | `ag_update_notice_preserves_draft_attachments_and_queued_prompts`, `ag_update_notice_allows_approval_for_running_turn` |
 | [New turns during a restart](../codex-rs/app-server/src/turn_admission_tests.rs) | `ag_update_reserves_idle_server_until_restart_or_cancellation` |
 | [Private server startup](../codex-rs/app-server-daemon/src/backend/pid_tests.rs) | `ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings` |
-| [Interrupted operations](../codex-rs/app-server/src/request_processors/daemon_continuation.rs) | `ag_recovery_distinguishes_pending_and_recorded_operations` |
-| [Continuation retries](../codex-rs/app-server/src/request_processors/daemon_continuation_tests.rs) | `ag_recovery_checks_latest_turn_before_submission`, `ag_recovery_rechecks_user_interruption_on_retry`, `ag_recovery_stops_retrying_after_success`, `ag_declined_update_recovery_records_update_interruption_notice` |
-| [Recovery evidence](../codex-rs/app-server/src/request_processors/daemon_evidence.rs) | `ag_command_evidence_limits_output_and_excludes_credentials` |
+| [Continuation retries](../codex-rs/app-server/src/request_processors/daemon_continuation_tests.rs) | `ag_recovery_checks_latest_turn_before_submission`, `ag_recovery_rechecks_user_interruption_on_retry`, `ag_recovery_stops_retrying_after_success` |
 | [Recovery candidates](../codex-rs/app-server-transport/src/daemon_recovery.rs) | `ag_cutover_keeps_only_untransferred_threads` |
 | [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts`, `ag_idle_update_waits_for_the_result_receipt` |
 | [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
