@@ -13,6 +13,7 @@ use crate::history_cell::activity_preview::clipped_line;
 use codex_protocol::models::MessagePhase;
 
 pub(super) mod directories; // [ag] Show the shortest distinct directory labels.
+mod related; // [ag] Combine confirmed operations in collapsed headings.
 mod summary; // [ag] Format tool names and command results.
 mod tools; // [ag] Expand individual results inside a group.
 
@@ -225,6 +226,7 @@ impl ToolGroup {
             if group.ids.is_empty() {
                 group.ids.push("work:Live".into());
             }
+            group.reconcile(cells);
             rows[anchor].row = Some(TurnRow::Tools(Arc::new(group)));
         }
     }
@@ -411,9 +413,9 @@ impl TurnDetails {
                 if let Some(exec) = exec
                     && !exec.is_active()
                     && exec.iter_calls().all(|call| {
-                        call.output
-                            .as_ref()
-                            .is_some_and(|output| output.exit_code == Some(0))
+                        call.output.as_ref().is_some_and(|output| {
+                            output.exit_code == Some(0) || output.activity.label.get().is_some()
+                        })
                     })
                 {
                     if exec.is_exploring_cell() && summarized.is_empty() {
