@@ -66,8 +66,11 @@ impl BottomPane {
         self.composer.chat_search_open(query)
     }
 
-    pub(crate) fn set_chat_unavailable(&mut self, unavailable: bool) {
-        self.composer.set_chat_unavailable(unavailable);
+    pub(crate) fn set_chat_search_status(
+        &mut self,
+        status: crate::task_mentions::ChatSearchStatus,
+    ) {
+        self.composer.set_chat_search_status(status);
     }
 
     /// Choose the visible row without changing the interrupt binding or the session status.

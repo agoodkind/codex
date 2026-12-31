@@ -4,6 +4,7 @@ use crate::bottom_pane::mentions_v2::candidate::Candidate;
 use crate::bottom_pane::mentions_v2::candidate::MentionType;
 use crate::bottom_pane::mentions_v2::candidate::Selection;
 use crate::bottom_pane::mentions_v2::render::POPUP_HEIGHT;
+use crate::task_mentions::ChatSearchStatus;
 use crate::task_mentions::TaskMention;
 use crate::thread_label::ThreadLabelStyle;
 use pretty_assertions::assert_eq;
@@ -93,7 +94,7 @@ fn ag_identical_chat_titles_insert_the_selected_thread() {
 fn ag_chat_mentions_warning_keeps_other_results_selectable() {
     let mut popup = Popup::new(vec![plugin()], "", true);
     popup.next_search_mode();
-    popup.set_chat_unavailable(true);
+    popup.set_chat_search_status(ChatSearchStatus::Unavailable);
     let warning = "Chat mentions unavailable";
     let all = render(&popup, 80);
     assert!(all.contains(warning));
@@ -106,6 +107,6 @@ fn ag_chat_mentions_warning_keeps_other_results_selectable() {
     popup.next_search_mode();
     assert!(render(&popup, 40).contains(warning));
     assert_eq!(popup.selected(), None);
-    popup.set_chat_unavailable(false);
-    assert!(render(&popup, 40).contains("no matches"));
+    popup.set_chat_search_status(ChatSearchStatus::Complete);
+    assert!(render(&popup, 40).contains("No matches"));
 }

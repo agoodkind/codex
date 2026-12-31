@@ -369,6 +369,8 @@ The terminal uses `codex_tui` for worktrees, sidebar previews and Cloud reads. I
 
 Type `@` to open **Chats**. Press the right arrow for **All Results**. When chat search is disabled, Codex opens **All Results** directly.
 
+**Chats** shows **Searching…** until a match appears or every chat source responds. If the search finishes without a match, the picker shows **No matches**.
+
 Both tabs show how long ago each chat changed. Codex uses the creation time when it cannot determine the last update and shows `-` when neither time is available.
 
 Type part of a title, then press Enter or Tab to insert a reference. Codex reads the selected chat when it needs the conversation.
@@ -1013,7 +1015,7 @@ Fork Rust tests:
 | [Prompt recall and search responses](../codex-rs/tui/src/app/tests.rs) | `ag_history_lookups_return_only_the_requesting_thread` |
 | [Prompt recall navigation](../codex-rs/tui/src/bottom_pane/chat_composer_history.rs) | `ag_navigation_recalls_only_the_current_conversation`, `ag_search_requests_a_foreign_newest_row_once`, `ag_unavailable_history_can_be_retried` |
 | [Prompt recall at startup](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_initial_prompt_recall_excludes_other_conversations` |
-| [Composer mentions and draft stashing](../codex-rs/tui/src/bottom_pane/chat_composer/fork/tests.rs) | `ag_chat_mentions_browse_and_filter_the_same_chat`, `ag_stash_restores_a_rich_draft_after_sending_another_message`, `ag_stash_flushes_typing_and_preserves_history_search_navigation`, `ag_stash_hint_uses_the_configured_key_and_protects_both_drafts`, `ag_switching_chats_keeps_stashed_drafts_separate`, `ag_cli_restart_restores_stashed_images_in_active_and_parked_chats` |
+| [Composer mentions and draft stashing](../codex-rs/tui/src/bottom_pane/chat_composer/fork/tests.rs) | `ag_chat_mentions_search_until_all_sources_reply`, `ag_chat_mentions_browse_and_filter_the_same_chat`, `ag_stash_restores_a_rich_draft_after_sending_another_message`, `ag_stash_flushes_typing_and_preserves_history_search_navigation`, `ag_stash_hint_uses_the_configured_key_and_protects_both_drafts`, `ag_switching_chats_keeps_stashed_drafts_separate`, `ag_cli_restart_restores_stashed_images_in_active_and_parked_chats` |
 | [Stash after clearing a chat](../codex-rs/tui/src/app/tests/view_routing_tests.rs) | `ag_clear_keeps_independent_stashes_in_both_chats` |
 | [Stash shortcut](../codex-rs/tui/src/keymap/conflict_tests.rs) | `ag_stash_shares_a_shortcut_only_with_forward_history_search`, `ag_stash_default_yields_to_custom_editor_bindings` |
 | [Composer input](../codex-rs/tui/src/bottom_pane/chat_composer/prompt_suggestions_tests.rs) | `ag_stash_placeholder_replaces_automatic_suggestions_without_becoming_input`, `ag_suggest_command_never_submits_arguments_as_a_message`, `ag_manual_suggestion_uses_newest_result_and_restores_previous_suggestion`, `ag_manual_suggestion_yields_to_typing_and_paste`, `ag_manual_suggestion_owns_escape_during_a_turn`, `ag_manual_suggestion_failure_restores_ready_suggestion`, `ag_tab_accepts_an_editable_draft_and_enter_submits_it`, `ag_backspace_restores_the_same_suggestion_for_keys_and_taps`, `ag_title_progress_hides_suggestions_without_accepting_or_canceling_them`, `ag_progress_never_becomes_a_draft`, `ag_escape_and_typing_discard_late_suggestions`, `ag_pending_suggestion_finishes_behind_typed_and_pasted_text` |
