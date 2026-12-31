@@ -65,6 +65,10 @@ pub(super) fn parse(script: &str) -> Option<Invocation> {
             }
             let raw = script.get(child.byte_range())?.trim();
             if raw == "2>&1" {
+                // Both streams still appear in the transcript when stdout uses the terminal.
+                if invocation.redirects.is_empty() {
+                    continue;
+                }
                 if let Some(last) = invocation.redirects.last_mut()
                     && last.0 == "output"
                 {
@@ -181,7 +185,7 @@ pub(super) fn summarize(command: &[String], exit: i32, output: &str) -> Option<O
     let inner = super::invocation::Command::resolve(&words)?;
     if !parsed.filtered
         && parsed.redirects.is_empty()
-        && let Some(report) = super::reports::result(&inner, output)
+        && let Some(report) = super::reports::result(&inner, exit, output)
     {
         return Some(report);
     }
@@ -339,6 +343,15 @@ mod tests {
                 .contains(&Part::Name("suite.log".to_string()))
         );
         assert!(!format!("{redirected:?}").contains("hidden"));
+    }
+
+    #[test]
+    fn ag_identifies_a_timed_background_benchmark_with_separate_logs() {
+        let op=attempt(&["env MODE=quiet /usr/bin/time -l taskpolicy -b ./bench.test -test.run '^$' -test.bench '^BenchmarkIndex$' > low.out 2> low.err".into()],143,"").unwrap();
+        assert!(op.parts.contains(&Part::Name("BenchmarkIndex".into())));
+        assert!(op.parts.contains(&Part::Text(" in background mode")));
+        assert!(op.parts.contains(&Part::Name("low.out".into())));
+        assert!(op.parts.contains(&Part::Name("low.err".into())));
     }
 
     #[test]

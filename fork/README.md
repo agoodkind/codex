@@ -446,6 +446,8 @@ Codex reads literal parts of a command without expanding wildcards or evaluating
 
 When a wrapper identifies the operation, Codex can show it alongside the environment. For example, a command inside a Parallels VM can show **Tried to run PowerShell in a Parallels VM**. A Ruff report from `uv run` can show **Ruff found 2 errors**.
 
+Codex recognizes renamed Rust test programs when the reported totals agree with the number of tests that started. It also distinguishes a shell permission error from a program that started and then reported a panic, an exception or a missing library. If the command stops without an explanation, the heading shows only what Codex can verify.
+
 When two lookups share a verb, Codex can show it once. For example, **Viewed tags and releases for terrakube-io/terrakube** identifies the repository once. When the commands specify different repositories, the heading shows both.
 
 Codex combines related actions in the heading. For example, when Git creates a detached worktree, creates a branch there and switches to it, the heading shows the worktree and its new branch together. Opening the group reveals all three commands.
@@ -1075,6 +1077,7 @@ Fork Rust tests:
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
 | [Command reports](../codex-rs/command-results/src/activity/reports.rs) | Tests check tool-specific diagnostics, test counts and stack overflows. |
+| [Runtime errors](../codex-rs/command-results/src/activity/reports/runtime.rs) | Tests cover process failures, missing packages, workspace dependency errors and incomplete startup reports. |
 | [Shell syntax](../codex-rs/command-results/src/activity/shell.rs) | Tests check redirection, filtering, nested commands and sensitive arguments. |
 | [Saved command comparison](../codex-rs/tui/src/transcript_view/command_results/tests/replay.rs) | The optional local test compares headings by call identity and times parsing and heading rendering separately. |
 | [Command details](../codex-rs/tui/src/transcript_view/outcome_tests/activity.rs) | Tests check worktree paths, separate command and output controls, and repeated confirmations. |

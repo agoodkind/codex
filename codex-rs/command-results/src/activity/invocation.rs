@@ -6,6 +6,7 @@ use super::shell;
 pub(super) struct Command<'a> {
     pub program: &'a str,
     pub args: &'a [&'a str],
+    background: bool,
 }
 
 fn skip_options<'a>(
@@ -41,13 +42,27 @@ fn skip_options<'a>(
 impl<'a> Command<'a> {
     pub fn resolve(argv: &'a [&'a str]) -> Option<Self> {
         let mut words = argv;
+        let mut background = false;
         for _ in 0..5 {
             let (program, mut args) = words.split_first()?;
             let program = program.rsplit('/').next()?;
             match program {
                 "" => return None,
+                "time" if args.first() == Some(&"-l") => {
+                    words = &args[1..];
+                    continue;
+                }
+                "taskpolicy" if args.first() == Some(&"-b") => {
+                    background = true;
+                    words = &args[1..];
+                    continue;
+                }
                 _ if matches!(args, ["--version"] | ["--help"]) => {
-                    return Some(Self { program, args });
+                    return Some(Self {
+                        program,
+                        args,
+                        background,
+                    });
                 }
                 "env" => {
                     args = skip_options(
@@ -135,7 +150,11 @@ impl<'a> Command<'a> {
                 }
                 _ => {}
             }
-            return Some(Self { program, args });
+            return Some(Self {
+                program,
+                args,
+                background,
+            });
         }
         None
     }
@@ -241,6 +260,24 @@ impl<'a> Command<'a> {
             }));
         }
         let verb = match (self.program, self.args) {
+            (binary, args) if binary.ends_with(".test") => {
+                let pattern = args.windows(2).find(|pair| pair[0] == "-test.bench")?[1];
+                let name = pattern.strip_prefix('^')?.strip_suffix('$')?;
+                if name.starts_with("Benchmark")
+                    && name.len() <= 80
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && shell::displayable(name)
+                {
+                    let benchmark = attempt.text("run ").name(name);
+                    return Some(if self.background {
+                        benchmark.text(" in background mode")
+                    } else {
+                        benchmark
+                    });
+                }
+                "run a Go benchmark"
+            }
+            ("dpkg", ["-l", ..]) => "look up packages",
             ("sandbox-exec", ["-p" | "-f", _, _, ..]) => "run a command in the macOS sandbox",
             ("swift", [file, ..]) if file.ends_with(".swift") => "run a Swift script",
             ("op", ["item", "list", ..]) => "list 1Password items",
