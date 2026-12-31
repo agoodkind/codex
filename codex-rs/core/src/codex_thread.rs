@@ -277,15 +277,6 @@ pub enum TurnAdmissionState {
     Admitted { turn_id: String },
 }
 
-impl UpdateBarrier {
-    pub fn new() -> Self {
-        Self {
-            decision: tokio::sync::watch::channel(false).0,
-            pending: tokio_util::task::TaskTracker::new(),
-        }
-    }
-}
-
 pub struct CodexThread {
     pub(crate) session: Arc<Session>,
     pub(crate) io: SessionIo,
@@ -1881,17 +1872,6 @@ impl CodexThread {
     /// Passively inspects the selected capability roots whose environments are ready now.
     pub fn inspect_selected_capability_roots(&self) -> SelectedCapabilityRootsStatus {
         self.session.inspect_selected_capability_roots()
-    }
-
-    // [ag] Apply pending MCP configuration changes before discovery and invocation.
-    pub async fn mcp_command_client(&self) -> codex_mcp::McpResourceClient {
-        self.session.refresh_mcp_if_dirty().await;
-        codex_mcp::McpResourceClient::new(Arc::clone(&self.session.services.mcp_runtime))
-    }
-
-    // [ag] Reconnect only the requested registrations.
-    pub async fn reconnect_mcp(&self, keys: &[codex_mcp::McpServerKey]) -> anyhow::Result<()> {
-        self.session.reconnect_selected_mcp(keys).await
     }
 
     pub async fn read_mcp_resource(

@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-turn-stream"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_turn_stream"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

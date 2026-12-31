@@ -1029,6 +1029,9 @@ Fork Rust tests:
 | [Recovery from saved history](../codex-rs/rollout/src/active_turn_record/tests.rs) | `ag_recovery_metadata_stays_on_the_original_turn_start`, `ag_recovery_requires_the_latest_unfinished_turn_with_its_own_input` |
 | [Daemon handoff](../codex-rs/handoff-policy/src/tests.rs) | The tests check inspection order, ownership and thread ID validation. |
 | [Turn recovery](../codex-rs/turn-recovery/src/tests.rs) | The tests verify previous writer identity, pending operations and interruption notices. |
+| [Question transfer](../codex-rs/question-policy/src/tests.rs) | The tests check which approvals and input requests can resume and when a legacy event would duplicate a question. |
+| [Turn suspension](../codex-rs/suspension-policy/src/tests.rs) | The tests check pending prompts, unread agent reports and child shutdown during an update. |
+| [Turn completion](../codex-rs/turn-stream/src/tests.rs) | The tests check summary delivery, pending questions and when a turn can pause or publish a reaction. |
 | [Turn evidence](../codex-rs/turn-evidence/src/tests.rs) | The tests check credential redaction, output limits and the order of pending requests, running terminals and recent messages. |
 | [Unattended chat lock scan](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts` |
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
@@ -1108,7 +1111,7 @@ Fork Rust tests:
 | [Side chat promotion](../codex-rs/session-fork-policy/src/tests.rs) | The client checks the parent ID before it accepts or cleans up a new chat. |
 | [Recovery candidates](../codex-rs/app-server-transport/src/daemon_recovery.rs) | `ag_cutover_keeps_only_untransferred_threads` |
 | [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts`, `ag_idle_update_waits_for_the_result_receipt` |
-| [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
+| [Pending agent messages](../codex-rs/core/src/session/input_queue/tests/fork.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
 | [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
 | [Receipt decisions](../codex-rs/update-receipts/src/tests.rs) | The tests cover ambiguous history and partial confirmations. |

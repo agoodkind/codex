@@ -1,17 +1,42 @@
 //! [ag] Fork additions to `input_queue`.
 
 use super::*;
+use crate::IdleUpdateBlocker;
 use crate::agent::control::LocalAgentRuntime;
+use codex_suspension_policy::PendingMail;
+use codex_suspension_policy::saved_result_count;
 
 impl PendingMailboxCommunication {
-    pub(in crate::session) fn can_save_for_update(&self) -> bool {
-        self.communication.awaits_result_write()
-            && !self.communication.trigger_turn
-            && self.injected_after.is_empty()
+    fn pending_mail(&self) -> PendingMail {
+        PendingMail {
+            awaits_result_write: self.communication.awaits_result_write(),
+            trigger_turn: self.communication.trigger_turn,
+            has_injected_input: !self.injected_after.is_empty(),
+        }
     }
 }
 
 impl InputQueue {
+    fn result_count_for_update(
+        &self,
+        pending: &mut VecDeque<PendingMailboxCommunication>,
+        save_results: bool,
+    ) -> Option<usize> {
+        self.read_mailbox(pending);
+        saved_result_count(
+            pending
+                .iter()
+                .map(PendingMailboxCommunication::pending_mail),
+            save_results,
+        )
+    }
+
+    pub(crate) fn can_evict_for_update(&self) -> bool {
+        let mut pending = self.lock_mailbox();
+        self.result_count_for_update(&mut pending, /*save_results*/ true)
+            .is_some()
+    }
+
     // [ag] Temporary chats cannot append unread results to a writer on shutdown.
     pub(in crate::session) fn temporary_results_for_update(
         &self,
@@ -21,7 +46,8 @@ impl InputQueue {
         pending
             .iter()
             .map(|mail| {
-                mail.can_save_for_update()
+                mail.pending_mail()
+                    .can_save()
                     .then(|| mail.communication.clone())
             })
             .collect()
@@ -30,11 +56,7 @@ impl InputQueue {
     // [ag] Defer instead of waiting for a delivery while the tree excludes new starts.
     pub(in crate::session) fn queued_results_for_update(&self) -> Option<usize> {
         let mut pending = self.mailbox_pending_mails.try_lock().ok()?;
-        self.read_mailbox(&mut pending);
-        pending
-            .iter()
-            .all(PendingMailboxCommunication::can_save_for_update)
-            .then_some(pending.len())
+        self.result_count_for_update(&mut pending, /*save_results*/ true)
     }
 
     /// Remove user messages that the model has not read and return their client IDs.
@@ -87,11 +109,7 @@ impl InputQueue {
     ) -> Result<(), IdleUpdateBlocker> {
         let mut pending = self.lock_mailbox();
         runtime.close_for_update(save_results, || {
-            self.read_mailbox(&mut pending);
-            pending
-                .iter()
-                .all(|mail| save_results && mail.can_save_for_update())
-                .then_some(pending.len())
+            self.result_count_for_update(&mut pending, save_results)
         })
     }
 }

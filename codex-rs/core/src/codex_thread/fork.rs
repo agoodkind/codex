@@ -19,8 +19,8 @@ pub(crate) struct ProviderUpdate {
 /// Dropping the owner before commit releases the reservations without execution.
 #[must_use]
 pub struct UpdateBarrier {
-    pub(super) decision: tokio::sync::watch::Sender<bool>,
-    pub(super) pending: tokio_util::task::TaskTracker,
+    decision: tokio::sync::watch::Sender<bool>,
+    pending: tokio_util::task::TaskTracker,
 }
 
 impl Default for UpdateBarrier {
@@ -30,6 +30,13 @@ impl Default for UpdateBarrier {
 }
 
 impl UpdateBarrier {
+    pub fn new() -> Self {
+        Self {
+            decision: tokio::sync::watch::channel(false).0,
+            pending: tokio_util::task::TaskTracker::new(),
+        }
+    }
+
     pub fn commit(self) {
         self.decision.send_replace(true);
     }
@@ -42,6 +49,17 @@ impl UpdateBarrier {
 }
 
 impl CodexThread {
+    // [ag] Apply pending MCP configuration changes before discovery and invocation.
+    pub async fn mcp_command_client(&self) -> codex_mcp::McpResourceClient {
+        self.session.refresh_mcp_if_dirty().await;
+        codex_mcp::McpResourceClient::new(Arc::clone(&self.session.services.mcp_runtime))
+    }
+
+    // [ag] Reconnect only the requested registrations.
+    pub async fn reconnect_mcp(&self, keys: &[codex_mcp::McpServerKey]) -> anyhow::Result<()> {
+        self.session.reconnect_selected_mcp(keys).await
+    }
+
     /// [ag] Take back steers that the model has not read. Returns the removed client IDs.
     pub async fn withdraw_steers(&self, turn_id: &str, client_ids: &[String]) -> Vec<String> {
         self.session

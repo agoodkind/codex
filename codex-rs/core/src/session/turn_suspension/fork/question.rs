@@ -4,6 +4,7 @@ use super::Session;
 use super::TurnContext;
 use crate::session::TurnEnvironment;
 use crate::session::daemon_recovery::RecordedTurnInput;
+use crate::session::fork_questions::PermissionPrompt;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
@@ -13,6 +14,7 @@ use codex_protocol::models::ResponseInputItem;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::request_permissions::RequestPermissionsEvent;
 use codex_protocol::request_user_input::RequestUserInputArgs;
+use codex_question_policy::ReviewContext;
 use codex_utils_path_uri::PathUri;
 use serde::Deserialize;
 use serde::Serialize;
@@ -105,31 +107,27 @@ impl ReviewPolicy {
 }
 
 impl PendingQuestion {
+    fn review_context<'a>(&'a self, policy: &'a ReviewPolicy) -> ReviewContext<'a> {
+        ReviewContext {
+            call_id: &self.call_id,
+            turn_id: &self.turn_id,
+            environment_id: &policy.id,
+            cwd: &policy.cwd,
+        }
+    }
+
     pub fn transferable(&self) -> bool {
         match &self.action {
             PendingAction::Command {
                 command, policy, ..
-            } => {
-                command.call_id == self.call_id
-                    && command.turn_id == self.turn_id
-                    && command.environment_id.as_ref() == Some(&policy.id)
-                    && command.cwd == policy.cwd.clone().into()
-                    && command.approval_id.is_none()
-                    && command.network_approval_context.is_none()
-                    && command.additional_permissions.is_none()
-            }
-            PendingAction::Input { args, .. } => {
-                args.is_blocking && args.auto_resolution_ms.is_none()
-            }
+            } => self.review_context(policy).can_transfer_command(command),
+            PendingAction::Input { args, .. } => codex_question_policy::can_transfer_input(args),
             PendingAction::Permissions {
                 permissions,
                 policy,
-            } => {
-                permissions.call_id == self.call_id
-                    && permissions.turn_id == self.turn_id
-                    && permissions.environment_id.as_ref() == Some(&policy.id)
-                    && permissions.cwd.as_ref() == Some(&policy.cwd.clone().into())
-            }
+            } => self
+                .review_context(policy)
+                .can_transfer_permissions(permissions),
         }
     }
 
@@ -253,11 +251,12 @@ pub(in crate::session) async fn restore(
                     .ask_permissions(
                         context,
                         environment,
-                        question.id,
-                        (**permissions).clone(),
+                        PermissionPrompt::restored(
+                            question.id,
+                            (**permissions).clone(),
+                            (**policy).clone(),
+                        ),
                         cancellation.clone(),
-                        (**policy).clone(),
-                        true,
                     )
                     .await
                     .ok_or(CodexErr::TurnAborted)?;

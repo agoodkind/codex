@@ -36,6 +36,7 @@ readonly BUILD_ARGS=(
     -p codex-provider-history
     -p codex-push-links
     -p codex-push-policy
+    -p codex-question-policy
     -p codex-reconnect-policy
     -p codex-release-policy
     -p codex-release-status
@@ -48,6 +49,7 @@ readonly BUILD_ARGS=(
     -p codex-suggestion-input
     -p codex-suggestion-policy
     -p codex-suggestion-state
+    -p codex-suspension-policy
     -p codex-terminal-resume
     -p codex-title-history
     -p codex-title-policy
@@ -55,6 +57,7 @@ readonly BUILD_ARGS=(
     -p codex-transcript-format
     -p codex-turn-evidence
     -p codex-turn-recovery
+    -p codex-turn-stream
     -p codex-update-receipts
     -p codex-app-server
     -p codex-app-server-daemon

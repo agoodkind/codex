@@ -3186,6 +3186,7 @@ dependencies = [
  "codex-protocol",
  "codex-protocol-test-support",
  "codex-provider-history",
+ "codex-question-policy",
  "codex-response-debug-context",
  "codex-rmcp-client",
  "codex-rollout",
@@ -3198,6 +3199,7 @@ dependencies = [
  "codex-skills-extension",
  "codex-state",
  "codex-statsig",
+ "codex-suspension-policy",
  "codex-terminal-detection",
  "codex-test-binary-support",
  "codex-thread-context-ids",
@@ -3206,6 +3208,7 @@ dependencies = [
  "codex-tool-call-id",
  "codex-tools",
  "codex-turn-milestones",
+ "codex-turn-stream",
  "codex-user-input",
  "codex-utils-absolute-path",
  "codex-utils-audio",
@@ -5171,6 +5174,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-question-policy"
+version = "0.180.0"
+dependencies = [
+ "codex-protocol",
+ "codex-utils-path-uri",
+]
+
+[[package]]
 name = "codex-queue-extension"
 version = "0.180.0"
 dependencies = [
@@ -5683,6 +5694,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-suspension-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-tcp-tunnel"
 version = "0.180.0"
 dependencies = [
@@ -6079,6 +6094,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "codex-turn-stream"
+version = "0.180.0"
 
 [[package]]
 name = "codex-uds"

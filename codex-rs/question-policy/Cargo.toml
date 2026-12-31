@@ -1,0 +1,17 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-question-policy"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_question_policy"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-protocol = { workspace = true }
+codex-utils-path-uri = { workspace = true }
