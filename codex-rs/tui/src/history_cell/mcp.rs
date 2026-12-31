@@ -150,7 +150,12 @@ impl McpToolCallCell {
         self.message_heading = self.message_label();
     }
 
-    fn success(&self) -> Option<bool> {
+    // [ag] Distinguish a stopped invocation from a tool error in group totals.
+    pub(crate) fn interrupted(&self) -> bool {
+        matches!(&self.result, Some(Err(message)) if message == "interrupted")
+    }
+
+    pub(crate) fn success(&self) -> Option<bool> {
         match self.result.as_ref() {
             Some(Ok(result)) => Some(!result.is_error),
             Some(Err(_)) => Some(false),
@@ -420,6 +425,10 @@ impl HistoryCell for McpToolCallCell {
     }
 
     fn tool_summary_names(&self) -> Vec<String> {
+        // [ag] A thread message already has a heading with its destination.
+        if self.is_thread_message() {
+            return Vec::new();
+        }
         vec![self.compact_tool_name()]
     }
 

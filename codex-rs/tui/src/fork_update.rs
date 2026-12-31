@@ -14,6 +14,7 @@ use codex_release_status::Mode;
 use codex_release_status::publication;
 pub(crate) use codex_release_status::release_outdated;
 use install::Manifest;
+#[cfg(test)]
 use install::RELEASES;
 use install::TAG_PREFIX;
 use install::UPSTREAM;
@@ -210,11 +211,7 @@ fn check_locked(
                     );
                     return finish_check(root, health, &redirect, &fetch);
                 }
-                let url = format!(
-                    "{RELEASES}/download/{tag}/codex-{}.{}",
-                    codex_app_server_daemon::FORK_TARGET,
-                    install::ARCHIVE_EXT
-                );
+                let url = manifest.archive_url();
                 let installed = archive(&url).and_then(|file| {
                     install::install_for_update(
                         root,

@@ -1,319 +1,363 @@
-//! [ag] Keep command summaries short without changing the command rows.
+//! [ag] Keep completed actions separate from their execution states and terminal width.
 use super::Arc;
 use super::ExecCell;
 use super::HistoryCell;
 use super::ToolGroup;
+use super::TurnRow;
 use super::command_results::Kind;
 use super::command_results::Outcome;
 use super::command_results::Part;
+use crate::exec_cell::ExecCall;
+use crate::history_cell::DynamicToolCallCell;
+use crate::history_cell::McpToolCallCell;
+use crate::terminal_hyperlinks::HyperlinkLine;
+use codex_app_server_protocol::DynamicToolCallStatus;
 use codex_protocol::parse_command::ParsedCommand;
+use std::collections::HashMap;
 
-struct Clause {
-    verb: &'static str,
-    label: String,
-    count: usize,
+mod layout; // [ag] Fit whole actions and counters to a single row.
+#[cfg(test)]
+mod replay; // [ag] Exercise the real transcript layout against saved commands.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum State {
+    Pending,
+    Done,
+    Failed,
+    Rejected,
+    Interrupted,
 }
 
-impl Clause {
-    fn text(&self) -> String {
-        if self.count == 1 {
-            return self.label.clone();
+impl State {
+    fn shell(call: &ExecCall, results: &[Outcome]) -> Self {
+        if call.duration.is_none() {
+            return Self::Pending;
         }
-        if self.verb == "lookup" {
-            return format!("{} lookups", self.count);
-        }
-        let unit = match self.verb {
-            "read" | "viewed" | "listed" | "inspected" | "resolved" | "checked" | "compared" => {
-                "items"
-            }
-            "searched" => "times",
-            "called" => "tools",
-            _ => "commands",
-        };
-        format!("{} {} {unit}", self.verb, self.count)
-    }
-}
-
-fn attempted(op: &Outcome) -> String {
-    let mut label = op.verb.to_owned();
-    label.push(' ');
-    for part in &op.parts {
-        match part {
-            Part::Text(" (exit " | " (" | ", ") => break,
-            Part::Text(t) => label.push_str(t),
-            Part::Name(n) => label.push_str(n),
-            _ => break,
+        match call.output.as_ref().and_then(|o| o.exit_code) {
+            None => Self::Rejected,
+            Some(130) => Self::Interrupted,
+            Some(0) => Self::Done,
+            Some(_) if matches!(results, [op] if op.kind == Kind::Observation) => Self::Done,
+            Some(_) => Self::Failed,
         }
     }
-    label.trim_end().to_owned()
-}
 
-// Count operations only after Git reconciliation has associated each branch
-// with its worktree. Individual command rows retain the original targets.
-pub(super) fn combine_changes(results: &mut [Vec<Outcome>]) {
-    let mut seen = std::collections::HashMap::new();
-    let mut shown = 0;
-    for index in (0..results.len()).rev() {
-        let [op] = results[index].as_slice() else {
-            shown += results[index].len();
-            continue;
-        };
-        let (verb, unit) = match (op.kind, op.verb) {
-            (Kind::Attempt, v) if v.starts_with("tried to") => ("tried", "commands"),
-            (Kind::Branch, "created worktree") => ("created", "worktrees"),
-            (Kind::Branch, "removed worktree") => ("removed", "worktrees"),
-            (Kind::Branch, "moved worktree") => ("moved", "worktrees"),
-            (Kind::Branch, "created branch") => ("created", "branches"),
-            (Kind::Branch, "deleted branch") => ("deleted", "branches"),
-            (Kind::Branch, "renamed branch") => ("renamed", "branches"),
-            (Kind::Resource, "created directory") => ("created", "directories"),
-            (Kind::Resource, "removed directory") => ("removed", "directories"),
-            (Kind::Resource, "created temporary directory") => ("created", "temporary directories"),
-            (Kind::Resource, "created temporary file") => ("created", "temporary files"),
-            (Kind::Resource, "created terminal pane") => ("created", "terminal panes"),
-            (Kind::Resource, "closed terminal pane") => ("closed", "terminal panes"),
-            (Kind::Resource, "copied" | "moved" | "linked" | "removed") => (op.verb, "paths"),
-            _ => {
-                shown += 1;
-                continue;
-            }
-        };
-        // Keep every hidden call in the remaining tool count.
-        if shown >= 2 && !seen.contains_key(&(verb, unit)) {
-            continue;
+    fn tool(cell: &dyn HistoryCell) -> Self {
+        if let Some(mcp) = cell.as_any().downcast_ref::<McpToolCallCell>() {
+            return match mcp.success() {
+                None => Self::Pending,
+                Some(true) => Self::Done,
+                Some(false) if mcp.interrupted() => Self::Interrupted,
+                Some(false) => Self::Failed,
+            };
         }
-        let (first, count) = seen.entry((verb, unit)).or_insert((index, 0usize));
-        *count += 1;
-        if *first == index {
-            shown += 1;
+        if let Some(tool) = cell.as_any().downcast_ref::<DynamicToolCallCell>() {
+            return match tool.completion() {
+                (_, true) => Self::Interrupted,
+                (DynamicToolCallStatus::InProgress, _) => Self::Pending,
+                (DynamicToolCallStatus::Completed, _) => Self::Done,
+                (DynamicToolCallStatus::Failed, _) => Self::Failed,
+            };
+        }
+        if cell.is_pending_tool() {
+            Self::Pending
         } else {
-            results[index].clear();
+            Self::Done
         }
     }
-    let mut counts = seen.into_iter().collect::<Vec<_>>();
-    counts.sort_unstable_by_key(|(_, (index, _))| std::cmp::Reverse(*index));
-    let mut last: Option<(usize, &str)> = None;
-    for ((verb, unit), (first, count)) in counts {
-        if count > 1 {
-            if let Some((prior, previous)) = last
-                && previous == verb
-                && results[first + 1..prior].iter().all(Vec::is_empty)
-            {
-                results[prior][0].parts.extend([
-                    Part::Text(" and "),
-                    Part::Name(count.to_string()),
-                    Part::Text(" "),
-                    Part::Text(unit),
-                ]);
-                results[first].clear();
-                last = None;
-                continue;
+
+    pub(super) fn mark(self) -> &'static str {
+        match self {
+            Self::Pending => "",
+            Self::Done => "✓ ",
+            Self::Failed => "✗ ",
+            Self::Rejected => "Rejected: ",
+            Self::Interrupted => "Interrupted: ",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(in crate::transcript_view) struct Brief {
+    actions: Vec<Action>,
+    checkouts: Vec<super::related::Checkout>,
+    first: Vec<State>,
+    failed: usize,
+    executed: usize,
+    tools: usize,
+    rejected: usize,
+    interrupted: usize,
+}
+
+enum Action {
+    Run(String),
+    Read(String),
+    Call(String),
+    // Preserve link spans and distinct targets for repository operations.
+    Result(Vec<Outcome>),
+    Label(String),
+    Joined,
+}
+
+impl Brief {
+    fn record(&mut self, state: State, tool: bool, action: impl FnOnce() -> Action) {
+        match state {
+            State::Pending => return,
+            State::Rejected => {
+                self.rejected += 1;
+                self.actions.push(Action::Label("1 rejected".into()));
             }
-            let op = &mut results[first][0];
-            op.verb = verb;
-            op.parts = vec![
-                Part::Name(count.to_string()),
-                Part::Text(" "),
-                Part::Text(unit),
-            ];
-            op.compact = None;
-            last = Some((first, verb));
+            State::Interrupted => {
+                self.interrupted += 1;
+                self.actions.push(Action::Label("1 interrupted".into()));
+            }
+            State::Done | State::Failed => {
+                self.executed += 1;
+                self.tools += usize::from(tool);
+                self.failed += usize::from(state == State::Failed);
+                self.actions.push(action());
+            }
+        }
+    }
+
+    pub(super) fn expanded(&self) -> Option<HyperlinkLine> {
+        if self.failed + self.rejected + self.interrupted == 0 {
+            return None;
+        }
+        Some(
+            format!(
+                "▾ {}{}",
+                self.total(),
+                if self.failed == 0 {
+                    String::new()
+                } else {
+                    format!(", {} failed", self.failed)
+                }
+            )
+            .into(),
+        )
+    }
+}
+
+impl TurnRow {
+    pub(super) fn marks(&self) -> &[State] {
+        match self {
+            Self::Member { marks, .. } => marks,
+            Self::Tools(group) => group.brief.as_ref().map_or(&[], |b| b.first.as_slice()),
+            _ => &[],
         }
     }
 }
 
-fn push(groups: &mut Vec<Clause>, verb: &'static str, label: String) {
-    if !verb.is_empty()
-        && let Some(existing) = groups.iter_mut().find(|g| g.verb == verb)
-    {
-        existing.count += 1;
-    } else {
-        groups.push(Clause {
-            verb,
-            label,
-            count: 1,
-        });
-    }
-}
-
-pub(super) fn collect(group: &ToolGroup, cells: &[Arc<dyn HistoryCell>]) -> Option<String> {
-    let outcomes = &group.summary.outcomes;
-    if group.declined > 0 || (outcomes.is_empty() && group.call_count == 1) {
-        return None;
-    }
-    if outcomes.len() == 2
-        && group.ran == 2
-        && outcomes
+// Outcome slots follow the reverse traversal of the original calls. Reconciliation
+// leaves an empty slot for each action represented by another command.
+pub(super) fn collect(
+    group: &mut ToolGroup,
+    cells: &[Arc<dyn HistoryCell>],
+    active: Option<&dyn HistoryCell>,
+) -> HashMap<usize, Vec<State>> {
+    let mut marks = HashMap::new();
+    if group
+        .summary
+        .outcomes
+        .iter()
+        .flatten()
+        .any(|op| op.kind == Kind::NewReview)
+        && !group
+            .summary
+            .outcomes
             .iter()
             .flatten()
-            .all(|o| o.kind == Kind::Inspection && o.verb != "ran")
+            .any(|op| op.kind == Kind::Failure)
     {
-        // Retain the existing two-target repository and revision summaries.
-        return None;
+        // Review creation owns an isolated row, even when the turn folds.
+        return marks;
     }
-    let mut slots = outcomes.iter().rev();
-    let mut groups: Vec<Clause> = Vec::new();
-    let mut commands = 0;
+    let mut brief = Brief::default();
+    let mut slots = std::mem::take(&mut group.slots).into_iter().rev();
+    let mut positions = vec![0; group.summary.outcomes.len()];
+    let mut supported = false;
     for &(index, _) in group.members.iter().rev() {
-        let Some(cell) = cells.get(index) else {
-            // The live tail has no result yet. Expansion still shows its input.
+        let Some(cell) = cells.get(index).map(AsRef::as_ref).or(active) else {
             continue;
         };
-        let Some(exec) = cell.as_any().downcast_ref::<ExecCell>() else {
-            if cell.is_pending_tool() {
-                continue;
-            }
-            for mut label in cell.tool_call_labels() {
-                if let Some(initial) = label.get_mut(..1) {
-                    initial.make_ascii_lowercase();
-                }
-                push(&mut groups, "called", label);
-            }
-            continue;
-        };
-        let mut names = None;
-        let mut labels = None;
-        for (i, call) in exec
-            .iter_calls()
-            .filter(|c| !c.is_user_shell_command())
-            .enumerate()
-        {
-            if call.duration.is_none() {
-                if super::command_results::running_make(call).is_some() {
-                    slots.next()?;
-                }
-                continue;
-            }
-            let output = call.output.as_ref()?;
-            commands += 1;
-            let label = output.activity.label.get();
-            let result = if label.is_some() {
-                Some(slots.next()?)
-            } else {
-                None
-            };
-            // Once a run has a count, a new command can only increment it.
-            // Keep failures and specific diagnostics in their own positions.
-            if output.exit_code == Some(0)
-                && !result.is_some_and(|ops| {
-                    ops.iter()
-                        .any(|op| matches!(op.kind, Kind::Attempt | Kind::Failure))
-                })
-                && let Some(run) = groups.iter_mut().find(|g| g.verb == "ran" && g.count >= 2)
-            {
-                run.count += 1;
-                continue;
-            }
-            let Some(label) = label else {
-                if output.exit_code != Some(0) {
-                    return None;
-                }
-                let verb = match call.parsed.as_slice() {
-                    [ParsedCommand::Read { .. }] => "read",
-                    [ParsedCommand::Search { .. }] => "searched",
-                    [ParsedCommand::ListFiles { .. }] => "listed",
-                    _ => "ran",
-                };
-                // Retain the standalone label until another command completes.
-                if verb == "ran" && (group.ran + group.explored > 1 || !outcomes.is_empty()) {
-                    let name = names
-                        .get_or_insert_with(|| cell.tool_summary_names())
-                        .get(i)?;
-                    push(&mut groups, verb, format!("ran {name}"));
+        let mut states = Vec::new();
+        if let Some(exec) = cell.as_any().downcast_ref::<ExecCell>() {
+            supported = true;
+            for call in exec.iter_calls().filter(|c| !c.is_user_shell_command()) {
+                let results = slots.next().flatten().map(|slot| {
+                    positions[slot] = brief.actions.len();
+                    &group.summary.outcomes[slot]
+                });
+                // An active exploration can include many finished reads followed by one pending call.
+                let live;
+                let results = if index == cells.len() && call.duration.is_some() {
+                    live = super::command_results::Turn::default().detect(call);
+                    (!live.is_empty()).then_some(&live)
                 } else {
-                    let mut label = labels
-                        .get_or_insert_with(|| cell.tool_call_labels())
-                        .get(i)?
-                        .clone();
-                    if let Some(initial) = label.get_mut(..1) {
-                        initial.make_ascii_lowercase()
+                    results
+                };
+                let state = State::shell(call, results.map_or(&[], Vec::as_slice));
+                states.push(state);
+                brief.record(state, false, || {
+                    if matches!(results, Some(ops) if ops.is_empty()) {
+                        return Action::Joined;
                     }
-                    push(&mut groups, verb, label);
+                    shell_action(call, state, results.map_or(&[], Vec::as_slice))
+                });
+            }
+        } else {
+            let state = State::tool(cell);
+            supported |=
+                cell.as_any().is::<McpToolCallCell>() || cell.as_any().is::<DynamicToolCallCell>();
+            for name in cell.tool_summary_names() {
+                states.push(state);
+                brief.record(state, true, || Action::Call(clean(&name)));
+            }
+        }
+        marks.insert(index, states);
+    }
+    if !supported || brief.executed + brief.rejected + brief.interrupted == 0 {
+        return HashMap::new();
+    }
+    if brief.failed + brief.rejected + brief.interrupted == 0 {
+        marks.clear();
+    } else if let Some(anchor) = group.anchor {
+        brief.first = marks.remove(&anchor).unwrap_or_default();
+    }
+    for mut checkout in std::mem::take(&mut group.worktrees) {
+        checkout.switch = positions[checkout.switch];
+        checkout.tree = positions[checkout.tree];
+        checkout.branch = checkout.branch.map(|slot| positions[slot]);
+        brief.checkouts.push(checkout);
+    }
+    group.brief = Some(Arc::new(brief));
+    marks
+}
+
+fn clean(s: &str) -> String {
+    s.lines()
+        .next()
+        .unwrap_or_default()
+        .replace(char::is_control, " ")
+}
+
+fn shell_action(call: &ExecCall, state: State, results: &[Outcome]) -> Action {
+    let raw = || {
+        clean(&crate::exec_command::strip_bash_lc_and_escape(
+            &call.command,
+        ))
+    };
+    if state == State::Failed {
+        // Keep confirmed work and links even if a later step in this command failed.
+        if let [confirmed @ .., failure] = results
+            && failure.kind == Kind::Failure
+            && !confirmed.is_empty()
+            && confirmed
+                .iter()
+                .all(|op| matches!(op.kind, Kind::Check | Kind::Review | Kind::NewReview))
+        {
+            return Action::Result(confirmed.to_vec());
+        }
+        if let [op] = results
+            && op.kind == Kind::Build
+            && let [Part::Name(name), ..] = op.parts.as_slice()
+            && name.starts_with("make")
+        {
+            let mut action = op.clone();
+            action.verb = "ran";
+            action.parts.truncate(1);
+            if let Some(dir) = op.parts.iter().find(|p| matches!(p, Part::Directory(..))) {
+                action.parts.extend([Part::Text(" in "), dir.clone()]);
+            }
+            return Action::Result(vec![action]);
+        }
+        return match call.parsed.as_slice() {
+            [ParsedCommand::Read { .. }] => Action::Read(String::new()),
+            _ => Action::Run(String::new()),
+        };
+    }
+    if let [op] = results {
+        let op = op.compact.as_deref().unwrap_or(op);
+        if op.kind == Kind::Inspection && op.verb == "ran" {
+            return Action::Run(super::command_results::label(op));
+        }
+        if op.verb == "read"
+            && let [Part::Name(name)] = op.parts.as_slice()
+        {
+            return Action::Read(clean(name));
+        }
+        if let Some(dir) = call
+            .output
+            .as_ref()
+            .and_then(|o| o.activity.cwd.as_ref())
+            .and_then(|p| p.file_name())
+            .and_then(|f| f.to_str())
+        {
+            let dir = clean(dir);
+            match (op.verb, op.parts.as_slice()) {
+                ("checked working tree status", []) => {
+                    return Action::Label(format!("Checked {dir} status"));
                 }
-                continue;
-            };
-            let [op] = result?.as_slice() else {
-                return None;
-            };
-            if op.kind == Kind::Attempt
-                && let Some(short) = op.compact.as_deref()
-            {
-                match short.parts.as_slice() {
-                    [Part::Text(command)] if short.verb.is_empty() => {
-                        push(&mut groups, "lookup", command.to_string());
-                    }
-                    [] => push(
-                        &mut groups,
-                        short.verb.split_whitespace().next()?,
-                        short.verb.to_owned(),
-                    ),
-                    _ => return None,
+                ("listed worktrees", []) => {
+                    return Action::Label(format!("Listed {dir} worktrees"));
                 }
-                continue;
-            }
-            if op.push.is_some()
-                || op.compact.is_some()
-                || op
-                    .parts
-                    .iter()
-                    .any(|p| matches!(p, Part::Link(..) | Part::Directory(..)))
-            {
-                return None;
-            }
-            if op.kind == Kind::Attempt && op.verb.starts_with("tried to") {
-                push(&mut groups, "tried", attempted(op));
-                continue;
-            }
-            if op.kind == Kind::Attempt {
-                // A specific diagnostic is neither an attempt nor a successful run.
-                let mut status = label.clone();
-                if op.verb.starts_with(char::is_lowercase)
-                    && let Some(start) = status.get_mut(..1)
+                ("fetched", [Part::Name(remote)])
+                    if !remote.contains('/') && !remote.contains(' ') =>
                 {
-                    start.make_ascii_lowercase()
+                    return Action::Label(format!("Fetched {dir} from {remote}"));
                 }
-                push(&mut groups, "", status);
-                continue;
+                _ => {}
             }
-            let verb = op.verb.split_whitespace().next()?;
-            if op.kind != Kind::Inspection
-                || !matches!(
-                    verb,
-                    "ran"
-                        | "read"
-                        | "viewed"
-                        | "listed"
-                        | "checked"
-                        | "searched"
-                        | "inspected"
-                        | "resolved"
-                )
-            {
-                return None;
-            }
-            let mut label = label.clone();
-            if let Some(initial) = label.get_mut(..1) {
-                initial.make_ascii_lowercase()
-            }
-            push(&mut groups, verb, label);
         }
     }
-    if commands == 0 || (outcomes.is_empty() && group.explored == group.call_count) {
-        return None;
+    if !results.is_empty() {
+        return Action::Result(results.to_vec());
     }
-    let mut current = groups.first()?.text();
-    if let Some(next) = groups.get(1) {
-        current.push_str(if groups.len() == 2 { " and " } else { ", " });
-        current.push_str(&next.text());
+    match call.parsed.as_slice() {
+        [ParsedCommand::Read { name, path, .. }] => {
+            let name = match name.as_str() {
+                "SKILL.md" => {
+                    if let Some(skill) = std::path::Path::new(path)
+                        .parent()
+                        .and_then(|p| p.file_name())
+                    {
+                        format!("{} skill", skill.to_string_lossy())
+                    } else {
+                        name.clone()
+                    }
+                }
+                "Cargo.toml" | "config.toml" => path
+                    .to_string_lossy()
+                    .rsplit('/')
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                _ => name.clone(),
+            };
+            Action::Read(clean(&name))
+        }
+        [
+            ParsedCommand::Search {
+                query: Some(query),
+                path,
+                ..
+            },
+        ] => {
+            let target = path
+                .as_deref()
+                .map(|p| format!(" in {}", clean(p)))
+                .unwrap_or_default();
+            Action::Label(format!("Searched for {}{target}", clean(query)))
+        }
+        [
+            ParsedCommand::ListFiles {
+                path: Some(path), ..
+            },
+        ] => Action::Label(format!("Listed {}", clean(path))),
+        _ => Action::Run(format!("Ran {}", raw())),
     }
-    let more: usize = groups.iter().skip(2).map(|g| g.count).sum();
-    if more > 0 {
-        current.push_str(&format!(", {more} more"))
-    }
-    if groups[0].verb != "lookup"
-        && let Some(initial) = current.get_mut(..1)
-    {
-        initial.make_ascii_uppercase()
-    }
-    Some(current.replace(char::is_control, " "))
 }

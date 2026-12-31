@@ -97,6 +97,7 @@ enum DisclosureAnchor {
 }
 
 struct DisclosureControl {
+    summary: Option<std::sync::Arc<super::turn_details::brief::Brief>>, // [ag] Refit on resize.
     anchor: DisclosureAnchor,
     label: String,
     line: Box<HyperlinkLine>,
@@ -279,11 +280,15 @@ impl TextLayout {
         images::place(&mut layout, images);
         layout.first_command.clone_from(&self.first_command);
         if let Some(control) = &self.disclosure_control {
-            layout = layout.with_control_variants(
-                control.line.clone(),
-                control.short.clone(),
-                control.anchor,
-            );
+            layout = if let Some(summary) = &control.summary {
+                layout.with_command_summary(std::sync::Arc::clone(summary))
+            } else {
+                layout.with_control_variants(
+                    control.line.clone(),
+                    control.short.clone(),
+                    control.anchor,
+                )
+            };
         }
         layout.tools.clone_from(&self.tools);
         layout.place_tool_rows();
@@ -331,6 +336,19 @@ impl TextLayout {
 
     pub(super) fn with_control_line(self, label: HyperlinkLine, source_offset: usize) -> Self {
         self.with_control(Box::new(label), DisclosureAnchor::Activity(source_offset))
+    }
+
+    // [ag] Retain the ordered actions, including targets hidden at this width.
+    pub(super) fn with_command_summary(
+        self,
+        summary: std::sync::Arc<super::turn_details::brief::Brief>,
+    ) -> Self {
+        let header = summary.render(self.width);
+        let mut layout = self.with_group_header(header, true);
+        if let Some(control) = &mut layout.disclosure_control {
+            control.summary = Some(summary);
+        }
+        layout
     }
 
     pub(super) fn with_group_header(self, label: HyperlinkLine, outcomes: bool) -> Self {
@@ -427,6 +445,7 @@ impl TextLayout {
         }
         self.disclosure = true;
         self.disclosure_control = Some(DisclosureControl {
+            summary: None,
             anchor,
             label,
             line,

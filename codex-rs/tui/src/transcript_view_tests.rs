@@ -2052,7 +2052,7 @@ fn late_tool_result_stays_independent_across_turns() {
     view.jump_to_latest();
     let screen = turn_screen(&mut view, &cells);
     assert!(
-        screen.contains("▾ Calling") && screen.contains("▸ Failed"),
+        screen.contains("▾ Calling") && screen.contains("▸ Called docs.search, 1 failed"),
         "{screen}"
     );
 }
@@ -2409,7 +2409,7 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
     assert!(view.toggle_disclosure_at(cells, /*column*/ 4, /*row*/ 0));
     assert_eq!(
         parked_screen(&mut view, cells, /*active*/ None).trim(),
-        "⌕ Explored files"
+        "▸ Search… in src, +1 more"
     );
     view.jump_to_latest();
     view.handle_key(KeyCode::F(4).into(), cells);
@@ -2437,8 +2437,8 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
     let cells: &[Arc<dyn HistoryCell>] = &[Arc::new(declined)];
     let summary = parked_screen(&mut view, cells, /*active*/ None);
     insta::assert_snapshot!(format!("{}\n{}\n{heading}", mixed.trim(), summary.trim()), @r"
-        ⌕ Called rg 2 times · 1 declined · S
-        ▸ Declined 2 commands
+        ▸ 1 rejected
+        ▸ 2 rejected
         • Declined
     ");
 }

@@ -108,5 +108,24 @@ pub(super) fn label(args: &[&str]) -> Option<Outcome> {
     } else {
         " for "
     };
-    Some(result.with(join, repo))
+    let result = result.with(join, repo);
+    let brief = match (*resource, *op, rest) {
+        ("pr", "diff", [id]) if id.parse::<u64>().is_ok() => {
+            read("diffed PR").name(&format!("#{id}"))
+        }
+        ("run", "list", _) => {
+            let Some(workflow) = option(args, &["--workflow", "-w"]).filter(|w| identifier(w))
+            else {
+                return Some(result);
+            };
+            read("listed")
+                .name(workflow.trim_end_matches(".yml"))
+                .text(" runs")
+        }
+        ("ruleset", "check", [branch]) if identifier(branch) => {
+            read("checked").name(branch).text(" rules")
+        }
+        _ => return Some(result),
+    };
+    Some(result.shortened(brief.with(" for ", repo)))
 }

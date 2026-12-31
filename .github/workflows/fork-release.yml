@@ -156,21 +156,33 @@ jobs:
   sign:
     name: Sign and Notarize / macOS (ARM64)
     needs: [prepare, cli]
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     environment: release
     env:
       CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     outputs:
       sha256: ${{ steps.checksum.outputs.aarch64 }}
+      dmg_sha256: ${{ steps.image_checksum.outputs.aarch64 }}
     steps:
       - *checkout
       - uses: jaxxstorm/action-install-gh-release@v4.0.0
         with:
           repo: indygreg/apple-platform-rs
           tag: apple-codesign/0.29.0
-          asset-name: apple-codesign-0.29.0-aarch64-unknown-linux-musl.tar.gz
-          binaries-location: apple-codesign-0.29.0-aarch64-unknown-linux-musl
-          digest: 4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f
+          asset-name: apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          binaries-location: apple-codesign-0.29.0-x86_64-unknown-linux-musl
+          digest: dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+      - name: Refresh package indexes
+        run: sudo apt-get update
+      - name: Install HFS+ tools and compression libraries
+        run: sudo apt-get install -y --no-install-recommends xorriso liblzfse-dev
+      - uses: jaxxstorm/action-install-gh-release@v4.0.0
+        with:
+          repo: JuliaBinaryWrappers/libdmg_hfsplus_jll.jl
+          tag: libdmg_hfsplus-v0.5.1+0
+          asset-name: libdmg_hfsplus.v0.5.1.x86_64-linux-gnu.tar.gz
+          binaries-location: bin
+          digest: cf1a81eab35035ee1faca1ab4dc8a6f6c81973efa20b5a6eb07de5fac1840dea
       - &download-package
         uses: robinraju/release-downloader@v1
         with:
@@ -186,23 +198,29 @@ jobs:
           path: cli/bin
       - id: signing
         run: ruby fork/release/package.rb sign
-        env:
+        env: &developer-id
           APPLE_P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
           APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
       - id: packaging
         run: ruby fork/release/package.rb assemble
-      - uses: ksm2/archive-action@v1
-        with:
-          root-directory: package
-          include: bin/codex
-          format: zip
-          name: notary
-      - id: notarization
+      - name: Build the disk image
+        run: ruby fork/release/package.rb image
+      - name: Sign the disk image
+        run: ruby fork/release/package.rb sign-image
+        env: *developer-id
+      - name: Notarize and staple the disk image
+        id: notarization
         run: ruby fork/release/package.rb notarize
         env:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
           APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
           APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+      - name: Verify the disk image signature and ticket
+        run: ruby fork/release/package.rb verify-image
+      - id: image_checksum
+        run: ruby fork/release/release.rb checksum
+        env:
+          ARCHIVE_EXT: dmg
       - &archive
         uses: ksm2/archive-action@v1
         with:
@@ -215,7 +233,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: verified
-          path: codex-aarch64-apple-darwin.tar.gz
+          path: |
+            codex-aarch64-apple-darwin.tar.gz
+            codex-aarch64-apple-darwin.dmg
           if-no-files-found: error
           overwrite: true
           compression-level: 0
@@ -333,11 +353,9 @@ jobs:
         include:
           - arch: x64
             target: x86_64-pc-windows-msvc
-            runner: windows-2025
             sqlite: SQLITE_DISABLE_INTRINSIC
           - arch: ARM64
             target: aarch64-pc-windows-msvc
-            runner: windows-11-arm
             # ring uses clang on ARM64. Both clang and clang-cl accept -I for SDK headers.
             clang_options: '#s/^.imsvc$/-I/'
     runs-on: ubuntu-24.04-arm
@@ -429,25 +447,19 @@ jobs:
           --certificate-identity "${{ github.server_url }}/${{ github.workflow_ref }}"
           --certificate-oidc-issuer https://token.actions.githubusercontent.com
           --bundle codex-${{ matrix.target }}.zip.sigstore codex-${{ matrix.target }}.zip
-      - *upload-archive
-
-  windows-verify:
-    name: Verify / Windows (${{ matrix.arch }})
-    needs: [prepare, windows-package]
-    strategy: *windows-targets
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/download-artifact@v8
+      - uses: ./.github/actions/fork-rust-cache
+      - uses: ./.github/actions/fork-cargo
+      - name: Verify the Windows package, architecture and CLI version
+        uses: clechasseur/rs-cargo@v5.1.3
         with:
-          name: verified-${{ matrix.target }}
-      - run: Expand-Archive -Path codex-${{ matrix.target }}.zip -DestinationPath .
-      - name: Check the packaged CLI version
-        shell: bash
-        run: ./bin/codex.exe --version | grep -Fx "codex-cli ${{ needs.prepare.outputs.version }}"
+          working-directory: codex-rs
+          command: run
+          args: --locked -p codex-daemon-updates --example verify_windows -- ../codex-${{ matrix.target }}.zip
+      - *upload-archive
 
   publish:
     name: Publish / Packages
-    needs: [prepare, sign, linux, windows-package, windows-verify]
+    needs: [prepare, sign, linux, windows-package]
     runs-on: ubuntu-latest
     environment: sync
     steps:
@@ -464,6 +476,7 @@ jobs:
           VERIFIED_SHA_AARCH64: ${{ needs.linux.outputs.aarch64 }}
           WINDOWS_SHA_X86_64: ${{ needs.windows-package.outputs.x86_64 }}
           WINDOWS_SHA_AARCH64: ${{ needs.windows-package.outputs.aarch64 }}
+          DMG_SHA: ${{ needs.sign.outputs.dmg_sha256 }}
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
       - name: Verify all downloaded archives
         run: sha256sum --check SHA256SUMS
@@ -489,6 +502,7 @@ jobs:
           artifactErrorsFailBuild: true
           artifacts: |-
             codex-aarch64-apple-darwin.tar.gz
+            codex-aarch64-apple-darwin.dmg
             codex-x86_64-unknown-linux-musl.tar.gz
             codex-x86_64-unknown-linux-musl.tar.gz.sigstore
             codex-aarch64-unknown-linux-musl.tar.gz

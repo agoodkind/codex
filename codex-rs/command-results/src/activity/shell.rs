@@ -213,7 +213,7 @@ pub(super) fn summarize(command: &[String], exit: i32, output: &str) -> Option<O
     if !parsed.filtered && parsed.redirects.is_empty() && matches!(program, "rg" | "grep" | "ls") {
         if program != "ls" && exit == 1 && output.trim().is_empty() {
             let mut result = Outcome::new(
-                Kind::Attempt,
+                Kind::Observation,
                 if args.contains(&"--files") {
                     "found no files"
                 } else {

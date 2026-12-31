@@ -165,6 +165,8 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
         verify_selected(&root, path, running, |cli, expected| {
             verify_package(cli, expected, |check| {
                 match check {
+                    #[cfg(target_os = "macos")]
+                    install::Check::DiskImage(_, _) => panic!("Mounted an installed package"),
                     install::Check::Signature(_, _) => signatures.set(signatures.get() + 1),
                     install::Check::Config(_, _) => panic!("checked the config with the package"),
                     install::Check::Version(binary, version) => {
