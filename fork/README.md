@@ -863,7 +863,7 @@ The `codex-command-results` crate parses command output for chat headings. When 
 
 The terminal UI also calls separate crates for transcript formatting, status displays, image previews, terminal resume, prompt suggestions and settings. The JSON formatter splits tool output into sections. The terminal UI supplies the size limits and draws each section. The offline input crate locks and saves each chat’s queue. The terminal UI decides when to send each message.
 
-Core filters inherited provider history in a separate crate. The app server calls separate crates to select recent messages for chat titles and to decide when to recover a turn. The turn evidence crate selects and redacts observations before the server saves them. The release status crate checks build reports and selects the update notice. The daemon separates update policy from downloading, verifying and installing packages.
+Core filters inherited provider history in a separate crate. The app server calls separate crates to select recent messages for chat titles and to decide when to recover a turn. The turn evidence crate selects and redacts observations before the server saves them. The release policy crate checks build reports and selects the update notice. Separate formatters supply the text, local timestamps and terminal colors. The daemon separates update policy from downloading, verifying and installing packages.
 
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
@@ -1019,6 +1019,7 @@ Fork Rust tests:
 | [Pending approvals](../codex-rs/tui/src/bottom_pane/tests/fork_tests.rs) | `ag_cli_restart_allows_replayed_approval_choices` |
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |
 | [Client restart confirmation](../codex-rs/app-server-transport/src/transport/unix_socket_tests.rs) | `ag_cli_restart_requires_confirmation_for_the_selected_chat` |
+| [Release policy](../codex-rs/release-policy/src/tests.rs) | The test checks when an integration report becomes stale. |
 | [Release status](../codex-rs/release-status/src/tests.rs) | `ag_published_forks_override_older_build_reports` |
 | [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open`, `ag_fork_publication_tracks_the_exact_tag_independently_of_openai`, `ag_running_cli_installs_the_published_revision_during_the_next_build` |
 | [Cancellations and updates in chat history](../codex-rs/tui/src/app/history_pagination_tests.rs) | `ag_resume_keeps_only_manual_interruptions_in_chat` |

@@ -9,6 +9,7 @@ use chrono::Duration;
 use chrono::Utc;
 use codex_app_server_daemon::fork_release as install;
 use codex_release_status::Health;
+use codex_release_status::HealthDisplay;
 use codex_release_status::Mode;
 use codex_release_status::publication;
 pub(crate) use codex_release_status::release_outdated;

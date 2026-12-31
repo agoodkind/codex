@@ -46,6 +46,7 @@ members = [
     "provider-history",
     "push-links",
     "push-policy",
+    "release-policy",
     "release-status",
     "settings",
     "status-format",
@@ -256,6 +257,7 @@ codex-prompt-suggestions = { path = "prompt-suggestions" }
 codex-provider-history = { path = "provider-history" }
 codex-push-links = { path = "push-links" }
 codex-push-policy = { path = "push-policy" }
+codex-release-policy = { path = "release-policy" }
 codex-release-status = { path = "release-status" }
 codex-settings = { path = "settings" }
 codex-status-format = { path = "status-format" }

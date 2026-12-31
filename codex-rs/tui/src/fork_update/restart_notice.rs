@@ -6,6 +6,7 @@ use crate::history_cell::HistoryCell;
 use crate::history_cell::InterruptionNotice;
 use crate::tui::FrameRequester;
 use codex_protocol::ThreadId;
+use codex_status_format::NoticeStyle;
 use ratatui::text::Line;
 use std::collections::HashMap;
 #[cfg(not(test))]
@@ -104,18 +105,6 @@ pub(crate) fn show_completion(notice: InterruptionNotice, frames: &FrameRequeste
     show_result(line, frames);
 }
 
-pub(crate) fn is_local_result(notice: &ForkNotice) -> bool {
-    matches!(
-        notice,
-        ForkNotice::InstallFailed(_)
-            | ForkNotice::ConfigRejected(_)
-            | ForkNotice::CheckFailed(_)
-            | ForkNotice::Unknown
-            | ForkNotice::Outdated
-            | ForkNotice::Ready(_)
-    )
-}
-
 pub(crate) fn refresh_result(frames: &FrameRequester) {
     let banner = super::banner();
     let status = banner
@@ -128,7 +117,8 @@ pub(crate) fn refresh_result(frames: &FrameRequester) {
 }
 
 pub(crate) fn update_result(notice: &ForkNotice, frames: &FrameRequester) {
-    let result = is_local_result(notice)
+    let result = notice
+        .is_local_result()
         .then(|| Line::from(notice.styled(&crate::status::update_palette())));
     let changed = access(|state| {
         if state.last_status == result {
